@@ -1,216 +1,189 @@
 # AI-Powered Phishing Awareness & Risk-Scoring Platform
 
-Capstone 2 — measurement & analytics layer, full stack.
+Capstone 2 — a full-stack platform for running an organisation's phishing-awareness programme end to end.
 
-This repository is the **risk-scoring and analytics half** of the platform:
-the schema, the multi-layer scoring engine, a synthetic event generator,
-an ingestion + dashboard API with role-based access, a React operator
-console, and an evaluation harness. It consumes phishing-simulation
-*interaction events* and turns them into per-employee risk analytics.
+The platform builds the employee roster from your **directory**, runs authorised
+simulations from one console via **GoPhish campaign control**, turns the resulting
+interaction events into a per-employee **risk score**, and closes the loop with a
+separate **Awareness & Remediation Portal** (training + escalation). It is hardened
+by a dedicated secure-coding review and covered by **86 automated tests**.
 
-## Scope (read this first)
+## Quick start — Windows (one click)
 
-This codebase is deliberately the **measurement layer only**. It does
-**not** generate phishing lures, clone login pages, capture credentials,
-or send email. Those belong to the simulation engine, which for this
-project is an existing, purpose-built, authorised-simulation tool
-(**GoPhish**, MIT-licensed) plus the team's own consented sending setup.
-This layer receives the *events* a simulation produces (opened, clicked,
-submitted, reported, …) and scores them.
+**First time — install everything:** double-click **`setup.bat`**. It installs
+Python 3.12, Node.js, and GoPhish (only if missing) via `winget`, then creates the
+Python virtual environment and installs all backend, portal, and frontend
+dependencies. You get one administrator (UAC) prompt — installing Python/Node
+requires it; the app itself runs without admin.
 
-Two safety properties are enforced in code, not just policy:
+**Every run after that:** double-click **`Start-PhishAwareness.bat`** to launch
+everything at once:
 
-- **No credential ever enters the system.** There is no password/secret
-  column anywhere in the schema. On a form submission we record only two
-  booleans: `submitted` and `breached` (the latter from an in-browser
-  HIBP k-anonymity check). The ingestion API actively **rejects** any
-  event or CSV column that looks like a credential (`password`, `otp`,
-  `token`, …) — see `backend/app/api/schemas.py` and the CSV handler.
-- **Tenant isolation + RBAC.** Every domain table carries a `tenant_id`;
-  every read/write endpoint is authenticated and role-scoped, and a
-  departmental viewer only ever sees their own department's data.
+- Backend API — http://localhost:8000  (interactive docs at `/docs`)
+- Operator console — http://localhost:5173
+- Awareness & Remediation Portal — http://localhost:8100
+- GoPhish admin (optional) — https://127.0.0.1:3333
+
+The app runs on **SQLite by default — no database to install.** In the console,
+click **Create demo organization** (seeds 60 synthetic employees + 8 campaigns and
+computes scores), then sign in with one of the demo accounts it prints. That is the
+whole loop with no external parts.
+
+## Scope & the safety boundary (read this first)
+
+The platform **measures human risk and trains people — it never manufactures the
+attack.** It can orchestrate authorised simulations (build target groups, launch,
+schedule, complete, delete campaigns) using **GoPhish** (MIT-licensed) as the
+delivery tool, but the deception artefacts — email templates and landing pages —
+stay authored **inside GoPhish**. The console selects and uses them; it never
+composes, clones, sends, or stores a lure.
+
+Three safety properties are enforced in code, not just policy:
+
+- **No credential ever enters the system.** There is no password/secret column
+  anywhere in the schema. On a submission only two booleans are recorded
+  (`submitted`, `breached` — the latter from an in-browser HIBP k-anonymity check).
+  Ingestion actively **rejects** any event or CSV column that looks like a
+  credential (`password`, `otp`, `token`, …).
+- **Tenant isolation + RBAC.** Every domain table carries a `tenant_id`; every
+  endpoint is authenticated, role-scoped, and tenant-filtered.
+- **Directory sync reads metadata only.** Entra ID and LDAP pull name, email,
+  department, title, and office — never anyone's password.
 
 ## What's built
 
-| Stage | Contents | Status |
-|------:|----------|--------|
-| 1 | Repo scaffold, Docker/Postgres, 11-table schema | ✅ |
-| 2 | Scoring engine (all four metrics + explainability) + synthetic generator | ✅ |
-| 3 | Ingestion API (JSON + CSV, credential-rejecting) | ✅ |
-| 4 | Auth (JWT, 4 roles) + role-scoped dashboard API (5 views) | ✅ |
-| 5 | React operator console (Vite) | ✅ |
-| 6 | Evaluation harness (score-sanity, tracking-accuracy, realism) | ✅ |
-| 7 | Management layer — campaigns, roster + CSV import, users, CSV export | ✅ |
-| + | GoPhish adapter, configurable HRS, Alembic migrations, CI, LICENSE | ✅ |
+| Area | Contents | Status |
+|---|---|---|
+| Scoring engine | HRS + Susceptibility Index + Org-Risk overlay; depth-, difficulty- and time-aware, fully explainable | ✅ |
+| Ingestion | signed GoPhish webhook, metadata-only landing beacon, read-only sync | ✅ |
+| Directory sync | Microsoft Entra ID (Graph) **and** on-prem Active Directory (LDAP) — metadata only | ✅ |
+| GoPhish control | build groups from the roster, launch / schedule / complete / delete campaigns — authorization gate + audit | ✅ |
+| Operator console | React/Vite — dashboards, people, trends, management, integration | ✅ |
+| Remediation portal | separate FastAPI service — non-skippable training, exams, policies, an escalation engine, and outbound ticketing | ✅ |
+| Security | dedicated hardening pass — headers/CSP, JWT expiry, cross-tenant guard, CSV-formula escaping, upload caps, HTML sanitiser, SSRF checks, fail-closed, rate limiting | ✅ |
+| Platform | Alembic migrations, configurable HRS, Docker/Postgres option, CI, LICENSE | ✅ |
 
-**Tested:** 39 backend tests pass (scoring, API/auth/RBAC, eval, GoPhish
-adapter, and management) and all 9 score-sanity scenarios pass. The frontend
-builds clean via Vite.
+**Tested:** **86 automated tests pass** (73 backend + 13 portal) plus a nine-scenario
+score-sanity gate; a `pip-audit` dependency scan reports no known vulnerabilities.
+Both frontends build clean.
 
-Admin/roster/user management, CSV export, score calibration, and migrations
-are documented in **`docs/Administration.md`**. To connect a real simulation
-engine, see **`docs/GoPhish_Integration.md`**. For the evaluation methodology
-and results, see **`docs/Evaluation.md`**.
+## Services & ports
 
-## Quick start
+| Service | Port | Launch script |
+|---|---|---|
+| Backend API | 8000 | `run_api.bat` |
+| Operator console (React) | 5173 | `run_web.bat` |
+| Awareness & Remediation Portal | 8100 | `run_portal.bat` |
+| GoPhish (separate delivery tool) | 3333 | `run_gophish.bat` (optional) |
 
-### 1. Backend + Postgres (Docker)
+`Start-PhishAwareness.bat` starts all of them together.
 
-```bash
-cp .env.example .env          # set SECRET_KEY
-docker compose up --build     # API on http://localhost:8000  (docs at /docs)
-```
+## Manual setup (macOS / Linux, or without the one-click script)
 
-Or locally against SQLite, no database to install:
+Backend — SQLite, nothing to install:
 
 ```bash
 cd backend
-python -m venv .venv && source .venv/bin/activate
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-export DATABASE_URL="sqlite:///./dev.db"
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload            # API on :8000
 ```
 
-### 2. Frontend (React console)
+Remediation portal — reuses the same dependencies:
+
+```bash
+cd portal
+pip install -r requirements.txt
+export PA_BASE_URL=http://127.0.0.1:8000
+uvicorn app.main:app --port 8100         # portal on :8100
+```
+
+Frontend:
 
 ```bash
 cd frontend
 npm install
-npm run dev                   # http://localhost:5173 (proxies /api to :8000)
+npm run dev                              # console on :5173
 ```
 
-Open the app, click **Create demo organization** (seeds 60 synthetic
-employees + 8 campaigns and computes scores), then sign in as any of the
-three demo roles it shows you. That's the whole loop with no external
-parts.
-
-### See the pipeline with no server at all
-
-```bash
-cd backend
-python scripts/run_synthetic.py 60 8    # generate org, score, print distribution
-python scripts/run_eval.py              # score-sanity + tracking + realism evals
-python -m pytest app/tests -q           # 28 tests
-```
+Prefer Postgres over SQLite? `docker compose up --build`.
 
 ## API (v1)
 
-Auth: `POST /api/v1/auth/login` (OAuth2 password flow; `username` = email)
-returns a bearer JWT. All tenant endpoints require it.
+Auth: `POST /api/v1/auth/login` (OAuth2 password flow; `username` = email) returns a
+bearer JWT (algorithm-pinned, expiry-required). All `/tenants/{id}/…` routes are
+JWT + RBAC + tenant-scoped; the two public ingestion endpoints are secret-gated.
 
-| Method & path | Role | Purpose |
-|---|---|---|
-| `GET  /health` | — | liveness |
-| `POST /api/v1/seed/synthetic` | dev-only | seed a demo tenant + demo users |
-| `POST /api/v1/tenants/{tid}/events` | operator/admin | ingest JSON event batch |
-| `POST /api/v1/tenants/{tid}/events/csv` | operator/admin | ingest events from CSV |
-| `POST /api/v1/tenants/{tid}/recompute` | operator/admin | recompute & cache scores |
-| `GET  /api/v1/tenants/{tid}/dashboard/summary` | any | org KPIs + band distribution |
-| `GET  /api/v1/tenants/{tid}/dashboard/departments` | any | department heatmap |
-| `GET  /api/v1/tenants/{tid}/dashboard/campaigns` | any | per-campaign funnel |
-| `GET  /api/v1/tenants/{tid}/dashboard/employees` | any | ranked employee list |
-| `GET  /api/v1/tenants/{tid}/dashboard/employees/{eid}` | any | drill-down + breakdown |
-| `POST /api/v1/tenants/{tid}/campaigns/{cid}/link` | operator/admin | link a GoPhish campaign id |
-| `GET/POST/PATCH/DELETE .../manage/campaigns` | operator/admin | campaign management |
-| `GET/POST/PATCH/DELETE .../manage/employees` (+ `/import`) | operator/admin | roster management + CSV import |
-| `GET/POST/PATCH/DELETE .../manage/users` (+ `/reset-password`) | org_admin | console user management |
-| `GET  .../manage/export/employees.csv` | any (dept-scoped) | export risk scores as CSV |
-| `POST /api/v1/integrations/gophish/webhook` | signed | receive GoPhish events (see integration guide) |
+| Group | Representative endpoints |
+|---|---|
+| Auth | `POST /auth/login` |
+| Dashboards (read) | `GET /tenants/{t}/dashboard/{summary·departments·campaigns·employees·employees/{id}·trend}` |
+| Management | `/tenants/{t}/manage/{campaigns·employees·users}` · CSV import/export · `/settings` |
+| Directory sync | `/tenants/{t}/manage/integration/directory/{entra·ldap}` — test · preview · import |
+| GoPhish control | `/tenants/{t}/manage/gophish/{config·status·campaigns·sync·group·launch·complete·delete}` |
+| Portal signals | `/tenants/{t}/portal/employees` — read scores · risk-floor · in-person mark |
+| Ingestion (public) | `POST /integrations/gophish/webhook` · `POST /integrations/beacon/events` |
 
-Roles: `super_admin`, `org_admin`, `operator`, `dept_viewer` (restricted
-to their department). CSV columns:
-`campaign_id,employee_id,event_type,value,breached,occurred_at` (last three
-optional). Sample: `backend/data/sample_events.csv`.
+The authoritative, always-current list is the interactive OpenAPI at `/docs`. Roles:
+`super_admin`, `org_admin`, `operator`, `dept_viewer` (restricted to their department).
 
 ## The scoring model
 
-Three layers plus two secondary metrics and an org overlay. Every constant
-lives in `backend/app/scoring/constants.py` for easy re-calibration.
+Three layers plus two secondary metrics and an org overlay. Every constant lives in
+`backend/app/scoring/constants.py` for easy re-calibration.
 
-1. **Compromise Depth (CD)** — cumulative points for how far a target went
-   in one campaign (opened 2, clicked 15, dwell 5, field-focus 5, typed 10,
-   submitted 30, download 15, chatbot up to 30, disclosure 15), capped at
-   100. Reporting is protective: before a click it zeroes the campaign and
-   applies a small negative credit; after a click it damps depth to 40%.
-2. **Tier coefficient** — `r = CD × T`. The headline **HRS** uses a
-   *severity* weighting (Tier-3 hardest lure = 1.6, most dangerous to fall
-   for). The secondary **Susceptibility Index** re-weights the same events
-   *inverted* (Tier-1 easiest lure = 1.4) — "how easily fooled" — surfacing
-   a different population and different training needs.
-3. **Decayed aggregate** — `HRS = Σ(r·w)/Σ(w)` with a 90-day half-life,
-   normalised to 0–100 and banded (Low / Moderate / High / Critical).
+1. **Compromise Depth (CD)** — cumulative points for how far a target went in one
+   campaign (opened 2, clicked 15, dwell 5, field-focus 5, typed 10, submitted 30,
+   download 15, chatbot up to 30, disclosure 15), capped at 100. Reporting is
+   protective: before a click it zeroes the campaign and applies a small negative
+   credit; after a click it damps depth to 40%.
+2. **Tier coefficient** — `r = CD × T`. The headline **HRS** uses a *severity*
+   weighting (Tier-3 hardest lure = 1.6, most dangerous to fall for). The secondary
+   **Susceptibility Index** re-weights the same events *inverted* (Tier-1 easiest
+   lure = 1.4) — "how easily fooled" — surfacing a different population.
+3. **Decayed aggregate** — a 90-day half-life, normalised to 0–100 and banded
+   (Low / Moderate / High / Critical). A per-employee `risk_floor` set by the portal
+   can raise — never lower — the score for freshly-onboarded staff.
 
-Secondary: **Penetration ratio** = depth reached ÷ deepest reachable for
-that vector (cross-vector fairness). Overlay: **Org-risk** =
-`HRS × role_sensitivity` (Exec 2.0 … Staff 1.0), kept *separate* from the
-individual HRS so titles prioritise attention without penalising people.
+Secondary: **Penetration ratio** = depth reached ÷ deepest reachable for that vector.
+Overlay: **Org-risk** = `HRS × role_sensitivity` (Exec 2.0 … Staff 1.0), kept
+*separate* from the individual HRS so titles prioritise attention without penalising
+people.
+
+## Documentation
+
+| Doc | What it covers |
+|---|---|
+| `docs/00_START_HERE.html` | clickable index of everything below |
+| `docs/PhishAwareness_Report.docx` / `.pdf` | full technical report (26 pp) |
+| `docs/PhishAwareness_Deck.pptx` | defence slide deck (25 slides) |
+| `docs/PhishAwareness_Executive_Summary.docx` | plain-language summary |
+| `docs/PORTAL_GUIDE.md` | the Awareness & Remediation Portal |
+| `docs/INTEGRATIONS_GUIDE.md` | directory sync (Entra/LDAP) + GoPhish control |
+| `SECURITY.md` | the secure-coding review and hardening |
+| `docs/Administration.md` | admin, migrations, calibration |
+| `docs/Evaluation.md` | evaluation plan & results |
+| `docs/Capstone2_Spec.md` | the locked design spec |
 
 ## Repository layout
 
 ```
-docs/Capstone2_Spec.md                          ← the locked design spec
-docs/Administration.md                           ← admin, migrations, calibration
-docs/GoPhish_Integration.md                      ← connect the simulation engine
-docs/Evaluation.md                               ← evaluation plan & results
+setup.bat / setup.ps1        one-click Windows install (Python, Node, GoPhish, deps)
+Start-PhishAwareness.bat     launch API + console + portal (+ GoPhish)
 backend/app/
-  scoring/     constants.py engine.py service.py persist.py   ← the model
-  synthetic/   generator.py                                   ← fake events
-  db/          base.py models.py                              ← schema (11 tables)
-  api/         schemas.py routes.py security.py               ← ingestion + auth
-               routes_auth.py routes_dashboard.py             ← login + 5 views
-               routes_manage.py                               ← campaigns/roster/users/export
-  integrations/ gophish_webhook.py + beacon.py                 ← GoPhish adapter + landing beacon
-instrumentation/ beacon.js + example_landing.html               ← metadata-only landing instrumentation
-  tests/       test_scoring/api/eval/integrations/manage.py   ← 45 tests
-backend/eval/  scenarios.py tracking_accuracy.py email_realism.py
-backend/migrations/  env.py versions/                         ← Alembic
-backend/scripts/  run_synthetic.py  run_eval.py
-frontend/src/  App.jsx api.js styles.css components/*.jsx     ← React console
-.github/workflows/ci.yml   docker-compose.yml   LICENSE
+  scoring/       constants.py engine.py service.py persist.py   the model
+  synthetic/     generator.py                                    synthetic events
+  db/            base.py models.py                               schema
+  api/           routes*.py security*.py schemas.py uploads.py ratelimit.py
+  integrations/  gophish_webhook.py gophish_sync.py gophish_admin.py
+                 entra.py ldap_dir.py beacon.py                  webhook / sync / directory
+  tests/         73 backend tests
+backend/eval/    scenarios.py tracking_accuracy.py email_realism.py
+backend/migrations/   Alembic migrations
+frontend/src/    App.jsx api.js components/*.jsx                 React console
+portal/app/      main.py routes_admin.py routes_employee.py      remediation portal
+                 remediation.py ticket.py pa_client.py static/   (13 portal tests)
+instrumentation/ beacon.js example_landing.html
+docs/            report, deck, summary, guides, diagrams
+.github/workflows/ci.yml     docker-compose.yml     SECURITY.md
 ```
-
-## Evaluation
-
-`python backend/scripts/run_eval.py` runs three evaluations:
-
-- **Score-sanity** (automated gate): 9 scripted scenarios with expected
-  orderings — depth monotonicity, tier severity, susceptibility inversion,
-  submitted-T1 > clicked-T3, reporting protective, recency decay,
-  penetration fairness, org-overlay separation, band boundaries. Fails the
-  process on any regression, so it's safe to re-run after tuning constants.
-- **Tracking accuracy** (scaffold): precision/recall/F1 of captured vs
-  ground-truth events. Drop in logs from scripted QA runs to validate your
-  simulator's tracker.
-- **Email realism** (scaffold): aggregates a blind rater panel
-  (`backend/eval/templates/realism_ratings_template.csv`) into mean realism,
-  detection rate, and false-alarm rate.
-
-## Two calibration notes to review together
-
-Both stem from HRS being a *decay-weighted average* per the locked spec —
-they're faithful to the formula, not bugs, but worth a decision before the
-model is presented:
-
-1. **Distribution skews Low.** One severe failure is diluted by campaigns a
-   person ignored, so most people sit in Low. If you'd rather a single
-   credential submission stand out, the headline could lean toward
-   peak/recent risk instead of a pure average.
-2. **A lone campaign doesn't decay.** The `Σ(r·w)/Σ(w)` ratio cancels the
-   weight when there's only one campaign, so an employee's single old
-   failure stays at full value until newer evidence arrives. Reasonable
-   ("no newer evidence, so the old evidence stands"), but if you want scores
-   to fade toward a neutral baseline over time regardless, that's a change
-   to make deliberately.
-
-Every knob is in `constants.py`; nothing downstream hard-codes them.
-
-## The phishing engine (out of scope here, by design)
-
-Use **GoPhish** (MIT) for authorised simulation sending and tracking, or the
-team's own consented setup. The included adapter
-(`/api/v1/integrations/gophish/webhook`) receives GoPhish's event webhooks
-and feeds them into the scoring pipeline, **discarding any captured
-credential payload** — it records only that a submission occurred. Full
-setup, event mapping, and hardening steps are in
-**`docs/GoPhish_Integration.md`**. This platform scores real events exactly
-the way it scores the synthetic ones.
