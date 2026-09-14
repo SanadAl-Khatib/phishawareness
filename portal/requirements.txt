@@ -1,4 +1,4 @@
-# Awareness & Remediation Portal — runtime dependencies.
+# Awareness & Remediation Portal - runtime dependencies.
 # (Compatible with the PhishAwareness backend venv, which already has these.)
 fastapi>=0.111
 uvicorn[standard]>=0.30
