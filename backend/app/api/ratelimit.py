@@ -3,7 +3,7 @@ Lightweight per-IP rate limiting for sensitive endpoints (auth + public
 ingestion). Fixed 60-second window, in-memory. Dependency-free and disabled
 by default (RATE_LIMIT_PER_MINUTE = 0) so local/dev/test are unaffected; set
 the env var in production. For multi-node deployments swap the in-memory
-store for Redis — the middleware boundary stays the same.
+store for Redis - the middleware boundary stays the same.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             window[:] = [t for t in window if t > cutoff]
             if len(window) >= limit:
                 return JSONResponse(
-                    {"detail": "rate limit exceeded — try again shortly"},
+                    {"detail": "rate limit exceeded - try again shortly"},
                     status_code=429,
                 )
             window.append(now)

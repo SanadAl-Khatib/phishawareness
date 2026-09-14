@@ -1,7 +1,7 @@
 """
 Authentication & authorization for the dashboard API.
 
-This is the *platform's own* admin auth — hashed operator logins for the
+This is the *platform's own* admin auth - hashed operator logins for the
 console. It has nothing to do with phishing credential capture; no target
 credential is ever involved.
 

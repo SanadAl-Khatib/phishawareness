@@ -72,16 +72,16 @@ def main():
     # --- one worked example (explainability)
     worked_id, worked = ranked[0]
     e = id_to_emp[worked_id]
-    print(f"\nWorked example — {e.full_name} ({e.job_title}):")
+    print(f"\nWorked example - {e.full_name} ({e.job_title}):")
     print(f"  {worked.summary}")
     for cs in sorted(worked.campaign_scores,
                      key=lambda c: c.campaign_risk_severity, reverse=True)[:4]:
-        print(f"   • Tier-{cs.tier} {cs.vector}: depth {cs.compromise_depth:.0f}, "
+        print(f"   - Tier-{cs.tier} {cs.vector}: depth {cs.compromise_depth:.0f}, "
               f"risk {cs.campaign_risk_severity:.0f}, "
               f"penetration {cs.penetration_ratio:.0%}")
         print(f"       {', '.join(cs.reasons)}")
 
-    print("\nOK — full pipeline ran (schema → synthetic events → scoring).\n")
+    print("\nOK - full pipeline ran (schema -> synthetic events -> scoring).\n")
 
 
 if __name__ == "__main__":

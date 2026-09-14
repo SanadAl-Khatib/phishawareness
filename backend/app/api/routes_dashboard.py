@@ -1,5 +1,5 @@
 """
-Dashboard read API (Stage 4) — the five views, role-scoped.
+Dashboard read API (Stage 4) - the five views, role-scoped.
 
 Access model:
   * super_admin / org_admin / operator : whole tenant
@@ -265,7 +265,7 @@ def employee_detail(tenant_id: str, employee_id: str,
 # The engine is deterministic and takes an `as_of`, so a trend is just the
 # same scoring evaluated at several past dates. Decay (90-day half-life) means
 # older failures weigh less at each point, which is exactly the "improvement
-# lowers the score" behaviour we want to show — no historical snapshot table
+# lowers the score" behaviour we want to show - no historical snapshot table
 # required.
 from datetime import datetime, timedelta, timezone   # noqa: E402
 from app.scoring.service import score_tenant_from_db  # noqa: E402

@@ -4,7 +4,7 @@ Security response headers.
 The backend serves a JSON API only (the console SPA is served separately), so
 we can lock the Content-Security-Policy right down to `default-src 'none'`.
 The interactive API docs (/docs, /redoc) load their assets from a CDN, so they
-are exempted from the strict CSP in development — and disabled entirely in
+are exempted from the strict CSP in development - and disabled entirely in
 production (see main.py). HSTS is emitted only in production, where the app is
 assumed to sit behind TLS.
 """

@@ -3,7 +3,7 @@ On-prem Active Directory directory sync over LDAP.
 
 Binds with a read-only service account and searches for users, then upserts
 them into the roster (idempotent by email). Reads directory METADATA only
-(name, mail, department, title, office) — never anyone's password. This is the
+(name, mail, department, title, office) - never anyone's password. This is the
 alternative to the Entra (Azure AD) path for organizations running on-prem AD.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ _ATTRS = ["displayName", "mail", "userPrincipalName", "department", "title",
 
 
 def resolve_conn(tenant):
-    """(uri, bind_dn, bind_password, base_dn, user_filter) — tenant overrides
+    """(uri, bind_dn, bind_password, base_dn, user_filter) - tenant overrides
     then env defaults."""
     uri = getattr(tenant, "ldap_uri", None) or settings.LDAP_URI or ""
     bind_dn = getattr(tenant, "ldap_bind_dn", None) or settings.LDAP_BIND_DN or ""

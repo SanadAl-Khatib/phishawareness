@@ -1,6 +1,6 @@
 # Evaluation Plan & Results
 
-AI-Powered Phishing Awareness & Risk-Scoring Platform — Capstone 2.
+AI-Powered Phishing Awareness & Risk-Scoring Platform - Capstone 2.
 
 This document defines how the platform is evaluated, the metrics used, how
 to reproduce every result, and the current findings. It is written to drop
@@ -14,15 +14,15 @@ The build has three claims that need evidence, each mapped to an evaluation:
 
 | # | Claim | Evaluation | Type |
 |---|-------|------------|------|
-| E1 | The risk score is **valid** — it orders people the way a security team would expect, and behaves sensibly as behaviour and difficulty vary. | Score-sanity scenarios | Automated |
-| E2 | The **tracking** the score depends on is accurate — recorded events match what recipients actually did. | Tracking-accuracy study | Semi-automated (needs QA runs) |
+| E1 | The risk score is **valid** - it orders people the way a security team would expect, and behaves sensibly as behaviour and difficulty vary. | Score-sanity scenarios | Automated |
+| E2 | The **tracking** the score depends on is accurate - recorded events match what recipients actually did. | Tracking-accuracy study | Semi-automated (needs QA runs) |
 | E3 | The simulated lures are **realistic** enough to elicit representative behaviour. | Blind rater panel | Human study |
 
 A fourth, supporting line of evidence is ordinary **software correctness**:
 32 automated tests over the schema, scoring engine, API, access control,
 and the GoPhish adapter.
 
-## 2. E1 — Scoring validity (score-sanity)
+## 2. E1 - Scoring validity (score-sanity)
 
 ### Method
 Because there is no labelled ground-truth "true risk" for a person, we
@@ -33,24 +33,24 @@ a known expected ordering, and check the engine honours them. This also
 guards against regressions whenever the scoring constants are re-tuned.
 
 ### Scenarios and what each proves
-1. **Depth monotonicity** — going further in a campaign never lowers risk.
-2. **Tier severity ordering** — at equal depth, a harder lure (Tier 3)
+1. **Depth monotonicity** - going further in a campaign never lowers risk.
+2. **Tier severity ordering** - at equal depth, a harder lure (Tier 3)
    scores higher than an easier one (severity view).
-3. **Susceptibility inversion** — the secondary index inverts this: being
+3. **Susceptibility inversion** - the secondary index inverts this: being
    fooled by an *easy* lure signals higher susceptibility.
-4. **Submitted-T1 outranks Clicked-T3** — depth dominates tier, so
+4. **Submitted-T1 outranks Clicked-T3** - depth dominates tier, so
    submitting credentials to an easy lure is worse than merely clicking a
    hard one. (The headline decision the model encodes.)
-5. **Reporting is protective** — reporting before clicking yields zero
+5. **Reporting is protective** - reporting before clicking yields zero
    compromise and sits below any real engagement.
-6. **Recency decay** — with identical events, the person whose *severe*
+6. **Recency decay** - with identical events, the person whose *severe*
    failure is recent scores higher than one whose severe failure is old.
-7. **Penetration fairness** — a click on a link-only lure is 100% of that
+7. **Penetration fairness** - a click on a link-only lure is 100% of that
    vector's reachable depth, while the same click on a credential lure is
    far short of its ceiling.
-8. **Org-overlay separation** — role changes org-priority but not the
+8. **Org-overlay separation** - role changes org-priority but not the
    individual HRS (identical behaviour ⇒ identical HRS).
-9. **Band boundaries** — scores map to the correct Low/Moderate/High/
+9. **Band boundaries** - scores map to the correct Low/Moderate/High/
    Critical bands at the boundary values.
 
 ### Metric
@@ -81,7 +81,7 @@ average: the distribution skews Low (a single severe failure is diluted by
 ignored campaigns), and a lone campaign does not decay over time. Both are
 faithful to the agreed formula and are tunable in `constants.py`.
 
-## 3. E2 — Tracking accuracy
+## 3. E2 - Tracking accuracy
 
 ### Method
 The score is only as trustworthy as its inputs, so the tracker is validated
@@ -96,7 +96,7 @@ the same stage collapse to one, so we measure **stage detection**, not raw
 counts.
 
 ### Metrics
-Precision, recall, and F1 — overall and per event type — where a false
+Precision, recall, and F1 - overall and per event type - where a false
 negative is a real action the tracker missed and a false positive is an
 event it reported that didn't happen (e.g. a prefetch/scanner open).
 
@@ -108,9 +108,9 @@ cd backend && python -m eval.tracking_accuracy
 ```
 
 ### Status
-Harness verified on synthetic logs (demo: overall P/R/F1 ≈ 0.86 with one
+Harness verified on synthetic logs (demo: overall P/R/F1 ~ 0.86 with one
 injected miss and one spurious open; `clicked` recall 0.50 from the missed
-click). **Field numbers to be collected during the Oct 2026–Feb 2027 QA
+click). **Field numbers to be collected during the Oct 2026-Feb 2027 QA
 runs** and pasted into the results table below.
 
 ### Threats to validity
@@ -119,18 +119,18 @@ inflate opens; blocked images suppress them), so `opened` precision/recall
 will be the weakest and should be reported with that caveat. Click/submit
 are far more reliable and matter more to the score.
 
-## 4. E3 — Email realism
+## 4. E3 - Email realism
 
 ### Method
 A **blind rater panel**: assemble a set mixing genuine corporate emails and
 simulated lures across tiers. Raters, blind to which is which, (a) rate each
-for believability on a 1–5 scale and (b) guess whether it is a simulation.
+for believability on a 1-5 scale and (b) guess whether it is a simulation.
 
 ### Metrics
-- **Mean realism** (1–5), overall and for simulations vs real emails.
-- **Detection rate** — how often raters correctly flag a simulation
+- **Mean realism** (1-5), overall and for simulations vs real emails.
+- **Detection rate** - how often raters correctly flag a simulation
   (lower ⇒ more convincing).
-- **False-alarm rate** — how often raters flag a *real* email as simulated
+- **False-alarm rate** - how often raters flag a *real* email as simulated
   (contextualises detection: if raters call everything a sim, a low
   detection rate is meaningless).
 
@@ -158,7 +158,7 @@ strongly affect detection; report N and recruitment. Realism is a proxy for
 
 - **17** scoring-engine tests (depth, tiers, decay, penetration, org
   overlay, explainability).
-- **7** API/auth tests (seed→login→ingest→recompute→dashboard, RBAC, the
+- **7** API/auth tests (seed->login->ingest->recompute->dashboard, RBAC, the
   credential-rejection guardrail on JSON and CSV, departmental-viewer
   scoping).
 - **4** evaluation-harness tests.
@@ -176,10 +176,10 @@ cd backend && python -m pytest app/tests -q
 |-----------|--------|--------|--------|
 | E1 Scoring validity | scenarios passing | 9 / 9 | **9 / 9 ✅** |
 | Software correctness | tests passing | all | **32 / 32 ✅** |
-| E2 Tracking accuracy | click/submit F1 | ≥ 0.95 | _QA run pending_ |
+| E2 Tracking accuracy | click/submit F1 | >= 0.95 | _QA run pending_ |
 | E2 Tracking accuracy | open F1 | report w/ caveat | _QA run pending_ |
-| E3 Realism | mean realism (sims) | ≥ 3.5 / 5 | _panel pending_ |
-| E3 Realism | detection rate | ≤ 0.5 | _panel pending_ |
+| E3 Realism | mean realism (sims) | >= 3.5 / 5 | _panel pending_ |
+| E3 Realism | detection rate | <= 0.5 | _panel pending_ |
 
 ## 7. Reproducing everything at once
 

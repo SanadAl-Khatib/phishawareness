@@ -2,7 +2,7 @@
 
 A **separate service** that complements the PhishAwareness measurement platform.
 It gives employees non-skippable training + exams and org admins a place to
-publish policies and watch remediation — and it drives the automatic
+publish policies and watch remediation - and it drives the automatic
 consequences of a high risk score by talking to PhishAwareness **over its REST
 API** (no shared database).
 
@@ -15,15 +15,15 @@ API** (no shared database).
 
 ## What it does
 
-* **Sign-up → onboarding → Moderate baseline.** A new employee registers, must
+* **Sign-up -> onboarding -> Moderate baseline.** A new employee registers, must
   complete mandatory awareness training (non-skippable lesson dwell + a passed
   exam), and only then does the portal push a **Moderate risk floor** into
   PhishAwareness for that person.
-* **Failure or new policy → remediation (automatic).** When PhishAwareness shows
+* **Failure or new policy -> remediation (automatic).** When PhishAwareness shows
   a person has slipped to **High/Critical**, or an admin publishes a new policy,
-  the portal auto-assigns remediation training — escalating along a ladder
-  (standard → extended) on repeat failures. This is fully automatic for High.
-* **Stuck too long → in-person + ticket.** If someone stays High/Critical past
+  the portal auto-assigns remediation training - escalating along a ladder
+  (standard -> extended) on repeat failures. This is fully automatic for High.
+* **Stuck too long -> in-person + ticket.** If someone stays High/Critical past
   the configured tolerance, the portal (a) sets a **"needs in-person awareness"**
   mark on that employee in PhishAwareness, and (b) sends a structured JSON
   **ticket** to a webhook you configure (Jira-ready). The portal only sends the
@@ -49,16 +49,16 @@ set PA_BASE_URL=http://127.0.0.1:8000
 
 Then open **http://localhost:8100**:
 
-* **Administrator** → sign in with your **PhishAwareness** operator/admin login
+* **Administrator** -> sign in with your **PhishAwareness** operator/admin login
   (the portal verifies it against PhishAwareness and wires the connection).
-* **Employee** → "Create account" and start training.
+* **Employee** -> "Create account" and start training.
 
 `Start-PhishAwareness.bat` in the project root starts everything (API, web,
 portal, GoPhish) in one double-click.
 
 ## Configuration
 
-All optional — the admin can also set the PhishAwareness connection from the
+All optional - the admin can also set the PhishAwareness connection from the
 in-app **Settings** screen. See `.env.example`.
 
 | Variable | Default | Meaning |
@@ -86,4 +86,4 @@ in-person escalation + ticket) without a live backend.
 Like the measurement platform, the portal is **defensive only**. It stores no
 lure content and no simulation credentials. Its link to PhishAwareness is three
 signals: read a risk score, push a baseline floor, and raise/clear an in-person
-mark — all metadata.
+mark - all metadata.

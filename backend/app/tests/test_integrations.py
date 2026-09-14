@@ -2,7 +2,7 @@
 GoPhish webhook adapter tests.
 
 Verifies signature validation, event mapping, the campaign-link flow, and
-— most importantly — that a "Submitted Data" event with a captured
+- most importantly - that a "Submitted Data" event with a captured
 credential payload results in a `submitted` event with NO credential stored
 anywhere.
 """
@@ -154,7 +154,7 @@ def _set_tenant_webhook_secret(tenant_id, secret):
 
 def test_per_tenant_webhook_secret_enforced(client):
     """A tenant's own rotated webhook secret (Manage -> Integration) is what the
-    webhook verifies against — not just the server-wide env secret."""
+    webhook verifies against - not just the server-wide env secret."""
     body = _seed(client)
     tid = body["tenant_id"]
     tok = _op_token(client, body)

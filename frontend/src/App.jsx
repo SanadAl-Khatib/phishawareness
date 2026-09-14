@@ -81,14 +81,14 @@ export default function App() {
         <button className="ghost-btn" onClick={doExport} title="Export risk scores as CSV">⬇ Export</button>
         {canRecompute && (
           <button className="ghost-btn" onClick={doRecompute} disabled={recomputing} title="Recompute scores from the latest events">
-            {recomputing ? <><span className="spinner" />Recomputing…</> : "↻ Recompute"}
+            {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute"}
           </button>
         )}
         <div className="who">
           <div className="email">{session.email}</div>
           <div className="role">
             {(session.role || "").replace("_", " ")}
-            {session.department_scope ? ` · ${session.department_scope}` : ""}
+            {session.department_scope ? ` - ${session.department_scope}` : ""}
           </div>
         </div>
         <button className="ghost-btn" onClick={signOut}>Sign out</button>

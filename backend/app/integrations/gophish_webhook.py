@@ -7,12 +7,12 @@ recipient event. This endpoint receives those events and translates their
 the same scoring pipeline as the synthetic demo.
 
 SAFETY: GoPhish's "Submitted Data" event includes a `details.payload`
-object containing the actual form fields the target typed — i.e. captured
+object containing the actual form fields the target typed - i.e. captured
 credentials. This adapter parses the event only far enough to know *which
 stage* was reached and **discards that payload entirely**. It records only
 that a submission occurred; no submitted value is ever read into a variable
 that is stored. (Best practice: also disable "Capture Passwords" in GoPhish
-itself — see docs/GoPhish_Integration.md.)
+itself - see docs/GoPhish_Integration.md.)
 
 GoPhish webhook payload (confirmed against the GoPhish user guide):
     { "campaign_id": 3, "email": "...", "time": "...",
@@ -148,7 +148,7 @@ async def gophish_webhook(
         event_type=event_type, value=None,
         breached=None,  # HIBP determination is out-of-band; never from GoPhish
         occurred_at=occurred_at,
-        # metadata records provenance only — NEVER the submitted form data
+        # metadata records provenance only - NEVER the submitted form data
         event_metadata={"source": "gophish", "gophish_rid": rid,
                         "gophish_event": message},
     ))

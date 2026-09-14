@@ -71,19 +71,19 @@ export default function People({ tenantId, onSelect, refreshKey }) {
     }
   };
 
-  if (err) return <div className="center-msg">Couldn’t load people: {err}</div>;
-  if (!rows) return <div className="center-msg"><span className="spinner" />Loading people…</div>;
+  if (err) return <div className="center-msg">Couldn't load people: {err}</div>;
+  if (!rows) return <div className="center-msg"><span className="spinner" />Loading people...</div>;
 
   const sortLabel = COLS.find((c) => c.key === sortKey)?.label || "HRS";
 
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2>People · sorted by {sortLabel} ({sortDir})</h2>
+        <h2>People - sorted by {sortLabel} ({sortDir})</h2>
         <div className="filters">
           <input
             className="input"
-            placeholder="Search name / title…"
+            placeholder="Search name / title..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             style={{ width: 170 }}
@@ -129,7 +129,7 @@ export default function People({ tenantId, onSelect, refreshKey }) {
               <tr key={r.employee_id} onClick={() => onSelect(r.employee_id)}>
                 <td className="name">{r.full_name}</td>
                 <td className="dim">{r.department}</td>
-                <td className="role-cell">{r.seniority_level || "—"}</td>
+                <td className="role-cell">{r.seniority_level || "-"}</td>
                 <td className="num">{r.hrs}</td>
                 <td><BandChip band={r.hrs_band} /></td>
                 <td className="num dim">{r.susceptibility_index}</td>

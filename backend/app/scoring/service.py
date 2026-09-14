@@ -37,7 +37,7 @@ VALID_AGGREGATIONS = ("average", "peak", "blend")
 def resolve_scoring_settings(tenant=None) -> tuple[str, float]:
     """Effective (aggregation, blend_alpha) for a tenant.
 
-    A tenant may override the server default from Manage → Settings; a NULL
+    A tenant may override the server default from Manage -> Settings; a NULL
     column means "inherit the env default". Invalid stored values fall back
     to the default rather than raising, so scoring can never be wedged by a
     bad setting.

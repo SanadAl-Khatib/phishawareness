@@ -1,7 +1,7 @@
 """
 Tests for the two new operator integrations:
-  * Entra (Azure AD) directory sync  — mocked Microsoft Graph
-  * GoPhish full campaign lifecycle   — mocked GoPhish REST API
+  * Entra (Azure AD) directory sync  - mocked Microsoft Graph
+  * GoPhish full campaign lifecycle   - mocked GoPhish REST API
 
 Both mock only the network boundary, so the real mapping, upsert, linking,
 guardrail and RBAC logic is exercised.

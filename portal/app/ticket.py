@@ -1,7 +1,7 @@
 """
 Outbound ticket integration. The portal only SENDS a structured JSON envelope
 to a webhook the org configures (e.g. a Jira automation inbound webhook). What
-happens to the ticket afterwards is entirely the org's business — we log the
+happens to the ticket afterwards is entirely the org's business - we log the
 attempt and the response, and stop there.
 """
 from __future__ import annotations

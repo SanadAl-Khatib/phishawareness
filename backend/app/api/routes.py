@@ -48,7 +48,7 @@ def _audit(db: Session, tenant_id, action, detail=None):
 @router.post("/seed/synthetic", response_model=s.SeedResult)
 def seed_synthetic(req: s.SeedRequest, db: Session = Depends(get_db)):
     """Create a full synthetic tenant (employees, campaigns, targets, events)
-    plus demo console users. Generates event metadata only — nothing is
+    plus demo console users. Generates event metadata only - nothing is
     sent, cloned, or captured. Dev/demo convenience; disabled in production."""
     from app.config import settings
     if settings.is_production():

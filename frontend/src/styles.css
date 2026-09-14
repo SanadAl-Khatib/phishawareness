@@ -1,5 +1,5 @@
 /* ============================================================
-   Phishing Risk Console — instrument-panel design system.
+   Phishing Risk Console - instrument-panel design system.
    Saturated colour is reserved for the risk bands (colour = data).
    Brand accent is periwinkle; the base is cool ink slate.
    ============================================================ */
@@ -16,10 +16,10 @@
   --text-dim: #9aa7bb;
   --text-faint: #667487;
 
-  --brand: #7b8bff;      /* periwinkle — interactive/brand only */
+  --brand: #7b8bff;      /* periwinkle - interactive/brand only */
   --brand-dim: #3a4590;
 
-  /* risk bands — the ONLY saturated hues, and they mean something */
+  /* risk bands - the ONLY saturated hues, and they mean something */
   --low: #38b892;
   --moderate: #e2b23f;
   --high: #e8863f;

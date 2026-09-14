@@ -51,7 +51,7 @@ export default function ManageCampaigns({ tenantId }) {
         <h2>Campaigns</h2>
         <div className="section-actions">
           <button className="btn btn-xs" onClick={() => setShowForm((v) => !v)}>
-            {showForm ? "Cancel" : "＋ New campaign"}
+            {showForm ? "Cancel" : "+ New campaign"}
           </button>
         </div>
       </div>
@@ -67,9 +67,9 @@ export default function ManageCampaigns({ tenantId }) {
             <div className="form-field">
               <label>Tier</label>
               <select value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
-                <option value={1}>Tier 1 — generic</option>
-                <option value={2}>Tier 2 — role-based</option>
-                <option value={3}>Tier 3 — manager impersonation</option>
+                <option value={1}>Tier 1 - generic</option>
+                <option value={2}>Tier 2 - role-based</option>
+                <option value={3}>Tier 3 - manager impersonation</option>
               </select>
             </div>
             <div className="form-field">
@@ -86,7 +86,7 @@ export default function ManageCampaigns({ tenantId }) {
           </div>
           <div className="form-actions">
             <button className="btn btn-primary" disabled={busy || !form.name} onClick={submit}>
-              {busy ? "Creating…" : "Create campaign"}
+              {busy ? "Creating..." : "Create campaign"}
             </button>
           </div>
         </div>
@@ -96,7 +96,7 @@ export default function ManageCampaigns({ tenantId }) {
 
       <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
         {!rows ? (
-          <div className="center-msg"><span className="spinner" />Loading…</div>
+          <div className="center-msg"><span className="spinner" />Loading...</div>
         ) : (
           <table className="table">
             <thead>
@@ -120,7 +120,7 @@ export default function ManageCampaigns({ tenantId }) {
                   </td>
                   <td className="num dim">{c.targets}</td>
                   <td className="num dim">{c.events}</td>
-                  <td className="dim mono" style={{ fontSize: 12 }}>{c.external_ref || "—"}</td>
+                  <td className="dim mono" style={{ fontSize: 12 }}>{c.external_ref || "-"}</td>
                   <td className="actions">
                     <button className="btn btn-xs btn-danger" onClick={() => remove(c.id, c.name)}>Delete</button>
                   </td>

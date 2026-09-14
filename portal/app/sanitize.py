@@ -2,7 +2,7 @@
 Minimal allowlist HTML sanitizer for admin-authored lesson / policy content.
 
 Portal admins are trusted (verified against PhishAwareness), but content they
-paste is later rendered into other employees' browsers, so — defence in depth —
+paste is later rendered into other employees' browsers, so - defence in depth -
 we allowlist a small set of formatting tags and drop everything else: scripts,
 iframes, style, event-handler attributes, and javascript: links. Text is HTML-
 escaped. Parsing is done with the stdlib HTMLParser (not regex), so it is not

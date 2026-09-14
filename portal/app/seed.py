@@ -34,8 +34,8 @@ MODULES = [
         "lesson_html": """
 <h3>Why this matters</h3>
 <p>Most breaches begin with a person, not a server. Attackers phish because it
-is cheaper than hacking software. Your everyday habits — checking who really
-sent a message, slowing down on urgent requests, verifying before you click —
+is cheaper than hacking software. Your everyday habits - checking who really
+sent a message, slowing down on urgent requests, verifying before you click -
 are the control that stops them.</p>
 <h3>The four habits</h3>
 <ul>
@@ -43,8 +43,8 @@ are the control that stops them.</p>
 name. Hover links to see where they truly go.</li>
 <li><b>Distrust urgency.</b> "Act now or your account is closed" is a pressure
 tactic. Real processes give you time.</li>
-<li><b>Verify out-of-band.</b> For anything sensitive — payments, credentials,
-data — confirm through a known channel you looked up yourself.</li>
+<li><b>Verify out-of-band.</b> For anything sensitive - payments, credentials,
+data - confirm through a known channel you looked up yourself.</li>
 <li><b>Report early.</b> Reporting a suspicious email quickly protects everyone,
 and is never penalised.</li>
 </ul>
@@ -60,14 +60,14 @@ and is never penalised.</li>
                "Urgency is a manipulation tactic; verify out-of-band."),
             _q(1, "The display name says 'IT Service Desk' but the address is "
                   "it-desk@mail-verify-login.com. This is:",
-               ["Fine — the display name is what matters",
+               ["Fine - the display name is what matters",
                 "A likely look-alike/spoofed sender to distrust",
                 "Proof it is internal",
                 "Only a problem if there is an attachment"], 1,
                "Judge the real address and domain, not the display name."),
             _q(2, "Hovering a link shows a different domain than the text. You "
                   "should:",
-               ["Click — the text is what counts",
+               ["Click - the text is what counts",
                 "Not click; the mismatch is a red flag",
                 "Copy it into your browser instead",
                 "Click only if it uses https"], 1,
@@ -100,11 +100,11 @@ MODULES += [
         "lesson_html": """
 <h3>What tripped you up</h3>
 <p>You interacted with a simulated phishing message. That is exactly what this
-programme is for — to practise safely. Let us turn it into a habit.</p>
+programme is for - to practise safely. Let us turn it into a habit.</p>
 <h3>Red flags, concretely</h3>
 <ul>
 <li><b>Mismatched sender / look-alike domain</b> (paypa1.com, micros0ft-support).</li>
-<li><b>Unexpected authentication prompts</b> — "re-enter your password to
+<li><b>Unexpected authentication prompts</b> - "re-enter your password to
 continue". Legitimate systems rarely email you to re-log-in via a link.</li>
 <li><b>Attachments you did not expect</b>, especially asking you to "enable
 content" or macros.</li>
@@ -112,7 +112,7 @@ content" or macros.</li>
 </ul>
 <h3>What to do instead</h3>
 <p>Stop, hover, check the domain. If it claims to be internal, open the app or
-site yourself from a bookmark — never from the email's link. Report it.</p>
+site yourself from a bookmark - never from the email's link. Report it.</p>
 """,
         "questions": [
             _q(0, "A message asks you to 'verify your mailbox' by entering your "
@@ -147,7 +147,7 @@ site yourself from a bookmark — never from the email's link. Report it.</p>
         "resource_url": R_OUCH,
         "lesson_html": """
 <h3>When the attacker knows your name</h3>
-<p>Targeted (spear) phishing uses real details — your manager's name, a live
+<p>Targeted (spear) phishing uses real details - your manager's name, a live
 project, a plausible deadline. It can be flawless on the surface, so the eye is
 not enough. <b>Process</b> is the defence.</p>
 <h3>Process beats polish</h3>
@@ -156,9 +156,9 @@ not enough. <b>Process</b> is the defence.</p>
 channel (a phone number you already have), regardless of how real the email
 looks. This defeats Business Email Compromise.</li>
 <li><b>Requests from 'the CEO' that are urgent and secret</b> are a classic BEC
-pattern — authority + urgency + secrecy.</li>
+pattern - authority + urgency + secrecy.</li>
 <li><b>Ask "does this fit our process?"</b> If a request skips the normal steps,
-that is the signal — not the spelling.</li>
+that is the signal - not the spelling.</li>
 </ul>
 <p>Read the linked SANS OUCH! guidance, then complete the check.</p>
 """,
@@ -193,7 +193,7 @@ that is the signal — not the spelling.</li>
                 "They are a high-value target who needs extra care",
                 "The filter is broken",
                 "Nothing"], 1,
-               "Persistent targeting signals a valuable target — raise vigilance."),
+               "Persistent targeting signals a valuable target - raise vigilance."),
         ],
     },
 ]
@@ -215,7 +215,7 @@ people's day-to-day habits.</p>
 <ul>
 <li>Use approved systems for company data; avoid personal drives/email for work
 files.</li>
-<li>Classify before you share — know what is confidential.</li>
+<li>Classify before you share - know what is confidential.</li>
 <li>Lock your screen; use the password manager; enable MFA everywhere offered.</li>
 <li>Report lost devices or suspected exposure immediately.</li>
 </ul>

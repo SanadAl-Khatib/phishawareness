@@ -1,5 +1,5 @@
 """
-Portal ORM models — the portal's OWN schema (separate database from
+Portal ORM models - the portal's OWN schema (separate database from
 PhishAwareness). Employees live here with their own logins; the only link
 to PhishAwareness is `PortalUser.pa_employee_id` and the risk snapshot we
 cache from the API. No lure content and no credentials from simulations are

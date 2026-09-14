@@ -7,7 +7,7 @@ specification (severity tier weighting; 90-day decay half-life).
 
 NOTE ON SAFETY SCOPE
 --------------------
-This module — and this entire codebase — is the *measurement* layer only.
+This module - and this entire codebase - is the *measurement* layer only.
 It ingests interaction-event metadata (clicked / dwelled / submitted /
 reported, as booleans and scalars) and produces risk analytics. It does
 NOT generate lures, clone pages, capture credentials, or send anything.
@@ -21,7 +21,7 @@ from __future__ import annotations
 # --- Layer 1: Compromise Depth (CD) point values -------------------------
 # Cumulative points for each stage a target reaches within one campaign.
 CD_POINTS = {
-    "opened": 2,                 # email open — unreliable over real inboxes, low weight
+    "opened": 2,                 # email open - unreliable over real inboxes, low weight
     "clicked": 15,               # clicked the link
     "dwell_over_threshold": 5,   # landed and dwelled beyond DWELL_THRESHOLD_SECONDS
     "field_focus": 5,            # focused a credential field
@@ -58,16 +58,16 @@ TIER_SUSCEPTIBILITY = {1: 1.4, 2: 1.2, 3: 1.0}
 # --- Layer 3: decay + normalisation --------------------------------------
 DECAY_HALF_LIFE_DAYS = 90        # w = 0.5 ** (age_days / half_life)
 
-# Normalisation: campaign risk r = CD × tier lands directly on the 0-100
+# Normalisation: campaign risk r = CD * tier lands directly on the 0-100
 # band scale, capped at the scale itself. The tier coefficient accelerates
 # mid-range failures toward the cap (click on T3 27.2 vs T1 17); a full
 # compromise is Critical on ANY tier. (The previous model divided by the
-# theoretical ceiling CD_CAP×1.6=160, which compressed a Tier-3 credential
-# submit to 57 and a Tier-1 submit to 36 — bands stopped meaning what they
+# theoretical ceiling CD_CAPx1.6=160, which compressed a Tier-3 credential
+# submit to 57 and a Tier-1 submit to 36 - bands stopped meaning what they
 # said. See docs/Administration.md "Calibration".)
 CAMPAIGN_RISK_CAP = 100.0
 
-# Aggregation evidence floor: when the decayed weight mass Σw is below this,
+# Aggregation evidence floor: when the decayed weight mass sumw is below this,
 # the denominator is floored here, so a lone stale failure fades toward 0
 # instead of holding its full value forever (a weighted MEAN cancels the
 # weight for a single campaign; the floor restores absolute decay).

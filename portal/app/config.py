@@ -2,7 +2,7 @@
 Portal configuration. Everything is env-overridable so the launcher can
 wire the portal to the running PhishAwareness instance without code edits.
 The PhishAwareness connection can ALSO be set at runtime from the admin
-Settings screen (stored in the DB) — these are the boot defaults / fallback.
+Settings screen (stored in the DB) - these are the boot defaults / fallback.
 """
 from __future__ import annotations
 

@@ -3,7 +3,7 @@ API request/response schemas.
 
 Safety boundary: the event schema accepts only behavioural *metadata*.
 A validator actively rejects any attempt to submit a password, secret,
-or raw credential — this endpoint must never become a capture sink.
+or raw credential - this endpoint must never become a capture sink.
 """
 
 from __future__ import annotations
@@ -327,7 +327,7 @@ class SecretRotateResult(BaseModel):
     value: str                                # the new secret, shown once
 
 
-# ---- scoring settings (Manage → Settings) ----
+# ---- scoring settings (Manage -> Settings) ----
 class ScoringSettingsOut(BaseModel):
     """Effective scoring configuration and the server defaults it inherits
     from. `source` says whether the live value is the tenant override or the
@@ -363,7 +363,7 @@ class ScoringSettingsUpdate(BaseModel):
         return v
 
 
-# ---- integration health (Manage → Integration) ----
+# ---- integration health (Manage -> Integration) ----
 class SourceHealth(BaseModel):
     source: str                               # "gophish" | "beacon"
     total_events: int
@@ -389,7 +389,7 @@ class BeaconEventIn(BaseModel):
     """A single landing-page beacon event. The beacon posts interaction
     *metadata* only. `campaign_ref` is the GoPhish campaign id (matched to a
     linked campaign); `email` identifies the target. NO credential field is
-    accepted — the same forbidden-key guard as manual ingestion applies."""
+    accepted - the same forbidden-key guard as manual ingestion applies."""
     campaign_ref: str
     email: str
     event_type: str
@@ -399,7 +399,7 @@ class BeaconEventIn(BaseModel):
     @field_validator("event_type")
     @classmethod
     def _beacon_allowed(cls, v: str) -> str:
-        # The beacon may only emit landing-page signals — never submitted/
+        # The beacon may only emit landing-page signals - never submitted/
         # breached (those are decided server-side / by the webhook) and never
         # email-client events.
         allowed = {"opened", "clicked", "dwell", "field_focus",
@@ -421,7 +421,7 @@ class BeaconAck(BaseModel):
 class GoPhishConfigIn(BaseModel):
     """Set the tenant's GoPhish REST API connection. api_key is write-only
     (never returned); pass null/empty to leave a field unchanged is NOT the
-    behaviour — omit the field to leave it, send empty string to clear it."""
+    behaviour - omit the field to leave it, send empty string to clear it."""
     base_url: Optional[str] = None
     api_key: Optional[str] = None
 

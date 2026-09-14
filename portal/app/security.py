@@ -1,7 +1,7 @@
 """
 Portal auth. Two principals:
-  * employees  — native accounts here (PBKDF2 password hash + portal JWT),
-  * admins     — NOT stored here; verified by delegating the login to
+  * employees  - native accounts here (PBKDF2 password hash + portal JWT),
+  * admins     - NOT stored here; verified by delegating the login to
                  PhishAwareness, then issued a short-lived portal admin JWT.
 """
 from __future__ import annotations

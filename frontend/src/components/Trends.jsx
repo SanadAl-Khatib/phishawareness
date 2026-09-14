@@ -20,8 +20,8 @@ export default function Trends({ tenantId, refreshKey }) {
     return () => { live = false; };
   }, [tenantId, weeks, refreshKey]);
 
-  if (err) return <div className="center-msg">Couldn’t load trend: {err}</div>;
-  if (!points) return <div className="center-msg"><span className="spinner" />Computing trend…</div>;
+  if (err) return <div className="center-msg">Couldn't load trend: {err}</div>;
+  if (!points) return <div className="center-msg"><span className="spinner" />Computing trend...</div>;
   if (points.length < 2) return <div className="center-msg">Not enough history to plot a trend yet.</div>;
 
   const W = 320, H = 150, padL = 8, padR = 8, padT = 10, padB = 22;
@@ -47,7 +47,7 @@ export default function Trends({ tenantId, refreshKey }) {
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2>Risk trend · organisation</h2>
+        <h2>Risk trend - organisation</h2>
         <div className="filters">
           {[8, 12, 26].map((w) => (
             <button
@@ -63,7 +63,7 @@ export default function Trends({ tenantId, refreshKey }) {
           <span><span className="dot" style={{ background: col }} /> Mean HRS</span>
           <span className="mono" style={{ color: col }}>
             {last.toFixed(0)}{" "}
-            <span className="faint">({delta > 0 ? "▲ +" : delta < 0 ? "▼ " : "· "}{Math.abs(delta) || 0} over {n - 1} steps)</span>
+            <span className="faint">({delta > 0 ? "▲ +" : delta < 0 ? "▼ " : "- "}{Math.abs(delta) || 0} over {n - 1} steps)</span>
           </span>
         </div>
         <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img"

@@ -272,7 +272,7 @@ def test_integration_config_and_rotation(client):
                        json={"field": "nope"}, headers=admin).status_code == 422
 
 
-# ---- scoring settings (Manage → Settings) ----
+# ---- scoring settings (Manage -> Settings) ----
 def test_scoring_settings_override_and_revert(client):
     body = _seed(client, seed=41)
     tid = body["tenant_id"]
@@ -298,7 +298,7 @@ def test_scoring_settings_override_and_revert(client):
     client.post(f"/api/v1/tenants/{tid}/recompute", headers=admin)
     peak_mean = client.get(f"/api/v1/tenants/{tid}/dashboard/summary", headers=admin).json()["mean_hrs"]
 
-    # switch to average, recompute — peak is always >= average, and with
+    # switch to average, recompute - peak is always >= average, and with
     # multi-campaign employees the org mean must be strictly lower here.
     r = client.patch(f"/api/v1/tenants/{tid}/manage/settings",
                      json={"aggregation": "average"}, headers=admin)

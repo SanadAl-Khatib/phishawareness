@@ -110,5 +110,4 @@ tr:hover td{background:rgba(123,139,255,.05)}
 .choose{display:flex;gap:20px;justify-content:center;margin-top:8vh;flex-wrap:wrap}
 .choose .card{width:300px;text-align:center;cursor:pointer}
 .choose .card:hover{border-color:var(--accent)}
-.choose .ic{font-size:2.4rem}
 @media(max-width:640px){.formgrid{grid-template-columns:1fr}}

@@ -51,10 +51,10 @@ export default function ManageRoster({ tenantId }) {
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2>Employees {rows ? <span className="faint" style={{ fontWeight: 400 }}>· {rows.length}</span> : null}</h2>
+        <h2>Employees {rows ? <span className="faint" style={{ fontWeight: 400 }}>- {rows.length}</span> : null}</h2>
         <div className="section-actions">
           <button className="btn btn-xs" onClick={() => { setShowForm((v) => !v); setShowImport(false); }}>
-            {showForm ? "Cancel" : "＋ Add employee"}
+            {showForm ? "Cancel" : "+ Add employee"}
           </button>
           <button className="btn btn-xs" onClick={() => { setShowImport((v) => !v); setShowForm(false); }}>
             {showImport ? "Cancel" : "⬆ Import CSV"}
@@ -77,12 +77,12 @@ export default function ManageRoster({ tenantId }) {
               <input value={form.manager_email} onChange={(e) => setForm({ ...form, manager_email: e.target.value })} /></div>
             <div className="form-field"><label>Seniority (optional)</label>
               <select value={form.seniority_level} onChange={(e) => setForm({ ...form, seniority_level: e.target.value })}>
-                {SENIORITY.map((s) => <option key={s} value={s}>{s || "—"}</option>)}
+                {SENIORITY.map((s) => <option key={s} value={s}>{s || "-"}</option>)}
               </select></div>
           </div>
           <div className="form-actions">
             <button className="btn btn-primary" disabled={busy || !form.full_name || !form.email || !form.department || !form.job_title} onClick={submit}>
-              {busy ? "Adding…" : "Add employee"}
+              {busy ? "Adding..." : "Add employee"}
             </button>
           </div>
         </div>
@@ -97,7 +97,7 @@ export default function ManageRoster({ tenantId }) {
           <div className="file-row">
             <input ref={fileRef} type="file" accept=".csv,text/csv" />
             <button className="btn btn-primary" disabled={busy} onClick={doImport}>
-              {busy ? "Importing…" : "Import"}
+              {busy ? "Importing..." : "Import"}
             </button>
           </div>
         </div>
@@ -108,7 +108,7 @@ export default function ManageRoster({ tenantId }) {
 
       <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
         {!rows ? (
-          <div className="center-msg"><span className="spinner" />Loading…</div>
+          <div className="center-msg"><span className="spinner" />Loading...</div>
         ) : (
           <table className="table">
             <thead>
@@ -121,7 +121,7 @@ export default function ManageRoster({ tenantId }) {
                   <td className="dim mono" style={{ fontSize: 12 }}>{e.email}</td>
                   <td className="dim">{e.department}</td>
                   <td className="dim">{e.job_title}</td>
-                  <td className="dim">{e.seniority_level || "—"}</td>
+                  <td className="dim">{e.seniority_level || "-"}</td>
                   <td className="actions">
                     <button className="btn btn-xs btn-danger" onClick={() => remove(e.id, e.full_name)}>Remove</button>
                   </td>

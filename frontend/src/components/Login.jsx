@@ -29,7 +29,7 @@ export default function Login({ onSession }) {
     try {
       const res = await seedDemo(60, 8);
       // compute scores so the dashboard has data immediately (needs an
-      // operator token — log in transiently as the operator to recompute)
+      // operator token - log in transiently as the operator to recompute)
       const op = res.demo_users.find((u) => u.role === "operator");
       const opSession = await login(op.email, op.password);
       localStorage.setItem("phish_session", JSON.stringify(opSession));
@@ -84,7 +84,7 @@ export default function Login({ onSession }) {
               />
             </div>
             <button className="primary-btn" disabled={busy || !email || !password}>
-              {busy ? <><span className="spinner" />Signing in…</> : "Sign in"}
+              {busy ? <><span className="spinner" />Signing in...</> : "Sign in"}
             </button>
             <div className="err">{err}</div>
           </form>
@@ -93,7 +93,7 @@ export default function Login({ onSession }) {
 
           {!demoUsers ? (
             <button className="ghost-btn" style={{ width: "100%" }} onClick={createDemo} disabled={seeding}>
-              {seeding ? <><span className="spinner" />Building demo organization…</> : "Create demo organization"}
+              {seeding ? <><span className="spinner" />Building demo organization...</> : "Create demo organization"}
             </button>
           ) : (
             <div className="demo-users">
@@ -110,7 +110,7 @@ export default function Login({ onSession }) {
                     <div className="du-role">{u.role.replace("_", " ")}</div>
                     <div className="du-mail">{u.email}</div>
                   </span>
-                  <span className="du-go">Sign in →</span>
+                  <span className="du-go">Sign in -></span>
                 </button>
               ))}
             </div>
@@ -118,7 +118,7 @@ export default function Login({ onSession }) {
 
           <div className="note">
             Demo credentials are created for exploration only. This console
-            reads simulation event metadata — it never handles real
+            reads simulation event metadata - it never handles real
             credentials.
           </div>
         </div>

@@ -1,5 +1,5 @@
 """
-Portal-facing API — the read/write surface the separate Awareness &
+Portal-facing API - the read/write surface the separate Awareness &
 Remediation Portal uses to sync with PhishAwareness over REST.
 
 The remediation portal is an independent service (its own database, its own
@@ -11,7 +11,7 @@ user and then:
     stuck High/Critical for too long (which the org's ticketing system
     then picks up).
 
-Everything here is metadata and scoring signals only — no lure content and
+Everything here is metadata and scoring signals only - no lure content and
 no credentials ever cross this boundary. It reuses the same tenant scoping,
 RBAC and audit trail as the operator console.
 """

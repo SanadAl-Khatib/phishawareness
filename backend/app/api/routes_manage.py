@@ -1,5 +1,5 @@
 """
-Management API — the operator/admin control surface (Stage 7).
+Management API - the operator/admin control surface (Stage 7).
 
 Turns the platform from a read-only dashboard into something an org can
 actually run: create and manage campaigns, maintain the employee roster
@@ -13,7 +13,7 @@ Role model:
                         to their department)
 
 Nothing here sends mail, generates lures, clones pages, or stores a
-credential — campaigns are metadata records that link to an external
+credential - campaigns are metadata records that link to an external
 simulator (e.g. GoPhish) via `external_ref`.
 """
 
@@ -480,10 +480,10 @@ def rotate_integration_secret(tenant_id: str, body: s.SecretRotateRequest,
     return s.SecretRotateResult(tenant_id=tenant_id, field=field, value=value)
 
 
-# --- Scoring settings (Manage → Settings) --------------------------------
+# --- Scoring settings (Manage -> Settings) --------------------------------
 # Lets an org tune the aggregation model (average / peak / blend) from the
 # console instead of a redeploy. Stored on the tenant; NULL inherits the
-# server default. Changing it does not rescore automatically — the console
+# server default. Changing it does not rescore automatically - the console
 # prompts a recompute so the effect is explicit and auditable.
 from app.scoring.service import resolve_scoring_settings  # noqa: E402
 
@@ -541,9 +541,9 @@ def update_scoring_settings(tenant_id: str, body: s.ScoringSettingsUpdate,
     )
 
 
-# --- Integration health (Manage → Integration) ---------------------------
+# --- Integration health (Manage -> Integration) ---------------------------
 # Proves connectivity from the console: how much real GoPhish/beacon traffic
-# has landed, by source, and when. Metadata only — same events the scoring
+# has landed, by source, and when. Metadata only - same events the scoring
 # pipeline reads; nothing here exposes a credential.
 @router.get("/integration/status", response_model=s.IntegrationStatusOut)
 def integration_status(tenant_id: str, db: Session = Depends(get_db),
@@ -585,7 +585,7 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
     # Always surface the two integration sources, even at zero, so the UI can
     # render a "no traffic yet" state instead of an empty list. Anything else
     # (seeded/synthetic events, which carry no integration source) is folded
-    # into a single "other" count — the panel is about live integration
+    # into a single "other" count - the panel is about live integration
     # connectivity, not the demo data.
     sources = []
     for src in ("gophish", "beacon"):
@@ -691,7 +691,7 @@ def gophish_sync_now(tenant_id: str, db: Session = Depends(get_db),
 
 
 # ============================================================
-# Directory sync — Microsoft Entra ID (Azure AD)
+# Directory sync - Microsoft Entra ID (Azure AD)
 # ============================================================
 # Reads directory user METADATA over Microsoft Graph and upserts it into the
 # roster. No user credentials are ever read or stored. Config is admin-only;
@@ -718,7 +718,7 @@ def set_entra_config(tenant_id: str, body: EntraConfigIn,
                      db: Session = Depends(get_db),
                      user: CurrentUser = Depends(_ADMIN)):
     """Set the tenant's Entra connection (tenant id, client id, client secret
-    — write-only). Admins only."""
+    - write-only). Admins only."""
     enforce_tenant(user, tenant_id)
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
@@ -987,7 +987,7 @@ def gophish_delete_campaign(tenant_id: str, gophish_id: str,
 
 
 # ============================================================
-# Directory sync — on-prem Active Directory (LDAP)
+# Directory sync - on-prem Active Directory (LDAP)
 # ============================================================
 # Alternative to Entra for orgs running on-prem AD. Binds with a read-only
 # service account and searches for users. Metadata only; bind password is

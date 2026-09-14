@@ -1,9 +1,9 @@
 """
-GoPhish sync — pull campaigns/results from the GoPhish REST API into our
+GoPhish sync - pull campaigns/results from the GoPhish REST API into our
 platform so an org runs everything from one front-facing console.
 
 READ-ONLY by design: we only GET campaigns/results/timeline. We never create,
-launch, or send a campaign from here — that stays an explicit action in GoPhish.
+launch, or send a campaign from here - that stays an explicit action in GoPhish.
 Submitted-form payloads in the timeline are ignored; only the fact of an event
 is recorded (credentials are never stored), exactly like the webhook adapter.
 """
@@ -32,7 +32,7 @@ class GoPhishError(Exception):
 
 
 def resolve_conn(tenant):
-    """(base_url, api_key, verify_tls) — per-tenant overrides then env defaults."""
+    """(base_url, api_key, verify_tls) - per-tenant overrides then env defaults."""
     base = (getattr(tenant, "gophish_base_url", None) or settings.GOPHISH_API_URL or "").rstrip("/")
     key = getattr(tenant, "gophish_api_key", None) or settings.GOPHISH_API_KEY or ""
     return base, key, settings.GOPHISH_VERIFY_TLS
@@ -174,7 +174,7 @@ def sync_tenant(db, tenant_id):
             if dup:
                 out["skipped_existing"] += 1
                 continue
-            # metadata only — provenance, never the submitted form payload
+            # metadata only - provenance, never the submitted form payload
             db.add(m.InteractionEvent(
                 tenant_id=tenant_id, campaign_id=camp.id, employee_id=emp.id,
                 event_type=m.EventType(et), value=None, breached=None,

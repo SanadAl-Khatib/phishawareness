@@ -1,5 +1,5 @@
 """
-ORM models — the locked Capstone 2 schema.
+ORM models - the locked Capstone 2 schema.
 
 Design rules honoured here:
   * `tenant_id` on EVERY tenant-scoped table (multi-tenancy is a later
@@ -89,13 +89,13 @@ class Tenant(Base):
     #                 post interaction *metadata* (never credentials).
     webhook_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
     ingest_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # Per-tenant scoring configuration, editable from the console (Manage →
+    # Per-tenant scoring configuration, editable from the console (Manage ->
     # Settings). NULL means "use the server default" (env HRS_AGGREGATION /
     # HRS_BLEND_ALPHA). Keeping this on the tenant lets each org tune the
     # aggregation model without a redeploy; recompute applies the change.
     hrs_aggregation: Mapped[str | None] = mapped_column(String(16), nullable=True)
     hrs_blend_alpha: Mapped[float | None] = mapped_column(Float, nullable=True)
-    # Per-tenant GoPhish REST API connection (Manage → Integration → GoPhish
+    # Per-tenant GoPhish REST API connection (Manage -> Integration -> GoPhish
     # sync). base_url points at the tenant's GoPhish admin server; api_key is
     # write-only (status shown as a boolean, value never returned). Both NULL
     # -> fall back to the server GOPHISH_API_URL / GOPHISH_API_KEY env values.
@@ -229,7 +229,7 @@ class CampaignTarget(Base):
 
 # --- events (the scoring inputs) ----------------------------------------
 class InteractionEvent(Base):
-    """One behavioural signal. Carries only metadata — never a credential.
+    """One behavioural signal. Carries only metadata - never a credential.
 
     `value`   : dwell seconds (for `dwell`); otherwise null.
     `breached`: only meaningful on `submitted`; result of the in-browser

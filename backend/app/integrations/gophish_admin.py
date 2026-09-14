@@ -1,8 +1,8 @@
 """
-GoPhish admin / write operations — the operator control surface that lets the
+GoPhish admin / write operations - the operator control surface that lets the
 org run the full campaign lifecycle from our console.
 
-Scope, deliberately: we ORCHESTRATE GoPhish's own REST API — build target
+Scope, deliberately: we ORCHESTRATE GoPhish's own REST API - build target
 groups from our roster, and create / launch / schedule / complete / delete
 campaigns that reference an email template, a landing page and a sending
 profile the operator authored **inside GoPhish**. We do NOT author or clone

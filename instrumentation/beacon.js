@@ -7,13 +7,13 @@
  * field focus, and typing-without-submitting. Those feed the compromise-depth
  * ladder in the scoring platform.
  *
- * PRIVACY — non-negotiable, and enforced by what this file does NOT do:
- *   • It never reads an input's .value. Not once. There is no code path here
+ * PRIVACY - non-negotiable, and enforced by what this file does NOT do:
+ *   - It never reads an input's .value. Not once. There is no code path here
  *     that can obtain what a person typed.
- *   • It attaches no character-level key logging. "Typing happened" is a single
+ *   - It attaches no character-level key logging. "Typing happened" is a single
  *     boolean; the characters are never inspected or transmitted.
- *   • The only number it ever sends is elapsed seconds on the page.
- *   • It transmits: event type + (for dwell) seconds. Nothing else.
+ *   - The only number it ever sends is elapsed seconds on the page.
+ *   - It transmits: event type + (for dwell) seconds. Nothing else.
  *
  * If you ever find yourself tempted to send field contents "just for realism",
  * stop: that turns an awareness tool into a credential harvester, the backend
@@ -35,7 +35,7 @@
  *
  * GoPhish substitutes {{.Email}} / {{.CampaignId}} per recipient at send time.
  * `campaignRef` must equal the campaign's `external_ref` in the platform
- * (link it once via the GoPhish adapter / Manage → Campaigns).
+ * (link it once via the GoPhish adapter / Manage -> Campaigns).
  */
 (function () {
   "use strict";
@@ -90,7 +90,7 @@
   }
 
   // Is this input a credential-type field? Decided from the element's TYPE and
-  // NAME only — we look at metadata about the field, never its contents.
+  // NAME only - we look at metadata about the field, never its contents.
   function looksLikeCredentialField(el) {
     if (!el || el.tagName !== "INPUT") return false;
     var t = (el.type || "").toLowerCase();

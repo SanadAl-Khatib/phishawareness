@@ -53,7 +53,7 @@ export default function ManageUsers({ tenantId, currentEmail }) {
         <h2>Console users</h2>
         <div className="section-actions">
           <button className="btn btn-xs" onClick={() => setShowForm((v) => !v)}>
-            {showForm ? "Cancel" : "＋ New user"}
+            {showForm ? "Cancel" : "+ New user"}
           </button>
         </div>
       </div>
@@ -77,7 +77,7 @@ export default function ManageUsers({ tenantId, currentEmail }) {
             <button className="btn btn-primary"
                     disabled={busy || !form.email || (form.role === "dept_viewer" && !form.department_scope)}
                     onClick={submit}>
-              {busy ? "Creating…" : "Create user"}
+              {busy ? "Creating..." : "Create user"}
             </button>
             <span className="faint" style={{ fontSize: 12 }}>A one-time password is generated and shown once.</span>
           </div>
@@ -86,7 +86,7 @@ export default function ManageUsers({ tenantId, currentEmail }) {
 
       {issued && (
         <div className="banner banner-ok">
-          Password for <strong>{issued.email}</strong> (copy it now — shown once):
+          Password for <strong>{issued.email}</strong> (copy it now - shown once):
           <div className="pw-box"><span className="val">{issued.password}</span></div>
         </div>
       )}
@@ -94,7 +94,7 @@ export default function ManageUsers({ tenantId, currentEmail }) {
 
       <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
         {!rows ? (
-          <div className="center-msg"><span className="spinner" />Loading…</div>
+          <div className="center-msg"><span className="spinner" />Loading...</div>
         ) : (
           <table className="table">
             <thead>
@@ -105,14 +105,14 @@ export default function ManageUsers({ tenantId, currentEmail }) {
                 const self = u.email === currentEmail;
                 return (
                   <tr key={u.id}>
-                    <td className="name">{u.email}{self && <span className="faint" style={{ fontSize: 11 }}> · you</span>}</td>
+                    <td className="name">{u.email}{self && <span className="faint" style={{ fontSize: 11 }}> - you</span>}</td>
                     <td>
                       <select className="inline" value={u.role} disabled={self}
                               onChange={(e) => changeRole(u.id, e.target.value, u.department_scope)}>
                         {ROLES.map((r) => <option key={r} value={r}>{r.replace("_", " ")}</option>)}
                       </select>
                     </td>
-                    <td className="dim">{u.department_scope || "—"}</td>
+                    <td className="dim">{u.department_scope || "-"}</td>
                     <td className="actions">
                       <button className="btn btn-xs" onClick={() => reset(u.id, u.email)}>Reset password</button>
                       {!self && <button className="btn btn-xs btn-danger" onClick={() => remove(u.id, u.email)}>Delete</button>}

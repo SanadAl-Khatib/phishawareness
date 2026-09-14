@@ -1,5 +1,5 @@
 """
-Awareness & Remediation Portal — FastAPI entrypoint.
+Awareness & Remediation Portal - FastAPI entrypoint.
 
     uvicorn app.main:app --port 8100
 

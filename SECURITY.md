@@ -1,6 +1,6 @@
 # Security Review & Secure-Coding Notes
 
-*PhishAwareness — AI-Powered Phishing Awareness & Risk-Scoring Platform*
+*PhishAwareness - AI-Powered Phishing Awareness & Risk-Scoring Platform*
 *Covers the measurement backend, the Awareness & Remediation Portal, and the
 web console. This document records the trust model, the controls in place, the
 hardening applied in the secure-coding pass, the residual/accepted risks, and a
@@ -25,7 +25,7 @@ in with regression tests (`backend/app/tests/test_security.py`,
 
 | Actor | How they authenticate | Can reach |
 |---|---|---|
-| Console user (org_admin / operator / dept_viewer) | PhishAwareness login → JWT | Their **own tenant** only (super_admin excepted) |
+| Console user (org_admin / operator / dept_viewer) | PhishAwareness login -> JWT | Their **own tenant** only (super_admin excepted) |
 | Portal employee | Native portal account (PBKDF2 + JWT) | Their own training only |
 | Portal admin | **Delegated** to a PhishAwareness login | The single connected org |
 | GoPhish server | HMAC-signed webhook | Post event *metadata* for one tenant |
@@ -34,7 +34,7 @@ in with regression tests (`backend/app/tests/test_security.py`,
 
 Everything an authenticated user reaches is scoped to their tenant by
 `enforce_tenant`, and a departmental viewer is further scoped to their own
-department. The measurement core **never stores credentials** — by construction
+department. The measurement core **never stores credentials** - by construction
 there is no password/secret column on the event path, and the ingestion
 endpoints actively reject credential-shaped fields.
 
@@ -54,7 +54,7 @@ endpoints actively reject credential-shaped fields.
   submitted form payload, and reject credential-shaped fields. Both are behind
   the per-IP rate limiter.
 - **Secrets:** integration secrets (webhook/beacon/GoPhish/Entra/LDAP/PA) are
-  stored write-only — status is exposed as a boolean, values are shown once at
+  stored write-only - status is exposed as a boolean, values are shown once at
   most (on rotate), and never logged (audit records booleans).
 - **Validation:** Pydantic models enforce types, enums, and length caps
   throughout; a forbidden-key guard blocks credential-like fields.
@@ -74,7 +74,7 @@ endpoints actively reject credential-shaped fields.
 
 **Auth / sessions**
 - JWT decode now **requires an `exp` claim** (and still pins the algorithm), so a
-  token with no/stale expiry — or one forged under a different alg/key — is
+  token with no/stale expiry - or one forged under a different alg/key - is
   rejected. Both services.
 - The portal now has a **production secret fail-fast** (mirrors the backend):
   it refuses to start under `PORTAL_ENV=production` on the dev secret.
@@ -120,7 +120,7 @@ endpoints actively reject credential-shaped fields.
 
 - **SSRF by design.** The whole point of the integrations is that an operator
   points the platform at *their* GoPhish server, *their* directory, and *their*
-  ticketing webhook — some of which are internal hosts. We scheme-validate and
+  ticketing webhook - some of which are internal hosts. We scheme-validate and
   gate these to admin/operator + audit them, but we do not (and cannot) block
   internal targets without breaking the feature. In a locked-down deployment,
   put the services behind an **egress allowlist / proxy** so they can reach only

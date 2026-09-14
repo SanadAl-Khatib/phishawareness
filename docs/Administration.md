@@ -8,13 +8,13 @@ core, how to manage the database schema, and how to tune the headline score.
 Once signed in as an **operator** or **org admin**, the console gains a
 **Manage** tab with three sections:
 
-- **Campaigns** — create, list, update (status, GoPhish link), and delete
+- **Campaigns** - create, list, update (status, GoPhish link), and delete
   campaigns. A campaign here is a metadata record; link it to a real
   GoPhish campaign by setting its GoPhish campaign id (see
   `GoPhish_Integration.md`), and inbound events are attributed to it.
-- **Employees** — add employees individually or **import a CSV roster**;
+- **Employees** - add employees individually or **import a CSV roster**;
   update and remove people. Sample: `backend/data/sample_roster.csv`.
-- **Users** (org admin only) — provision console accounts, change roles,
+- **Users** (org admin only) - provision console accounts, change roles,
   reset passwords, and remove users. New accounts and resets return a
   **one-time password**, shown once for you to share.
 
@@ -29,9 +29,9 @@ created. Credential-like columns are rejected.
 | Capability | super_admin | org_admin | operator | dept_viewer |
 |---|:---:|:---:|:---:|:---:|
 | View dashboards | ✅ | ✅ | ✅ | ✅ (own dept) |
-| Recompute / ingest | ✅ | ✅ | ✅ | — |
-| Manage campaigns & roster | ✅ | ✅ | ✅ | — |
-| Manage users | ✅ | ✅ | — | — |
+| Recompute / ingest | ✅ | ✅ | ✅ | - |
+| Manage campaigns & roster | ✅ | ✅ | ✅ | - |
+| Manage users | ✅ | ✅ | - | - |
 | Export CSV | ✅ | ✅ | ✅ | ✅ (own dept) |
 
 ## CSV export
@@ -45,16 +45,16 @@ their department.
 The headline HRS can combine a person's campaigns three ways, set via env
 (`HRS_AGGREGATION`), addressing the "distribution skews Low" question:
 
-- **`average`** (default) — decay-weighted mean, `Σ(r·w)/Σ(w)`. Faithful to
+- **`average`** (default) - decay-weighted mean, `sum(r-w)/sum(w)`. Faithful to
   the original spec; a single severe failure is diluted by ignored campaigns.
-- **`peak`** — the single worst campaign, so one bad failure always stands
+- **`peak`** - the single worst campaign, so one bad failure always stands
   out and never hides behind good behaviour.
-- **`blend`** — `HRS_BLEND_ALPHA·peak + (1-alpha)·average` (alpha default
+- **`blend`** - `HRS_BLEND_ALPHA-peak + (1-alpha)-average` (alpha default
   0.5); a tunable middle ground.
 
 The susceptibility index always uses the weighted mean. Change the mode in
 `.env` (or the environment) and run **Recompute**. Nothing else hard-codes
-the choice — all point values remain in `app/scoring/constants.py`.
+the choice - all point values remain in `app/scoring/constants.py`.
 
 ## Database migrations (Alembic)
 
@@ -92,17 +92,17 @@ compiles.
 
 Two changes fixed the "everything shows Low" problem:
 
-1. **Risk cap replaces ceiling division.** Campaign risk `r = CD × tier`
-   now lands directly on the 0–100 band scale, capped at 100. Previously
+1. **Risk cap replaces ceiling division.** Campaign risk `r = CD x tier`
+   now lands directly on the 0-100 band scale, capped at 100. Previously
    `r` was divided by the theoretical maximum (160), which compressed a
    Tier-3 credential submit to 57 ("High", barely) and a Tier-1 submit
-   to 36 ("Moderate") — the band labels did not mean what they said.
-   Now: T1 submit ≈ 57 (High), T3 submit ≈ 91 (Critical), click-only
-   T3 ≈ 27 (Moderate), reporter = 0 (Low).
+   to 36 ("Moderate") - the band labels did not mean what they said.
+   Now: T1 submit ~ 57 (High), T3 submit ~ 91 (Critical), click-only
+   T3 ~ 27 (Moderate), reporter = 0 (Low).
 2. **Blend is the default aggregation** (`HRS_AGGREGATION=blend`,
    alpha 0.5). Half the headline is the worst *decayed residual*
-   campaign, half the decayed average — one credential submit no longer
+   campaign, half the decayed average - one credential submit no longer
    hides behind seven ignored emails. `average` and `peak` remain
-   selectable. An **evidence floor** (Σw floored at 1) makes a lone,
+   selectable. An **evidence floor** (sumw floored at 1) makes a lone,
    stale failure fade in absolute terms instead of scoring as if it
    happened yesterday.

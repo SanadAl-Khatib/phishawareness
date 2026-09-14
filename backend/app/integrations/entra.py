@@ -3,7 +3,7 @@ Microsoft Entra ID (Azure AD) directory sync.
 
 Client-credentials OAuth2 against Microsoft Graph, then read directory users
 into the employee roster. This reads directory **metadata only**
-(display name, mail, department, job title, office) — it never reads or stores
+(display name, mail, department, job title, office) - it never reads or stores
 any user's credentials, and it only ever creates/updates employee records.
 
 Requires an Entra app registration with an application permission such as
@@ -30,7 +30,7 @@ class EntraError(Exception):
 
 
 def resolve_conn(tenant):
-    """(tenant_id, client_id, client_secret) — per-tenant overrides then env."""
+    """(tenant_id, client_id, client_secret) - per-tenant overrides then env."""
     tid = getattr(tenant, "entra_tenant_id", None) or settings.ENTRA_TENANT_ID or ""
     cid = getattr(tenant, "entra_client_id", None) or settings.ENTRA_CLIENT_ID or ""
     sec = getattr(tenant, "entra_client_secret", None) or settings.ENTRA_CLIENT_SECRET or ""

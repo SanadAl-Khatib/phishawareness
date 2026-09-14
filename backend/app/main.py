@@ -57,7 +57,7 @@ app = FastAPI(title=settings.APP_NAME, version="0.7.0", lifespan=lifespan,
 # in production). Added first so it wraps everything below.
 app.add_middleware(SecurityHeadersMiddleware)
 
-# CORS locked to configured origins (never '*' in production — the console
+# CORS locked to configured origins (never '*' in production - the console
 # sends a bearer token). Defaults to local dev origins; override with CORS_ORIGINS.
 app.add_middleware(
     CORSMiddleware,

@@ -1,19 +1,19 @@
 """
-Landing-page beacon ingestion — the metadata front door.
+Landing-page beacon ingestion - the metadata front door.
 
 GoPhish emits only the coarse backbone (opened / clicked / submitted /
-reported). The signals that light up the compromise-depth ladder — how long
+reported). The signals that light up the compromise-depth ladder - how long
 someone lingered, whether they *focused* a credential field, whether they
-*typed* without submitting — have to come from the simulation landing page
+*typed* without submitting - have to come from the simulation landing page
 itself. This endpoint accepts exactly those signals and nothing else.
 
-PRIVACY — the whole reason this is safe to run:
+PRIVACY - the whole reason this is safe to run:
   * It records that an interaction *happened*, never its content.
   * The ONLY numeric payload accepted is `dwell` seconds. Every other event
     carries no value at all. A request is rejected outright if any event
     smells like a credential (a password/secret field, or a non-dwell event
     trying to smuggle a string value).
-  * Nothing here can store a keystroke or a form value, by construction — it
+  * Nothing here can store a keystroke or a form value, by construction - it
     never reads one. The client beacon is built the same way.
 
 This mirrors the GoPhish webhook: public (landing pages can't carry admin
@@ -37,12 +37,12 @@ router = APIRouter(prefix="/api/v1/integrations/beacon", tags=["integrations"])
 
 # Only the rich, content-free signals the landing page can observe. Note the
 # absence of `opened` (that's the tracking pixel's job) and anything chatbot/
-# download — those arrive through their own adapters. `clicked` is accepted
+# download - those arrive through their own adapters. `clicked` is accepted
 # because loading the landing page *is* the click-through.
 ALLOWED_EVENTS = {"clicked", "dwell", "field_focus", "typed_no_submit", "submitted"}
 
 # Substrings that must never appear as an event field. If we see one, the
-# sender is trying to push content we refuse to store — reject the batch.
+# sender is trying to push content we refuse to store - reject the batch.
 _CREDENTIAL_MARKERS = ("password", "passwd", "pwd", "secret", "credential",
                        "otp", "token", "ssn", "card", "cvv", "value")
 
@@ -77,7 +77,7 @@ class BeaconBatch(BaseModel):
     events: list[BeaconEvent] = Field(..., min_length=1, max_length=50)
 
 
-# The endpoint's own legitimate keys — never flag these as credential-shaped.
+# The endpoint's own legitimate keys - never flag these as credential-shaped.
 _ALLOWED_KEYS = {"token", "campaign_ref", "email", "events", "type", "seconds"}
 
 

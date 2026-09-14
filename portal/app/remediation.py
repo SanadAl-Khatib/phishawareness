@@ -1,5 +1,5 @@
 """
-The remediation / escalation engine — the automatic policy that ties the
+The remediation / escalation engine - the automatic policy that ties the
 portal to PhishAwareness:
 
   sign-up            -> map to PhishAwareness + assign mandatory onboarding

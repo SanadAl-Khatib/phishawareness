@@ -15,8 +15,8 @@ compromise-depth ladder meaningful:
 
 ## Files
 
-- **`beacon.js`** — the client beacon. Drop it on the simulation landing page.
-- **`example_landing.html`** — a ready teaching page wired to the beacon, with
+- **`beacon.js`** - the client beacon. Drop it on the simulation landing page.
+- **`example_landing.html`** - a ready teaching page wired to the beacon, with
   a "this was a simulation" reveal on submit. It never posts the form.
 
 ## The privacy contract (read this)
@@ -30,9 +30,9 @@ not merely *disallowed* but *impossible by construction*:
 - The server endpoint (`/api/v1/integrations/beacon/events`) accepts **only**
   the five event types above, rejects any event carrying a scalar other than
   `dwell` seconds, and rejects the whole batch if a field name looks like a
-  credential (`password`, `otp`, `secret`, `token`, …).
+  credential (`password`, `otp`, `secret`, `token`, ...).
 
-In GoPhish, set the landing page's **Capture Submitted Data → OFF**. You never
+In GoPhish, set the landing page's **Capture Submitted Data -> OFF**. You never
 want the data; the `submitted` *event* is the entire signal.
 
 ## Server configuration
@@ -44,14 +44,14 @@ BEACON_INGEST_TOKEN=<long-random-string>
 ```
 
 Embed the same value in `window.PHISH_BEACON.token`. The token is a spam-guard
-embedded in a public page — treat it as such (rotate it per program, don't
+embedded in a public page - treat it as such (rotate it per program, don't
 reuse a real secret).
 
 ## Wiring per campaign
 
-1. Create the campaign in the platform and note its `external_ref` — this must
+1. Create the campaign in the platform and note its `external_ref` - this must
    equal what you pass as `campaignRef`. Linking GoPhish's numeric campaign id
-   via the GoPhish adapter (or **Manage → Campaigns**) is the usual way.
+   via the GoPhish adapter (or **Manage -> Campaigns**) is the usual way.
 2. In the landing page config set `endpoint`, `tenantId`, `token`, and let
    GoPhish template `{{.Email}}` / `{{.CampaignId}}`.
 3. Run the campaign. Events flow in; hit **↻ Recompute** (or let the scheduled
@@ -59,4 +59,4 @@ reuse a real secret).
 
 Events for an email/campaign that isn't in the roster yet come back
 `{"status":"unmapped"}` (accepted, not stored) so you can fix the link without
-losing the run — same contract as the GoPhish webhook.
+losing the run - same contract as the GoPhish webhook.

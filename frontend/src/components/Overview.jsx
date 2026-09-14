@@ -40,7 +40,7 @@ function Heatmap({ depts }) {
         <div className="heat-cell" key={d.department}>
           <div className="glow" style={{ background: BAND_COLOR[d.band] }} />
           <div className="dept">{d.department}</div>
-          <div className="meta">{d.employees} people · worst {d.worst_hrs}</div>
+          <div className="meta">{d.employees} people - worst {d.worst_hrs}</div>
           <div className="score" style={{ color: BAND_COLOR[d.band] }}>{d.mean_hrs}</div>
         </div>
       ))}
@@ -54,13 +54,13 @@ function CampaignRow({ c }) {
       <span className="tier">T{c.tier}</span>
       <div className="cname">
         <div className="t">{c.name}</div>
-        <div className="v">{c.vector.replace(/_/g, " ")} · {c.targets} targeted · avg depth {c.mean_depth}</div>
+        <div className="v">{c.vector.replace(/_/g, " ")} - {c.targets} targeted - avg depth {c.mean_depth}</div>
       </div>
       <div className="funnel">
         <span className="seg">{c.opened} open</span>
-        <span className="arrow">›</span>
+        <span className="arrow">></span>
         <span className="seg">{c.clicked} click</span>
-        <span className="arrow">›</span>
+        <span className="arrow">></span>
         <span className="seg">{c.submitted} submit</span>
         {c.reported > 0 && <span className="seg" style={{ color: "var(--low)" }}>{c.reported} report</span>}
       </div>
@@ -94,8 +94,8 @@ export default function Overview({ tenantId, refreshKey }) {
     return () => { live = false; };
   }, [tenantId, refreshKey]);
 
-  if (err) return <div className="center-msg">Couldn’t load overview: {err}</div>;
-  if (!summary) return <div className="center-msg"><span className="spinner" />Loading overview…</div>;
+  if (err) return <div className="center-msg">Couldn't load overview: {err}</div>;
+  if (!summary) return <div className="center-msg"><span className="spinner" />Loading overview...</div>;
 
   const total = summary.scored || 0;
   return (
@@ -129,7 +129,7 @@ export default function Overview({ tenantId, refreshKey }) {
         <div className="panel fade-in">
           <div className="panel-head">
             <h2>Org HRS trend</h2>
-            <span className="eyebrow">mean · last {trend.length} weeks</span>
+            <span className="eyebrow">mean - last {trend.length} weeks</span>
           </div>
           <div className="panel-body">
             <TrendSparkline

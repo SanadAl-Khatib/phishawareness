@@ -41,14 +41,14 @@ function StatusPanel({ tenantId }) {
         <h2>Connection status</h2>
         <div className="section-actions">
           <button className="btn btn-xs" onClick={load} disabled={busy}>
-            {busy ? "…" : "↻ Refresh"}
+            {busy ? "..." : "↻ Refresh"}
           </button>
         </div>
       </div>
       <div className="panel-body">
         {err && <div className="banner banner-error">{err}</div>}
         {!st ? (
-          <div className="center-msg"><span className="spinner" />Checking…</div>
+          <div className="center-msg"><span className="spinner" />Checking...</div>
         ) : (
           <>
             <p className="faint int-intro">
@@ -64,7 +64,7 @@ function StatusPanel({ tenantId }) {
                     <span className="status-name">{s.source === "gophish" ? "GoPhish webhook" : "Landing beacon"}</span>
                   </div>
                   <div className="status-big">{s.total_events}</div>
-                  <div className="faint status-sub">events total · {s.events_24h} in last 24h</div>
+                  <div className="faint status-sub">events total - {s.events_24h} in last 24h</div>
                   <div className="faint status-sub">last: {timeAgo(s.last_event_at)}</div>
                   {!!Object.keys(s.event_types || {}).length && (
                     <div className="status-types">
@@ -81,7 +81,7 @@ function StatusPanel({ tenantId }) {
               {st.total_campaigns > 0 && st.linked_campaigns === 0 &&
                 " Link a campaign under Campaigns so inbound events can be matched."}
               {st.other_events > 0 &&
-                ` · ${st.other_events} seeded/demo events (not from an integration) are also scored.`}
+                ` - ${st.other_events} seeded/demo events (not from an integration) are also scored.`}
             </div>
           </>
         )}
@@ -117,15 +117,15 @@ function GoPhishSyncPanel({ tenantId, role }) {
       const s = await setGoPhishConfig(tenantId, body);
       setSt(s); setApiKey("");
       setMsg(s.reachable
-        ? `Connected — ${s.campaign_count} campaign(s) visible.`
-        : (s.error || "Saved, but GoPhish isn’t reachable."));
+        ? `Connected - ${s.campaign_count} campaign(s) visible.`
+        : (s.error || "Saved, but GoPhish isn't reachable."));
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
 
   const test = async () => {
     setBusy("test"); setErr(""); setMsg("");
     try { const s = await getGoPhishStatus(tenantId); setSt(s);
-      setMsg(s.reachable ? `Reachable — ${s.campaign_count} campaign(s).` : (s.error || "Not reachable."));
+      setMsg(s.reachable ? `Reachable - ${s.campaign_count} campaign(s).` : (s.error || "Not reachable."));
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
 
@@ -162,16 +162,16 @@ function GoPhishSyncPanel({ tenantId, role }) {
       <div className="panel-head">
         <h2>GoPhish sync</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={test} disabled={!!busy}>{busy === "test" ? "…" : "Test"}</button>
-          <button className="btn btn-xs" onClick={loadCampaigns} disabled={!!busy}>{busy === "camps" ? "…" : "Campaigns"}</button>
-          {isAdmin && <button className="btn btn-xs" onClick={doSync} disabled={!!busy}>{busy === "sync" ? "…" : "↻ Sync now"}</button>}
+          <button className="btn btn-xs" onClick={test} disabled={!!busy}>{busy === "test" ? "..." : "Test"}</button>
+          <button className="btn btn-xs" onClick={loadCampaigns} disabled={!!busy}>{busy === "camps" ? "..." : "Campaigns"}</button>
+          {isAdmin && <button className="btn btn-xs" onClick={doSync} disabled={!!busy}>{busy === "sync" ? "..." : "↻ Sync now"}</button>}
         </div>
       </div>
       <div className="panel-body">
         <p className="faint int-intro">
           Pulls GoPhish campaigns and results into this console so you monitor and score everything
           in one place. To build groups and launch campaigns, use <strong>GoPhish campaign
-          control</strong> below — the email templates and landing pages themselves stay authored
+          control</strong> below - the email templates and landing pages themselves stay authored
           in GoPhish (this console selects and uses them).
         </p>
         {err && <div className="banner banner-error">{err}</div>}
@@ -179,7 +179,7 @@ function GoPhishSyncPanel({ tenantId, role }) {
         {st && (
           <div className={`int-status ${st.reachable ? "ok" : "off"}`} style={{ marginBottom: 12 }}>
             {st.reachable
-              ? `● connected to ${st.base_url} — ${st.campaign_count} campaign(s)`
+              ? `● connected to ${st.base_url} - ${st.campaign_count} campaign(s)`
               : st.configured ? `○ configured but not reachable${st.error ? ": " + st.error : ""}` : "○ not configured"}
           </div>
         )}
@@ -187,14 +187,14 @@ function GoPhishSyncPanel({ tenantId, role }) {
           <div className="gp-config">
             <label className="int-label">GoPhish admin URL</label>
             <input className="input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://127.0.0.1:3333" />
-            <label className="int-label">API key {st && st.api_key_set && <span className="faint">(set — leave blank to keep)</span>}</label>
+            <label className="int-label">API key {st && st.api_key_set && <span className="faint">(set - leave blank to keep)</span>}</label>
             <input className="input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
-                   placeholder={st && st.api_key_set ? "•••••••• (unchanged)" : "paste GoPhish API key"} />
+                   placeholder={st && st.api_key_set ? "-------- (unchanged)" : "paste GoPhish API key"} />
             <div style={{ marginTop: 8 }}>
-              <button className="btn-primary btn-sm" onClick={saveConfig} disabled={!!busy}>{busy === "save" ? "…" : "Save & connect"}</button>
+              <button className="btn-primary btn-sm" onClick={saveConfig} disabled={!!busy}>{busy === "save" ? "..." : "Save & connect"}</button>
             </div>
             <div className="faint" style={{ marginTop: 6 }}>
-              Stored write-only, never shown again. Find it in GoPhish → Settings → API key.
+              Stored write-only, never shown again. Find it in GoPhish -> Settings -> API key.
             </div>
           </div>
         )}
@@ -212,7 +212,7 @@ function GoPhishSyncPanel({ tenantId, role }) {
                       <td>{(c.stats && c.stats.opened) || 0}</td>
                       <td>{(c.stats && c.stats.clicked) || 0}</td>
                       <td>{(c.stats && c.stats.submitted) || 0}</td>
-                      <td>{c.linked ? <span className="chip">linked</span> : <span className="faint">—</span>}</td>
+                      <td>{c.linked ? <span className="chip">linked</span> : <span className="faint">-</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
                         {gpBase && <a className="btn-ghost btn-sm" href={`${gpBase}/campaigns/${c.id}`} target="_blank" rel="noreferrer">Open ↗</a>}
                         {isAdmin && <button className="btn-ghost btn-sm" disabled={!!busy} onClick={() => doComplete(c.id)}>Complete</button>}
@@ -312,8 +312,8 @@ function DirectoryPanel({ tenantId, role }) {
       <div className="panel-head">
         <h2>Directory sync</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={doPreview} disabled={!!busy}>{busy === "prev" ? "…" : "Preview"}</button>
-          {isAdmin && <button className="btn btn-xs" onClick={doSync} disabled={!!busy}>{busy === "sync" ? "…" : "↓ Import users"}</button>}
+          <button className="btn btn-xs" onClick={doPreview} disabled={!!busy}>{busy === "prev" ? "..." : "Preview"}</button>
+          {isAdmin && <button className="btn btn-xs" onClick={doSync} disabled={!!busy}>{busy === "sync" ? "..." : "↓ Import users"}</button>}
         </div>
       </div>
       <div className="panel-body">
@@ -322,15 +322,15 @@ function DirectoryPanel({ tenantId, role }) {
           <button className={`btn btn-xs ${source === "ldap" ? "btn-primary" : ""}`} onClick={() => setSource("ldap")}>On-prem AD (LDAP)</button>
         </div>
         <p className="faint int-intro">
-          Pulls your people into the employee roster — name, email, department, title, office, and a
+          Pulls your people into the employee roster - name, email, department, title, office, and a
           seniority guess from job title. Reads directory <strong>metadata only</strong>; it never
-          reads anyone’s password.
+          reads anyone's password.
         </p>
         {err && <div className="banner banner-error">{err}</div>}
         {msg && <div className="banner">{msg}</div>}
         {st && (
           <div className={`int-status ${st.ok ? "ok" : "off"}`} style={{ marginBottom: 12 }}>
-            {st.ok ? (source === "ldap" ? "● bound — directory reachable" : "● connected — directory reachable")
+            {st.ok ? (source === "ldap" ? "● bound - directory reachable" : "● connected - directory reachable")
               : st.configured ? `○ configured but not reachable${st.error ? ": " + st.error : ""}`
               : "○ not configured"}
           </div>
@@ -341,12 +341,12 @@ function DirectoryPanel({ tenantId, role }) {
             <input className="input" value={tenant} onChange={(e) => setTenant(e.target.value)} placeholder="contoso.onmicrosoft.com" />
             <label className="int-label">Application (client) ID</label>
             <input className="input" value={clientId} onChange={(e) => setClientId(e.target.value)}
-                   placeholder={st && st.client_id_set ? "•••• (set — blank keeps)" : "app registration client id"} />
-            <label className="int-label">Client secret {st && st.client_secret_set && <span className="faint">(set — leave blank to keep)</span>}</label>
+                   placeholder={st && st.client_id_set ? "---- (set - blank keeps)" : "app registration client id"} />
+            <label className="int-label">Client secret {st && st.client_secret_set && <span className="faint">(set - leave blank to keep)</span>}</label>
             <input className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)}
-                   placeholder={st && st.client_secret_set ? "•••••••• (unchanged)" : "client secret value"} />
+                   placeholder={st && st.client_secret_set ? "-------- (unchanged)" : "client secret value"} />
             <div style={{ marginTop: 8 }}>
-              <button className="btn-primary btn-sm" onClick={save} disabled={!!busy}>{busy === "save" ? "…" : "Save & test"}</button>
+              <button className="btn-primary btn-sm" onClick={save} disabled={!!busy}>{busy === "save" ? "..." : "Save & test"}</button>
             </div>
             <div className="faint" style={{ marginTop: 6 }}>
               Needs an Entra app registration with the <code>User.Read.All</code> (or{" "}
@@ -357,18 +357,18 @@ function DirectoryPanel({ tenantId, role }) {
         {isAdmin && source === "ldap" && (
           <div className="gp-config">
             <label className="int-label">LDAP server URI</label>
-            <input className="input" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="ldap://dc.corp.local:389  (or ldaps://…:636)" />
+            <input className="input" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="ldap://dc.corp.local:389  (or ldaps://...:636)" />
             <label className="int-label">Bind DN (read-only service account)</label>
-            <input className="input" value={bindDn} onChange={(e) => setBindDn(e.target.value)} placeholder="svc-directory@corp.local  or  CN=svc,OU=…,DC=corp,DC=local" />
-            <label className="int-label">Bind password {st && st.bind_password_set && <span className="faint">(set — leave blank to keep)</span>}</label>
+            <input className="input" value={bindDn} onChange={(e) => setBindDn(e.target.value)} placeholder="svc-directory@corp.local  or  CN=svc,OU=...,DC=corp,DC=local" />
+            <label className="int-label">Bind password {st && st.bind_password_set && <span className="faint">(set - leave blank to keep)</span>}</label>
             <input className="input" type="password" value={bindPw} onChange={(e) => setBindPw(e.target.value)}
-                   placeholder={st && st.bind_password_set ? "•••••••• (unchanged)" : "service account password"} />
+                   placeholder={st && st.bind_password_set ? "-------- (unchanged)" : "service account password"} />
             <label className="int-label">Search base DN</label>
             <input className="input" value={baseDn} onChange={(e) => setBaseDn(e.target.value)} placeholder="DC=corp,DC=local" />
             <label className="int-label">User filter <span className="faint">(optional)</span></label>
             <input className="input" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="(&(objectClass=user)(objectCategory=person))" />
             <div style={{ marginTop: 8 }}>
-              <button className="btn-primary btn-sm" onClick={save} disabled={!!busy}>{busy === "save" ? "…" : "Save & test"}</button>
+              <button className="btn-primary btn-sm" onClick={save} disabled={!!busy}>{busy === "save" ? "..." : "Save & test"}</button>
             </div>
             <div className="faint" style={{ marginTop: 6 }}>
               Use a read-only service account, and prefer <code>ldaps://</code> in production. Reads
@@ -427,7 +427,7 @@ function GoPhishControlPanel({ tenantId, role }) {
     setBusy("group"); setErr(""); setMsg("");
     try {
       const r = await gpGroupFromRoster(tenantId, { name: groupName, department: dept || null });
-      setMsg(`Group “${r.name}” pushed with ${r.targets} target(s).`);
+      setMsg(`Group "${r.name}" pushed with ${r.targets} target(s).`);
       setGroups(await gpGroups(tenantId));
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
@@ -445,7 +445,7 @@ function GoPhishControlPanel({ tenantId, role }) {
       const body = { ...f };
       if (!body.launch_date) delete body.launch_date;
       const r = await gpLaunch(tenantId, body);
-      setMsg(`Launched — GoPhish #${r.gophish_id}, linked to scoring.${r.warning ? " ⚠ " + r.warning : ""}`);
+      setMsg(`Launched - GoPhish #${r.gophish_id}, linked to scoring.${r.warning ? " ⚠ " + r.warning : ""}`);
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
 
@@ -457,14 +457,14 @@ function GoPhishControlPanel({ tenantId, role }) {
       <div className="panel-head">
         <h2>GoPhish campaign control</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={loadAll} disabled={!!busy}>{busy === "load" ? "…" : "Load content"}</button>
+          <button className="btn btn-xs" onClick={loadAll} disabled={!!busy}>{busy === "load" ? "..." : "Load content"}</button>
         </div>
       </div>
       <div className="panel-body">
         <p className="faint int-intro">
           Run the whole campaign lifecycle from here: build target groups from your roster and
           launch or schedule campaigns. The email templates and landing pages are the ones you
-          authored <strong>in GoPhish</strong> — this console selects and uses them, it doesn’t
+          authored <strong>in GoPhish</strong> - this console selects and uses them, it doesn't
           create or clone them. Launches are authorization-gated and audit-logged.
         </p>
         {err && <div className="banner banner-error">{err}</div>}
@@ -477,7 +477,7 @@ function GoPhishControlPanel({ tenantId, role }) {
                    onChange={(e) => setGroupName(e.target.value)} placeholder="Group name" />
             <input className="input" style={{ flex: "1 1 160px" }} value={dept}
                    onChange={(e) => setDept(e.target.value)} placeholder="Department (blank = everyone)" />
-            <button className="btn-primary btn-sm" onClick={pushGroup} disabled={!!busy}>{busy === "group" ? "…" : "Push group"}</button>
+            <button className="btn-primary btn-sm" onClick={pushGroup} disabled={!!busy}>{busy === "group" ? "..." : "Push group"}</button>
           </div>
         </div>
 
@@ -488,28 +488,28 @@ function GoPhishControlPanel({ tenantId, role }) {
             <div>
               <label className="int-label">Email template</label>
               <select className="input" value={f.template} onChange={(e) => upd("template", e.target.value)}>
-                <option value="">— choose —</option>
+                <option value="">- choose -</option>
                 {(tpls || []).map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}
               </select>
             </div>
             <div>
               <label className="int-label">Landing page</label>
               <select className="input" value={f.page} onChange={(e) => upd("page", e.target.value)}>
-                <option value="">— choose —</option>
+                <option value="">- choose -</option>
                 {(pages || []).map((p) => <option key={p.id} value={p.name}>{p.name}{p.capture_passwords ? " (captures passwords)" : ""}</option>)}
               </select>
             </div>
             <div>
               <label className="int-label">Sending profile</label>
               <select className="input" value={f.smtp} onChange={(e) => upd("smtp", e.target.value)}>
-                <option value="">— choose —</option>
+                <option value="">- choose -</option>
                 {(smtps || []).map((s) => <option key={s.id} value={s.name}>{s.name}</option>)}
               </select>
             </div>
             <div>
               <label className="int-label">Target group</label>
               <select className="input" value={f.group} onChange={(e) => upd("group", e.target.value)}>
-                <option value="">— choose —</option>
+                <option value="">- choose -</option>
                 {(groups || []).map((g) => <option key={g.id} value={g.name}>{g.name} ({g.targets})</option>)}
               </select>
             </div>
@@ -520,7 +520,7 @@ function GoPhishControlPanel({ tenantId, role }) {
             <div>
               <label className="int-label">Difficulty tier (scoring)</label>
               <select className="input" value={f.tier} onChange={(e) => upd("tier", parseInt(e.target.value))}>
-                <option value={1}>Tier 1 — low</option><option value={2}>Tier 2 — moderate</option><option value={3}>Tier 3 — targeted</option>
+                <option value={1}>Tier 1 - low</option><option value={2}>Tier 2 - moderate</option><option value={3}>Tier 3 - targeted</option>
               </select>
             </div>
             <div>
@@ -541,7 +541,7 @@ function GoPhishControlPanel({ tenantId, role }) {
           {pwCapture && (
             <div className="banner banner-error" style={{ marginTop: 10 }}>
               ⚠ The selected landing page captures <strong>passwords</strong> in GoPhish. Best practice
-              for awareness testing is to disable password capture — this platform never receives or
+              for awareness testing is to disable password capture - this platform never receives or
               stores those values.
             </div>
           )}
@@ -550,10 +550,10 @@ function GoPhishControlPanel({ tenantId, role }) {
             <span>I confirm this phishing simulation is authorized for these recipients.</span>
           </label>
           <div style={{ marginTop: 10 }}>
-            <button className="btn-primary btn-sm" onClick={launch} disabled={!!busy || !f.authorized}>{busy === "launch" ? "…" : "🚀 Launch campaign"}</button>
+            <button className="btn-primary btn-sm" onClick={launch} disabled={!!busy || !f.authorized}>{busy === "launch" ? "..." : "Launch campaign"}</button>
           </div>
           <div className="faint" style={{ marginTop: 6 }}>
-            Templates and landing pages come from GoPhish. Use “Load content” to refresh the lists.
+            Templates and landing pages come from GoPhish. Use "Load content" to refresh the lists.
           </div>
         </div>
       </div>
@@ -597,8 +597,8 @@ export default function Integration({ tenantId, role }) {
     finally { setBusy(""); }
   };
 
-  if (err) return <div className="center-msg">Couldn’t load integration config: {err}</div>;
-  if (!cfg) return <div className="center-msg"><span className="spinner" />Loading…</div>;
+  if (err) return <div className="center-msg">Couldn't load integration config: {err}</div>;
+  if (!cfg) return <div className="center-msg"><span className="spinner" />Loading...</div>;
 
   const tokenForSnippet = revealed.ingest_token || "<YOUR_BEACON_INGEST_TOKEN>";
   const snippet =
@@ -624,14 +624,14 @@ export default function Integration({ tenantId, role }) {
           <div className="int-reveal">
             <code>{revealed[field]}</code>
             <Copy text={revealed[field]} />
-            <span className="faint"> — copy now; not shown again</span>
+            <span className="faint"> - copy now; not shown again</span>
           </div>
         )}
       </div>
       {isAdmin && (
         <button className="btn-primary btn-sm" disabled={busy === field}
                 onClick={() => rotate(field)}>
-          {busy === field ? "…" : set ? "Rotate" : "Generate"}
+          {busy === field ? "..." : set ? "Rotate" : "Generate"}
         </button>
       )}
     </div>
@@ -649,7 +649,7 @@ export default function Integration({ tenantId, role }) {
           <p className="faint int-intro">
             Point your GoPhish webhook here to feed real campaign events (opened / clicked /
             submitted / reported) into the scoring pipeline. Set the secret below as the
-            webhook’s signing key.
+            webhook's signing key.
           </p>
           <div className="int-url">
             <code>{cfg.webhook_url}</code><Copy text={cfg.webhook_url} />
@@ -662,7 +662,7 @@ export default function Integration({ tenantId, role }) {
         <div className="panel-head"><h2>Landing-page beacon</h2></div>
         <div className="panel-body">
           <p className="faint int-intro">
-            The beacon adds the richer signals GoPhish can’t see — dwell time, credential-field
+            The beacon adds the richer signals GoPhish can't see - dwell time, credential-field
             focus, and typing-without-submitting. It sends <strong>metadata only</strong>; it never
             reads or transmits what a person types. Host <code>beacon.js</code> (in the repo under
             <code> instrumentation/</code>) on your landing page and add this snippet:
@@ -679,10 +679,10 @@ export default function Integration({ tenantId, role }) {
             <pre>{snippet}</pre>
             <div className="faint">
               GoPhish substitutes <code>{"{{.Email}}"}</code> and <code>{"{{.CampaignId}}"}</code> per
-              recipient. <code>campaignRef</code> must match the campaign’s <code>external_ref</code>
-              (link it under Manage → Campaigns).
+              recipient. <code>campaignRef</code> must match the campaign's <code>external_ref</code>
+              (link it under Manage -> Campaigns).
               {!revealed.ingest_token && cfg.ingest_token_set &&
-                " The token isn’t shown here for security — paste the value you saved when you generated it."}
+                " The token isn't shown here for security - paste the value you saved when you generated it."}
             </div>
           </div>
         </div>

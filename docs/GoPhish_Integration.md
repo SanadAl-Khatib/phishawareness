@@ -1,7 +1,7 @@
 # GoPhish Integration Guide
 
 This platform is the **scoring and analytics** layer. The phishing
-simulation itself — sending mail, hosting landing pages, tracking clicks —
+simulation itself - sending mail, hosting landing pages, tracking clicks -
 is run by **GoPhish** (MIT-licensed, purpose-built for authorised
 simulations). This guide connects the two: GoPhish emits a webhook per
 recipient event, and the adapter here translates those events into the
@@ -11,7 +11,7 @@ scoring pipeline.
    ┌────────────┐   webhook per event    ┌───────────────────────────┐
    │  GoPhish   │ ─────────────────────► │  /integrations/gophish/    │
    │ (engine)   │  Opened/Clicked/       │  webhook  (this platform)  │
-   │            │  Submitted/Reported    │  → scoring pipeline        │
+   │            │  Submitted/Reported    │  -> scoring pipeline        │
    └────────────┘                        └───────────────────────────┘
 ```
 
@@ -21,20 +21,20 @@ scoring pipeline.
   against consented recipients / mailboxes your team controls.
 - This platform running and reachable from GoPhish over HTTPS.
 - The employees you'll target already loaded here (their `email` must match
-  the recipient email GoPhish uses — that's the join key).
+  the recipient email GoPhish uses - that's the join key).
 
 ## 2. Recommended GoPhish hardening
 
 **Disable password capture in GoPhish.** When building a landing page,
 leave **"Capture Passwords"** unchecked (you can keep "Capture Submitted
 Data" to know a submission happened). This platform never needs the typed
-credential — only the fact that a submission occurred. The adapter also
+credential - only the fact that a submission occurred. The adapter also
 **drops any captured payload** it receives (defence in depth), but turning
 it off at the source is the right default for a privacy-respecting program.
 
 ## 3. Configure the webhook
 
-In GoPhish → **Webhooks** → New:
+In GoPhish -> **Webhooks** -> New:
 
 - **URL:** `https://<your-console-host>/api/v1/integrations/gophish/webhook?tenant_id=<TENANT_ID>`
 - **Secret:** a long random string.
@@ -46,7 +46,7 @@ verified:
 export GOPHISH_WEBHOOK_SECRET="<the same secret>"
 ```
 
-If the secret is unset here, signatures are **not** verified — acceptable
+If the secret is unset here, signatures are **not** verified - acceptable
 for local testing only. GoPhish signs each request with
 `X-Gophish-Signature: sha256=<hmac-sha256 of the raw body>`; the adapter
 validates it with a constant-time comparison.
@@ -74,7 +74,7 @@ retry-storm while you fix the link.
 | `Email Opened`  | `opened`          | open-pixel; unreliable, low weight |
 | `Clicked Link`  | `clicked`         | |
 | `Submitted Data`| `submitted`       | **payload discarded**; only the fact is kept |
-| `Email Reported`| `reported`        | protective — lowers risk |
+| `Email Reported`| `reported`        | protective - lowers risk |
 | `Email Sent`    | *(ignored)*       | no scoring signal |
 | `Error Sending Email` | *(ignored)* | |
 | `Proxied request` | *(ignored)*     | |
@@ -100,7 +100,7 @@ that calls `recompute` every few minutes during an active campaign).
 
 ## 7. Verifying the connection
 
-- GoPhish → Webhooks → **Ping** should return success once the URL/secret
+- GoPhish -> Webhooks -> **Ping** should return success once the URL/secret
   are set.
 - Send yourself a test email from a small GoPhish campaign, click it, and
   confirm the event appears (the webhook response is `{"status":"recorded"}`)

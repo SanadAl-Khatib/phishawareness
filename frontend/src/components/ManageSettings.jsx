@@ -7,7 +7,7 @@ const MODES = [
   { key: "peak", label: "Peak",
     desc: "Worst decayed residual only. Unforgiving; a single deep compromise dominates." },
   { key: "blend", label: "Blend",
-    desc: "α·peak + (1−α)·average. Balances the worst event against the overall pattern." },
+    desc: "alpha-peak + (1-alpha)-average. Balances the worst event against the overall pattern." },
 ];
 
 export default function ManageSettings({ tenantId, role }) {
@@ -63,8 +63,8 @@ export default function ManageSettings({ tenantId, role }) {
     finally { setRecomputing(false); }
   }
 
-  if (err && !cfg) return <div className="center-msg">Couldn’t load settings: {err}</div>;
-  if (!cfg) return <div className="center-msg"><span className="spinner" />Loading…</div>;
+  if (err && !cfg) return <div className="center-msg">Couldn't load settings: {err}</div>;
+  if (!cfg) return <div className="center-msg"><span className="spinner" />Loading...</div>;
 
   return (
     <div className="fade-in int-wrap">
@@ -72,14 +72,14 @@ export default function ManageSettings({ tenantId, role }) {
         <div className="panel-head"><h2>Scoring model</h2></div>
         <div className="panel-body">
           <p className="faint int-intro">
-            How each person’s campaign residuals combine into their headline Human Risk
-            Score. This is a defensible, org-level choice — pick one and keep it consistent
+            How each person's campaign residuals combine into their headline Human Risk
+            Score. This is a defensible, org-level choice - pick one and keep it consistent
             so trends stay comparable. Changes apply on the next <strong>Recompute</strong>.
           </p>
 
           <div className="set-effective">
             <span className="faint">Currently scoring with</span>{" "}
-            <span className="pill">{cfg.aggregation}{cfg.aggregation === "blend" ? ` · α=${cfg.blend_alpha}` : ""}</span>{" "}
+            <span className="pill">{cfg.aggregation}{cfg.aggregation === "blend" ? ` - alpha=${cfg.blend_alpha}` : ""}</span>{" "}
             <span className={`int-status ${cfg.aggregation_source === "tenant" ? "ok" : "off"}`}>
               {cfg.aggregation_source === "tenant" ? "● org override" : "○ server default"}
             </span>
@@ -91,7 +91,7 @@ export default function ManageSettings({ tenantId, role }) {
                 <input type="checkbox" checked={overrideAgg}
                        onChange={(e) => change(() => setOverrideAgg(e.target.checked))} />
                 <span>Override the server default (<code>{cfg.default_aggregation}
-                  {cfg.default_aggregation === "blend" ? ` · α=${cfg.default_blend_alpha}` : ""}</code>) for this organization</span>
+                  {cfg.default_aggregation === "blend" ? ` - alpha=${cfg.default_blend_alpha}` : ""}</code>) for this organization</span>
               </label>
 
               <div className={`set-modes ${overrideAgg ? "" : "disabled"}`}>
@@ -110,7 +110,7 @@ export default function ManageSettings({ tenantId, role }) {
 
               {overrideAgg && mode === "blend" && (
                 <div className="set-alpha">
-                  <label>Blend α (peak weight): <strong>{Number(alpha).toFixed(2)}</strong></label>
+                  <label>Blend alpha (peak weight): <strong>{Number(alpha).toFixed(2)}</strong></label>
                   <input type="range" min="0" max="1" step="0.05" value={alpha}
                          onChange={(e) => change(() => setAlpha(e.target.value))} />
                   <div className="faint set-alpha-scale">
@@ -121,14 +121,14 @@ export default function ManageSettings({ tenantId, role }) {
 
               {err && <div className="banner banner-error" style={{ marginTop: 12 }}>{err}</div>}
               {savedMsg && <div className="banner banner-ok" style={{ marginTop: 12 }}>{savedMsg}</div>}
-              {recomputed && <div className="banner banner-ok" style={{ marginTop: 12 }}>Recompute complete — scores now reflect this model.</div>}
+              {recomputed && <div className="banner banner-ok" style={{ marginTop: 12 }}>Recompute complete - scores now reflect this model.</div>}
 
               <div className="form-actions" style={{ marginTop: 14 }}>
                 <button className="btn btn-primary" disabled={saving || !dirty} onClick={save}>
-                  {saving ? "Saving…" : "Save"}
+                  {saving ? "Saving..." : "Save"}
                 </button>
                 <button className="btn" disabled={recomputing} onClick={doRecompute}>
-                  {recomputing ? <><span className="spinner" />Recomputing…</> : "↻ Recompute now"}
+                  {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute now"}
                 </button>
               </div>
             </>

@@ -1,5 +1,5 @@
 """
-The scoring engine — the analytical heart of the platform.
+The scoring engine - the analytical heart of the platform.
 
 Pure, dependency-free functions so the logic can be unit-tested in
 isolation and reused by the API, the synthetic generator, and the
@@ -8,12 +8,12 @@ evaluation harness alike.
 Pipeline (per the locked spec):
 
     Layer 1  Compromise Depth (CD)   cumulative per-campaign points, capped
-    Layer 2  Tier coefficient (T)    r = CD x T   (severity for HRS)
-    Layer 3  Decayed aggregate       HRS = Σ(r·w)/Σ(w), normalised to 0-100
+    Layer 2  Tier coefficient (T)    r = CD * T   (severity for HRS)
+    Layer 3  Decayed aggregate       HRS = sum(r*w)/sum(w), normalised to 0-100
 
-    + Penetration ratio    (secondary)  depth reached ÷ deepest reachable
+    + Penetration ratio    (secondary)  depth reached / deepest reachable
     + Susceptibility Index (secondary)  same events, inverted tier weighting
-    + Org-risk overlay     (dashboard)  HRS x role_sensitivity, kept separate
+    + Org-risk overlay     (dashboard)  HRS * role_sensitivity, kept separate
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ class Event:
       - chatbot_turn     -> (unused; each turn is one Event)
     `breached` is only meaningful on a `submitted` event and reflects the
     result of the in-browser HIBP k-anonymity check. The password itself
-    is never present here — only this boolean.
+    is never present here - only this boolean.
     """
     event_type: str
     value: Optional[float] = None
@@ -64,9 +64,9 @@ class CampaignScore:
     vector: str
     compromise_depth: float
     tier_coefficient_severity: float
-    campaign_risk_severity: float          # r = CD x T (severity)
+    campaign_risk_severity: float          # r = CD * T (severity)
     tier_coefficient_susceptibility: float
-    campaign_risk_susceptibility: float    # r = CD x T (inverted)
+    campaign_risk_susceptibility: float    # r = CD * T (inverted)
     penetration_ratio: float               # 0..1
     reported: bool
     reported_before_click: bool
@@ -223,15 +223,15 @@ def score_employee(
 ) -> EmployeeScore:
     """Aggregate per-campaign risk into HRS, susceptibility, and org risk.
 
-    Per-campaign risk r = CD × tier is capped at 100 (the band scale); each
-    campaign's *residual* today is r·w after decay.
+    Per-campaign risk r = CD * tier is capped at 100 (the band scale); each
+    campaign's *residual* today is r*w after decay.
 
     `aggregation` selects how the headline HRS combines the residuals:
-      - "average": Σ(r·w) / max(Σw, 1) — decayed mean with an evidence
+      - "average": sum(r*w) / max(sumw, 1) - decayed mean with an evidence
         floor, so sparse/stale history fades in absolute terms.
-      - "peak": the single worst residual — one bad failure stands out,
+      - "peak": the single worst residual - one bad failure stands out,
         but it too fades with age.
-      - "blend" (service default): alpha·peak + (1-alpha)·average — the
+      - "blend" (service default): alpha*peak + (1-alpha)*average - the
         headline reflects the worst recent behaviour without letting one
         event mask (or be masked by) the track record.
     The susceptibility index always uses the floored weighted mean.
@@ -260,7 +260,7 @@ def score_employee(
         num_sus += ns * w
         den += w
 
-    # Evidence floor: Σw below 1 is treated as 1, so sparse/stale history
+    # Evidence floor: sumw below 1 is treated as 1, so sparse/stale history
     # fades in absolute terms instead of a lone old failure scoring as if
     # it happened yesterday (the ratio would otherwise cancel the weight).
     den_f = max(den, C.EVIDENCE_FLOOR)
@@ -269,7 +269,7 @@ def score_employee(
     # Peak = the worst *decayed residual*, i.e. the single most damaging
     # campaign as it stands today. It fades with age like everything else;
     # when the worst failure is old and sparse it can sit below the average
-    # — that is intended (the residue is spread, not spiking).
+    # - that is intended (the residue is spread, not spiking).
     hrs_peak = max(0.0, min(max(residuals), 100.0))
 
     mode = (aggregation or "average").lower()

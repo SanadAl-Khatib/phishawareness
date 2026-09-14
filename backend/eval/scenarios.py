@@ -85,9 +85,9 @@ def _s_reporting_protective():
 
 
 def _s_recency_decay():
-    # Decay reweights campaigns RELATIVE to each other (the Σ(r·w)/Σ(w)
+    # Decay reweights campaigns RELATIVE to each other (the sum(r-w)/sum(w)
     # ratio cancels the weight for a lone campaign). So we give each persona
-    # the SAME two events — one severe failure, one click-only — and vary
+    # the SAME two events - one severe failure, one click-only - and vary
     # only WHICH is recent. The persona whose severe failure is recent must
     # score higher.
     severe = [Event("clicked"), Event("dwell", value=20),

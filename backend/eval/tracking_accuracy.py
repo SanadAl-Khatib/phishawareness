@@ -13,7 +13,7 @@ overall and per event type. The team plugs in real logs from scripted
 QA runs; a synthetic demonstration is included below.
 
 An event is identified by (employee_id, campaign_id, event_type). Repeated
-events of the same type for the same target/campaign collapse to one — we
+events of the same type for the same target/campaign collapse to one - we
 measure *stage detection*, not raw event counts.
 """
 

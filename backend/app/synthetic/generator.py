@@ -1,9 +1,9 @@
 """
 Synthetic data generator.
 
-Fabricates a plausible organization — employees, campaigns across all
+Fabricates a plausible organization - employees, campaigns across all
 tiers and vectors, and the interaction events those campaigns would
-produce — so the scoring engine and dashboard can be exercised and
+produce - so the scoring engine and dashboard can be exercised and
 demoed end-to-end with no email, no cloning, and no external simulator.
 
 IMPORTANT: this produces event *records* (booleans and scalars) only.
@@ -241,7 +241,7 @@ def generate_dataset(
         k = rng.randint(low, n_employees)
         targets = rng.sample(employees, k)
         camp = SynCampaign(campaign_id=cid,
-                           name=f"{vector.replace('_', ' ').title()} — Tier {tier}",
+                           name=f"{vector.replace('_', ' ').title()} - Tier {tier}",
                            tier=tier, vector=vector, campaign_date=when,
                            target_ids=[t.employee_id for t in targets])
         campaigns.append(camp)

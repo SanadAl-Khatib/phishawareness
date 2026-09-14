@@ -109,7 +109,7 @@ export function TrendSparkline({ points = [], field = "hrs", height = 64, label 
           <span className="mono" style={{ color: col }}>
             {last.toFixed(0)}{" "}
             <span className="faint">
-              ({delta > 0 ? "▲ +" : delta < 0 ? "▼ " : "· "}{Math.abs(delta) || 0})
+              ({delta > 0 ? "▲ +" : delta < 0 ? "▼ " : "- "}{Math.abs(delta) || 0})
             </span>
           </span>
         </div>

@@ -62,7 +62,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             w[:] = [t for t in w if t > now - 60.0]
             if len(w) >= limit:
                 return JSONResponse(
-                    {"detail": "rate limit exceeded — try again shortly"},
+                    {"detail": "rate limit exceeded - try again shortly"},
                     status_code=429)
             w.append(now)
         return await call_next(request)
