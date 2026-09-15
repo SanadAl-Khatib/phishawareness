@@ -6,6 +6,7 @@ Tests for the two new operator integrations:
 Both mock only the network boundary, so the real mapping, upsert, linking,
 guardrail and RBAC logic is exercised.
 """
+import json
 import os
 
 os.environ["DATABASE_URL"] = "sqlite://"
@@ -157,6 +158,56 @@ def test_entra_sync_upserts_roster(client, monkeypatch):
     assert r2["created"] == 0 and r2["updated"] == 3
     roster2 = client.get(f"{m}/employees", headers=_A(op)).json()
     assert len([e for e in roster2 if e["email"] == "ada@acme.io"]) == 1
+
+
+class _FakeGraphResponse:
+    """Minimal stand-in for the object `urllib.request.urlopen` returns:
+    usable as a context manager, `.read()` gives raw JSON bytes."""
+    def __init__(self, body: dict):
+        self._body = json.dumps(body).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self._body
+
+
+def test_entra_rejects_untrusted_nextlink(monkeypatch):
+    """fetch_users() paginates by following Graph's own `@odata.nextLink`.
+    If that URL ever points somewhere other than Microsoft's real hosts
+    (malformed/compromised response, or a bug upstream), _http() must
+    refuse to follow it rather than silently making the request."""
+    calls = {"n": 0}
+
+    def fake_urlopen(req, timeout=25):
+        calls["n"] += 1
+        url = req.full_url
+        if "login.microsoftonline.com" in url:
+            return _FakeGraphResponse({"access_token": "faketoken"})
+        if calls["n"] == 2:
+            # First (legitimate) Graph page, but its nextLink points off
+            # the allowed host - fetch_users must never follow it.
+            return _FakeGraphResponse({
+                "value": [{"id": "1", "displayName": "A", "mail": "a@acme.io"}],
+                "@odata.nextLink": "https://evil.example/v1.0/users?$skiptoken=x",
+            })
+        raise AssertionError(
+            "must never call urlopen against the untrusted nextLink host")
+
+    monkeypatch.setattr(entra_mod.urllib.request, "urlopen", fake_urlopen)
+
+    class _FakeTenant:
+        entra_tenant_id = "tid"
+        entra_client_id = "cid"
+        entra_client_secret = "sec"
+
+    with pytest.raises(entra_mod.EntraError):
+        entra_mod.fetch_users(_FakeTenant())
+    assert calls["n"] == 2  # stopped before a 3rd (malicious-host) request
 
 
 # ================= GoPhish full lifecycle =================

@@ -25,9 +25,23 @@ GRAPH = "https://graph.microsoft.com/v1.0"
 LOGIN = "https://login.microsoftonline.com"
 _SELECT = "id,displayName,mail,userPrincipalName,department,jobTitle,officeLocation,accountEnabled"
 
+# Hosts this module is ever allowed to talk to. fetch_users() paginates by
+# following a `@odata.nextLink` URL taken from Graph's own response body,
+# not one we constructed - validating scheme+host here (for every outbound
+# call, not just pagination) means a malformed or compromised response can
+# never redirect this integration to an arbitrary host/scheme.
+_ALLOWED_HOSTS = {"graph.microsoft.com", "login.microsoftonline.com"}
+
 
 class EntraError(Exception):
     pass
+
+
+def _ensure_allowed_url(url: str) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname not in _ALLOWED_HOSTS:
+        raise EntraError(
+            f"refusing to follow untrusted URL for Microsoft Entra sync: {parsed.hostname!r}")
 
 
 def resolve_conn(tenant):
@@ -39,8 +53,12 @@ def resolve_conn(tenant):
 
 
 def _http(req: urllib.request.Request, what: str):
+    _ensure_allowed_url(req.full_url)
     try:
-        with urllib.request.urlopen(req, timeout=25) as r:
+        # Scheme/host validated by _ensure_allowed_url() immediately above -
+        # only https://graph.microsoft.com and https://login.microsoftonline.com
+        # can ever reach this call.
+        with urllib.request.urlopen(req, timeout=25) as r:  # nosec B310
             raw = r.read().decode()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
