@@ -105,7 +105,14 @@ def test_beacon_unmapped_when_unknown_target(client):
         f"/api/v1/integrations/beacon/events?tenant_id={tid}",
         json={"campaign_ref": "nope", "email": "ghost@nowhere.local",
               "events": [{"type": "clicked"}]})
-    assert r.status_code == 200 and r.json()["status"] == "unmapped"
+    out = r.json()
+    assert r.status_code == 200 and out["status"] == "unmapped"
+    # generic reason codes only - the raw campaign_ref/email must never be
+    # echoed back on this public, token-gated-only endpoint (roster
+    # enumeration guard).
+    assert set(out["reasons"]) <= {"campaign_not_linked", "employee_not_found"}
+    for reason in out["reasons"]:
+        assert "ghost@nowhere.local" not in reason and "nope" not in reason
 
 
 def test_org_and_employee_trend(client):

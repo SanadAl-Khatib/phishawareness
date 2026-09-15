@@ -123,15 +123,20 @@ async def gophish_webhook(
         tenant_id=tenant_id, email=email).first()
 
     if campaign is None or employee is None:
-        # Accept (200/202-style) but record why it wasn't stored, so an
-        # operator can fix the campaign link or roster without GoPhish
-        # hammering retries.
-        missing = []
+        # Accept (200/202-style) so GoPhish doesn't retry-storm, but don't
+        # echo the looked-up value back in the public response: this
+        # endpoint is reachable by anyone holding (or having leaked) the
+        # tenant's webhook secret, and repeating "no employee with email X"
+        # would let them enumerate the roster. A generic reason code is
+        # enough for an operator to know whether to fix the campaign link
+        # or the roster; the raw campaign_id/email that triggered it never
+        # leaves the server.
+        reasons = []
         if campaign is None:
-            missing.append(f"no campaign linked to GoPhish id {gp_campaign}")
+            reasons.append("campaign_not_linked")
         if employee is None:
-            missing.append(f"no employee with email {email}")
-        return {"status": "unmapped", "reasons": missing}
+            reasons.append("employee_not_found")
+        return {"status": "unmapped", "reasons": reasons}
 
     # 4) parse details ONLY for the recipient id; DROP any submitted payload
     rid = _safe_rid(evt.get("details"))

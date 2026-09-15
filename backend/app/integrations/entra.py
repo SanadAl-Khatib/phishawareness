@@ -19,6 +19,7 @@ import urllib.request
 
 from app.config import settings
 from app.db import models as m
+from app.integrations.directory_sync import upsert_roster_from_directory
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 LOGIN = "https://login.microsoftonline.com"
@@ -143,36 +144,5 @@ def sync_users(db, tenant_id):
     if tenant is None:
         raise EntraError("tenant not found")
     users = fetch_users(tenant)
-    created = updated = skipped = 0
-    for u in users:
-        d = _map(u)
-        if not d["email"]:
-            skipped += 1
-            continue
-        try:
-            sl = m.SeniorityLevel(d["seniority_level"])
-        except ValueError:
-            sl = None
-        emp = db.query(m.Employee).filter_by(
-            tenant_id=tenant_id, email=d["email"]).first()
-        if emp is None:
-            db.add(m.Employee(
-                tenant_id=tenant_id, email=d["email"], full_name=d["full_name"],
-                department=d["department"], job_title=d["job_title"],
-                office_location=d["office_location"], seniority_level=sl))
-            created += 1
-        else:
-            emp.full_name = d["full_name"]
-            emp.department = d["department"]
-            emp.job_title = d["job_title"]
-            emp.office_location = d["office_location"]
-            if sl is not None:
-                emp.seniority_level = sl
-            updated += 1
-    db.add(m.AuditLog(
-        tenant_id=tenant_id, actor="entra-sync", action="sync_entra",
-        detail={"total": len(users), "created": created,
-                "updated": updated, "skipped": skipped}))
-    db.commit()
-    return {"total": len(users), "created": created,
-            "updated": updated, "skipped": skipped}
+    return upsert_roster_from_directory(
+        db, tenant_id, users, _map, "entra-sync", "sync_entra")

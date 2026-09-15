@@ -40,8 +40,8 @@ DEMO_USERS = [
 ]
 
 
-def _audit(db: Session, tenant_id, action, detail=None):
-    db.add(m.AuditLog(tenant_id=tenant_id, actor="api", action=action, detail=detail))
+def _audit(db: Session, tenant_id, actor, action, detail=None):
+    db.add(m.AuditLog(tenant_id=tenant_id, actor=actor, action=action, detail=detail))
 
 
 # --- seeding -------------------------------------------------------------
@@ -108,7 +108,7 @@ def seed_synthetic(req: s.SeedRequest, db: Session = Depends(get_db)):
                      "role": role.value if hasattr(role, "value") else role,
                      "password": pw, "department_scope": dept})
 
-    _audit(db, tenant.id, "seed_synthetic",
+    _audit(db, tenant.id, "seed-synthetic", "seed_synthetic",
            {"employees": len(ds.employees), "campaigns": len(ds.campaigns)})
     db.commit()
     return s.SeedResult(tenant_id=tenant.id, tenant_name=ds.tenant_name,
@@ -140,7 +140,7 @@ def ingest_events(tenant_id: str, batch: s.EventBatchIn,
             occurred_at=ev.occurred_at or datetime.now(timezone.utc),
             event_metadata=ev.event_metadata))
         n += 1
-    _audit(db, tenant_id, "ingest_events", {"count": n, "rejected": rejected})
+    _audit(db, tenant_id, user.email, "ingest_events", {"count": n, "rejected": rejected})
     db.commit()
     return s.IngestResult(ingested=n, rejected=rejected, tenant_id=tenant_id)
 
@@ -193,7 +193,7 @@ async def ingest_events_csv(tenant_id: str, file: UploadFile = File(...),
             ingested += 1
         except (ValueError, KeyError, TypeError):
             rejected += 1
-    _audit(db, tenant_id, "ingest_csv", {"ingested": ingested, "rejected": rejected})
+    _audit(db, tenant_id, user.email, "ingest_csv", {"ingested": ingested, "rejected": rejected})
     db.commit()
     return s.IngestResult(ingested=ingested, rejected=rejected, tenant_id=tenant_id)
 
@@ -223,7 +223,7 @@ def link_gophish_campaign(tenant_id: str, campaign_id: str,
     if not camp:
         raise HTTPException(404, "campaign not found")
     camp.external_ref = req.external_ref
-    _audit(db, tenant_id, "link_gophish",
+    _audit(db, tenant_id, user.email, "link_gophish",
            {"campaign": campaign_id, "external_ref": req.external_ref})
     db.commit()
     return {"campaign_id": campaign_id, "external_ref": req.external_ref}

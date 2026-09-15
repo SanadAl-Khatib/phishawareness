@@ -130,11 +130,17 @@ def test_unmapped_and_ignored_events(client):
     body = _seed(client)
     tid = body["tenant_id"]
 
-    # unknown campaign link -> unmapped (accepted, not stored)
+    # unknown campaign link -> unmapped (accepted, not stored). The response
+    # must not echo the looked-up email/campaign back (roster-enumeration
+    # guard) - only generic reason codes.
     p = {"campaign_id": 9999, "email": "nobody@northwind.example",
          "message": "Clicked Link", "details": ""}
     r = client.post(f"/api/v1/integrations/gophish/webhook?tenant_id={tid}", json=p)
-    assert r.status_code == 200 and r.json()["status"] == "unmapped"
+    body2 = r.json()
+    assert r.status_code == 200 and body2["status"] == "unmapped"
+    assert set(body2["reasons"]) <= {"campaign_not_linked", "employee_not_found"}
+    assert "nobody@northwind.example" not in json.dumps(body2)
+    assert "9999" not in json.dumps(body2)
 
     # a non-scoring event (Email Sent) -> ignored
     p2 = {"campaign_id": 1, "email": "x@y.z", "message": "Email Sent", "details": ""}

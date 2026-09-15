@@ -11,6 +11,7 @@ from __future__ import annotations
 from app.config import settings
 from app.db import models as m
 from app.integrations.entra import _seniority  # shared title -> seniority rule
+from app.integrations.directory_sync import upsert_roster_from_directory
 
 
 class LdapError(Exception):
@@ -115,40 +116,11 @@ def test_connection(tenant):
 
 
 def sync_users(db, tenant_id):
+    """Import/refresh the roster from on-prem AD. Idempotent by email: creates
+    new employees, updates existing ones' directory fields. Audit-logged."""
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise LdapError("tenant not found")
     users = fetch_users(tenant)
-    created = updated = skipped = 0
-    for e in users:
-        d = _map(e)
-        if not d["email"]:
-            skipped += 1
-            continue
-        try:
-            sl = m.SeniorityLevel(d["seniority_level"])
-        except ValueError:
-            sl = None
-        emp = db.query(m.Employee).filter_by(
-            tenant_id=tenant_id, email=d["email"]).first()
-        if emp is None:
-            db.add(m.Employee(
-                tenant_id=tenant_id, email=d["email"], full_name=d["full_name"],
-                department=d["department"], job_title=d["job_title"],
-                office_location=d["office_location"], seniority_level=sl))
-            created += 1
-        else:
-            emp.full_name = d["full_name"]
-            emp.department = d["department"]
-            emp.job_title = d["job_title"]
-            emp.office_location = d["office_location"]
-            if sl is not None:
-                emp.seniority_level = sl
-            updated += 1
-    db.add(m.AuditLog(
-        tenant_id=tenant_id, actor="ldap-sync", action="sync_ldap",
-        detail={"total": len(users), "created": created,
-                "updated": updated, "skipped": skipped}))
-    db.commit()
-    return {"total": len(users), "created": created,
-            "updated": updated, "skipped": skipped}
+    return upsert_roster_from_directory(
+        db, tenant_id, users, _map, "ldap-sync", "sync_ldap")

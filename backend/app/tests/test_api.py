@@ -22,6 +22,7 @@ base.SessionLocal.configure(bind=base.engine)
 
 from app.main import app  # noqa: E402
 from app.db.base import init_db  # noqa: E402
+from app.db import models as m  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -137,6 +138,41 @@ def test_credential_fields_rejected(client):
     }]}
     r = client.post(f"/api/v1/tenants/{tid}/events", json=bad, headers=_auth(tok))
     assert r.status_code == 422
+
+
+def test_ingest_events_audit_records_caller(client):
+    """AuditLog.actor must be the authenticated caller, not a hardcoded
+    'api' placeholder - regression test for the audit-attribution fix."""
+    body = _seed(client, n_employees=3, n_campaigns=1, seed=13)
+    tid = body["tenant_id"]
+    oe, op = _creds(body, "operator")
+    tok = _token(client, oe, op)
+
+    s = base.SessionLocal()
+    try:
+        camp = s.query(m.Campaign).filter_by(tenant_id=tid).first()
+        emp = s.query(m.Employee).filter_by(tenant_id=tid).first()
+        camp_id, emp_id = camp.id, emp.id
+    finally:
+        s.close()
+
+    r = client.post(f"/api/v1/tenants/{tid}/events",
+                    json={"events": [{"campaign_id": camp_id,
+                                       "employee_id": emp_id,
+                                       "event_type": "clicked"}]},
+                    headers=_auth(tok))
+    assert r.status_code == 200 and r.json()["ingested"] == 1
+
+    s = base.SessionLocal()
+    try:
+        entry = (s.query(m.AuditLog)
+                 .filter_by(tenant_id=tid, action="ingest_events")
+                 .order_by(m.AuditLog.created_at.desc()).first())
+        assert entry is not None
+        assert entry.actor == oe
+        assert entry.actor != "api"
+    finally:
+        s.close()
 
 
 def test_csv_ingest_rejects_credential_columns(client):

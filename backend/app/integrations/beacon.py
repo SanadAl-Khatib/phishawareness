@@ -130,13 +130,16 @@ async def ingest_beacon(
         tenant_id=tenant_id, email=email).first()
 
     if campaign is None or employee is None:
-        missing = []
+        # Same reasoning as the GoPhish webhook: accept (so a misconfigured
+        # page doesn't error out) but don't echo the looked-up campaign_ref
+        # or email back - this public, only token-gated endpoint shouldn't
+        # double as a roster-enumeration oracle.
+        reasons = []
         if campaign is None:
-            missing.append(f"no campaign linked to ref {batch.campaign_ref}")
+            reasons.append("campaign_not_linked")
         if employee is None:
-            missing.append(f"no employee with email {email}")
-        # accept-but-unmapped, same contract as the GoPhish webhook
-        return {"status": "unmapped", "reasons": missing}
+            reasons.append("employee_not_found")
+        return {"status": "unmapped", "reasons": reasons}
 
     now = datetime.now(timezone.utc)
     stored = 0
