@@ -24,14 +24,14 @@ import io
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.base import get_db
 from app.db import models as m
 from app.api import schemas as s
-from app.api.schemas import _FORBIDDEN_KEYS, VALID_SENIORITY
+from app.api.schemas import _FORBIDDEN_KEYS
 from app.api.security import (
     require_roles, enforce_tenant, dept_filter_for, hash_password,
     generate_temp_password, CurrentUser,
@@ -249,32 +249,46 @@ async def import_roster(tenant_id: str, file: UploadFile = File(...),
     errors: list[str] = []
     for i, row in enumerate(reader, start=2):
         try:
-            email = (row.get("email") or "").strip()
-            name = (row.get("full_name") or "").strip()
-            dept = (row.get("department") or "").strip()
-            title = (row.get("job_title") or "").strip()
-            if not (email and name and dept and title):
+            # Validate through the same EmployeeCreate schema the manual
+            # add-employee endpoint uses, so a CSV row is held to exactly
+            # the same length caps and seniority enum as a hand-typed one -
+            # this used to be a hand-rolled subset of those checks (presence
+            # only, no max_length) that could silently truncate at the DB
+            # column limit instead of reporting a clear per-row error.
+            try:
+                data = s.EmployeeCreate(
+                    full_name=(row.get("full_name") or "").strip(),
+                    email=(row.get("email") or "").strip(),
+                    department=(row.get("department") or "").strip(),
+                    job_title=(row.get("job_title") or "").strip(),
+                    manager_email=(row.get("manager_email") or "").strip() or None,
+                    seniority_level=(row.get("seniority_level") or "").strip() or None,
+                )
+            except ValidationError as ve:
                 skipped += 1
-                errors.append(f"row {i}: missing required field")
+                detail = "; ".join(
+                    f"{'.'.join(str(p) for p in e['loc']) or 'value'}: {e['msg']}"
+                    for e in ve.errors())
+                errors.append(f"row {i}: {detail}")
                 continue
-            sl_raw = (row.get("seniority_level") or "").strip()
-            if sl_raw and sl_raw not in VALID_SENIORITY:
-                skipped += 1
-                errors.append(f"row {i}: invalid seniority_level '{sl_raw}'")
-                continue
-            mgr = (row.get("manager_email") or "").strip() or None
-            existing = db.query(m.Employee).filter_by(tenant_id=tenant_id, email=email).first()
+
+            existing = db.query(m.Employee).filter_by(
+                tenant_id=tenant_id, email=data.email).first()
             if existing:
-                existing.full_name, existing.department = name, dept
-                existing.job_title, existing.manager_email = title, mgr
-                if sl_raw:
-                    existing.seniority_level = m.SeniorityLevel(sl_raw)
+                existing.full_name = data.full_name
+                existing.department = data.department
+                existing.job_title = data.job_title
+                existing.manager_email = data.manager_email
+                if data.seniority_level:
+                    existing.seniority_level = m.SeniorityLevel(data.seniority_level)
                 updated += 1
             else:
                 db.add(m.Employee(
-                    tenant_id=tenant_id, full_name=name, email=email,
-                    department=dept, job_title=title, manager_email=mgr,
-                    seniority_level=m.SeniorityLevel(sl_raw) if sl_raw else None))
+                    tenant_id=tenant_id, full_name=data.full_name, email=data.email,
+                    department=data.department, job_title=data.job_title,
+                    manager_email=data.manager_email,
+                    seniority_level=m.SeniorityLevel(data.seniority_level)
+                    if data.seniority_level else None))
                 created += 1
         except Exception as ex:  # keep going; report the row
             skipped += 1

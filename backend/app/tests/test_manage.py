@@ -147,6 +147,32 @@ def test_roster_csv_import(client):
                        files={"file": ("r.csv", bad.encode(), "text/csv")}).status_code == 400
 
 
+def test_roster_csv_import_enforces_length_caps(client):
+    """A CSV row must be held to the same EmployeeCreate.full_name
+    max_length=200 the manual add-employee endpoint enforces, not silently
+    accepted past the DB column limit - regression test for the CSV
+    validation fix."""
+    body = _seed(client)
+    tid = body["tenant_id"]
+    op = _tok(client, body, "operator")
+    m = f"/api/v1/tenants/{tid}/manage"
+
+    too_long_name = "N" * 201
+    csv_body = ("full_name,email,department,job_title\n"
+                f"{too_long_name},toolong@corp.example,IT,Engineer\n"
+                "Fine Person,fine@corp.example,IT,Engineer\n")
+    r = client.post(f"{m}/employees/import", headers=_A(op),
+                    files={"file": ("roster.csv", csv_body.encode(), "text/csv")})
+    assert r.status_code == 200, r.text
+    res = r.json()
+    assert res["created"] == 1 and res["skipped"] == 1
+    assert "full_name" in res["errors"][0]
+
+    roster = client.get(f"{m}/employees", headers=_A(op)).json()
+    assert not any(e["email"] == "toolong@corp.example" for e in roster)
+    assert any(e["email"] == "fine@corp.example" for e in roster)
+
+
 # ---- users ----
 def test_user_management(client):
     body = _seed(client)
