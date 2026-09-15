@@ -57,6 +57,9 @@ echo.
 echo  Main app: click "Create demo organization", then sign in.
 echo  Portal:  Administrator -^> sign in with your PhishAwareness operator
 echo           login; employees use "Create account" to start training.
+echo           For the portal's background sync, generate the service token
+echo           in the console (Manage -^> Integration) and paste it into the
+echo           portal's Settings. Training works without it.
 echo  To STOP everything: just close those windows.
 echo ============================================================
 pause
