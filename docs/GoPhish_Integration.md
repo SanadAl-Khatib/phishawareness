@@ -85,7 +85,55 @@ pages to send those, POST them to the standard ingestion endpoints
 (`/tenants/{tid}/events` or `/events/csv`) using the same event-type names;
 they'll score identically.
 
-## 6. Recompute scores
+## 6. Extending beyond GoPhish: download & chatbot signals
+
+Two of the model's vectors - `attachment_download` and `chatbot` (see
+[`lure_tier_definitions.md`](lure_tier_definitions.md)) - need signals GoPhish
+never emits and the landing-page beacon deliberately doesn't accept either:
+`download`, `chatbot_turn`, and `chatbot_disclosure` are excluded from
+`ALLOWED_EVENTS` in `backend/app/integrations/beacon.py` on purpose, because
+that endpoint is a public, token-only surface meant only for the passive
+signals a landing page can observe by itself.
+
+These richer events are expected to come from **your own instrumented
+surface** instead - a tracked download link/redirect for an
+`attachment_download` lure, or a chatbot-simulator backend for a `chatbot`
+lure - something that can hold a real operator/org-admin credential and call
+the same authenticated ingestion endpoint everything else here uses:
+
+```bash
+curl -X POST https://<host>/api/v1/tenants/<TID>/events \
+  -H "Authorization: Bearer <token>" \
+  -H "content-type: application/json" \
+  -d '{
+    "events": [
+      {"campaign_id": "<CAMPAIGN_ID>", "employee_id": "<EMPLOYEE_ID>", "event_type": "download"},
+      {"campaign_id": "<CAMPAIGN_ID>", "employee_id": "<EMPLOYEE_ID>", "event_type": "chatbot_turn"},
+      {"campaign_id": "<CAMPAIGN_ID>", "employee_id": "<EMPLOYEE_ID>", "event_type": "chatbot_turn"},
+      {"campaign_id": "<CAMPAIGN_ID>", "employee_id": "<EMPLOYEE_ID>", "event_type": "chatbot_disclosure"}
+    ]
+  }'
+```
+
+`campaign_id`/`employee_id` are this platform's own internal IDs (the same
+ones from `/manage/campaigns` and `/manage/employees`), not GoPhish's numeric
+IDs - same join convention as everywhere else in this guide. As with every
+other event type, no free-text content is accepted: send one event per
+occurrence and nothing else. If you attach `event_metadata`, it goes through
+the same credential-field filter as the rest of the schema (`app/api/schemas.py`).
+
+| `event_type`          | Meaning                                    | Points toward Compromise Depth |
+|------------------------|--------------------------------------------|:---:|
+| `download`             | opened/downloaded the lure attachment      | 15 (flat) |
+| `chatbot_turn`         | one meaningful reply in the chatbot        | 8 per turn, capped at 30 total |
+| `chatbot_disclosure`   | disclosed a secret/OTP to the chatbot      | 15 (flat) |
+
+See [`lure_tier_definitions.md`](lure_tier_definitions.md) §7-8 for how these
+points combine with tier and vector into the full Compromise Depth and
+penetration-ratio math - the worked examples there cover both vectors end to
+end.
+
+## 7. Recompute scores
 
 Events accumulate as they arrive. Scores are recomputed on demand so a run
 is scored as a batch:
@@ -98,7 +146,7 @@ curl -X POST https://<host>/api/v1/tenants/<TID>/recompute \
 Run it after a campaign completes, or on a schedule (e.g. a cron / task
 that calls `recompute` every few minutes during an active campaign).
 
-## 7. Verifying the connection
+## 8. Verifying the connection
 
 - GoPhish -> Webhooks -> **Ping** should return success once the URL/secret
   are set.

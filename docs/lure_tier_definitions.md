@@ -177,6 +177,12 @@ single turn's 8 points. `mixed` has no fixed denominator - each recipient is
 resolved to one concrete vector (`assigned_vector`) before scoring, and that
 vector's Max CD is used.
 
+`download`, `chatbot_turn`, and `chatbot_disclosure` don't come from GoPhish
+or the landing-page beacon - see
+[`GoPhish_Integration.md`](GoPhish_Integration.md) §6 for a worked example of
+how to emit them from your own attachment-tracking or chatbot-simulator
+surface via the standard ingestion endpoint.
+
 ## 8. Penetration ratio - worked examples
 
 `penetration_ratio = depth_reached / vector_max_depth` (0-1). It answers "how
