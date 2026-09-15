@@ -24,6 +24,26 @@ jobs:
       - name: Scoring evaluation gate
         run: python scripts/run_eval.py
 
+  portal:
+    name: Portal tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: portal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        # The portal reuses the backend's runtime deps (see portal/README.md);
+        # pytest itself comes from the backend's dev requirements.
+        run: |
+          pip install -r ../backend/requirements-dev.txt
+          pip install -r requirements.txt
+      - name: Run test suite
+        run: python -m pytest app/tests -q
+
   frontend:
     name: Frontend build
     runs-on: ubuntu-latest

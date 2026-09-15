@@ -33,6 +33,9 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db.base import get_db
 from app.db import models as m
+from app.logging_config import get_logger
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/api/v1/integrations/gophish", tags=["integrations"])
 
@@ -123,19 +126,34 @@ async def gophish_webhook(
         tenant_id=tenant_id, email=email).first()
 
     if campaign is None or employee is None:
-        # Accept (200/202-style) so GoPhish doesn't retry-storm, but don't
-        # echo the looked-up value back in the public response: this
-        # endpoint is reachable by anyone holding (or having leaked) the
-        # tenant's webhook secret, and repeating "no employee with email X"
-        # would let them enumerate the roster. A generic reason code is
-        # enough for an operator to know whether to fix the campaign link
-        # or the roster; the raw campaign_id/email that triggered it never
-        # leaves the server.
+        # Accept (200/202-style) so GoPhish doesn't retry-storm, but keep the
+        # PUBLIC response generic: this endpoint is reachable by anyone holding
+        # (or having leaked) the tenant's webhook secret, and repeating "no
+        # employee with email X" would let them enumerate the roster.
+        #
+        # The operator still has to find out *which* campaign or recipient
+        # failed, so the raw identifiers are recorded where only someone with
+        # real access can read them: the server log, and the tenant's own audit
+        # trail. Writing the audit row is safe on this path specifically
+        # because the request is HMAC-verified against the tenant's secret -
+        # the beacon's equivalent path is token-gated only and therefore logs
+        # without writing a row (see integrations/beacon.py).
         reasons = []
         if campaign is None:
             reasons.append("campaign_not_linked")
         if employee is None:
             reasons.append("employee_not_found")
+        log.warning(
+            "gophish webhook unmapped: tenant=%s campaign_ref=%s email=%s "
+            "message=%s reasons=%s",
+            tenant_id, gp_campaign, email or "<none>", message, ",".join(reasons))
+        db.add(m.AuditLog(
+            tenant_id=tenant_id, actor="gophish-webhook",
+            action="ingest_gophish_event_unmapped",
+            detail={"campaign_ref": gp_campaign, "email": email,
+                    "message": message, "reasons": reasons},
+        ))
+        db.commit()
         return {"status": "unmapped", "reasons": reasons}
 
     # 4) parse details ONLY for the recipient id; DROP any submitted payload

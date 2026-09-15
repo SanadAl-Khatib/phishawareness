@@ -148,6 +148,58 @@ def test_unmapped_and_ignored_events(client):
     assert r.status_code == 200 and r.json()["status"] == "ignored"
 
 
+def _audit_count(tenant_id):
+    s = base.SessionLocal()
+    try:
+        return s.query(m.AuditLog).filter_by(tenant_id=tenant_id).count()
+    finally:
+        s.close()
+
+
+def test_unmapped_webhook_is_diagnosable_server_side(client):
+    """The public response stays generic (no roster oracle), but the operator
+    must still be able to find out WHICH campaign/recipient failed - so the
+    raw identifiers land in the tenant's own audit trail."""
+    body = _seed(client)
+    tid = body["tenant_id"]
+
+    p = {"campaign_id": 4242, "email": "ghost@northwind.example",
+         "message": "Clicked Link", "details": ""}
+    r = client.post(f"/api/v1/integrations/gophish/webhook?tenant_id={tid}", json=p)
+    assert r.status_code == 200 and r.json()["status"] == "unmapped"
+    # still no leak in the public body
+    assert "ghost@northwind.example" not in json.dumps(r.json())
+
+    s = base.SessionLocal()
+    try:
+        row = (s.query(m.AuditLog)
+               .filter_by(tenant_id=tid, action="ingest_gophish_event_unmapped")
+               .order_by(m.AuditLog.created_at.desc()).first())
+        assert row is not None, "unmapped webhook event was not audited"
+        assert row.detail["email"] == "ghost@northwind.example"
+        assert row.detail["campaign_ref"] == "4242"
+        assert "employee_not_found" in row.detail["reasons"]
+    finally:
+        s.close()
+
+
+def test_unmapped_beacon_is_not_audited(client):
+    """Deliberate asymmetry: the beacon token is embedded in a public landing
+    page, so an audit row here would let anyone who reads that page append
+    unbounded rows to the tenant's audit trail. Server log only."""
+    body = _seed(client)
+    tid = body["tenant_id"]
+
+    before = _audit_count(tid)
+    r = client.post(
+        f"/api/v1/integrations/beacon/events?tenant_id={tid}",
+        json={"campaign_ref": "4242", "email": "ghost@northwind.example",
+              "events": [{"type": "clicked"}]})
+    assert r.status_code == 200 and r.json()["status"] == "unmapped"
+    assert "ghost@northwind.example" not in json.dumps(r.json())
+    assert _audit_count(tid) == before, "beacon unmapped path must not write audit rows"
+
+
 def _set_tenant_webhook_secret(tenant_id, secret):
     s = base.SessionLocal()
     try:

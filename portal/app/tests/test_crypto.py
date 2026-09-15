@@ -34,6 +34,46 @@ def test_none_and_empty_pass_through():
     assert crypto.decrypt("") == ""
 
 
+def test_patch_schema_scrubs_legacy_service_credentials(tmp_path, monkeypatch):
+    """A portal.db created before the service-token change still holds the
+    operator's email and PLAINTEXT password in the two columns the token
+    replaced. Nothing reads them any more and ensure_secrets_encrypted() only
+    touches columns still in the model, so the upgrade path itself has to
+    blank them - otherwise the credential sits on disk indefinitely."""
+    from sqlalchemy import create_engine
+
+    from app.config import settings as cfg
+
+    db_path = tmp_path / "legacy_portal.db"
+    url = f"sqlite:///{db_path}"
+    legacy_engine = create_engine(url, future=True)
+
+    # Rebuild the pre-token schema: no pa_service_token, credentials present.
+    with legacy_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE settings ("
+            " id TEXT PRIMARY KEY, pa_base_url TEXT, pa_tenant_id TEXT,"
+            " pa_service_email TEXT, pa_service_password TEXT)")
+        conn.exec_driver_sql(
+            "INSERT INTO settings (id, pa_base_url, pa_tenant_id,"
+            " pa_service_email, pa_service_password) VALUES"
+            " ('singleton', 'http://pa.example', 't-1',"
+            " 'operator@corp.example', 'PlaintextOperatorPassw0rd')")
+
+    monkeypatch.setattr(dbm, "engine", legacy_engine)
+    monkeypatch.setattr(cfg, "DATABASE_URL", url)
+    dbm._patch_schema()
+
+    with legacy_engine.begin() as conn:
+        cols = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(settings)")}
+        row = conn.exec_driver_sql(
+            "SELECT pa_service_email, pa_service_password FROM settings"
+        ).fetchone()
+
+    assert "pa_service_token" in cols, "upgrade did not add the token column"
+    assert row == (None, None), "legacy operator credential survived the upgrade"
+
+
 def test_decrypt_tampered_token_raises():
     ct = crypto.encrypt("value")
     tampered = ct[:-4] + "abcd"

@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
+from app.logging_config import configure_logging
 from app.api.ratelimit import RateLimitMiddleware
 from app.api.security_headers import SecurityHeadersMiddleware
 from app.api.routes import router as api_router
@@ -29,6 +30,7 @@ from app.integrations.beacon import router as beacon_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_logging()
     # Bootstrap tables (idempotent). Works for both SQLite and Postgres so
     # `docker compose up` runs with no manual migration step. Set
     # USE_ALEMBIC=1 to manage the schema with Alembic migrations instead.

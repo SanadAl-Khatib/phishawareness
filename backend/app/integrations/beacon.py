@@ -32,6 +32,9 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
+from app.logging_config import get_logger
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/api/v1/integrations/beacon", tags=["integrations"])
 
@@ -134,11 +137,21 @@ async def ingest_beacon(
         # page doesn't error out) but don't echo the looked-up campaign_ref
         # or email back - this public, only token-gated endpoint shouldn't
         # double as a roster-enumeration oracle.
+        #
+        # The identifiers go to the server log ONLY - deliberately no AuditLog
+        # row here, unlike the webhook. The beacon token is embedded in a
+        # public landing page (a spam-guard, not a secret), so anyone who
+        # views the page can post here; an audit write would let them append
+        # unbounded rows to the tenant's audit trail. A rotated server log
+        # absorbs that abuse, the audit table would not.
         reasons = []
         if campaign is None:
             reasons.append("campaign_not_linked")
         if employee is None:
             reasons.append("employee_not_found")
+        log.warning(
+            "beacon unmapped: tenant=%s campaign_ref=%s email=%s reasons=%s",
+            tenant_id, batch.campaign_ref, email or "<none>", ",".join(reasons))
         return {"status": "unmapped", "reasons": reasons}
 
     now = datetime.now(timezone.utc)

@@ -47,3 +47,24 @@ def _patch_schema() -> None:
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN pa_service_token TEXT")
+
+        # Scrub the credentials the token replaced. A portal.db created before
+        # the service-token change still holds the operator's PhishAwareness
+        # email and *plaintext password* in these columns - the automation
+        # credential that used to be rewritten on every admin login. Nothing
+        # reads them any more, and ensure_secrets_encrypted() only backfills
+        # columns still in the model, so without this they would survive the
+        # upgrade indefinitely. Blanking beats DROP COLUMN here: it works on
+        # every SQLite version (DROP COLUMN only landed in 3.35) and doesn't
+        # rewrite the table.
+        # Written out literally rather than interpolated from a loop variable:
+        # the statements are fixed, and a formatted SQL string here reads as an
+        # injection sink to both a linter and a reviewer even when it isn't one.
+        if "pa_service_email" in cols:
+            conn.exec_driver_sql(
+                "UPDATE settings SET pa_service_email = NULL "
+                "WHERE pa_service_email IS NOT NULL")
+        if "pa_service_password" in cols:
+            conn.exec_driver_sql(
+                "UPDATE settings SET pa_service_password = NULL "
+                "WHERE pa_service_password IS NOT NULL")

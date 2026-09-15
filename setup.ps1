@@ -109,4 +109,17 @@ Write-Host "   API :8000   Console :5173   Portal :8100" -ForegroundColor DarkGr
 Write-Host " Database: SQLite, created automatically - no DB install needed." -ForegroundColor DarkGray
 Write-Host " (Optional) Postgres instead of SQLite:  docker compose up --build" -ForegroundColor DarkGray
 Write-Host "=====================================================" -ForegroundColor Cyan
+
+# The portal's background automation authenticates with a scoped service
+# token that an admin generates in the console - it is deliberately no longer
+# wired by the portal admin login (that used to store an operator password).
+# Setup cannot mint it here: it needs a running API and a tenant, and neither
+# exists until the operator seeds or creates one. So flag the step instead.
+Write-Host "`n One more step for the Awareness Portal's automation:" -ForegroundColor Yellow
+Write-Host "   1. Console (:5173)  -> Manage -> Integration" -ForegroundColor White
+Write-Host "   2. 'Awareness & Remediation Portal' -> Generate the service token" -ForegroundColor White
+Write-Host "   3. Portal (:8100)   -> Administrator -> Settings -> paste it in" -ForegroundColor White
+Write-Host " Training and the console work without this; only the portal's" -ForegroundColor DarkGray
+Write-Host " background sync (risk floors, in-person marks) needs it." -ForegroundColor DarkGray
+Write-Host " Details: docs\PORTAL_GUIDE.md section 7." -ForegroundColor DarkGray
 Read-Host "`nPress Enter to close"

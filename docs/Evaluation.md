@@ -178,8 +178,16 @@ strongly affect detection; report N and recruitment. Realism is a proxy for
   PhishAwareness, encryption, and the service-token client).
 
 ```bash
+# from the repository root, with the backend virtualenv active
 cd backend && python -m pytest app/tests -q
-cd portal && ..\backend\.venv\Scripts\python.exe -m pytest app/tests -q
+cd ../portal && python -m pytest app/tests -q   # the portal reuses that venv
+```
+
+On Windows without the virtualenv activated, call its interpreter directly:
+
+```bat
+backend\.venv\Scripts\python.exe -m pytest backend\app\tests -q
+backend\.venv\Scripts\python.exe -m pytest portal\app\tests -q
 ```
 
 ## 6. Results summary
