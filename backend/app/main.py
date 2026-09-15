@@ -63,16 +63,23 @@ app = FastAPI(title=settings.APP_NAME, version="0.7.0", lifespan=lifespan,
 app.add_middleware(SecurityHeadersMiddleware)
 
 # CORS locked to configured origins (never '*' in production - the console
-# sends a bearer token). Defaults to local dev origins; override with CORS_ORIGINS.
+# now relies on a cookie, and allow_credentials forbids a wildcard origin
+# anyway). Defaults to local dev origins; override with CORS_ORIGINS.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list(),
     allow_methods=["*"],
     allow_headers=["*"],
+    allow_credentials=True,
 )
 
 # Per-IP rate limiting on auth + ingestion (no-op unless RATE_LIMIT_PER_MINUTE > 0).
 app.add_middleware(RateLimitMiddleware)
+
+# CSRF protection (double-submit pattern) is NOT a blanket middleware here -
+# see app/api/csrf.py's module docstring for why it's checked instead from
+# inside the auth dependency, only when a request is actually about to be
+# authenticated via the session cookie.
 
 
 @app.get("/health")

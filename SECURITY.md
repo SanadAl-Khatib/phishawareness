@@ -43,7 +43,16 @@ endpoints actively reject credential-shaped fields.
 - **Passwords:** PBKDF2-HMAC-SHA256, 200k rounds, per-user 16-byte salt,
   compared with `hmac.compare_digest` (constant-time). Both services.
 - **Sessions:** stateless JWT (HS256) with a pinned algorithm on decode and a
-  short TTL. Secrets never leave the server.
+  short TTL. Secrets never leave the server. The browser console holds the
+  session in an **httpOnly Secure cookie** (`access_token`) rather than
+  `localStorage` - an XSS payload can no longer read or exfiltrate it.
+  State-changing requests authenticated this way require a matching
+  `X-CSRF-Token` header against a separate, JS-readable `csrf_token` cookie
+  (double-submit pattern, `backend/app/api/csrf.py`); a request carrying its
+  own `Authorization: Bearer` header (API/script clients, per the curl
+  examples in `docs/GoPhish_Integration.md`) skips the CSRF check entirely,
+  since a cross-origin page cannot forge that header without a CORS grant.
+  `POST /auth/logout` clears both cookies.
 - **AuthZ:** role dependencies (`require_roles`) + per-tenant enforcement +
   department scoping. Destructive actions (delete campaign, delete user) are
   admin-only.

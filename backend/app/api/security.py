@@ -7,6 +7,20 @@ credential is ever involved.
 
 Passwords are hashed with PBKDF2-HMAC-SHA256 (stdlib, no native deps).
 Sessions are stateless JWTs (HS256).
+
+Two auth surfaces are supported side by side:
+  * Browser (the React console): an httpOnly Secure session cookie, so the
+    token itself is never reachable from JS (an XSS payload can't read or
+    exfiltrate it) - see set_auth_cookies()/clear_auth_cookies(). A separate,
+    JS-readable CSRF cookie (double-submit pattern, checked in
+    app/api/csrf.py) guards state-changing requests made this way.
+  * API / script clients (curl, the documented integration examples in
+    docs/GoPhish_Integration.md): the classic `Authorization: Bearer <jwt>`
+    header, still returned in the login JSON body. A request that sends its
+    own Authorization header is never subject to CSRF checks - a malicious
+    page cannot forge one cross-origin without a CORS grant, which is the
+    protection cookie-based CSRF exists to provide in the first place.
+get_current_user() below accepts either source, header taking precedence.
 """
 
 from __future__ import annotations
@@ -14,22 +28,28 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import secrets
 from base64 import urlsafe_b64encode, urlsafe_b64decode
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db.base import get_db
 from app.db import models as m
+from app.api.csrf import verify_csrf
 
 _PBKDF2_ROUNDS = 200_000
 _ALGO = "HS256"
 _TOKEN_TTL_HOURS = 12
+
+ACCESS_COOKIE_NAME = "access_token"
+CSRF_COOKIE_NAME = "csrf_token"
+_COOKIE_MAX_AGE = _TOKEN_TTL_HOURS * 3600
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
@@ -79,6 +99,26 @@ def _decode(token: str) -> dict:
                       options={"require": ["exp"]})
 
 
+# --- cookie session (browser) ---------------------------------------------
+def set_auth_cookies(response: Response, token: str) -> None:
+    """Set the httpOnly session cookie plus its JS-readable CSRF companion
+    (double-submit pattern - see app/api/csrf.py). Called on login."""
+    secure = settings.is_production()
+    response.set_cookie(
+        ACCESS_COOKIE_NAME, token, max_age=_COOKIE_MAX_AGE, httponly=True,
+        secure=secure, samesite="lax", path="/")
+    response.set_cookie(
+        CSRF_COOKIE_NAME, secrets.token_urlsafe(32), max_age=_COOKIE_MAX_AGE,
+        httponly=False, secure=secure, samesite="lax", path="/")
+
+
+def clear_auth_cookies(response: Response) -> None:
+    """Called on logout. Only a server round-trip can clear an httpOnly
+    cookie - JS cannot delete it itself, which is the point of httpOnly."""
+    response.delete_cookie(ACCESS_COOKIE_NAME, path="/")
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/")
+
+
 # --- dependencies --------------------------------------------------------
 class CurrentUser:
     def __init__(self, claims: dict):
@@ -93,7 +133,24 @@ class CurrentUser:
         return self.role == "super_admin"
 
 
-def get_current_user(token: Optional[str] = Depends(oauth2_scheme)) -> CurrentUser:
+def _extract_token(
+    request: Request, header_token: Optional[str] = Depends(oauth2_scheme),
+) -> Optional[str]:
+    """Authorization header takes precedence (explicit API/script intent);
+    otherwise fall back to the session cookie (browser console). CSRF is
+    checked here, not as a blanket middleware, so it only ever applies to a
+    request that is actually about to be authenticated via the cookie -
+    routes with no auth dependency (seed/webhook/beacon) are never affected
+    by a stray cookie."""
+    if header_token:
+        return header_token
+    cookie_token = request.cookies.get(ACCESS_COOKIE_NAME)
+    if cookie_token:
+        verify_csrf(request, CSRF_COOKIE_NAME)
+    return cookie_token
+
+
+def get_current_user(token: Optional[str] = Depends(_extract_token)) -> CurrentUser:
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
     try:

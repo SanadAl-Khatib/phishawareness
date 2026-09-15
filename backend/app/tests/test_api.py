@@ -96,6 +96,12 @@ def test_full_flow_with_auth(client):
 
 
 def test_auth_required_and_role_enforced(client):
+    # an earlier test in this module may have logged in on this same shared
+    # TestClient, leaving a session cookie attached - clear it so "no
+    # Authorization header" actually means "unauthenticated" below (in the
+    # real app this is correct: once logged in, the cookie legitimately
+    # authenticates header-less requests too).
+    client.cookies.clear()
     body = _seed(client, n_employees=10, n_campaigns=2, seed=5)
     tid = body["tenant_id"]
     assert client.post(f"/api/v1/tenants/{tid}/recompute").status_code == 401
