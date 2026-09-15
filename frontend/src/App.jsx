@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { getSession, setSession, recompute, downloadEmployeesCsv } from "./api.js";
+import { getSession, setSession, recompute, downloadEmployeesCsv, logout } from "./api.js";
 import Login from "./components/Login.jsx";
 import Overview from "./components/Overview.jsx";
 import People from "./components/People.jsx";
@@ -20,10 +20,10 @@ export default function App() {
     setTab("overview");
   }
 
-  function signOut() {
-    setSession(null);
+  async function signOut() {
     setSess(null);
     setSelected(null);
+    await logout(); // clears the httpOnly session cookie server-side
   }
 
   // If any API call reports the token expired, return to the login screen.

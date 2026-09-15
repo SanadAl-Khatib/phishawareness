@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { login, seedDemo, recompute } from "../api.js";
+import { login, seedDemo, recompute, logout } from "../api.js";
 
 export default function Login({ onSession }) {
   const [email, setEmail] = useState("");
@@ -29,12 +29,14 @@ export default function Login({ onSession }) {
     try {
       const res = await seedDemo(60, 8);
       // compute scores so the dashboard has data immediately (needs an
-      // operator token - log in transiently as the operator to recompute)
+      // operator session - log in transiently as the operator to recompute,
+      // then log back out so the user picks who to sign in as below; the
+      // login call itself sets the session cookie as a side effect, so
+      // there's no token to juggle by hand here)
       const op = res.demo_users.find((u) => u.role === "operator");
-      const opSession = await login(op.email, op.password);
-      localStorage.setItem("phish_session", JSON.stringify(opSession));
+      await login(op.email, op.password);
       await recompute(res.tenant_id);
-      localStorage.removeItem("phish_session");
+      await logout();
       setDemoUsers(res.demo_users);
     } catch (ex) {
       setErr(ex.message || "Could not create demo data");

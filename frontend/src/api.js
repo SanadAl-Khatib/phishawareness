@@ -1,8 +1,20 @@
-// Thin API client. Reads the bearer token from localStorage. In dev, URLs
-// are relative and proxied to the backend by Vite; set VITE_API_BASE for a
+// Thin API client. The session itself lives in an httpOnly cookie set by
+// the backend (backend/app/api/security.py) - this file never holds the
+// access token, so an XSS payload can't read or exfiltrate it. Every
+// request is sent with credentials so the browser attaches that cookie;
+// state-changing requests also attach the CSRF cookie's value as a header
+// (double-submit pattern - see backend/app/api/csrf.py). Only non-secret
+// profile fields (role/tenant/email/department) are mirrored into
+// localStorage, purely for UI state between page loads. In dev, URLs are
+// relative and proxied to the backend by Vite; set VITE_API_BASE for a
 // separate production origin.
 
 const BASE = import.meta.env.VITE_API_BASE || "";
+
+function readCookie(name) {
+  const m = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return m ? decodeURIComponent(m[1]) : null;
+}
 
 export function getSession() {
   try {
@@ -17,23 +29,31 @@ export function setSession(session) {
   else localStorage.removeItem("phish_session");
 }
 
-function authHeaders() {
-  const s = getSession();
-  return s?.access_token ? { Authorization: `Bearer ${s.access_token}` } : {};
+function csrfHeaders(method) {
+  const m = (method || "GET").toUpperCase();
+  if (m === "GET" || m === "HEAD") return {};
+  const csrf = readCookie("csrf_token");
+  return csrf ? { "X-CSRF-Token": csrf } : {};
+}
+
+function handleUnauthorized() {
+  setSession(null);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("phish-unauthorized"));
+  }
 }
 
 async function req(path, opts = {}) {
   const res = await fetch(BASE + path, {
     ...opts,
-    headers: { "Content-Type": "application/json", ...authHeaders(), ...(opts.headers || {}) },
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...csrfHeaders(opts.method),
+      ...(opts.headers || {}),
+    },
   });
-  if (res.status === 401) {
-    // token missing/expired: drop the session and send the app back to login
-    setSession(null);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event("phish-unauthorized"));
-    }
-  }
+  if (res.status === 401) handleUnauthorized();
   if (!res.ok) {
     let msg = `${res.status}`;
     try {
@@ -54,11 +74,29 @@ export async function login(email, password) {
   const body = new URLSearchParams({ username: email, password });
   const res = await fetch(BASE + "/api/v1/auth/login", {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
   });
   if (!res.ok) throw new Error("Incorrect email or password");
-  return res.json();
+  const data = await res.json();
+  // The httpOnly cookie set on this response is what actually authenticates
+  // future requests - never keep access_token in JS-readable storage, or
+  // an XSS payload could read it there just as easily as from localStorage.
+  const { access_token, token_type, ...profile } = data;
+  return profile; // { role, tenant_id, email, department_scope }
+}
+
+export async function logout() {
+  try {
+    await fetch(BASE + "/api/v1/auth/logout", {
+      method: "POST",
+      credentials: "include",
+      headers: csrfHeaders("POST"),
+    });
+  } finally {
+    setSession(null);
+  }
 }
 
 // --- demo bootstrap ---
@@ -109,10 +147,11 @@ export async function importRoster(tid, file) {
   fd.append("file", file);
   const res = await fetch(BASE + `${mg(tid)}/employees/import`, {
     method: "POST",
-    headers: { ...authHeaders() }, // let the browser set multipart boundary
+    credentials: "include",
+    headers: csrfHeaders("POST"), // let the browser set the multipart boundary itself
     body: fd,
   });
-  if (res.status === 401) { setSession(null); window.dispatchEvent(new Event("phish-unauthorized")); }
+  if (res.status === 401) handleUnauthorized();
   if (!res.ok) {
     let msg = `${res.status}`;
     try { const b = await res.json(); msg = b.detail || JSON.stringify(b); } catch { /**/ }
@@ -135,9 +174,9 @@ export const resetUserPassword = (tid, uid) =>
 // --- CSV export (auth'd download via blob) ---
 export async function downloadEmployeesCsv(tid) {
   const res = await fetch(BASE + `${mg(tid)}/export/employees.csv`, {
-    headers: { ...authHeaders() },
+    credentials: "include",
   });
-  if (res.status === 401) { setSession(null); window.dispatchEvent(new Event("phish-unauthorized")); return; }
+  if (res.status === 401) { handleUnauthorized(); return; }
   if (!res.ok) throw new Error(`export failed (${res.status})`);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
