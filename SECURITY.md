@@ -52,7 +52,15 @@ endpoints actively reject credential-shaped fields.
   own `Authorization: Bearer` header (API/script clients, per the curl
   examples in `docs/GoPhish_Integration.md`) skips the CSRF check entirely,
   since a cross-origin page cannot forge that header without a CORS grant.
-  `POST /auth/logout` clears both cookies.
+  `POST /auth/logout` clears both cookies. In production both cookies are
+  `SameSite=None` (paired with `Secure`, which `None` requires) rather than
+  `Lax`, because a `Lax` cookie is never attached to a cross-site fetch/XHR
+  at all - only to top-level navigation - which would silently break the
+  documented split-origin deployment (`VITE_API_BASE` on a separate origin
+  from the API, see `CORS_ORIGINS`/`allow_credentials` below) regardless of
+  the CORS grant. This is safe because CSRF is enforced explicitly via the
+  token check above, not relied upon implicitly via `SameSite`. Local dev
+  stays `Lax` (same-origin through the Vite proxy, no HTTPS required).
 - **AuthZ:** role dependencies (`require_roles`) + per-tenant enforcement +
   department scoping. Destructive actions (delete campaign, delete user) are
   admin-only.
@@ -195,10 +203,11 @@ endpoints actively reject credential-shaped fields.
 
 ## 7. Testing & dependency audit
 
-- **86 automated tests pass** (73 backend + 13 portal), including a dedicated
+- **116 automated tests pass** (91 backend + 25 portal), including a dedicated
   security regression suite: response headers, JWT expiry/alg/key enforcement,
   CSV formula-injection escaping, the HTML sanitizer, cross-tenant event
-  rejection, and outbound-URL scheme validation.
+  rejection, outbound-URL scheme validation, secret encryption/backfill,
+  session-cookie + CSRF behaviour, and the portal service token.
 - **`pip-audit`: no known vulnerabilities** in the backend dependency set at the
   time of review. Re-run it in CI on every dependency change.
 

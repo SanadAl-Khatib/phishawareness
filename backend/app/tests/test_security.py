@@ -79,6 +79,33 @@ def test_login_sets_session_and_csrf_cookies(client):
     client.cookies.clear()
 
 
+def test_cookie_samesite_switches_with_environment(monkeypatch):
+    # Lax cookies are never attached to a cross-site fetch/XHR at all, which
+    # would silently break the documented split-origin deployment
+    # (VITE_API_BASE on a separate origin) despite the CORS grant - so
+    # production must use None (paired with Secure), while local dev (same
+    # origin via the Vite proxy, no HTTPS) stays Lax.
+    from fastapi import Response
+
+    from app.api.security import set_auth_cookies
+
+    monkeypatch.setattr(settings, "ENV", "production")
+    prod_resp = Response()
+    set_auth_cookies(prod_resp, "tok")
+    prod_cookies = [v.decode() for k, v in prod_resp.raw_headers if k == b"set-cookie"]
+    assert len(prod_cookies) == 2
+    assert all("samesite=none" in c.lower() for c in prod_cookies)
+    assert all("secure" in c.lower() for c in prod_cookies)
+
+    monkeypatch.setattr(settings, "ENV", "development")
+    dev_resp = Response()
+    set_auth_cookies(dev_resp, "tok")
+    dev_cookies = [v.decode() for k, v in dev_resp.raw_headers if k == b"set-cookie"]
+    assert len(dev_cookies) == 2
+    assert all("samesite=lax" in c.lower() for c in dev_cookies)
+    assert not any("secure" in c.lower() for c in dev_cookies)
+
+
 def test_cookie_alone_authenticates_a_get(client):
     client.cookies.clear()
     body = _seed(client)

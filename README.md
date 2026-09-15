@@ -6,7 +6,7 @@ The platform builds the employee roster from your **directory**, runs authorised
 simulations from one console via **GoPhish campaign control**, turns the resulting
 interaction events into a per-employee **risk score**, and closes the loop with a
 separate **Awareness & Remediation Portal** (training + escalation). It is hardened
-by a dedicated secure-coding review and covered by **86 automated tests**.
+by a dedicated secure-coding review and covered by **116 automated tests**.
 
 ## Quick start - Windows (one click)
 
@@ -60,11 +60,11 @@ Three safety properties are enforced in code, not just policy:
 | GoPhish control | build groups from the roster, launch / schedule / complete / delete campaigns - authorization gate + audit | ✅ |
 | Operator console | React/Vite - dashboards, people, trends, management, integration | ✅ |
 | Remediation portal | separate FastAPI service - non-skippable training, exams, policies, an escalation engine, and outbound ticketing | ✅ |
-| Security | dedicated hardening pass - headers/CSP, JWT expiry, cross-tenant guard, CSV-formula escaping, upload caps, HTML sanitiser, SSRF checks, fail-closed, rate limiting | ✅ |
+| Security | dedicated hardening pass - headers/CSP, JWT expiry, cross-tenant guard, CSV-formula escaping, upload caps, HTML sanitiser, SSRF checks, fail-closed, rate limiting, encryption at rest for every integration secret, httpOnly-cookie sessions with double-submit CSRF, least-privilege per-tenant service tokens | ✅ |
 | Platform | Alembic migrations, configurable HRS, Docker/Postgres option, CI, LICENSE | ✅ |
 
-**Tested:** **86 automated tests pass** (73 backend + 13 portal) plus a nine-scenario
-score-sanity gate; a `pip-audit` dependency scan reports no known vulnerabilities.
+**Tested:** **116 automated tests pass** (91 backend + 25 portal) plus a nine-scenario
+score-sanity gate; `pip-audit` and `npm audit` report no known vulnerabilities.
 Both frontends build clean.
 
 ## Services & ports
@@ -110,8 +110,12 @@ Prefer Postgres over SQLite? `docker compose up --build`.
 
 ## API (v1)
 
-Auth: `POST /api/v1/auth/login` (OAuth2 password flow; `username` = email) returns a
-bearer JWT (algorithm-pinned, expiry-required). All `/tenants/{id}/...` routes are
+Auth: `POST /api/v1/auth/login` (OAuth2 password flow; `username` = email) returns
+a bearer JWT (algorithm-pinned, expiry-required) **and** sets it as an httpOnly
+Secure session cookie; the console uses the cookie, while API/script clients use
+the bearer token directly. Cookie-authenticated mutations require a matching
+`X-CSRF-Token` header (double-submit against a separate JS-readable cookie) -
+bearer-authenticated requests skip that check. All `/tenants/{id}/...` routes are
 JWT + RBAC + tenant-scoped; the two public ingestion endpoints are secret-gated.
 
 | Group | Representative endpoints |
@@ -177,12 +181,12 @@ backend/app/
   api/           routes*.py security*.py schemas.py uploads.py ratelimit.py
   integrations/  gophish_webhook.py gophish_sync.py gophish_admin.py
                  entra.py ldap_dir.py beacon.py                  webhook / sync / directory
-  tests/         73 backend tests
+  tests/         91 backend tests
 backend/eval/    scenarios.py tracking_accuracy.py email_realism.py
 backend/migrations/   Alembic migrations
 frontend/src/    App.jsx api.js components/*.jsx                 React console
 portal/app/      main.py routes_admin.py routes_employee.py      remediation portal
-                 remediation.py ticket.py pa_client.py static/   (13 portal tests)
+                 remediation.py ticket.py pa_client.py static/   (25 portal tests)
 instrumentation/ beacon.js example_landing.html
 docs/            report, deck, summary, guides, diagrams
 .github/workflows/ci.yml     docker-compose.yml     SECURITY.md

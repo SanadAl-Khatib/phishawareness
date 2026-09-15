@@ -102,14 +102,26 @@ def _decode(token: str) -> dict:
 # --- cookie session (browser) ---------------------------------------------
 def set_auth_cookies(response: Response, token: str) -> None:
     """Set the httpOnly session cookie plus its JS-readable CSRF companion
-    (double-submit pattern - see app/api/csrf.py). Called on login."""
+    (double-submit pattern - see app/api/csrf.py). Called on login.
+
+    SameSite=Lax cookies are never attached to a cross-site fetch/XHR at all
+    (only to top-level navigation), so a console served from a different
+    origin than the API (VITE_API_BASE - see CORS_ORIGINS/allow_credentials
+    in main.py) would silently 401 on every request post-login despite the
+    CORS grant. In production (Secure is required for SameSite=None anyway,
+    and production already terminates TLS) we use None so that documented
+    split-origin deployment actually works; local dev stays same-origin via
+    the Vite proxy, where Lax is correct and doesn't need HTTPS. This is safe
+    because CSRF is enforced explicitly (verify_csrf), not relied upon via
+    SameSite - dropping to None here doesn't remove any real protection."""
     secure = settings.is_production()
+    samesite = "none" if secure else "lax"
     response.set_cookie(
         ACCESS_COOKIE_NAME, token, max_age=_COOKIE_MAX_AGE, httponly=True,
-        secure=secure, samesite="lax", path="/")
+        secure=secure, samesite=samesite, path="/")
     response.set_cookie(
         CSRF_COOKIE_NAME, secrets.token_urlsafe(32), max_age=_COOKIE_MAX_AGE,
-        httponly=False, secure=secure, samesite="lax", path="/")
+        httponly=False, secure=secure, samesite=samesite, path="/")
 
 
 def clear_auth_cookies(response: Response) -> None:

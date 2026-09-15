@@ -54,8 +54,8 @@ def _rewrite(transform) -> None:
         sa.select(tenants.c.id, *[tenants.c[n] for n in names])).fetchall()
     for row in rows:
         values = dict(zip(["id"] + names, row))
-        updates = {n: transform(values[n]) for n in names
-                   if values[n] and transform(values[n]) != values[n]}
+        transformed = {n: transform(values[n]) for n in names if values[n]}
+        updates = {n: v for n, v in transformed.items() if v != values[n]}
         if updates:
             bind.execute(
                 tenants.update().where(tenants.c.id == values["id"]).values(**updates))
