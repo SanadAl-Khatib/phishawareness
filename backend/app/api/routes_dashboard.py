@@ -1,5 +1,5 @@
 """
-Dashboard read API (Stage 4) - the five views, role-scoped.
+Dashboard read API - the five views, role-scoped.
 
 Access model:
   * super_admin / org_admin / operator : whole tenant

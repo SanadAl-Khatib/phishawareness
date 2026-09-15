@@ -1,5 +1,5 @@
 """
-Management-layer tests (Stage 7): campaign/roster/user CRUD, CSV import,
+Management-layer tests: campaign/roster/user CRUD, CSV import,
 CSV export, RBAC gating, and the configurable HRS aggregation modes.
 """
 

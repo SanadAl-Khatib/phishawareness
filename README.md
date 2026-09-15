@@ -54,14 +54,14 @@ Three safety properties are enforced in code, not just policy:
 
 | Area | Contents | Status |
 |---|---|---|
-| Scoring engine | HRS + Susceptibility Index + Org-Risk overlay; depth-, difficulty- and time-aware, fully explainable | ✅ |
-| Ingestion | signed GoPhish webhook, metadata-only landing beacon, read-only sync | ✅ |
-| Directory sync | Microsoft Entra ID (Graph) **and** on-prem Active Directory (LDAP) - metadata only | ✅ |
-| GoPhish control | build groups from the roster, launch / schedule / complete / delete campaigns - authorization gate + audit | ✅ |
-| Operator console | React/Vite - dashboards, people, trends, management, integration | ✅ |
-| Remediation portal | separate FastAPI service - non-skippable training, exams, policies, an escalation engine, and outbound ticketing | ✅ |
-| Security | dedicated hardening pass - headers/CSP, JWT expiry, cross-tenant guard, CSV-formula escaping, upload caps, HTML sanitiser, SSRF checks, fail-closed, rate limiting, encryption at rest for every integration secret, httpOnly-cookie sessions with double-submit CSRF, least-privilege per-tenant service tokens | ✅ |
-| Platform | Alembic migrations, configurable HRS, Docker/Postgres option, CI, LICENSE | ✅ |
+| Scoring engine | HRS + Susceptibility Index + Org-Risk overlay; depth-, difficulty- and time-aware, fully explainable | Done |
+| Ingestion | signed GoPhish webhook, metadata-only landing beacon, read-only sync | Done |
+| Directory sync | Microsoft Entra ID (Graph) **and** on-prem Active Directory (LDAP) - metadata only | Done |
+| GoPhish control | build groups from the roster, launch / schedule / complete / delete campaigns - authorization gate + audit | Done |
+| Operator console | React/Vite - dashboards, people, trends, management, integration | Done |
+| Remediation portal | separate FastAPI service - non-skippable training, exams, policies, an escalation engine, and outbound ticketing | Done |
+| Security | dedicated hardening pass - headers/CSP, JWT expiry, cross-tenant guard, CSV-formula escaping, upload caps, HTML sanitiser, SSRF checks, fail-closed, rate limiting, encryption at rest for every integration secret, httpOnly-cookie sessions with double-submit CSRF, least-privilege per-tenant service tokens | Done |
+| Platform | Alembic migrations, configurable HRS, Docker/Postgres option, CI, LICENSE | Done |
 
 **Tested:** **119 automated tests pass** (93 backend + 26 portal) plus a nine-scenario
 score-sanity gate; `pip-audit` and `npm audit` report no known vulnerabilities.

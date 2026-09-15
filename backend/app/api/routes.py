@@ -1,4 +1,4 @@
-"""API routes for Stage 3: ingestion + scoring.
+"""API routes: ingestion + scoring.
 
 Endpoints
 ---------

@@ -198,8 +198,8 @@ backend\.venv\Scripts\python.exe -m pytest portal\app\tests -q
 
 | Evaluation | Metric | Target | Result |
 |-----------|--------|--------|--------|
-| E1 Scoring validity | scenarios passing | 9 / 9 | **9 / 9 ✅** |
-| Software correctness | tests passing | all | **119 / 119 ✅** |
+| E1 Scoring validity | scenarios passing | 9 / 9 | **9 / 9** |
+| Software correctness | tests passing | all | **119 / 119** |
 | E2 Tracking accuracy | click/submit F1 | >= 0.95 | _QA run pending_ |
 | E2 Tracking accuracy | open F1 | report w/ caveat | _QA run pending_ |
 | E3 Realism | mean realism (sims) | >= 3.5 / 5 | _panel pending_ |

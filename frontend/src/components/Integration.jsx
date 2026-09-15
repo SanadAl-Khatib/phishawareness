@@ -462,7 +462,7 @@ function GoPhishControlPanel({ tenantId, role }) {
       const body = { ...f };
       if (!body.launch_date) delete body.launch_date;
       const r = await gpLaunch(tenantId, body);
-      setMsg(`Launched - GoPhish #${r.gophish_id}, linked to scoring.${r.warning ? " ⚠ " + r.warning : ""}`);
+      setMsg(`Launched - GoPhish #${r.gophish_id}, linked to scoring.${r.warning ? " Warning: " + r.warning : ""}`);
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
 
@@ -557,7 +557,7 @@ function GoPhishControlPanel({ tenantId, role }) {
           </div>
           {pwCapture && (
             <div className="banner banner-error" style={{ marginTop: 10 }}>
-              ⚠ The selected landing page captures <strong>passwords</strong> in GoPhish. Best practice
+              Warning: the selected landing page captures <strong>passwords</strong> in GoPhish. Best practice
               for awareness testing is to disable password capture - this platform never receives or
               stores those values.
             </div>

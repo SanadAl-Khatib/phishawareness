@@ -285,11 +285,11 @@ escalation fires.
 
 | Step | Result |
 |---|---|
-| Admin delegated login | Tenant id correctly derived from PhishAwareness ✓ |
-| Employee sign-up | Employee created in PhishAwareness via `ensure` ✓ |
-| Onboarding completed | Floor **35 / Moderate** pushed to PhishAwareness ✓ |
-| Risk raised to Critical -> sync | Remediation assigned; **in-person mark set in PhishAwareness** ✓ |
-| Stuck-elevated escalation | Ticket POSTed to the webhook - **HTTP 200**, well-formed payload ✓ |
+| Admin delegated login | Tenant id correctly derived from PhishAwareness |
+| Employee sign-up | Employee created in PhishAwareness via `ensure` |
+| Onboarding completed | Floor **35 / Moderate** pushed to PhishAwareness |
+| Risk raised to Critical -> sync | Remediation assigned; **in-person mark set in PhishAwareness** |
+| Stuck-elevated escalation | Ticket POSTed to the webhook - **HTTP 200**, well-formed payload |
 
 ---
 

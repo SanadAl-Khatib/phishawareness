@@ -1,14 +1,13 @@
 """Application logging.
 
-Until now the platform's entire observable surface was the `AuditLog` table
-and the HTTP response body - there was no `logging` call anywhere in `app/`.
-That is adequate for anything an operator should see in the console, but it
-leaves no trace of the things an operator needs when a campaign is *mis*
-configured. The clearest case is an `unmapped` ingestion result: the public
-response deliberately withholds the campaign ref and email that failed to
-resolve (they would make the endpoint a roster-enumeration oracle), so
-without a log those identifiers previously went nowhere at all and the
-operator had no way to find out which recipient was missing.
+Most of what an operator needs to see is either written to the `AuditLog`
+table or returned in the HTTP response. Neither covers the case where a
+campaign is *mis*configured: an `unmapped` ingestion result deliberately
+withholds the campaign ref and email that failed to resolve, because
+echoing them back would turn a secret-gated endpoint into a roster-
+enumeration oracle. Those identifiers still have to reach someone with
+legitimate access, or nobody can work out which recipient was missing -
+which is what this logger is for.
 
 Uvicorn owns the root logger for its own access/error output, so this
 attaches a handler to the application's own namespace instead and disables

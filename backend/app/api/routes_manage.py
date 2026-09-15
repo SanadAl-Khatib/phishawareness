@@ -1,5 +1,5 @@
 """
-Management API - the operator/admin control surface (Stage 7).
+Management API - the operator/admin control surface.
 
 Turns the platform from a read-only dashboard into something an org can
 actually run: create and manage campaigns, maintain the employee roster

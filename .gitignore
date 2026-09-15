@@ -17,5 +17,5 @@ dist/
 .idea/
 .vscode/
 
-# ECC session-local state (checkpoints, context-keeper working files)
+# Local agent/editor session state
 .claude/

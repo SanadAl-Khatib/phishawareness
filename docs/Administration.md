@@ -28,11 +28,11 @@ created. Credential-like columns are rejected.
 ### Roles at a glance
 | Capability | super_admin | org_admin | operator | dept_viewer |
 |---|:---:|:---:|:---:|:---:|
-| View dashboards | ✅ | ✅ | ✅ | ✅ (own dept) |
-| Recompute / ingest | ✅ | ✅ | ✅ | - |
-| Manage campaigns & roster | ✅ | ✅ | ✅ | - |
-| Manage users | ✅ | ✅ | - | - |
-| Export CSV | ✅ | ✅ | ✅ | ✅ (own dept) |
+| View dashboards | Yes | Yes | Yes | Yes (own dept) |
+| Recompute / ingest | Yes | Yes | Yes | - |
+| Manage campaigns & roster | Yes | Yes | Yes | - |
+| Manage users | Yes | Yes | - | - |
+| Export CSV | Yes | Yes | Yes | Yes (own dept) |
 
 ## CSV export
 

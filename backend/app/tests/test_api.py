@@ -148,7 +148,7 @@ def test_credential_fields_rejected(client):
 
 def test_ingest_events_audit_records_caller(client):
     """AuditLog.actor must be the authenticated caller, not a hardcoded
-    'api' placeholder - regression test for the audit-attribution fix."""
+    'api' placeholder - the real caller is recorded."""
     body = _seed(client, n_employees=3, n_campaigns=1, seed=13)
     tid = body["tenant_id"]
     oe, op = _creds(body, "operator")
