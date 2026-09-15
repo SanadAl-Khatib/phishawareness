@@ -24,7 +24,7 @@ class Settings:
     # Portal's own auth (employees log in natively here).
     SECRET_KEY = os.getenv("PORTAL_SECRET_KEY", "dev-portal-secret-change-me")
     ACCESS_TOKEN_TTL_MIN = int(os.getenv("PORTAL_TOKEN_TTL_MIN", "720"))
-    # Encrypts secret columns at rest (Setting.pa_service_password,
+    # Encrypts secret columns at rest (Setting.pa_service_token,
     # TicketConfig.auth_header_value) - a Fernet key, i.e. 32 url-safe
     # base64 bytes. Generate one with:
     #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -34,8 +34,10 @@ class Settings:
     # PhishAwareness REST connection (boot defaults; overridable in Settings).
     PA_BASE_URL = os.getenv("PA_BASE_URL", "http://127.0.0.1:8000")
     PA_TENANT_ID = os.getenv("PA_TENANT_ID", "")
-    PA_SERVICE_EMAIL = os.getenv("PA_SERVICE_EMAIL", "")
-    PA_SERVICE_PASSWORD = os.getenv("PA_SERVICE_PASSWORD", "")
+    # Service token for the /portal automation surface (generated on the
+    # PhishAwareness side: Manage -> Integration -> rotate
+    # "portal_service_token"). Replaces a stored operator email+password.
+    PA_SERVICE_TOKEN = os.getenv("PA_SERVICE_TOKEN", "")
     PA_VERIFY_TLS = _b(os.getenv("PA_VERIFY_TLS", "1"))
 
     # Escalation policy (boot defaults; overridable in Settings).

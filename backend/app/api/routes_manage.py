@@ -459,6 +459,7 @@ def _integration_config(db, tenant_id: str,
         beacon_url=f"{base}/api/v1/integrations/beacon/events?tenant_id={tenant_id}",
         webhook_secret_set=bool(t.webhook_secret),
         ingest_token_set=bool(t.ingest_token),
+        portal_service_token_set=bool(t.portal_service_token),
         webhook_secret=new_secret,
         ingest_token=new_token,
     )
@@ -477,16 +478,15 @@ def get_integration(tenant_id: str, db: Session = Depends(get_db),
 def rotate_integration_secret(tenant_id: str, body: s.SecretRotateRequest,
                               db: Session = Depends(get_db),
                               user: CurrentUser = Depends(_ADMIN)):
-    """Generate a new webhook secret or beacon ingest token. The value is
-    returned once here and stored write-only; it cannot be read back later.
-    Admins only (rotating invalidates the old value immediately)."""
+    """Generate a new webhook secret, beacon ingest token, or portal service
+    token. The value is returned once here and stored write-only; it cannot
+    be read back later. Admins only (rotating invalidates the old value
+    immediately)."""
     enforce_tenant(user, tenant_id)
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
         raise HTTPException(404, "tenant not found")
-    field = body.field
-    if field not in ("webhook_secret", "ingest_token"):
-        raise HTTPException(422, "field must be 'webhook_secret' or 'ingest_token'")
+    field = body.field  # already validated by SecretRotateRequest
     value = _secrets.token_urlsafe(32)
     setattr(t, field, value)
     _audit(db, tenant_id, user.email, "rotate_secret", {"field": field})

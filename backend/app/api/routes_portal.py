@@ -3,8 +3,13 @@ Portal-facing API - the read/write surface the separate Awareness &
 Remediation Portal uses to sync with PhishAwareness over REST.
 
 The remediation portal is an independent service (its own database, its own
-employee logins). It authenticates here as an org operator/admin console
-user and then:
+employee logins). It authenticates here with a per-tenant SERVICE TOKEN
+(header X-Portal-Token, see require_portal_token below) scoped to exactly
+this router's 5 endpoints - not the full operator/admin JWT the human
+console uses. Previously the portal held a real operator/admin login and
+authenticated the same way a human does, which meant a leaked portal
+credential carried the full operator blast radius (campaign launch, roster,
+user management), not just this narrow signal surface. It then:
   * pulls each employee's current HRS / band (to decide remediation),
   * pushes a baseline risk FLOOR after onboarding (new hire -> Moderate),
   * raises / clears the "needs in-person awareness" mark when a user is
@@ -12,34 +17,54 @@ user and then:
     then picks up).
 
 Everything here is metadata and scoring signals only - no lure content and
-no credentials ever cross this boundary. It reuses the same tenant scoping,
-RBAC and audit trail as the operator console.
+no credentials ever cross this boundary. Tenant scoping is structural: the
+token IS that tenant's own token, resolved from the tenant_id in the path,
+so there is no separate enforce_tenant() check to make (unlike the
+human-facing JWT routes, where one token can legitimately name a different
+tenant_id than the one in the URL and must be checked).
 """
 from __future__ import annotations
 
+import hmac
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
 from app.db import models as m
-from app.api.security import require_roles, enforce_tenant, CurrentUser
 from app.scoring.service import score_tenant_from_db
 from app.scoring.persist import persist_scores
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
 
-# The portal service holds an operator-level console credential for the
-# tenant; org_admin is also accepted (and super_admin via the role check).
-_PORTAL = require_roles("org_admin", "operator")
-
 _SENIORITY = ("Staff", "Manager", "Director", "Exec")
 
+# Audit-log actor for every write this router makes: a fixed, recognisable
+# machine identity, matching the "gophish-webhook" / "landing-beacon"
+# convention already used by the other machine-to-machine endpoints.
+_SERVICE_ACTOR = "portal-service"
 
-def _audit(db, tenant_id, actor, action, detail=None):
-    db.add(m.AuditLog(tenant_id=tenant_id, actor=actor, action=action, detail=detail))
+
+def require_portal_token(
+    tenant_id: str, db: Session = Depends(get_db),
+    x_portal_token: str | None = Header(default=None),
+) -> m.Tenant:
+    """Authenticate the portal's automation calls via this tenant's own
+    service token instead of a human operator/admin JWT. Returns the
+    resolved Tenant so handlers don't need a second lookup."""
+    tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
+    if tenant is None:
+        raise HTTPException(404, "tenant not found")
+    token = tenant.portal_service_token
+    if not token or not x_portal_token or not hmac.compare_digest(token, x_portal_token):
+        raise HTTPException(401, "invalid or missing portal service token")
+    return tenant
+
+
+def _audit(db, tenant_id, action, detail=None):
+    db.add(m.AuditLog(tenant_id=tenant_id, actor=_SERVICE_ACTOR, action=action, detail=detail))
 
 
 def _sl(e):
@@ -72,11 +97,6 @@ def _signal(db, tenant_id: str, e) -> dict:
     }
 
 
-def _tenant_or_404(db, tenant_id):
-    if not db.query(m.Tenant).filter_by(id=tenant_id).first():
-        raise HTTPException(404, "tenant not found")
-
-
 # --- request bodies ------------------------------------------------------
 class RiskFloorIn(BaseModel):
     # null clears the floor; otherwise 0..100 (portal sends ~35 for Moderate)
@@ -99,11 +119,9 @@ class EnsureEmployeeIn(BaseModel):
 # --- read: current signals ----------------------------------------------
 @router.get("/employees")
 def portal_list_employees(tenant_id: str, db: Session = Depends(get_db),
-                          user: CurrentUser = Depends(_PORTAL)):
+                          tenant: m.Tenant = Depends(require_portal_token)):
     """Every employee's current score + portal marks. The portal's periodic
     pull to decide who needs remediation."""
-    enforce_tenant(user, tenant_id)
-    _tenant_or_404(db, tenant_id)
     emps = db.query(m.Employee).filter_by(tenant_id=tenant_id).all()
     return [_signal(db, tenant_id, e) for e in emps]
 
@@ -111,10 +129,8 @@ def portal_list_employees(tenant_id: str, db: Session = Depends(get_db),
 @router.get("/employees/by-email")
 def portal_employee_by_email(tenant_id: str, email: str = Query(...),
                              db: Session = Depends(get_db),
-                             user: CurrentUser = Depends(_PORTAL)):
+                             tenant: m.Tenant = Depends(require_portal_token)):
     """One employee's signal, looked up by email (the portal's join key)."""
-    enforce_tenant(user, tenant_id)
-    _tenant_or_404(db, tenant_id)
     e = (db.query(m.Employee)
          .filter_by(tenant_id=tenant_id, email=email).first())
     if not e:
@@ -126,12 +142,10 @@ def portal_employee_by_email(tenant_id: str, email: str = Query(...),
 @router.post("/employees/ensure")
 def portal_ensure_employee(tenant_id: str, body: EnsureEmployeeIn,
                            db: Session = Depends(get_db),
-                           user: CurrentUser = Depends(_PORTAL)):
+                           tenant: m.Tenant = Depends(require_portal_token)):
     """Find-or-create an employee by email so the portal can push a baseline
     on first sign-up even if HR hasn't loaded the roster yet. Idempotent:
     returns the existing record (created=false) when the email is known."""
-    enforce_tenant(user, tenant_id)
-    _tenant_or_404(db, tenant_id)
     e = (db.query(m.Employee)
          .filter_by(tenant_id=tenant_id, email=body.email).first())
     created = False
@@ -145,7 +159,7 @@ def portal_ensure_employee(tenant_id: str, body: EnsureEmployeeIn,
             seniority_level=sl,
         )
         db.add(e)
-        _audit(db, tenant_id, user.email, "portal_ensure_employee",
+        _audit(db, tenant_id, "portal_ensure_employee",
                {"email": body.email, "created": True})
         db.commit()
         db.refresh(e)
@@ -159,17 +173,16 @@ def portal_ensure_employee(tenant_id: str, body: EnsureEmployeeIn,
 @router.post("/employees/{employee_id}/risk-floor")
 def portal_set_risk_floor(tenant_id: str, employee_id: str, body: RiskFloorIn,
                           db: Session = Depends(get_db),
-                          user: CurrentUser = Depends(_PORTAL)):
+                          tenant: m.Tenant = Depends(require_portal_token)):
     """Set (or clear, value=null) an employee's baseline HRS floor. The floor
     only ever RAISES a score and is superseded once real behaviour scores
     higher. Re-folds the tenant's cached scores so the console shows it now."""
-    enforce_tenant(user, tenant_id)
     e = (db.query(m.Employee)
          .filter_by(tenant_id=tenant_id, id=employee_id).first())
     if not e:
         raise HTTPException(404, "employee not found")
     e.risk_floor = body.value
-    _audit(db, tenant_id, user.email, "portal_set_risk_floor",
+    _audit(db, tenant_id, "portal_set_risk_floor",
            {"employee_id": employee_id, "value": body.value})
     db.commit()
     # re-fold the floor into the cached scores (score_tenant_from_db applies it)
@@ -184,12 +197,11 @@ def portal_set_risk_floor(tenant_id: str, employee_id: str, body: RiskFloorIn,
 def portal_set_inperson_flag(tenant_id: str, employee_id: str,
                              body: InPersonFlagIn,
                              db: Session = Depends(get_db),
-                             user: CurrentUser = Depends(_PORTAL)):
+                             tenant: m.Tenant = Depends(require_portal_token)):
     """Raise or clear the 'needs in-person security awareness' mark. Set when
     a user is stuck High/Critical past the org's tolerance; the portal also
     raises an external ticket. `inperson_since` is stamped on first raise and
     preserved until cleared, so 'how long flagged' is measurable."""
-    enforce_tenant(user, tenant_id)
     e = (db.query(m.Employee)
          .filter_by(tenant_id=tenant_id, id=employee_id).first())
     if not e:
@@ -203,7 +215,7 @@ def portal_set_inperson_flag(tenant_id: str, employee_id: str,
         e.needs_inperson_awareness = False
         e.inperson_reason = None
         e.inperson_since = None
-    _audit(db, tenant_id, user.email, "portal_set_inperson_flag",
+    _audit(db, tenant_id, "portal_set_inperson_flag",
            {"employee_id": employee_id, "on": body.on, "reason": body.reason})
     db.commit()
     db.refresh(e)

@@ -1,11 +1,12 @@
 """
 Client for the PhishAwareness REST API (the /portal surface). Authenticates
-with the stored service credentials, caches the bearer token, and refreshes
-once on a 401. This is the ONLY channel between the two services.
+with a per-tenant SERVICE TOKEN (header X-Portal-Token) instead of holding
+a human operator/admin login - see routes_portal.py on the PhishAwareness
+side for the matching require_portal_token dependency. This is the ONLY
+channel between the two services for automation; login_verify() below is a
+separate, unrelated concern (see its own docstring).
 """
 from __future__ import annotations
-
-import threading
 
 import httpx
 
@@ -18,11 +19,10 @@ class PAError(Exception):
 
 
 class PAConn:
-    def __init__(self, base_url, tenant_id, email, password, verify_tls=True):
+    def __init__(self, base_url, tenant_id, token, verify_tls=True):
         self.base_url = (base_url or "").rstrip("/")
         self.tenant_id = tenant_id or ""
-        self.email = email or ""
-        self.password = password or ""
+        self.token = token or ""
         self.verify_tls = verify_tls
 
     @property
@@ -39,34 +39,16 @@ def resolve_conn(db) -> PAConn:
     s = _setting(db)
     base = (s.pa_base_url if s and s.pa_base_url else settings.PA_BASE_URL)
     tid = (s.pa_tenant_id if s and s.pa_tenant_id else settings.PA_TENANT_ID)
-    email = (s.pa_service_email if s and s.pa_service_email else settings.PA_SERVICE_EMAIL)
-    pw = (s.pa_service_password if s and s.pa_service_password else settings.PA_SERVICE_PASSWORD)
-    return PAConn(base, tid, email, pw, settings.PA_VERIFY_TLS)
-
-
-_token_cache: dict[tuple[str, str], str] = {}
-_lock = threading.Lock()
-
-
-def _login(conn: PAConn) -> str:
-    try:
-        r = httpx.post(
-            f"{conn.base_url}/api/v1/auth/login",
-            data={"username": conn.email, "password": conn.password},
-            timeout=10.0, verify=conn.verify_tls)
-    except Exception as e:
-        raise PAError(f"cannot reach PhishAwareness at {conn.base_url}: {e}")
-    if r.status_code != 200:
-        raise PAError(f"service login failed ({r.status_code})")
-    tok = r.json().get("access_token")
-    with _lock:
-        _token_cache[(conn.base_url, conn.email)] = tok
-    return tok
+    token = (s.pa_service_token if s and s.pa_service_token else settings.PA_SERVICE_TOKEN)
+    return PAConn(base, tid, token, settings.PA_VERIFY_TLS)
 
 
 def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> dict:
     """Verify a human admin's PhishAwareness credentials (delegated login).
-    Returns the login body (role, tenant_id, ...) or raises PAError."""
+    This is unrelated to the service token above: it's a one-off check
+    against PhishAwareness's own /auth/login, used only to authenticate an
+    admin into the PORTAL's admin UI for their interactive session. Neither
+    the password nor a resulting PhishAwareness token is ever persisted."""
     try:
         r = httpx.post(
             f"{base_url.rstrip('/')}/api/v1/auth/login",
@@ -79,27 +61,16 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> d
     return r.json()
 
 
-def _token(conn: PAConn) -> str:
-    with _lock:
-        t = _token_cache.get((conn.base_url, conn.email))
-    return t or _login(conn)
-
-
 def _req(conn: PAConn, method: str, path: str, **kw):
-    if not (conn.email and conn.password and conn.tenant_id):
-        raise PAError("PhishAwareness connection is not configured")
+    if not (conn.token and conn.tenant_id):
+        raise PAError("PhishAwareness connection is not configured "
+                      "(missing service token or tenant id)")
     url = f"{conn.base_url}{path}"
     headers = kw.pop("headers", {})
-    headers["Authorization"] = f"Bearer {_token(conn)}"
+    headers["X-Portal-Token"] = conn.token
     try:
         r = httpx.request(method, url, headers=headers,
                           timeout=15.0, verify=conn.verify_tls, **kw)
-        if r.status_code == 401:  # token expired -> refresh once
-            headers["Authorization"] = f"Bearer {_login(conn)}"
-            r = httpx.request(method, url, headers=headers,
-                              timeout=15.0, verify=conn.verify_tls, **kw)
-    except PAError:
-        raise
     except Exception as e:
         raise PAError(f"{method} {path}: {e}")
     if r.status_code >= 400:
@@ -145,7 +116,7 @@ def set_inperson_flag(db, pa_employee_id: str, on: bool, reason=None) -> dict:
 def test_connection(db) -> dict:
     conn = resolve_conn(db)
     out = {"base_url": conn.base_url, "tenant_id": conn.tenant_id,
-           "service_email": conn.email}
+           "token_set": bool(conn.token)}
     try:
         data = _req(conn, "GET", f"{conn.portal_base}/employees")
         out.update(ok=True, employees=len(data))

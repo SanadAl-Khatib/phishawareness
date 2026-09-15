@@ -43,12 +43,15 @@ class AdminLoginIn(BaseModel):
     base_url: str | None = None
 
 
-def _store_conn(db, base_url, tenant_id, email, password) -> None:
+def _store_conn(db, base_url, tenant_id) -> None:
+    """Wires which PhishAwareness backend/tenant the portal talks to - NOT a
+    credential. The automation credential (pa_service_token) is configured
+    separately and explicitly via PUT /settings, never derived from an
+    admin's login (previously every delegated login silently overwrote the
+    stored automation password with whoever last signed in)."""
     s = rem.ensure_setting(db)
     s.pa_base_url = base_url
     s.pa_tenant_id = tenant_id
-    s.pa_service_email = email
-    s.pa_service_password = password
     s.updated_at = datetime.now(timezone.utc)
     db.commit()
 
@@ -69,8 +72,9 @@ def admin_login(body: AdminLoginIn, db: Session = Depends(get_db)):
     if role not in _ADMIN_ROLES:
         raise HTTPException(403, "this PhishAwareness account is not an admin/operator")
     tenant_id = info.get("tenant_id")
-    # wire the connection so background automation can run unattended
-    _store_conn(db, base.rstrip("/"), tenant_id, body.email.strip(), body.password)
+    # wire which PhishAwareness backend/tenant this portal talks to; the
+    # automation credential itself is configured separately (see _store_conn)
+    _store_conn(db, base.rstrip("/"), tenant_id)
     token = make_admin_token(body.email.strip(), tenant_id, role)
     return {"access_token": token, "token_type": "bearer",
             "admin": {"email": body.email.strip(), "role": role,
@@ -400,8 +404,7 @@ def list_tickets(admin=Depends(current_admin), db: Session = Depends(get_db)):
 class SettingsIn(BaseModel):
     pa_base_url: str | None = None
     pa_tenant_id: str | None = None
-    pa_service_email: str | None = None
-    pa_service_password: str | None = None
+    pa_service_token: str | None = None
     onboarding_floor: float | None = None
     inperson_after_days: int | None = None
 
@@ -413,8 +416,7 @@ def get_settings(admin=Depends(current_admin), db: Session = Depends(get_db)):
     return {
         "pa_base_url": conn.base_url,
         "pa_tenant_id": conn.tenant_id,
-        "pa_service_email": conn.email,
-        "pa_service_password_set": bool(conn.password),
+        "pa_service_token_set": bool(conn.token),
         "onboarding_floor": rem.onboarding_floor(db),
         "inperson_after_days": rem.inperson_days(db),
     }
@@ -431,10 +433,8 @@ def update_settings(body: SettingsIn, admin=Depends(current_admin),
         s.pa_base_url = u or None
     if body.pa_tenant_id is not None:
         s.pa_tenant_id = body.pa_tenant_id.strip() or None
-    if body.pa_service_email is not None:
-        s.pa_service_email = body.pa_service_email.strip() or None
-    if body.pa_service_password is not None:
-        s.pa_service_password = body.pa_service_password.strip() or None
+    if body.pa_service_token is not None:
+        s.pa_service_token = body.pa_service_token.strip() or None
     if body.onboarding_floor is not None:
         s.onboarding_floor = body.onboarding_floor
     if body.inperson_after_days is not None:

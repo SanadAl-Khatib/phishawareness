@@ -47,7 +47,7 @@ def test_decrypt_tampered_token_raises():
 def test_setting_and_ticketconfig_round_trip_through_orm():
     s = dbm.SessionLocal()
     try:
-        setting = m.Setting(id="singleton", pa_service_password="pa-pw-123")
+        setting = m.Setting(id="singleton", pa_service_token="pa-token-123")
         ticket = m.TicketConfig(id="singleton", auth_header_value="Bearer tok-456")
         s.merge(setting)
         s.merge(ticket)
@@ -58,20 +58,20 @@ def test_setting_and_ticketconfig_round_trip_through_orm():
     # a textual query bypasses EncryptedSecret's process_result_value, so
     # this sees exactly what's stored on disk
     with dbm.engine.connect() as conn:
-        raw_pw = conn.execute(
-            text("SELECT pa_service_password FROM settings WHERE id='singleton'")
+        raw_token = conn.execute(
+            text("SELECT pa_service_token FROM settings WHERE id='singleton'")
         ).scalar()
         raw_hdr = conn.execute(
             text("SELECT auth_header_value FROM ticket_config WHERE id='singleton'")
         ).scalar()
-    assert raw_pw != "pa-pw-123" and raw_pw.startswith("gAAAAA")
+    assert raw_token != "pa-token-123" and raw_token.startswith("gAAAAA")
     assert raw_hdr != "Bearer tok-456" and raw_hdr.startswith("gAAAAA")
 
     s2 = dbm.SessionLocal()
     try:
         setting2 = s2.query(m.Setting).filter_by(id="singleton").first()
         ticket2 = s2.query(m.TicketConfig).filter_by(id="singleton").first()
-        assert setting2.pa_service_password == "pa-pw-123"
+        assert setting2.pa_service_token == "pa-token-123"
         assert ticket2.auth_header_value == "Bearer tok-456"
     finally:
         s2.close()
@@ -86,7 +86,7 @@ def test_ensure_secrets_encrypted_backfills_legacy_plaintext():
     # pre-existing portal.db - so this is an UPDATE, not an INSERT.
     with dbm.engine.begin() as conn:
         conn.execute(text(
-            "UPDATE settings SET pa_service_password = 'legacy-plaintext-pw' "
+            "UPDATE settings SET pa_service_token = 'legacy-plaintext-token' "
             "WHERE id = 'singleton'"))
         conn.execute(text(
             "UPDATE ticket_config SET auth_header_value = 'legacy-plaintext-hdr' "
@@ -99,13 +99,13 @@ def test_ensure_secrets_encrypted_backfills_legacy_plaintext():
         s.close()
 
     with dbm.engine.connect() as conn:
-        raw_pw = conn.execute(
-            text("SELECT pa_service_password FROM settings WHERE id='singleton'")
+        raw_token = conn.execute(
+            text("SELECT pa_service_token FROM settings WHERE id='singleton'")
         ).scalar()
         raw_hdr = conn.execute(
             text("SELECT auth_header_value FROM ticket_config WHERE id='singleton'")
         ).scalar()
-    assert raw_pw != "legacy-plaintext-pw" and raw_pw.startswith("gAAAAA")
+    assert raw_token != "legacy-plaintext-token" and raw_token.startswith("gAAAAA")
     assert raw_hdr != "legacy-plaintext-hdr" and raw_hdr.startswith("gAAAAA")
 
     # decrypts back correctly through the ORM
@@ -113,7 +113,7 @@ def test_ensure_secrets_encrypted_backfills_legacy_plaintext():
     try:
         setting = s2.query(m.Setting).filter_by(id="singleton").first()
         ticket = s2.query(m.TicketConfig).filter_by(id="singleton").first()
-        assert setting.pa_service_password == "legacy-plaintext-pw"
+        assert setting.pa_service_token == "legacy-plaintext-token"
         assert ticket.auth_header_value == "legacy-plaintext-hdr"
     finally:
         s2.close()
@@ -123,6 +123,6 @@ def test_ensure_secrets_encrypted_backfills_legacy_plaintext():
     try:
         crypto.ensure_secrets_encrypted(s3)
         setting = s3.query(m.Setting).filter_by(id="singleton").first()
-        assert setting.pa_service_password == "legacy-plaintext-pw"
+        assert setting.pa_service_token == "legacy-plaintext-token"
     finally:
         s3.close()

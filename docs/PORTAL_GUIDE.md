@@ -43,7 +43,7 @@ tool and never touches lure generation, delivery, or credential capture.
 | Storage | SQLAlchemy 2.0 + SQLite (`portal.db`) | Its **own** DB; no shared tables |
 | Employee auth | Native accounts, PBKDF2 (200k rounds) + JWT | Employees register in the portal |
 | Admin auth | **Delegated** to PhishAwareness `/auth/login` | Admins reuse their PA operator login |
-| PA client | `httpx`, token cached + refreshed on 401 | Section 7 |
+| PA client | `httpx`, per-tenant service token (header) | Section 7 |
 | Front end | Single-page app (vanilla JS), served by the portal | Employee + admin in one app, no build step |
 | Automation | Optional background sync loop (`PORTAL_AUTO_SYNC_SECONDS`) | Launcher sets 300s |
 
@@ -154,10 +154,14 @@ the "org uploads a new document -> everyone re-trains" flow.
 
 ## 7. PhishAwareness integration contract
 
-The portal authenticates to PhishAwareness with a service operator credential
-and calls a dedicated, additive API surface added to PhishAwareness for this
-purpose (`backend/app/api/routes_portal.py`), all under
-`/api/v1/tenants/{tenant_id}/portal` and gated to operator/admin roles:
+The portal authenticates to PhishAwareness with a **per-tenant service
+token** (header `X-Portal-Token`) and calls a dedicated, additive API
+surface added to PhishAwareness for this purpose
+(`backend/app/api/routes_portal.py`), all under
+`/api/v1/tenants/{tenant_id}/portal`. Generate/rotate the token from
+PhishAwareness's Manage -> Integration screen (`portal_service_token`);
+the token is scoped to exactly this router - unlike an operator/admin JWT,
+a leaked token can't reach campaign launch, roster, or user management.
 
 | Method + path | Used for |
 |---|---|
@@ -173,8 +177,9 @@ a scoring hook that applies the floor during `score_tenant_from_db`, and the
 `needs_inperson_awareness` badge surfaced on the dashboard. A migration
 (`c3d4e5f6a7b8`) adds the columns; nothing else in the platform changed.
 
-The portal client (`portal/app/pa_client.py`) caches the bearer token and
-refreshes once on a 401. If PhishAwareness is unreachable, portal features still
+The portal client (`portal/app/pa_client.py`) sends the configured service
+token on every call - no login step, no cached/refreshed session token for
+this automation path. If PhishAwareness is unreachable, portal features still
 work (sign-up, training) and mapping/pushes are retried on the next sync - the
 services are loosely coupled by design.
 
@@ -217,10 +222,12 @@ escalation fires.
 * **Least-signal coupling.** The portal<->PhishAwareness link carries exactly three
   writes (floor, in-person mark, ensure) and reads only scores - all metadata.
 * **Auth separation.** Employees are the portal's own accounts (hashed with
-  PBKDF2, never reversible); admins are verified against PhishAwareness, so the
-  portal never becomes a second place where admin passwords live long-term
-  (the service credential used for automation is stored like any integration
-  secret and is editable/rotatable from Settings).
+  PBKDF2, never reversible); admins are verified against PhishAwareness on
+  login, and nothing from that login is persisted. Background automation
+  authenticates separately with a narrowly-scoped, encrypted-at-rest service
+  token (generated on the PhishAwareness side and pasted into Settings) -
+  the portal never becomes a second place where an admin's real password
+  lives, even transiently.
 * **Server-side enforcement.** Dwell and exam gating are enforced server-side, so
   completion can't be forged by clicking around the UI.
 
@@ -247,7 +254,11 @@ escalation fires.
    GoPhish, and opens the console and the portal.
 2. In the **console** (`:5173`): create the demo org and sign in.
 3. In the **portal** (`:8100`) -> **Administrator**: sign in with the same
-   operator email/password. This wires the portal to PhishAwareness.
+   operator email/password. This wires which PhishAwareness backend/tenant
+   the portal points at. In PhishAwareness -> Manage -> Integration,
+   generate a **Portal service token** and paste it into the portal's
+   Settings screen - this is what background automation actually
+   authenticates with (not the login above).
 4. Portal -> **Employee** -> *Create account*: you are placed in onboarding.
    Complete the lesson (the exam unlocks after the dwell) and pass it - the
    portal pushes a Moderate baseline to PhishAwareness (visible on the console).
@@ -292,5 +303,9 @@ escalation fires.
 * **Ticketing is fire-and-forget.** The portal logs the send and the response but
   does not track the downstream ticket's lifecycle - by design ("we only send
   info; the org integrates it as they wish").
-* **Service credential storage.** The automation credential is stored like any
-  integration secret; a hardened deployment would move it to a secret manager.
+* **Service credential storage.** ~~The automation credential is stored like
+  any integration secret~~ - resolved: automation now authenticates with a
+  narrowly-scoped, rotatable service token instead of a stored operator
+  password, encrypted at rest. A hardened deployment would still move the
+  key material (`PORTAL_ENCRYPTION_KEY`) to a secret manager rather than an
+  env var.

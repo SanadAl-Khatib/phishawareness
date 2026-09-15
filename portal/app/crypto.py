@@ -1,6 +1,6 @@
 """
 Encryption at rest for the portal's own secret columns (Setting.
-pa_service_password, TicketConfig.auth_header_value).
+pa_service_token, TicketConfig.auth_header_value).
 
 Mirrors backend/app/crypto.py exactly (same TypeDecorator approach, same
 Fernet choice) - the two services are separate deployable codebases (see
@@ -78,7 +78,7 @@ class EncryptedSecret(TypeDecorator):
 # EncryptedSecret's own transparent decryption, so it can tell whether the
 # stored bytes are still plaintext.
 _SECRET_FIELDS = [
-    ("settings", "singleton", "pa_service_password"),
+    ("settings", "singleton", "pa_service_token"),
     ("ticket_config", "singleton", "auth_header_value"),
 ]
 

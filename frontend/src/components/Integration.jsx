@@ -704,6 +704,20 @@ export default function Integration({ tenantId, role }) {
           </div>
         </div>
       </div>
+
+      <div className="panel">
+        <div className="panel-head"><h2>Awareness &amp; Remediation Portal</h2></div>
+        <div className="panel-body">
+          <p className="faint int-intro">
+            The separate Portal service authenticates its background automation (pulling scores,
+            pushing risk floors and in-person marks) with this token instead of an operator login -
+            it can reach only the portal signal endpoints, nothing else in Manage. Generate it here,
+            then paste it into the Portal's Settings screen.
+          </p>
+          <Secret label="Portal service token" field="portal_service_token"
+                  set={cfg.portal_service_token_set} />
+        </div>
+      </div>
     </div>
   );
 }

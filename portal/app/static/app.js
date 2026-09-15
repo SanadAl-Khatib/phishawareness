@@ -615,12 +615,11 @@ const Adm = (() => {
     body.innerHTML = `
       <div class="card">
         <h2>PhishAwareness connection</h2>
-        <p class="muted small">The portal uses these credentials to read risk scores and push signals back. They were set from your admin sign-in; you can change them here.</p>
+        <p class="muted small">The portal URL/tenant were set from your admin sign-in. The service token below authenticates the portal's own background automation - generate it in PhishAwareness under Manage &rarr; Integration (rotate "Portal service token") and paste it here.</p>
         <div class="formgrid">
           <div><label>PhishAwareness URL</label><input id="sUrl" value="${App.esc(s.pa_base_url||'')}"></div>
           <div><label>Tenant ID</label><input id="sTid" value="${App.esc(s.pa_tenant_id||'')}"></div>
-          <div><label>Service email</label><input id="sEmail" value="${App.esc(s.pa_service_email||'')}"></div>
-          <div><label>Service password ${s.pa_service_password_set?'(set - blank keeps it)':''}</label><input id="sPass" type="password" placeholder="${s.pa_service_password_set?'------':''}"></div>
+          <div><label>Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
         </div>
         <div class="spacer"></div>
         <div class="row"><button class="primary" onclick="Adm.saveSettings()">Save connection</button>
@@ -639,9 +638,8 @@ const Adm = (() => {
 
   async function saveSettings(){
     const body={ pa_base_url:$id('sUrl').value.trim(), pa_tenant_id:$id('sTid').value.trim(),
-      pa_service_email:$id('sEmail').value.trim(),
       onboarding_floor:parseFloat($id('sFloor').value), inperson_after_days:parseInt($id('sDays').value) };
-    const p=$id('sPass').value; if(p) body.pa_service_password=p;
+    const t=$id('sToken').value; if(t) body.pa_service_token=t;
     try{ await api('/api/portal/admin/settings',{method:'PUT',body}); App.toast('Settings saved.'); settings(); }
     catch(e){ App.toast(e.message); }
   }

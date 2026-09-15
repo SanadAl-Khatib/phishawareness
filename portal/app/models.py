@@ -208,8 +208,12 @@ class Setting(Base):
     id: Mapped[str] = mapped_column(String(20), primary_key=True, default="singleton")
     pa_base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
     pa_tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    pa_service_email: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    pa_service_password: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    # Least-privilege service token issued by PhishAwareness (Manage ->
+    # Integration -> rotate "portal_service_token"), scoped to only the
+    # /portal signal surface - replaces a stored human operator email+
+    # password, which granted this automation the full operator/admin JWT
+    # blast radius. Write-only, encrypted at rest like every secret here.
+    pa_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     onboarding_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
     inperson_after_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

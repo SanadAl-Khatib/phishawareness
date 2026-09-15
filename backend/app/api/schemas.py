@@ -306,24 +306,27 @@ class IntegrationConfigOut(BaseModel):
     webhook_secret_set: bool
     ingest_token_set: bool
     beacon_url: str
+    portal_service_token_set: bool = False
     webhook_secret: Optional[str] = None     # present ONLY right after rotate
     ingest_token: Optional[str] = None        # present ONLY right after rotate
+    portal_service_token: Optional[str] = None  # present ONLY right after rotate
 
 
 class SecretRotateRequest(BaseModel):
-    field: str                                # "webhook_secret" | "ingest_token"
+    field: str                                # "webhook_secret" | "ingest_token" | "portal_service_token"
 
     @field_validator("field")
     @classmethod
     def _known_field(cls, v: str) -> str:
-        if v not in ("webhook_secret", "ingest_token"):
-            raise ValueError("field must be 'webhook_secret' or 'ingest_token'")
+        if v not in ("webhook_secret", "ingest_token", "portal_service_token"):
+            raise ValueError(
+                "field must be 'webhook_secret', 'ingest_token', or 'portal_service_token'")
         return v
 
 
 class SecretRotateResult(BaseModel):
     tenant_id: str
-    field: str                                # "webhook_secret" | "ingest_token"
+    field: str                                # "webhook_secret" | "ingest_token" | "portal_service_token"
     value: str                                # the new secret, shown once
 
 

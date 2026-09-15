@@ -106,6 +106,12 @@ class Tenant(Base):
     # true/false lets this tenant verify (or skip) TLS on its own GoPhish
     # server independently of every other tenant sharing this deployment.
     gophish_verify_tls: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Least-privilege service token the Awareness & Remediation Portal
+    # presents (header X-Portal-Token) to authenticate its automation calls
+    # to the /portal surface - scoped to exactly that surface, unlike the
+    # full operator/admin JWT this replaced. Write-only, rotatable, encrypted
+    # at rest like every other secret column here.
+    portal_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     # Microsoft Entra ID (Azure AD) directory connection (Manage -> Integration
     # -> Directory). client_secret is write-only (status shown as a boolean).
     # All NULL -> fall back to the server ENTRA_* env values. Used only to READ

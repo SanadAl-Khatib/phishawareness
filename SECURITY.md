@@ -30,7 +30,7 @@ in with regression tests (`backend/app/tests/test_security.py`,
 | Portal admin | **Delegated** to a PhishAwareness login | The single connected org |
 | GoPhish server | HMAC-signed webhook | Post event *metadata* for one tenant |
 | Landing page beacon | Shared ingest token | Post event *metadata* for one tenant |
-| The two services to each other | Operator service credential over REST | The `/portal` signal surface |
+| The two services to each other | Per-tenant service token over REST (`X-Portal-Token`) | The `/portal` signal surface only |
 
 Everything an authenticated user reaches is scoped to their tenant by
 `enforce_tenant`, and a departmental viewer is further scoped to their own
@@ -53,18 +53,26 @@ endpoints actively reject credential-shaped fields.
   landing beacon is token-gated. Both store **metadata only**, discard any
   submitted form payload, and reject credential-shaped fields. Both are behind
   the per-IP rate limiter.
-- **Secrets:** integration secrets (webhook/beacon/GoPhish/Entra/LDAP/PA) are
-  stored write-only - status is exposed as a boolean, values are shown once at
-  most (on rotate), and never logged (audit records booleans). Every one of
-  these is also **encrypted at rest** with Fernet - the five backend Tenant
-  columns (`webhook_secret`, `ingest_token`, `gophish_api_key`,
-  `entra_client_secret`, `ldap_bind_password`; `backend/app/crypto.py`) and
-  the portal's own `Setting.pa_service_password` and `TicketConfig.
-  auth_header_value` (`portal/app/crypto.py`) - so a database dump or backup
-  never exposes these in the clear, not just the API responses. The portal
-  has no Alembic; an idempotent startup step (`ensure_secrets_encrypted`,
+- **Secrets:** integration secrets (webhook/beacon/GoPhish/Entra/LDAP/portal
+  service token) are stored write-only - status is exposed as a boolean,
+  values are shown once at most (on rotate), and never logged (audit records
+  booleans). Every one of these is also **encrypted at rest** with Fernet -
+  the six backend Tenant columns (`webhook_secret`, `ingest_token`,
+  `gophish_api_key`, `entra_client_secret`, `ldap_bind_password`,
+  `portal_service_token`; `backend/app/crypto.py`) and the portal's own
+  `Setting.pa_service_token` and `TicketConfig.auth_header_value`
+  (`portal/app/crypto.py`) - so a database dump or backup never exposes
+  these in the clear, not just the API responses. The portal has no
+  Alembic; an idempotent startup step (`ensure_secrets_encrypted`,
   called from the lifespan alongside the existing seed step) backfills any
   legacy plaintext value on boot.
+- **Least-privilege service auth:** the portal's background automation
+  authenticates to the `/portal` signal surface with a dedicated, rotatable,
+  per-tenant token (`X-Portal-Token`) rather than a human operator/admin
+  login - a leaked token can reach only those five endpoints, not campaign
+  launch, roster, or user management. The portal's interactive admin login
+  is a separate, unrelated delegated-auth check against PhishAwareness that
+  persists nothing.
 - **Validation:** Pydantic models enforce types, enums, and length caps
   throughout; a forbidden-key guard blocks credential-like fields.
 
@@ -138,15 +146,12 @@ endpoints actively reject credential-shaped fields.
   employees view. It is sanitised (§4), and admins are trusted operators
   (verified against PhishAwareness), so this is a low-severity, defence-in-depth
   item rather than an open XSS.
-- **Portal service credential.** To run background escalation unattended, the
-  portal stores an operator service credential for PhishAwareness (write-only in
-  the UI, like any integration secret, and encrypted at rest). It is still a
-  full human operator/admin credential rather than a narrowly-scoped service
-  token, so a compromised database backup can't read it in the clear, but a
-  compromise of the running portal process still carries the full operator
-  blast radius. Replacing it with a dedicated, minimally-scoped token is
-  planned; until then, scope that operator account as tightly as the console
-  allows.
+- **Portal service credential - resolved.** Background escalation used to run
+  on a stored operator/admin login, so a compromised portal process carried
+  the full operator blast radius. It now authenticates with a dedicated,
+  minimally-scoped, rotatable token limited to the `/portal` signal surface
+  (see §3, "Least-privilege service auth") - moved here from an accepted
+  risk to a verified control.
 - **GoPhish TLS.** GoPhish ships a self-signed admin cert, so `GOPHISH_VERIFY_TLS`
   defaults off for the local admin API. Set it **on** with a real certificate in
   production. This is now a **per-tenant** setting (Manage -> Integration ->
