@@ -96,13 +96,18 @@ function GoPhishSyncPanel({ tenantId, role }) {
   const [camps, setCamps] = useState(null);
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [verifyTls, setVerifyTls] = useState(null); // null = inherit server default
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState("");
 
   const loadStatus = () => {
     getGoPhishStatus(tenantId)
-      .then((s) => { setSt(s); if (s.base_url) setBaseUrl(s.base_url); })
+      .then((s) => {
+        setSt(s);
+        if (s.base_url) setBaseUrl(s.base_url);
+        setVerifyTls(s.verify_tls_override ?? null);
+      })
       .catch((e) => setErr(e.message));
   };
   useEffect(loadStatus, [tenantId]);
@@ -112,10 +117,10 @@ function GoPhishSyncPanel({ tenantId, role }) {
   const saveConfig = async () => {
     setBusy("save"); setErr(""); setMsg("");
     try {
-      const body = { base_url: baseUrl };
+      const body = { base_url: baseUrl, verify_tls: verifyTls };
       if (apiKey) body.api_key = apiKey;
       const s = await setGoPhishConfig(tenantId, body);
-      setSt(s); setApiKey("");
+      setSt(s); setApiKey(""); setVerifyTls(s.verify_tls_override ?? null);
       setMsg(s.reachable
         ? `Connected - ${s.campaign_count} campaign(s) visible.`
         : (s.error || "Saved, but GoPhish isn't reachable."));
@@ -181,6 +186,9 @@ function GoPhishSyncPanel({ tenantId, role }) {
             {st.reachable
               ? `● connected to ${st.base_url} - ${st.campaign_count} campaign(s)`
               : st.configured ? `○ configured but not reachable${st.error ? ": " + st.error : ""}` : "○ not configured"}
+            {" - TLS "}{st.verify_tls ? "verified" : "not verified"}
+            {st.verify_tls_override === null || st.verify_tls_override === undefined
+              ? " (server default)" : " (tenant override)"}
           </div>
         )}
         {isAdmin && (
@@ -190,11 +198,20 @@ function GoPhishSyncPanel({ tenantId, role }) {
             <label className="int-label">API key {st && st.api_key_set && <span className="faint">(set - leave blank to keep)</span>}</label>
             <input className="input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
                    placeholder={st && st.api_key_set ? "-------- (unchanged)" : "paste GoPhish API key"} />
+            <label className="int-label">TLS certificate verification</label>
+            <select className="input" value={verifyTls === null ? "" : String(verifyTls)}
+                    onChange={(e) => setVerifyTls(e.target.value === "" ? null : e.target.value === "true")}>
+              <option value="">Use server default</option>
+              <option value="true">Verify (recommended for production)</option>
+              <option value="false">Skip verification (self-signed cert)</option>
+            </select>
             <div style={{ marginTop: 8 }}>
               <button className="btn-primary btn-sm" onClick={saveConfig} disabled={!!busy}>{busy === "save" ? "..." : "Save & connect"}</button>
             </div>
             <div className="faint" style={{ marginTop: 6 }}>
-              Stored write-only, never shown again. Find it in GoPhish -> Settings -> API key.
+              API key stored write-only, never shown again. Find it in GoPhish -> Settings -> API key.
+              GoPhish ships a self-signed admin cert by default - only skip verification if you know
+              this tenant's GoPhish server uses one; verify against a real certificate in production.
             </div>
           </div>
         )}

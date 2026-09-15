@@ -135,7 +135,11 @@ endpoints actively reject credential-shaped fields.
   from a secret manager and scope that operator account minimally.
 - **GoPhish TLS.** GoPhish ships a self-signed admin cert, so `GOPHISH_VERIFY_TLS`
   defaults off for the local admin API. Set it **on** with a real certificate in
-  production.
+  production. This is now a **per-tenant** setting (Manage -> Integration ->
+  GoPhish sync), not just a server-wide env var - each tenant verifies (or
+  skips) TLS against its own GoPhish server independently, so one tenant's
+  self-signed cert can't force every other tenant sharing this deployment to
+  also disable verification.
 - **Stateless JWTs** cannot be revoked before expiry; the TTL is short. Add a
   denylist/rotation if instant revocation becomes a requirement.
 
@@ -150,7 +154,9 @@ endpoints actively reject credential-shaped fields.
       (e.g. 60 / 30).
 - [ ] Per-tenant **webhook secret** and **beacon ingest token** configured (the
       endpoints fail closed in production otherwise).
-- [ ] `GOPHISH_VERIFY_TLS=1` with a valid certificate.
+- [ ] `GOPHISH_VERIFY_TLS=1` (server default) with a valid certificate; override
+      per tenant under Manage -> Integration if a specific tenant's GoPhish
+      server needs a different setting.
 - [ ] Terminate **TLS** at a reverse proxy and cap request **body size** there
       too (belt-and-braces with `MAX_UPLOAD_MB`).
 - [ ] Run behind an **egress allowlist** for the integration hosts (see §5).

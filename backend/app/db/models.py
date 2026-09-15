@@ -101,6 +101,10 @@ class Tenant(Base):
     # -> fall back to the server GOPHISH_API_URL / GOPHISH_API_KEY env values.
     gophish_base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
     gophish_api_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # NULL -> inherit the server-wide GOPHISH_VERIFY_TLS default; an explicit
+    # true/false lets this tenant verify (or skip) TLS on its own GoPhish
+    # server independently of every other tenant sharing this deployment.
+    gophish_verify_tls: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Microsoft Entra ID (Azure AD) directory connection (Manage -> Integration
     # -> Directory). client_secret is write-only (status shown as a boolean).
     # All NULL -> fall back to the server ENTRA_* env values. Used only to READ

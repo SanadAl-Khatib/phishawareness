@@ -26,6 +26,7 @@ from app.main import app  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.integrations import entra as entra_mod  # noqa: E402
 from app.integrations import gophish_admin as gpa_mod  # noqa: E402
+from app.integrations import gophish_sync as gp_sync_mod  # noqa: E402
 from app.integrations import ldap_dir as ldap_mod  # noqa: E402
 
 
@@ -299,6 +300,58 @@ def test_gophish_complete_and_delete_rbac(client, monkeypatch):
     assert client.delete(f"{m}/integration/gophish/campaigns/1234",
                          headers=_A(admin)).status_code == 200
     assert calls["deleted"].endswith("/1234")
+
+
+def test_gophish_resolve_conn_verify_tls_per_tenant(monkeypatch):
+    """Tenant.gophish_verify_tls must take precedence over the global
+    GOPHISH_VERIFY_TLS setting; None must fall back to it - unit-level
+    regression test for the per-tenant TLS override fix."""
+    import app.config as config_mod
+    from app.integrations import gophish_sync as gp_mod
+
+    class _T:
+        gophish_base_url = "https://gp.example"
+        gophish_api_key = "k"
+        gophish_verify_tls = None
+
+    monkeypatch.setattr(config_mod.settings, "GOPHISH_VERIFY_TLS", True)
+    assert gp_mod.resolve_conn(_T())[2] is True  # None -> inherits global default
+
+    _T.gophish_verify_tls = False
+    assert gp_mod.resolve_conn(_T())[2] is False  # tenant override wins
+
+    monkeypatch.setattr(config_mod.settings, "GOPHISH_VERIFY_TLS", False)
+    _T.gophish_verify_tls = True
+    assert gp_mod.resolve_conn(_T())[2] is True  # override wins in the other direction too
+
+
+def test_gophish_config_verify_tls_tri_state(client, monkeypatch):
+    """The config endpoint's verify_tls field: omit to leave unchanged,
+    true/false to set an override, explicit null to clear back to the
+    server default."""
+    monkeypatch.setattr(gp_sync_mod, "list_campaigns", lambda tenant: [])
+
+    body = _seed(client)
+    tid = body["tenant_id"]
+    admin = _tok(client, body, "org_admin")
+    m = f"/api/v1/tenants/{tid}/manage"
+
+    r = client.post(f"{m}/integration/gophish/config", headers=_A(admin),
+                    json={"base_url": "https://gp.acme.io", "api_key": "k"})
+    assert r.status_code == 200, r.text
+    assert r.json()["verify_tls_override"] is None  # omitted -> unset
+
+    r = client.post(f"{m}/integration/gophish/config", headers=_A(admin),
+                    json={"verify_tls": True})
+    assert r.json()["verify_tls_override"] is True and r.json()["verify_tls"] is True
+
+    r = client.post(f"{m}/integration/gophish/config", headers=_A(admin),
+                    json={"verify_tls": False})
+    assert r.json()["verify_tls_override"] is False and r.json()["verify_tls"] is False
+
+    r = client.post(f"{m}/integration/gophish/config", headers=_A(admin),
+                    json={"verify_tls": None})
+    assert r.json()["verify_tls_override"] is None  # explicit null clears it
 
 
 # ================= LDAP (on-prem Active Directory) =================

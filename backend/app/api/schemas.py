@@ -421,9 +421,13 @@ class BeaconAck(BaseModel):
 class GoPhishConfigIn(BaseModel):
     """Set the tenant's GoPhish REST API connection. api_key is write-only
     (never returned); pass null/empty to leave a field unchanged is NOT the
-    behaviour - omit the field to leave it, send empty string to clear it."""
+    behaviour - omit the field to leave it, send empty string to clear it.
+    verify_tls is the exception (a bool has no natural "empty" state): omit
+    it to leave unchanged, send it explicitly as `null` to clear back to the
+    server-wide default, or true/false to set this tenant's own override."""
     base_url: Optional[str] = None
     api_key: Optional[str] = None
+    verify_tls: Optional[bool] = None
 
 
 class GoPhishStatusOut(BaseModel):
@@ -433,6 +437,8 @@ class GoPhishStatusOut(BaseModel):
     campaign_count: int
     error: Optional[str] = None
     api_key_set: bool = False
+    verify_tls: bool = True          # effective (resolved) value actually in use
+    verify_tls_override: Optional[bool] = None  # this tenant's raw setting; None = inherits the server default
 
 
 class GoPhishCampaignView(BaseModel):

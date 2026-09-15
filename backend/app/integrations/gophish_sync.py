@@ -32,10 +32,17 @@ class GoPhishError(Exception):
 
 
 def resolve_conn(tenant):
-    """(base_url, api_key, verify_tls) - per-tenant overrides then env defaults."""
+    """(base_url, api_key, verify_tls) - per-tenant overrides then env defaults.
+
+    verify_tls in particular must resolve per-tenant, not just base_url/
+    api_key: each tenant points at its own GoPhish server, so one tenant's
+    server having a self-signed cert (verify off) must not force every other
+    tenant sharing this deployment to also skip verification."""
     base = (getattr(tenant, "gophish_base_url", None) or settings.GOPHISH_API_URL or "").rstrip("/")
     key = getattr(tenant, "gophish_api_key", None) or settings.GOPHISH_API_KEY or ""
-    return base, key, settings.GOPHISH_VERIFY_TLS
+    tenant_verify = getattr(tenant, "gophish_verify_tls", None)
+    verify = tenant_verify if tenant_verify is not None else settings.GOPHISH_VERIFY_TLS
+    return base, key, verify
 
 
 def _ctx(verify):

@@ -641,8 +641,9 @@ from app.integrations import gophish_sync as _gp  # noqa: E402
 @router.post("/integration/gophish/config", response_model=s.GoPhishStatusOut)
 def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
                        db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
-    """Set the tenant's GoPhish base URL and/or API key (write-only). Admins
-    only. Returns a fresh connection test."""
+    """Set the tenant's GoPhish base URL, API key (write-only), and/or its
+    own TLS-verification override. Admins only. Returns a fresh connection
+    test."""
     enforce_tenant(user, tenant_id)
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
@@ -654,12 +655,20 @@ def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
         t.gophish_base_url = bu or None
     if body.api_key is not None:
         t.gophish_api_key = body.api_key.strip() or None
+    # verify_tls has no natural "empty" sentinel like the string fields
+    # above, so distinguish "omitted" (leave unchanged) from "explicitly
+    # sent" (set the override, `null` included) via model_fields_set.
+    if "verify_tls" in body.model_fields_set:
+        t.gophish_verify_tls = body.verify_tls
     _audit(db, tenant_id, user.email, "set_gophish_config",
-           {"base_url": t.gophish_base_url, "api_key_set": bool(t.gophish_api_key)})
+           {"base_url": t.gophish_base_url, "api_key_set": bool(t.gophish_api_key),
+            "verify_tls": t.gophish_verify_tls})
     db.commit()
     db.refresh(t)
     st = _gp.test_connection(t)
-    return s.GoPhishStatusOut(api_key_set=bool(t.gophish_api_key or settings.GOPHISH_API_KEY), **st)
+    return s.GoPhishStatusOut(api_key_set=bool(t.gophish_api_key or settings.GOPHISH_API_KEY),
+                              verify_tls=_gp.resolve_conn(t)[2],
+                              verify_tls_override=t.gophish_verify_tls, **st)
 
 
 @router.get("/integration/gophish/status", response_model=s.GoPhishStatusOut)
@@ -671,7 +680,9 @@ def gophish_status(tenant_id: str, db: Session = Depends(get_db),
     if t is None:
         raise HTTPException(404, "tenant not found")
     st = _gp.test_connection(t)
-    return s.GoPhishStatusOut(api_key_set=bool(t.gophish_api_key or settings.GOPHISH_API_KEY), **st)
+    return s.GoPhishStatusOut(api_key_set=bool(t.gophish_api_key or settings.GOPHISH_API_KEY),
+                              verify_tls=_gp.resolve_conn(t)[2],
+                              verify_tls_override=t.gophish_verify_tls, **st)
 
 
 @router.get("/integration/gophish/campaigns", response_model=list[s.GoPhishCampaignView])
