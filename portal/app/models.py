@@ -17,6 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
+from app.crypto import EncryptedSecret
 
 
 def _uuid() -> str:
@@ -182,7 +183,7 @@ class TicketConfig(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     webhook_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     auth_header_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    auth_header_value: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    auth_header_value: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     system_label: Mapped[str] = mapped_column(String(80), default="Jira")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
@@ -208,7 +209,7 @@ class Setting(Base):
     pa_base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
     pa_tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     pa_service_email: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    pa_service_password: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    pa_service_password: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     onboarding_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
     inperson_after_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

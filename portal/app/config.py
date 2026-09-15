@@ -24,6 +24,12 @@ class Settings:
     # Portal's own auth (employees log in natively here).
     SECRET_KEY = os.getenv("PORTAL_SECRET_KEY", "dev-portal-secret-change-me")
     ACCESS_TOKEN_TTL_MIN = int(os.getenv("PORTAL_TOKEN_TTL_MIN", "720"))
+    # Encrypts secret columns at rest (Setting.pa_service_password,
+    # TicketConfig.auth_header_value) - a Fernet key, i.e. 32 url-safe
+    # base64 bytes. Generate one with:
+    #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    ENCRYPTION_KEY = os.getenv(
+        "PORTAL_ENCRYPTION_KEY", "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM=")
 
     # PhishAwareness REST connection (boot defaults; overridable in Settings).
     PA_BASE_URL = os.getenv("PA_BASE_URL", "http://127.0.0.1:8000")
@@ -53,12 +59,16 @@ class Settings:
     RATE_LIMIT_PER_MINUTE = int(os.getenv("PORTAL_RATE_LIMIT_PER_MINUTE", "0"))
 
     _DEV_SECRET = "dev-portal-secret-change-me"
+    _DEV_ENCRYPTION_KEY = "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM="
 
     def is_production(self) -> bool:
         return (self.ENV or "").lower() in ("production", "prod")
 
     def secret_is_default(self) -> bool:
         return self.SECRET_KEY == self._DEV_SECRET
+
+    def encryption_key_is_default(self) -> bool:
+        return self.ENCRYPTION_KEY == self._DEV_ENCRYPTION_KEY
 
     def cors_list(self) -> list[str]:
         v = (self.CORS_ORIGINS or "").strip()

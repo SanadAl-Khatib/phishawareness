@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from app.config import settings
 from app.db import init_db, SessionLocal
 from app.seed import ensure_seed
+from app.crypto import ensure_secrets_encrypted
 from app.routes_employee import router as employee_router
 from app.routes_admin import router as admin_router
 from app.middleware import SecurityHeadersMiddleware, RateLimitMiddleware
@@ -47,6 +48,7 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         ensure_seed(db)
+        ensure_secrets_encrypted(db)
     finally:
         db.close()
     task = None
@@ -62,6 +64,10 @@ if settings.is_production() and settings.secret_is_default():
     raise RuntimeError(
         "PORTAL_SECRET_KEY is still the development default. Set a strong "
         "PORTAL_SECRET_KEY before running with PORTAL_ENV=production.")
+if settings.is_production() and settings.encryption_key_is_default():
+    raise RuntimeError(
+        "PORTAL_ENCRYPTION_KEY is still the development default. Generate a "
+        "real Fernet key before running with PORTAL_ENV=production.")
 
 _docs = None if settings.is_production() else "/docs"
 _redoc = None if settings.is_production() else "/redoc"

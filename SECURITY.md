@@ -55,11 +55,16 @@ endpoints actively reject credential-shaped fields.
   the per-IP rate limiter.
 - **Secrets:** integration secrets (webhook/beacon/GoPhish/Entra/LDAP/PA) are
   stored write-only - status is exposed as a boolean, values are shown once at
-  most (on rotate), and never logged (audit records booleans). The five
-  backend Tenant secret columns (`webhook_secret`, `ingest_token`,
-  `gophish_api_key`, `entra_client_secret`, `ldap_bind_password`) are also
-  **encrypted at rest** (Fernet, `backend/app/crypto.py`) - the database
-  itself never holds plaintext, not just the API responses.
+  most (on rotate), and never logged (audit records booleans). Every one of
+  these is also **encrypted at rest** with Fernet - the five backend Tenant
+  columns (`webhook_secret`, `ingest_token`, `gophish_api_key`,
+  `entra_client_secret`, `ldap_bind_password`; `backend/app/crypto.py`) and
+  the portal's own `Setting.pa_service_password` and `TicketConfig.
+  auth_header_value` (`portal/app/crypto.py`) - so a database dump or backup
+  never exposes these in the clear, not just the API responses. The portal
+  has no Alembic; an idempotent startup step (`ensure_secrets_encrypted`,
+  called from the lifespan alongside the existing seed step) backfills any
+  legacy plaintext value on boot.
 - **Validation:** Pydantic models enforce types, enums, and length caps
   throughout; a forbidden-key guard blocks credential-like fields.
 
@@ -135,8 +140,13 @@ endpoints actively reject credential-shaped fields.
   item rather than an open XSS.
 - **Portal service credential.** To run background escalation unattended, the
   portal stores an operator service credential for PhishAwareness (write-only in
-  the UI, like any integration secret). For a hardened deployment, source it
-  from a secret manager and scope that operator account minimally.
+  the UI, like any integration secret, and encrypted at rest). It is still a
+  full human operator/admin credential rather than a narrowly-scoped service
+  token, so a compromised database backup can't read it in the clear, but a
+  compromise of the running portal process still carries the full operator
+  blast radius. Replacing it with a dedicated, minimally-scoped token is
+  planned; until then, scope that operator account as tightly as the console
+  allows.
 - **GoPhish TLS.** GoPhish ships a self-signed admin cert, so `GOPHISH_VERIFY_TLS`
   defaults off for the local admin API. Set it **on** with a real certificate in
   production. This is now a **per-tenant** setting (Manage -> Integration ->
@@ -152,8 +162,9 @@ endpoints actively reject credential-shaped fields.
 - [ ] `ENV=production` (backend) and `PORTAL_ENV=production` (portal).
 - [ ] Strong random `SECRET_KEY` and `PORTAL_SECRET_KEY` (both fail-fast on the
       dev default in production).
-- [ ] Strong random `ENCRYPTION_KEY` (backend; fail-fast on the dev default in
-      production) - a Fernet key protecting the tenant secret columns at rest.
+- [ ] Strong random `ENCRYPTION_KEY` (backend) and `PORTAL_ENCRYPTION_KEY`
+      (portal) - both fail-fast on the dev default in production - the
+      Fernet keys protecting every secret column at rest.
 - [ ] `CORS_ORIGINS` set to the real console origin(s); portal CORS left closed
       unless a separate origin is needed.
 - [ ] `RATE_LIMIT_PER_MINUTE` (backend) and `PORTAL_RATE_LIMIT_PER_MINUTE` set
