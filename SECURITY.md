@@ -55,7 +55,11 @@ endpoints actively reject credential-shaped fields.
   the per-IP rate limiter.
 - **Secrets:** integration secrets (webhook/beacon/GoPhish/Entra/LDAP/PA) are
   stored write-only - status is exposed as a boolean, values are shown once at
-  most (on rotate), and never logged (audit records booleans).
+  most (on rotate), and never logged (audit records booleans). The five
+  backend Tenant secret columns (`webhook_secret`, `ingest_token`,
+  `gophish_api_key`, `entra_client_secret`, `ldap_bind_password`) are also
+  **encrypted at rest** (Fernet, `backend/app/crypto.py`) - the database
+  itself never holds plaintext, not just the API responses.
 - **Validation:** Pydantic models enforce types, enums, and length caps
   throughout; a forbidden-key guard blocks credential-like fields.
 
@@ -148,6 +152,8 @@ endpoints actively reject credential-shaped fields.
 - [ ] `ENV=production` (backend) and `PORTAL_ENV=production` (portal).
 - [ ] Strong random `SECRET_KEY` and `PORTAL_SECRET_KEY` (both fail-fast on the
       dev default in production).
+- [ ] Strong random `ENCRYPTION_KEY` (backend; fail-fast on the dev default in
+      production) - a Fernet key protecting the tenant secret columns at rest.
 - [ ] `CORS_ORIGINS` set to the real console origin(s); portal CORS left closed
       unless a separate origin is needed.
 - [ ] `RATE_LIMIT_PER_MINUTE` (backend) and `PORTAL_RATE_LIMIT_PER_MINUTE` set

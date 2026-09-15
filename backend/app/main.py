@@ -44,6 +44,11 @@ if settings.is_production() and settings.secret_is_default():
         "SECRET_KEY is still the development default. Set a strong SECRET_KEY "
         "before running with ENV=production."
     )
+if settings.is_production() and settings.encryption_key_is_default():
+    raise RuntimeError(
+        "ENCRYPTION_KEY is still the development default. Generate a real "
+        "Fernet key before running with ENV=production (see .env.example)."
+    )
 
 # Interactive API docs are handy in dev but expose the full schema; disable
 # them in production.

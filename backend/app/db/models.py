@@ -22,6 +22,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+from app.crypto import EncryptedSecret
 
 
 def _uuid() -> str:
@@ -87,8 +88,8 @@ class Tenant(Base):
     #                 (falls back to the env secret, then dev-accept, if unset).
     # ingest_token:   write-only token the landing-page beacon presents to
     #                 post interaction *metadata* (never credentials).
-    webhook_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    ingest_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    webhook_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    ingest_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     # Per-tenant scoring configuration, editable from the console (Manage ->
     # Settings). NULL means "use the server default" (env HRS_AGGREGATION /
     # HRS_BLEND_ALPHA). Keeping this on the tenant lets each org tune the
@@ -100,7 +101,7 @@ class Tenant(Base):
     # write-only (status shown as a boolean, value never returned). Both NULL
     # -> fall back to the server GOPHISH_API_URL / GOPHISH_API_KEY env values.
     gophish_base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    gophish_api_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    gophish_api_key: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     # NULL -> inherit the server-wide GOPHISH_VERIFY_TLS default; an explicit
     # true/false lets this tenant verify (or skip) TLS on its own GoPhish
     # server independently of every other tenant sharing this deployment.
@@ -111,13 +112,13 @@ class Tenant(Base):
     # directory user metadata into the roster; no user credentials are stored.
     entra_tenant_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     entra_client_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    entra_client_secret: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    entra_client_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     # On-prem Active Directory over LDAP (alternative directory source).
     # bind_password is write-only. All NULL -> fall back to the server LDAP_*
     # env values. Reads directory metadata only.
     ldap_uri: Mapped[str | None] = mapped_column(String(200), nullable=True)
     ldap_bind_dn: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    ldap_bind_password: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    ldap_bind_password: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     ldap_base_dn: Mapped[str | None] = mapped_column(String(300), nullable=True)
     ldap_user_filter: Mapped[str | None] = mapped_column(String(400), nullable=True)
 

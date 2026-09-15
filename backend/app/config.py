@@ -22,6 +22,13 @@ class Settings:
     )
     # JWT / dashboard auth key. Never a hardcoded secret in prod.
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-only-change-me")
+    # Encrypts secret columns at rest (webhook_secret, ingest_token,
+    # gophish_api_key, entra_client_secret, ldap_bind_password) - a Fernet
+    # key, i.e. 32 url-safe base64 bytes. Generate one with:
+    #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    # Never the dev default in production (see encryption_key_is_default()).
+    ENCRYPTION_KEY: str = os.getenv(
+        "ENCRYPTION_KEY", "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM=")
     # HMAC secret for the GoPhish webhook. Empty = signatures not verified (dev).
     GOPHISH_WEBHOOK_SECRET: str = os.getenv("GOPHISH_WEBHOOK_SECRET", "")
     # Spam-guard token for the public beacon endpoint. Empty = accept unsigned (dev).
@@ -62,12 +69,16 @@ class Settings:
     MAX_UPLOAD_MB: int = int(os.getenv("MAX_UPLOAD_MB", "10"))
 
     _DEV_SECRET = "dev-only-change-me"
+    _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
 
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     def secret_is_default(self) -> bool:
         return self.SECRET_KEY == self._DEV_SECRET
+
+    def encryption_key_is_default(self) -> bool:
+        return self.ENCRYPTION_KEY == self._DEV_ENCRYPTION_KEY
 
     def is_production(self) -> bool:
         return self.ENV.lower() in ("production", "prod")
