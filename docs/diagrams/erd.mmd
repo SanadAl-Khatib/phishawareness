@@ -23,14 +23,16 @@ erDiagram
     TENANTS {
       uuid id PK
       string name
-      string webhook_secret "write-only"
-      string ingest_token "write-only"
+      string webhook_secret "write-only, encrypted"
+      string ingest_token "write-only, encrypted"
       string hrs_aggregation "avg|peak|blend"
       float hrs_blend_alpha
       string gophish_base_url
-      string gophish_api_key "write-only"
+      string gophish_api_key "write-only, encrypted"
+      bool gophish_verify_tls "per-tenant TLS override"
       string entra_tenant_id "directory"
       string ldap_url "on-prem AD"
+      string portal_service_token "write-only, encrypted"
     }
     EMPLOYEES {
       uuid id PK

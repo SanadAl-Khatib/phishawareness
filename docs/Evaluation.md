@@ -19,8 +19,9 @@ The build has three claims that need evidence, each mapped to an evaluation:
 | E3 | The simulated lures are **realistic** enough to elicit representative behaviour. | Blind rater panel | Human study |
 
 A fourth, supporting line of evidence is ordinary **software correctness**:
-32 automated tests over the schema, scoring engine, API, access control,
-and the GoPhish adapter.
+116 automated tests over the schema, scoring engine, API, access control,
+the GoPhish/directory adapters, secret encryption, session/CSRF handling,
+and the remediation portal.
 
 ## 2. E1 - Scoring validity (score-sanity)
 
@@ -154,20 +155,31 @@ strongly affect detection; report N and recruitment. Realism is a proxy for
 
 ## 5. Software correctness (supporting)
 
-32 automated tests, all passing:
+116 automated tests, all passing (91 backend + 25 portal):
 
 - **17** scoring-engine tests (depth, tiers, decay, penetration, org
   overlay, explainability).
-- **7** API/auth tests (seed->login->ingest->recompute->dashboard, RBAC, the
+- **11** management tests (campaigns/roster/users CRUD, CSV import/export,
+  integration configuration).
+- **11** directory & GoPhish adapter tests (Entra/LDAP sync, GoPhish group
+  and campaign lifecycle, the authorization gate), including a check that a
+  "Submitted Data" event carrying a captured password is stored as a
+  `submitted` event with **no credential value persisted**.
+- **10** security regression tests (response headers, JWT expiry/alg
+  enforcement, session cookies, CSRF, CSV formula-injection escaping).
+- **9** API/auth tests (seed->login->ingest->recompute->dashboard, RBAC, the
   credential-rejection guardrail on JSON and CSV, departmental-viewer
   scoping).
-- **4** evaluation-harness tests.
-- **4** GoPhish-adapter tests, including a check that a "Submitted Data"
-  event carrying a captured password is stored as a `submitted` event with
-  **no credential value persisted**.
+- **7** portal-hook tests (risk floor, in-person mark, dashboard badge).
+- **6** webhook/beacon ingestion tests, **6** production-hardening tests,
+  **6** secret-encryption tests, **4** evaluation-harness tests, **4**
+  beacon-trends tests (backend).
+- **25** portal-side tests (the escalation flow against a fake
+  PhishAwareness, encryption, and the service-token client).
 
 ```bash
 cd backend && python -m pytest app/tests -q
+cd portal && ..\backend\.venv\Scripts\python.exe -m pytest app/tests -q
 ```
 
 ## 6. Results summary
@@ -175,7 +187,7 @@ cd backend && python -m pytest app/tests -q
 | Evaluation | Metric | Target | Result |
 |-----------|--------|--------|--------|
 | E1 Scoring validity | scenarios passing | 9 / 9 | **9 / 9 ✅** |
-| Software correctness | tests passing | all | **32 / 32 ✅** |
+| Software correctness | tests passing | all | **116 / 116 ✅** |
 | E2 Tracking accuracy | click/submit F1 | >= 0.95 | _QA run pending_ |
 | E2 Tracking accuracy | open F1 | report w/ caveat | _QA run pending_ |
 | E3 Realism | mean realism (sims) | >= 3.5 / 5 | _panel pending_ |

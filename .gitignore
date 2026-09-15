@@ -16,3 +16,6 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+
+# ECC session-local state (checkpoints, context-keeper working files)
+.claude/
