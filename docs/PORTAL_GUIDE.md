@@ -273,10 +273,10 @@ escalation fires.
 
 **Automated tests.**
 
-* PhishAwareness backend: **91/91** pass, including dedicated tests for the
+* PhishAwareness backend: **93/93** pass, including dedicated tests for the
   portal hooks (floor raises but never lowers HRS, band recompute, in-person
   mark surfaced on the dashboard, RBAC).
-* Portal: **25/25** pass against a fake PhishAwareness, proving onboarding->floor,
+* Portal: **26/26** pass against a fake PhishAwareness, proving onboarding->floor,
   failure->remediation, policy->remediation+ack, and stuck->in-person+ticket, plus
   the non-skippable dwell gate, admin auth, secret encryption, and the
   service-token client.

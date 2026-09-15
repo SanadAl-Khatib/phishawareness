@@ -19,7 +19,7 @@ The build has three claims that need evidence, each mapped to an evaluation:
 | E3 | The simulated lures are **realistic** enough to elicit representative behaviour. | Blind rater panel | Human study |
 
 A fourth, supporting line of evidence is ordinary **software correctness**:
-116 automated tests over the schema, scoring engine, API, access control,
+119 automated tests over the schema, scoring engine, API, access control,
 the GoPhish/directory adapters, secret encryption, session/CSRF handling,
 and the remediation portal.
 
@@ -155,7 +155,7 @@ strongly affect detection; report N and recruitment. Realism is a proxy for
 
 ## 5. Software correctness (supporting)
 
-116 automated tests, all passing (91 backend + 25 portal):
+119 automated tests, all passing (93 backend + 26 portal):
 
 - **17** scoring-engine tests (depth, tiers, decay, penetration, org
   overlay, explainability).
@@ -170,12 +170,16 @@ strongly affect detection; report N and recruitment. Realism is a proxy for
 - **9** API/auth tests (seed->login->ingest->recompute->dashboard, RBAC, the
   credential-rejection guardrail on JSON and CSV, departmental-viewer
   scoping).
+- **8** webhook/beacon ingestion tests (HMAC verification, credential-drop,
+  per-tenant secret, sync idempotency, and the unmapped-event diagnostics:
+  an audit row on the HMAC-verified webhook path, deliberately none on the
+  public beacon path).
 - **7** portal-hook tests (risk floor, in-person mark, dashboard badge).
-- **6** webhook/beacon ingestion tests, **6** production-hardening tests,
-  **6** secret-encryption tests, **4** evaluation-harness tests, **4**
-  beacon-trends tests (backend).
-- **25** portal-side tests (the escalation flow against a fake
-  PhishAwareness, encryption, and the service-token client).
+- **6** production-hardening tests, **6** secret-encryption tests, **4**
+  evaluation-harness tests, **4** beacon-trends tests (backend).
+- **26** portal-side tests (the escalation flow against a fake
+  PhishAwareness, encryption including the legacy-credential scrub on
+  upgrade, and the service-token client).
 
 ```bash
 # from the repository root, with the backend virtualenv active
@@ -195,7 +199,7 @@ backend\.venv\Scripts\python.exe -m pytest portal\app\tests -q
 | Evaluation | Metric | Target | Result |
 |-----------|--------|--------|--------|
 | E1 Scoring validity | scenarios passing | 9 / 9 | **9 / 9 ✅** |
-| Software correctness | tests passing | all | **116 / 116 ✅** |
+| Software correctness | tests passing | all | **119 / 119 ✅** |
 | E2 Tracking accuracy | click/submit F1 | >= 0.95 | _QA run pending_ |
 | E2 Tracking accuracy | open F1 | report w/ caveat | _QA run pending_ |
 | E3 Realism | mean realism (sims) | >= 3.5 / 5 | _panel pending_ |

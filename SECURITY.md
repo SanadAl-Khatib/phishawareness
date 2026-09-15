@@ -90,6 +90,25 @@ endpoints actively reject credential-shaped fields.
   launch, roster, or user management. The portal's interactive admin login
   is a separate, unrelated delegated-auth check against PhishAwareness that
   persists nothing.
+- **Observability of withheld detail:** the ingestion endpoints answer an
+  unresolvable campaign/recipient with a generic reason code only
+  (`campaign_not_linked` / `employee_not_found`), because echoing the
+  looked-up email back would make a secret-gated endpoint a roster-
+  enumeration oracle. The identifiers an operator needs are still recorded
+  where only legitimate access can read them: both paths log them
+  (`app/logging_config.py`), and the **HMAC-verified** GoPhish webhook also
+  writes an `AuditLog` row. The beacon path deliberately writes no audit
+  row - its token is embedded in a public landing page, so a row per
+  request would let any reader of that page append unbounded rows to the
+  tenant's audit trail. A rotated log absorbs that; the audit table cannot.
+- **Upgrade hygiene:** credentials superseded by a design change are
+  actively scrubbed, not merely abandoned. A `portal.db` created before the
+  service-token change still held the operator's email and *plaintext
+  password* in the columns the token replaced; nothing read them, and the
+  encryption backfill only covers columns still in the model, so they would
+  have survived indefinitely. The portal's startup schema patch now blanks
+  both (blanking rather than `DROP COLUMN`: it works below SQLite 3.35 and
+  does not rewrite the table).
 - **Validation:** Pydantic models enforce types, enums, and length caps
   throughout; a forbidden-key guard blocks credential-like fields.
 
@@ -203,7 +222,7 @@ endpoints actively reject credential-shaped fields.
 
 ## 7. Testing & dependency audit
 
-- **116 automated tests pass** (91 backend + 25 portal), including a dedicated
+- **119 automated tests pass** (93 backend + 26 portal), including a dedicated
   security regression suite: response headers, JWT expiry/alg/key enforcement,
   CSV formula-injection escaping, the HTML sanitizer, cross-tenant event
   rejection, outbound-URL scheme validation, secret encryption/backfill,

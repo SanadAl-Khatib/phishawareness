@@ -168,5 +168,5 @@ you launched here shows up on the dashboards automatically.
 (Microsoft Graph, the LDAP directory, and the GoPhish REST API), so it exercises
 the real mapping, roster upsert, group-building, campaign linking, the
 authorization gate, the password-capture warning, and RBAC. All backend tests
-pass (91/91), and a live smoke confirms the running server serves the endpoints
+pass (93/93), and a live smoke confirms the running server serves the endpoints
 and enforces the launch gate (422 without authorization).
