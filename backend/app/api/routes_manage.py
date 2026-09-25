@@ -1030,6 +1030,24 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
         warning = ("Could not check the landing page's capture settings in GoPhish "
                    f"({e}). Make sure 'Capture Passwords' is OFF on '{body.page}'.")
 
+    # A group pushed before someone left still holds them (M6): refuse to
+    # send them a simulation. A failed check is reported, never silent.
+    try:
+        emails = _gpa.group_emails(t, body.group)
+    except _gp.GoPhishError as e:
+        emails = None
+        log.warning("launch in tenant %s: group check failed: %s", tenant_id, e)
+        warning = " ".join(filter(None, [warning, (
+            f"Could not check GoPhish group '{body.group}' for people who have left.")]))
+    if emails:
+        gone = db.query(m.Employee.id).filter(
+            m.Employee.tenant_id == tenant_id, m.Employee.active.is_(False),
+            m.Employee.email.in_(list(emails))).count()
+        if gone:
+            raise HTTPException(409, (
+                f"{gone} people in GoPhish group '{body.group}' have left the organisation. "
+                "Update the group with 'Push group from roster' first."))
+
     try:
         res = _gpa.create_campaign(t, body.model_dump())
     except _gp.GoPhishError as e:

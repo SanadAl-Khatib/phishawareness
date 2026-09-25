@@ -94,6 +94,9 @@ def _signal(db, tenant_id: str, e) -> dict:
         "campaigns_scored": row.campaigns_scored if row else 0,
         "risk_floor": e.risk_floor,
         "needs_inperson_awareness": bool(e.needs_inperson_awareness),
+        # False once the person left (M6): their score is no longer kept, so
+        # the portal must not read the 0 / Low above as "safe"
+        "active": bool(e.active),
         "inperson_reason": e.inperson_reason,
         "inperson_since": e.inperson_since.isoformat() if e.inperson_since else None,
     }

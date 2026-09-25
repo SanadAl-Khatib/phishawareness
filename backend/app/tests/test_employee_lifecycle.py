@@ -247,3 +247,41 @@ def test_gophish_follows_a_renamed_recipient_by_rid(client, org, monkeypatch):
         kinds = {e.event_type.value for e in s.query(m.InteractionEvent).filter_by(
             campaign_id=camp_id, employee_id=gus.id)}
     assert kinds == {"clicked", "opened"}
+
+
+def test_a_launch_refuses_a_group_that_still_holds_departed_people(client, org, monkeypatch):
+    tid, h = org
+    _sync(client, org, monkeypatch, _people(("s1", "kay@acme.io"), ("s2", "lee@acme.io")))
+    _sync(client, org, monkeypatch, _people(("s1", "kay@acme.io")))          # Lee left
+    with Session(base.engine) as s:
+        s.get(m.Tenant, tid).gophish_api_key = "gp-key"
+        s.commit()
+    monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "*")
+    created = []
+
+    def fake(b, k, method, path, body=None, verify=True):
+        if path == "/api/groups/":
+            return [{"name": "Old list", "targets": [{"email": "KAY@acme.io"},
+                                                     {"email": "lee@acme.io"}]}]
+        if method == "POST":
+            created.append(body)
+            return {"id": 9100, "results": []}
+        return []
+    monkeypatch.setattr(gpa, "_request", fake)
+    r = client.post(f"/api/v1/tenants/{tid}/manage/integration/gophish/campaigns/launch",
+                    headers=h, json={"name": "Q", "template": "T", "page": "P", "smtp": "S",
+                                     "group": "Old list", "url": "https://x.test",
+                                     "authorized": True})
+    assert r.status_code == 409 and "left" in r.json()["detail"] and created == []
+
+
+def test_the_portal_can_tell_a_departed_person(client, org, monkeypatch):
+    tid, _ = org
+    _sync(client, org, monkeypatch, _people(("t1", "mo@acme.io"), ("t2", "ned@acme.io")))
+    _sync(client, org, monkeypatch, _people(("t1", "mo@acme.io")))
+    with Session(base.engine) as s:
+        s.get(m.Tenant, tid).portal_service_token = "portal-tok"
+        s.commit()
+    r = client.get(f"/api/v1/tenants/{tid}/portal/employees/by-email",
+                   params={"email": "ned@acme.io"}, headers={"X-Portal-Token": "portal-tok"})
+    assert r.status_code == 200 and r.json()["active"] is False

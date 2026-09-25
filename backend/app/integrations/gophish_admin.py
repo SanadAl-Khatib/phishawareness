@@ -83,6 +83,18 @@ def list_groups(tenant):
              "targets": len(g.get("targets") or [])} for g in rows]
 
 
+def group_emails(tenant, name: str) -> set[str] | None:
+    """The (normalised) addresses in the GoPhish group called `name`, or
+    None when there is no such group."""
+    from app.db.maintenance import normalise_email
+    base, key, v = resolve_conn(tenant)
+    rows = _request(base, key, "GET", "/api/groups/", None, v)
+    for g in rows if isinstance(rows, list) else []:
+        if g.get("name") == name:
+            return {normalise_email(t.get("email") or "") for t in g.get("targets") or []}
+    return None
+
+
 # --- target groups from OUR roster (write) --------------------------------
 def _split_name(full):
     parts = (full or "").split()
