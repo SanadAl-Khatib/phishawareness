@@ -6,7 +6,10 @@ We avoid Postgres-only column types so the same models run on both.
 
 from __future__ import annotations
 
-from sqlalchemy import create_engine
+import sqlite3
+
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.config import settings
@@ -14,6 +17,17 @@ from app.config import settings
 
 class Base(DeclarativeBase):
     pass
+
+
+@event.listens_for(Engine, "connect")
+def _sqlite_foreign_keys(dbapi_conn, _record):
+    """SQLite ignores FOREIGN KEY clauses unless each connection turns them
+    on (audit H15); Postgres always enforces them. Registered on every
+    Engine so test and migration engines behave the same way."""
+    if isinstance(dbapi_conn, sqlite3.Connection):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
 
 
 _connect_args = {}
