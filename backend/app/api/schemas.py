@@ -94,10 +94,12 @@ class EmployeeScoreOut(BaseModel):
 
 
 class SeedRequest(BaseModel):
-    n_employees: int = 60
-    n_campaigns: int = 8
+    # Bounded (audit H13): the endpoint is unauthenticated outside production,
+    # and one request could otherwise generate an arbitrarily large tenant.
+    n_employees: int = Field(60, ge=1, le=1000)
+    n_campaigns: int = Field(8, ge=1, le=50)
     seed: Optional[int] = 42
-    tenant_name: str = "Northwind Trading Co."
+    tenant_name: str = Field("Northwind Trading Co.", min_length=1, max_length=200)
 
 
 class LinkGoPhishRequest(BaseModel):

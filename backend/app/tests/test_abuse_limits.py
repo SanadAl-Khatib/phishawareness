@@ -141,3 +141,16 @@ def test_an_unknown_email_costs_a_password_hash_too(client, monkeypatch):
     r = client.post("/api/v1/auth/login", data={"username": "nobody@nowhere.io",
                                                 "password": "guess"})
     assert r.status_code == 401 and len(calls) == 1 and calls[0].startswith("pbkdf2$")
+
+
+# --- H13: synthetic seeding ------------------------------------------------
+@pytest.mark.parametrize("body", [
+    {"n_employees": 0}, {"n_employees": 100_000}, {"n_campaigns": 0},
+    {"n_campaigns": 10_000}, {"tenant_name": ""}, {"tenant_name": "x" * 201}])
+def test_synthetic_seeding_is_bounded(client, body):
+    assert client.post("/api/v1/seed/synthetic", json=body).status_code == 422
+
+
+def test_synthetic_seeding_is_off_in_production(client, monkeypatch):
+    monkeypatch.setattr(settings, "ENV", "production")
+    assert client.post("/api/v1/seed/synthetic", json={}).status_code == 403
