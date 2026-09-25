@@ -226,6 +226,8 @@ def link_gophish_campaign(tenant_id: str, campaign_id: str,
     if is_mixed(camp.attack_vector):
         raise HTTPException(422, MIXED_GOPHISH_ERROR)
     if req.external_ref != camp.external_ref:
+        from app.api.routes_manage import check_gophish_link
+        check_gophish_link(db, tenant_id, req.external_ref)
         forget_rids(db, camp.id)  # they belonged to the previously linked campaign
     camp.external_ref = req.external_ref
     _audit(db, tenant_id, user.email, "link_gophish",

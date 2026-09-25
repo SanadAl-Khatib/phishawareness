@@ -95,6 +95,7 @@ def create_campaign(tenant_id: str, body: s.CampaignCreate,
     _require_tenant(db, tenant_id)
     if body.external_ref and is_mixed(body.attack_vector):
         raise HTTPException(422, MIXED_GOPHISH_ERROR)
+    check_gophish_link(db, tenant_id, body.external_ref)
     c = m.Campaign(
         tenant_id=tenant_id, name=body.name, tier=body.tier,
         attack_vector=m.AttackVector(body.attack_vector),
@@ -119,6 +120,8 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
     vector = body.attack_vector if body.attack_vector is not None else c.attack_vector
     if linked and is_mixed(vector):
         raise HTTPException(422, MIXED_GOPHISH_ERROR)
+    if body.external_ref is not None and body.external_ref != c.external_ref:
+        check_gophish_link(db, tenant_id, body.external_ref)
     if body.name is not None:
         c.name = body.name
     if body.tier is not None:
@@ -671,6 +674,21 @@ def _allowed_host(url: str) -> None:
         check_url(url)
     except HostNotAllowed as e:
         raise HTTPException(400, str(e)) from e
+
+
+def check_gophish_link(db, tenant_id: str, ref: str | None) -> None:
+    """Refuse a manual link to a GoPhish campaign this tenant's own GoPhish
+    cannot see (see gophish_admin.link_problem)."""
+    if not ref:
+        return
+    from app.integrations import gophish_admin
+    t = db.query(m.Tenant).filter_by(id=tenant_id).first()
+    try:
+        problem = gophish_admin.link_problem(t, ref)
+    except _gp.GoPhishError as e:
+        raise _gp_error(e) from e
+    if problem:
+        raise HTTPException(*problem)
 
 
 def _gp_error(e: _gp.GoPhishError) -> HTTPException:

@@ -15,8 +15,10 @@ import json
 import urllib.error
 import urllib.request
 
+from app.config import settings
 from app.integrations import outbound
-from app.integrations.gophish_sync import resolve_conn, GoPhishError
+from app.integrations.gophish_sync import GoPhishError, connection, resolve_conn
+from app.tenancy import is_only_tenant
 
 
 def _gophish_message(e: urllib.error.HTTPError) -> str | None:
@@ -42,7 +44,8 @@ def _request(base, key, method, path, body=None, verify=True):
             raw = r.read().decode()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
-        raise GoPhishError(f"GoPhish API error {e.code}: {_gophish_message(e) or e.reason}")
+        raise GoPhishError(f"GoPhish API error {e.code}: {_gophish_message(e) or e.reason}",
+                           status=e.code)
     except urllib.error.URLError as e:
         raise GoPhishError(f"cannot reach GoPhish ({e.reason})")
     except (ValueError, TimeoutError) as e:
@@ -143,3 +146,31 @@ def complete_campaign(tenant, campaign_id):
 def delete_campaign(tenant, campaign_id):
     base, key, v = resolve_conn(tenant)
     return _request(base, key, "DELETE", f"/api/campaigns/{campaign_id}", None, v)
+
+
+def link_problem(tenant, gophish_id: str) -> tuple[int, str] | None:
+    """Why this tenant may not link a local campaign to GoPhish campaign
+    `gophish_id`, as (HTTP status, reason) - or None when it may.
+
+    GoPhish's webhooks are global: on a GoPhish server shared by several
+    organisations each receives every campaign's events, and a link is what
+    decides which campaign's events a tenant records. So the id must be one
+    the tenant's own connection can see (GoPhish shows a user only their own
+    campaigns). With no usable connection it cannot be checked: allowed in
+    development and on a single-tenant install, refused in production when
+    there are other organisations (C4 follow-up)."""
+    conn = connection(tenant)
+    if conn.problem:
+        if settings.is_production() and not is_only_tenant(tenant):
+            return 409, conn.problem
+        return None
+    if not (gophish_id.isascii() and gophish_id.isdigit()):
+        return 422, "A GoPhish campaign id is a number."
+    try:
+        _request(conn.base_url, conn.api_key, "GET", f"/api/campaigns/{gophish_id}/summary",
+                 None, conn.verify_tls)
+    except GoPhishError as e:
+        if e.status == 404:
+            return 422, f"GoPhish campaign #{gophish_id} is not in this organisation's GoPhish."
+        raise
+    return None

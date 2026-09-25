@@ -267,3 +267,47 @@ def test_complete_and_delete_only_touch_campaigns_linked_to_the_tenant(client, g
         audits = {r.action: r.detail for r in s.query(m.AuditLog).filter_by(tenant_id=a)}
     assert audits["gophish_complete_campaign"]["campaign_id"] == local_id
     assert audits["gophish_delete_campaign"]["campaign_id"] == local_id
+
+
+# --- manual links (C4 follow-up) --------------------------------------------
+def _link_all_ways(client, tid, admin, ref):
+    """Link a campaign to GoPhish id `ref` by create, by PATCH and by the
+    legacy link endpoint -> the three status codes."""
+    mg = f"/api/v1/tenants/{tid}/manage/campaigns"
+    new = client.post(mg, headers=admin, json={
+        "name": f"C{ref}", "tier": 2, "attack_vector": "credential_harvest",
+        "status": "running", "external_ref": ref})
+    local = client.post(mg, headers=admin, json={
+        "name": f"L{ref}", "tier": 2, "attack_vector": "credential_harvest",
+        "status": "draft"}).json()
+    patched = client.patch(f"{mg}/{local['id']}", headers=admin, json={"external_ref": ref})
+    legacy = client.post(f"/api/v1/tenants/{tid}/campaigns/{local['id']}/link",
+                         headers=admin, json={"external_ref": ref})
+    return new.status_code, patched.status_code, legacy.status_code
+
+
+def test_a_manual_link_must_name_a_campaign_the_tenants_gophish_can_see(client, monkeypatch):
+    seen = []
+
+    def fake(base_url, key, method, path, body=None, verify=True):
+        seen.append(path)
+        if path == "/api/campaigns/4242/summary":
+            return {"id": 4242}
+        raise gp.GoPhishError("GoPhish API error 404: Campaign not found", status=404)
+    monkeypatch.setattr(gpa, "_request", fake)
+    _org(client)
+    tid, admin, _ = _org(client, key="own-key")
+    assert _link_all_ways(client, tid, admin, "9999") == (422, 422, 422)
+    assert _link_all_ways(client, tid, admin, "4242") == (201, 200, 200)
+    assert _link_all_ways(client, tid, admin, "42a") == (422, 422, 422)
+    assert set(seen) <= {"/api/campaigns/9999/summary", "/api/campaigns/4242/summary"}
+
+
+def test_in_production_a_shared_install_needs_a_connection_to_link(client, monkeypatch):
+    monkeypatch.setattr(gpa, "_request", lambda *a, **k: pytest.fail("GoPhish was called"))
+    _org(client)
+    tid, admin, _ = _org(client)
+    monkeypatch.setattr(settings, "ENV", "production")
+    assert _link_all_ways(client, tid, admin, "5151") == (409, 409, 409)
+    monkeypatch.setattr(settings, "ENV", "development")     # dev and demos keep linking
+    assert _link_all_ways(client, tid, admin, "5152") == (201, 200, 200)
