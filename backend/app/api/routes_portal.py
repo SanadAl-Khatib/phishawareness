@@ -29,11 +29,12 @@ import hmac
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
 from app.db import models as m
+from app.db.maintenance import normalise_email
 from app.scoring.service import score_tenant_from_db
 from app.scoring.persist import persist_scores
 
@@ -115,6 +116,11 @@ class EnsureEmployeeIn(BaseModel):
     job_title: str = "Employee"
     seniority_level: str | None = None
 
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email(cls, v):
+        return normalise_email(v)   # the roster's one spelling (audit H10)
+
 
 # --- read: current signals ----------------------------------------------
 @router.get("/employees")
@@ -132,7 +138,7 @@ def portal_employee_by_email(tenant_id: str, email: str = Query(...),
                              tenant: m.Tenant = Depends(require_portal_token)):
     """One employee's signal, looked up by email (the portal's join key)."""
     e = (db.query(m.Employee)
-         .filter_by(tenant_id=tenant_id, email=email).first())
+         .filter_by(tenant_id=tenant_id, email=normalise_email(email)).first())
     if not e:
         raise HTTPException(404, "employee not found")
     return _signal(db, tenant_id, e)

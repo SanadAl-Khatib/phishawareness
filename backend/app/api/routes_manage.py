@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
 from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -179,7 +180,11 @@ def create_employee(tenant_id: str, body: s.EmployeeCreate,
     )
     db.add(e)
     _audit(db, tenant_id, user.email, "create_employee", {"email": body.email})
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:   # lost a race with a concurrent add of the same email
+        db.rollback()
+        raise HTTPException(409, f"an employee with email {body.email} already exists") from None
     db.refresh(e)
     return _emp_out(e)
 
@@ -203,7 +208,11 @@ def update_employee(tenant_id: str, employee_id: str, body: s.EmployeeUpdate,
     if body.seniority_level is not None:
         e.seniority_level = m.SeniorityLevel(body.seniority_level) if body.seniority_level else None
     _audit(db, tenant_id, user.email, "update_employee", {"id": employee_id})
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:   # lost a race with a concurrent change to the same email
+        db.rollback()
+        raise HTTPException(409, f"email {body.email} already in use") from None
     db.refresh(e)
     return _emp_out(e)
 
@@ -289,6 +298,9 @@ async def import_roster(tenant_id: str, file: UploadFile = File(...),
                     manager_email=data.manager_email,
                     seniority_level=m.SeniorityLevel(data.seniority_level)
                     if data.seniority_level else None))
+                # sessions don't autoflush: without this, a later row with the
+                # same email wouldn't see this one and would add a duplicate
+                db.flush()
                 created += 1
         except Exception as ex:  # keep going; report the row
             skipped += 1

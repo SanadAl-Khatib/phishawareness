@@ -13,6 +13,8 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.db.maintenance import normalise_email
+
 _FORBIDDEN_KEYS = {
     "password", "passwd", "pwd", "secret", "otp", "mfa_code", "token",
     "credential", "credentials", "pass", "pin", "cvv", "card",
@@ -213,6 +215,19 @@ class EmployeeCreate(BaseModel):
             raise ValueError(f"seniority_level must be one of {sorted(VALID_SENIORITY)}")
         return v or None
 
+    # One spelling per address (audit H10): trimmed and lower-cased before the
+    # length checks run, so Jane@Corp.com and jane@corp.com can never become
+    # two employees. A blank manager_email (e.g. an empty CSV cell) is None.
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email(cls, v):
+        return normalise_email(v)
+
+    @field_validator("manager_email", mode="before")
+    @classmethod
+    def _manager_email(cls, v):
+        return normalise_email(v) or None
+
 
 class EmployeeUpdate(BaseModel):
     full_name: Optional[str] = Field(default=None, max_length=200)
@@ -230,6 +245,16 @@ class EmployeeUpdate(BaseModel):
         if v not in (None, "") and v not in VALID_SENIORITY:
             raise ValueError(f"seniority_level must be one of {sorted(VALID_SENIORITY)}")
         return v
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email(cls, v):
+        return normalise_email(v)
+
+    @field_validator("manager_email", mode="before")
+    @classmethod
+    def _manager_email(cls, v):
+        return normalise_email(v) or None
 
 
 class EmployeeOut(BaseModel):

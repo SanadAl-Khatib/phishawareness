@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db.base import get_db
 from app.db import models as m
+from app.db.maintenance import normalise_email
 from app.logging_config import get_logger
 
 log = get_logger(__name__)
@@ -118,7 +119,9 @@ async def gophish_webhook(
 
     # 3) resolve campaign (by external_ref) and employee (by email)
     gp_campaign = str(evt.get("campaign_id"))
-    email = (evt.get("email") or "").strip()
+    # GoPhish sends the address as typed in its target group; the roster
+    # stores it normalised (audit H9) - an exact-case lookup dropped events.
+    email = normalise_email(evt.get("email") or "")
 
     campaign = db.query(m.Campaign).filter_by(
         tenant_id=tenant_id, external_ref=gp_campaign).first()

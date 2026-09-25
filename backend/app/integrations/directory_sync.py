@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from app.db import models as m
+from app.db.maintenance import normalise_email
 
 
 def upsert_roster_from_directory(
@@ -26,7 +27,8 @@ def upsert_roster_from_directory(
     created = updated = skipped = 0
     for raw in users:
         d = map_fn(raw)
-        if not d["email"]:
+        email = normalise_email(d["email"])
+        if not email:
             skipped += 1
             continue
         try:
@@ -34,12 +36,15 @@ def upsert_roster_from_directory(
         except ValueError:
             sl = None
         emp = db.query(m.Employee).filter_by(
-            tenant_id=tenant_id, email=d["email"]).first()
+            tenant_id=tenant_id, email=email).first()
         if emp is None:
             db.add(m.Employee(
-                tenant_id=tenant_id, email=d["email"], full_name=d["full_name"],
+                tenant_id=tenant_id, email=email, full_name=d["full_name"],
                 department=d["department"], job_title=d["job_title"],
                 office_location=d["office_location"], seniority_level=sl))
+            # sessions don't autoflush: without this, the same address later
+            # in the page wouldn't see this row and would add a duplicate
+            db.flush()
             created += 1
         else:
             emp.full_name = d["full_name"]

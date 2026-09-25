@@ -17,7 +17,8 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, DateTime, Enum, Float, ForeignKey, Integer, JSON, String, Text,
+    Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String,
+    Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -165,6 +166,12 @@ class CompanyEvent(Base):
 # --- people --------------------------------------------------------------
 class Employee(Base):
     __tablename__ = "employees"
+    # One person per email within a tenant (audit H10): every event, score
+    # and campaign target joins on it. Emails are stored lower-cased and
+    # trimmed (see app.db.maintenance.normalise_email).
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "email", name="uq_employees_tenant_email"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
     # hard-required
@@ -201,6 +208,10 @@ class Employee(Base):
 # --- campaigns -----------------------------------------------------------
 class Campaign(Base):
     __tablename__ = "campaigns"
+    # every GoPhish webhook/sync/beacon lookup filters on both columns
+    __table_args__ = (
+        Index("ix_campaigns_tenant_external_ref", "tenant_id", "external_ref"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)

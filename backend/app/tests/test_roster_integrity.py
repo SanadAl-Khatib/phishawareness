@@ -1,0 +1,252 @@
+"""
+Regression tests for "one employee per email" (audit findings H9, H10).
+
+H9: the GoPhish webhook looked employees up by the email exactly as GoPhish
+sent it, while every other path lowercased it - so "Jane@Corp.com" never
+matched "jane@corp.com" and real clicks/submissions were dropped.
+H10: nothing enforced one employee per (tenant, email). Emails weren't
+normalised on the way in, and with autoflush off, a directory page or CSV
+listing the same address twice created two rows - after which every event
+landed on an arbitrary one of them, splitting that person's score.
+
+Existing duplicates are merged into the OLDEST record (its history kept,
+the newer rows' events and campaign targets moved onto it, each merge
+audit-logged) - by the Alembic migration, and at startup for databases
+created without Alembic.
+"""
+import io
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+os.environ["DATABASE_URL"] = "sqlite://"
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+import app.db.base as base
+base.engine = create_engine(
+    "sqlite://", connect_args={"check_same_thread": False},
+    poolclass=StaticPool, future=True)
+base.SessionLocal.configure(bind=base.engine)
+
+from app.main import app  # noqa: E402
+from app.db import models as m  # noqa: E402
+from app.db.base import init_db  # noqa: E402
+
+BACKEND = Path(__file__).resolve().parents[2]
+PREVIOUS_HEAD = "b8c9d0e1f2a3"     # the revision before one-employee-per-email
+
+
+@pytest.fixture(scope="module")
+def client():
+    init_db()
+    return TestClient(app)
+
+
+def _tenant(client):
+    body = client.post("/api/v1/seed/synthetic",
+                       json={"n_employees": 5, "n_campaigns": 1, "seed": 11}).json()
+    u = next(u for u in body["demo_users"] if u["role"] == "org_admin")
+    tok = client.post("/api/v1/auth/login", data={
+        "username": u["email"], "password": u["password"]}).json()["access_token"]
+    return body["tenant_id"], {"Authorization": f"Bearer {tok}"}
+
+
+def _new_employee(email, **kw):
+    return {"full_name": kw.get("full_name", "Test Person"), "email": email,
+            "department": "Finance", "job_title": "Analyst", **kw}
+
+
+def _emails(tid):
+    with Session(base.engine) as s:
+        return [e.email for e in s.query(m.Employee).filter_by(tenant_id=tid)]
+
+
+# --- normalisation on the way in -----------------------------------------
+def test_employee_email_is_normalised_and_unique_per_tenant(client):
+    tid, h = _tenant(client)
+    url = f"/api/v1/tenants/{tid}/manage/employees"
+    r = client.post(url, headers=h, json=_new_employee(
+        "  Jane.Doe@Corp.TEST ", manager_email=" Boss@Corp.TEST"))
+    assert r.status_code == 201, r.text
+    assert r.json()["email"] == "jane.doe@corp.test"
+    assert r.json()["manager_email"] == "boss@corp.test"
+    again = client.post(url, headers=h, json=_new_employee("jane.doe@corp.test"))
+    assert again.status_code == 409
+
+
+def test_changing_an_email_to_another_case_of_a_taken_one_conflicts(client):
+    tid, h = _tenant(client)
+    url = f"/api/v1/tenants/{tid}/manage/employees"
+    client.post(url, headers=h, json=_new_employee("first@corp.test"))
+    second = client.post(url, headers=h, json=_new_employee("second@corp.test")).json()
+    r = client.patch(f"{url}/{second['id']}", headers=h, json={"email": "FIRST@corp.test"})
+    assert r.status_code == 409
+    assert _emails(tid).count("first@corp.test") == 1
+
+
+def test_csv_listing_an_email_twice_creates_one_employee(client):
+    tid, h = _tenant(client)
+    csv = ("full_name,email,department,job_title\n"
+           "Pat One,pat@corp.test,Finance,Analyst\n"
+           "Pat Two,PAT@Corp.test,Sales,Lead\n")
+    r = client.post(f"/api/v1/tenants/{tid}/manage/employees/import", headers=h,
+                    files={"file": ("roster.csv", io.BytesIO(csv.encode()), "text/csv")})
+    assert r.status_code == 200, r.text
+    assert (r.json()["created"], r.json()["updated"]) == (1, 1)
+    assert _emails(tid).count("pat@corp.test") == 1
+
+
+def test_directory_page_listing_an_email_twice_creates_one_employee(client):
+    from app.integrations.directory_sync import upsert_roster_from_directory
+    tid, _ = _tenant(client)
+    rows = [{"email": "dir@corp.test", "full_name": "Dir A"},
+            {"email": "dir@corp.test", "full_name": "Dir B"}]
+
+    def as_roster(raw):
+        return {"email": raw["email"], "full_name": raw["full_name"],
+                "department": "IT", "job_title": "Engineer",
+                "office_location": None, "seniority_level": None}
+
+    s = base.SessionLocal()           # the app's own sessions: autoflush is off
+    try:
+        out = upsert_roster_from_directory(s, tid, rows, as_roster, "test", "test_sync")
+    finally:
+        s.close()
+    assert (out["created"], out["updated"]) == (1, 1)
+    assert _emails(tid).count("dir@corp.test") == 1
+
+
+def test_webhook_matches_the_employee_whatever_the_case(client):
+    tid, h = _tenant(client)
+    emp = client.post(f"/api/v1/tenants/{tid}/manage/employees", headers=h,
+                      json=_new_employee("case.sensitive@corp.test")).json()
+    with Session(base.engine) as s:
+        camp = s.query(m.Campaign).filter_by(tenant_id=tid).first()
+        cid = camp.id
+    assert client.post(f"/api/v1/tenants/{tid}/campaigns/{cid}/link", headers=h,
+                       json={"external_ref": "9001"}).status_code == 200
+    r = client.post(f"/api/v1/integrations/gophish/webhook?tenant_id={tid}", json={
+        "campaign_id": 9001, "email": "Case.Sensitive@Corp.TEST",
+        "time": "2027-01-10T12:00:00Z", "message": "Clicked Link", "details": "{}"})
+    assert r.status_code == 200
+    assert r.json()["status"] == "recorded", r.json()
+    assert r.json()["employee_id"] == emp["id"]
+
+
+def test_database_refuses_a_second_employee_with_the_same_email(client):
+    tid, _ = _tenant(client)
+    with Session(base.engine) as s:
+        for _ in range(2):
+            s.add(m.Employee(tenant_id=tid, full_name="Twin", email="twin@corp.test",
+                             department="X", job_title="Y"))
+        with pytest.raises(IntegrityError):
+            s.commit()
+
+
+# --- existing duplicates: kept oldest, history moved ---------------------
+def _old_schema_db_with_duplicates(tmp_path, monkeypatch):
+    """A database at the previous head (no uniqueness), holding one person
+    twice: the oldest record and a newer one under a different case, with
+    events, campaign targets and cached scores on the newer one."""
+    from alembic import command
+    from alembic.config import Config
+
+    from app.config import settings
+
+    url = f"sqlite:///{(tmp_path / 'legacy.db').as_posix()}"
+    monkeypatch.setattr(settings, "DATABASE_URL", url)
+    cfg = Config(str(BACKEND / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND / "migrations"))
+    command.upgrade(cfg, PREVIOUS_HEAD)
+
+    eng = create_engine(url, future=True)
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    with Session(eng) as s:
+        tenant = m.Tenant(name="Legacy Co")
+        s.add(tenant)
+        s.flush()
+        camp = m.Campaign(tenant_id=tenant.id, name="Old campaign", tier=2,
+                          attack_vector=m.AttackVector.credential_harvest)
+        oldest = m.Employee(tenant_id=tenant.id, full_name="Kim Oldest",
+                            email="kim@corp.test", department="Finance",
+                            job_title="Analyst", created_at=t0)
+        newer = m.Employee(tenant_id=tenant.id, full_name="Kim Newer",
+                           email="Kim@Corp.TEST", department="Sales",
+                           job_title="Lead", created_at=t0 + timedelta(days=30))
+        s.add_all([camp, oldest, newer])
+        s.flush()
+        s.add_all([
+            m.InteractionEvent(tenant_id=tenant.id, campaign_id=camp.id,
+                               employee_id=newer.id, event_type=m.EventType.clicked),
+            m.CampaignTarget(tenant_id=tenant.id, campaign_id=camp.id, employee_id=oldest.id,
+                             assigned_vector=m.AttackVector.credential_harvest,
+                             effective_tier=2),
+            m.CampaignTarget(tenant_id=tenant.id, campaign_id=camp.id, employee_id=newer.id,
+                             assigned_vector=m.AttackVector.credential_harvest,
+                             effective_tier=2),
+            m.EmployeeScoreRow(tenant_id=tenant.id, employee_id=newer.id, hrs=15.0,
+                               hrs_band="Low", susceptibility_index=21.0, org_risk=15.0),
+        ])
+        s.commit()
+        ids = {"tenant": tenant.id, "campaign": camp.id,
+               "oldest": oldest.id, "newer": newer.id}
+    return cfg, eng, ids
+
+
+def _assert_merged_into_oldest(eng, ids):
+    with Session(eng) as s:
+        people = s.query(m.Employee).filter_by(tenant_id=ids["tenant"]).all()
+        assert [(p.id, p.email, p.full_name) for p in people] == [
+            (ids["oldest"], "kim@corp.test", "Kim Oldest")]
+        events = s.query(m.InteractionEvent).filter_by(tenant_id=ids["tenant"]).all()
+        assert [e.employee_id for e in events] == [ids["oldest"]]
+        targets = s.query(m.CampaignTarget).filter_by(tenant_id=ids["tenant"]).all()
+        assert [t.employee_id for t in targets] == [ids["oldest"]]
+        assert s.query(m.EmployeeScoreRow).filter_by(employee_id=ids["newer"]).count() == 0
+        merged = s.query(m.AuditLog).filter_by(
+            tenant_id=ids["tenant"], action="merge_duplicate_employee").all()
+        assert len(merged) == 1
+        assert merged[0].detail["kept"] == ids["oldest"]
+        assert merged[0].detail["removed"] == [ids["newer"]]
+    # and the database now refuses a new duplicate
+    with Session(eng) as s:
+        s.add(m.Employee(tenant_id=ids["tenant"], full_name="Kim Again",
+                         email="kim@corp.test", department="X", job_title="Y"))
+        with pytest.raises(IntegrityError):
+            s.commit()
+
+
+def test_alembic_upgrade_keeps_the_oldest_of_each_duplicate(tmp_path, monkeypatch):
+    from alembic import command
+    cfg, eng, ids = _old_schema_db_with_duplicates(tmp_path, monkeypatch)
+    command.upgrade(cfg, "head")
+    _assert_merged_into_oldest(eng, ids)
+    assert any(ix["name"] == "ix_campaigns_tenant_external_ref"
+               for ix in inspect(eng).get_indexes("campaigns"))
+
+
+def test_startup_keeps_the_oldest_of_each_duplicate_without_alembic(tmp_path, monkeypatch):
+    # Most installs never run Alembic: the app builds tables with create_all,
+    # which never adds a constraint to a table that already exists.
+    from app.db.maintenance import ensure_roster_integrity
+    _, eng, ids = _old_schema_db_with_duplicates(tmp_path, monkeypatch)
+    merges = ensure_roster_integrity(eng)
+    assert [mg["kept"] for mg in merges] == [ids["oldest"]]
+    _assert_merged_into_oldest(eng, ids)
+    assert ensure_roster_integrity(eng) == []          # idempotent on every boot
+
+
+def test_merge_keeps_one_target_when_both_records_were_targeted(tmp_path, monkeypatch):
+    from app.db.maintenance import ensure_roster_integrity
+    _, eng, ids = _old_schema_db_with_duplicates(tmp_path, monkeypatch)
+    ensure_roster_integrity(eng)
+    with eng.connect() as c:
+        n = c.execute(text("SELECT COUNT(*) FROM campaign_targets WHERE campaign_id = :c"),
+                      {"c": ids["campaign"]}).scalar()
+    assert n == 1

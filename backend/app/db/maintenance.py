@@ -1,0 +1,135 @@
+"""
+Roster data maintenance: one employee per (tenant, email) - audit H10.
+
+Shared by the Alembic migration c9d0e1f2a3b4 and by init_db(), because most
+installs never run Alembic: the app builds its tables with create_all(),
+which never adds a constraint to a table that already exists. Written in
+SQLAlchemy Core against plain table and column names, so it runs the same on
+SQLite and Postgres inside whatever transaction the caller holds - and so a
+later change to the ORM models can't silently change what the migration does.
+
+The merge is deliberate and one-way. When one person exists more than once
+in a tenant (rows the old import paths could create, or the same address in
+different letter case), the OLDEST record is kept exactly as it is; the
+newer records' events and campaign targets move onto it, their cached scores
+are dropped (the next recompute rebuilds the kept record's), and every merge
+is written to the tenant's audit log.
+"""
+from __future__ import annotations
+
+import logging
+import uuid
+from collections import defaultdict
+from datetime import datetime, timezone
+
+import sqlalchemy as sa
+
+log = logging.getLogger(__name__)
+
+EMAIL_UNIQUE = "uq_employees_tenant_email"
+CAMPAIGN_REF_INDEX = "ix_campaigns_tenant_external_ref"
+
+_audit_log = sa.table(
+    "audit_log",
+    sa.column("id", sa.String), sa.column("tenant_id", sa.String),
+    sa.column("actor", sa.String), sa.column("action", sa.String),
+    sa.column("detail", sa.JSON), sa.column("created_at", sa.DateTime(timezone=True)),
+)
+
+
+def normalise_email(value):
+    """The one spelling of an email this platform stores and looks up."""
+    return value.strip().lower() if isinstance(value, str) else value
+
+
+def normalise_employee_emails(conn) -> int:
+    """Trim and lower-case every stored employee and manager email. Done in
+    Python, not SQL lower(), so it matches normalise_email() exactly (SQLite's
+    lower() only folds ASCII)."""
+    changed = 0
+    rows = conn.execute(sa.text("SELECT id, email, manager_email FROM employees")).all()
+    for r in rows:
+        email, manager = normalise_email(r.email), normalise_email(r.manager_email)
+        if email != r.email or manager != r.manager_email:
+            conn.execute(
+                sa.text("UPDATE employees SET email = :e, manager_email = :m WHERE id = :i"),
+                {"e": email, "m": manager, "i": r.id})
+            changed += 1
+    return changed
+
+
+def merge_duplicate_employees(conn) -> list[dict]:
+    """Collapse every (tenant, email) that occurs more than once into its
+    oldest record. Returns one {tenant_id, email, kept, removed} per merge."""
+    rows = conn.execute(sa.text(
+        "SELECT id, tenant_id, email, created_at FROM employees")).all()
+    groups = defaultdict(list)
+    for r in rows:
+        groups[(r.tenant_id, r.email)].append(r)
+
+    merges = []
+    for (tenant_id, email), people in sorted(groups.items()):
+        if len(people) < 2:
+            continue
+        # oldest first; a missing created_at sorts last, the id breaks ties
+        people.sort(key=lambda r: (r.created_at is None, r.created_at, r.id))
+        kept, removed = people[0].id, [p.id for p in people[1:]]
+        for gone in removed:
+            ids = {"kept": kept, "gone": gone}
+            # a campaign that targeted both records keeps the oldest's target
+            conn.execute(sa.text(
+                "DELETE FROM campaign_targets WHERE employee_id = :gone AND campaign_id IN "
+                "(SELECT campaign_id FROM campaign_targets WHERE employee_id = :kept)"), ids)
+            conn.execute(sa.text(
+                "UPDATE campaign_targets SET employee_id = :kept WHERE employee_id = :gone"), ids)
+            conn.execute(sa.text(
+                "UPDATE interaction_events SET employee_id = :kept WHERE employee_id = :gone"), ids)
+            conn.execute(sa.text("DELETE FROM campaign_scores WHERE employee_id = :gone"), ids)
+            conn.execute(sa.text("DELETE FROM employee_scores WHERE employee_id = :gone"), ids)
+            conn.execute(sa.text("DELETE FROM employees WHERE id = :gone"), ids)
+        detail = {"email": email, "kept": kept, "removed": removed}
+        conn.execute(_audit_log.insert().values(
+            id=str(uuid.uuid4()), tenant_id=tenant_id, actor="system",
+            action="merge_duplicate_employee", detail=detail,
+            created_at=datetime.now(timezone.utc)))
+        log.warning("merged duplicate employee %r in tenant %s: kept %s, removed %s",
+                    email, tenant_id, kept, removed)
+        merges.append({"tenant_id": tenant_id, **detail})
+    return merges
+
+
+def employee_email_is_unique(insp) -> bool:
+    """True once (tenant_id, email) is enforced - as a constraint (Alembic,
+    or a fresh create_all) or as the unique index ensure_roster_integrity adds."""
+    cols = ["tenant_id", "email"]
+    if any(uc["column_names"] == cols for uc in insp.get_unique_constraints("employees")):
+        return True
+    return any(ix.get("unique") and ix["column_names"] == cols
+               for ix in insp.get_indexes("employees"))
+
+
+def ensure_roster_integrity(engine) -> list[dict]:
+    """For databases built with create_all: make (tenant, email) unique -
+    normalising and merging existing duplicates first - and add the
+    (tenant, external_ref) campaign index. A no-op once both exist, so it is
+    safe on every startup. Returns the merges it made."""
+    insp = sa.inspect(engine)
+    tables = set(insp.get_table_names())
+    if "employees" not in tables:
+        return []
+    need_unique = not employee_email_is_unique(insp)
+    need_index = "campaigns" in tables and not any(
+        ix["name"] == CAMPAIGN_REF_INDEX for ix in insp.get_indexes("campaigns"))
+    merges: list[dict] = []
+    if not (need_unique or need_index):
+        return merges
+    with engine.begin() as conn:
+        if need_unique:
+            normalise_employee_emails(conn)
+            merges = merge_duplicate_employees(conn)
+            conn.execute(sa.text(
+                "CREATE UNIQUE INDEX uq_employees_tenant_email ON employees (tenant_id, email)"))
+        if need_index:
+            conn.execute(sa.text(
+                "CREATE INDEX ix_campaigns_tenant_external_ref ON campaigns (tenant_id, external_ref)"))
+    return merges
