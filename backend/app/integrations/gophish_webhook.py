@@ -143,8 +143,18 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
 
     campaign = db.query(m.Campaign).filter_by(
         tenant_id=tenant_id, external_ref=gp_campaign).first()
-    employee = db.query(m.Employee).filter_by(
-        tenant_id=tenant_id, email=email).first()
+    # The recipient's rid names the person even after their address changed
+    # in the directory (M6); the email is the fallback for a first event.
+    rid = _safe_rid(evt.get("details"))
+    employee = None
+    if campaign is not None and rid:
+        target = db.query(m.CampaignTarget).filter_by(
+            campaign_id=campaign.id, gophish_rid=rid).first()
+        if target is not None:
+            employee = db.get(m.Employee, target.employee_id)
+    if employee is None:
+        employee = db.query(m.Employee).filter_by(
+            tenant_id=tenant_id, email=email).first()
 
     if campaign is None or employee is None:
         # Accept (200/202-style) so GoPhish doesn't retry-storm, but keep the
@@ -175,8 +185,7 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
         db.commit()
         return {"status": "unmapped", "reasons": reasons}
 
-    # 4) parse details ONLY for the recipient id; DROP any submitted payload
-    rid = _safe_rid(evt.get("details"))
+    # 4) details were read ONLY for the recipient id; any submitted payload is dropped
 
     occurred = evt.get("time")
     try:

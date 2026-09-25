@@ -127,3 +127,60 @@ def test_status_does_not_show_another_organisations_directory(client):
     ent = client.get(f"{mg}/entra/status", headers=h).json()
     assert ent["entra_tenant_id"] == "" and ent["client_secret_set"] is False
     assert "more than one organisation" in ent["error"]
+
+
+# --- review follow-ups: the LDAP connection itself --------------------------
+def _fake_ldap3(monkeypatch, last_result):
+    import ssl
+    import sys
+    import types
+    made = {}
+
+    class Tls:
+        def __init__(self, **kw):
+            made["tls"] = kw
+
+    class Server:
+        def __init__(self, uri, **kw):
+            made["server"] = kw
+
+    class Connection:
+        def __init__(self, server, **kw):
+            made["connection"] = kw
+            self.result = {"result": 0}
+            self.extend = types.SimpleNamespace(
+                standard=types.SimpleNamespace(paged_search=self._search))
+
+        def _search(self, **kw):
+            yield {"type": "searchResEntry", "attributes": {"mail": ["a@corp.local"]}}
+            self.result = last_result          # what the server said about the next page
+
+        def unbind(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "ldap3", types.SimpleNamespace(
+        Tls=Tls, Server=Server, Connection=Connection, NONE="NONE"))
+    return made, ssl
+
+
+def test_a_failed_ldap_page_is_an_error_not_a_short_list(monkeypatch):
+    # a short list would mark everyone missing from it as departed (M6)
+    _fake_ldap3(monkeypatch, {"result": 3, "description": "timeLimitExceeded"})
+    with pytest.raises(ldap_dir.LdapError, match="timeLimitExceeded"):
+        ldap_dir._entries("ldaps://dc.tenant.example", "cn=a", "pw", "dc=a", "(f)")
+
+
+def test_ldap_never_follows_referrals_and_checks_certificates(monkeypatch):
+    made, ssl = _fake_ldap3(monkeypatch, {"result": 0})
+    assert len(ldap_dir._entries("ldaps://dc.tenant.example", "cn=a", "pw", "dc=a", "(f)")) == 1
+    assert made["connection"]["auto_referrals"] is False     # bind password stays here
+    assert made["tls"]["validate"] == ssl.CERT_REQUIRED
+    ldap_dir._entries("ldaps://127.0.0.1:636", "cn=a", "pw", "dc=a", "(f)")
+    assert made["tls"]["validate"] == ssl.CERT_NONE          # loopback, like GoPhish
+
+
+def test_a_saved_filter_applies_to_the_server_connection_too():
+    t = m.Tenant(name="Only org", ldap_user_filter="(department=Sales)")
+    _install(t)
+    c = ldap_dir.connection(t)
+    assert c.source == "server" and c.user_filter == "(department=Sales)"

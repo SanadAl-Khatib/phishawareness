@@ -8,6 +8,7 @@ alternative to the Entra (Azure AD) path for organizations running on-prem AD.
 """
 from __future__ import annotations
 
+import ssl
 from typing import NamedTuple
 
 from app.config import settings
@@ -52,10 +53,10 @@ def connection(tenant) -> LdapConn:
     them, or - on a single-tenant install only - the server's (N3, see
     app.tenancy). Never raises."""
     values, source, problem = own_or_server(tenant, _FIELDS, "LDAP")
-    if source == "server":
-        flt = settings.LDAP_USER_FILTER or DEFAULT_USER_FILTER
-    else:
-        flt = getattr(tenant, "ldap_user_filter", None) or DEFAULT_USER_FILTER
+    # A filter is not a secret: the tenant's own applies to either connection.
+    flt = (getattr(tenant, "ldap_user_filter", None)
+           or (settings.LDAP_USER_FILTER if source == "server" else None)
+           or DEFAULT_USER_FILTER)
     return LdapConn(**values, user_filter=flt, source=source, problem=problem)
 
 
@@ -67,11 +68,16 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
     if not (uri and bind_dn and bind_pw and base_dn):
         raise LdapError("LDAP connection is not configured")
     use_ssl = uri.lower().startswith("ldaps://")
+    # Certificates are checked like GoPhish's (all hosts but loopback), and
+    # referrals are never followed: ldap3 would re-bind with this password
+    # to whatever host a referral names (review of H8).
+    verify = not outbound.is_loopback(outbound.host_of(uri))
+    tls = ldap3.Tls(validate=ssl.CERT_REQUIRED if verify else ssl.CERT_NONE)
     try:
-        server = ldap3.Server(uri, use_ssl=use_ssl, get_info=ldap3.NONE,
+        server = ldap3.Server(uri, use_ssl=use_ssl, tls=tls, get_info=ldap3.NONE,
                               connect_timeout=10)
         conn = ldap3.Connection(server, user=bind_dn, password=bind_pw,
-                                auto_bind=True)
+                                auto_bind=True, auto_referrals=False)
     except Exception as e:
         raise LdapError(f"cannot bind to LDAP ({e})")
     out = []
@@ -90,7 +96,13 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
                 row[k] = v
             out.append(row)
             if limit and len(out) >= limit:
-                break
+                return out
+        # ldap3 ends the paged search quietly when a later page fails (time
+        # or size limit, busy server); a short list would mark everyone
+        # missing from it as departed (M6), so it is an error instead
+        result = getattr(conn, "result", None) or {}
+        if result.get("result") not in (None, 0):
+            raise LdapError(f"LDAP search ended early ({result.get('description') or result})")
         return out
     except Exception as e:
         raise LdapError(f"LDAP search failed ({e})")
@@ -170,4 +182,4 @@ def sync_users(db, tenant_id):
         raise LdapError("tenant not found")
     users = fetch_users(tenant)
     return upsert_roster_from_directory(
-        db, tenant_id, users, _map, "ldap-sync", "sync_ldap")
+        db, tenant_id, users, _map, "ldap-sync", "sync_ldap", "ldap")

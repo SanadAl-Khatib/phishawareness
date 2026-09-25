@@ -31,7 +31,7 @@ class HostNotAllowed(ValueError):
     pass
 
 
-def _host(url: str) -> str:
+def host_of(url: str) -> str:
     try:
         return (urlsplit(url).hostname or "").lower()
     except ValueError:
@@ -50,8 +50,8 @@ def is_loopback(host: str) -> bool:
 def _allowlist() -> list[str]:
     entries = [e.strip().lower() for e in (settings.INTEGRATION_HOST_ALLOWLIST or "").split(",")]
     entries = [e[1:] if e.startswith("*.") else e for e in entries if e]
-    return entries + [h for h in (_host(settings.GOPHISH_API_URL or ""),
-                                  _host(settings.LDAP_URI or "")) if h]
+    return entries + [h for h in (host_of(settings.GOPHISH_API_URL or ""),
+                                  host_of(settings.LDAP_URI or "")) if h]
 
 
 def host_allowed(host: str) -> bool:
@@ -75,7 +75,7 @@ def check_url(url: str) -> str:
         scheme = urlsplit(url).scheme.lower()
     except ValueError:
         scheme = ""
-    host = _host(url)
+    host = host_of(url)
     if scheme not in _SCHEMES or not host_allowed(host):
         raise HostNotAllowed(
             f"{host or url} is not on this installation's integration host allowlist "
@@ -89,7 +89,7 @@ def verify_tls_default(url: str) -> bool:
     loopback."""
     if settings.GOPHISH_VERIFY_TLS is not None:
         return settings.GOPHISH_VERIFY_TLS
-    return not is_loopback(_host(url))
+    return not is_loopback(host_of(url))
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

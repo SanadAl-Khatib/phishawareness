@@ -115,7 +115,7 @@ def test_directory_page_listing_an_email_twice_creates_one_employee(client):
 
     s = base.SessionLocal()           # the app's own sessions: autoflush is off
     try:
-        out = upsert_roster_from_directory(s, tid, rows, as_roster, "test", "test_sync")
+        out = upsert_roster_from_directory(s, tid, rows, as_roster, "test", "test_sync", "entra")
     finally:
         s.close()
     assert (out["created"], out["updated"]) == (1, 1)

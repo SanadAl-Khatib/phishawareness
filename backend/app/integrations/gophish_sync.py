@@ -227,6 +227,7 @@ def sync_tenant(db, tenant_id):
     # write lock for the whole sync, so webhooks arriving meanwhile failed
     # with "database is locked".
     roster = {e.email: e for e in db.query(m.Employee).filter_by(tenant_id=tenant_id)}
+    by_id = {e.id: e for e in roster.values()}
 
     for gc in campaigns:
         ext = str(gc.get("id"))
@@ -251,21 +252,36 @@ def sync_tenant(db, tenant_id):
             if et is not None and em:
                 timeline.append((m.EventType(et), em, ev))
 
-        # 1) a roster record for every address GoPhish mentions - one flush
-        for em in [*names, *(em for _, em, _ in timeline)]:
-            if em not in roster:
-                roster[em] = _new_employee(tenant_id, em, names.get(em, {}))
-                db.add(roster[em])
-                out["employees_created"] += 1
+        rids = {em: (str(res["id"]) if res.get("id") else None) for em, res in names.items()}
+        for _, em, _ in timeline:
+            rids.setdefault(em, None)
+
+        # 0) a recipient whose rid is already bound is that person, even if
+        #    their address has since changed in the directory (M6)
+        bound = {t.gophish_rid: t.employee_id for t in db.query(
+            m.CampaignTarget.gophish_rid, m.CampaignTarget.employee_id).filter(
+            m.CampaignTarget.campaign_id == camp.id, m.CampaignTarget.gophish_rid.isnot(None))}
+        person = {}
+        for em, rid in rids.items():
+            if rid in bound and bound[rid] in by_id:
+                person[em] = by_id[bound[rid]]
+
+        # 1) a roster record for every other address GoPhish mentions - one flush
+        for em in rids:
+            if em not in person:
+                if em not in roster:
+                    roster[em] = _new_employee(tenant_id, em, names.get(em, {}))
+                    db.add(roster[em])
+                    out["employees_created"] += 1
+                person[em] = roster[em]
         db.flush()
+        for e in person.values():
+            by_id[e.id] = e
 
         # 2) every recipient, with GoPhish's rid (results[].id) - including the
         #    ones who never opened anything: the rid is the only key the public
         #    beacon may use (C2), the target row records the send (H11)
-        rids = {em: (str(res["id"]) if res.get("id") else None) for em, res in names.items()}
-        for _, em, _ in timeline:
-            rids.setdefault(em, None)
-        record_recipients(db, camp, [(roster[em], rid) for em, rid in rids.items()])
+        record_recipients(db, camp, [(person[em], rid) for em, rid in rids.items()])
 
         # 3) timeline events not stored yet - by the webhook, a previous sync or
         #    earlier in this one: one query for what exists (audit M4)
@@ -275,14 +291,14 @@ def sync_tenant(db, tenant_id):
         ingested = 0
         for et, em, ev in timeline:
             occurred = _parse_time(ev.get("time"))
-            key = (roster[em].id, et, _utc_naive(occurred))
+            key = (person[em].id, et, _utc_naive(occurred))
             if key in stored:
                 out["skipped_existing"] += 1
                 continue
             stored.add(key)
             # metadata only - provenance, never the submitted form payload
             db.add(m.InteractionEvent(
-                tenant_id=tenant_id, campaign_id=camp.id, employee_id=roster[em].id,
+                tenant_id=tenant_id, campaign_id=camp.id, employee_id=person[em].id,
                 event_type=et, value=None, breached=None, occurred_at=occurred,
                 event_metadata={"source": "gophish", "ingest": "sync",
                                 "gophish_campaign": ext, "gophish_event": ev.get("message")}))

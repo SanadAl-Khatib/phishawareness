@@ -169,3 +169,81 @@ def test_ldap_reads_the_object_guid_and_disabled_flag():
     row = ldap_dir._map({"mail": "kim@corp.local", "objectGUID": "{1234-abcd}",
                          "userAccountControl": "512"})
     assert row["directory_id"] == "{1234-abcd}" and row["enabled"] is True
+
+
+# --- review follow-ups -------------------------------------------------------
+def _ldap_sync(client, org, monkeypatch, rows):
+    tid, h = org
+    monkeypatch.setattr(ldap_dir, "fetch_users", lambda tenant, limit=None: rows)
+    r = client.post(f"/api/v1/tenants/{tid}/manage/integration/ldap/sync", headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_a_person_in_both_directories_stays_active(client, org, monkeypatch):
+    tid, _ = org
+    _sync(client, org, monkeypatch, _people(("r1", "ann@acme.io")))
+    ad = [{"mail": "ann@acme.io", "displayName": "Ann", "objectGUID": "g-ann",
+           "userAccountControl": 512}]
+    out = _ldap_sync(client, org, monkeypatch, ad)
+    assert out["conflicts"] == 0 and out["deactivated"] == 0
+    _ldap_sync(client, org, monkeypatch, ad)
+    _sync(client, org, monkeypatch, _people(("r1", "ann@acme.io")))
+    assert _emp(tid, "ann@acme.io").active is True
+    _ldap_sync(client, org, monkeypatch, [])                # LDAP never owned Ann
+    _ldap_sync(client, org, monkeypatch, [{"mail": "x@corp.local", "objectGUID": "g-x"}])
+    assert _emp(tid, "ann@acme.io").active is True
+
+
+def test_a_recreated_account_is_the_same_person(client, org, monkeypatch):
+    tid, _ = org
+    _sync(client, org, monkeypatch, _people(("r2", "zoe@acme.io")))
+    zoe = _emp(tid, "zoe@acme.io")
+    out = _sync(client, org, monkeypatch, _people(("r2-new", "zoe@acme.io")))
+    assert out["conflicts"] == 0 and out["deactivated"] == 0 and out["created"] == 0
+    again = _emp(tid, "zoe@acme.io")
+    assert again.id == zoe.id and again.active is True
+
+
+def test_new_people_are_not_counted_as_reactivated(client, org, monkeypatch):
+    out = _sync(client, org, monkeypatch, _people(("r3", "new@acme.io")))
+    assert out["created"] == 1 and out["reactivated"] == 0
+
+
+def test_gophish_follows_a_renamed_recipient_by_rid(client, org, monkeypatch):
+    import json
+    from app.integrations import gophish_sync
+    tid, _ = org
+    _sync(client, org, monkeypatch, _people(("r4", "gus@acme.io")))
+    gus = _emp(tid, "gus@acme.io")
+    with Session(base.engine) as s:
+        camp = m.Campaign(tenant_id=tid, name="Linked", tier=2,
+                          attack_vector=m.AttackVector.credential_harvest,
+                          status=m.CampaignStatus.running, external_ref="8800")
+        s.add(camp)
+        s.flush()
+        s.add(m.CampaignTarget(tenant_id=tid, campaign_id=camp.id, employee_id=gus.id,
+                               assigned_vector=m.AttackVector.credential_harvest,
+                               effective_tier=2, gophish_rid="rid-gus"))
+        s.commit()
+        camp_id = camp.id
+    _sync(client, org, monkeypatch, _people(("r4", "gus.new@acme.io")))   # renamed
+
+    # GoPhish still knows the old address; the rid says who it is
+    monkeypatch.setattr(gophish_sync, "list_campaigns", lambda tenant: [{
+        "id": 8800, "name": "Linked", "results": [{"id": "rid-gus", "email": "gus@acme.io"}],
+        "timeline": [{"email": "gus@acme.io", "message": "Clicked Link",
+                      "time": "2027-01-02T00:00:00Z"}]}])
+    with Session(base.engine) as s:
+        out = gophish_sync.sync_tenant(s, tid)
+    assert out["employees_created"] == 0
+    assert _emp(tid, "gus@acme.io") is None
+    r = client.post(f"/api/v1/integrations/gophish/webhook?tenant_id={tid}", json={
+        "campaign_id": 8800, "email": "gus@acme.io", "message": "Email Opened",
+        "time": "2027-01-02T00:05:00Z",
+        "details": json.dumps({"payload": {"rid": ["rid-gus"]}})})
+    assert r.json().get("status") == "recorded", r.text
+    with Session(base.engine) as s:
+        kinds = {e.event_type.value for e in s.query(m.InteractionEvent).filter_by(
+            campaign_id=camp_id, employee_id=gus.id)}
+    assert kinds == {"clicked", "opened"}

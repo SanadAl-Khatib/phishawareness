@@ -181,4 +181,4 @@ def sync_users(db, tenant_id):
         raise EntraError("tenant not found")
     users = fetch_users(tenant)
     return upsert_roster_from_directory(
-        db, tenant_id, users, _map, "entra-sync", "sync_entra")
+        db, tenant_id, users, _map, "entra-sync", "sync_entra", "entra")

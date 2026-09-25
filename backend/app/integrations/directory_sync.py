@@ -22,32 +22,41 @@ log = logging.getLogger(__name__)
 
 def upsert_roster_from_directory(
     db, tenant_id: str, users: list[dict], map_fn: Callable[[dict], dict],
-    actor: str, action: str,
+    actor: str, action: str, source: str,
 ) -> dict:
-    """Upsert `users` (provider-native rows) into the roster. `map_fn`
-    converts one raw row into the common {email, full_name, department,
-    job_title, office_location, seniority_level, directory_id, enabled}
-    shape. Writes one AuditLog summarising the run.
+    """Upsert `users` (provider-native rows from directory `source`, "entra"
+    or "ldap") into the roster. `map_fn` converts one raw row into the
+    common {email, full_name, department, job_title, office_location,
+    seniority_level, directory_id, enabled} shape. Writes one AuditLog
+    summarising the run.
 
     People are matched by the directory's own stable id first, then by
     email, so a changed address updates the same record and keeps its
-    history. Anyone this directory listed before but no longer does - or
-    whose account is now disabled - is marked inactive (audit M6); people
-    added by CSV, by hand or from GoPhish are never touched. An empty answer
+    history (audit M6). Ids are stored as "<source>:<id>" and each directory
+    only ever deactivates records it owns: anyone it listed before but no
+    longer does - or whose account is now disabled - is marked inactive,
+    and reactivated if they come back. A record owned by the other
+    directory is left to that one. An account re-created under a new id
+    (rehire, restore) whose old id is gone is the same person. People added
+    by CSV, by hand or from GoPhish are never touched. An empty answer
     deactivates nobody: that is far likelier a failed or misfiltered query
     than everyone leaving."""
     counts = dict.fromkeys(("created", "updated", "skipped", "renamed", "reactivated",
                             "deactivated", "conflicts"), 0)
     now = datetime.now(timezone.utc)
+    mine = f"{source}:"
     by_dir = {e.directory_id: e for e in db.query(m.Employee).filter(
         m.Employee.tenant_id == tenant_id, m.Employee.directory_id.isnot(None))}
-    listed: set[str] = set()                 # directory ids of enabled accounts
+    rows = []
     for raw in users:
         d = map_fn(raw)
-        did = (d.get("directory_id") or "").strip() or None
+        raw_id = (d.get("directory_id") or "").strip()
+        rows.append((d, mine + raw_id if raw_id else None))
+    in_this_run = {did for _, did in rows if did}
+    listed = {did for d, did in rows if did and d.get("enabled", True)}
+
+    for d, did in rows:
         enabled = d.get("enabled", True)
-        if did and enabled:
-            listed.add(did)
         email = normalise_email(d["email"])
         if not email:
             counts["skipped"] += 1
@@ -64,11 +73,15 @@ def upsert_roster_from_directory(
                 counts["renamed"] += 1
         if emp is None:
             emp = db.query(m.Employee).filter_by(tenant_id=tenant_id, email=email).first()
-            if emp is not None and did and emp.directory_id not in (None, did):
-                log.warning("directory id of %s changed in tenant %s; record left as is",
-                            email, tenant_id)
-                counts["conflicts"] += 1
-                continue
+            old = emp.directory_id if emp is not None else None
+            if did and old and old != did and old.startswith(mine):
+                if old in in_this_run:
+                    log.warning("two %s accounts claim %s in tenant %s; record left as is",
+                                source, email, tenant_id)
+                    counts["conflicts"] += 1
+                    continue
+                by_dir.pop(old, None)            # re-created under a new id
+                emp.directory_id = None
         try:
             sl = m.SeniorityLevel(d["seniority_level"])
         except ValueError:
@@ -81,7 +94,7 @@ def upsert_roster_from_directory(
                 tenant_id=tenant_id, email=email, full_name=d["full_name"],
                 department=d["department"], job_title=d["job_title"],
                 office_location=d["office_location"], seniority_level=sl,
-                directory_id=did)
+                directory_id=did, active=True)
             db.add(emp)
             counts["created"] += 1
         else:
@@ -94,9 +107,10 @@ def upsert_roster_from_directory(
             if did and emp.directory_id is None:
                 emp.directory_id = did
             counts["updated"] += 1
-        if did:
+        owned = emp.directory_id is None or emp.directory_id.startswith(mine)
+        if did and emp.directory_id == did:
             by_dir[did] = emp
-        if enabled and not emp.active:
+        if enabled and owned and emp.active is False:
             emp.active, emp.deactivated_at = True, None
             counts["reactivated"] += 1
         # sessions don't autoflush: without this, the same address later in
@@ -105,7 +119,7 @@ def upsert_roster_from_directory(
 
     if users:
         for did, emp in by_dir.items():
-            if did not in listed and emp.active:
+            if did.startswith(mine) and did not in listed and emp.active:
                 emp.active, emp.deactivated_at = False, now
                 counts["deactivated"] += 1
     else:
