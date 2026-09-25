@@ -361,11 +361,8 @@ def test_alembic_upgrade_adds_recipient_binding(tmp_path, monkeypatch):
 def _booted_without_alembic(tmp_path, monkeypatch):
     """A database at the previous head that the app then booted once without
     Alembic (docker-compose's default): init_db's create_all + ensure_* ran."""
-    from app.db.maintenance import ensure_recipient_binding, ensure_roster_integrity
     cfg, eng = _db_at(tmp_path, monkeypatch, "b8c9d0e1f2a3")
-    base.Base.metadata.create_all(bind=eng)
-    ensure_roster_integrity(eng)
-    ensure_recipient_binding(eng)
+    base.init_db(eng)
     return cfg, eng
 
 

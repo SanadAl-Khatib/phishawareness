@@ -53,7 +53,7 @@ def get_db():
         db.close()
 
 
-def init_db():
+def init_db(bind=None):
     """Create all tables. In production, prefer Alembic migrations; this is
     used for the SQLite dev/test path and first-run bootstrap.
 
@@ -62,7 +62,10 @@ def init_db():
     applies the one-employee-per-email rule (merging any duplicates into the
     oldest record first) to such databases, and is a no-op afterwards."""
     from app.db import models  # noqa: F401  (ensure models are imported)
-    from app.db.maintenance import ensure_recipient_binding, ensure_roster_integrity
-    Base.metadata.create_all(bind=engine)
-    ensure_roster_integrity(engine)
-    ensure_recipient_binding(engine)
+    from app.db.maintenance import (
+        ensure_recipient_binding, ensure_roster_integrity, ensure_score_cache_unique)
+    bind = bind or engine
+    Base.metadata.create_all(bind=bind)
+    ensure_roster_integrity(bind)
+    ensure_recipient_binding(bind)
+    ensure_score_cache_unique(bind)

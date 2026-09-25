@@ -107,6 +107,39 @@ def dedupe_campaign_targets(conn) -> int:
         "(SELECT MIN(id) FROM campaign_targets GROUP BY campaign_id, employee_id)")).rowcount
 
 
+SCORE_CACHE_UNIQUE = (
+    ("employee_scores", "uq_employee_scores_tenant_employee", ("tenant_id", "employee_id")),
+    ("campaign_scores", "uq_campaign_scores_campaign_employee", ("campaign_id", "employee_id")),
+)
+
+
+def dedupe_score_cache(conn, table: str, key: tuple[str, ...]) -> int:
+    """Keep the newest cached score per key before the key is made unique
+    (audit H14) - overlapping recomputes could leave two; the rows are a
+    cache the next recompute rebuilds anyway."""
+    cols = ", ".join(key)
+    return conn.execute(sa.text(
+        f"DELETE FROM {table} WHERE id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER "
+        f"(PARTITION BY {cols} ORDER BY computed_at DESC, id DESC) AS rn FROM {table}) "
+        "ranked WHERE rn > 1)")).rowcount
+
+
+def ensure_score_cache_unique(engine) -> None:
+    """For databases built with create_all: one cached score per employee and
+    per (campaign, employee), under the same index names migration
+    e1f2a3b4c5d6 uses. A no-op once in place."""
+    insp = sa.inspect(engine)
+    tables = set(insp.get_table_names())
+    todo = [(t, name, key) for t, name, key in SCORE_CACHE_UNIQUE
+            if t in tables and key not in unique_column_sets(insp, t)]
+    if not todo:
+        return
+    with engine.begin() as conn:
+        for table, name, key in todo:
+            dedupe_score_cache(conn, table, key)
+            conn.execute(sa.text(f"CREATE UNIQUE INDEX {name} ON {table} ({', '.join(key)})"))
+
+
 def unique_column_sets(insp, table: str) -> set[tuple[str, ...]]:
     """Column sets a table already enforces as unique, whether as a
     constraint or a unique index - migrations use this too, so a database

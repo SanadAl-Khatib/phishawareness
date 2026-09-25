@@ -61,3 +61,92 @@ def test_deleting_a_campaign_or_employee_still_works_with_enforcement(client):
     emp = client.get(f"{mg}/employees", headers=h).json()[0]
     assert client.delete(f"{mg}/campaigns/{camp['id']}", headers=h).status_code == 200
     assert client.delete(f"{mg}/employees/{emp['id']}", headers=h).status_code == 200
+
+
+# --- H14 / L7: the score cache --------------------------------------------
+def _score_counts(tid):
+    with Session(base.engine) as s:
+        return (s.query(m.EmployeeScoreRow).filter_by(tenant_id=tid).count(),
+                s.query(m.CampaignScoreRow).filter_by(tenant_id=tid).count(),
+                s.query(m.Employee).filter_by(tenant_id=tid).count())
+
+
+def test_the_score_cache_holds_one_row_per_employee_and_campaign(client):
+    tid, h = _org(client, seed=12)
+    for _ in range(2):
+        assert client.post(f"/api/v1/tenants/{tid}/recompute", headers=h).status_code == 200
+    emp_rows, camp_rows, emps = _score_counts(tid)
+    assert emp_rows == emps
+    with Session(base.engine) as s:
+        row = s.query(m.EmployeeScoreRow).filter_by(tenant_id=tid).first()
+        s.add(m.EmployeeScoreRow(tenant_id=tid, employee_id=row.employee_id, hrs=1.0,
+                                 hrs_band="Low", susceptibility_index=0.0, org_risk=0.0))
+        with pytest.raises(IntegrityError):
+            s.flush()
+        s.rollback()
+        c = s.query(m.CampaignScoreRow).filter_by(tenant_id=tid).first()
+        s.add(m.CampaignScoreRow(
+            tenant_id=tid, campaign_id=c.campaign_id, employee_id=c.employee_id,
+            compromise_depth=0, campaign_risk_severity=0, campaign_risk_susceptibility=0,
+            penetration_ratio=0))
+        with pytest.raises(IntegrityError):
+            s.flush()
+
+
+def test_a_failed_recompute_leaves_the_previous_scores_in_place(client):
+    from app.scoring.persist import persist_scores
+    from app.scoring.service import score_tenant_from_db
+    tid, h = _org(client, seed=13)
+    assert client.post(f"/api/v1/tenants/{tid}/recompute", headers=h).status_code == 200
+    before = _score_counts(tid)
+    with Session(base.engine) as s:
+        emp_scores, camp_scores = score_tenant_from_db(s, tid)
+        emp_id, cs = camp_scores[0]
+        cs.campaign_id = "no-such-campaign"          # the insert breaks mid-way
+        with pytest.raises(IntegrityError):
+            persist_scores(s, tid, emp_scores, camp_scores)
+        assert s.query(m.Tenant).filter_by(id=tid).count() == 1    # session still usable
+    assert _score_counts(tid) == before
+
+
+def test_an_older_database_keeps_its_newest_cached_score(client):
+    from datetime import datetime, timedelta, timezone
+    import sqlalchemy as sa
+    from app.db.base import Base
+    from app.db.maintenance import ensure_score_cache_unique
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                           poolclass=StaticPool, future=True)
+    Base.metadata.create_all(engine)
+    with engine.begin() as c:                       # as built before the rule existed
+        c.exec_driver_sql("DROP INDEX uq_employee_scores_tenant_employee")
+        c.exec_driver_sql("DROP INDEX uq_campaign_scores_campaign_employee")
+    old = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    with Session(engine) as s:
+        t = m.Tenant(name="Legacy")
+        s.add(t)
+        s.flush()
+        e = m.Employee(tenant_id=t.id, full_name="A", email="a@x.io",
+                       department="D", job_title="J")
+        camp = m.Campaign(tenant_id=t.id, name="C", tier=1,
+                          attack_vector=m.AttackVector.link_only)
+        s.add_all([e, camp])
+        s.flush()
+        for age, hrs in ((timedelta(0), 70.0), (timedelta(days=3), 10.0)):
+            s.add(m.EmployeeScoreRow(tenant_id=t.id, employee_id=e.id, hrs=hrs,
+                                     hrs_band="High", susceptibility_index=0, org_risk=0,
+                                     computed_at=old + timedelta(days=5) - age))
+            s.add(m.CampaignScoreRow(
+                tenant_id=t.id, campaign_id=camp.id, employee_id=e.id,
+                compromise_depth=hrs, campaign_risk_severity=0,
+                campaign_risk_susceptibility=0, penetration_ratio=0,
+                computed_at=old + timedelta(days=5) - age))
+        s.commit()
+    ensure_score_cache_unique(engine)
+    ensure_score_cache_unique(engine)               # a no-op the second time
+    with Session(engine) as s:
+        assert [r.hrs for r in s.query(m.EmployeeScoreRow)] == [70.0]
+        assert [r.compromise_depth for r in s.query(m.CampaignScoreRow)] == [70.0]
+    names = {ix["name"] for t in ("employee_scores", "campaign_scores")
+             for ix in sa.inspect(engine).get_indexes(t) if ix["unique"]}
+    assert names == {"uq_employee_scores_tenant_employee",
+                     "uq_campaign_scores_campaign_employee"}

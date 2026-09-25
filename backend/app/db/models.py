@@ -312,8 +312,14 @@ class InteractionEvent(Base):
 
 
 # --- computed scores (cache of engine output) ---------------------------
+# One cached row per (campaign, employee) and per employee (audit H14): a
+# recompute replaces the tenant's rows, and two overlapping recomputes could
+# otherwise both insert. Unique INDEXES, like the other uniqueness rules.
 class CampaignScoreRow(Base):
     __tablename__ = "campaign_scores"
+    __table_args__ = (
+        Index("uq_campaign_scores_campaign_employee", "campaign_id", "employee_id", unique=True),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
     campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), index=True, nullable=False)
@@ -330,6 +336,9 @@ class CampaignScoreRow(Base):
 
 class EmployeeScoreRow(Base):
     __tablename__ = "employee_scores"
+    __table_args__ = (
+        Index("uq_employee_scores_tenant_employee", "tenant_id", "employee_id", unique=True),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"), index=True, nullable=False)
