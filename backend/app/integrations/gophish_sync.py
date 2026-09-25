@@ -15,13 +15,12 @@ import urllib.error
 from datetime import datetime, timezone
 from typing import NamedTuple
 
-from sqlalchemy.orm import object_session
-
 from app.config import settings
 from app.db import models as m
 from app.db.maintenance import normalise_email
 from app.integrations import outbound
 from app.integrations.recipients import record_recipients
+from app.tenancy import is_only_tenant
 
 # GoPhish timeline/webhook message -> our EventType value
 _EVENT_MAP = {
@@ -54,17 +53,6 @@ class GoPhishConn(NamedTuple):
     verify_tls: bool
     source: str | None      # "tenant" (its own key), "server" (the env key), None (unusable)
     problem: str | None     # why there is no usable connection
-
-
-def _only_tenant(tenant) -> bool:
-    """True when this tenant is the one and only tenant row of the install."""
-    tid = getattr(tenant, "id", None)
-    db = object_session(tenant) if isinstance(tenant, m.Tenant) else None
-    if db is not None:
-        return [r.id for r in db.query(m.Tenant.id).limit(2)] == [tid]
-    from app.db.base import SessionLocal
-    with SessionLocal() as s:
-        return [r.id for r in s.query(m.Tenant.id).limit(2)] == [tid]
 
 
 def connection(tenant) -> GoPhishConn:
@@ -107,7 +95,7 @@ def connection(tenant) -> GoPhishConn:
     # Without a key of its own, a tenant on a multi-tenant install gets one
     # answer whatever URL it typed - so a refusal can't confirm a guess at
     # the server URL.
-    if not _only_tenant(tenant):
+    if not is_only_tenant(tenant):
         problem = SHARED_REFUSED
     elif not settings.GOPHISH_API_KEY:
         problem = NO_KEY

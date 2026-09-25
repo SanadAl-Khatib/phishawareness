@@ -776,10 +776,16 @@ class EntraConfigIn(BaseModel):
 
 
 def _entra_status_dict(t) -> dict:
+    """The tenant's own settings - or the server's, only while it may use
+    them (N3): never another organisation's directory details."""
+    c = _entra.connection(t)
+    shown = (c.tenant_id, c.client_id, c.client_secret) if c.source == "server" else (
+        t.entra_tenant_id, t.entra_client_id, t.entra_client_secret)
     return {
-        "entra_tenant_id": t.entra_tenant_id or settings.ENTRA_TENANT_ID or "",
-        "client_id_set": bool(t.entra_client_id or settings.ENTRA_CLIENT_ID),
-        "client_secret_set": bool(t.entra_client_secret or settings.ENTRA_CLIENT_SECRET),
+        "entra_tenant_id": shown[0] or "",
+        "client_id_set": bool(shown[1]),
+        "client_secret_set": bool(shown[2]),
+        "source": c.source,
     }
 
 
@@ -1100,12 +1106,20 @@ class LdapConfigIn(BaseModel):
 
 
 def _ldap_status_dict(t) -> dict:
+    """The tenant's own settings - or the server's, only while it may use
+    them (N3): never another organisation's directory details."""
+    c = _ldap.connection(t)
+    if c.source == "server":
+        uri, base_dn, bind_dn, pw = c.uri, c.base_dn, c.bind_dn, c.bind_password
+    else:
+        uri, base_dn, bind_dn, pw = t.ldap_uri, t.ldap_base_dn, t.ldap_bind_dn, t.ldap_bind_password
     return {
-        "ldap_uri": t.ldap_uri or settings.LDAP_URI or "",
-        "ldap_base_dn": t.ldap_base_dn or settings.LDAP_BASE_DN or "",
-        "ldap_bind_dn": t.ldap_bind_dn or settings.LDAP_BIND_DN or "",
-        "ldap_user_filter": t.ldap_user_filter or settings.LDAP_USER_FILTER,
-        "bind_password_set": bool(t.ldap_bind_password or settings.LDAP_BIND_PASSWORD),
+        "ldap_uri": uri or "",
+        "ldap_base_dn": base_dn or "",
+        "ldap_bind_dn": bind_dn or "",
+        "ldap_user_filter": c.user_filter,
+        "bind_password_set": bool(pw),
+        "source": c.source,
     }
 
 

@@ -117,14 +117,15 @@ class Tenant(Base):
     portal_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     # Microsoft Entra ID (Azure AD) directory connection (Manage -> Integration
     # -> Directory). client_secret is write-only (status shown as a boolean).
-    # All NULL -> fall back to the server ENTRA_* env values. Used only to READ
+    # All or nothing; all NULL -> the server ENTRA_* values, on a single-tenant
+    # install only (N3, app.tenancy). Used only to READ
     # directory user metadata into the roster; no user credentials are stored.
     entra_tenant_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     entra_client_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     entra_client_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     # On-prem Active Directory over LDAP (alternative directory source).
-    # bind_password is write-only. All NULL -> fall back to the server LDAP_*
-    # env values. Reads directory metadata only.
+    # bind_password is write-only. All or nothing; all NULL -> the server LDAP_*
+    # values, on a single-tenant install only (N3). Reads directory metadata only.
     ldap_uri: Mapped[str | None] = mapped_column(String(200), nullable=True)
     ldap_bind_dn: Mapped[str | None] = mapped_column(String(300), nullable=True)
     ldap_bind_password: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)

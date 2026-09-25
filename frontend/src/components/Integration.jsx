@@ -279,6 +279,9 @@ function DirectoryPanel({ tenantId, role }) {
     const getter = src === "ldap" ? getLdapStatus : getEntraStatus;
     getter(tenantId).then((s) => {
       setSt(s);
+      // The server-wide connection's details stay out of the form: saving
+      // them back would make an incomplete copy this organisation "owns".
+      if (s.source === "server") return;
       if (src === "entra" && s.entra_tenant_id) setTenant(s.entra_tenant_id);
       if (src === "ldap") {
         if (s.ldap_uri) setUri(s.ldap_uri);
@@ -359,7 +362,8 @@ function DirectoryPanel({ tenantId, role }) {
           <div className={`int-status ${st.ok ? "ok" : "off"}`} style={{ marginBottom: 12 }}>
             {st.ok ? (source === "ldap" ? "● bound - directory reachable" : "● connected - directory reachable")
               : st.configured ? `○ configured but not reachable${st.error ? ": " + st.error : ""}`
-              : "○ not configured"}
+              : `○ not configured${st.error ? ": " + st.error : ""}`}
+            {st.source === "server" ? " (server-wide connection)" : ""}
           </div>
         )}
         {isAdmin && source === "entra" && (

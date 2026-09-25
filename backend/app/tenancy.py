@@ -1,0 +1,54 @@
+"""
+Which of the operator's server-wide integration settings a tenant may use
+(audit C4, finding N3).
+
+Server-wide env connections (GoPhish, Entra, LDAP) belong to the operator.
+They are only for the one tenant of a single-tenant install - with several,
+every tenant without its own would share the operator's account, and with
+it the campaigns or directory behind it. A tenant's own settings are all or
+nothing: none is ever completed from the server's, which sent the
+operator's password or key to wherever the tenant pointed its own URL.
+"""
+from __future__ import annotations
+
+from sqlalchemy.orm import object_session
+
+from app.config import settings
+from app.db import models as m
+
+
+def shared_refused(what: str) -> str:
+    return (f"This installation hosts more than one organisation, so the server-wide "
+            f"{what} connection is switched off. Enter your own under Integration -> {what}.")
+
+
+def is_only_tenant(tenant) -> bool:
+    """True when this tenant is the one and only tenant row of the install."""
+    tid = getattr(tenant, "id", None)
+    db = object_session(tenant) if isinstance(tenant, m.Tenant) else None
+    if db is not None:
+        return [r.id for r in db.query(m.Tenant.id).limit(2)] == [tid]
+    from app.db.base import SessionLocal
+    with SessionLocal() as s:
+        return [r.id for r in s.query(m.Tenant.id).limit(2)] == [tid]
+
+
+def own_or_server(tenant, fields, what: str) -> tuple[dict, str | None, str | None]:
+    """(values, source, problem) for a connection made of `fields` - one
+    (name, tenant attribute, settings attribute, label) per value. `source`
+    is "tenant", "server" or None when there is no usable connection."""
+    own = {n: getattr(tenant, attr, None) or "" for n, attr, _, _ in fields}
+    if any(own.values()):
+        missing = [label for n, _, _, label in fields if not own[n]]
+        if missing:
+            return own, None, f"{what} connection incomplete: set the {', '.join(missing)}"
+        return own, "tenant", None
+    blank = {n: "" for n in own}
+    # checked first, so a tenant of a shared install learns nothing about
+    # what the operator configured
+    if not is_only_tenant(tenant):
+        return blank, None, shared_refused(what)
+    server = {n: getattr(settings, env, "") or "" for n, _, env, _ in fields}
+    if not all(server.values()):
+        return blank, None, f"{what} connection is not set"
+    return server, "server", None
