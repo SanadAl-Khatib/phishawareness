@@ -107,7 +107,7 @@ Write-Host " Setup complete." -ForegroundColor Green
 Write-Host " Launch everything: double-click  Start-PhishAwareness.bat" -ForegroundColor White
 Write-Host "   API :8000   Console :5173   Portal :8100" -ForegroundColor DarkGray
 Write-Host " Database: SQLite, created automatically - no DB install needed." -ForegroundColor DarkGray
-Write-Host " (Optional) Postgres instead of SQLite:  docker compose up --build" -ForegroundColor DarkGray
+Write-Host " (Optional) Postgres instead of SQLite: copy .env.example to .env, fill in its secrets, then: docker compose up --build" -ForegroundColor DarkGray
 Write-Host "=====================================================" -ForegroundColor Cyan
 
 # The portal's background automation authenticates with a scoped service
