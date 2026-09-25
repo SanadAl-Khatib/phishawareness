@@ -13,6 +13,7 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [recomputing, setRecomputing] = useState(false);
+  const [notice, setNotice] = useState("");
 
   function handleSession(s) {
     setSession(s);
@@ -42,21 +43,25 @@ export default function App() {
   const canRecompute = ["super_admin", "org_admin", "operator"].includes(session.role);
   const canManage = ["super_admin", "org_admin", "operator"].includes(session.role);
 
+  // A 401 signs the user out (api.js); anything else is shown here - these
+  // two actions have no view of their own to report into (audit H18).
   async function doRecompute() {
     setRecomputing(true);
+    setNotice("");
     try {
       await recompute(tid);
       setSelected(null);
       setRefreshKey((k) => k + 1); // re-fetch the active view
-    } catch {
-      /* 401 handled globally; other errors surface in the views */
+    } catch (e) {
+      setNotice(`Recompute failed: ${e.message}`);
     } finally {
       setRecomputing(false);
     }
   }
 
   async function doExport() {
-    try { await downloadEmployeesCsv(tid); } catch { /* surfaced via alert below */ }
+    setNotice("");
+    try { await downloadEmployeesCsv(tid); } catch (e) { setNotice(`Export failed: ${e.message}`); }
   }
 
   return (
@@ -95,6 +100,12 @@ export default function App() {
       </header>
 
       <main className="main">
+        {notice && (
+          <div className="banner banner-error" role="alert">
+            {notice}{" "}
+            <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss">Dismiss</button>
+          </div>
+        )}
         {tab === "overview" && <Overview tenantId={tid} refreshKey={refreshKey} />}
         {tab === "people" && <People tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
         {tab === "trends" && <Trends tenantId={tid} refreshKey={refreshKey} />}
