@@ -19,3 +19,7 @@ dist/
 
 # Local agent/editor session state
 .claude/
+
+# Derived knowledge-graph output (the live graph is built one level up,
+# in the workspace's own graphify-out/, and is never tracked here)
+graphify-out/
