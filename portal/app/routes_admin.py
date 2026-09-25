@@ -6,6 +6,7 @@ the ticketing webhook, escalation settings, and view results.
 """
 from __future__ import annotations
 
+import logging
 import os
 from datetime import datetime, timezone
 
@@ -23,6 +24,7 @@ from app.security import make_admin_token, current_admin
 from app.sanitize import sanitize_html
 
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
+log = logging.getLogger(__name__)
 
 _ADMIN_ROLES = ("super_admin", "org_admin", "operator")
 _POLICY_DIR = os.path.join("data", "policies")
@@ -38,47 +40,62 @@ def _http_url_or_none(v):
 
 
 class AdminLoginIn(BaseModel):
+    """Email + password only. Which PhishAwareness vouches for the admin is
+    never taken from the request (audit C1): a caller who could choose it
+    could point it at a server that simply answers "super_admin"."""
     email: str
     password: str
-    base_url: str | None = None
 
 
-def _store_conn(db, base_url, tenant_id) -> None:
-    """Wires which PhishAwareness backend/tenant the portal talks to - NOT a
-    credential. The automation credential (pa_service_token) is configured
-    separately and explicitly via PUT /settings, never derived from an
-    admin's login (previously every delegated login silently overwrote the
-    stored automation password with whoever last signed in)."""
-    s = rem.ensure_setting(db)
-    s.pa_base_url = base_url
-    s.pa_tenant_id = tenant_id
-    s.updated_at = datetime.now(timezone.utc)
-    db.commit()
+def _bound_tenant(s: m.Setting) -> str | None:
+    """The one PhishAwareness tenant this portal serves: the Settings value,
+    else the PA_TENANT_ID boot default, else None (not claimed yet)."""
+    return (s.pa_tenant_id or settings.PA_TENANT_ID or "").strip() or None
 
 
 # --- admin auth (delegated to PhishAwareness) ---------------------------
 @router.post("/auth/login")
 def admin_login(body: AdminLoginIn, db: Session = Depends(get_db)):
-    base = (body.base_url or "").strip() or None
-    if not base:
-        s = db.query(m.Setting).filter_by(id="singleton").first()
-        base = (s.pa_base_url if s and s.pa_base_url else settings.PA_BASE_URL)
+    s = rem.ensure_setting(db)
+    # Server-side configuration only - the Settings screen or PA_BASE_URL.
+    # Signing in never changes it.
+    base = (s.pa_base_url or settings.PA_BASE_URL).rstrip("/")
+    email = body.email.strip()
     try:
-        info = pa.login_verify(base, body.email.strip(), body.password,
-                               settings.PA_VERIFY_TLS)
-    except pa.PAError as e:
-        raise HTTPException(401, str(e))
+        info = pa.login_verify(base, email, body.password, settings.PA_VERIFY_TLS)
+    # `from None`: the internal cause is logged in pa_client, never chained here
+    except pa.PAUnavailable:
+        raise HTTPException(503, "PhishAwareness is unavailable - try again shortly") from None
+    except pa.PAError:
+        raise HTTPException(401, "incorrect email or password") from None
+
     role = info.get("role")
     if role not in _ADMIN_ROLES:
         raise HTTPException(403, "this PhishAwareness account is not an admin/operator")
+
+    # The portal serves exactly one PhishAwareness tenant. A super_admin is
+    # platform-wide and may always sign in; anyone else must belong to the
+    # bound tenant. On a fresh portal the first admin to sign in claims it.
     tenant_id = info.get("tenant_id")
-    # wire which PhishAwareness backend/tenant this portal talks to; the
-    # automation credential itself is configured separately (see _store_conn)
-    _store_conn(db, base.rstrip("/"), tenant_id)
-    token = make_admin_token(body.email.strip(), tenant_id, role)
+    bound = _bound_tenant(s)
+    if role != "super_admin":
+        if not isinstance(tenant_id, str) or not tenant_id:
+            raise HTTPException(403, "this PhishAwareness account has no organisation")
+        if bound is None:
+            s.pa_tenant_id = bound = tenant_id
+            s.updated_at = datetime.now(timezone.utc)
+            db.commit()
+        elif tenant_id != bound:
+            # %r: the email is caller-supplied - never let it forge log lines
+            log.warning("admin login refused: %r belongs to tenant %r, "
+                        "this portal serves %r", email, tenant_id, bound)
+            raise HTTPException(
+                403, "this PhishAwareness account belongs to a different organisation")
+
+    token = make_admin_token(email, bound, role)
     return {"access_token": token, "token_type": "bearer",
-            "admin": {"email": body.email.strip(), "role": role,
-                      "tenant_id": tenant_id, "pa_base_url": base.rstrip("/")}}
+            "admin": {"email": email, "role": role, "tenant_id": bound,
+                      "pa_base_url": base}}
 
 
 # --- overview -----------------------------------------------------------

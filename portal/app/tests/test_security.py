@@ -8,8 +8,7 @@ from app.tests.conftest import auth
 
 def _admin_token(client):
     r = client.post("/api/portal/admin/auth/login",
-                    json={"email": "op@acme.test", "password": "x",
-                          "base_url": "http://pa.local"})
+                    json={"email": "op@acme.test", "password": "x"})
     return r.json()["access_token"]
 
 

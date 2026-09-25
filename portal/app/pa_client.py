@@ -8,14 +8,24 @@ separate, unrelated concern (see its own docstring).
 """
 from __future__ import annotations
 
+import logging
+
 import httpx
 
 from app.config import settings
 from app import models as m
 
+log = logging.getLogger(__name__)
+
 
 class PAError(Exception):
     pass
+
+
+class PAUnavailable(PAError):
+    """PhishAwareness could not be reached, or answered with something
+    unusable. The message is deliberately generic: login_verify()'s caller is
+    the unauthenticated admin login, which must not echo internal detail."""
 
 
 class PAConn:
@@ -48,17 +58,35 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> d
     This is unrelated to the service token above: it's a one-off check
     against PhishAwareness's own /auth/login, used only to authenticate an
     admin into the PORTAL's admin UI for their interactive session. Neither
-    the password nor a resulting PhishAwareness token is ever persisted."""
+    the password nor a resulting PhishAwareness token is ever persisted.
+
+    `base_url` must come from server-side configuration, never from the
+    request (audit C1). Failures are logged here in full and raised with
+    generic messages (audit M10): the caller is anonymous, and echoing the
+    address or the connection error would turn the login into a network
+    probe. Raises PAError for rejected credentials, PAUnavailable otherwise."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/login"
     try:
-        r = httpx.post(
-            f"{base_url.rstrip('/')}/api/v1/auth/login",
-            data={"username": email, "password": password},
-            timeout=10.0, verify=verify_tls)
-    except Exception as e:
-        raise PAError(f"cannot reach PhishAwareness at {base_url}: {e}")
-    if r.status_code != 200:
+        r = httpx.post(url, data={"username": email, "password": password},
+                       timeout=10.0, verify=verify_tls)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        log.warning("admin login: PhishAwareness unreachable at %s: %s", url, e)
+        raise PAUnavailable("PhishAwareness is unavailable") from e
+    if r.status_code in (400, 401, 403, 422):
         raise PAError("incorrect email or password")
-    return r.json()
+    if r.status_code != 200:
+        log.warning("admin login: PhishAwareness at %s answered HTTP %s",
+                    url, r.status_code)
+        raise PAUnavailable("PhishAwareness is unavailable")
+    try:
+        info = r.json()
+    except ValueError as e:
+        log.warning("admin login: non-JSON reply from %s", url)
+        raise PAUnavailable("PhishAwareness is unavailable") from e
+    if not isinstance(info, dict) or not isinstance(info.get("role"), str):
+        log.warning("admin login: unexpected reply shape from %s", url)
+        raise PAUnavailable("PhishAwareness is unavailable")
+    return info
 
 
 def _req(conn: PAConn, method: str, path: str, **kw):

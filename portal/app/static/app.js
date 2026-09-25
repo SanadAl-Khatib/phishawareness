@@ -315,7 +315,6 @@ const Adm = (() => {
       <div class="card" style="max-width:460px;margin:6vh auto">
         <h2>Administrator sign in</h2>
         <p class="muted small">Use your <b>PhishAwareness</b> operator/admin credentials - the portal verifies them against PhishAwareness.</p>
-        <label>PhishAwareness URL</label><input id="ab" value="http://127.0.0.1:8000">
         <label>Email</label><input id="ae" type="email" placeholder="operator@company.com">
         <label>Password</label><input id="ap" type="password">
         <div class="spacer"></div>
@@ -326,8 +325,10 @@ const Adm = (() => {
 
   async function doLogin(){
     try{
+      // email + password only: which PhishAwareness verifies them is the
+      // portal's own server-side setting, never something the browser picks
       const d=await App.api('/api/portal/admin/auth/login',{method:'POST',body:{
-        email:$id('ae').value.trim(), password:$id('ap').value, base_url:$id('ab').value.trim()}});
+        email:$id('ae').value.trim(), password:$id('ap').value}});
       App.state.adminToken=d.access_token; App.state.admin=d.admin;
       localStorage.setItem(App.K.adm,d.access_token);
       localStorage.setItem(App.K.admMeta,JSON.stringify(d.admin));

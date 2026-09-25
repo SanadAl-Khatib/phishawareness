@@ -26,8 +26,7 @@ def _onboarding_assignment(client, tok):
 
 def _admin_token(client):
     r = client.post("/api/portal/admin/auth/login",
-                    json={"email": "op@acme.test", "password": "x",
-                          "base_url": "http://pa.local"})
+                    json={"email": "op@acme.test", "password": "x"})
     assert r.status_code == 200, r.text
     return r.json()["access_token"]
 
