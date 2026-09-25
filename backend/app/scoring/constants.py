@@ -38,11 +38,21 @@ CD_CAP = 100                     # a single campaign cannot exceed this depth
 
 # --- Protective (reporting) behaviour ------------------------------------
 # Reporting a simulation is good behaviour and must move the score the
-# right way. Reporting before any click zeroes the compromise and applies
-# a small negative "protective credit" that pulls the decayed aggregate
-# down. Reporting after clicking dampens the accumulated depth.
+# right way. Reporting without having engaged with the lure zeroes the
+# compromise and applies a small negative "protective credit" that pulls
+# the decayed aggregate down. Reporting after (or around) any engagement
+# dampens the accumulated depth instead.
 REPORTED_AFTER_CLICK_MULTIPLIER = 0.4
-PROTECTIVE_CREDIT_R = -10.0      # applied as the campaign's severity risk when reported pre-click
+PROTECTIVE_CREDIT_R = -10.0      # applied as the campaign's severity risk when reported without engaging
+
+# Events that count as ENGAGING with a lure - anything past merely opening
+# the email. Not just "clicked": an attachment or chatbot lure compromises
+# without a click, so a report only earns the protective credit when none
+# of these happened (audit H2).
+ENGAGEMENT_EVENTS = frozenset({
+    "clicked", "dwell", "field_focus", "typed_no_submit", "submitted",
+    "download", "chatbot_turn", "chatbot_disclosure",
+})
 
 # --- Layer 2: tier difficulty coefficients -------------------------------
 # SEVERITY view (chosen): falling for the hardest, most realistic attack

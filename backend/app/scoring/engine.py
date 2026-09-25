@@ -69,7 +69,7 @@ class CampaignScore:
     campaign_risk_susceptibility: float    # r = CD * T (inverted)
     penetration_ratio: float               # 0..1
     reported: bool
-    reported_before_click: bool
+    reported_without_engagement: bool      # reported, and engaged with nothing
     breached: bool
     campaign_date: datetime
     reasons: list[str] = field(default_factory=list)
@@ -120,7 +120,11 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
 
     clicked = "clicked" in types
     reported = "reported" in types
-    reported_before_click = reported and not clicked
+    # Protective only if the report stands alone: an attachment or chatbot
+    # lure compromises without any click, and reporting first doesn't
+    # excuse a later submission (audit H2).
+    engaged = any(t in C.ENGAGEMENT_EVENTS for t in types)
+    reported_without_engagement = reported and not engaged
 
     # --- raw compromise depth (each stage counts once, except chatbot turns)
     cd = 0.0
@@ -169,18 +173,18 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
     cd = min(cd, C.CD_CAP)
 
     # --- protective / reporting adjustments
-    if reported_before_click:
+    if reported_without_engagement:
         cd = 0.0
-        reasons = ["reported the simulation before clicking (protective)"]
-    elif reported:  # reported after clicking -> dampen
+        reasons = ["reported the simulation without engaging with it (protective)"]
+    elif reported:  # reported, but also engaged -> dampen
         cd *= C.REPORTED_AFTER_CLICK_MULTIPLIER
-        reasons.append("later reported the simulation (partial credit)")
+        reasons.append("reported the simulation, but had also engaged with it (partial credit)")
 
     # --- Layer 2: tier coefficients
     t_sev = C.TIER_SEVERITY.get(ctx.tier, 1.0)
     t_sus = C.TIER_SUSCEPTIBILITY.get(ctx.tier, 1.0)
 
-    if reported_before_click:
+    if reported_without_engagement:
         r_sev = C.PROTECTIVE_CREDIT_R      # small negative pull on the aggregate
         r_sus = 0.0                        # not susceptible at all
     else:
@@ -205,7 +209,7 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
         campaign_risk_susceptibility=round(r_sus, 2),
         penetration_ratio=round(penetration, 3),
         reported=reported,
-        reported_before_click=reported_before_click,
+        reported_without_engagement=reported_without_engagement,
         breached=breached,
         campaign_date=_as_utc(ctx.campaign_date),
         reasons=reasons,
@@ -293,7 +297,10 @@ def score_employee(
     org_risk = hrs * role_sensitivity
 
     band = band_for(hrs)
-    worst = max(campaign_scores, key=lambda c: c.campaign_risk_severity)
+    # "Most damaging" = the campaign weighing most on the score TODAY (its
+    # decayed residual), not the worst raw severity - an old, faded failure
+    # must not be named over the recent one actually driving the HRS (M5).
+    worst = campaign_scores[residuals.index(max(residuals))]
     summary = (
         f"HRS {hrs:.0f}/100 ({band}); susceptibility {susceptibility:.0f}/100 "
         f"across {len(campaign_scores)} campaign(s). "
