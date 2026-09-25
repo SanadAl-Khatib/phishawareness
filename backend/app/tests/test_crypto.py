@@ -102,3 +102,108 @@ def test_tenant_secret_columns_round_trip_through_orm():
         assert t2.ldap_bind_password == "ldap-pw"
     finally:
         s2.close()
+
+
+# --- key rotation (audit H16) ----------------------------------------------
+from cryptography.fernet import Fernet  # noqa: E402
+from sqlalchemy.orm import Session  # noqa: E402
+
+from app.config import settings  # noqa: E402
+
+
+def _raw(tid):
+    with base.engine.connect() as c:
+        return c.execute(text("SELECT gophish_api_key, webhook_secret FROM tenants "
+                              "WHERE id = :id"), {"id": tid}).one()
+
+
+def test_a_rotated_key_still_reads_secrets_saved_under_the_old_one(monkeypatch):
+    old, new = settings.ENCRYPTION_KEY, Fernet.generate_key().decode()
+    with Session(base.engine) as s:
+        t = m.Tenant(name="Rotating", gophish_api_key="gp-old-key", webhook_secret="wh-old")
+        s.add(t)
+        s.commit()
+        tid = t.id
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", new)
+    with Session(base.engine) as s, pytest.raises(crypto.CryptoError):
+        s.get(m.Tenant, tid).gophish_api_key            # old key forgotten: unreadable
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", old)
+    with Session(base.engine) as s:
+        t = s.get(m.Tenant, tid)
+        assert (t.gophish_api_key, t.webhook_secret) == ("gp-old-key", "wh-old")
+        t.webhook_secret = "wh-new"                     # new writes use the new key
+        s.commit()
+    assert Fernet(new.encode()).decrypt(_raw(tid).webhook_secret.encode()) == b"wh-new"
+    with Session(base.engine) as s:                     # keep the next tests' keys apart
+        s.delete(s.get(m.Tenant, tid))
+        s.commit()
+
+
+def test_reencrypting_moves_every_secret_to_the_current_key(monkeypatch):
+    old, new = settings.ENCRYPTION_KEY, Fernet.generate_key().decode()
+    with Session(base.engine) as s:
+        t = m.Tenant(name="Re-keyed", gophish_api_key="gp-key", ldap_bind_password="ldap-pw")
+        s.add(t)
+        s.commit()
+        tid = t.id
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", new)
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", old)
+    with base.engine.begin() as c:
+        assert crypto.reencrypt_all(c) >= 2
+    with base.engine.begin() as c:
+        assert crypto.reencrypt_all(c) == 0             # nothing left under an old key
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", "")
+    with Session(base.engine) as s:
+        t = s.get(m.Tenant, tid)
+        assert (t.gophish_api_key, t.ldap_bind_password) == ("gp-key", "ldap-pw")
+
+
+def test_reencrypting_refuses_a_secret_no_configured_key_opens(monkeypatch):
+    stranger = Fernet(Fernet.generate_key()).encrypt(b"lost").decode()
+    with Session(base.engine) as s:
+        t = m.Tenant(name="Unknown key", gophish_api_key="gp-fine")
+        s.add(t)
+        s.commit()
+        tid = t.id
+    before = _raw(tid)
+    with base.engine.begin() as c:
+        c.execute(text("UPDATE tenants SET webhook_secret = :v WHERE id = :id"),
+                  {"v": stranger, "id": tid})
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", settings.ENCRYPTION_KEY)
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", Fernet.generate_key().decode())
+    with pytest.raises(crypto.CryptoError, match="tenants.webhook_secret"):
+        with base.engine.begin() as c:
+            crypto.reencrypt_all(c)
+    assert _raw(tid).gophish_api_key == before.gophish_api_key     # rolled back
+    with base.engine.begin() as c:
+        c.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": tid})
+
+
+def test_a_malformed_old_key_is_reported_clearly(monkeypatch):
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", "not-a-fernet-key")
+    with pytest.raises(crypto.CryptoError, match="ENCRYPTION_OLD_KEYS"):
+        crypto.encrypt("x")
+
+
+def test_the_rotation_script_rekeys_a_database(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+    backend = Path(__file__).resolve().parents[2]
+    old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    url = f"sqlite:///{(tmp_path / 'rekey.db').as_posix()}"
+    eng = create_engine(url, future=True)
+    base.Base.metadata.create_all(eng)
+    with eng.begin() as c:
+        c.execute(text("INSERT INTO tenants (id, name, created_at, gophish_api_key) "
+                       "VALUES ('t1', 'T', '2026-01-01 00:00:00', :k)"),
+                  {"k": Fernet(old.encode()).encrypt(b"gp-secret").decode()})
+    env = {**os.environ, "DATABASE_URL": url, "ENCRYPTION_KEY": new,
+           "ENCRYPTION_OLD_KEYS": old}
+    run = subprocess.run([sys.executable, "scripts/rotate_encryption_key.py"], cwd=backend,
+                         env=env, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+    assert "re-encrypted 1 stored secret" in run.stdout
+    with eng.connect() as c:
+        stored = c.execute(text("SELECT gophish_api_key FROM tenants")).scalar()
+    assert Fernet(new.encode()).decrypt(stored.encode()) == b"gp-secret"

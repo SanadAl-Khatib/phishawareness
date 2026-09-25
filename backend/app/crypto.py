@@ -13,14 +13,16 @@ ciphertext.
 Fernet (symmetric, authenticated) is used rather than a bespoke scheme
 because it's a reviewed, standard construction with no configuration
 footguns (fixed algorithm, built-in integrity check, key rotation via
-MultiFernet if ever needed) - appropriate for "protect this at rest without
+MultiFernet - ENCRYPTION_OLD_KEYS + scripts/rotate_encryption_key.py, audit
+H16) - appropriate for "protect this at rest without
 standing up a secrets manager," which is the stated scope here (see
 SECURITY.md).
 """
 
 from __future__ import annotations
 
-from cryptography.fernet import Fernet, InvalidToken
+import sqlalchemy as sa
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from sqlalchemy import Text
 from sqlalchemy.types import TypeDecorator
 
@@ -37,8 +39,20 @@ class CryptoError(Exception):
     pass
 
 
-def _fernet() -> Fernet:
-    return Fernet(settings.ENCRYPTION_KEY.encode())
+def _fernet() -> MultiFernet:
+    """Encrypts with ENCRYPTION_KEY; also decrypts with every key listed in
+    ENCRYPTION_OLD_KEYS, so the key can be rotated without breaking stored
+    secrets (audit H16). `reencrypt_all` then moves them to the new key."""
+    keys = [("ENCRYPTION_KEY", settings.ENCRYPTION_KEY)] + [
+        ("ENCRYPTION_OLD_KEYS", k.strip())
+        for k in (settings.ENCRYPTION_OLD_KEYS or "").split(",") if k.strip()]
+    fernets = []
+    for name, key in keys:
+        try:
+            fernets.append(Fernet(key.encode()))
+        except ValueError as e:
+            raise CryptoError(f"{name} holds a value that is not a Fernet key") from e
+    return MultiFernet(fernets)
 
 
 def looks_encrypted(value: str | None) -> bool:
@@ -73,6 +87,49 @@ def decrypt(value: str | None) -> str | None:
         raise CryptoError(
             "failed to decrypt a stored secret - ENCRYPTION_KEY may have "
             "changed since it was saved") from e
+
+
+def reencrypt_all(conn) -> int:
+    """Re-encrypt every stored secret under the current ENCRYPTION_KEY (and
+    encrypt any legacy plaintext), reading the raw column values so nothing
+    passes through application code. Returns how many values changed; run it
+    after adding the old key to ENCRYPTION_OLD_KEYS, then drop the old key.
+    See scripts/rotate_encryption_key.py."""
+    from app.db import models  # noqa: F401  (registers every table on Base)
+    from app.db.base import Base
+    f = _fernet()
+    current = Fernet(settings.ENCRYPTION_KEY.encode())
+    changed = 0
+    for table in Base.metadata.sorted_tables:
+        cols = [c.name for c in table.columns if isinstance(c.type, EncryptedSecret)]
+        if not cols:
+            continue
+        rows = conn.execute(sa.text(
+            f"SELECT id, {', '.join(cols)} FROM {table.name}")).mappings().all()
+        for row in rows:
+            for col in cols:
+                value = row[col]
+                if not value:
+                    continue
+                if not looks_encrypted(value):
+                    new = current.encrypt(value.encode()).decode()
+                else:
+                    try:
+                        current.decrypt(value.encode())
+                        continue                        # already under the current key
+                    except InvalidToken:
+                        pass
+                    try:
+                        new = f.rotate(value.encode()).decode()
+                    except InvalidToken as e:
+                        raise CryptoError(
+                            f"{table.name}.{col} (id {row['id']}) was saved under a key that "
+                            "is neither ENCRYPTION_KEY nor listed in ENCRYPTION_OLD_KEYS; "
+                            "nothing was changed") from e
+                conn.execute(sa.text(f"UPDATE {table.name} SET {col} = :v WHERE id = :id"),
+                             {"v": new, "id": row["id"]})
+                changed += 1
+    return changed
 
 
 class EncryptedSecret(TypeDecorator):

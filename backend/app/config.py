@@ -34,6 +34,10 @@ class Settings:
     # Never the dev default in production (see encryption_key_is_default()).
     ENCRYPTION_KEY: str = os.getenv(
         "ENCRYPTION_KEY", "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM=")
+    # Previous encryption keys, comma-separated: still accepted for reading
+    # so ENCRYPTION_KEY can be rotated; scripts/rotate_encryption_key.py
+    # re-encrypts everything, after which they can be removed.
+    ENCRYPTION_OLD_KEYS: str = os.getenv("ENCRYPTION_OLD_KEYS", "")
     # HMAC secret for the GoPhish webhook. Empty = signatures not verified (dev).
     GOPHISH_WEBHOOK_SECRET: str = os.getenv("GOPHISH_WEBHOOK_SECRET", "")
     # Spam-guard token for the public beacon endpoint. Empty = accept unsigned (dev).
