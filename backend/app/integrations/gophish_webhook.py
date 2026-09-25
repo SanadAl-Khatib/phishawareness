@@ -42,6 +42,7 @@ from app.logging_config import get_logger
 log = get_logger(__name__)
 
 _BAD_SIGNATURE = "invalid GoPhish webhook signature"
+_MAX_BODY = 256 * 1024
 
 router = APIRouter(prefix="/api/v1/integrations/gophish", tags=["integrations"])
 
@@ -95,7 +96,15 @@ async def gophish_webhook(
     # The raw body is needed for the HMAC check; everything after reading it
     # is blocking database work, run in the threadpool so a slow write (e.g.
     # waiting on SQLite's lock during a sync) never stalls the event loop.
-    body = await request.body()
+    # Anyone can post here, so the body is capped before it is read in full
+    # (a GoPhish event is a few hundred bytes).
+    if int(request.headers.get("content-length") or 0) > _MAX_BODY:
+        raise HTTPException(413, "payload too large")
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > _MAX_BODY:
+            raise HTTPException(413, "payload too large")
     return await run_in_threadpool(_ingest, body, tenant_id, x_gophish_signature, db)
 
 

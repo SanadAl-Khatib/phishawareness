@@ -122,13 +122,31 @@ def test_rate_limiting_is_on_by_default_in_production(monkeypatch):
     assert settings.rate_limit() == 7                  # an explicit value always wins
 
 
-def test_the_signed_webhook_is_not_rate_limited(client, monkeypatch):
-    # GoPhish posts every event from one address; a per-IP cap would drop
-    # real events in a busy campaign. The webhook is signed; the beacon is not.
+def test_each_endpoint_group_has_its_own_budget(client, monkeypatch):
+    # GoPhish posts every event from one address and a landing page fires
+    # several beacons per visit, often from employees sharing one NAT
+    # address - so those budgets are 50x and 10x the login one.
     tid = _tenant(client)
-    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 2)
-    assert [_webhook(client, tid, SHARED_SECRET).status_code for _ in range(4)] == [200] * 4
-    assert 429 in [_beacon(client, tid, SHARED_TOKEN).status_code for _ in range(4)]
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
+    beacons = [_beacon(client, tid, SHARED_TOKEN).status_code for _ in range(11)]
+    assert beacons[:10] == [202] * 10 and beacons[10] == 429
+    assert [_webhook(client, tid, SHARED_SECRET).status_code for _ in range(12)] == [200] * 12
+    login = [client.post("/api/v1/auth/login", data={"username": "x@y.z", "password": "n"})
+             .status_code for _ in range(2)]
+    assert login == [401, 429]                         # its own bucket, not the beacon's
+
+
+def test_idle_addresses_are_forgotten():
+    ratelimit._hits.update({("login", f"10.0.{i // 250}.{i % 250}"): [0.0] for i in range(20)})
+    ratelimit._prune(now=1_000.0)
+    assert not ratelimit._hits
+
+
+def test_an_oversized_webhook_body_is_refused_unread(client):
+    tid = _tenant(client)
+    big = b'{"x": "' + b"a" * 300_000 + b'"}'
+    r = client.post(WEBHOOK.format(tid), content=big, headers={"Content-Type": "application/json"})
+    assert r.status_code == 413
 
 
 # --- login timing ----------------------------------------------------------

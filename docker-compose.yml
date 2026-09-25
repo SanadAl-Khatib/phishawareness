@@ -41,8 +41,13 @@ services:
       USE_ALEMBIC: ${USE_ALEMBIC:-}
       HRS_AGGREGATION: ${HRS_AGGREGATION:-blend}
       HRS_BLEND_ALPHA: ${HRS_BLEND_ALPHA:-0.5}
+      # addresses of a reverse proxy whose X-Forwarded-For uvicorn may trust;
+      # without it every client shares the proxy's address in rate limits
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+    # this machine only by default (development endpoints included); set
+    # API_BIND=0.0.0.0 in .env to publish it behind your proxy
     ports:
-      - "8000:8000"
+      - "${API_BIND:-127.0.0.1}:8000:8000"
     depends_on:
       db:
         condition: service_healthy

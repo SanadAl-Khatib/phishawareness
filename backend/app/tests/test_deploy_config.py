@@ -38,3 +38,9 @@ def test_postgres_credentials_come_from_env_and_stay_local():
     assert db["ports"] == ["127.0.0.1:5432:5432"]
     url = _services()["backend"]["environment"]["DATABASE_URL"]
     assert "${POSTGRES_PASSWORD:?" in url and "${POSTGRES_USER" in url
+
+
+def test_the_api_is_local_by_default_and_proxy_aware():
+    backend = _services()["backend"]
+    assert backend["ports"] == ["${API_BIND:-127.0.0.1}:8000:8000"]
+    assert backend["environment"]["FORWARDED_ALLOW_IPS"] == "${FORWARDED_ALLOW_IPS:-127.0.0.1}"

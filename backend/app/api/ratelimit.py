@@ -1,8 +1,10 @@
 """
-Lightweight per-IP rate limiting for login and the public landing-page
-beacon. Fixed 60-second window, in-memory, dependency-free. On by default in
-production (60/min, audit M14), off elsewhere unless RATE_LIMIT_PER_MINUTE is
-set. For multi-node deployments swap the in-memory store for Redis - the
+Lightweight per-IP rate limiting for login, the public landing-page beacon
+and the GoPhish webhook, each with its own budget. Fixed 60-second window,
+in-memory, dependency-free. On by default in production (login 60/min,
+audit M14), off elsewhere unless RATE_LIMIT_PER_MINUTE is set. Behind a
+reverse proxy, uvicorn must trust its X-Forwarded-For (FORWARDED_ALLOW_IPS),
+or every client shares the proxy's address. For multi-node deployments swap the in-memory store for Redis - the
 middleware boundary stays the same.
 """
 from __future__ import annotations
@@ -15,13 +17,17 @@ from starlette.responses import JSONResponse
 
 from app.config import settings
 
-# Only login and the public beacon are limited; the authenticated
-# dashboard/manage API is protected by JWT + RBAC and used interactively. The
-# GoPhish webhook is signed and arrives from ONE address - the GoPhish
-# server - so a per-IP cap would drop real events in a busy campaign.
-LIMITED_PREFIXES = ("/api/v1/auth/login", "/api/v1/integrations/beacon/")
+# Limited endpoint groups and their budget as a multiple of the login one.
+# The authenticated dashboard/manage API is protected by JWT + RBAC and used
+# interactively. A landing page fires several beacons per visit, often from
+# employees sharing one NAT address; GoPhish posts every webhook event from
+# its single address - so those budgets are far larger, but still bounded.
+GROUPS = (("/api/v1/auth/login", "login", 1),
+          ("/api/v1/integrations/beacon/", "beacon", 10),
+          ("/api/v1/integrations/gophish/", "webhook", 50))
+_PRUNE_AT = 10_000                     # tracked addresses before idle ones are dropped
 
-_hits: dict[str, list[float]] = defaultdict(list)
+_hits: dict[tuple[str, str], list[float]] = defaultdict(list)
 
 
 def _reset() -> None:
@@ -29,16 +35,29 @@ def _reset() -> None:
     _hits.clear()
 
 
+def _prune(now: float) -> None:
+    """Forget addresses with no hit in the last minute, so the table can't
+    grow without bound (e.g. rotating IPv6 source addresses)."""
+    cutoff = now - 60.0
+    for key in [k for k, window in _hits.items() if not window or window[-1] <= cutoff]:
+        del _hits[key]
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
-        limit = settings.rate_limit()
-        if limit and any(request.url.path.startswith(p) for p in LIMITED_PREFIXES):
+        base = settings.rate_limit()
+        group = next(((name, factor) for prefix, name, factor in GROUPS
+                      if request.url.path.startswith(prefix)), None)
+        if base and group:
+            name, factor = group
             ip = request.client.host if request.client else "unknown"
             now = time.time()
-            window = _hits[ip]
+            if len(_hits) > _PRUNE_AT:
+                _prune(now)
+            window = _hits[(name, ip)]
             cutoff = now - 60.0
             window[:] = [t for t in window if t > cutoff]
-            if len(window) >= limit:
+            if len(window) >= base * factor:
                 return JSONResponse(
                     {"detail": "rate limit exceeded - try again shortly"},
                     status_code=429,
