@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { listRoster, createEmployee, deleteEmployee, importRoster } from "../api.js";
+import { listRoster, createEmployee, deleteEmployee, importRoster, updateEmployee } from "../api.js";
 
 const SENIORITY = ["", "Staff", "Manager", "Director", "Exec"];
 const blank = { full_name: "", email: "", department: "", job_title: "", manager_email: "", seniority_level: "" };
@@ -41,6 +41,18 @@ export default function ManageRoster({ tenantId }) {
         + (res.errors?.length ? ` First issues: ${res.errors.slice(0, 3).join("; ")}` : ""));
       setShowImport(false); load();
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+
+  // Departed people (set by directory sync, or here) keep their history but
+  // drop out of scores, dashboards, targeting and the portal.
+  async function setActive(e, active) {
+    if (!active && !window.confirm(`Mark ${e.full_name} as departed? Their history is kept, but they leave scores, dashboards and targeting.`)) return;
+    setBusy(true); setErr(""); setOk("");
+    try {
+      await updateEmployee(tenantId, e.id, { active });
+      setOk(active ? `${e.full_name} is active again - recompute to score them.` : `${e.full_name} marked as departed.`);
+      load();
+    } catch (x) { setErr(x.message); } finally { setBusy(false); }
   }
 
   async function remove(eid, name) {
@@ -117,12 +129,15 @@ export default function ManageRoster({ tenantId }) {
             <tbody>
               {rows.map((e) => (
                 <tr key={e.id}>
-                  <td className="name">{e.full_name}</td>
+                  <td className="name">{e.full_name}{e.active === false && <span className="chip" style={{ marginLeft: 6 }}>inactive</span>}</td>
                   <td className="dim mono" style={{ fontSize: 12 }}>{e.email}</td>
                   <td className="dim">{e.department}</td>
                   <td className="dim">{e.job_title}</td>
                   <td className="dim">{e.seniority_level || "-"}</td>
                   <td className="actions">
+                    <button className="btn btn-xs" disabled={busy} onClick={() => setActive(e, e.active === false)}>
+                      {e.active === false ? "Reactivate" : "Mark departed"}
+                    </button>
                     <button className="btn btn-xs btn-danger" onClick={() => remove(e.id, e.full_name)}>Remove</button>
                   </td>
                 </tr>

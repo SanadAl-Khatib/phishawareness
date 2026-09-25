@@ -173,31 +173,37 @@ def _old_schema_db_with_duplicates(tmp_path, monkeypatch):
         s.flush()
         camp = m.Campaign(tenant_id=tenant.id, name="Old campaign", tier=2,
                           attack_vector=m.AttackVector.credential_harvest)
-        oldest = m.Employee(tenant_id=tenant.id, full_name="Kim Oldest",
-                            email="kim@corp.test", department="Finance",
-                            job_title="Analyst", created_at=t0)
-        newer = m.Employee(tenant_id=tenant.id, full_name="Kim Newer",
-                           email="Kim@Corp.TEST", department="Sales",
-                           job_title="Lead", created_at=t0 + timedelta(days=30))
+        s.add(camp)
+        s.flush()
+        # employees as the older schema holds them (the model has grown since);
         # the newer duplicate goes in FIRST, so keeping "the first row" would
         # fail this test - only ordering by created_at passes it
-        s.add_all([camp, newer, oldest])
-        s.flush()
+        people = (("emp-newer", "Kim Newer", "Kim@Corp.TEST", "Sales", "Lead",
+                   t0 + timedelta(days=30)),
+                  ("emp-oldest", "Kim Oldest", "kim@corp.test", "Finance", "Analyst", t0))
+        for emp_id, name, email, dept, title, created in people:
+            s.execute(text(
+                "INSERT INTO employees (id, tenant_id, full_name, email, department, "
+                "job_title, created_at, needs_inperson_awareness) "
+                "VALUES (:i, :t, :n, :e, :d, :j, :c, 0)"),
+                {"i": emp_id, "t": tenant.id, "n": name, "e": email, "d": dept,
+                 "j": title, "c": created.strftime("%Y-%m-%d %H:%M:%S.%f")})
+        oldest, newer = "emp-oldest", "emp-newer"
         s.add_all([
             m.InteractionEvent(tenant_id=tenant.id, campaign_id=camp.id,
-                               employee_id=newer.id, event_type=m.EventType.clicked),
-            m.EmployeeScoreRow(tenant_id=tenant.id, employee_id=newer.id, hrs=15.0,
+                               employee_id=newer, event_type=m.EventType.clicked),
+            m.EmployeeScoreRow(tenant_id=tenant.id, employee_id=newer, hrs=15.0,
                                hrs_band="Low", susceptibility_index=21.0, org_risk=15.0),
         ])
         # campaign_targets as the older schema holds them (no gophish_rid yet)
-        for n, emp_id in enumerate((oldest.id, newer.id)):
+        for n, emp_id in enumerate((oldest, newer)):
             s.execute(text(
                 "INSERT INTO campaign_targets (id, tenant_id, campaign_id, employee_id, "
                 "assigned_vector, effective_tier) VALUES (:i, :t, :c, :e, 'credential_harvest', 2)"),
                 {"i": f"target-{n}", "t": tenant.id, "c": camp.id, "e": emp_id})
         s.commit()
         ids = {"tenant": tenant.id, "campaign": camp.id,
-               "oldest": oldest.id, "newer": newer.id}
+               "oldest": oldest, "newer": newer}
     return cfg, eng, ids
 
 
@@ -241,6 +247,7 @@ def test_startup_keeps_the_oldest_of_each_duplicate_without_alembic(tmp_path, mo
     _, eng, ids = _old_schema_db_with_duplicates(tmp_path, monkeypatch)
     merges = ensure_roster_integrity(eng)
     assert [mg["kept"] for mg in merges] == [ids["oldest"]]
+    base.init_db(eng)                                  # the rest of that startup
     _assert_merged_into_oldest(eng, ids)
     assert ensure_roster_integrity(eng) == []          # idempotent on every boot
 

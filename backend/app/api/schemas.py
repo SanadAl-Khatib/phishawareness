@@ -241,6 +241,7 @@ class EmployeeUpdate(BaseModel):
     seniority_level: Optional[str] = None
     office_location: Optional[str] = None
     primary_tools: Optional[str] = None
+    active: Optional[bool] = None       # False = departed (audit M6)
 
     @field_validator("seniority_level")
     @classmethod
@@ -270,6 +271,7 @@ class EmployeeOut(BaseModel):
     seniority_level: Optional[str] = None
     office_location: Optional[str] = None
     primary_tools: Optional[str] = None
+    active: bool = True
 
 
 class ImportResult(BaseModel):

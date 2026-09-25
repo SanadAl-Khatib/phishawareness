@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text,
 )
+from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -176,6 +177,7 @@ class Employee(Base):
     # same object, or switching a database to Alembic breaks.
     __table_args__ = (
         Index("uq_employees_tenant_email", "tenant_id", "email", unique=True),
+        Index("uq_employees_tenant_directory_id", "tenant_id", "directory_id", unique=True),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
@@ -202,6 +204,16 @@ class Employee(Base):
     #   surfaced as a badge and used to raise an external ticket.
     risk_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
     needs_inperson_awareness: Mapped[bool] = mapped_column(Boolean, default=False)
+    # --- lifecycle (audit M6) ---
+    # directory_id: the directory's own stable id for this person (Entra
+    #   object id, AD objectGUID) - a changed email updates the same record.
+    # active: False once the directory no longer lists the person (or their
+    #   account is disabled). History stays; they drop out of scores,
+    #   dashboards, targeting and the portal until they are active again.
+    directory_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,
+                                         server_default=sa_true())
+    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     inperson_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
     inperson_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

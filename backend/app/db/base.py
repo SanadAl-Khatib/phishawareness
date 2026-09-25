@@ -67,11 +67,12 @@ def init_db(bind=None):
     oldest record first) to such databases, and is a no-op afterwards."""
     from app.db import models  # noqa: F401  (ensure models are imported)
     from app.db.maintenance import (
-        ensure_audit_tenant_fk, ensure_recipient_binding, ensure_roster_integrity,
-        ensure_score_cache_unique)
+        ensure_audit_tenant_fk, ensure_employee_lifecycle, ensure_recipient_binding,
+        ensure_roster_integrity, ensure_score_cache_unique)
     bind = bind or engine
     Base.metadata.create_all(bind=bind)
     ensure_roster_integrity(bind)
     ensure_recipient_binding(bind)
     ensure_score_cache_unique(bind)
     ensure_audit_tenant_fk(bind)
+    ensure_employee_lifecycle(bind)

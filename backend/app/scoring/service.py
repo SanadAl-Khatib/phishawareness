@@ -116,7 +116,9 @@ def score_tenant_from_db(session, tenant_id: str,
                  session.query(Campaign).filter_by(tenant_id=tenant_id).all()}
     targets = {(t.campaign_id, t.employee_id): t for t in
                session.query(CampaignTarget).filter_by(tenant_id=tenant_id).all()}
-    employees = session.query(Employee).filter_by(tenant_id=tenant_id).all()
+    # Departed people (audit M6) keep their events but drop out of scoring,
+    # and so out of every dashboard and the portal's feed.
+    employees = session.query(Employee).filter_by(tenant_id=tenant_id, active=True).all()
     employees_by_id = {e.id: e for e in employees}
 
     grouped: dict[tuple[str, str], list[Event]] = defaultdict(list)
@@ -134,7 +136,7 @@ def score_tenant_from_db(session, tenant_id: str,
     for (emp_id, cid), events in grouped.items():
         tgt = targets.get((cid, emp_id))
         camp = campaigns.get(cid)
-        if camp is None:
+        if camp is None or emp_id not in employees_by_id:
             continue
         # Score the campaign as it is NOW - an edit in Manage (the sync links
         # campaigns with default tier/vector to refine there) or a manager

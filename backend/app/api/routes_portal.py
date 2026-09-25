@@ -134,7 +134,7 @@ def portal_list_employees(tenant_id: str, db: Session = Depends(get_db),
                           tenant: m.Tenant = Depends(require_portal_token)):
     """Every employee's current score + portal marks. The portal's periodic
     pull to decide who needs remediation."""
-    emps = db.query(m.Employee).filter_by(tenant_id=tenant_id).all()
+    emps = db.query(m.Employee).filter_by(tenant_id=tenant_id, active=True).all()   # M6
     return [_signal(db, tenant_id, e) for e in emps]
 
 

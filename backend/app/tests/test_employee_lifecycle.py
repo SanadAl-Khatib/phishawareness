@@ -1,0 +1,171 @@
+"""
+Regression tests for people leaving or being renamed in the directory
+(audit finding M6).
+
+Directory sync only ever added or updated people: someone who left stayed
+in the roster, in the scores and in GoPhish targeting forever, and a changed
+email address became a second person with none of the first one's history.
+Departed people are now marked inactive (history kept, hidden from scores,
+dashboards, targeting and the portal), matched by the directory's own
+stable id so a rename updates the same record.
+"""
+import os
+
+os.environ["DATABASE_URL"] = "sqlite://"
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+import app.db.base as base
+base.engine = create_engine(
+    "sqlite://", connect_args={"check_same_thread": False},
+    poolclass=StaticPool, future=True)
+base.SessionLocal.configure(bind=base.engine)
+
+from app.main import app  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.db import models as m  # noqa: E402
+from app.db.base import init_db  # noqa: E402
+from app.integrations import entra, ldap_dir  # noqa: E402
+from app.integrations import gophish_admin as gpa  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def client():
+    init_db()
+    return TestClient(app)
+
+
+@pytest.fixture
+def org(client):
+    body = client.post("/api/v1/seed/synthetic",
+                       json={"n_employees": 5, "n_campaigns": 1, "seed": 31}).json()
+    u = next(u for u in body["demo_users"] if u["role"] == "org_admin")
+    tok = client.post("/api/v1/auth/login", data={
+        "username": u["email"], "password": u["password"]}).json()["access_token"]
+    return body["tenant_id"], {"Authorization": f"Bearer {tok}"}
+
+
+def _people(*rows):
+    """Entra users: (object id, email[, enabled])."""
+    return [{"id": r[0], "displayName": r[1].split("@")[0].title(), "mail": r[1],
+             "department": "Ops", "jobTitle": "Analyst",
+             "accountEnabled": r[2] if len(r) > 2 else True} for r in rows]
+
+
+def _sync(client, org, monkeypatch, users):
+    tid, h = org
+    monkeypatch.setattr(entra, "fetch_users", lambda tenant, limit=None: users)
+    r = client.post(f"/api/v1/tenants/{tid}/manage/integration/entra/sync", headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _emp(tid, email):
+    with Session(base.engine) as s:
+        return s.query(m.Employee).filter_by(tenant_id=tid, email=email).one_or_none()
+
+
+def _others_active(tid):
+    """The synthetic roster - never synced from a directory."""
+    with Session(base.engine) as s:
+        return all(e.active for e in s.query(m.Employee).filter_by(tenant_id=tid)
+                   if e.directory_id is None)
+
+
+def test_people_gone_from_the_directory_become_inactive(client, org, monkeypatch):
+    tid, _ = org
+    _sync(client, org, monkeypatch, _people(("o1", "ann@acme.io"), ("o2", "bob@acme.io")))
+    out = _sync(client, org, monkeypatch, _people(("o1", "ann@acme.io")))
+    assert out["deactivated"] == 1
+    bob = _emp(tid, "bob@acme.io")
+    assert bob.active is False and bob.deactivated_at is not None
+    assert _emp(tid, "ann@acme.io").active is True
+    assert _others_active(tid)                     # CSV/manual people are never touched
+
+    out = _sync(client, org, monkeypatch, _people(("o1", "ann@acme.io"), ("o2", "bob@acme.io")))
+    assert out["reactivated"] == 1
+    bob = _emp(tid, "bob@acme.io")
+    assert bob.active is True and bob.deactivated_at is None
+
+
+def test_a_disabled_account_counts_as_departed(client, org, monkeypatch):
+    tid, _ = org
+    _sync(client, org, monkeypatch, _people(("o5", "cat@acme.io"), ("o6", "dan@acme.io")))
+    _sync(client, org, monkeypatch, _people(("o5", "cat@acme.io"), ("o6", "dan@acme.io", False)))
+    assert _emp(tid, "dan@acme.io").active is False
+    _sync(client, org, monkeypatch, _people(("o7", "eve@acme.io", False)))
+    assert _emp(tid, "eve@acme.io") is None        # never added only to be hidden
+
+
+def test_an_empty_directory_answer_deactivates_nobody(client, org, monkeypatch):
+    tid, _ = org
+    _sync(client, org, monkeypatch, _people(("o8", "fay@acme.io")))
+    assert _sync(client, org, monkeypatch, [])["deactivated"] == 0
+    assert _emp(tid, "fay@acme.io").active is True
+
+
+def test_a_renamed_address_keeps_the_same_person(client, org, monkeypatch):
+    tid, _ = org
+    _sync(client, org, monkeypatch, _people(("o9", "gus@acme.io")))
+    gus = _emp(tid, "gus@acme.io")
+    with Session(base.engine) as s:
+        camp = s.query(m.Campaign).filter_by(tenant_id=tid).first()
+        s.add(m.InteractionEvent(tenant_id=tid, campaign_id=camp.id, employee_id=gus.id,
+                                 event_type=m.EventType.clicked))
+        s.commit()
+    out = _sync(client, org, monkeypatch, _people(("o9", "gus.new@acme.io")))
+    assert out["renamed"] == 1 and out["created"] == 0
+    assert _emp(tid, "gus@acme.io") is None
+    renamed = _emp(tid, "gus.new@acme.io")
+    assert renamed.id == gus.id
+    with Session(base.engine) as s:
+        assert s.query(m.InteractionEvent).filter_by(employee_id=gus.id).count() == 1
+
+
+def test_inactive_people_are_hidden_but_not_deleted(client, org, monkeypatch):
+    tid, h = org
+    _sync(client, org, monkeypatch, _people(("p1", "hal@acme.io"), ("p2", "ivy@acme.io")))
+    _sync(client, org, monkeypatch, _people(("p1", "hal@acme.io")))
+    ivy = _emp(tid, "ivy@acme.io")
+    assert client.post(f"/api/v1/tenants/{tid}/recompute", headers=h).status_code == 200
+    with Session(base.engine) as s:
+        assert s.query(m.EmployeeScoreRow).filter_by(employee_id=ivy.id).count() == 0
+        t = s.get(m.Tenant, tid)
+        t.portal_service_token, t.gophish_api_key = "portal-tok", "gp-key"
+        s.commit()
+
+    board = client.get(f"/api/v1/tenants/{tid}/dashboard/employees", headers=h).json()
+    assert ivy.id not in str(board)
+    portal = client.get(f"/api/v1/tenants/{tid}/portal/employees",
+                        headers={"X-Portal-Token": "portal-tok"}).json()
+    assert "ivy@acme.io" not in {e["email"] for e in portal}
+    export = client.get(f"/api/v1/tenants/{tid}/manage/export/employees.csv", headers=h).text
+    assert "ivy@acme.io" not in export
+
+    pushed = {}
+    monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "*")
+    monkeypatch.setattr(gpa, "_request", lambda b, k, method, path, body=None, verify=True:
+                        pushed.update(body or {}) or ([] if method == "GET" else {"id": 1}))
+    assert client.post(f"/api/v1/tenants/{tid}/manage/integration/gophish/groups/from-roster",
+                       headers=h, json={"name": "Everyone"}).status_code == 200
+    assert "ivy@acme.io" not in {t["email"] for t in pushed["targets"]}
+
+    roster = {e["email"]: e for e in client.get(
+        f"/api/v1/tenants/{tid}/manage/employees", headers=h).json()}
+    assert roster["ivy@acme.io"]["active"] is False          # still in Manage
+    r = client.patch(f"/api/v1/tenants/{tid}/manage/employees/{ivy.id}", headers=h,
+                     json={"active": True})
+    assert r.status_code == 200 and r.json()["active"] is True
+
+
+def test_ldap_reads_the_object_guid_and_disabled_flag():
+    row = ldap_dir._map({"mail": "jo@corp.local", "displayName": "Jo",
+                         "objectGUID": b"\x01\x02\xab", "userAccountControl": 514})
+    assert row["directory_id"] == "0102ab" and row["enabled"] is False
+    row = ldap_dir._map({"mail": "kim@corp.local", "objectGUID": "{1234-abcd}",
+                         "userAccountControl": "512"})
+    assert row["directory_id"] == "{1234-abcd}" and row["enabled"] is True

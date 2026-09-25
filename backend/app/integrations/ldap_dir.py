@@ -24,7 +24,9 @@ class LdapError(Exception):
 
 # AD attributes we read (metadata only).
 _ATTRS = ["displayName", "mail", "userPrincipalName", "department", "title",
-          "physicalDeliveryOfficeName", "sAMAccountName"]
+          "physicalDeliveryOfficeName", "sAMAccountName", "objectGUID",
+          "userAccountControl"]
+_ACCOUNT_DISABLED = 0x2       # userAccountControl ACCOUNTDISABLE
 
 
 DEFAULT_USER_FILTER = "(&(objectClass=user)(objectCategory=person))"
@@ -119,7 +121,23 @@ def _map(e: dict) -> dict:
         "job_title": e.get("title") or "Employee",
         "office_location": e.get("physicalDeliveryOfficeName"),
         "seniority_level": _seniority(e.get("title")),
+        "directory_id": _guid(e.get("objectGUID")),
+        "enabled": not (_int(e.get("userAccountControl")) & _ACCOUNT_DISABLED),
     }
+
+
+def _guid(v) -> str | None:
+    """objectGUID arrives as raw bytes, or already formatted as text."""
+    if isinstance(v, (bytes, bytearray)):
+        return v.hex() or None
+    return str(v) if v else None
+
+
+def _int(v) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return 0
 
 
 def preview(tenant, limit=15):

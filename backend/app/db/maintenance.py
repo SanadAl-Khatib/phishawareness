@@ -140,6 +140,33 @@ def ensure_score_cache_unique(engine) -> None:
             conn.execute(sa.text(f"CREATE UNIQUE INDEX {name} ON {table} ({', '.join(key)})"))
 
 
+def ensure_employee_lifecycle(engine) -> None:
+    """For databases built with create_all: the employee lifecycle columns
+    (active, deactivated_at, directory_id) and one person per directory id,
+    as migration a3b4c5d6e7f8 adds them (audit M6). A no-op once in place."""
+    insp = sa.inspect(engine)
+    if "employees" not in insp.get_table_names():
+        return
+    cols = {c["name"] for c in insp.get_columns("employees")}
+    need_index = ("tenant_id", "directory_id") not in unique_column_sets(insp, "employees")
+    if {"active", "deactivated_at", "directory_id"} <= cols and not need_index:
+        return
+    true = "1" if engine.dialect.name == "sqlite" else "true"
+    with engine.begin() as conn:
+        if "active" not in cols:
+            conn.execute(sa.text(
+                f"ALTER TABLE employees ADD COLUMN active BOOLEAN NOT NULL DEFAULT {true}"))
+        if "deactivated_at" not in cols:
+            conn.execute(sa.text("ALTER TABLE employees ADD COLUMN deactivated_at "
+                                 + ("DATETIME" if engine.dialect.name == "sqlite"
+                                    else "TIMESTAMP WITH TIME ZONE")))
+        if "directory_id" not in cols:
+            conn.execute(sa.text("ALTER TABLE employees ADD COLUMN directory_id VARCHAR(100)"))
+        if need_index:
+            conn.execute(sa.text("CREATE UNIQUE INDEX uq_employees_tenant_directory_id "
+                                 "ON employees (tenant_id, directory_id)"))
+
+
 def audit_tenant_fk_missing(insp) -> bool:
     return not any(fk["referred_table"] == "tenants" and fk["constrained_columns"] == ["tenant_id"]
                    for fk in insp.get_foreign_keys("audit_log"))

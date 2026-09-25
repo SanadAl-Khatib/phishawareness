@@ -144,6 +144,8 @@ def _map(u: dict) -> dict:
         "job_title": u.get("jobTitle") or "Employee",
         "office_location": u.get("officeLocation"),
         "seniority_level": _seniority(u.get("jobTitle")),
+        "directory_id": u.get("id"),
+        "enabled": u.get("accountEnabled") is not False,
     }
 
 

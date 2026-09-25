@@ -167,6 +167,7 @@ def _emp_out(e) -> s.EmployeeOut:
         id=e.id, full_name=e.full_name, email=e.email, department=e.department,
         job_title=e.job_title, manager_email=e.manager_email, seniority_level=sl,
         office_location=e.office_location, primary_tools=e.primary_tools,
+        active=e.active,
     )
 
 
@@ -223,6 +224,9 @@ def update_employee(tenant_id: str, employee_id: str, body: s.EmployeeUpdate,
             setattr(e, attr, val)
     if body.seniority_level is not None:
         e.seniority_level = m.SeniorityLevel(body.seniority_level) if body.seniority_level else None
+    if body.active is not None and body.active != e.active:
+        e.active = body.active
+        e.deactivated_at = None if body.active else datetime.now(timezone.utc)
     _audit(db, tenant_id, user.email, "update_employee", {"id": employee_id})
     try:
         db.commit()
@@ -438,7 +442,7 @@ def export_employee_scores(tenant_id: str, db: Session = Depends(get_db),
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
     dept = dept_filter_for(user)
-    q = db.query(m.Employee).filter_by(tenant_id=tenant_id)
+    q = db.query(m.Employee).filter_by(tenant_id=tenant_id, active=True)   # M6
     if dept:
         q = q.filter(m.Employee.department == dept)
     emps = {e.id: e for e in q.all()}
@@ -954,7 +958,7 @@ def gophish_group_from_roster(tenant_id: str, body: GroupFromRosterIn,
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
         raise HTTPException(404, "tenant not found")
-    q = db.query(m.Employee).filter_by(tenant_id=tenant_id)
+    q = db.query(m.Employee).filter_by(tenant_id=tenant_id, active=True)   # M6
     if body.employee_ids:
         q = q.filter(m.Employee.id.in_(body.employee_ids))
     elif body.department:

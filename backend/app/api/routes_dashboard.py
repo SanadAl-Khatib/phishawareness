@@ -31,7 +31,7 @@ _ANY_ROLE = require_roles("org_admin", "operator", "dept_viewer")
 
 
 def _visible_employees(db: Session, tenant_id: str, user: CurrentUser):
-    q = db.query(m.Employee).filter_by(tenant_id=tenant_id)
+    q = db.query(m.Employee).filter_by(tenant_id=tenant_id, active=True)   # M6
     dept = dept_filter_for(user)
     if dept:
         q = q.filter(m.Employee.department == dept)
