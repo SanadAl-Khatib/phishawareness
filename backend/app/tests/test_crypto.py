@@ -207,3 +207,51 @@ def test_the_rotation_script_rekeys_a_database(tmp_path):
     with eng.connect() as c:
         stored = c.execute(text("SELECT gophish_api_key FROM tenants")).scalar()
     assert Fernet(new.encode()).decrypt(stored.encode()) == b"gp-secret"
+
+
+# --- review follow-ups -------------------------------------------------------
+def test_a_value_that_only_looks_encrypted_is_still_encrypted(monkeypatch):
+    planted = "gAAAAAthis-is-not-a-token"          # typed by a tenant admin
+    with Session(base.engine) as s:
+        t = m.Tenant(name="Planted", gophish_api_key=planted)
+        s.add(t)
+        s.commit()
+        tid = t.id
+    assert _raw(tid).gophish_api_key != planted     # stored encrypted
+    with Session(base.engine) as s:
+        assert s.get(m.Tenant, tid).gophish_api_key == planted     # and reads back
+    assert crypto.decrypt(crypto.encrypt(planted)) == planted
+    with base.engine.begin() as c:
+        c.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": tid})
+
+
+def test_rotation_never_restores_a_secret_replaced_meanwhile(tmp_path, monkeypatch):
+    eng = create_engine(f"sqlite:///{(tmp_path / 'race.db').as_posix()}", future=True)
+    base.Base.metadata.create_all(eng)
+    with Session(eng) as s:
+        s.add(m.Tenant(id="t1", name="Racing", gophish_api_key="leaked-key"))
+        s.commit()
+    old, new = settings.ENCRYPTION_KEY, Fernet.generate_key().decode()
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", new)
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", old)
+    real = crypto._fernet
+
+    class Racing:
+        """An admin replaces the leaked key while the rotation runs."""
+        def __init__(self):
+            self.f = real()
+
+        def rotate(self, token):
+            with Session(eng) as s2:
+                s2.get(m.Tenant, "t1").gophish_api_key = "fresh-key"
+                s2.commit()
+            return self.f.rotate(token)
+
+        def __getattr__(self, name):
+            return getattr(self.f, name)
+    monkeypatch.setattr(crypto, "_fernet", Racing)
+    with eng.begin() as c:
+        crypto.reencrypt_all(c)
+    monkeypatch.setattr(crypto, "_fernet", real)
+    with Session(eng) as s:
+        assert s.get(m.Tenant, "t1").gophish_api_key == "fresh-key"

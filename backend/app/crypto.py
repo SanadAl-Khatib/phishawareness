@@ -66,9 +66,17 @@ def encrypt(value: str | None) -> str | None:
     re-running the backfill migration) never double-wraps it."""
     if not value:
         return value
+    f = _fernet()
     if looks_encrypted(value):
-        return value
-    return _fernet().encrypt(value.encode()).decode()
+        # Only a real token passes through: anyone can type a value that
+        # starts like one, and storing it as-is broke reading it - and
+        # re-keying every tenant (review of H16).
+        try:
+            f.decrypt(value.encode())
+            return value
+        except InvalidToken:
+            pass
+    return f.encrypt(value.encode()).decode()
 
 
 def decrypt(value: str | None) -> str | None:
@@ -126,9 +134,12 @@ def reencrypt_all(conn) -> int:
                             f"{table.name}.{col} (id {row['id']}) was saved under a key that "
                             "is neither ENCRYPTION_KEY nor listed in ENCRYPTION_OLD_KEYS; "
                             "nothing was changed") from e
-                conn.execute(sa.text(f"UPDATE {table.name} SET {col} = :v WHERE id = :id"),
-                             {"v": new, "id": row["id"]})
-                changed += 1
+                # only if unchanged since read: a secret replaced meanwhile
+                # (already under the current key) must not be put back
+                done = conn.execute(sa.text(
+                    f"UPDATE {table.name} SET {col} = :v WHERE id = :id AND {col} = :old"),
+                    {"v": new, "id": row["id"], "old": value}).rowcount
+                changed += done
     return changed
 
 
