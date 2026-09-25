@@ -14,6 +14,9 @@ import ssl
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone
+from typing import NamedTuple
+
+from sqlalchemy.orm import object_session
 
 from app.config import settings
 from app.db import models as m
@@ -33,18 +36,92 @@ class GoPhishError(Exception):
     pass
 
 
-def resolve_conn(tenant):
-    """(base_url, api_key, verify_tls) - per-tenant overrides then env defaults.
+class GoPhishNotConfigured(GoPhishError):
+    """This tenant has no GoPhish connection it may use."""
 
-    verify_tls in particular must resolve per-tenant, not just base_url/
-    api_key: each tenant points at its own GoPhish server, so one tenant's
-    server having a self-signed cert (verify off) must not force every other
-    tenant sharing this deployment to also skip verification."""
-    base = (getattr(tenant, "gophish_base_url", None) or settings.GOPHISH_API_URL or "").rstrip("/")
-    key = getattr(tenant, "gophish_api_key", None) or settings.GOPHISH_API_KEY or ""
+
+SHARED_REFUSED = ("This installation hosts more than one organisation, so the server-wide "
+                  "GoPhish connection is switched off. Enter your own GoPhish API key under "
+                  "Integration -> GoPhish.")
+URL_WITHOUT_KEY = ("Enter the API key for this GoPhish server: the server-wide key is only "
+                   "ever sent to the server-wide GoPhish URL.")
+NO_KEY = "GoPhish API key not set"
+
+
+class GoPhishConn(NamedTuple):
+    base_url: str
+    api_key: str
+    verify_tls: bool
+    source: str | None      # "tenant" (its own key), "server" (the env key), None (unusable)
+    problem: str | None     # why there is no usable connection
+
+
+def _only_tenant(tenant) -> bool:
+    """True when this tenant is the one and only tenant row of the install."""
+    tid = getattr(tenant, "id", None)
+    db = object_session(tenant) if isinstance(tenant, m.Tenant) else None
+    if db is not None:
+        return [r.id for r in db.query(m.Tenant.id).limit(2)] == [tid]
+    from app.db.base import SessionLocal
+    with SessionLocal() as s:
+        return [r.id for r in s.query(m.Tenant.id).limit(2)] == [tid]
+
+
+def connection(tenant) -> GoPhishConn:
+    """The GoPhish connection this tenant may use; never raises.
+
+    A tenant's own API key is always used - against its own URL, or the
+    server-wide URL when it set none (one GoPhish can host several
+    organisations, one GoPhish user each; GoPhish keeps their campaigns
+    apart). The server-wide key (GOPHISH_API_KEY) is only ever sent to the
+    server-wide URL, and only while the install has exactly one tenant: with
+    several it gave every tenant without a key of its own the same GoPhish
+    account - list, sync, complete and delete each other's campaigns
+    (audit C4).
+
+    What stays secret is the server-wide KEY; the server URL is not treated
+    as one (a tenant with its own key on the shared GoPhish needs it, and a
+    failed connection's error text can name the host).
+
+    verify_tls resolves per tenant: one tenant's server having a self-signed
+    cert (verify off) must not force every other tenant sharing this
+    deployment to also skip verification. Over the operator's key a tenant
+    may only make verification stricter."""
+    own_url = (getattr(tenant, "gophish_base_url", None) or "").rstrip("/")
+    own_key = getattr(tenant, "gophish_api_key", None) or ""
+    server_url = (settings.GOPHISH_API_URL or "").rstrip("/")
     tenant_verify = getattr(tenant, "gophish_verify_tls", None)
     verify = tenant_verify if tenant_verify is not None else settings.GOPHISH_VERIFY_TLS
-    return base, key, verify
+
+    if own_key:
+        url = own_url or server_url
+        return GoPhishConn(url, own_key, verify, "tenant",
+                           None if url else "GoPhish base URL not configured")
+    # Without a key of its own, a tenant on a multi-tenant install gets one
+    # answer whatever URL it typed - so a refusal can't confirm a guess at
+    # the server URL.
+    if not _only_tenant(tenant):
+        problem = SHARED_REFUSED
+    elif not settings.GOPHISH_API_KEY:
+        problem = NO_KEY
+    elif own_url and own_url != server_url:
+        problem = URL_WITHOUT_KEY
+    elif not server_url:
+        problem = "GoPhish base URL not configured"
+    else:
+        return GoPhishConn(server_url, settings.GOPHISH_API_KEY,
+                           settings.GOPHISH_VERIFY_TLS or tenant_verify is True, "server", None)
+    # a refusal shows the tenant only the URL it typed itself
+    return GoPhishConn(own_url, "", verify, None, problem)
+
+
+def resolve_conn(tenant):
+    """(base_url, api_key, verify_tls) for this tenant; GoPhishNotConfigured
+    when it has no connection it may use (see `connection`)."""
+    c = connection(tenant)
+    if c.problem:
+        raise GoPhishNotConfigured(c.problem)
+    return c.base_url, c.api_key, c.verify_tls
 
 
 def _ctx(verify):
@@ -77,11 +154,11 @@ def list_campaigns(tenant):
 
 
 def test_connection(tenant):
-    base, key, verify = resolve_conn(tenant)
-    out = {"configured": bool(base and key), "base_url": base,
-           "reachable": False, "campaign_count": 0, "error": None}
+    conn = connection(tenant)
+    out = {"configured": conn.problem is None, "base_url": conn.base_url,
+           "source": conn.source, "verify_tls": conn.verify_tls,
+           "reachable": False, "campaign_count": 0, "error": conn.problem}
     if not out["configured"]:
-        out["error"] = "GoPhish API key not set"
         return out
     try:
         camps = list_campaigns(tenant)

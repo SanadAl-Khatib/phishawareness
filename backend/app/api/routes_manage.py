@@ -663,6 +663,20 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
 from app.integrations import gophish_sync as _gp  # noqa: E402
 
 
+def _gp_error(e: _gp.GoPhishError) -> HTTPException:
+    """409 when this tenant has no GoPhish connection it may use (it must
+    enter its own), 502 when GoPhish itself failed."""
+    if isinstance(e, _gp.GoPhishNotConfigured):
+        return HTTPException(409, str(e))
+    return HTTPException(502, f"GoPhish: {e}")
+
+
+def _gophish_status(t) -> s.GoPhishStatusOut:
+    return s.GoPhishStatusOut(api_key_set=bool(t.gophish_api_key),
+                              verify_tls_override=t.gophish_verify_tls,
+                              **_gp.test_connection(t))
+
+
 @router.post("/integration/gophish/config", response_model=s.GoPhishStatusOut)
 def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
                        db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
@@ -690,10 +704,7 @@ def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
             "verify_tls": t.gophish_verify_tls})
     db.commit()
     db.refresh(t)
-    st = _gp.test_connection(t)
-    return s.GoPhishStatusOut(api_key_set=bool(t.gophish_api_key or settings.GOPHISH_API_KEY),
-                              verify_tls=_gp.resolve_conn(t)[2],
-                              verify_tls_override=t.gophish_verify_tls, **st)
+    return _gophish_status(t)
 
 
 @router.get("/integration/gophish/status", response_model=s.GoPhishStatusOut)
@@ -704,10 +715,7 @@ def gophish_status(tenant_id: str, db: Session = Depends(get_db),
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
         raise HTTPException(404, "tenant not found")
-    st = _gp.test_connection(t)
-    return s.GoPhishStatusOut(api_key_set=bool(t.gophish_api_key or settings.GOPHISH_API_KEY),
-                              verify_tls=_gp.resolve_conn(t)[2],
-                              verify_tls_override=t.gophish_verify_tls, **st)
+    return _gophish_status(t)
 
 
 @router.get("/integration/gophish/campaigns", response_model=list[s.GoPhishCampaignView])
@@ -722,7 +730,7 @@ def gophish_campaigns(tenant_id: str, db: Session = Depends(get_db),
     try:
         return _gp.list_campaigns_view(t)
     except _gp.GoPhishError as e:
-        raise HTTPException(502, f"GoPhish: {e}")
+        raise _gp_error(e) from e
 
 
 @router.post("/integration/gophish/sync", response_model=s.GoPhishSyncResult)
@@ -736,7 +744,7 @@ def gophish_sync_now(tenant_id: str, db: Session = Depends(get_db),
     try:
         res = _gp.sync_tenant(db, tenant_id)
     except _gp.GoPhishError as e:
-        raise HTTPException(502, f"GoPhish: {e}")
+        raise _gp_error(e) from e
     return s.GoPhishSyncResult(**res)
 
 
@@ -850,7 +858,7 @@ def gophish_templates(tenant_id: str, db: Session = Depends(get_db),
     try:
         return _gpa.list_templates(t)
     except _gp.GoPhishError as e:
-        raise HTTPException(502, f"GoPhish: {e}")
+        raise _gp_error(e) from e
 
 
 @router.get("/integration/gophish/pages")
@@ -865,7 +873,7 @@ def gophish_pages(tenant_id: str, db: Session = Depends(get_db),
     try:
         return _gpa.list_pages(t)
     except _gp.GoPhishError as e:
-        raise HTTPException(502, f"GoPhish: {e}")
+        raise _gp_error(e) from e
 
 
 @router.get("/integration/gophish/smtp")
@@ -878,7 +886,7 @@ def gophish_smtp(tenant_id: str, db: Session = Depends(get_db),
     try:
         return _gpa.list_smtp(t)
     except _gp.GoPhishError as e:
-        raise HTTPException(502, f"GoPhish: {e}")
+        raise _gp_error(e) from e
 
 
 @router.get("/integration/gophish/groups")
@@ -891,7 +899,7 @@ def gophish_groups(tenant_id: str, db: Session = Depends(get_db),
     try:
         return _gpa.list_groups(t)
     except _gp.GoPhishError as e:
-        raise HTTPException(502, f"GoPhish: {e}")
+        raise _gp_error(e) from e
 
 
 class GroupFromRosterIn(BaseModel):
@@ -921,7 +929,7 @@ def gophish_group_from_roster(tenant_id: str, body: GroupFromRosterIn,
     try:
         res = _gpa.push_group_from_roster(t, body.name.strip(), emps)
     except _gp.GoPhishError as e:
-        raise HTTPException(502, f"GoPhish: {e}")
+        raise _gp_error(e) from e
     _audit(db, tenant_id, user.email, "gophish_push_group",
            {"name": body.name, "targets": res.get("targets")})
     db.commit()
@@ -978,7 +986,7 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
     try:
         res = _gpa.create_campaign(t, body.model_dump())
     except _gp.GoPhishError as e:
-        raise HTTPException(502, f"GoPhish: {e}")
+        raise _gp_error(e) from e
 
     gid = str(res.get("id")) if res.get("id") is not None else None
     local = None
@@ -1009,6 +1017,20 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
             "status": res.get("status"), "warning": warning}
 
 
+def _linked_gophish_campaign(db, tenant_id: str, gophish_id: str) -> m.Campaign:
+    """This tenant's campaign linked to that GoPhish id. Complete/delete act
+    only on those - never on whatever id the caller names (audit C4) - and
+    this is checked before GoPhish is asked anything."""
+    c = None
+    if gophish_id.isascii() and gophish_id.isdigit():     # GoPhish ids are integers
+        c = db.query(m.Campaign).filter_by(tenant_id=tenant_id,
+                                           external_ref=gophish_id).first()
+    if c is None:
+        raise HTTPException(404, "This GoPhish campaign is not linked to this organisation "
+                                 "- run Sync first.")
+    return c
+
+
 @router.post("/integration/gophish/campaigns/{gophish_id}/complete")
 def gophish_complete_campaign(tenant_id: str, gophish_id: str,
                               db: Session = Depends(get_db),
@@ -1017,12 +1039,13 @@ def gophish_complete_campaign(tenant_id: str, gophish_id: str,
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
         raise HTTPException(404, "tenant not found")
+    local = _linked_gophish_campaign(db, tenant_id, gophish_id)
     try:
         res = _gpa.complete_campaign(t, gophish_id)
     except _gp.GoPhishError as e:
-        raise HTTPException(502, f"GoPhish: {e}")
+        raise _gp_error(e) from e
     _audit(db, tenant_id, user.email, "gophish_complete_campaign",
-           {"gophish_id": gophish_id})
+           {"gophish_id": gophish_id, "campaign_id": local.id})
     db.commit()
     return res
 
@@ -1036,12 +1059,13 @@ def gophish_delete_campaign(tenant_id: str, gophish_id: str,
     t = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if t is None:
         raise HTTPException(404, "tenant not found")
+    local = _linked_gophish_campaign(db, tenant_id, gophish_id)
     try:
         res = _gpa.delete_campaign(t, gophish_id)
     except _gp.GoPhishError as e:
-        raise HTTPException(502, f"GoPhish: {e}")
+        raise _gp_error(e) from e
     _audit(db, tenant_id, user.email, "gophish_delete_campaign",
-           {"gophish_id": gophish_id})
+           {"gophish_id": gophish_id, "campaign_id": local.id})
     db.commit()
     return {"deleted": gophish_id, "gophish": res}
 

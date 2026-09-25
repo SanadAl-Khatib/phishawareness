@@ -95,6 +95,9 @@ function GoPhishSyncPanel({ tenantId, role }) {
   const [st, setSt] = useState(null);
   const [camps, setCamps] = useState(null);
   const [baseUrl, setBaseUrl] = useState("");
+  // The field shows the URL in use, which may be the server-wide one; only a
+  // URL the admin typed is saved as this organisation's own.
+  const [urlEdited, setUrlEdited] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [verifyTls, setVerifyTls] = useState(null); // null = inherit server default
   const [err, setErr] = useState("");
@@ -117,10 +120,11 @@ function GoPhishSyncPanel({ tenantId, role }) {
   const saveConfig = async () => {
     setBusy("save"); setErr(""); setMsg("");
     try {
-      const body = { base_url: baseUrl, verify_tls: verifyTls };
+      const body = { verify_tls: verifyTls };
+      if (urlEdited) body.base_url = baseUrl;
       if (apiKey) body.api_key = apiKey;
       const s = await setGoPhishConfig(tenantId, body);
-      setSt(s); setApiKey(""); setVerifyTls(s.verify_tls_override ?? null);
+      setSt(s); setApiKey(""); setUrlEdited(false); setVerifyTls(s.verify_tls_override ?? null);
       setMsg(s.reachable
         ? `Connected - ${s.campaign_count} campaign(s) visible.`
         : (s.error || "Saved, but GoPhish isn't reachable."));
@@ -184,8 +188,9 @@ function GoPhishSyncPanel({ tenantId, role }) {
         {st && (
           <div className={`int-status ${st.reachable ? "ok" : "off"}`} style={{ marginBottom: 12 }}>
             {st.reachable
-              ? `● connected to ${st.base_url} - ${st.campaign_count} campaign(s)`
-              : st.configured ? `○ configured but not reachable${st.error ? ": " + st.error : ""}` : "○ not configured"}
+              ? `● connected to ${st.base_url}${st.source === "server" ? " (server-wide connection)" : ""} - ${st.campaign_count} campaign(s)`
+              : st.configured ? `○ configured but not reachable${st.error ? ": " + st.error : ""}`
+              : `○ not configured${st.error ? ": " + st.error : ""}`}
             {" - TLS "}{st.verify_tls ? "verified" : "not verified"}
             {st.verify_tls_override === null || st.verify_tls_override === undefined
               ? " (server default)" : " (tenant override)"}
@@ -194,7 +199,7 @@ function GoPhishSyncPanel({ tenantId, role }) {
         {isAdmin && (
           <div className="gp-config">
             <label className="int-label">GoPhish admin URL</label>
-            <input className="input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://127.0.0.1:3333" />
+            <input className="input" value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); setUrlEdited(true); }} placeholder="https://127.0.0.1:3333" />
             <label className="int-label">API key {st && st.api_key_set && <span className="faint">(set - leave blank to keep)</span>}</label>
             <input className="input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
                    placeholder={st && st.api_key_set ? "-------- (unchanged)" : "paste GoPhish API key"} />
@@ -232,8 +237,13 @@ function GoPhishSyncPanel({ tenantId, role }) {
                       <td>{c.linked ? <span className="chip">linked</span> : <span className="faint">-</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
                         {gpBase && <a className="btn-ghost btn-sm" href={`${gpBase}/campaigns/${c.id}`} target="_blank" rel="noreferrer">Open ↗</a>}
-                        {isAdmin && <button className="btn-ghost btn-sm" disabled={!!busy} onClick={() => doComplete(c.id)}>Complete</button>}
-                        {isAdmin && <button className="btn-ghost btn-sm" disabled={!!busy} onClick={() => doDelete(c.id)}>Delete</button>}
+                        {/* only campaigns linked to this organisation can be completed or deleted from here */}
+                        {isAdmin && <button className="btn-ghost btn-sm" disabled={!!busy || !c.linked}
+                                            title={c.linked ? undefined : "Sync first to link it"}
+                                            onClick={() => doComplete(c.id)}>Complete</button>}
+                        {isAdmin && <button className="btn-ghost btn-sm" disabled={!!busy || !c.linked}
+                                            title={c.linked ? undefined : "Sync first to link it"}
+                                            onClick={() => doDelete(c.id)}>Delete</button>}
                       </td>
                     </tr>
                   ))}

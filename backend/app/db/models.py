@@ -98,8 +98,11 @@ class Tenant(Base):
     hrs_blend_alpha: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Per-tenant GoPhish REST API connection (Manage -> Integration -> GoPhish
     # sync). base_url points at the tenant's GoPhish admin server; api_key is
-    # write-only (status shown as a boolean, value never returned). Both NULL
-    # -> fall back to the server GOPHISH_API_URL / GOPHISH_API_KEY env values.
+    # write-only (status shown as a boolean, value never returned). An own key
+    # is used against base_url, or the server GOPHISH_API_URL when base_url is
+    # NULL. Without one, the server GOPHISH_API_KEY applies only on a
+    # single-tenant install and only against the server URL (audit C4; see
+    # gophish_sync.connection).
     gophish_base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
     gophish_api_key: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     # NULL -> inherit the server-wide GOPHISH_VERIFY_TLS default; an explicit

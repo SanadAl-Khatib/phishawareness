@@ -46,7 +46,8 @@ def server_wide_gophish(monkeypatch):
 # --- which connection a tenant gets --------------------------------------
 def _install(*tenants):
     """A fresh installation holding exactly these tenants."""
-    engine = create_engine("sqlite://", poolclass=StaticPool, future=True)
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                           poolclass=StaticPool, future=True)
     Base.metadata.create_all(engine)
     s = Session(engine)
     s.add_all(tenants)
@@ -97,6 +98,50 @@ def test_no_key_anywhere_is_not_configured(monkeypatch):
         gp.resolve_conn(t)
 
 
+def test_a_refusal_cannot_confirm_a_guess_at_the_server_url():
+    right = m.Tenant(name="A", gophish_base_url=SERVER_URL)
+    wrong = m.Tenant(name="B", gophish_base_url="https://guess.example")
+    _install(right, wrong)
+    assert gp.connection(right).problem == gp.connection(wrong).problem == gp.SHARED_REFUSED
+    assert gp.connection(wrong).base_url == "https://guess.example"   # only what it typed
+
+
+@pytest.mark.parametrize("typed", [
+    SERVER_URL + "@evil.example", "HTTPS://GOPHISH.INTERNAL:3333", SERVER_URL + " ",
+    "https://gophish.internal:3334"])
+def test_url_tricks_never_get_the_server_key(typed):
+    t = m.Tenant(name="Only org", gophish_base_url=typed)
+    _install(t)
+    with pytest.raises(gp.GoPhishNotConfigured):
+        gp.resolve_conn(t)
+
+
+def test_only_a_tenant_row_of_this_install_gets_the_server_key():
+    init_db()                    # a detached tenant is checked against the app database
+    _install(m.Tenant(name="The one"))
+    with pytest.raises(gp.GoPhishNotConfigured):
+        gp.resolve_conn(m.Tenant(name="Not in any database"))
+
+
+def test_no_server_url_is_not_configured(monkeypatch):
+    monkeypatch.setattr(settings, "GOPHISH_API_URL", "")
+    t = m.Tenant(name="Only org")
+    _install(t)
+    with pytest.raises(gp.GoPhishNotConfigured):
+        gp.resolve_conn(t)
+
+
+def test_over_the_server_key_a_tenant_may_only_tighten_tls(monkeypatch):
+    t = m.Tenant(name="Only org", gophish_verify_tls=False)
+    _install(t)
+    assert gp.resolve_conn(t)[2] is True          # the operator's policy stands
+    monkeypatch.setattr(settings, "GOPHISH_VERIFY_TLS", False)
+    t.gophish_verify_tls = True
+    assert gp.resolve_conn(t)[2] is True          # stricter is fine
+    t.gophish_verify_tls = None
+    assert gp.resolve_conn(t)[2] is False
+
+
 # --- the API ---------------------------------------------------------------
 @pytest.fixture(scope="module")
 def client():
@@ -132,6 +177,8 @@ def gophish(monkeypatch):
         calls.append((key, method, path))
         if path == "/api/templates/":
             return [{"id": 1, "name": "Password reset"}]
+        if method == "GET" and path.endswith("/"):         # the other pickers
+            return []
         if method == "POST" and path == "/api/campaigns/":
             return {"id": 4242, "status": "In progress", "results": []}
         return {"success": True}
@@ -152,9 +199,20 @@ def _m(tid):
 def test_a_tenant_without_its_own_key_cannot_reach_the_shared_gophish(client, gophish):
     _org(client)
     tid, admin, op = _org(client)
-    for method, path in (("get", "/templates"), ("get", "/pages"), ("get", "/smtp"),
-                         ("get", "/groups"), ("get", "/campaigns"), ("post", "/sync")):
-        r = getattr(client, method)(_m(tid) + path, headers=admin)
+    linked = client.post(f"/api/v1/tenants/{tid}/manage/campaigns", headers=admin, json={
+        "name": "Linked", "tier": 2, "attack_vector": "credential_harvest",
+        "status": "running", "external_ref": "77"})
+    assert linked.status_code == 201, linked.text
+    launch = {"name": "L", "template": "T", "page": "P", "smtp": "S", "group": "G",
+              "url": "https://x.test", "authorized": True}
+    for method, path, body in (
+            ("get", "/templates", None), ("get", "/pages", None), ("get", "/smtp", None),
+            ("get", "/groups", None), ("get", "/campaigns", None), ("post", "/sync", None),
+            ("post", "/groups/from-roster", {"name": "All"}),
+            ("post", "/campaigns/launch", launch),
+            ("post", "/campaigns/77/complete", None), ("delete", "/campaigns/77", None)):
+        kw = {"json": body} if body is not None else {}
+        r = getattr(client, method)(_m(tid) + path, headers=admin, **kw)
         assert r.status_code == 409, (path, r.text)
         assert "more than one organisation" in r.json()["detail"]
     assert gophish == []                          # GoPhish was never contacted
