@@ -202,3 +202,33 @@ def test_explainability_present():
     emp = score_employee([cs], "Staff", as_of=NOW)
     assert cs.reasons and emp.summary
     assert any("submitted" in r for r in cs.reasons)
+
+
+# --- bands (audit C3) ----------------------------------------------------
+# The bands used to be closed integer ranges (0-24, 25-49, ...), so any
+# fractional score between them - 24.5, 49.5, 74.9 - matched none and fell
+# through to "Low", while the dashboard's own copy said "Critical". The
+# portal's escalation keys off this label.
+@pytest.mark.parametrize("score, band", [
+    (0, "Low"), (24.4, "Low"), (24.5, "Low"),
+    (24.96, "Moderate"),            # shown as 25.0, so it must read Moderate
+    (25, "Moderate"), (49.5, "Moderate"), (49.9, "Moderate"),
+    (50, "High"), (74.5, "High"), (74.9, "High"),
+    (74.96, "Critical"), (75, "Critical"), (100, "Critical"),
+])
+def test_band_for_has_no_gaps(score, band):
+    from app.scoring.engine import band_for
+    assert band_for(score) == band
+
+
+def test_employee_band_matches_its_displayed_score():
+    from app.scoring.engine import band_for
+    for tier in (1, 2, 3):
+        for events in ([Event("clicked")],
+                       [Event("clicked"), Event("field_focus")],
+                       [Event("clicked"), Event("submitted")]):
+            for days in (0, 30, 95, 200):
+                emp = score_employee(
+                    [score_campaign(events, ctx(tier, "credential_harvest", days))],
+                    "Staff", as_of=NOW)
+                assert emp.hrs_band == band_for(emp.hrs), (tier, events, days, emp.hrs)

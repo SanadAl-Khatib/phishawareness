@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.db.base import get_db
 from app.db import models as m
 from app.scoring import constants as C
+from app.scoring.engine import band_for
 from app.api.security import (
     require_roles, enforce_tenant, dept_filter_for, CurrentUser,
 )
@@ -96,18 +97,13 @@ def departments(tenant_id: str, db: Session = Depends(get_db),
         a["sus_sum"] += r.susceptibility_index
         a["worst_hrs"] = max(a["worst_hrs"], r.hrs)
 
-    def band_of(x):
-        for lo, hi, label in C.BANDS:
-            if lo <= x <= hi:
-                return label
-        return "Critical"
 
     out = []
     for dept, a in sorted(agg.items()):
         mean_hrs = a["hrs_sum"] / a["count"] if a["count"] else 0
         out.append({
             "department": dept, "employees": a["count"],
-            "mean_hrs": round(mean_hrs, 1), "band": band_of(mean_hrs),
+            "mean_hrs": round(mean_hrs, 1), "band": band_for(mean_hrs),
             "mean_susceptibility": round(a["sus_sum"] / a["count"], 1) if a["count"] else 0,
             "worst_hrs": round(a["worst_hrs"], 1),
         })

@@ -90,11 +90,18 @@ class EmployeeScore:
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
-def _band_for(score: float) -> str:
-    for lo, hi, label in C.BANDS:
-        if lo <= score <= hi:
-            return label
-    return C.BANDS[-1][2] if score > C.BANDS[-1][1] else C.BANDS[0][2]
+def band_for(score: float) -> str:
+    """The band for an HRS as it is displayed (one decimal). Each band runs
+    from its lower bound up to the next band's lower bound, so a fractional
+    score can never fall between bands - 24.5, 49.5 and 74.9 all used to
+    come out as "Low" (audit C3). The single source of truth for bands:
+    dashboards and the evaluation gate call this too."""
+    shown = round(score, 1)
+    label = C.BANDS[0][2]
+    for lo, _hi, name in C.BANDS:      # ascending lower bounds
+        if shown >= lo:
+            label = name
+    return label
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -243,7 +250,7 @@ def score_employee(
 
     if not campaign_scores:
         return EmployeeScore(
-            hrs=0.0, hrs_band=_band_for(0.0), susceptibility_index=0.0,
+            hrs=0.0, hrs_band=band_for(0.0), susceptibility_index=0.0,
             org_risk=0.0, role_sensitivity=role_sensitivity,
             campaigns_scored=0, campaign_scores=[],
             summary="No campaigns scored yet.",
@@ -285,7 +292,7 @@ def score_employee(
     susceptibility = max(0.0, min(num_sus / den_f, 100.0))
     org_risk = hrs * role_sensitivity
 
-    band = _band_for(hrs)
+    band = band_for(hrs)
     worst = max(campaign_scores, key=lambda c: c.campaign_risk_severity)
     summary = (
         f"HRS {hrs:.0f}/100 ({band}); susceptibility {susceptibility:.0f}/100 "

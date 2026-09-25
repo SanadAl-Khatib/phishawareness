@@ -17,6 +17,7 @@ from typing import Callable
 
 from app.scoring import Event, CampaignContext, score_campaign, score_employee
 from app.scoring import constants as C
+from app.scoring.engine import band_for
 
 NOW = datetime(2027, 1, 15, tzinfo=timezone.utc)
 
@@ -128,12 +129,15 @@ def _s_org_overlay_separation():
 
 
 def _s_band_boundaries():
+    # Fractional points matter: scores are floats, and with closed integer
+    # ranges 24.5 / 49.5 / 74.9 fell between bands (audit C3). This gate
+    # used to probe whole numbers only, which is how the gap went unnoticed.
     checks = []
-    for val, expected in [(0, "Low"), (24, "Low"), (25, "Moderate"),
-                          (49, "Moderate"), (50, "High"), (74, "High"),
+    for val, expected in [(0, "Low"), (24, "Low"), (24.5, "Low"),
+                          (24.96, "Moderate"), (25, "Moderate"),
+                          (49.5, "Moderate"), (50, "High"), (74.9, "High"),
                           (75, "Critical"), (100, "Critical")]:
-        label = next(l for lo, hi, l in C.BANDS if lo <= val <= hi)
-        checks.append(label == expected)
+        checks.append(band_for(val) == expected)
     ok = all(checks)
     return ok, f"{sum(checks)}/{len(checks)} band-boundary points correct"
 

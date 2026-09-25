@@ -158,13 +158,13 @@ def score_tenant_from_db(session, tenant_id: str,
     # (e.g. a new hire held at Moderate after onboarding). The floor only ever
     # raises a score, never lowers it, and is superseded once real behaviour
     # produces a higher HRS.
-    from app.scoring.engine import _band_for
+    from app.scoring.engine import band_for
     for emp in employees:
         es = employee_scores.get(emp.id)
         floor = getattr(emp, "risk_floor", None)
         if es is not None and floor and es.hrs < float(floor):
             es.hrs = round(float(floor), 1)
-            es.hrs_band = _band_for(es.hrs)
+            es.hrs_band = band_for(es.hrs)
             es.org_risk = round(es.hrs * es.role_sensitivity, 1)
 
     return employee_scores, campaign_scores
