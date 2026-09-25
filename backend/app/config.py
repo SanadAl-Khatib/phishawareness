@@ -14,6 +14,15 @@ except ImportError:  # pragma: no cover - dotenv is in requirements
     pass
 
 
+def _optional_bool(name: str) -> bool | None:
+    v = os.getenv(name, "").strip().lower()
+    if v in ("1", "true", "yes"):
+        return True
+    if v in ("0", "false", "no"):
+        return False
+    return None
+
+
 class Settings:
     # SQLite by default; docker-compose.yml overrides with the Postgres URL.
     DATABASE_URL: str = os.getenv(
@@ -45,8 +54,13 @@ class Settings:
     # GoPhish REST API for the read-only results sync (per-tenant overridable in Manage).
     GOPHISH_API_URL: str = os.getenv("GOPHISH_API_URL", "https://127.0.0.1:3333")
     GOPHISH_API_KEY: str = os.getenv("GOPHISH_API_KEY", "")
-    # GoPhish uses a self-signed cert; default off. Set true with a real cert.
-    GOPHISH_VERIFY_TLS: bool = os.getenv("GOPHISH_VERIFY_TLS", "").lower() in ("1", "true", "yes")
+    # Unset: verify GoPhish's certificate on every host but loopback (where
+    # its self-signed admin cert is the norm). 1/0 forces it on/off for all.
+    GOPHISH_VERIFY_TLS: bool | None = _optional_bool("GOPHISH_VERIFY_TLS")
+    # Extra hosts integrations may call (GoPhish, LDAP), comma-separated;
+    # ".example.com" includes subdomains, "*" allows any. Loopback and the
+    # hosts of GOPHISH_API_URL / LDAP_URI are always allowed (audit H8).
+    INTEGRATION_HOST_ALLOWLIST: str = os.getenv("INTEGRATION_HOST_ALLOWLIST", "")
     # Entra ID (Azure AD) sync, client-credentials app. Reads metadata only; per-tenant overridable.
     ENTRA_TENANT_ID: str = os.getenv("ENTRA_TENANT_ID", "")
     ENTRA_CLIENT_ID: str = os.getenv("ENTRA_CLIENT_ID", "")

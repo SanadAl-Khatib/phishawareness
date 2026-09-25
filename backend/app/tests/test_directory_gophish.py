@@ -36,6 +36,14 @@ def client():
     return TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def any_integration_host(monkeypatch):
+    """These tests are about the integrations, not the host allowlist
+    (test_outbound.py covers that): allow the example hosts they use."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "*")
+
+
 def _seed(client, **kw):
     return client.post("/api/v1/seed/synthetic",
                        json={"n_employees": 12, "n_campaigns": 2, "seed": 3, **kw}).json()

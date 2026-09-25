@@ -41,6 +41,7 @@ def server_wide_gophish(monkeypatch):
     monkeypatch.setattr(settings, "GOPHISH_API_URL", SERVER_URL)
     monkeypatch.setattr(settings, "GOPHISH_API_KEY", SERVER_KEY)
     monkeypatch.setattr(settings, "GOPHISH_VERIFY_TLS", True)
+    monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "b.example")
 
 
 # --- which connection a tenant gets --------------------------------------

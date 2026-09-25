@@ -15,7 +15,18 @@ import json
 import urllib.error
 import urllib.request
 
-from app.integrations.gophish_sync import resolve_conn, GoPhishError, _ctx
+from app.integrations import outbound
+from app.integrations.gophish_sync import resolve_conn, GoPhishError
+
+
+def _gophish_message(e: urllib.error.HTTPError) -> str | None:
+    """GoPhish's own error text ({"message": ...}) - never the raw body,
+    which from a host that isn't GoPhish could be anything (audit H8)."""
+    try:
+        msg = json.loads(e.read().decode()).get("message")
+    except Exception:
+        return None
+    return msg[:200] if isinstance(msg, str) and msg else None
 
 
 def _request(base, key, method, path, body=None, verify=True):
@@ -27,16 +38,11 @@ def _request(base, key, method, path, body=None, verify=True):
         headers={"Authorization": "Bearer " + key,
                  "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=25, context=_ctx(verify)) as r:
+        with outbound.open_url(req, timeout=25, verify=verify) as r:
             raw = r.read().decode()
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
-        detail = ""
-        try:
-            detail = e.read().decode()[:300]
-        except Exception:
-            pass
-        raise GoPhishError(f"GoPhish API error {e.code}: {detail or e.reason}")
+        raise GoPhishError(f"GoPhish API error {e.code}: {_gophish_message(e) or e.reason}")
     except urllib.error.URLError as e:
         raise GoPhishError(f"cannot reach GoPhish ({e.reason})")
     except (ValueError, TimeoutError) as e:

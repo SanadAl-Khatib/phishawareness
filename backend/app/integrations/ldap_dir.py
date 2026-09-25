@@ -11,6 +11,7 @@ from __future__ import annotations
 from app.config import settings
 from app.db import models as m
 from app.integrations.entra import _seniority  # shared title -> seniority rule
+from app.integrations import outbound
 from app.integrations.directory_sync import upsert_roster_from_directory
 
 
@@ -78,6 +79,11 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
 
 def fetch_users(tenant, limit=None):
     uri, bind_dn, bind_pw, base_dn, ufilter = resolve_conn(tenant)
+    if uri:
+        try:
+            outbound.check_url(uri)            # saved before the allowlist existed (H8)
+        except outbound.HostNotAllowed as e:
+            raise LdapError(str(e)) from e
     return _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=limit)
 
 

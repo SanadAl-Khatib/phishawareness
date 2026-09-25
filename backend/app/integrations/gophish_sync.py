@@ -10,7 +10,6 @@ is recorded (credentials are never stored), exactly like the webhook adapter.
 from __future__ import annotations
 
 import json
-import ssl
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone
@@ -21,6 +20,7 @@ from sqlalchemy.orm import object_session
 from app.config import settings
 from app.db import models as m
 from app.db.maintenance import normalise_email
+from app.integrations import outbound
 from app.integrations.recipients import record_recipients
 
 # GoPhish timeline/webhook message -> our EventType value
@@ -91,12 +91,19 @@ def connection(tenant) -> GoPhishConn:
     own_key = getattr(tenant, "gophish_api_key", None) or ""
     server_url = (settings.GOPHISH_API_URL or "").rstrip("/")
     tenant_verify = getattr(tenant, "gophish_verify_tls", None)
-    verify = tenant_verify if tenant_verify is not None else settings.GOPHISH_VERIFY_TLS
 
     if own_key:
         url = own_url or server_url
-        return GoPhishConn(url, own_key, verify, "tenant",
-                           None if url else "GoPhish base URL not configured")
+        verify = tenant_verify if tenant_verify is not None else outbound.verify_tls_default(url)
+        problem = None if url else "GoPhish base URL not configured"
+        if url:
+            try:
+                outbound.check_url(url)       # saved before the allowlist existed (H8)
+            except outbound.HostNotAllowed as e:
+                problem = str(e)
+        return GoPhishConn(url, own_key, verify, None if problem else "tenant", problem)
+    verify = (tenant_verify if tenant_verify is not None
+              else outbound.verify_tls_default(own_url or server_url))
     # Without a key of its own, a tenant on a multi-tenant install gets one
     # answer whatever URL it typed - so a refusal can't confirm a guess at
     # the server URL.
@@ -110,7 +117,8 @@ def connection(tenant) -> GoPhishConn:
         problem = "GoPhish base URL not configured"
     else:
         return GoPhishConn(server_url, settings.GOPHISH_API_KEY,
-                           settings.GOPHISH_VERIFY_TLS or tenant_verify is True, "server", None)
+                           outbound.verify_tls_default(server_url) or tenant_verify is True,
+                           "server", None)
     # a refusal shows the tenant only the URL it typed itself
     return GoPhishConn(own_url, "", verify, None, problem)
 
@@ -124,21 +132,12 @@ def resolve_conn(tenant):
     return c.base_url, c.api_key, c.verify_tls
 
 
-def _ctx(verify):
-    if verify:
-        return None
-    c = ssl.create_default_context()
-    c.check_hostname = False
-    c.verify_mode = ssl.CERT_NONE
-    return c
-
-
 def _get(base, key, path, verify):
     if not base or not key:
         raise GoPhishError("GoPhish base URL or API key not configured")
     req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + key})
     try:
-        with urllib.request.urlopen(req, timeout=20, context=_ctx(verify)) as r:
+        with outbound.open_url(req, timeout=20, verify=verify) as r:
             return json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
         raise GoPhishError(f"GoPhish API error {e.code}: {e.reason}")

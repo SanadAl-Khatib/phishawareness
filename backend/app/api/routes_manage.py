@@ -663,6 +663,16 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
 from app.integrations import gophish_sync as _gp  # noqa: E402
 
 
+def _allowed_host(url: str) -> None:
+    """Integration URLs a tenant admin types may only name hosts the operator
+    allows - otherwise they probe the operator's network (audit H8)."""
+    from app.integrations.outbound import HostNotAllowed, check_url
+    try:
+        check_url(url)
+    except HostNotAllowed as e:
+        raise HTTPException(400, str(e)) from e
+
+
 def _gp_error(e: _gp.GoPhishError) -> HTTPException:
     """409 when this tenant has no GoPhish connection it may use (it must
     enter its own), 502 when GoPhish itself failed."""
@@ -691,6 +701,8 @@ def set_gophish_config(tenant_id: str, body: s.GoPhishConfigIn,
         bu = body.base_url.strip()
         if bu and not bu.lower().startswith(("http://", "https://")):
             raise HTTPException(400, "base_url must be an http(s) URL")
+        if bu:
+            _allowed_host(bu)
         t.gophish_base_url = bu or None
     if body.api_key is not None:
         t.gophish_api_key = body.api_key.strip() or None
@@ -1111,6 +1123,8 @@ def set_ldap_config(tenant_id: str, body: LdapConfigIn,
         u = body.uri.strip()
         if u and not u.lower().startswith(("ldap://", "ldaps://")):
             raise HTTPException(400, "LDAP uri must start with ldap:// or ldaps://")
+        if u:
+            _allowed_host(u)
         t.ldap_uri = u or None
     if body.bind_dn is not None:
         t.ldap_bind_dn = body.bind_dn.strip() or None
