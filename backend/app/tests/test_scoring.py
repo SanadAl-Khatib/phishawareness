@@ -287,3 +287,19 @@ def test_employee_band_matches_its_displayed_score():
                     [score_campaign(events, ctx(tier, "credential_harvest", days))],
                     "Staff", as_of=NOW)
                 assert emp.hrs_band == band_for(emp.hrs), (tier, events, days, emp.hrs)
+
+
+# --- the server default scoring settings (audit L4) -------------------------
+def test_a_bad_server_aggregation_is_reported_not_swallowed(monkeypatch):
+    from app.config import settings
+    from app.scoring import service
+    warned = []
+    monkeypatch.setattr(service.log, "warning", lambda msg, *a: warned.append(msg % a))
+    monkeypatch.setattr(settings, "HRS_AGGREGATION", "bogus")
+    monkeypatch.setattr(settings, "HRS_BLEND_ALPHA", 1.7)
+    assert service.resolve_scoring_settings() == ("blend", 1.0)   # the documented default
+    assert any("HRS_AGGREGATION" in w for w in warned)
+    assert any("HRS_BLEND_ALPHA" in w for w in warned)
+    monkeypatch.setattr(settings, "HRS_AGGREGATION", " Peak ")
+    monkeypatch.setattr(settings, "HRS_BLEND_ALPHA", 0.3)
+    assert service.resolve_scoring_settings() == ("peak", 0.3)

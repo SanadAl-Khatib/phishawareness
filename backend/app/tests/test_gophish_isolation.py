@@ -311,3 +311,18 @@ def test_in_production_a_shared_install_needs_a_connection_to_link(client, monke
     assert _link_all_ways(client, tid, admin, "5151") == (409, 409, 409)
     monkeypatch.setattr(settings, "ENV", "development")     # dev and demos keep linking
     assert _link_all_ways(client, tid, admin, "5152") == (201, 200, 200)
+
+
+# --- L4: the password-capture check must not vanish silently ----------------
+def test_a_launch_says_when_it_could_not_check_the_landing_page(client, monkeypatch):
+    def fake(base_url, key, method, path, body=None, verify=True):
+        if path == "/api/pages/":
+            raise gp.GoPhishError("GoPhish API error 500: boom", status=500)
+        return {"id": 7070, "status": "In progress", "results": []}
+    monkeypatch.setattr(gpa, "_request", fake)
+    tid, _, op = _org(client, key="k")
+    r = client.post(_m(tid) + "/campaigns/launch", headers=op, json={
+        "name": "Q2", "template": "T", "page": "P", "smtp": "S", "group": "G",
+        "url": "https://x.test", "authorized": True})
+    assert r.status_code == 200, r.text
+    assert "could not check" in r.json()["warning"].lower()

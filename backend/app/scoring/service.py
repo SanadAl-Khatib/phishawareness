@@ -5,33 +5,42 @@ calling the pure engine. Keeps the engine free of I/O concerns.
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Optional
 
+from app.config import settings
 from app.scoring.engine import (
     Event, CampaignContext, CampaignScore, EmployeeScore,
     score_campaign, score_employee,
 )
 
 
+log = logging.getLogger(__name__)
+
+VALID_AGGREGATIONS = ("average", "peak", "blend")
+
+
 def _agg() -> str:
-    try:
-        from app.config import settings
-        return settings.HRS_AGGREGATION
-    except Exception:
-        return "average"
+    """The server default HRS_AGGREGATION. A value that isn't one of the
+    three is reported and the documented default used - it used to be
+    passed on unchecked, behind a catch-all that fell back to a different
+    default (audit L4)."""
+    agg = (settings.HRS_AGGREGATION or "").strip().lower()
+    if agg not in VALID_AGGREGATIONS:
+        log.warning("HRS_AGGREGATION=%r is not one of %s; using 'blend'",
+                    settings.HRS_AGGREGATION, ", ".join(VALID_AGGREGATIONS))
+        return "blend"
+    return agg
 
 
 def _alpha() -> float:
-    try:
-        from app.config import settings
-        return settings.HRS_BLEND_ALPHA
-    except Exception:
-        return 0.5
-
-
-VALID_AGGREGATIONS = ("average", "peak", "blend")
+    alpha = float(settings.HRS_BLEND_ALPHA)
+    if not 0.0 <= alpha <= 1.0:
+        log.warning("HRS_BLEND_ALPHA=%s is outside 0..1; clamped", alpha)
+        return min(max(alpha, 0.0), 1.0)
+    return alpha
 
 
 def resolve_scoring_settings(tenant=None) -> tuple[str, float]:

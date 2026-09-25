@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
@@ -41,6 +42,8 @@ from app.api.security import (
     require_roles, enforce_tenant, dept_filter_for, hash_password,
     generate_temp_password, CurrentUser,
 )
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/manage", tags=["manage"])
 
@@ -1020,8 +1023,12 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
             warning = ("The selected GoPhish landing page has 'Capture Passwords' "
                        "enabled. Best practice for awareness testing is to leave it "
                        "OFF; this platform never receives or stores those values.")
-    except _gp.GoPhishError:
-        pass
+    except _gp.GoPhishError as e:
+        # never skip the check silently (audit L4); a missing connection
+        # stops the launch itself just below
+        log.warning("launch in tenant %s: landing-page check failed: %s", tenant_id, e)
+        warning = ("Could not check the landing page's capture settings in GoPhish "
+                   f"({e}). Make sure 'Capture Passwords' is OFF on '{body.page}'.")
 
     try:
         res = _gpa.create_campaign(t, body.model_dump())
