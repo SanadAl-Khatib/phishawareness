@@ -35,15 +35,23 @@ def init_db() -> None:
 def _patch_schema() -> None:
     """create_all() only creates TABLES that don't exist yet - it never adds
     a column to a table that's already on disk. This patches in columns
-    added to the model after a table already existed (currently just
-    Setting.pa_service_token, replacing the old pa_service_email/
-    pa_service_password), so an existing portal.db doesn't need to be
-    deleted when the schema grows. SQLite-only (its ALTER TABLE ADD COLUMN
-    needs no batch/rebuild dance); a non-SQLite deployment needs a real
+    added to the model after a table already existed (Setting.pa_service_token,
+    replacing the old pa_service_email/pa_service_password; the Assignment
+    dwell-clock and failed-attempt columns), so an existing portal.db doesn't
+    need to be deleted when the schema grows. SQLite-only (its ALTER TABLE ADD
+    COLUMN needs no batch/rebuild dance); a non-SQLite deployment needs a real
     migration tool, which is out of scope for this self-contained service."""
     if not settings.DATABASE_URL.startswith("sqlite"):
         return
     with engine.begin() as conn:
+        # an empty result means the table isn't there at all (nothing to patch)
+        acols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(assignments)")}
+        if acols and "last_heartbeat_at" not in acols:
+            conn.exec_driver_sql("ALTER TABLE assignments ADD COLUMN last_heartbeat_at DATETIME")
+        if acols and "failed_attempts" not in acols:
+            conn.exec_driver_sql(
+                "ALTER TABLE assignments ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0")
+
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN pa_service_token TEXT")

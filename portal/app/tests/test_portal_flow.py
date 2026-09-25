@@ -4,7 +4,7 @@ register -> onboarding -> Moderate floor pushed; failure -> remediation;
 new policy -> remediation + ack; stuck elevated -> in-person flag + ticket.
 """
 from app.tests.conftest import (
-    auth, set_setting, complete_assignment, correct_answers_for,
+    auth, set_setting, complete_assignment, correct_answers_for, dwell,
 )
 
 
@@ -68,13 +68,7 @@ def test_exam_fail_does_not_complete(client, fake_pa):
     data = _register(client)
     tok = data["access_token"]
     a = _onboarding_assignment(client, tok)
-    # satisfy dwell
-    ms = a["module"]["min_seconds"]
-    while ms > 0:
-        step = min(30, ms)
-        client.post(f"/api/portal/assignments/{a['id']}/heartbeat",
-                    json={"seconds": step}, headers=auth(tok))
-        ms -= step
+    dwell(client, tok, a["id"], a["module"]["min_seconds"])
     n = len(correct_answers_for(a["module"]["key"]))
     r = client.post(f"/api/portal/assignments/{a['id']}/exam",
                     json={"answers": [0] * n}, headers=auth(tok))  # likely wrong

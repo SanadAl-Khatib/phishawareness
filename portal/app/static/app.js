@@ -149,6 +149,7 @@ const Emp = (() => {
   }
 
   function render(tab){
+    stopTimer();   // leaving a lesson: its dwell timer must not keep beating
     const me=cache.me;
     App.view().innerHTML = `
       ${statusBanner(me)}
@@ -234,13 +235,23 @@ const Emp = (() => {
       if(w>=min){ document.getElementById('examcard').classList.remove('hidden'); } };
     paint(watched);
     if(watched>=min){ return; }
-    _timer=setInterval(async()=>{
+    // The server credits only real elapsed time between heartbeats, so the
+    // first one (seconds:0) just starts its clock. A hidden tab doesn't beat:
+    // time away from the lesson isn't lesson time.
+    let misses=0;
+    const beat=async(seconds)=>{
+      // the lesson is no longer on screen (navigated away, signed out): stop quietly
+      if(!document.getElementById('dwellbar')){ stopTimer(); return; }
       try{
-        const r=await api('/api/portal/assignments/'+aid+'/heartbeat',{method:'POST',body:{seconds:3}});
-        paint(r.watched_seconds);
+        const r=await api('/api/portal/assignments/'+aid+'/heartbeat',{method:'POST',body:{seconds}});
+        misses=0; paint(r.watched_seconds);
         if(r.unlocked) stopTimer();
-      }catch(e){ stopTimer(); }
-    },3000);
+      }catch(e){
+        if(++misses>=3){ stopTimer(); App.toast('Lesson timer paused - connection lost. Reopen the lesson to continue.'); }
+      }
+    };
+    beat(0);
+    _timer=setInterval(()=>{ if(!document.hidden) beat(3); },3000);
   }
 
   async function submitExam(aid,n){
@@ -249,7 +260,9 @@ const Emp = (() => {
     if(answers.includes(-1)){ App.toast('Please answer every question.'); return; }
     let r; try{ r=await api('/api/portal/assignments/'+aid+'/exam',{method:'POST',body:{answers}}); }
     catch(e){ App.toast(e.message); return; }
-    r.results.forEach((res,i)=>{
+    // The answer review only comes back once the module is passed; a failed
+    // attempt reports the score and how many tries remain.
+    (r.results||[]).forEach((res,i)=>{
       const block=document.querySelector(`[data-q="${i}"]`);
       block.querySelectorAll('.choice').forEach((ch,ci)=>{
         if(ci===res.correct_index) ch.classList.add('correct');
@@ -258,11 +271,15 @@ const Emp = (() => {
       });
       if(res.explanation){ const p=document.createElement('div'); p.className='small muted'; p.style.marginTop='6px'; p.textContent='i '+res.explanation; block.appendChild(p); }
     });
+    const next = r.passed ? 'Nice work - the answers are highlighted above.'
+      : r.restudy_required ? 'That was the last attempt for now - please study the lesson again before retrying.'
+      : `${r.attempts_left} attempt${r.attempts_left===1?'':'s'} left before you'll need to study the lesson again.`;
     const rd=document.getElementById('examresult');
     rd.innerHTML = `<div class="banner ${r.passed?'ok':'bad'}" style="margin-top:14px">
       ${r.passed?'✓ Passed':'✗ Not passed'} - ${r.correct}/${r.total} (${Math.round(r.score*100)}%, need ${Math.round(r.pass_threshold*100)}%).
-      ${r.passed?'Nice work.':'Review the highlights above and try again.'}</div>`;
+      ${next}</div>`;
     if(r.passed){ App.toast('Module completed!'); setTimeout(()=>dashboard('training'),1400); }
+    else if(r.restudy_required){ setTimeout(()=>openModule(aid),2500); }
   }
 
 

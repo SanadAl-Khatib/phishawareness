@@ -5,10 +5,16 @@ exams, and policy acknowledgement.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
+import random
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db import get_db
 from app import models as m
 from app import remediation as rem
@@ -17,6 +23,42 @@ from app.security import (
 )
 
 router = APIRouter(prefix="/api/portal", tags=["employee"])
+
+# Lesson dwell is credited from the server's own clock (audit H5): a heartbeat
+# earns at most the time that really passed since the previous one, never more
+# than it claims, never more than HEARTBEAT_MAX_CREDIT, and a silence longer
+# than HEARTBEAT_MAX_GAP (tab closed, laptop asleep) restarts the clock unpaid.
+HEARTBEAT_MAX_CREDIT = 30
+HEARTBEAT_MAX_GAP = 45
+# Failed exam attempts allowed before the lesson must be studied again (H4).
+MAX_FAILED_ATTEMPTS = 3
+
+
+def _now() -> datetime:
+    """The dwell clock. A module-level seam so tests can drive elapsed time."""
+    return datetime.now(timezone.utc)
+
+
+def _as_utc(dt: datetime | None) -> datetime | None:
+    """SQLite hands timestamps back naive; they were written in UTC."""
+    if dt is None or dt.tzinfo is not None:
+        return dt
+    return dt.replace(tzinfo=timezone.utc)
+
+
+def _choice_order(assignment_id: str, question_id: str, n: int) -> list[int]:
+    """How one assignment displays a question's choices: position i shows
+    original choice order[i]. Seeded per assignment, so it is stable across
+    reloads and attempts but differs between employees - "the answer is
+    always B" and a colleague's answer list both stop working (audit H4).
+    Keyed with the server secret, so the order can't be computed offline.
+    (Colleagues sharing the *wording* of a right answer is out of reach of
+    any shuffle - that residual risk is accepted.)"""
+    seed = hmac.new(settings.SECRET_KEY.encode(),
+                    f"{assignment_id}:{question_id}".encode(), hashlib.sha256).digest()
+    order = list(range(n))
+    random.Random(seed).shuffle(order)
+    return order
 
 
 class RegisterIn(BaseModel):
@@ -126,10 +168,12 @@ def assignment_detail(assignment_id: str, user=Depends(current_employee),
         "video_embed_url": mod.video_embed_url,
         "pass_threshold": mod.pass_threshold,
     })
-    # questions WITHOUT the correct answer
-    view["questions"] = [
-        {"id": q.id, "order": q.order, "text": q.text, "choices": q.choices}
-        for q in mod.questions]
+    # questions WITHOUT the correct answer, choices in this assignment's order
+    view["questions"] = []
+    for q in mod.questions:
+        order = _choice_order(a.id, q.id, len(q.choices))
+        view["questions"].append({"id": q.id, "order": q.order, "text": q.text,
+                                  "choices": [q.choices[i] for i in order]})
     return view
 
 
@@ -146,8 +190,26 @@ def heartbeat(assignment_id: str, body: HeartbeatIn,
     mod = db.query(m.Module).filter_by(id=a.module_id).first()
     if a.status == "assigned":
         a.status = "in_progress"
-    # add capped dwell, never beyond what's required
-    a.watched_seconds = min(mod.min_seconds, a.watched_seconds + min(body.seconds, 30))
+
+    now = _now()
+    last = _as_utc(a.last_heartbeat_at)
+    elapsed = (now - last).total_seconds() if last else None
+    if elapsed is None or elapsed < 0 or elapsed > HEARTBEAT_MAX_GAP:
+        # first beat, or back after a break: start the clock, pay nothing
+        credit = 0
+        a.last_heartbeat_at = now
+    else:
+        whole = int(elapsed)
+        credit = min(body.seconds, HEARTBEAT_MAX_CREDIT, whole)
+        # Advance the anchor only as far as was paid, so sub-second spam never
+        # moves it. Whole seconds the client didn't claim are dropped (nothing
+        # is banked for later), but the sub-second remainder carries over, so
+        # a heartbeat that lands a few ms early doesn't cost honest time.
+        # Either way the anchor never passes `now`: total credit <= wall time.
+        advance = whole if elapsed >= body.seconds else credit
+        a.last_heartbeat_at = last + timedelta(seconds=advance)
+    # never beyond what the lesson requires
+    a.watched_seconds = min(mod.min_seconds, a.watched_seconds + credit)
     db.commit()
     return {"watched_seconds": a.watched_seconds, "min_seconds": mod.min_seconds,
             "unlocked": a.watched_seconds >= mod.min_seconds}
@@ -170,37 +232,65 @@ def submit_exam(assignment_id: str, body: ExamIn,
     if len(body.answers) != len(questions):
         raise HTTPException(422, f"expected {len(questions)} answers")
 
+    # Answers arrive as positions in this assignment's shuffled display order;
+    # map each back to the original choice before grading. Stored attempts
+    # keep the original indices, so they read the same for every employee.
     correct = 0
-    per_q = []
+    review = []
+    picked = []
     for q, ans in zip(questions, body.answers):
-        ok = (ans == q.correct_index)
+        order = _choice_order(a.id, q.id, len(q.choices))
+        choice = order[ans] if 0 <= ans < len(order) else None
+        ok = (choice == q.correct_index)
         correct += 1 if ok else 0
-        per_q.append({"id": q.id, "correct": ok,
-                      "correct_index": q.correct_index,
-                      "explanation": q.explanation})
+        picked.append(choice)
+        # A question stored before answers were validated may point outside
+        # its choices: it simply can't be answered right, rather than 500ing.
+        shown = order.index(q.correct_index) if q.correct_index in order else None
+        review.append({"id": q.id, "correct": ok, "correct_index": shown,
+                       "explanation": q.explanation})
     score = correct / len(questions) if questions else 1.0
     passed = score >= mod.pass_threshold
 
     a.attempts += 1
     a.best_score = max(a.best_score, score)
     db.add(m.ExamAttempt(assignment_id=a.id, user_id=user.id, module_id=mod.id,
-                         score=score, passed=passed, answers=body.answers))
+                         score=score, passed=passed, answers=picked))
     newly_completed = False
-    if passed and a.status != "completed":
-        a.status = "completed"
-        from datetime import datetime, timezone
-        a.completed_at = datetime.now(timezone.utc)
-        newly_completed = True
+    restudy = False
+    if passed:
+        a.failed_attempts = 0
+        if a.status != "completed":
+            a.status = "completed"
+            a.completed_at = datetime.now(timezone.utc)
+            newly_completed = True
+    elif a.status != "completed":
+        a.failed_attempts += 1
+        if a.failed_attempts >= MAX_FAILED_ATTEMPTS:
+            # Out of attempts: back to the lesson. Clearing the dwell makes the
+            # 409 above apply until it has been studied again in real time.
+            a.watched_seconds = 0
+            a.last_heartbeat_at = None
+            a.failed_attempts = 0
+            restudy = True
     db.commit()
 
     if newly_completed:
         rem.on_module_completed(db, user, a)
 
-    return {"passed": passed, "score": round(score, 2),
-            "pass_threshold": mod.pass_threshold,
-            "correct": correct, "total": len(questions),
-            "results": per_q, "status": a.status,
-            "user": _me(db, user)}
+    out = {"passed": passed, "score": round(score, 2),
+           "pass_threshold": mod.pass_threshold,
+           "correct": correct, "total": len(questions),
+           "status": a.status, "user": _me(db, user)}
+    if a.status == "completed":
+        # The answer review is earned by passing (audit H4). Handing it out
+        # on a failed attempt turned "fail once, copy the key" into a pass.
+        out["results"] = review
+    else:
+        out["attempts_left"] = (0 if restudy
+                                else MAX_FAILED_ATTEMPTS - a.failed_attempts)
+        out["restudy_required"] = restudy
+    return out
 
 
 # --- policies -----------------------------------------------------------

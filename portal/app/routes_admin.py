@@ -11,7 +11,7 @@ import os
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -311,6 +311,16 @@ class QuestionIn(BaseModel):
     choices: list[str]
     correct_index: int
     explanation: str | None = None
+
+    @model_validator(mode="after")
+    def _answer_is_one_of_the_choices(self):
+        # An out-of-range answer can never be picked, and grading has to map
+        # it through each employee's shuffled choice order - reject it here.
+        if len(self.choices) < 2:
+            raise ValueError("a question needs at least two choices")
+        if not 0 <= self.correct_index < len(self.choices):
+            raise ValueError("correct_index must point at one of the choices")
+        return self
 
 
 class ModuleIn(BaseModel):

@@ -4,6 +4,7 @@ escalation flow is testable without a live PA), and helpers to drive a module
 through its non-skippable dwell + exam.
 """
 import os
+from datetime import datetime, timedelta, timezone
 
 os.environ["PORTAL_DATABASE_URL"] = "sqlite://"
 
@@ -125,6 +126,32 @@ def fake_pa(monkeypatch):
     return fp
 
 
+class Clock:
+    """Controllable stand-in for the heartbeat clock, so lesson dwell can be
+    earned the honest way (real elapsed time) without the tests sleeping."""
+    START = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def __init__(self):
+        self.t = self.START
+
+    def __call__(self):
+        return self.t
+
+    def advance(self, seconds):
+        self.t += timedelta(seconds=seconds)
+
+
+CLOCK = Clock()
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch):
+    import app.routes_employee as routes_employee
+    CLOCK.t = Clock.START
+    monkeypatch.setattr(routes_employee, "_now", CLOCK)
+    return CLOCK
+
+
 def auth(tok):
     return {"Authorization": f"Bearer {tok}"}
 
@@ -141,22 +168,42 @@ def set_setting(**kw):
         db.close()
 
 
-def correct_answers_for(module_key):
+def correct_answers_for(module_key, assignment_id=None):
+    """The module's correct choices. With `assignment_id`, as the positions
+    that employee actually sees - choices are shuffled per assignment."""
+    from app.routes_employee import _choice_order
     db = dbm.SessionLocal()
     try:
         mod = db.query(m.Module).filter_by(key=module_key).first()
-        return [q.correct_index for q in sorted(mod.questions, key=lambda q: q.order)]
+        qs = sorted(mod.questions, key=lambda q: q.order)
+        if assignment_id is None:
+            return [q.correct_index for q in qs]
+        return [_choice_order(assignment_id, q.id, len(q.choices)).index(q.correct_index)
+                for q in qs]
     finally:
         db.close()
 
 
-def complete_assignment(client, tok, aid, module_key, min_seconds):
-    remaining = min_seconds
+def wrong_answers_for(module_key, assignment_id):
+    """A guaranteed-wrong answer for every question, in displayed positions."""
+    return [1 if c == 0 else 0 for c in correct_answers_for(module_key, assignment_id)]
+
+
+def dwell(client, tok, aid, seconds):
+    """Earn `seconds` of lesson time the way a real browser does: one heartbeat
+    to start the clock, then heartbeats spaced by elapsed (fake) time."""
+    url = f"/api/portal/assignments/{aid}/heartbeat"
+    client.post(url, json={"seconds": 0}, headers=auth(tok))
+    remaining = seconds
     while remaining > 0:
         step = min(30, remaining)
-        client.post(f"/api/portal/assignments/{aid}/heartbeat",
-                    json={"seconds": step}, headers=auth(tok))
+        CLOCK.advance(step)
+        client.post(url, json={"seconds": step}, headers=auth(tok))
         remaining -= step
+
+
+def complete_assignment(client, tok, aid, module_key, min_seconds):
+    dwell(client, tok, aid, min_seconds)
     return client.post(f"/api/portal/assignments/{aid}/exam",
-                       json={"answers": correct_answers_for(module_key)},
+                       json={"answers": correct_answers_for(module_key, aid)},
                        headers=auth(tok))

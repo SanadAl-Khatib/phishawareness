@@ -155,8 +155,15 @@ class Assignment(Base):
     reason: Mapped[str] = mapped_column(String(30), default=REASON_MANUAL)
     status: Mapped[str] = mapped_column(String(20), default="assigned")  # assigned|in_progress|completed
     watched_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    # Server clock anchor for dwell credit: a heartbeat only earns the time
+    # that really passed since this moment (see routes_employee.heartbeat).
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
     best_score: Mapped[float] = mapped_column(Float, default=0.0)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # Consecutive failed exam attempts since the lesson was last studied;
+    # reaching the limit sends the employee back to re-study the lesson.
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
