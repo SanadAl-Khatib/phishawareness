@@ -179,7 +179,9 @@ def _old_schema_db_with_duplicates(tmp_path, monkeypatch):
         newer = m.Employee(tenant_id=tenant.id, full_name="Kim Newer",
                            email="Kim@Corp.TEST", department="Sales",
                            job_title="Lead", created_at=t0 + timedelta(days=30))
-        s.add_all([camp, oldest, newer])
+        # the newer duplicate goes in FIRST, so keeping "the first row" would
+        # fail this test - only ordering by created_at passes it
+        s.add_all([camp, newer, oldest])
         s.flush()
         s.add_all([
             m.InteractionEvent(tenant_id=tenant.id, campaign_id=camp.id,

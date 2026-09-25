@@ -63,6 +63,32 @@ def _PT(token):
     return {"X-Portal-Token": token}
 
 
+def test_ensure_employee_survives_a_concurrent_create(client, monkeypatch):
+    """Two portal sign-ups for the same new address at once: the one that
+    loses hits UNIQUE(tenant_id, email) on insert, and must get the winner's
+    record back - not a 500."""
+    from app.api import routes_portal
+    body = _seed(client, seed=31)
+    tid = body["tenant_id"]
+    tok = _portal_token(client, tid, _tok(client, body, "org_admin"))
+    url = f"/api/v1/tenants/{tid}/portal/employees/ensure"
+    payload = {"email": "race@acme.test", "full_name": "Race Winner"}
+    winner = client.post(url, headers=_PT(tok), json=payload).json()
+
+    real = routes_portal._employee_by_email
+    calls = {"n": 0}
+
+    def looked_before_the_winner_committed(db, tenant_id, email):
+        calls["n"] += 1
+        return None if calls["n"] == 1 else real(db, tenant_id, email)
+
+    monkeypatch.setattr(routes_portal, "_employee_by_email", looked_before_the_winner_committed)
+    r = client.post(url, headers=_PT(tok), json=payload)
+    assert r.status_code == 200, r.text
+    assert r.json()["created"] is False
+    assert r.json()["employee_id"] == winner["employee_id"]
+
+
 def test_portal_requires_service_token(client):
     body = _seed(client)
     tid = body["tenant_id"]

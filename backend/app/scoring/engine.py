@@ -302,7 +302,7 @@ def score_employee(
     # must not be named over the recent one actually driving the HRS (M5).
     worst = campaign_scores[residuals.index(max(residuals))]
     summary = (
-        f"HRS {hrs:.0f}/100 ({band}); susceptibility {susceptibility:.0f}/100 "
+        f"HRS {hrs:.1f}/100 ({band}); susceptibility {susceptibility:.0f}/100 "
         f"across {len(campaign_scores)} campaign(s). "
         f"Most damaging: Tier-{worst.tier} {worst.vector} "
         f"(depth {worst.compromise_depth:.0f})."

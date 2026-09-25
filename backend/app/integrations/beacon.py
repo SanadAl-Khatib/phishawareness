@@ -120,24 +120,44 @@ def _reject_credential_shapes(raw: dict) -> None:
     walk(raw)
 
 
+def _compact_events(events: list[dict]) -> list[dict]:
+    """One entry per event type - dwell keeps the longest - so however many
+    batches arrive for a rid, what waits for it stays a handful of entries."""
+    kept: dict[str, dict] = {}
+    for ev in events:
+        kind = ev["type"]
+        if kind not in kept or (kind == "dwell" and
+                                (ev.get("seconds") or 0) > (kept[kind].get("seconds") or 0)):
+            kept[kind] = ev
+    return list(kept.values())
+
+
 def _queue_pending(db, tenant_id: str, rid: str, events: list[dict],
                    now: datetime) -> None:
     """Hold events for a rid GoPhish hasn't reported yet (the landing page
-    often loads before GoPhish's own webhook arrives). Expired batches are
-    purged first; past the per-tenant cap new ones are dropped."""
+    often loads before GoPhish's own webhook arrives). One row per rid, merged
+    - repeat batches can't multiply rows. Expired rows are purged first; past
+    the per-tenant cap, new rids are dropped (rate limiting bounds how fast
+    anyone holding the public token can reach it)."""
     db.query(m.BeaconPending).filter(
         m.BeaconPending.tenant_id == tenant_id,
         m.BeaconPending.received_at < now - PENDING_TTL,
     ).delete(synchronize_session=False)
+    row = db.query(m.BeaconPending).filter_by(tenant_id=tenant_id, gophish_rid=rid).first()
+    if row is not None:
+        row.events = _compact_events(list(row.events) + events)
+        return
     if db.query(m.BeaconPending).filter_by(tenant_id=tenant_id).count() >= PENDING_CAP_PER_TENANT:
         log.warning("beacon pending queue full for tenant %s; batch dropped", tenant_id)
         return
     db.add(m.BeaconPending(tenant_id=tenant_id, gophish_rid=rid,
-                           events=events, received_at=now))
+                           events=_compact_events(events), received_at=now))
 
 
+# A plain `def`: FastAPI runs it in its threadpool, so the blocking database
+# work never stalls the event loop for every other request.
 @router.post("/events", status_code=202)
-async def ingest_beacon(
+def ingest_beacon(
     batch: BeaconBatch,
     tenant_id: str = Query(..., description="target tenant for these events"),
     db: Session = Depends(get_db),

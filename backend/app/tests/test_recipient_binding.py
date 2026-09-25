@@ -306,6 +306,35 @@ def test_legacy_mixed_linked_campaign_is_scored_concretely_and_flagged(client):
     assert listed[camp["id"]]["notice"]
 
 
+# --- follow-ups from the Phase 2b security review ------------------------
+def test_repeated_beacons_for_one_unknown_rid_share_one_pending_row(client):
+    # Unbounded inserts per batch let one public-token holder fill the queue
+    # with a single rid; one row per rid, merged, bounds that.
+    tid, _, emp, camp = _setup(client)
+    for secs in (5, 30, 12):
+        _beacon(client, tid, "sameRid", {"type": "field_focus"}, {"type": "dwell", "seconds": secs})
+    with Session(base.engine) as s:
+        rows = s.query(m.BeaconPending).filter_by(tenant_id=tid, gophish_rid="sameRid").all()
+        assert len(rows) == 1
+        kinds = sorted(e["type"] for e in rows[0].events)
+        longest = max(e["seconds"] for e in rows[0].events if e["type"] == "dwell")
+    assert (kinds, longest) == (["dwell", "field_focus"], 30)
+    _webhook(client, tid, camp, emp, "sameRid")          # ...and they still land
+    assert len(_events(emp["id"], "field_focus")) == 1
+    assert [e.value for e in _events(emp["id"], "dwell")] == [30]
+
+
+def test_duplicate_webhook_is_logged(client, monkeypatch):
+    # "one event, one row" must not hide a dropped event without a trace
+    from app.integrations import gophish_webhook
+    seen = []
+    monkeypatch.setattr(gophish_webhook.log, "info", lambda msg, *a: seen.append(msg % a))
+    tid, _, emp, camp = _setup(client)
+    _webhook(client, tid, camp, emp, "logRid")
+    _webhook(client, tid, camp, emp, "logRid")
+    assert any("duplicate" in line for line in seen)
+
+
 # --- upgrade paths --------------------------------------------------------
 def _db_at(tmp_path, monkeypatch, revision):
     from alembic import command
@@ -327,6 +356,121 @@ def test_alembic_upgrade_adds_recipient_binding(tmp_path, monkeypatch):
     insp = inspect(eng)
     assert "gophish_rid" in {c["name"] for c in insp.get_columns("campaign_targets")}
     assert "beacon_pending" in insp.get_table_names()
+
+
+def _booted_without_alembic(tmp_path, monkeypatch):
+    """A database at the previous head that the app then booted once without
+    Alembic (docker-compose's default): init_db's create_all + ensure_* ran."""
+    from app.db.maintenance import ensure_recipient_binding, ensure_roster_integrity
+    cfg, eng = _db_at(tmp_path, monkeypatch, "b8c9d0e1f2a3")
+    base.Base.metadata.create_all(bind=eng)
+    ensure_roster_integrity(eng)
+    ensure_recipient_binding(eng)
+    return cfg, eng
+
+
+def test_a_database_booted_without_alembic_can_upgrade_with_it(tmp_path, monkeypatch):
+    # The startup helpers and the migrations must build the SAME objects: they
+    # used to create unique indexes named like the migrations' unique
+    # constraints, so Postgres refused the upgrade and SQLite drifted.
+    from alembic import command
+    cfg, eng = _booted_without_alembic(tmp_path, monkeypatch)
+    command.upgrade(cfg, "head")
+    command.check(cfg)                        # models == database, or it raises
+    ix = {i["name"] for t in ("interaction_events", "beacon_pending")
+          for i in inspect(eng).get_indexes(t)}
+    assert {"ix_interaction_events_dedupe", "ix_beacon_pending_tenant_received"} <= ix
+    command.downgrade(cfg, "b8c9d0e1f2a3")    # and it comes back down cleanly
+
+
+def test_a_database_booted_without_alembic_can_be_stamped(tmp_path, monkeypatch):
+    from alembic import command
+    cfg, _ = _booted_without_alembic(tmp_path, monkeypatch)
+    command.stamp(cfg, "head")
+    command.check(cfg)
+
+
+# --- code review: edits and re-links must reach the score ---------------
+def test_editing_a_linked_campaign_rescores_its_recipients(client):
+    # The sync links campaigns with default tier/vector "to refine in Manage";
+    # recipient rows must not freeze those defaults into the score.
+    from app.scoring.service import score_tenant_from_db
+    tid, h, emp, camp = _setup(client, tier=2)
+    _webhook(client, tid, camp, emp, "editRid")
+    r = client.patch(f"/api/v1/tenants/{tid}/manage/campaigns/{camp['id']}", headers=h,
+                     json={"tier": 3, "attack_vector": "attachment_download"})
+    assert r.status_code == 200, r.text
+    s = base.SessionLocal()
+    try:
+        _, scores = score_tenant_from_db(s, tid)
+    finally:
+        s.close()
+    cs = next(c for e, c in scores if e == emp["id"] and c.campaign_id == camp["id"])
+    assert (cs.tier, cs.vector) == (3, "attachment_download")
+
+
+def test_relinking_a_campaign_rebinds_its_recipients(client):
+    tid, h, emp, camp = _setup(client)
+    _webhook(client, tid, camp, emp, "oldRid1")
+    assert client.patch(f"/api/v1/tenants/{tid}/manage/campaigns/{camp['id']}", headers=h,
+                        json={"external_ref": "9901"}).status_code == 200
+    camp["external_ref"] = "9901"
+    _webhook(client, tid, camp, emp, "newRid1")
+    assert _target(camp["id"], emp["id"]).gophish_rid == "newRid1"
+    _beacon(client, tid, "newRid1", {"type": "field_focus"})
+    assert len(_events(emp["id"], "field_focus")) == 1
+
+
+# --- DB review: concurrency and bulk writes -------------------------------
+def test_upsert_recipient_tolerates_a_concurrent_insert(client, monkeypatch):
+    # Two first events for one recipient at once (open + click webhooks, or a
+    # webhook during a sync): both look, find nothing, both insert. The loser
+    # must pick up the winner's row, not fail on the uniqueness rule.
+    from app.integrations import recipients
+    _, _, emp, camp = _setup(client)
+    s = base.SessionLocal()
+    try:
+        campaign, employee = s.get(m.Campaign, camp["id"]), s.get(m.Employee, emp["id"])
+        recipients.upsert_recipient(s, campaign, employee, "raceRid")    # the winner
+        s.commit()
+        monkeypatch.setattr(recipients, "_find_target", lambda db, c, e: None)
+        target = recipients.upsert_recipient(s, campaign, employee, "raceRid")
+        s.commit()
+        assert target.employee_id == emp["id"] and target.gophish_rid == "raceRid"
+    finally:
+        s.close()
+    with Session(base.engine) as check:
+        assert check.query(m.CampaignTarget).filter_by(campaign_id=camp["id"]).count() == 1
+
+
+def test_sync_does_not_issue_statements_per_recipient(client, monkeypatch):
+    # A sync used to flush per recipient, holding SQLite's write lock for the
+    # whole loop so concurrent webhooks failed with "database is locked".
+    from sqlalchemy import event
+    from app.integrations import gophish_sync
+    tid, _, _, camp = _setup(client)
+    n = 150
+    results = [{"id": f"bulkRid{i}", "email": f"bulk{i}@corp.test"} for i in range(n)]
+    timeline = [{"message": "Clicked Link", "email": r["email"],
+                 "time": "2027-01-12T10:00:00Z"} for r in results]
+    monkeypatch.setattr(gophish_sync, "list_campaigns", lambda tenant: [{
+        "id": int(camp["external_ref"]), "name": camp["name"],
+        "results": results, "timeline": timeline}])
+    statements = []
+    listener = lambda *a, **k: statements.append(1)      # noqa: E731
+    event.listen(base.engine, "before_cursor_execute", listener)
+    try:
+        s = base.SessionLocal()
+        try:
+            out = gophish_sync.sync_tenant(s, tid)
+        finally:
+            s.close()
+    finally:
+        event.remove(base.engine, "before_cursor_execute", listener)
+    assert out["events_ingested"] == n
+    assert len(statements) < 40, len(statements)     # a fixed handful, not ~16 per recipient
+    with Session(base.engine) as check:
+        assert check.query(m.CampaignTarget).filter_by(campaign_id=camp["id"]).count() == n
 
 
 def test_startup_adds_recipient_binding_without_alembic(tmp_path, monkeypatch):

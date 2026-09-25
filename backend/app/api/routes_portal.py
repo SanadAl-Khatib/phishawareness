@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
@@ -122,6 +123,11 @@ class EnsureEmployeeIn(BaseModel):
         return normalise_email(v)   # the roster's one spelling (audit H10)
 
 
+def _employee_by_email(db, tenant_id: str, email: str):
+    """The roster record for a (normalised) email - the portal's join key."""
+    return db.query(m.Employee).filter_by(tenant_id=tenant_id, email=email).first()
+
+
 # --- read: current signals ----------------------------------------------
 @router.get("/employees")
 def portal_list_employees(tenant_id: str, db: Session = Depends(get_db),
@@ -137,8 +143,7 @@ def portal_employee_by_email(tenant_id: str, email: str = Query(...),
                              db: Session = Depends(get_db),
                              tenant: m.Tenant = Depends(require_portal_token)):
     """One employee's signal, looked up by email (the portal's join key)."""
-    e = (db.query(m.Employee)
-         .filter_by(tenant_id=tenant_id, email=normalise_email(email)).first())
+    e = _employee_by_email(db, tenant_id, normalise_email(email))
     if not e:
         raise HTTPException(404, "employee not found")
     return _signal(db, tenant_id, e)
@@ -152,8 +157,7 @@ def portal_ensure_employee(tenant_id: str, body: EnsureEmployeeIn,
     """Find-or-create an employee by email so the portal can push a baseline
     on first sign-up even if HR hasn't loaded the roster yet. Idempotent:
     returns the existing record (created=false) when the email is known."""
-    e = (db.query(m.Employee)
-         .filter_by(tenant_id=tenant_id, email=body.email).first())
+    e = _employee_by_email(db, tenant_id, body.email)
     created = False
     if not e:
         sl = body.seniority_level if body.seniority_level in _SENIORITY else None
@@ -167,9 +171,17 @@ def portal_ensure_employee(tenant_id: str, body: EnsureEmployeeIn,
         db.add(e)
         _audit(db, tenant_id, "portal_ensure_employee",
                {"email": body.email, "created": True})
-        db.commit()
-        db.refresh(e)
-        created = True
+        try:
+            db.commit()
+        except IntegrityError:
+            # a concurrent sign-up created this address first: use its record
+            db.rollback()
+            e = _employee_by_email(db, tenant_id, body.email)
+            if e is None:
+                raise
+        else:
+            db.refresh(e)
+            created = True
     out = _signal(db, tenant_id, e)
     out["created"] = created
     return out

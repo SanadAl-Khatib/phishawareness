@@ -17,8 +17,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String,
-    Text, UniqueConstraint,
+    Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -168,9 +167,11 @@ class Employee(Base):
     __tablename__ = "employees"
     # One person per email within a tenant (audit H10): every event, score
     # and campaign target joins on it. Emails are stored lower-cased and
-    # trimmed (see app.db.maintenance.normalise_email).
+    # trimmed (see app.db.maintenance.normalise_email). A unique INDEX, not a
+    # constraint: migrations and the create_all startup path must build the
+    # same object, or switching a database to Alembic breaks.
     __table_args__ = (
-        UniqueConstraint("tenant_id", "email", name="uq_employees_tenant_email"),
+        Index("uq_employees_tenant_email", "tenant_id", "email", unique=True),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
@@ -244,9 +245,9 @@ class CampaignTarget(Base):
     webhook - see app.integrations.recipients."""
     __tablename__ = "campaign_targets"
     __table_args__ = (
-        UniqueConstraint("campaign_id", "employee_id",
-                         name="uq_campaign_targets_campaign_employee"),
-        UniqueConstraint("tenant_id", "gophish_rid", name="uq_campaign_targets_tenant_rid"),
+        Index("uq_campaign_targets_campaign_employee", "campaign_id", "employee_id",
+              unique=True),
+        Index("uq_campaign_targets_tenant_rid", "tenant_id", "gophish_rid", unique=True),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
@@ -268,6 +269,7 @@ class BeaconPending(Base):
     __tablename__ = "beacon_pending"
     __table_args__ = (
         Index("ix_beacon_pending_tenant_rid", "tenant_id", "gophish_rid"),
+        Index("ix_beacon_pending_tenant_received", "tenant_id", "received_at"),  # TTL purge
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
@@ -286,6 +288,11 @@ class InteractionEvent(Base):
                 the server.
     """
     __tablename__ = "interaction_events"
+    # the "stored already?" lookup every ingestion path makes (audit M4)
+    __table_args__ = (
+        Index("ix_interaction_events_dedupe",
+              "campaign_id", "employee_id", "event_type", "occurred_at"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
     campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), index=True, nullable=False)

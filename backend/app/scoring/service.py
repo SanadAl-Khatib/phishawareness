@@ -106,7 +106,7 @@ def score_tenant_from_db(session, tenant_id: str,
     from app.db.models import (
         InteractionEvent, Campaign, CampaignTarget, Employee, Tenant,
     )
-    from app.integrations.recipients import concrete_vector
+    from app.integrations.recipients import concrete_vector, effective_tier, is_mixed
     as_of = as_of or datetime.now(timezone.utc)
 
     tenant = session.query(Tenant).filter_by(id=tenant_id).first()
@@ -117,6 +117,7 @@ def score_tenant_from_db(session, tenant_id: str,
     targets = {(t.campaign_id, t.employee_id): t for t in
                session.query(CampaignTarget).filter_by(tenant_id=tenant_id).all()}
     employees = session.query(Employee).filter_by(tenant_id=tenant_id).all()
+    employees_by_id = {e.id: e for e in employees}
 
     grouped: dict[tuple[str, str], list[Event]] = defaultdict(list)
     rows = session.query(InteractionEvent).filter_by(tenant_id=tenant_id).all()
@@ -135,15 +136,18 @@ def score_tenant_from_db(session, tenant_id: str,
         camp = campaigns.get(cid)
         if camp is None:
             continue
-        if tgt is not None:
-            vector = tgt.assigned_vector.value if hasattr(tgt.assigned_vector, "value") else tgt.assigned_vector
-            eff_tier = tgt.effective_tier
+        # Score the campaign as it is NOW - an edit in Manage (the sync links
+        # campaigns with default tier/vector to refine there) or a manager
+        # added to the roster must reach the score. A target's own vector only
+        # matters for a synthetic "mixed" campaign, where it is the per-person
+        # draw; a real campaign is never scored as "mixed".
+        emp = employees_by_id.get(emp_id)
+        if tgt is not None and is_mixed(camp.attack_vector) and not camp.external_ref:
+            vector = (tgt.assigned_vector.value if hasattr(tgt.assigned_vector, "value")
+                      else tgt.assigned_vector)
         else:
-            # no recorded recipient row (events from before recipients were
-            # recorded): score the campaign's own vector - never "mixed",
-            # which only exists per-recipient in the synthetic demo
             vector = concrete_vector(camp.attack_vector).value
-            eff_tier = camp.tier
+        eff_tier = effective_tier(camp.tier, emp) if emp is not None else camp.tier
         ctx = CampaignContext(campaign_id=cid, tier=eff_tier, vector=vector,
                               campaign_date=camp.created_at)
         cs = score_campaign(events, ctx)

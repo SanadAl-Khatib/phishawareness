@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from app.config import settings
 from app.db import models as m
 from app.db.maintenance import normalise_email
-from app.integrations.recipients import upsert_recipient
+from app.integrations.recipients import record_recipients
 
 # GoPhish timeline/webhook message -> our EventType value
 _EVENT_MAP = {
@@ -130,20 +130,20 @@ def list_campaigns_view(tenant):
     return view
 
 
-def _employee_for(db, tenant_id, email, details, out):
-    """The roster record for a GoPhish recipient address - created from
-    GoPhish's own recipient details when HR hasn't loaded the roster yet."""
-    emp = db.query(m.Employee).filter_by(tenant_id=tenant_id, email=email).first()
-    if emp is None:
-        fn = ((details.get("first_name") or "") + " "
-              + (details.get("last_name") or "")).strip() or email
-        emp = m.Employee(tenant_id=tenant_id, full_name=fn, email=email,
-                         department=details.get("department") or "Imported",
-                         job_title=details.get("position") or "Unknown")
-        db.add(emp)
-        db.flush()
-        out["employees_created"] += 1
-    return emp
+def _new_employee(tenant_id, email, details):
+    """A roster record for a GoPhish recipient address HR hasn't loaded yet,
+    built from GoPhish's own recipient details."""
+    fn = ((details.get("first_name") or "") + " "
+          + (details.get("last_name") or "")).strip() or email
+    return m.Employee(tenant_id=tenant_id, full_name=fn, email=email,
+                      department=details.get("department") or "Imported",
+                      job_title=details.get("position") or "Unknown")
+
+
+def _utc_naive(dt):
+    """Timestamps compared as naive UTC: SQLite hands them back naive,
+    Postgres aware."""
+    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
 
 
 def sync_tenant(db, tenant_id):
@@ -156,6 +156,11 @@ def sync_tenant(db, tenant_id):
 
     out = {"campaigns_synced": 0, "employees_created": 0,
            "events_ingested": 0, "skipped_existing": 0, "details": []}
+
+    # Bulk, and committed per campaign: row-by-row work held SQLite's single
+    # write lock for the whole sync, so webhooks arriving meanwhile failed
+    # with "database is locked".
+    roster = {e.email: e for e in db.query(m.Employee).filter_by(tenant_id=tenant_id)}
 
     for gc in campaigns:
         ext = str(gc.get("id"))
@@ -173,37 +178,46 @@ def sync_tenant(db, tenant_id):
             em = normalise_email(res.get("email") or "")
             if em:
                 names[em] = res
-
-        # Every recipient, with GoPhish's rid (results[].id) - including the
-        # ones who never opened anything: the rid is the only key the public
-        # beacon may use (C2), and the target row carries the vector and the
-        # Tier-3 fallback the score uses (H11).
-        for em, res in names.items():
-            emp = _employee_for(db, tenant_id, em, res, out)
-            upsert_recipient(db, camp, emp, str(res["id"]) if res.get("id") else None)
-
-        ingested = 0
+        timeline = []
         for ev in gc.get("timeline", []) or []:
             et = _EVENT_MAP.get(ev.get("message"))
-            if et is None:
-                continue
             em = normalise_email(ev.get("email") or "")
-            if not em:
-                continue
-            emp = _employee_for(db, tenant_id, em, names.get(em, {}), out)
-            upsert_recipient(db, camp, emp)
+            if et is not None and em:
+                timeline.append((m.EventType(et), em, ev))
+
+        # 1) a roster record for every address GoPhish mentions - one flush
+        for em in [*names, *(em for _, em, _ in timeline)]:
+            if em not in roster:
+                roster[em] = _new_employee(tenant_id, em, names.get(em, {}))
+                db.add(roster[em])
+                out["employees_created"] += 1
+        db.flush()
+
+        # 2) every recipient, with GoPhish's rid (results[].id) - including the
+        #    ones who never opened anything: the rid is the only key the public
+        #    beacon may use (C2), the target row records the send (H11)
+        rids = {em: (str(res["id"]) if res.get("id") else None) for em, res in names.items()}
+        for _, em, _ in timeline:
+            rids.setdefault(em, None)
+        record_recipients(db, camp, [(roster[em], rid) for em, rid in rids.items()])
+
+        # 3) timeline events not stored yet - by the webhook, a previous sync or
+        #    earlier in this one: one query for what exists (audit M4)
+        stored = {(r.employee_id, r.event_type, _utc_naive(r.occurred_at)) for r in
+                  db.query(m.InteractionEvent.employee_id, m.InteractionEvent.event_type,
+                           m.InteractionEvent.occurred_at).filter_by(campaign_id=camp.id)}
+        ingested = 0
+        for et, em, ev in timeline:
             occurred = _parse_time(ev.get("time"))
-            dup = db.query(m.InteractionEvent).filter_by(
-                tenant_id=tenant_id, campaign_id=camp.id, employee_id=emp.id,
-                event_type=m.EventType(et), occurred_at=occurred).first()
-            if dup:
+            key = (roster[em].id, et, _utc_naive(occurred))
+            if key in stored:
                 out["skipped_existing"] += 1
                 continue
+            stored.add(key)
             # metadata only - provenance, never the submitted form payload
             db.add(m.InteractionEvent(
-                tenant_id=tenant_id, campaign_id=camp.id, employee_id=emp.id,
-                event_type=m.EventType(et), value=None, breached=None,
-                occurred_at=occurred,
+                tenant_id=tenant_id, campaign_id=camp.id, employee_id=roster[em].id,
+                event_type=et, value=None, breached=None, occurred_at=occurred,
                 event_metadata={"source": "gophish", "ingest": "sync",
                                 "gophish_campaign": ext, "gophish_event": ev.get("message")}))
             ingested += 1
@@ -211,6 +225,7 @@ def sync_tenant(db, tenant_id):
         out["campaigns_synced"] += 1
         out["details"].append({"gophish_id": ext, "name": gc.get("name"),
                                "events_ingested": ingested, "stats": _stats(gc)})
+        db.commit()      # release the write lock between campaigns
 
     db.add(m.AuditLog(tenant_id=tenant_id, actor="gophish-sync", action="sync_gophish",
                       detail={"campaigns": out["campaigns_synced"],

@@ -28,6 +28,7 @@ import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -88,8 +89,14 @@ async def gophish_webhook(
     x_gophish_signature: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
+    # The raw body is needed for the HMAC check; everything after reading it
+    # is blocking database work, run in the threadpool so a slow write (e.g.
+    # waiting on SQLite's lock during a sync) never stalls the event loop.
     body = await request.body()
+    return await run_in_threadpool(_ingest, body, tenant_id, x_gophish_signature, db)
 
+
+def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Session):
     # 1) authenticate the sender. Prefer the per-tenant webhook secret set from
     #    Manage -> Integration; fall back to the server-wide env secret; if
     #    neither is set, accept unsigned (development only).
@@ -177,6 +184,9 @@ async def gophish_webhook(
     if db.query(m.InteractionEvent).filter_by(
             tenant_id=tenant_id, campaign_id=campaign.id, employee_id=employee.id,
             event_type=m.EventType(event_type), occurred_at=occurred_at).first():
+        log.info("gophish webhook duplicate ignored: tenant=%s campaign=%s employee=%s "
+                 "event=%s at=%s", tenant_id, campaign.id, employee.id, event_type,
+                 occurred_at.isoformat())
         db.commit()
         return {"status": "duplicate", "event_type": event_type,
                 "campaign_id": campaign.id, "employee_id": employee.id}

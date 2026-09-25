@@ -33,7 +33,7 @@ from app.db.base import get_db
 from app.db import models as m
 from app.db.maintenance import normalise_email
 from app.integrations.recipients import (
-    MIXED_GOPHISH_ERROR, MIXED_GOPHISH_NOTICE, is_mixed, upsert_recipient,
+    MIXED_GOPHISH_ERROR, MIXED_GOPHISH_NOTICE, forget_rids, is_mixed, record_recipients,
 )
 from app.api import schemas as s
 from app.api.schemas import _FORBIDDEN_KEYS
@@ -129,8 +129,9 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
         c.status = m.CampaignStatus(body.status)
     if body.scheduled_at is not None:
         c.scheduled_at = body.scheduled_at
-    if body.external_ref is not None:
+    if body.external_ref is not None and body.external_ref != c.external_ref:
         c.external_ref = body.external_ref
+        forget_rids(db, c.id)     # they belonged to the previously linked campaign
     _audit(db, tenant_id, user.email, "update_campaign", {"id": campaign_id})
     db.commit()
     db.refresh(c)
@@ -993,11 +994,12 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
             db.flush()
         # GoPhish answers a launch with its recipients and their rids; record
         # them now so landing-page beacons bind from the very first click
-        for r in res.get("results") or []:
-            emp = db.query(m.Employee).filter_by(
-                tenant_id=tenant_id, email=normalise_email(r.get("email") or "")).first()
-            if emp is not None:
-                upsert_recipient(db, local, emp, str(r["id"]) if r.get("id") else None)
+        sent = {normalise_email(r.get("email") or ""): (str(r["id"]) if r.get("id") else None)
+                for r in res.get("results") or []}
+        roster = {e.email: e for e in db.query(m.Employee).filter(
+            m.Employee.tenant_id == tenant_id, m.Employee.email.in_(list(sent)))}
+        record_recipients(db, local, [(roster[em], rid) for em, rid in sent.items()
+                                      if em in roster])
     _audit(db, tenant_id, user.email, "gophish_launch_campaign",
            {"name": body.name, "gophish_id": gid, "template": body.template,
             "page": body.page, "group": body.group, "authorized": True,

@@ -107,27 +107,39 @@ def dedupe_campaign_targets(conn) -> int:
         "(SELECT MIN(id) FROM campaign_targets GROUP BY campaign_id, employee_id)")).rowcount
 
 
-def _unique_column_sets(insp, table: str) -> set[tuple[str, ...]]:
+def unique_column_sets(insp, table: str) -> set[tuple[str, ...]]:
+    """Column sets a table already enforces as unique, whether as a
+    constraint or a unique index - migrations use this too, so a database
+    built by either path is recognised by both."""
     sets = {tuple(uc["column_names"]) for uc in insp.get_unique_constraints(table)}
     return sets | {tuple(ix["column_names"]) for ix in insp.get_indexes(table)
                    if ix.get("unique")}
 
 
 def ensure_recipient_binding(engine) -> None:
-    """For databases built with create_all (audit C2/H11): give
-    campaign_targets its gophish_rid column and its two uniqueness rules - one
-    target per (campaign, employee), one owner per (tenant, rid). create_all
-    creates the new beacon_pending table by itself. A no-op once in place."""
+    """For databases built with create_all (audit C2/H11/M4): give
+    campaign_targets its gophish_rid column and its two unique indexes - one
+    target per (campaign, employee), one owner per (tenant, rid) - plus the
+    event dedupe index. The same objects, under the same names, as migration
+    d0e1f2a3b4c5 creates. create_all builds the new beacon_pending table
+    itself. A no-op once in place."""
     insp = sa.inspect(engine)
-    if "campaign_targets" not in insp.get_table_names():
+    tables = set(insp.get_table_names())
+    if "campaign_targets" not in tables:
         return
     need_column = "gophish_rid" not in {c["name"] for c in insp.get_columns("campaign_targets")}
-    have = _unique_column_sets(insp, "campaign_targets")
+    have = unique_column_sets(insp, "campaign_targets")
     need_pair = ("campaign_id", "employee_id") not in have
     need_rid = ("tenant_id", "gophish_rid") not in have
-    if not (need_column or need_pair or need_rid):
+    need_dedupe = "interaction_events" in tables and "ix_interaction_events_dedupe" not in {
+        ix["name"] for ix in insp.get_indexes("interaction_events")}
+    if not (need_column or need_pair or need_rid or need_dedupe):
         return
     with engine.begin() as conn:
+        if need_dedupe:
+            conn.execute(sa.text(
+                "CREATE INDEX ix_interaction_events_dedupe ON interaction_events "
+                "(campaign_id, employee_id, event_type, occurred_at)"))
         if need_column:
             conn.execute(sa.text("ALTER TABLE campaign_targets ADD COLUMN gophish_rid VARCHAR(64)"))
         if need_pair:
@@ -142,13 +154,8 @@ def ensure_recipient_binding(engine) -> None:
 
 
 def employee_email_is_unique(insp) -> bool:
-    """True once (tenant_id, email) is enforced - as a constraint (Alembic,
-    or a fresh create_all) or as the unique index ensure_roster_integrity adds."""
-    cols = ["tenant_id", "email"]
-    if any(uc["column_names"] == cols for uc in insp.get_unique_constraints("employees")):
-        return True
-    return any(ix.get("unique") and ix["column_names"] == cols
-               for ix in insp.get_indexes("employees"))
+    """True once (tenant_id, email) is enforced, by whichever path built it."""
+    return ("tenant_id", "email") in unique_column_sets(insp, "employees")
 
 
 def ensure_roster_integrity(engine) -> list[dict]:
