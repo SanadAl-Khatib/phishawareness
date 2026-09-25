@@ -150,3 +150,55 @@ def test_an_older_database_keeps_its_newest_cached_score(client):
              for ix in sa.inspect(engine).get_indexes(t) if ix["unique"]}
     assert names == {"uq_employee_scores_tenant_employee",
                      "uq_campaign_scores_campaign_employee"}
+
+
+# --- L6: audit log tenant + engine options ---------------------------------
+def test_audit_rows_must_name_a_real_tenant(client):
+    with Session(base.engine) as s:
+        s.add(m.AuditLog(tenant_id="no-such-tenant", actor="x", action="y"))
+        with pytest.raises(IntegrityError):
+            s.flush()
+        s.rollback()
+        s.add(m.AuditLog(tenant_id=None, actor="x", action="install-wide"))   # still allowed
+        s.flush()
+
+
+def test_an_older_database_gets_the_audit_tenant_key(tmp_path, monkeypatch):
+    import sqlalchemy as sa
+    from pathlib import Path
+    from alembic import command
+    from alembic.config import Config
+    from app.config import settings
+    backend = Path(__file__).resolve().parents[2]
+    url = f"sqlite:///{(tmp_path / 'old.db').as_posix()}"
+    monkeypatch.setattr(settings, "DATABASE_URL", url)
+    cfg = Config(str(backend / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend / "migrations"))
+    command.upgrade(cfg, "e1f2a3b4c5d6")            # before the key existed
+    eng = create_engine(url, future=True)
+    with eng.begin() as c:
+        c.exec_driver_sql("INSERT INTO tenants (id, name, created_at) "
+                          "VALUES ('t1', 'T', '2026-01-01 00:00:00')")
+        c.exec_driver_sql("INSERT INTO audit_log (id, tenant_id, action, created_at) VALUES "
+                          "('a1', 't1', 'kept', '2026-01-01 00:00:00'), "
+                          "('a2', 'gone', 'orphan', '2026-01-01 00:00:00')")
+    base.init_db(eng)                               # the create_all startup path
+    fks = sa.inspect(eng).get_foreign_keys("audit_log")
+    assert [(f["referred_table"], f["constrained_columns"]) for f in fks] == [
+        ("tenants", ["tenant_id"])]
+    with eng.connect() as c:
+        assert dict(c.exec_driver_sql("SELECT id, tenant_id FROM audit_log").all()) == {
+            "a1": "t1", "a2": None}
+    command.stamp(cfg, "head")
+    command.check(cfg)                              # the same object migrations build
+
+
+def test_postgres_engines_get_pool_and_statement_limits(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "DB_POOL_SIZE", 7)
+    monkeypatch.setattr(settings, "DB_MAX_OVERFLOW", 3)
+    monkeypatch.setattr(settings, "DB_STATEMENT_TIMEOUT_MS", 15000)
+    kw = base.engine_options("postgresql+psycopg2://u:p@db/x")
+    assert kw["pool_size"] == 7 and kw["max_overflow"] == 3
+    assert kw["connect_args"] == {"options": "-c statement_timeout=15000"}
+    assert base.engine_options("sqlite:///x.db")["connect_args"] == {"check_same_thread": False}

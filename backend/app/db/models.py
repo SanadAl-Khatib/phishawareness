@@ -365,10 +365,16 @@ class User(Base):
 
 
 # --- audit log (guardrail) ----------------------------------------------
+AUDIT_TENANT_FK = "fk_audit_log_tenant_id_tenants"
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    tenant_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    # NULL for install-wide actions; otherwise a real tenant (audit L6). No
+    # ON DELETE rule: a tenant's audit history must not silently vanish.
+    tenant_id: Mapped[str | None] = mapped_column(
+        ForeignKey("tenants.id", name=AUDIT_TENANT_FK), index=True)
     actor: Mapped[str | None] = mapped_column(String(200))
     action: Mapped[str] = mapped_column(String(200), nullable=False)
     detail: Mapped[dict | None] = mapped_column(JSON)

@@ -140,6 +140,44 @@ def ensure_score_cache_unique(engine) -> None:
             conn.execute(sa.text(f"CREATE UNIQUE INDEX {name} ON {table} ({', '.join(key)})"))
 
 
+def audit_tenant_fk_missing(insp) -> bool:
+    return not any(fk["referred_table"] == "tenants" and fk["constrained_columns"] == ["tenant_id"]
+                   for fk in insp.get_foreign_keys("audit_log"))
+
+
+def detach_orphan_audit_rows(conn) -> int:
+    """Audit rows naming a tenant that no longer exists keep their entry but
+    lose the dangling tenant id, so audit_log.tenant_id can become a foreign
+    key (audit L6)."""
+    n = conn.execute(sa.text(
+        "UPDATE audit_log SET tenant_id = NULL WHERE tenant_id IS NOT NULL "
+        "AND tenant_id NOT IN (SELECT id FROM tenants)")).rowcount
+    if n:
+        log.warning("detached %d audit_log rows from tenants that no longer exist", n)
+    return n
+
+
+def add_audit_tenant_fk(conn) -> None:
+    """The same key migration f2a3b4c5d6e7 adds, via Alembic's batch mode:
+    SQLite can only add a foreign key by rebuilding the table."""
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from app.db.models import AUDIT_TENANT_FK
+    detach_orphan_audit_rows(conn)
+    with Operations(MigrationContext.configure(conn)).batch_alter_table("audit_log") as batch:
+        batch.create_foreign_key(AUDIT_TENANT_FK, "tenants", ["tenant_id"], ["id"])
+
+
+def ensure_audit_tenant_fk(engine) -> None:
+    """For databases built with create_all: audit_log.tenant_id references
+    tenants. A no-op once in place."""
+    insp = sa.inspect(engine)
+    if "audit_log" not in insp.get_table_names() or not audit_tenant_fk_missing(insp):
+        return
+    with engine.begin() as conn:
+        add_audit_tenant_fk(conn)
+
+
 def unique_column_sets(insp, table: str) -> set[tuple[str, ...]]:
     """Column sets a table already enforces as unique, whether as a
     constraint or a unique index - migrations use this too, so a database

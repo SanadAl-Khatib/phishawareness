@@ -30,16 +30,20 @@ def _sqlite_foreign_keys(dbapi_conn, _record):
         cur.close()
 
 
-_connect_args = {}
-if settings.DATABASE_URL.startswith("sqlite"):
-    _connect_args = {"check_same_thread": False}
+def engine_options(url: str) -> dict:
+    """create_engine() keyword arguments for this database URL. Postgres gets
+    a bounded pool and a statement time limit (audit L6)."""
+    if url.startswith("sqlite"):
+        return {"connect_args": {"check_same_thread": False},
+                "pool_pre_ping": True, "future": True}
+    connect_args = {}
+    if settings.DB_STATEMENT_TIMEOUT_MS > 0 and url.startswith("postgresql"):
+        connect_args["options"] = f"-c statement_timeout={settings.DB_STATEMENT_TIMEOUT_MS}"
+    return {"connect_args": connect_args, "pool_size": settings.DB_POOL_SIZE,
+            "max_overflow": settings.DB_MAX_OVERFLOW, "pool_pre_ping": True, "future": True}
 
-engine = create_engine(
-    settings.DATABASE_URL,
-    connect_args=_connect_args,
-    pool_pre_ping=True,
-    future=True,
-)
+
+engine = create_engine(settings.DATABASE_URL, **engine_options(settings.DATABASE_URL))
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
@@ -63,9 +67,11 @@ def init_db(bind=None):
     oldest record first) to such databases, and is a no-op afterwards."""
     from app.db import models  # noqa: F401  (ensure models are imported)
     from app.db.maintenance import (
-        ensure_recipient_binding, ensure_roster_integrity, ensure_score_cache_unique)
+        ensure_audit_tenant_fk, ensure_recipient_binding, ensure_roster_integrity,
+        ensure_score_cache_unique)
     bind = bind or engine
     Base.metadata.create_all(bind=bind)
     ensure_roster_integrity(bind)
     ensure_recipient_binding(bind)
     ensure_score_cache_unique(bind)
+    ensure_audit_tenant_fk(bind)

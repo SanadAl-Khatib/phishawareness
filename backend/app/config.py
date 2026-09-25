@@ -20,6 +20,11 @@ class Settings:
         "DATABASE_URL",
         "sqlite:///./phishawareness.db",
     )
+    # Postgres connection pool and a per-statement time limit, so one slow
+    # query cannot hold a connection (and its locks) indefinitely. 0 = no limit.
+    DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "5"))
+    DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "10"))
+    DB_STATEMENT_TIMEOUT_MS: int = int(os.getenv("DB_STATEMENT_TIMEOUT_MS", "30000"))
     # JWT / dashboard auth key. Never a hardcoded secret in prod.
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-only-change-me")
     # Encrypts secret columns at rest (webhook_secret, ingest_token,
