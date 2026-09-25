@@ -86,8 +86,10 @@ class Settings:
     # --- production hardening ---
     # Allowed browser origins for CORS. Set the deployed frontend origin(s) in prod; never "*".
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-    # Per-IP/minute cap on auth + ingestion. 0 disables (default).
-    RATE_LIMIT_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_PER_MINUTE", "0"))
+    # Per-IP/minute cap on login and the public beacon. Unset: 60 in
+    # production, off elsewhere (audit M14); 0 always disables.
+    RATE_LIMIT_PER_MINUTE: int | None = (
+        int(os.environ["RATE_LIMIT_PER_MINUTE"]) if os.getenv("RATE_LIMIT_PER_MINUTE") else None)
     # Max upload size (MB) for CSV import; guards against memory exhaustion.
     MAX_UPLOAD_MB: int = int(os.getenv("MAX_UPLOAD_MB", "10"))
 
@@ -105,6 +107,11 @@ class Settings:
 
     def is_production(self) -> bool:
         return self.ENV.lower() in ("production", "prod")
+
+    def rate_limit(self) -> int:
+        if self.RATE_LIMIT_PER_MINUTE is not None:
+            return self.RATE_LIMIT_PER_MINUTE
+        return 60 if self.is_production() else 0
 
 
 settings = Settings()

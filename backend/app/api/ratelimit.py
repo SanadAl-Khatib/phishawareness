@@ -1,9 +1,9 @@
 """
-Lightweight per-IP rate limiting for sensitive endpoints (auth + public
-ingestion). Fixed 60-second window, in-memory. Dependency-free and disabled
-by default (RATE_LIMIT_PER_MINUTE = 0) so local/dev/test are unaffected; set
-the env var in production. For multi-node deployments swap the in-memory
-store for Redis - the middleware boundary stays the same.
+Lightweight per-IP rate limiting for login and the public landing-page
+beacon. Fixed 60-second window, in-memory, dependency-free. On by default in
+production (60/min, audit M14), off elsewhere unless RATE_LIMIT_PER_MINUTE is
+set. For multi-node deployments swap the in-memory store for Redis - the
+middleware boundary stays the same.
 """
 from __future__ import annotations
 
@@ -15,9 +15,11 @@ from starlette.responses import JSONResponse
 
 from app.config import settings
 
-# Only auth and the public ingestion endpoints are limited; the authenticated
-# dashboard/manage API is protected by JWT + RBAC and used interactively.
-LIMITED_PREFIXES = ("/api/v1/auth/login", "/api/v1/integrations/")
+# Only login and the public beacon are limited; the authenticated
+# dashboard/manage API is protected by JWT + RBAC and used interactively. The
+# GoPhish webhook is signed and arrives from ONE address - the GoPhish
+# server - so a per-IP cap would drop real events in a busy campaign.
+LIMITED_PREFIXES = ("/api/v1/auth/login", "/api/v1/integrations/beacon/")
 
 _hits: dict[str, list[float]] = defaultdict(list)
 
@@ -29,7 +31,7 @@ def _reset() -> None:
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
-        limit = settings.RATE_LIMIT_PER_MINUTE
+        limit = settings.rate_limit()
         if limit and any(request.url.path.startswith(p) for p in LIMITED_PREFIXES):
             ip = request.client.host if request.client else "unknown"
             now = time.time()

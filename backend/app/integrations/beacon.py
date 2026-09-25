@@ -39,12 +39,15 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.tenancy import shared_credential_allowed
 from app.db import models as m
 from app.db.base import get_db
 from app.integrations.recipients import PENDING_TTL, record_landing_events
 from app.logging_config import get_logger
 
 log = get_logger(__name__)
+
+_BAD_TOKEN = "invalid beacon token"
 
 router = APIRouter(prefix="/api/v1/integrations/beacon", tags=["integrations"])
 
@@ -165,16 +168,23 @@ def ingest_beacon(
     # 1) resolve tenant, then token-gate. Prefer the per-tenant beacon token set
     #    from Manage -> Integration; fall back to the server-wide env token; if
     #    neither is set, accept unsigned (development only).
+    #    Every refusal gets the same answer, so the endpoint doesn't reveal
+    #    which tenant ids exist (audit M14); the reason goes to the log.
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
-        raise HTTPException(404, "tenant not found")
-    token = tenant.ingest_token or settings.BEACON_INGEST_TOKEN
+        log.info("beacon refused: unknown tenant %s", tenant_id)
+        raise HTTPException(401, _BAD_TOKEN)
+    token = tenant.ingest_token
+    if not token and shared_credential_allowed(tenant):
+        token = settings.BEACON_INGEST_TOKEN
     if token:
         if not hmac.compare_digest((batch.token or "").encode(), token.encode()):
-            raise HTTPException(401, "invalid beacon token")
+            raise HTTPException(401, _BAD_TOKEN)
     elif settings.is_production():
-        # Fail closed in production: never accept unsigned beacon posts there.
-        raise HTTPException(401, "beacon ingest token is not configured")
+        # Fail closed in production: never accept unsigned beacon posts there,
+        # nor the shared token on an install hosting several organisations.
+        log.warning("beacon refused: tenant %s has no beacon token of its own", tenant_id)
+        raise HTTPException(401, _BAD_TOKEN)
 
     # 2) defence in depth against credential-shaped payloads
     _reject_credential_shapes(batch.model_dump())

@@ -33,6 +33,15 @@ def is_only_tenant(tenant) -> bool:
         return [r.id for r in s.query(m.Tenant.id).limit(2)] == [tid]
 
 
+def shared_credential_allowed(tenant) -> bool:
+    """May this tenant be authenticated by the server-wide GoPhish webhook
+    secret / beacon token? Those authenticate every tenant without its own,
+    so in production only on a single-tenant install - with several, one
+    organisation's GoPhish or landing page could post into another's
+    (audit M14)."""
+    return not settings.is_production() or is_only_tenant(tenant)
+
+
 def own_or_server(tenant, fields, what: str) -> tuple[dict, str | None, str | None]:
     """(values, source, problem) for a connection made of `fields` - one
     (name, tenant attribute, settings attribute, label) per value. `source`

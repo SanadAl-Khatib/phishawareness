@@ -9,6 +9,8 @@ app/api/security.py's module docstring for why both exist side by side.
 
 from __future__ import annotations
 
+import secrets
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
@@ -16,10 +18,12 @@ from sqlalchemy.orm import Session
 from app.db.base import get_db
 from app.db import models as m
 from app.api.security import (
-    verify_password, create_access_token, set_auth_cookies, clear_auth_cookies,
+    hash_password, verify_password, create_access_token, set_auth_cookies, clear_auth_cookies,
 )
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+
+_UNKNOWN_USER_HASH = hash_password(secrets.token_urlsafe(16))
 
 
 @router.post("/login")
@@ -27,7 +31,10 @@ def login(response: Response, form: OAuth2PasswordRequestForm = Depends(),
           db: Session = Depends(get_db)):
     """OAuth2 password flow. `username` is the user's email."""
     user = db.query(m.User).filter_by(email=form.username).first()
-    if not user or not verify_password(form.password, user.password_hash):
+    # An unknown email costs a password hash too, so the answer's timing does
+    # not reveal which accounts exist (audit M14).
+    stored = user.password_hash if user else _UNKNOWN_USER_HASH
+    if not verify_password(form.password, stored) or not user:
         raise HTTPException(401, "incorrect email or password")
     token = create_access_token(user)
     set_auth_cookies(response, token)

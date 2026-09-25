@@ -32,6 +32,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.tenancy import shared_credential_allowed
 from app.db.base import get_db
 from app.db import models as m
 from app.db.maintenance import normalise_email
@@ -39,6 +40,8 @@ from app.integrations.recipients import upsert_recipient
 from app.logging_config import get_logger
 
 log = get_logger(__name__)
+
+_BAD_SIGNATURE = "invalid GoPhish webhook signature"
 
 router = APIRouter(prefix="/api/v1/integrations/gophish", tags=["integrations"])
 
@@ -100,16 +103,23 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     # 1) authenticate the sender. Prefer the per-tenant webhook secret set from
     #    Manage -> Integration; fall back to the server-wide env secret; if
     #    neither is set, accept unsigned (development only).
+    #    Every refusal gets the same answer, so the endpoint doesn't reveal
+    #    which tenant ids exist (audit M14); the reason goes to the log.
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
-        raise HTTPException(404, "tenant not found")
-    secret = tenant.webhook_secret or settings.GOPHISH_WEBHOOK_SECRET
+        log.info("webhook refused: unknown tenant %s", tenant_id)
+        raise HTTPException(401, _BAD_SIGNATURE)
+    secret = tenant.webhook_secret
+    if not secret and shared_credential_allowed(tenant):
+        secret = settings.GOPHISH_WEBHOOK_SECRET
     if secret:
         if not verify_signature(secret, body, x_gophish_signature):
-            raise HTTPException(401, "invalid GoPhish webhook signature")
+            raise HTTPException(401, _BAD_SIGNATURE)
     elif settings.is_production():
-        # Fail closed in production: never accept unsigned webhooks there.
-        raise HTTPException(401, "webhook signing secret is not configured")
+        # Fail closed in production: never accept unsigned webhooks there,
+        # nor the shared secret on an install hosting several organisations.
+        log.warning("webhook refused: tenant %s has no webhook secret of its own", tenant_id)
+        raise HTTPException(401, _BAD_SIGNATURE)
 
     # 2) parse
     try:
