@@ -195,6 +195,7 @@ class CampaignOut(BaseModel):
     created_at: Optional[datetime] = None
     targets: int = 0
     events: int = 0
+    notice: Optional[str] = None      # something an admin should correct
 
 
 # ---- employees / roster ----
@@ -411,38 +412,6 @@ class IntegrationStatusOut(BaseModel):
     sources: list[SourceHealth]               # integration sources only (gophish, beacon)
     other_events: int = 0                     # seeded/synthetic events (no integration source)
     last_event_at: Optional[datetime] = None
-
-
-class BeaconEventIn(BaseModel):
-    """A single landing-page beacon event. The beacon posts interaction
-    *metadata* only. `campaign_ref` is the GoPhish campaign id (matched to a
-    linked campaign); `email` identifies the target. NO credential field is
-    accepted - the same forbidden-key guard as manual ingestion applies."""
-    campaign_ref: str
-    email: str
-    event_type: str
-    value: Optional[float] = None             # dwell seconds only
-    occurred_at: Optional[datetime] = None
-
-    @field_validator("event_type")
-    @classmethod
-    def _beacon_allowed(cls, v: str) -> str:
-        # The beacon may only emit landing-page signals - never submitted/
-        # breached (those are decided server-side / by the webhook) and never
-        # email-client events.
-        allowed = {"opened", "clicked", "dwell", "field_focus",
-                   "typed_no_submit", "download"}
-        if v not in allowed:
-            raise ValueError(
-                f"event_type '{v}' not permitted from the beacon; allowed: "
-                f"{sorted(allowed)}")
-        return v
-
-
-class BeaconAck(BaseModel):
-    status: str
-    stored: int = 0
-    reason: Optional[str] = None
 
 
 # ---- GoPhish sync (single-console integration) ----

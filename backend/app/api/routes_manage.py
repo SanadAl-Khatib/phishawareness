@@ -31,6 +31,10 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db.base import get_db
 from app.db import models as m
+from app.db.maintenance import normalise_email
+from app.integrations.recipients import (
+    MIXED_GOPHISH_ERROR, MIXED_GOPHISH_NOTICE, is_mixed, upsert_recipient,
+)
 from app.api import schemas as s
 from app.api.schemas import _FORBIDDEN_KEYS
 from app.api.security import (
@@ -69,6 +73,8 @@ def _campaign_out(db, c) -> s.CampaignOut:
         status=_vec(c.status), scheduled_at=c.scheduled_at,
         external_ref=c.external_ref, created_at=c.created_at,
         targets=targets, events=events,
+        # linked to GoPhish before "mixed" was refused for real campaigns
+        notice=MIXED_GOPHISH_NOTICE if c.external_ref and is_mixed(c.attack_vector) else None,
     )
 
 
@@ -87,6 +93,8 @@ def create_campaign(tenant_id: str, body: s.CampaignCreate,
                     db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGE)):
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
+    if body.external_ref and is_mixed(body.attack_vector):
+        raise HTTPException(422, MIXED_GOPHISH_ERROR)
     c = m.Campaign(
         tenant_id=tenant_id, name=body.name, tier=body.tier,
         attack_vector=m.AttackVector(body.attack_vector),
@@ -107,6 +115,10 @@ def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
     c = db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).first()
     if not c:
         raise HTTPException(404, "campaign not found")
+    linked = body.external_ref if body.external_ref is not None else c.external_ref
+    vector = body.attack_vector if body.attack_vector is not None else c.attack_vector
+    if linked and is_mixed(vector):
+        raise HTTPException(422, MIXED_GOPHISH_ERROR)
     if body.name is not None:
         c.name = body.name
     if body.tier is not None:
@@ -948,6 +960,8 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
         vec = m.AttackVector(body.attack_vector)
     except ValueError:
         raise HTTPException(422, "invalid attack_vector")
+    if is_mixed(vec):
+        raise HTTPException(422, MIXED_GOPHISH_ERROR)
 
     # Warn (never block) if the selected landing page captures passwords.
     warning = None
@@ -977,6 +991,13 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
                 external_ref=gid)
             db.add(local)
             db.flush()
+        # GoPhish answers a launch with its recipients and their rids; record
+        # them now so landing-page beacons bind from the very first click
+        for r in res.get("results") or []:
+            emp = db.query(m.Employee).filter_by(
+                tenant_id=tenant_id, email=normalise_email(r.get("email") or "")).first()
+            if emp is not None:
+                upsert_recipient(db, local, emp, str(r["id"]) if r.get("id") else None)
     _audit(db, tenant_id, user.email, "gophish_launch_campaign",
            {"name": body.name, "gophish_id": gid, "template": body.template,
             "page": body.page, "group": body.group, "authorized": True,

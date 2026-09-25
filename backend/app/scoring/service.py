@@ -106,6 +106,7 @@ def score_tenant_from_db(session, tenant_id: str,
     from app.db.models import (
         InteractionEvent, Campaign, CampaignTarget, Employee, Tenant,
     )
+    from app.integrations.recipients import concrete_vector
     as_of = as_of or datetime.now(timezone.utc)
 
     tenant = session.query(Tenant).filter_by(id=tenant_id).first()
@@ -138,7 +139,10 @@ def score_tenant_from_db(session, tenant_id: str,
             vector = tgt.assigned_vector.value if hasattr(tgt.assigned_vector, "value") else tgt.assigned_vector
             eff_tier = tgt.effective_tier
         else:
-            vector = camp.attack_vector.value if hasattr(camp.attack_vector, "value") else camp.attack_vector
+            # no recorded recipient row (events from before recipients were
+            # recorded): score the campaign's own vector - never "mixed",
+            # which only exists per-recipient in the synthetic demo
+            vector = concrete_vector(camp.attack_vector).value
             eff_tier = camp.tier
         ctx = CampaignContext(campaign_id=cid, tier=eff_tier, vector=vector,
                               campaign_date=camp.created_at)

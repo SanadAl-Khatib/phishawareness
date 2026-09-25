@@ -112,7 +112,14 @@ export default function ManageCampaigns({ tenantId }) {
                 <tr key={c.id}>
                   <td className="name">{c.name}</td>
                   <td className="mono">T{c.tier}</td>
-                  <td className="dim">{c.attack_vector.replace(/_/g, " ")}</td>
+                  <td className="dim">
+                    {c.attack_vector.replace(/_/g, " ")}
+                    {c.notice && (
+                      <div role="note" style={{ fontSize: 11, color: "var(--high)", maxWidth: 220 }}>
+                        {c.notice}
+                      </div>
+                    )}
+                  </td>
                   <td>
                     <select className="inline" value={c.status} onChange={(e) => setStatus(c.id, e.target.value)}>
                       {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}

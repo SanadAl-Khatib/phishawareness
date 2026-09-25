@@ -34,6 +34,7 @@ from app.config import settings
 from app.db.base import get_db
 from app.db import models as m
 from app.db.maintenance import normalise_email
+from app.integrations.recipients import upsert_recipient
 from app.logging_config import get_logger
 
 log = get_logger(__name__)
@@ -138,9 +139,7 @@ async def gophish_webhook(
         # failed, so the raw identifiers are recorded where only someone with
         # real access can read them: the server log, and the tenant's own audit
         # trail. Writing the audit row is safe on this path specifically
-        # because the request is HMAC-verified against the tenant's secret -
-        # the beacon's equivalent path is token-gated only and therefore logs
-        # without writing a row (see integrations/beacon.py).
+        # because the request is HMAC-verified against the tenant's secret.
         reasons = []
         if campaign is None:
             reasons.append("campaign_not_linked")
@@ -168,6 +167,19 @@ async def gophish_webhook(
             if occurred else datetime.now(timezone.utc)
     except (ValueError, AttributeError):
         occurred_at = datetime.now(timezone.utc)
+
+    # 5) record the recipient - with the rid, the only key the public beacon
+    #    may use - and apply any beacon events that were waiting for it (C2)
+    upsert_recipient(db, campaign, employee, rid)
+
+    # 6) GoPhish retries a webhook it thinks failed, and the sync pulls the
+    #    same timeline: one event, one row (audit M4)
+    if db.query(m.InteractionEvent).filter_by(
+            tenant_id=tenant_id, campaign_id=campaign.id, employee_id=employee.id,
+            event_type=m.EventType(event_type), occurred_at=occurred_at).first():
+        db.commit()
+        return {"status": "duplicate", "event_type": event_type,
+                "campaign_id": campaign.id, "employee_id": employee.id}
 
     db.add(m.InteractionEvent(
         tenant_id=tenant_id, campaign_id=campaign.id, employee_id=employee.id,

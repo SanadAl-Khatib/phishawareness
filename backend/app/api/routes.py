@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.db.base import get_db
 from app.db import models as m
+from app.integrations.recipients import MIXED_GOPHISH_ERROR, is_mixed
 from app.api import schemas as s
 from app.api.schemas import EVENT_TYPES, _FORBIDDEN_KEYS
 from app.api.security import require_roles, enforce_tenant, hash_password, CurrentUser
@@ -222,6 +223,8 @@ def link_gophish_campaign(tenant_id: str, campaign_id: str,
     camp = db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).first()
     if not camp:
         raise HTTPException(404, "campaign not found")
+    if is_mixed(camp.attack_vector):
+        raise HTTPException(422, MIXED_GOPHISH_ERROR)
     camp.external_ref = req.external_ref
     _audit(db, tenant_id, user.email, "link_gophish",
            {"campaign": campaign_id, "external_ref": req.external_ref})

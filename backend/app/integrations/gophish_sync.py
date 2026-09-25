@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 
 from app.config import settings
 from app.db import models as m
+from app.db.maintenance import normalise_email
+from app.integrations.recipients import upsert_recipient
 
 # GoPhish timeline/webhook message -> our EventType value
 _EVENT_MAP = {
@@ -128,6 +130,22 @@ def list_campaigns_view(tenant):
     return view
 
 
+def _employee_for(db, tenant_id, email, details, out):
+    """The roster record for a GoPhish recipient address - created from
+    GoPhish's own recipient details when HR hasn't loaded the roster yet."""
+    emp = db.query(m.Employee).filter_by(tenant_id=tenant_id, email=email).first()
+    if emp is None:
+        fn = ((details.get("first_name") or "") + " "
+              + (details.get("last_name") or "")).strip() or email
+        emp = m.Employee(tenant_id=tenant_id, full_name=fn, email=email,
+                         department=details.get("department") or "Imported",
+                         job_title=details.get("position") or "Unknown")
+        db.add(emp)
+        db.flush()
+        out["employees_created"] += 1
+    return emp
+
+
 def sync_tenant(db, tenant_id):
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
@@ -152,28 +170,28 @@ def sync_tenant(db, tenant_id):
 
         names = {}
         for res in gc.get("results", []) or []:
-            em = (res.get("email") or "").strip().lower()
+            em = normalise_email(res.get("email") or "")
             if em:
                 names[em] = res
+
+        # Every recipient, with GoPhish's rid (results[].id) - including the
+        # ones who never opened anything: the rid is the only key the public
+        # beacon may use (C2), and the target row carries the vector and the
+        # Tier-3 fallback the score uses (H11).
+        for em, res in names.items():
+            emp = _employee_for(db, tenant_id, em, res, out)
+            upsert_recipient(db, camp, emp, str(res["id"]) if res.get("id") else None)
 
         ingested = 0
         for ev in gc.get("timeline", []) or []:
             et = _EVENT_MAP.get(ev.get("message"))
             if et is None:
                 continue
-            em = (ev.get("email") or "").strip().lower()
+            em = normalise_email(ev.get("email") or "")
             if not em:
                 continue
-            emp = db.query(m.Employee).filter_by(tenant_id=tenant_id, email=em).first()
-            if emp is None:
-                r = names.get(em, {})
-                fn = ((r.get("first_name") or "") + " " + (r.get("last_name") or "")).strip() or em
-                emp = m.Employee(tenant_id=tenant_id, full_name=fn, email=em,
-                                 department=r.get("department") or "Imported",
-                                 job_title=r.get("position") or "Unknown")
-                db.add(emp)
-                db.flush()
-                out["employees_created"] += 1
+            emp = _employee_for(db, tenant_id, em, names.get(em, {}), out)
+            upsert_recipient(db, camp, emp)
             occurred = _parse_time(ev.get("time"))
             dup = db.query(m.InteractionEvent).filter_by(
                 tenant_id=tenant_id, campaign_id=camp.id, employee_id=emp.id,

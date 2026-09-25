@@ -183,21 +183,20 @@ def test_unmapped_webhook_is_diagnosable_server_side(client):
         s.close()
 
 
-def test_unmapped_beacon_is_not_audited(client):
+def test_beacon_for_an_unknown_rid_is_not_audited(client):
     """Deliberate asymmetry: the beacon token is embedded in a public landing
-    page, so an audit row here would let anyone who reads that page append
-    unbounded rows to the tenant's audit trail. Server log only."""
+    page, so an audit row for an unknown rid would let anyone who reads that
+    page append unbounded rows to the tenant's audit trail. Such batches only
+    wait (capped, a day at most) for GoPhish to report the rid."""
     body = _seed(client)
     tid = body["tenant_id"]
 
     before = _audit_count(tid)
     r = client.post(
         f"/api/v1/integrations/beacon/events?tenant_id={tid}",
-        json={"campaign_ref": "4242", "email": "ghost@northwind.example",
-              "events": [{"type": "clicked"}]})
-    assert r.status_code == 200 and r.json()["status"] == "unmapped"
-    assert "ghost@northwind.example" not in json.dumps(r.json())
-    assert _audit_count(tid) == before, "beacon unmapped path must not write audit rows"
+        json={"rid": "ghostRid42", "events": [{"type": "clicked"}]})
+    assert r.status_code == 202 and r.json() == {"status": "accepted"}
+    assert _audit_count(tid) == before, "beacon unknown-rid path must not write audit rows"
 
 
 def _set_tenant_webhook_secret(tenant_id, secret):

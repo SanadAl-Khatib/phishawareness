@@ -19,30 +19,40 @@
  * stop: that turns an awareness tool into a credential harvester, the backend
  * will reject it, and it is exactly what this project refuses to build.
  *
+ * WHO the events belong to is GoPhish's per-recipient id (`rid`) - never an
+ * email address. GoPhish puts it in every landing-page URL (?rid=...), and it
+ * is random, so a colleague who reads this page's source cannot use it to put
+ * events on someone else's record. A form submission is NOT reported from
+ * here: GoPhish receives the form post itself and reports it through its
+ * signed webhook, the only source the platform accepts for it.
+ *
  * ---- Integration -------------------------------------------------------
- * Configure BEFORE loading this script:
+ * Paste into the GoPhish landing page, BEFORE loading this script:
  *
  *   <script>
  *     window.PHISH_BEACON = {
- *       endpoint:   "https://scoring.example.org/api/v1/integrations/beacon/events",
- *       tenantId:   "<tenant-uuid>",
- *       token:      "<BEACON_INGEST_TOKEN>",      // matches server config
- *       campaignRef:"{{.CampaignId}}",            // GoPhish template var
- *       email:      "{{.Email}}"                  // GoPhish template var
+ *       endpoint: "https://scoring.example.org/api/v1/integrations/beacon/events",
+ *       tenantId: "<tenant-uuid>",
+ *       token:    "<BEACON_INGEST_TOKEN>"     // matches the server's beacon token
  *     };
  *   </script>
  *   <script src="beacon.js" defer></script>
  *
- * GoPhish substitutes {{.Email}} / {{.CampaignId}} per recipient at send time.
- * `campaignRef` must equal the campaign's `external_ref` in the platform
- * (link it once via the GoPhish adapter / Manage -> Campaigns).
+ * The rid is read from the page URL automatically; set `rid: "{{.RId}}"` in
+ * the config only if your landing page URL doesn't carry it. One snippet works
+ * for every campaign that reuses the page - no campaign id needed.
  */
 (function () {
   "use strict";
 
   var cfg = window.PHISH_BEACON || {};
-  if (!cfg.endpoint || !cfg.tenantId || !cfg.campaignRef || !cfg.email) {
-    // Misconfigured: stay silent rather than spraying errors on a live page.
+  var rid = cfg.rid;
+  if (!rid) {
+    try { rid = new URLSearchParams(window.location.search).get("rid"); } catch (e) { rid = null; }
+  }
+  if (!cfg.endpoint || !cfg.tenantId || !rid) {
+    // Misconfigured, or opened outside a campaign (no rid): stay silent
+    // rather than spraying errors on a live page.
     return;
   }
 
@@ -60,8 +70,7 @@
   function emit(events) {
     var payload = JSON.stringify({
       token: cfg.token || null,
-      campaign_ref: String(cfg.campaignRef),
-      email: String(cfg.email),
+      rid: String(rid),
       events: events
     });
     var url = cfg.endpoint + "?tenant_id=" + encodeURIComponent(cfg.tenantId);
@@ -115,17 +124,16 @@
   });
 
   document.addEventListener("submit", function () {
+    // GoPhish reports the submission itself (signed webhook); here it only
+    // means "don't report typed-without-submitting". Fields are never read.
     submitted = true;
-    // The submit event alone is the signal; we do not read the form fields.
-    flush(true);
+    finalFlush();
   });
 
   // Send dwell (+ typed_no_submit if applicable) when the visit ends.
-  function flush(fromSubmit) {
+  function flush() {
     var events = [{ type: "dwell", seconds: secondsOnPage() }];
-    if (fromSubmit && submitted) {
-      events.push({ type: "submitted" });
-    } else if (typed && !submitted) {
+    if (typed && !submitted) {
       events.push({ type: "typed_no_submit" });
     }
     emit(events);
@@ -143,7 +151,7 @@
   function finalFlush() {
     if (flushed) return;
     flushed = true;
-    flush(false);
+    flush();
   }
   // visibilitychange(hidden) is the most reliable "leaving" signal on mobile.
   document.addEventListener("visibilitychange", function () {

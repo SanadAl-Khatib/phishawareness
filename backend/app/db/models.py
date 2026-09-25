@@ -236,8 +236,18 @@ class Campaign(Base):
 
 class CampaignTarget(Base):
     """A specific employee in a campaign. `assigned_vector` resolves the
-    concrete vector for 'mixed' campaigns (per-recipient randomisation)."""
+    concrete vector for 'mixed' campaigns (per-recipient randomisation).
+
+    For a GoPhish campaign `gophish_rid` is GoPhish's own random per-recipient
+    id: the only thing the public landing-page beacon may identify someone by
+    (audit C2). Recorded from the launch result, the sync and the signed
+    webhook - see app.integrations.recipients."""
     __tablename__ = "campaign_targets"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "employee_id",
+                         name="uq_campaign_targets_campaign_employee"),
+        UniqueConstraint("tenant_id", "gophish_rid", name="uq_campaign_targets_tenant_rid"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
     campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), index=True, nullable=False)
@@ -245,8 +255,25 @@ class CampaignTarget(Base):
     assigned_vector: Mapped[AttackVector] = mapped_column(
         Enum(AttackVector, native_enum=False, length=30), nullable=False)
     effective_tier: Mapped[int] = mapped_column(Integer, nullable=False)  # after fallback
+    gophish_rid: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     campaign: Mapped["Campaign"] = relationship(back_populates="targets")
+
+
+class BeaconPending(Base):
+    """Landing-page beacon events for a GoPhish rid not known yet - the page
+    often loads before GoPhish's own webhook reports the recipient. Applied
+    when the rid arrives; kept at most a day and capped per tenant, because
+    the beacon's token is public (see app.integrations.beacon)."""
+    __tablename__ = "beacon_pending"
+    __table_args__ = (
+        Index("ix_beacon_pending_tenant_rid", "tenant_id", "gophish_rid"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
+    gophish_rid: Mapped[str] = mapped_column(String(64), nullable=False)
+    events: Mapped[list] = mapped_column(JSON, nullable=False)  # [{"type", "seconds"?}]
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 # --- events (the scoring inputs) ----------------------------------------

@@ -98,6 +98,49 @@ def merge_duplicate_employees(conn) -> list[dict]:
     return merges
 
 
+def dedupe_campaign_targets(conn) -> int:
+    """Keep one target row per (campaign, employee) before that pair is made
+    unique - only a hand-edited database could hold more than one, and the
+    rows are interchangeable (same campaign, same person)."""
+    return conn.execute(sa.text(
+        "DELETE FROM campaign_targets WHERE id NOT IN "
+        "(SELECT MIN(id) FROM campaign_targets GROUP BY campaign_id, employee_id)")).rowcount
+
+
+def _unique_column_sets(insp, table: str) -> set[tuple[str, ...]]:
+    sets = {tuple(uc["column_names"]) for uc in insp.get_unique_constraints(table)}
+    return sets | {tuple(ix["column_names"]) for ix in insp.get_indexes(table)
+                   if ix.get("unique")}
+
+
+def ensure_recipient_binding(engine) -> None:
+    """For databases built with create_all (audit C2/H11): give
+    campaign_targets its gophish_rid column and its two uniqueness rules - one
+    target per (campaign, employee), one owner per (tenant, rid). create_all
+    creates the new beacon_pending table by itself. A no-op once in place."""
+    insp = sa.inspect(engine)
+    if "campaign_targets" not in insp.get_table_names():
+        return
+    need_column = "gophish_rid" not in {c["name"] for c in insp.get_columns("campaign_targets")}
+    have = _unique_column_sets(insp, "campaign_targets")
+    need_pair = ("campaign_id", "employee_id") not in have
+    need_rid = ("tenant_id", "gophish_rid") not in have
+    if not (need_column or need_pair or need_rid):
+        return
+    with engine.begin() as conn:
+        if need_column:
+            conn.execute(sa.text("ALTER TABLE campaign_targets ADD COLUMN gophish_rid VARCHAR(64)"))
+        if need_pair:
+            dedupe_campaign_targets(conn)
+            conn.execute(sa.text(
+                "CREATE UNIQUE INDEX uq_campaign_targets_campaign_employee "
+                "ON campaign_targets (campaign_id, employee_id)"))
+        if need_rid:
+            conn.execute(sa.text(
+                "CREATE UNIQUE INDEX uq_campaign_targets_tenant_rid "
+                "ON campaign_targets (tenant_id, gophish_rid)"))
+
+
 def employee_email_is_unique(insp) -> bool:
     """True once (tenant_id, email) is enforced - as a constraint (Alembic,
     or a fresh create_all) or as the unique index ensure_roster_integrity adds."""

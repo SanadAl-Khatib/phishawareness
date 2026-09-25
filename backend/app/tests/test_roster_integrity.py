@@ -184,15 +184,15 @@ def _old_schema_db_with_duplicates(tmp_path, monkeypatch):
         s.add_all([
             m.InteractionEvent(tenant_id=tenant.id, campaign_id=camp.id,
                                employee_id=newer.id, event_type=m.EventType.clicked),
-            m.CampaignTarget(tenant_id=tenant.id, campaign_id=camp.id, employee_id=oldest.id,
-                             assigned_vector=m.AttackVector.credential_harvest,
-                             effective_tier=2),
-            m.CampaignTarget(tenant_id=tenant.id, campaign_id=camp.id, employee_id=newer.id,
-                             assigned_vector=m.AttackVector.credential_harvest,
-                             effective_tier=2),
             m.EmployeeScoreRow(tenant_id=tenant.id, employee_id=newer.id, hrs=15.0,
                                hrs_band="Low", susceptibility_index=21.0, org_risk=15.0),
         ])
+        # campaign_targets as the older schema holds them (no gophish_rid yet)
+        for n, emp_id in enumerate((oldest.id, newer.id)):
+            s.execute(text(
+                "INSERT INTO campaign_targets (id, tenant_id, campaign_id, employee_id, "
+                "assigned_vector, effective_tier) VALUES (:i, :t, :c, :e, 'credential_harvest', 2)"),
+                {"i": f"target-{n}", "t": tenant.id, "c": camp.id, "e": emp_id})
         s.commit()
         ids = {"tenant": tenant.id, "campaign": camp.id,
                "oldest": oldest.id, "newer": newer.id}
@@ -206,8 +206,9 @@ def _assert_merged_into_oldest(eng, ids):
             (ids["oldest"], "kim@corp.test", "Kim Oldest")]
         events = s.query(m.InteractionEvent).filter_by(tenant_id=ids["tenant"]).all()
         assert [e.employee_id for e in events] == [ids["oldest"]]
-        targets = s.query(m.CampaignTarget).filter_by(tenant_id=ids["tenant"]).all()
-        assert [t.employee_id for t in targets] == [ids["oldest"]]
+        targets = s.execute(text("SELECT employee_id FROM campaign_targets "
+                                 "WHERE tenant_id = :t"), {"t": ids["tenant"]}).scalars().all()
+        assert targets == [ids["oldest"]]
         assert s.query(m.EmployeeScoreRow).filter_by(employee_id=ids["newer"]).count() == 0
         merged = s.query(m.AuditLog).filter_by(
             tenant_id=ids["tenant"], action="merge_duplicate_employee").all()

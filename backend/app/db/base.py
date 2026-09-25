@@ -48,6 +48,7 @@ def init_db():
     applies the one-employee-per-email rule (merging any duplicates into the
     oldest record first) to such databases, and is a no-op afterwards."""
     from app.db import models  # noqa: F401  (ensure models are imported)
-    from app.db.maintenance import ensure_roster_integrity
+    from app.db.maintenance import ensure_recipient_binding, ensure_roster_integrity
     Base.metadata.create_all(bind=engine)
     ensure_roster_integrity(engine)
+    ensure_recipient_binding(engine)
