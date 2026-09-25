@@ -118,7 +118,7 @@ def fetch_users(tenant, limit=None):
     if c.problem:
         raise LdapError(c.problem)
     try:
-        outbound.check_url(c.uri)              # saved before the allowlist existed (H8)
+        outbound.check_url(c.uri, tenant)      # saved before the allowlist existed (H8)
     except outbound.HostNotAllowed as e:
         raise LdapError(str(e)) from e
     return _entries(c.uri, c.bind_dn, c.bind_password, c.base_dn, c.user_filter, limit=limit)

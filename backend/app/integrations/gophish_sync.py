@@ -88,7 +88,7 @@ def connection(tenant) -> GoPhishConn:
         problem = None if url else "GoPhish base URL not configured"
         if url:
             try:
-                outbound.check_url(url)       # saved before the allowlist existed (H8)
+                outbound.check_url(url, tenant)   # saved before the allowlist existed (H8)
             except outbound.HostNotAllowed as e:
                 problem = str(e)
         return GoPhishConn(url, own_key, verify, None if problem else "tenant", problem)

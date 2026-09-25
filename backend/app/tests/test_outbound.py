@@ -43,6 +43,7 @@ def install(monkeypatch):
     monkeypatch.setattr(settings, "LDAP_URI", "ldaps://dc1.corp.local:636")
     monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "gp.partner.example,.corp.example")
     monkeypatch.setattr(settings, "GOPHISH_VERIFY_TLS", None)
+    monkeypatch.setattr(outbound, "_addresses", lambda host: set())   # no DNS in tests
 
 
 # --- which hosts may be called ---------------------------------------------
@@ -66,9 +67,56 @@ def test_refused_hosts(url):
         outbound.check_url(url)
 
 
-def test_a_star_allows_any_host(monkeypatch):
+def test_a_star_allows_public_hosts_only(monkeypatch):
+    import ipaddress
     monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "*")
+    public = {ipaddress.ip_address("93.184.216.34")}
+    monkeypatch.setattr(outbound, "_addresses", lambda host: public)
     assert outbound.check_url("https://anything.example")
+    assert outbound.check_url("https://8.8.8.8")
+    for url in ("https://10.0.0.5", "https://169.254.169.254", "https://[fe80::1]"):
+        with pytest.raises(outbound.HostNotAllowed):
+            outbound.check_url(url)
+    monkeypatch.setattr(outbound, "_addresses",
+                        lambda host: {ipaddress.ip_address("10.1.2.3")})
+    with pytest.raises(outbound.HostNotAllowed):           # a name for a private address
+        outbound.check_url("https://inside.example")
+
+
+def test_a_suffix_zone_cannot_point_at_cloud_metadata(monkeypatch):
+    import ipaddress
+    monkeypatch.setattr(outbound, "_addresses",
+                        lambda host: {ipaddress.ip_address("169.254.169.254")})
+    with pytest.raises(outbound.HostNotAllowed):
+        outbound.check_url("https://meta.corp.example")
+    monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "169.254.169.254")
+    assert outbound.check_url("http://169.254.169.254")     # only if listed exactly
+
+
+def test_configured_urls_allow_their_own_port_only():
+    assert outbound.check_url("https://gophish.internal:3333")
+    with pytest.raises(outbound.HostNotAllowed):
+        outbound.check_url("http://gophish.internal:6379")
+
+
+def test_on_a_shared_install_loopback_is_the_configured_url_only(monkeypatch):
+    from sqlalchemy.orm import Session as S
+    from app.db.base import Base
+    monkeypatch.setattr(settings, "GOPHISH_API_URL", "https://127.0.0.1:3333")
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                        poolclass=StaticPool, future=True)
+    Base.metadata.create_all(eng)
+    s = S(eng)
+    a, b = m.Tenant(name="A"), m.Tenant(name="B")
+    s.add_all([a, b])
+    s.flush()
+    assert outbound.check_url("https://127.0.0.1:3333", tenant=a)
+    for url in ("http://127.0.0.1:6379", "http://localhost:8000"):
+        with pytest.raises(outbound.HostNotAllowed):          # no port scans of the server
+            outbound.check_url(url, tenant=a)
+    s.delete(b)
+    s.flush()
+    assert outbound.check_url("http://127.0.0.1:6379", tenant=a)   # sole tenant
 
 
 # --- TLS verification default (M3) -----------------------------------------

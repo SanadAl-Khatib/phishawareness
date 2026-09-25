@@ -41,7 +41,9 @@ def any_integration_host(monkeypatch):
     """These tests are about the integrations, not the host allowlist
     (test_outbound.py covers that): allow the example hosts they use."""
     from app.config import settings
+    from app.integrations import outbound
     monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "*")
+    monkeypatch.setattr(outbound, "_addresses", lambda host: set())   # no DNS in tests
 
 
 def _seed(client, **kw):
