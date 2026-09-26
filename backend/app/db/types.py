@@ -25,3 +25,16 @@ class TZDateTime(TypeDecorator):
 
     def process_result_value(self, value, dialect):
         return as_utc(value)
+
+
+def render_migration_item(type_, obj, autogen_context):
+    """Alembic `render_item` hook (migrations/env.py): autogenerate writes the
+    application's column types as the plain types they store, so a
+    migration never imports application code (it would otherwise emit
+    app.db.types.TZDateTime(...) and fail with NameError at upgrade)."""
+    from app.crypto import EncryptedSecret
+    if type_ == "type" and isinstance(obj, TZDateTime):
+        return "sa.DateTime(timezone=True)"
+    if type_ == "type" and isinstance(obj, EncryptedSecret):
+        return "sa.Text()"
+    return False
