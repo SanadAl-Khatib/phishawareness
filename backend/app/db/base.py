@@ -69,6 +69,7 @@ def init_db(bind=None):
     from app.db.maintenance import (
         ensure_audit_tenant_fk,
         ensure_employee_lifecycle,
+        ensure_no_redundant_indexes,
         ensure_recipient_binding,
         ensure_roster_integrity,
         ensure_score_cache_unique,
@@ -80,3 +81,4 @@ def init_db(bind=None):
     ensure_score_cache_unique(bind)
     ensure_audit_tenant_fk(bind)
     ensure_employee_lifecycle(bind)
+    ensure_no_redundant_indexes(bind)

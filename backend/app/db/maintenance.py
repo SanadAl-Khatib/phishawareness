@@ -151,6 +151,34 @@ def ddl_limits(conn) -> None:
         conn.execute(sa.text("SET LOCAL lock_timeout = '10s'"))
 
 
+# Single-column indexes that only repeated the leading column of a composite
+# or unique index on the same table (database review): extra work on every
+# insert, no query that needed them. Migration b4c5d6e7f8a9 drops them.
+REDUNDANT_INDEXES = {
+    "ix_employees_tenant_id": ("employees", "tenant_id"),
+    "ix_campaigns_tenant_id": ("campaigns", "tenant_id"),
+    "ix_campaign_targets_campaign_id": ("campaign_targets", "campaign_id"),
+    "ix_campaign_targets_tenant_id": ("campaign_targets", "tenant_id"),
+    "ix_campaign_scores_campaign_id": ("campaign_scores", "campaign_id"),
+    "ix_employee_scores_tenant_id": ("employee_scores", "tenant_id"),
+}
+
+
+def ensure_no_redundant_indexes(engine) -> None:
+    """For databases built with create_all before the models stopped
+    declaring these indexes. A no-op once they are gone."""
+    insp = sa.inspect(engine)
+    tables = set(insp.get_table_names())
+    present = [name for name, (table, _col) in REDUNDANT_INDEXES.items()
+               if table in tables and name in {ix["name"] for ix in insp.get_indexes(table)}]
+    if not present:
+        return
+    with engine.begin() as conn:
+        ddl_limits(conn)
+        for name in present:
+            conn.execute(sa.text(f"DROP INDEX {name}"))
+
+
 def ensure_employee_lifecycle(engine) -> None:
     """For databases built with create_all: the employee lifecycle columns
     (active, deactivated_at, directory_id) and one person per directory id,

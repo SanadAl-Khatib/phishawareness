@@ -189,7 +189,7 @@ class Employee(Base):
         Index("uq_employees_tenant_directory_id", "tenant_id", "directory_id", unique=True),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
     # hard-required
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
     email: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
@@ -239,7 +239,7 @@ class Campaign(Base):
         Index("ix_campaigns_tenant_external_ref", "tenant_id", "external_ref"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     tier: Mapped[int] = mapped_column(Integer, nullable=False)  # 1,2,3
     attack_vector: Mapped[AttackVector] = mapped_column(
@@ -275,8 +275,8 @@ class CampaignTarget(Base):
         Index("uq_campaign_targets_tenant_rid", "tenant_id", "gophish_rid", unique=True),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
-    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), index=True, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), nullable=False)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"), index=True, nullable=False)
     assigned_vector: Mapped[AttackVector] = mapped_column(
         Enum(AttackVector, native_enum=False, length=30), nullable=False)
@@ -344,7 +344,7 @@ class CampaignScoreRow(Base):
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
-    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), index=True, nullable=False)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), nullable=False)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"), index=True, nullable=False)
     compromise_depth: Mapped[float] = mapped_column(Float, nullable=False)
     campaign_risk_severity: Mapped[float] = mapped_column(Float, nullable=False)
@@ -362,7 +362,7 @@ class EmployeeScoreRow(Base):
         Index("uq_employee_scores_tenant_employee", "tenant_id", "employee_id", unique=True),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"), index=True, nullable=False)
     hrs: Mapped[float] = mapped_column(Float, nullable=False)
     hrs_band: Mapped[str] = mapped_column(String(20), nullable=False)
