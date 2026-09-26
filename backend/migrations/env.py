@@ -17,7 +17,9 @@ from app.db.types import render_migration_item  # noqa: E402
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
 
-if config.config_file_name is not None:
+# Alembic's own logging setup is for the command line: at app startup
+# (app.db.migrate passes a connection) it would disable the app's loggers.
+if config.config_file_name is not None and "connection" not in config.attributes:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
@@ -32,23 +34,40 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _run_on(connection) -> None:
+    sqlite = connection.dialect.name == "sqlite"
+    if sqlite:
+        # Batch migrations rebuild a table by copy, drop and rename; with
+        # foreign keys enforced (app.db.base) dropping a referenced table
+        # fails. SQLite only accepts this outside a transaction.
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        connection.commit()
+    try:
+        context.configure(connection=connection, target_metadata=target_metadata,
+                          render_as_batch=True, render_item=render_migration_item)
+        with context.begin_transaction():
+            context.run_migrations()
+    finally:
+        if sqlite:
+            # a connection handed in by app.db.migrate goes back to the app's
+            # pool: it must enforce foreign keys again
+            connection.commit()
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+            connection.commit()
+
+
 def run_migrations_online() -> None:
+    connection = config.attributes.get("connection")
+    if connection is not None:        # startup (app.db.migrate) passes its own
+        _run_on(connection)
+        return
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
-        if connection.dialect.name == "sqlite":
-            # Batch migrations rebuild a table by copy, drop and rename; with
-            # foreign keys enforced (app.db.base) dropping a referenced table
-            # fails. SQLite only accepts this outside a transaction.
-            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
-            connection.commit()
-        context.configure(connection=connection, target_metadata=target_metadata,
-                          render_as_batch=True, render_item=render_migration_item)
-        with context.begin_transaction():
-            context.run_migrations()
+        _run_on(connection)
 
 
 if context.is_offline_mode():

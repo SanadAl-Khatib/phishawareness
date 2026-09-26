@@ -31,12 +31,13 @@ from app.logging_config import configure_logging
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
-    # Bootstrap tables (idempotent). Works for both SQLite and Postgres so
-    # `docker compose up` runs with no manual migration step. Set
-    # USE_ALEMBIC=1 to manage the schema with Alembic migrations instead.
+    # Bring the schema to the newest migration (SQLite and Postgres), so
+    # `docker compose up` needs no manual step; a database from the old
+    # create_all startup is converted once (app/db/migrate.py). Set
+    # USE_ALEMBIC=1 when an operator runs `alembic upgrade head` instead.
     if not settings.USE_ALEMBIC:
-        from app.db.base import init_db
-        init_db()
+        from app.db.migrate import migrate_to_head
+        migrate_to_head()
     yield
 
 

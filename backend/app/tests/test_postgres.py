@@ -122,3 +122,14 @@ def test_integration_status_groups_by_json_source(client):
     assert src["gophish"]["event_types"] == {"clicked": 1, "opened": 1}
     assert (src["beacon"]["total_events"], src["beacon"]["events_24h"]) == (1, 1)
     assert j["other_events"] == seeded + 2
+
+
+def test_startup_migration_is_a_no_op_on_an_upgraded_database():
+    """app.db.migrate on Postgres (advisory lock included): the CI database
+    is already at head, so startup finds nothing to do."""
+    from sqlalchemy import text
+
+    from app.db.migrate import migrate_to_head
+    assert migrate_to_head(base.engine) == "upgraded"
+    with base.engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM alembic_version")).scalar() == 1
