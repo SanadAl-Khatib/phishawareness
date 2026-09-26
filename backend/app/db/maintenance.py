@@ -17,6 +17,7 @@ is written to the tenant's audit log.
 """
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from collections import defaultdict
@@ -135,9 +136,19 @@ def ensure_score_cache_unique(engine) -> None:
     if not todo:
         return
     with engine.begin() as conn:
+        ddl_limits(conn)
         for table, name, key in todo:
             dedupe_score_cache(conn, table, key)
             conn.execute(sa.text(f"CREATE UNIQUE INDEX {name} ON {table} ({', '.join(key)})"))
+
+
+def ddl_limits(conn) -> None:
+    """On Postgres, a startup schema change must neither hit the app's
+    per-statement limit on a big table (the container would restart-loop)
+    nor queue indefinitely behind a lock, stalling every query behind it."""
+    if conn.dialect.name == "postgresql":
+        conn.execute(sa.text("SET LOCAL statement_timeout = 0"))
+        conn.execute(sa.text("SET LOCAL lock_timeout = '10s'"))
 
 
 def ensure_employee_lifecycle(engine) -> None:
@@ -153,6 +164,7 @@ def ensure_employee_lifecycle(engine) -> None:
         return
     true = "1" if engine.dialect.name == "sqlite" else "true"
     with engine.begin() as conn:
+        ddl_limits(conn)
         if "active" not in cols:
             conn.execute(sa.text(
                 f"ALTER TABLE employees ADD COLUMN active BOOLEAN NOT NULL DEFAULT {true}"))
@@ -175,10 +187,18 @@ def audit_tenant_fk_missing(insp) -> bool:
 def detach_orphan_audit_rows(conn) -> int:
     """Audit rows naming a tenant that no longer exists keep their entry but
     lose the dangling tenant id, so audit_log.tenant_id can become a foreign
-    key (audit L6)."""
-    n = conn.execute(sa.text(
-        "UPDATE audit_log SET tenant_id = NULL WHERE tenant_id IS NOT NULL "
-        "AND tenant_id NOT IN (SELECT id FROM tenants)")).rowcount
+    key (audit L6). The old id stays in the row's detail as orphan_tenant_id."""
+    rows = conn.execute(sa.text(
+        "SELECT id, tenant_id, detail FROM audit_log WHERE tenant_id IS NOT NULL "
+        "AND tenant_id NOT IN (SELECT id FROM tenants)")).all()
+    update = sa.text("UPDATE audit_log SET tenant_id = NULL, detail = :detail WHERE id = :id"
+                     ).bindparams(sa.bindparam("detail", type_=sa.JSON))
+    for row_id, tenant_id, detail in rows:
+        if isinstance(detail, str):
+            detail = json.loads(detail)
+        detail = {**(detail if isinstance(detail, dict) else {}), "orphan_tenant_id": tenant_id}
+        conn.execute(update, {"detail": detail, "id": row_id})
+    n = len(rows)
     if n:
         log.warning("detached %d audit_log rows from tenants that no longer exist", n)
     return n
@@ -191,6 +211,14 @@ def add_audit_tenant_fk(conn) -> None:
     from alembic.operations import Operations
     from app.db.models import AUDIT_TENANT_FK
     detach_orphan_audit_rows(conn)
+    if conn.dialect.name == "postgresql":
+        # NOT VALID first: adding the key then only locks briefly, and the
+        # scan runs under VALIDATE's weaker lock
+        conn.execute(sa.text(
+            f"ALTER TABLE audit_log ADD CONSTRAINT {AUDIT_TENANT_FK} FOREIGN KEY "
+            "(tenant_id) REFERENCES tenants (id) NOT VALID"))
+        conn.execute(sa.text(f"ALTER TABLE audit_log VALIDATE CONSTRAINT {AUDIT_TENANT_FK}"))
+        return
     with Operations(MigrationContext.configure(conn)).batch_alter_table("audit_log") as batch:
         batch.create_foreign_key(AUDIT_TENANT_FK, "tenants", ["tenant_id"], ["id"])
 
@@ -202,6 +230,7 @@ def ensure_audit_tenant_fk(engine) -> None:
     if "audit_log" not in insp.get_table_names() or not audit_tenant_fk_missing(insp):
         return
     with engine.begin() as conn:
+        ddl_limits(conn)
         add_audit_tenant_fk(conn)
 
 
@@ -234,6 +263,7 @@ def ensure_recipient_binding(engine) -> None:
     if not (need_column or need_pair or need_rid or need_dedupe):
         return
     with engine.begin() as conn:
+        ddl_limits(conn)
         if need_dedupe:
             conn.execute(sa.text(
                 "CREATE INDEX ix_interaction_events_dedupe ON interaction_events "
@@ -272,6 +302,7 @@ def ensure_roster_integrity(engine) -> list[dict]:
     if not (need_unique or need_index):
         return merges
     with engine.begin() as conn:
+        ddl_limits(conn)
         if need_unique:
             normalise_employee_emails(conn)
             merges = merge_duplicate_employees(conn)

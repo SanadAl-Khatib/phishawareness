@@ -180,5 +180,7 @@ def sync_users(db, tenant_id):
     if tenant is None:
         raise EntraError("tenant not found")
     users = fetch_users(tenant)
+    from app.integrations import ldap_dir          # (ldap_dir imports this module)
     return upsert_roster_from_directory(
-        db, tenant_id, users, _map, "entra-sync", "sync_entra", "entra")
+        db, tenant_id, users, _map, "entra-sync", "sync_entra", "entra",
+        takeover=ldap_dir.connection(tenant).problem is not None)

@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from app.config import settings
 from app.db import models as m
+from app.integrations import entra
 from app.integrations.entra import _seniority  # shared title -> seniority rule
 from app.integrations import outbound
 from app.integrations.directory_sync import upsert_roster_from_directory
@@ -71,8 +72,10 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
     # Certificates are checked like GoPhish's (all hosts but loopback), and
     # referrals are never followed: ldap3 would re-bind with this password
     # to whatever host a referral names (review of H8).
-    verify = not outbound.is_loopback(outbound.host_of(uri))
-    tls = ldap3.Tls(validate=ssl.CERT_REQUIRED if verify else ssl.CERT_NONE)
+    verify = (settings.LDAP_VERIFY_TLS if settings.LDAP_VERIFY_TLS is not None
+              else not outbound.is_loopback(outbound.host_of(uri)))
+    tls = ldap3.Tls(validate=ssl.CERT_REQUIRED if verify else ssl.CERT_NONE,
+                    ca_certs_file=settings.LDAP_CA_FILE or None)
     try:
         server = ldap3.Server(uri, use_ssl=use_ssl, tls=tls, get_info=ldap3.NONE,
                               connect_timeout=10)
@@ -182,4 +185,5 @@ def sync_users(db, tenant_id):
         raise LdapError("tenant not found")
     users = fetch_users(tenant)
     return upsert_roster_from_directory(
-        db, tenant_id, users, _map, "ldap-sync", "sync_ldap", "ldap")
+        db, tenant_id, users, _map, "ldap-sync", "sync_ldap", "ldap",
+        takeover=entra.connection(tenant).problem is not None)

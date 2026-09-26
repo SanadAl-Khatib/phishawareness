@@ -114,6 +114,10 @@ def test_on_a_shared_install_loopback_is_the_configured_url_only(monkeypatch):
     for url in ("http://127.0.0.1:6379", "http://localhost:8000"):
         with pytest.raises(outbound.HostNotAllowed):          # no port scans of the server
             outbound.check_url(url, tenant=a)
+    import ipaddress
+    monkeypatch.setattr(outbound, "_addresses", lambda host: {ipaddress.ip_address("127.0.0.1")})
+    with pytest.raises(outbound.HostNotAllowed):          # nor through a name in a zone
+        outbound.check_url("http://sneaky.corp.example:6379", tenant=a)
     s.delete(b)
     s.flush()
     assert outbound.check_url("http://127.0.0.1:6379", tenant=a)   # sole tenant

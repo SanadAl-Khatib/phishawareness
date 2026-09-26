@@ -70,6 +70,10 @@ class Settings:
     LDAP_BIND_DN: str = os.getenv("LDAP_BIND_DN", "")    # service account DN or UPN
     LDAP_BIND_PASSWORD: str = os.getenv("LDAP_BIND_PASSWORD", "")
     LDAP_BASE_DN: str = os.getenv("LDAP_BASE_DN", "")    # search base, e.g. DC=corp,DC=local
+    # LDAPS certificate checks: unset = on for every host but loopback; an
+    # on-prem AD usually needs its company CA (PEM file) in LDAP_CA_FILE.
+    LDAP_VERIFY_TLS: bool | None = _optional_bool("LDAP_VERIFY_TLS")
+    LDAP_CA_FILE: str = os.getenv("LDAP_CA_FILE", "")
     LDAP_USER_FILTER: str = os.getenv(
         "LDAP_USER_FILTER", "(&(objectClass=user)(objectCategory=person))")
     APP_NAME: str = "AI Phishing Awareness - Risk Scoring Platform"

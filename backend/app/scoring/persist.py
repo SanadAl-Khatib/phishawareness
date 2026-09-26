@@ -10,10 +10,13 @@ def persist_scores(session, tenant_id: str, employee_scores, campaign_scores):
 
     Overlapping recomputes are serialised on the tenant row (Postgres; SQLite
     already allows one writer at a time): otherwise each deletes only the
-    rows it can see and both insert (audit H14). Any failure rolls the whole
-    replacement back, so the previous scores stay in place (L7)."""
+    rows it can see and both insert (audit H14). FOR NO KEY UPDATE, not FOR
+    UPDATE: every insert that checks a foreign key to the tenant (webhooks,
+    beacons, syncs) takes a KEY SHARE lock on that row and must not wait.
+    Any failure rolls the whole replacement back, so the previous scores
+    stay in place (L7)."""
     try:
-        session.query(Tenant).filter_by(id=tenant_id).with_for_update().one()
+        session.query(Tenant).filter_by(id=tenant_id).with_for_update(key_share=True).one()
         session.query(CampaignScoreRow).filter_by(tenant_id=tenant_id).delete()
         session.query(EmployeeScoreRow).filter_by(tenant_id=tenant_id).delete()
 

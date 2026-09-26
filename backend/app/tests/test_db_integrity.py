@@ -189,6 +189,8 @@ def test_an_older_database_gets_the_audit_tenant_key(tmp_path, monkeypatch):
     with eng.connect() as c:
         assert dict(c.exec_driver_sql("SELECT id, tenant_id FROM audit_log").all()) == {
             "a1": "t1", "a2": None}
+    with Session(eng) as s2:                        # the old id is kept for the record
+        assert s2.get(m.AuditLog, "a2").detail == {"orphan_tenant_id": "gone"}
     command.stamp(cfg, "head")
     command.check(cfg)                              # the same object migrations build
 
@@ -202,3 +204,37 @@ def test_postgres_engines_get_pool_and_statement_limits(monkeypatch):
     assert kw["pool_size"] == 7 and kw["max_overflow"] == 3
     assert kw["connect_args"] == {"options": "-c statement_timeout=15000"}
     assert base.engine_options("sqlite:///x.db")["connect_args"] == {"check_same_thread": False}
+
+
+
+# --- database review follow-ups ------------------------------------------------
+def test_recompute_locks_the_tenant_without_blocking_its_writers(client, monkeypatch):
+    # FOR UPDATE on the tenant row would block every insert that checks a
+    # foreign key to it (webhooks, beacons, syncs) and could deadlock with
+    # directory sync on Postgres; FOR NO KEY UPDATE only serialises writers
+    # of the tenant row itself.
+    from sqlalchemy.orm import Query
+    seen = []
+    real = Query.with_for_update
+    monkeypatch.setattr(Query, "with_for_update",
+                        lambda self, **kw: seen.append(kw) or real(self, **kw))
+    tid, h = _org(client, seed=14)
+    assert client.post(f"/api/v1/tenants/{tid}/recompute", headers=h).status_code == 200
+    assert seen and all(kw.get("key_share") is True for kw in seen)
+
+
+def test_startup_ddl_on_postgres_gets_its_own_time_limits():
+    from app.db.maintenance import ddl_limits
+
+    class Conn:
+        def __init__(self, dialect):
+            self.dialect = type("D", (), {"name": dialect})()
+            self.sql = []
+
+        def execute(self, stmt, *a):
+            self.sql.append(str(stmt))
+    pg, lite = Conn("postgresql"), Conn("sqlite")
+    ddl_limits(pg)
+    ddl_limits(lite)
+    assert pg.sql == ["SET LOCAL statement_timeout = 0", "SET LOCAL lock_timeout = '10s'"]
+    assert lite.sql == []

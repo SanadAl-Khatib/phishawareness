@@ -184,3 +184,15 @@ def test_a_saved_filter_applies_to_the_server_connection_too():
     _install(t)
     c = ldap_dir.connection(t)
     assert c.source == "server" and c.user_filter == "(department=Sales)"
+
+
+
+def test_ldap_tls_follows_the_ldap_settings(monkeypatch):
+    # on-prem AD usually has its own company CA (review follow-up)
+    made, ssl = _fake_ldap3(monkeypatch, {"result": 0})
+    monkeypatch.setattr(settings, "LDAP_CA_FILE", "/etc/ssl/corp-ca.pem")
+    ldap_dir._entries("ldaps://dc.tenant.example", "cn=a", "pw", "dc=a", "(f)")
+    assert made["tls"]["ca_certs_file"] == "/etc/ssl/corp-ca.pem"
+    monkeypatch.setattr(settings, "LDAP_VERIFY_TLS", False)
+    ldap_dir._entries("ldaps://dc.tenant.example", "cn=a", "pw", "dc=a", "(f)")
+    assert made["tls"]["validate"] == ssl.CERT_NONE

@@ -180,8 +180,18 @@ def _ldap_sync(client, org, monkeypatch, rows):
     return r.json()
 
 
+def _connect_both(tid):
+    with Session(base.engine) as s:
+        t = s.get(m.Tenant, tid)
+        t.entra_tenant_id, t.entra_client_id, t.entra_client_secret = "dir", "app", "sec"
+        t.ldap_uri, t.ldap_bind_dn = "ldaps://dc.corp.local", "cn=svc"
+        t.ldap_bind_password, t.ldap_base_dn = "pw", "dc=corp"
+        s.commit()
+
+
 def test_a_person_in_both_directories_stays_active(client, org, monkeypatch):
     tid, _ = org
+    _connect_both(tid)                                  # both directories in use
     _sync(client, org, monkeypatch, _people(("r1", "ann@acme.io")))
     ad = [{"mail": "ann@acme.io", "displayName": "Ann", "objectGUID": "g-ann",
            "userAccountControl": 512}]
@@ -285,3 +295,16 @@ def test_the_portal_can_tell_a_departed_person(client, org, monkeypatch):
     r = client.get(f"/api/v1/tenants/{tid}/portal/employees/by-email",
                    params={"email": "ned@acme.io"}, headers={"X-Portal-Token": "portal-tok"})
     assert r.status_code == 200 and r.json()["active"] is False
+
+
+
+def test_a_new_directory_takes_over_from_one_no_longer_used(client, org, monkeypatch):
+    # moving from LDAP to Entra: LDAP never syncs again, so Entra must own
+    # (and be able to deactivate) the people LDAP brought in
+    tid, _ = org
+    ad = [{"mail": "amy@acme.io", "objectGUID": "g-amy"},
+          {"mail": "ben@acme.io", "objectGUID": "g-ben"}]
+    _ldap_sync(client, org, monkeypatch, ad)
+    _sync(client, org, monkeypatch, _people(("e-amy", "amy@acme.io"), ("e-ben", "ben@acme.io")))
+    out = _sync(client, org, monkeypatch, _people(("e-amy", "amy@acme.io")))
+    assert out["deactivated"] == 1 and _emp(tid, "ben@acme.io").active is False

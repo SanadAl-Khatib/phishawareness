@@ -26,6 +26,8 @@ GROUPS = (("/api/v1/auth/login", "login", 1),
           ("/api/v1/integrations/beacon/", "beacon", 10),
           ("/api/v1/integrations/gophish/", "webhook", 50))
 _PRUNE_AT = 10_000                     # tracked addresses before idle ones are dropped
+_PRUNE_EVERY = 5.0                     # seconds; a flood can't make every request scan
+_last_prune = 0.0
 
 _hits: dict[tuple[str, str], list[float]] = defaultdict(list)
 
@@ -52,7 +54,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             name, factor = group
             ip = request.client.host if request.client else "unknown"
             now = time.time()
-            if len(_hits) > _PRUNE_AT:
+            global _last_prune
+            if len(_hits) > _PRUNE_AT and now - _last_prune >= _PRUNE_EVERY:
+                _last_prune = now
                 _prune(now)
             window = _hits[(name, ip)]
             cutoff = now - 60.0

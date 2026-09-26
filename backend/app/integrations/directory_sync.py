@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 
 def upsert_roster_from_directory(
     db, tenant_id: str, users: list[dict], map_fn: Callable[[dict], dict],
-    actor: str, action: str, source: str,
+    actor: str, action: str, source: str, takeover: bool = False,
 ) -> dict:
     """Upsert `users` (provider-native rows from directory `source`, "entra"
     or "ldap") into the roster. `map_fn` converts one raw row into the
@@ -36,11 +36,16 @@ def upsert_roster_from_directory(
     only ever deactivates records it owns: anyone it listed before but no
     longer does - or whose account is now disabled - is marked inactive,
     and reactivated if they come back. A record owned by the other
-    directory is left to that one. An account re-created under a new id
+    directory is left to that one - unless `takeover`: the tenant no longer
+    uses that directory, so this one adopts its records. An account
+    re-created under a new id
     (rehire, restore) whose old id is gone is the same person. People added
     by CSV, by hand or from GoPhish are never touched. An empty answer
     deactivates nobody: that is far likelier a failed or misfiltered query
     than everyone leaving."""
+    # one sync (or recompute) per tenant at a time; locked first, before any
+    # employee row, so the two can't deadlock on Postgres
+    db.query(m.Tenant).filter_by(id=tenant_id).with_for_update(key_share=True).one()
     counts = dict.fromkeys(("created", "updated", "skipped", "renamed", "reactivated",
                             "deactivated", "conflicts"), 0)
     now = datetime.now(timezone.utc)
@@ -74,7 +79,10 @@ def upsert_roster_from_directory(
         if emp is None:
             emp = db.query(m.Employee).filter_by(tenant_id=tenant_id, email=email).first()
             old = emp.directory_id if emp is not None else None
-            if did and old and old != did and old.startswith(mine):
+            if did and old and old != did and takeover and not old.startswith(mine):
+                by_dir.pop(old, None)            # the other directory is no longer used
+                emp.directory_id = None
+            elif did and old and old != did and old.startswith(mine):
                 if old in in_this_run:
                     log.warning("two %s accounts claim %s in tenant %s; record left as is",
                                 source, email, tenant_id)

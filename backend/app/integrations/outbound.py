@@ -115,6 +115,8 @@ def host_allowed(host: str, port: int | None = None, shared: bool = False) -> bo
         # exactly, never through a zone the tenant might control
         if any(a.is_link_local or a.is_unspecified or a.is_multicast for a in addrs):
             return False
+        if shared and any(a.is_loopback for a in addrs):
+            return False                          # the server's own ports, by another name
         # "*" means any PUBLIC host; internal ones must be listed
         if entry == "*" and not all(a.is_global for a in addrs):
             return False
