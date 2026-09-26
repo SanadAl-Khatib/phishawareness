@@ -100,7 +100,7 @@ def _req(conn: PAConn, method: str, path: str, **kw):
         r = httpx.request(method, url, headers=headers,
                           timeout=15.0, verify=conn.verify_tls, **kw)
     except Exception as e:
-        raise PAError(f"{method} {path}: {e}")
+        raise PAError(f"{method} {path}: {e}") from e
     if r.status_code >= 400:
         raise PAError(f"{method} {path} -> {r.status_code}: {r.text[:200]}")
     return r.json() if r.content else {}

@@ -244,7 +244,7 @@ def submit_exam(assignment_id: str, body: ExamIn,
     correct = 0
     review = []
     picked = []
-    for q, ans in zip(questions, body.answers):
+    for q, ans in zip(questions, body.answers, strict=True):   # lengths checked above
         order = _choice_order(a.id, q.id, len(q.choices))
         choice = order[ans] if 0 <= ans < len(order) else None
         ok = (choice == q.correct_index)

@@ -68,7 +68,7 @@ def _decode(token: str) -> dict:
         return jwt.decode(token, settings.SECRET_KEY, algorithms=[_ALG],
                           options={"require": ["exp"]})
     except Exception:
-        raise HTTPException(401, "invalid or expired token")
+        raise HTTPException(401, "invalid or expired token") from None
 
 
 bearer = OAuth2PasswordBearer(tokenUrl="/api/portal/auth/login", auto_error=False)

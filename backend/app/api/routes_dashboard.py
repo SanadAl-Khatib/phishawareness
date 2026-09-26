@@ -238,7 +238,8 @@ def employee_detail(tenant_id: str, employee_id: str,
 
     def cv(c):
         camp = campaigns.get(c.campaign_id)
-        vec = camp.attack_vector.value if camp and hasattr(camp.attack_vector, "value") else (camp.attack_vector if camp else "")
+        vec = (camp.attack_vector.value if camp and hasattr(camp.attack_vector, "value")
+               else (camp.attack_vector if camp else ""))
         return {"campaign_id": c.campaign_id, "campaign_name": camp.name if camp else "",
                 "tier": camp.tier if camp else None, "vector": vec,
                 "compromise_depth": c.compromise_depth,

@@ -18,8 +18,6 @@ import logging
 import threading
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy.orm import Session
-
 from app import models as m
 from app import pa_client as pa
 from app import ticket
@@ -275,7 +273,7 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     except pa.PAError as e:
         user.last_synced_at = now
         db.commit()
-        res["actions"].append(f"pa_unreachable")
+        res["actions"].append("pa_unreachable")
         res["error"] = str(e)
         return res
 

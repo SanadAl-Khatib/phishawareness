@@ -460,7 +460,7 @@ class SettingsIn(BaseModel):
 
 @router.get("/settings")
 def get_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
-    s = rem.ensure_setting(db)
+    rem.ensure_setting(db)
     conn = pa.resolve_conn(db)
     return {
         "pa_base_url": conn.base_url,

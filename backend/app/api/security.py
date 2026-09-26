@@ -37,12 +37,10 @@ import jwt
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from app.api.csrf import verify_csrf
 from app.config import settings
 from app.db import models as m
-from app.db.base import get_db
 
 _PBKDF2_ROUNDS = 200_000
 _ALGO = "HS256"
@@ -169,7 +167,7 @@ def get_current_user(token: Optional[str] = Depends(_extract_token)) -> CurrentU
     try:
         claims = _decode(token)
     except jwt.PyJWTError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or expired token")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or expired token") from None
     return CurrentUser(claims)
 
 

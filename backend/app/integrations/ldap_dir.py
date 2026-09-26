@@ -81,7 +81,7 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
         conn = ldap3.Connection(server, user=bind_dn, password=bind_pw,
                                 auto_bind=True, auto_referrals=False)
     except Exception as e:
-        raise LdapError(f"cannot bind to LDAP ({e})")
+        raise LdapError(f"cannot bind to LDAP ({e})") from e
     out = []
     try:
         for entry in conn.extend.standard.paged_search(
@@ -107,7 +107,7 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
             raise LdapError(f"LDAP search ended early ({result.get('description') or result})")
         return out
     except Exception as e:
-        raise LdapError(f"LDAP search failed ({e})")
+        raise LdapError(f"LDAP search failed ({e})") from e
     finally:
         try:
             conn.unbind()

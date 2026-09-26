@@ -45,11 +45,11 @@ def _request(base, key, method, path, body=None, verify=True):
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
         raise GoPhishError(f"GoPhish API error {e.code}: {_gophish_message(e) or e.reason}",
-                           status=e.code)
+                           status=e.code) from e
     except urllib.error.URLError as e:
-        raise GoPhishError(f"cannot reach GoPhish ({e.reason})")
+        raise GoPhishError(f"cannot reach GoPhish ({e.reason})") from e
     except (ValueError, TimeoutError) as e:
-        raise GoPhishError(str(e))
+        raise GoPhishError(str(e)) from e
 
 
 # --- pickers (read-only): content the operator authored in GoPhish --------

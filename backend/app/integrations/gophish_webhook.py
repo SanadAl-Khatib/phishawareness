@@ -134,7 +134,7 @@ def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Se
     try:
         evt = json.loads(body)
     except ValueError:
-        raise HTTPException(400, "invalid JSON body")
+        raise HTTPException(400, "invalid JSON body") from None
 
     message = evt.get("message")
     if message not in EVENT_MAP:

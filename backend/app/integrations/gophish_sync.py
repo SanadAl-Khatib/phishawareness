@@ -131,11 +131,11 @@ def _get(base, key, path, verify):
         with outbound.open_url(req, timeout=20, verify=verify) as r:
             return json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
-        raise GoPhishError(f"GoPhish API error {e.code}: {e.reason}")
+        raise GoPhishError(f"GoPhish API error {e.code}: {e.reason}") from e
     except urllib.error.URLError as e:
-        raise GoPhishError(f"cannot reach GoPhish ({e.reason})")
+        raise GoPhishError(f"cannot reach GoPhish ({e.reason})") from e
     except (ValueError, TimeoutError) as e:
-        raise GoPhishError(str(e))
+        raise GoPhishError(str(e)) from e
 
 
 def list_campaigns(tenant):

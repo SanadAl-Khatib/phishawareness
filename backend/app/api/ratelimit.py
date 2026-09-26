@@ -4,8 +4,8 @@ and the GoPhish webhook, each with its own budget. Fixed 60-second window,
 in-memory, dependency-free. On by default in production (login 60/min,
 audit M14), off elsewhere unless RATE_LIMIT_PER_MINUTE is set. Behind a
 reverse proxy, uvicorn must trust its X-Forwarded-For (FORWARDED_ALLOW_IPS),
-or every client shares the proxy's address. For multi-node deployments swap the in-memory store for Redis - the
-middleware boundary stays the same.
+or every client shares the proxy's address. For multi-node deployments swap
+the in-memory store for Redis - the middleware boundary stays the same.
 """
 from __future__ import annotations
 

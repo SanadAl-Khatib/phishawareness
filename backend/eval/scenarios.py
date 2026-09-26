@@ -16,7 +16,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from app.scoring import CampaignContext, Event, score_campaign, score_employee
-from app.scoring import constants as C
 from app.scoring.engine import band_for
 
 NOW = datetime(2027, 1, 15, tzinfo=timezone.utc)

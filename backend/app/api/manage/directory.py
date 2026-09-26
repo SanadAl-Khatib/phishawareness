@@ -91,7 +91,7 @@ def entra_preview(tenant_id: str, db: Session = Depends(get_db),
     try:
         return {"users": _entra.preview(t, limit=15)}
     except _entra.EntraError as e:
-        raise HTTPException(502, f"Entra: {e}")
+        raise HTTPException(502, f"Entra: {e}") from e
 
 
 @router.post("/integration/entra/sync")
@@ -105,7 +105,7 @@ def entra_sync(tenant_id: str, db: Session = Depends(get_db),
     try:
         return _entra.sync_users(db, tenant_id)
     except _entra.EntraError as e:
-        raise HTTPException(502, f"Entra: {e}")
+        raise HTTPException(502, f"Entra: {e}") from e
 
 
 # ============================================================
@@ -197,7 +197,7 @@ def ldap_preview(tenant_id: str, db: Session = Depends(get_db),
     try:
         return {"users": _ldap.preview(t, limit=15)}
     except _ldap.LdapError as e:
-        raise HTTPException(502, f"LDAP: {e}")
+        raise HTTPException(502, f"LDAP: {e}") from e
 
 
 @router.post("/integration/ldap/sync")
@@ -210,4 +210,4 @@ def ldap_sync(tenant_id: str, db: Session = Depends(get_db),
     try:
         return _ldap.sync_users(db, tenant_id)
     except _ldap.LdapError as e:
-        raise HTTPException(502, f"LDAP: {e}")
+        raise HTTPException(502, f"LDAP: {e}") from e

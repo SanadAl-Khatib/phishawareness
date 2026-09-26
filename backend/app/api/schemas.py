@@ -440,7 +440,8 @@ class GoPhishStatusOut(BaseModel):
     api_key_set: bool = False        # this tenant's own key (the server-wide one is not)
     source: Optional[str] = None     # "tenant" own key, "server" server-wide, None unusable
     verify_tls: bool = True          # effective (resolved) value actually in use
-    verify_tls_override: Optional[bool] = None  # this tenant's raw setting; None = inherits the server default
+    # this tenant's raw setting; None = inherits the server default
+    verify_tls_override: Optional[bool] = None
 
 
 class GoPhishCampaignView(BaseModel):

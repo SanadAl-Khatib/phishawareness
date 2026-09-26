@@ -261,7 +261,7 @@ def gophish_launch_campaign(tenant_id: str, body: LaunchCampaignIn,
     try:
         vec = m.AttackVector(body.attack_vector)
     except ValueError:
-        raise HTTPException(422, "invalid attack_vector")
+        raise HTTPException(422, "invalid attack_vector") from None
     if is_mixed(vec):
         raise HTTPException(422, MIXED_GOPHISH_ERROR)
 

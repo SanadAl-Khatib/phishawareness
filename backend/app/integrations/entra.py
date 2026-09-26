@@ -81,11 +81,11 @@ def _http(req: urllib.request.Request, what: str):
             detail = e.read().decode()[:300]
         except Exception:
             pass
-        raise EntraError(f"{what} error {e.code}: {detail or e.reason}")
+        raise EntraError(f"{what} error {e.code}: {detail or e.reason}") from e
     except urllib.error.URLError as e:
-        raise EntraError(f"cannot reach {what} ({e.reason})")
+        raise EntraError(f"cannot reach {what} ({e.reason})") from e
     except (ValueError, TimeoutError) as e:
-        raise EntraError(str(e))
+        raise EntraError(str(e)) from e
 
 
 def _token(tid, cid, sec):

@@ -3,7 +3,6 @@ Management-layer tests: campaign/roster/user CRUD, CSV import,
 CSV export, RBAC gating, and the configurable HRS aggregation modes.
 """
 
-import io
 import os
 
 os.environ["DATABASE_URL"] = "sqlite://"

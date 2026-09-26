@@ -26,7 +26,8 @@ router = APIRouter()
 # Employees / roster
 # ============================================================
 def _emp_out(e) -> s.EmployeeOut:
-    sl = e.seniority_level.value if e.seniority_level and hasattr(e.seniority_level, "value") else e.seniority_level
+    sl = (e.seniority_level.value if e.seniority_level and hasattr(e.seniority_level, "value")
+          else e.seniority_level)
     return s.EmployeeOut(
         id=e.id, full_name=e.full_name, email=e.email, department=e.department,
         job_title=e.job_title, manager_email=e.manager_email, seniority_level=sl,
@@ -231,7 +232,8 @@ def export_employee_scores(tenant_id: str, db: Session = Depends(get_db),
     rows = []
     for eid, e in emps.items():
         sc = scores.get(eid)
-        sl = e.seniority_level.value if e.seniority_level and hasattr(e.seniority_level, "value") else e.seniority_level
+        sl = (e.seniority_level.value if e.seniority_level and hasattr(e.seniority_level, "value")
+              else e.seniority_level)
         rows.append((e, sc, sl))
     rows.sort(key=lambda t: (t[1].org_risk if t[1] else 0), reverse=True)
     for e, sc, sl in rows:
