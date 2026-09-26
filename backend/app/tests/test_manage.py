@@ -364,3 +364,64 @@ def test_integration_status_reports_sources(client):
     assert srcs["gophish"]["total_events"] == 0
     assert "total_campaigns" in j and "linked_campaigns" in j
     assert j["linked_campaigns"] <= j["total_campaigns"]
+
+
+# ---- the route table is the contract (audit L9 split) ----
+_MANAGE_ROUTES = {
+    ("GET", "/campaigns"): ("list_campaigns", "200"),
+    ("POST", "/campaigns"): ("create_campaign", "201"),
+    ("PATCH", "/campaigns/{campaign_id}"): ("update_campaign", "200"),
+    ("DELETE", "/campaigns/{campaign_id}"): ("delete_campaign", "200"),
+    ("GET", "/employees"): ("list_roster", "200"),
+    ("POST", "/employees"): ("create_employee", "201"),
+    ("PATCH", "/employees/{employee_id}"): ("update_employee", "200"),
+    ("DELETE", "/employees/{employee_id}"): ("delete_employee", "200"),
+    ("POST", "/employees/import"): ("import_roster", "200"),
+    ("GET", "/export/employees.csv"): ("export_employee_scores", "200"),
+    ("GET", "/users"): ("list_users", "200"),
+    ("POST", "/users"): ("create_user", "201"),
+    ("PATCH", "/users/{user_id}"): ("update_user", "200"),
+    ("DELETE", "/users/{user_id}"): ("delete_user", "200"),
+    ("POST", "/users/{user_id}/reset-password"): ("reset_password", "200"),
+    ("GET", "/integration"): ("get_integration", "200"),
+    ("POST", "/integration/rotate"): ("rotate_integration_secret", "200"),
+    ("GET", "/integration/status"): ("integration_status", "200"),
+    ("GET", "/settings"): ("get_scoring_settings", "200"),
+    ("PATCH", "/settings"): ("update_scoring_settings", "200"),
+    ("POST", "/integration/gophish/config"): ("set_gophish_config", "200"),
+    ("GET", "/integration/gophish/status"): ("gophish_status", "200"),
+    ("GET", "/integration/gophish/campaigns"): ("gophish_campaigns", "200"),
+    ("POST", "/integration/gophish/sync"): ("gophish_sync_now", "200"),
+    ("GET", "/integration/gophish/templates"): ("gophish_templates", "200"),
+    ("GET", "/integration/gophish/pages"): ("gophish_pages", "200"),
+    ("GET", "/integration/gophish/smtp"): ("gophish_smtp", "200"),
+    ("GET", "/integration/gophish/groups"): ("gophish_groups", "200"),
+    ("POST", "/integration/gophish/groups/from-roster"): ("gophish_group_from_roster", "200"),
+    ("POST", "/integration/gophish/campaigns/launch"): ("gophish_launch_campaign", "200"),
+    ("POST", "/integration/gophish/campaigns/{gophish_id}/complete"):
+        ("gophish_complete_campaign", "200"),
+    ("DELETE", "/integration/gophish/campaigns/{gophish_id}"): ("gophish_delete_campaign", "200"),
+    ("POST", "/integration/entra/config"): ("set_entra_config", "200"),
+    ("GET", "/integration/entra/status"): ("entra_status", "200"),
+    ("GET", "/integration/entra/preview"): ("entra_preview", "200"),
+    ("POST", "/integration/entra/sync"): ("entra_sync", "200"),
+    ("POST", "/integration/ldap/config"): ("set_ldap_config", "200"),
+    ("GET", "/integration/ldap/status"): ("ldap_status", "200"),
+    ("GET", "/integration/ldap/preview"): ("ldap_preview", "200"),
+    ("POST", "/integration/ldap/sync"): ("ldap_sync", "200"),
+}
+
+
+def test_manage_route_table_is_unchanged():
+    """Every Manage URL, method, handler name and success status - the
+    console depends on all of them, however the module is laid out."""
+    prefix = "/api/v1/tenants/{tenant_id}/manage"
+    found = {}
+    for path, ops in app.openapi()["paths"].items():
+        if not path.startswith(prefix):
+            continue
+        for method, op in ops.items():
+            ok = next(code for code in op["responses"] if code.startswith("2"))
+            found[(method.upper(), path[len(prefix):])] = (
+                op["operationId"].split("_api_v1_")[0], ok)
+    assert found == _MANAGE_ROUTES
