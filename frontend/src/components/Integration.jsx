@@ -67,11 +67,9 @@ export default function Integration({ tenantId, role }) {
   const snippet =
 `<script>
   window.PHISH_BEACON = {
-    endpoint:    "${cfg.beacon_url.split("?")[0]}",
-    tenantId:    "${cfg.tenant_id}",
-    token:       "${tokenForSnippet}",
-    campaignRef: "{{.CampaignId}}",
-    email:       "{{.Email}}"
+    endpoint: "${cfg.beacon_url.split("?")[0]}",
+    tenantId: "${cfg.tenant_id}",
+    token:    "${tokenForSnippet}"
   };
 </script>
 <script src="beacon.js" defer></script>`;
@@ -122,9 +120,12 @@ export default function Integration({ tenantId, role }) {
             </div>
             <pre>{snippet}</pre>
             <div className="faint">
-              GoPhish substitutes <code>{"{{.Email}}"}</code> and <code>{"{{.CampaignId}}"}</code> per
-              recipient. <code>campaignRef</code> must match the campaign's <code>external_ref</code>
-              (link it under Manage -> Campaigns).
+              The beacon identifies each person by GoPhish's recipient id, which it reads from
+              the landing-page URL (<code>?rid=...</code>) - no email address or campaign id goes
+              in the page, and one snippet serves every campaign that reuses it. Add{" "}
+              <code>{'rid: "{{.RId}}"'}</code> only if your landing-page URL doesn't carry the rid.
+              In GoPhish, set the page's Capture Submitted Data ON and Capture Passwords OFF (see{" "}
+              <code>instrumentation/README.md</code>).
               {!revealed.ingest_token && cfg.ingest_token_set &&
                 " The token isn't shown here for security - paste the value you saved when you generated it."}
             </div>
