@@ -10,6 +10,8 @@ trivially bypassed by odd markup.
 """
 from __future__ import annotations
 
+import re
+
 from html import escape
 from html.parser import HTMLParser
 
@@ -25,7 +27,13 @@ _SELF_CLOSING = {"br", "hr"}
 def _safe_href(v: str | None) -> str | None:
     v = (v or "").strip()
     low = v.lower()
-    if low.startswith(("http://", "https://", "mailto:")) or v.startswith("/"):
+    if low.startswith(("http://", "https://", "mailto:")):
+        return v
+    # A site-relative path only: "//host" and "/\host" - also split by the
+    # tabs and newlines browsers ignore inside a URL - lead to another host
+    # (audit L1).
+    squeezed = re.sub(r"[\x00-\x20]", "", v)
+    if squeezed.startswith("/") and squeezed[1:2] not in ("/", "\\"):
         return v
     return None
 
