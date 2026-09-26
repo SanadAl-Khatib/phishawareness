@@ -61,3 +61,15 @@ def own_or_server(tenant, fields, what: str) -> tuple[dict, str | None, str | No
     if not all(server.values()):
         return blank, None, f"{what} connection is not set"
     return server, "server", None
+
+
+def lock_roster(db, tenant_id: str):
+    """Take the tenant's lock before writing its roster (FOR NO KEY UPDATE
+    on Postgres; SQLite already serialises writers) and hold it until the
+    transaction ends. Every roster writer - manual add or rename, CSV
+    import, directory sync, GoPhish sync, the portal - and the recompute
+    take it first, so one that read the roster isn't raced by another
+    inserting the same address (database review), and the lock order is
+    always tenant, then people. Returns the tenant, or None."""
+    return (db.query(m.Tenant).filter_by(id=tenant_id)
+            .with_for_update(key_share=True).one_or_none())

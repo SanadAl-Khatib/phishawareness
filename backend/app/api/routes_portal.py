@@ -38,6 +38,7 @@ from app.db.base import get_db
 from app.db.maintenance import normalise_email
 from app.scoring.persist import persist_scores
 from app.scoring.service import score_tenant_from_db
+from app.tenancy import lock_roster
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
 
@@ -160,6 +161,7 @@ def portal_ensure_employee(tenant_id: str, body: EnsureEmployeeIn,
     """Find-or-create an employee by email so the portal can push a baseline
     on first sign-up even if HR hasn't loaded the roster yet. Idempotent:
     returns the existing record (created=false) when the email is known."""
+    lock_roster(db, tenant_id)
     e = _employee_by_email(db, tenant_id, body.email)
     created = False
     if not e:

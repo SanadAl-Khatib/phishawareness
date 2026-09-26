@@ -261,3 +261,85 @@ def test_merge_keeps_one_target_when_both_records_were_targeted(tmp_path, monkey
         n = c.execute(text("SELECT COUNT(*) FROM campaign_targets WHERE campaign_id = :c"),
                       {"c": ids["campaign"]}).scalar()
     assert n == 1
+
+
+def _tenant_lock_requests(monkeypatch):
+    """Every FOR UPDATE requested on the tenants table (on SQLite the lock
+    itself is a no-op, so the request is what can be observed)."""
+    from sqlalchemy.orm import Query
+    seen = []
+    real = Query.with_for_update
+
+    def spy(self, *a, **k):
+        if any(getattr(d.get("entity"), "__tablename__", None) == "tenants"
+               for d in self.column_descriptions):
+            seen.append(k)
+        return real(self, *a, **k)
+    monkeypatch.setattr(Query, "with_for_update", spy)
+    return seen
+
+
+def test_every_roster_writer_takes_the_tenant_lock(client, monkeypatch):
+    """Database review: a writer that read the roster and then inserted could
+    be raced by another inserting the same address - the unique index then
+    failed the whole import or sync. Every roster writer takes the tenant's
+    lock first (FOR NO KEY UPDATE on Postgres, as recompute and directory
+    sync did), so they queue instead."""
+    from app.integrations import entra, gophish_sync
+    tid, h = _tenant(client)
+    url = f"/api/v1/tenants/{tid}/manage"
+    locks = _tenant_lock_requests(monkeypatch)
+
+    def locked(call):
+        before = len(locks)
+        r = call()
+        assert getattr(r, "status_code", 200) < 300, getattr(r, "text", r)
+        return len(locks) > before
+
+    assert locked(lambda: client.post(f"{url}/employees", headers=h,
+                                      json=_new_employee("lock1@roster.test")))
+    emp = next(e for e in client.get(f"{url}/employees", headers=h).json()
+               if e["email"] == "lock1@roster.test")
+    assert locked(lambda: client.patch(f"{url}/employees/{emp['id']}", headers=h,
+                                       json={"email": "lock2@roster.test"}))
+    csv = "full_name,email,department,job_title\nLock Three,lock3@roster.test,Ops,Analyst\n"
+    assert locked(lambda: client.post(f"{url}/employees/import", headers=h,
+                                      files={"file": ("r.csv", csv, "text/csv")}))
+    monkeypatch.setattr(entra, "fetch_users", lambda tenant, limit=None: [
+        {"id": "lk4", "displayName": "Lock Four", "mail": "lock4@roster.test",
+         "department": "Ops", "jobTitle": "Analyst", "accountEnabled": True}])
+    assert locked(lambda: client.post(f"{url}/integration/entra/sync", headers=h))
+    monkeypatch.setattr(gophish_sync, "list_campaigns", lambda tenant: [
+        {"id": 9001, "name": "Lock", "results": [{"id": "rLk5", "email": "lock5@roster.test"}],
+         "timeline": []}])
+    with base.SessionLocal() as s:
+        assert locked(lambda: gophish_sync.sync_tenant(s, tid))
+
+
+def test_gophish_sync_uses_a_person_added_while_it_ran(client, monkeypatch):
+    """The sync reads the roster once and commits per campaign; someone added
+    meanwhile (a CSV import, a manual add) is found - not inserted a second
+    time and failed on the unique address rule."""
+    from app.integrations import gophish_sync
+    tid, _ = _tenant(client)
+    monkeypatch.setattr(gophish_sync, "list_campaigns", lambda tenant: [
+        {"id": 9101, "name": "A", "results": [{"id": "ridRaceA", "email": "first@race.test"}],
+         "timeline": []},
+        {"id": 9102, "name": "B", "results": [{"id": "ridRaceB", "email": "late@race.test"}],
+         "timeline": []}])
+    real_record = gophish_sync.record_recipients
+
+    def record_then_someone_adds(db, camp, pairs):
+        real_record(db, camp, pairs)
+        if camp.external_ref == "9101":       # after the roster was read
+            db.add(m.Employee(tenant_id=tid, email="late@race.test", full_name="Added Meanwhile",
+                              department="Ops", job_title="Analyst"))
+            db.flush()
+    monkeypatch.setattr(gophish_sync, "record_recipients", record_then_someone_adds)
+    with base.SessionLocal() as s:
+        out = gophish_sync.sync_tenant(s, tid)
+    assert _emails(tid).count("late@race.test") == 1
+    assert out["campaigns_synced"] == 2
+    with Session(base.engine) as s:
+        late = s.query(m.Employee).filter_by(tenant_id=tid, email="late@race.test").one()
+        assert late.full_name == "Added Meanwhile"

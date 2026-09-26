@@ -20,7 +20,7 @@ from app.db import models as m
 from app.db.maintenance import normalise_email
 from app.integrations import outbound
 from app.integrations.recipients import record_recipients
-from app.tenancy import is_only_tenant
+from app.tenancy import is_only_tenant, lock_roster
 from app.timeutil import as_utc
 
 # GoPhish timeline/webhook message -> our EventType value
@@ -225,6 +225,9 @@ def sync_tenant(db, tenant_id):
     by_id = {e.id: e for e in roster.values()}
 
     for gc in campaigns:
+        # each campaign is its own transaction (committed below), so the
+        # roster lock is taken again for each
+        lock_roster(db, tenant_id)
         ext = str(gc.get("id"))
         camp = db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=ext).first()
         if camp is None:
@@ -261,7 +264,14 @@ def sync_tenant(db, tenant_id):
             if rid in bound and bound[rid] in by_id:
                 person[em] = by_id[bound[rid]]
 
-        # 1) a roster record for every other address GoPhish mentions - one flush
+        # 1) a roster record for every other address GoPhish mentions - one flush.
+        #    Someone may have been added since the roster was read (the lock is
+        #    released between campaigns): look those addresses up first.
+        missing = [em for em in rids if em not in person and em not in roster]
+        if missing:
+            for e in db.query(m.Employee).filter(m.Employee.tenant_id == tenant_id,
+                                                 m.Employee.email.in_(missing)):
+                roster[e.email] = by_id[e.id] = e
         for em in rids:
             if em not in person:
                 if em not in roster:

@@ -18,6 +18,7 @@ from app.api.schemas import _FORBIDDEN_KEYS
 from app.api.security import CurrentUser, dept_filter_for, enforce_tenant
 from app.db import models as m
 from app.db.base import get_db
+from app.tenancy import lock_roster
 
 router = APIRouter()
 
@@ -51,6 +52,7 @@ def create_employee(tenant_id: str, body: s.EmployeeCreate,
                     db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGE)):
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
+    lock_roster(db, tenant_id)
     if db.query(m.Employee).filter_by(tenant_id=tenant_id, email=body.email).first():
         raise HTTPException(409, f"an employee with email {body.email} already exists")
     e = m.Employee(
@@ -75,6 +77,7 @@ def create_employee(tenant_id: str, body: s.EmployeeCreate,
 def update_employee(tenant_id: str, employee_id: str, body: s.EmployeeUpdate,
                     db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGE)):
     enforce_tenant(user, tenant_id)
+    lock_roster(db, tenant_id)
     e = db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id).first()
     if not e:
         raise HTTPException(404, "employee not found")
@@ -128,6 +131,7 @@ async def import_roster(tenant_id: str, file: UploadFile = File(...),
     Credential-like columns are rejected."""
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
+    lock_roster(db, tenant_id)
     from app.api.uploads import read_upload_capped
     raw = (await read_upload_capped(file)).decode("utf-8-sig", errors="replace")
     reader = csv.DictReader(io.StringIO(raw))

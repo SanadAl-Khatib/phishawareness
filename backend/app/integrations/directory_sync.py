@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 
 from app.db import models as m
 from app.db.maintenance import normalise_email
+from app.tenancy import lock_roster
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +46,7 @@ def upsert_roster_from_directory(
     than everyone leaving."""
     # one sync (or recompute) per tenant at a time; locked first, before any
     # employee row, so the two can't deadlock on Postgres
-    db.query(m.Tenant).filter_by(id=tenant_id).with_for_update(key_share=True).one()
+    lock_roster(db, tenant_id)
     counts = dict.fromkeys(("created", "updated", "skipped", "renamed", "reactivated",
                             "deactivated", "conflicts"), 0)
     now = datetime.now(timezone.utc)
