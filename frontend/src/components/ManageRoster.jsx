@@ -12,6 +12,7 @@ export default function ManageRoster({ tenantId }) {
   const [showImport, setShowImport] = useState(false);
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
+  const [rowBusy, setRowBusy] = useState("");   // id of the row being changed
   const fileRef = useRef();
 
   const load = () => {
@@ -45,14 +46,14 @@ export default function ManageRoster({ tenantId }) {
 
   // Departed people (set by directory sync, or here) keep their history but
   // drop out of scores, dashboards, targeting and the portal.
-  async function setActive(e, active) {
+  async function changeActive(e, active) {
     if (!active && !window.confirm(`Mark ${e.full_name} as departed? Their history is kept, but they leave scores, dashboards and targeting.`)) return;
-    setBusy(true); setErr(""); setOk("");
+    setRowBusy(e.id); setErr(""); setOk("");
     try {
       await updateEmployee(tenantId, e.id, { active });
       setOk(active ? `${e.full_name} is active again - recompute to score them.` : `${e.full_name} marked as departed.`);
-      load();
-    } catch (x) { setErr(x.message); } finally { setBusy(false); }
+      await listRoster(tenantId).then(setRows);
+    } catch (x) { setErr(x.message); } finally { setRowBusy(""); }
   }
 
   async function remove(eid, name) {
@@ -129,13 +130,14 @@ export default function ManageRoster({ tenantId }) {
             <tbody>
               {rows.map((e) => (
                 <tr key={e.id}>
-                  <td className="name">{e.full_name}{e.active === false && <span className="chip" style={{ marginLeft: 6 }}>inactive</span>}</td>
+                  <td className="name">{e.full_name}{e.active === false && <>{" "}<span className="chip" style={{ marginLeft: 6 }}>inactive</span></>}</td>
                   <td className="dim mono" style={{ fontSize: 12 }}>{e.email}</td>
                   <td className="dim">{e.department}</td>
                   <td className="dim">{e.job_title}</td>
                   <td className="dim">{e.seniority_level || "-"}</td>
                   <td className="actions">
-                    <button className="btn btn-xs" disabled={busy} onClick={() => setActive(e, e.active === false)}>
+                    <button className="btn btn-xs" disabled={!!rowBusy} onClick={() => changeActive(e, e.active === false)}
+                            aria-label={e.active === false ? `Reactivate ${e.full_name}` : `Mark ${e.full_name} as departed`}>
                       {e.active === false ? "Reactivate" : "Mark departed"}
                     </button>
                     <button className="btn btn-xs btn-danger" onClick={() => remove(e.id, e.full_name)}>Remove</button>

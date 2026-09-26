@@ -188,9 +188,10 @@ function GoPhishSyncPanel({ tenantId, role }) {
         {st && (
           <div className={`int-status ${st.reachable ? "ok" : "off"}`} style={{ marginBottom: 12 }}>
             {st.reachable
-              ? `● connected to ${st.base_url}${st.source === "server" ? " (server-wide connection)" : ""} - ${st.campaign_count} campaign(s)`
+              ? `● connected to ${st.base_url} - ${st.campaign_count} campaign(s)`
               : st.configured ? `○ configured but not reachable${st.error ? ": " + st.error : ""}`
               : `○ not configured${st.error ? ": " + st.error : ""}`}
+            {st.source === "server" ? " (server-wide connection)" : ""}
             {" - TLS "}{st.verify_tls ? "verified" : "not verified"}
             {st.verify_tls_override === null || st.verify_tls_override === undefined
               ? " (server default)" : " (tenant override)"}
@@ -234,7 +235,7 @@ function GoPhishSyncPanel({ tenantId, role }) {
                       <td>{(c.stats && c.stats.opened) || 0}</td>
                       <td>{(c.stats && c.stats.clicked) || 0}</td>
                       <td>{(c.stats && c.stats.submitted) || 0}</td>
-                      <td>{c.linked ? <span className="chip">linked</span> : <span className="faint">-</span>}</td>
+                      <td>{c.linked ? <span className="chip">linked</span> : <span className="faint">not linked - sync first</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
                         {gpBase && <a className="btn-ghost btn-sm" href={`${gpBase}/campaigns/${c.id}`} target="_blank" rel="noreferrer">Open ↗</a>}
                         {/* only campaigns linked to this organisation can be completed or deleted from here */}
@@ -292,6 +293,11 @@ function DirectoryPanel({ tenantId, role }) {
     }).catch((e) => setErr(e.message));
   };
   useEffect(() => load(source), [tenantId, source]);
+  // With the server-wide connection in use, "set" describes the server's
+  // credentials, not this organisation's: saving here creates its own
+  // connection, which must be complete (all or nothing).
+  const usingServer = !!st && st.source === "server";
+  const ownSet = (flag) => !!st && !usingServer && st[flag];
 
   const save = async () => {
     setBusy("save"); setErr(""); setMsg("");
@@ -366,16 +372,22 @@ function DirectoryPanel({ tenantId, role }) {
             {st.source === "server" ? " (server-wide connection)" : ""}
           </div>
         )}
+        {isAdmin && usingServer && (
+          <div className="faint" style={{ marginBottom: 10 }}>
+            This organisation uses the server-wide connection. Saving below creates its own
+            connection instead - fill in every field.
+          </div>
+        )}
         {isAdmin && source === "entra" && (
           <div className="gp-config">
             <label className="int-label">Directory (tenant) ID or domain</label>
             <input className="input" value={tenant} onChange={(e) => setTenant(e.target.value)} placeholder="contoso.onmicrosoft.com" />
             <label className="int-label">Application (client) ID</label>
             <input className="input" value={clientId} onChange={(e) => setClientId(e.target.value)}
-                   placeholder={st && st.client_id_set ? "---- (set - blank keeps)" : "app registration client id"} />
-            <label className="int-label">Client secret {st && st.client_secret_set && <span className="faint">(set - leave blank to keep)</span>}</label>
+                   placeholder={ownSet("client_id_set") ? "---- (set - blank keeps)" : "app registration client id"} />
+            <label className="int-label">Client secret {ownSet("client_secret_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
             <input className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)}
-                   placeholder={st && st.client_secret_set ? "-------- (unchanged)" : "client secret value"} />
+                   placeholder={ownSet("client_secret_set") ? "-------- (unchanged)" : "client secret value"} />
             <div style={{ marginTop: 8 }}>
               <button className="btn-primary btn-sm" onClick={save} disabled={!!busy}>{busy === "save" ? "..." : "Save & test"}</button>
             </div>
@@ -391,9 +403,9 @@ function DirectoryPanel({ tenantId, role }) {
             <input className="input" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="ldap://dc.corp.local:389  (or ldaps://...:636)" />
             <label className="int-label">Bind DN (read-only service account)</label>
             <input className="input" value={bindDn} onChange={(e) => setBindDn(e.target.value)} placeholder="svc-directory@corp.local  or  CN=svc,OU=...,DC=corp,DC=local" />
-            <label className="int-label">Bind password {st && st.bind_password_set && <span className="faint">(set - leave blank to keep)</span>}</label>
+            <label className="int-label">Bind password {ownSet("bind_password_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
             <input className="input" type="password" value={bindPw} onChange={(e) => setBindPw(e.target.value)}
-                   placeholder={st && st.bind_password_set ? "-------- (unchanged)" : "service account password"} />
+                   placeholder={ownSet("bind_password_set") ? "-------- (unchanged)" : "service account password"} />
             <label className="int-label">Search base DN</label>
             <input className="input" value={baseDn} onChange={(e) => setBaseDn(e.target.value)} placeholder="DC=corp,DC=local" />
             <label className="int-label">User filter <span className="faint">(optional)</span></label>

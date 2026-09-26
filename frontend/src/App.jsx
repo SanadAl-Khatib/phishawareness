@@ -19,11 +19,13 @@ export default function App() {
     setSession(s);
     setSess(s);
     setTab("overview");
+    setNotice("");     // never show the previous session's error
   }
 
   async function signOut() {
     setSess(null);
     setSelected(null);
+    setNotice("");
     await logout(); // clears the httpOnly session cookie server-side
   }
 
@@ -32,6 +34,7 @@ export default function App() {
     const onExpire = () => {
       setSess(null);
       setSelected(null);
+      setNotice("");
     };
     window.addEventListener("phish-unauthorized", onExpire);
     return () => window.removeEventListener("phish-unauthorized", onExpire);
@@ -53,7 +56,7 @@ export default function App() {
       setSelected(null);
       setRefreshKey((k) => k + 1); // re-fetch the active view
     } catch (e) {
-      setNotice(`Recompute failed: ${e.message}`);
+      if (e.status !== 401) setNotice(`Recompute failed: ${e.message}`);
     } finally {
       setRecomputing(false);
     }
@@ -103,7 +106,7 @@ export default function App() {
         {notice && (
           <div className="banner banner-error" role="alert">
             {notice}{" "}
-            <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss">Dismiss</button>
+            <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
           </div>
         )}
         {tab === "overview" && <Overview tenantId={tid} refreshKey={refreshKey} />}
