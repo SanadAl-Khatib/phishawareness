@@ -14,13 +14,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
 from app.db.base import init_db  # noqa: E402
+from app.main import app  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -241,7 +242,8 @@ def test_csv_export_scoped(client):
 # ---- aggregation modes ----
 def test_aggregation_modes_change_hrs():
     from datetime import datetime, timezone
-    from app.scoring import Event, CampaignContext, score_campaign, score_employee
+
+    from app.scoring import CampaignContext, Event, score_campaign, score_employee
     now = datetime(2027, 1, 15, tzinfo=timezone.utc)
 
     def ctx(days, cid):
@@ -434,6 +436,7 @@ def test_no_manage_route_shadows_another():
     catch-all such as '/integration/{x}' can't silently take over
     '/integration/gophish/...' depending on which module is included first."""
     import re
+
     from starlette.routing import compile_path
     prefix = "/api/v1/tenants/{tenant_id}/manage"
     routes = [(method, path) for path, ops in app.openapi()["paths"].items()

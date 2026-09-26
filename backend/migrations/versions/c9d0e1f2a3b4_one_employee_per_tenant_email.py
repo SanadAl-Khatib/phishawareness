@@ -22,9 +22,8 @@ Create Date: 2026-09-25
 """
 from typing import Sequence, Union
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision: str = 'c9d0e1f2a3b4'
 down_revision: Union[str, Sequence[str], None] = 'b8c9d0e1f2a3'
@@ -42,7 +41,9 @@ def _index_names(insp, table):
 def upgrade() -> None:
     # app/ is on sys.path via migrations/env.py
     from app.db.maintenance import (
-        employee_email_is_unique, merge_duplicate_employees, normalise_employee_emails,
+        employee_email_is_unique,
+        merge_duplicate_employees,
+        normalise_employee_emails,
     )
     bind = op.get_bind()
     insp = sa.inspect(bind)

@@ -20,17 +20,18 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.db.base import Base, init_db  # noqa: E402
 from app.integrations import gophish_admin as gpa  # noqa: E402
 from app.integrations import gophish_sync as gp  # noqa: E402
+from app.main import app  # noqa: E402
 
 SERVER_URL = "https://gophish.internal:3333"
 SERVER_KEY = "server-wide-key"

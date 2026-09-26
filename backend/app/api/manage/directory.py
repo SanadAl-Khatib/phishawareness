@@ -7,12 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.db.base import get_db
+from app.api.manage.common import _ADMIN, _MANAGE, _allowed_host, _audit
+from app.api.security import CurrentUser, enforce_tenant
 from app.db import models as m
+from app.db.base import get_db
 from app.integrations import entra as _entra
 from app.integrations import ldap_dir as _ldap
-from app.api.security import enforce_tenant, CurrentUser
-from app.api.manage.common import _ADMIN, _MANAGE, _allowed_host, _audit
 
 router = APIRouter()
 

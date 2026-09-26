@@ -11,7 +11,6 @@ trivially bypassed by odd markup.
 from __future__ import annotations
 
 import re
-
 from html import escape
 from html.parser import HTMLParser
 

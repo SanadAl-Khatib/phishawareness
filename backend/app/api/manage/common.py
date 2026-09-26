@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from fastapi import HTTPException
 
-from app.db import models as m
 from app.api.security import require_roles
+from app.db import models as m
 
 _MANAGE = require_roles("org_admin", "operator")
 _ADMIN = require_roles("org_admin")

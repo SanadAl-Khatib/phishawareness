@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, ".")
 
-from eval import scenarios, tracking_accuracy, email_realism
+from eval import email_realism, scenarios, tracking_accuracy
 
 
 def main():

@@ -9,22 +9,21 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timezone
-
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from typing import Literal
 
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
-from app.db import get_db
 from app import models as m
-from app import remediation as rem
 from app import pa_client as pa
+from app import remediation as rem
 from app import ticket
 from app.config import settings
-from app.security import make_admin_token, current_admin, current_org_admin
-from app.sanitize import safe_video_embed, sanitize_html
+from app.db import get_db
 from app.outbound import HostNotAllowed, check_webhook_url
+from app.sanitize import safe_video_embed, sanitize_html
+from app.security import current_admin, current_org_admin, make_admin_token
 
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
 log = logging.getLogger(__name__)

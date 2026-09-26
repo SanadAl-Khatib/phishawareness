@@ -39,11 +39,11 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.tenancy import shared_credential_allowed
 from app.db import models as m
 from app.db.base import get_db
 from app.integrations.recipients import PENDING_TTL, record_landing_events
 from app.logging_config import get_logger
+from app.tenancy import shared_credential_allowed
 
 log = get_logger(__name__)
 

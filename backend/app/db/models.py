@@ -17,14 +17,22 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text,
+    JSON,
+    Boolean,
+    Enum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
 )
 from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.crypto import EncryptedSecret
 from app.db.base import Base
 from app.db.types import TZDateTime
-from app.crypto import EncryptedSecret
 
 
 def _uuid() -> str:

@@ -30,7 +30,13 @@ Layout (one router, mounted at /api/v1/tenants/{tenant_id}/manage):
 from fastapi import APIRouter
 
 from app.api.manage import (
-    campaigns, directory, gophish, integration, roster, scoring_settings, users,
+    campaigns,
+    directory,
+    gophish,
+    integration,
+    roster,
+    scoring_settings,
+    users,
 )
 from app.api.manage.gophish import check_gophish_link
 

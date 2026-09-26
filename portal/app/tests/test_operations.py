@@ -77,10 +77,12 @@ def test_every_timestamp_column_reads_back_aware_utc():
     """M8, as in PhishAwareness: timestamps are written as UTC and read back
     aware on SQLite too, so no module keeps its own "make it UTC" helper."""
     from datetime import datetime, timedelta, timezone
+
     from sqlalchemy import DateTime
+
     import app.db as dbm
-    from app.db import Base, TZDateTime
     from app import models as m
+    from app.db import Base, TZDateTime
     cols = [c for t in Base.metadata.tables.values() for c in t.columns]
     assert [c for c in cols if isinstance(c.type, DateTime)] == []   # TZDateTime isn't one
     assert sum(isinstance(c.type, TZDateTime) for c in cols) >= 15

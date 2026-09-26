@@ -13,10 +13,9 @@ from typing import NamedTuple
 
 from app.config import settings
 from app.db import models as m
-from app.integrations import entra
-from app.integrations.entra import _seniority  # shared title -> seniority rule
-from app.integrations import outbound
+from app.integrations import entra, outbound
 from app.integrations.directory_sync import upsert_roster_from_directory
+from app.integrations.entra import _seniority  # shared title -> seniority rule
 from app.tenancy import own_or_server
 
 

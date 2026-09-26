@@ -32,14 +32,15 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
+from app.main import app  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 WEBHOOK = "/api/v1/integrations/gophish/webhook?tenant_id={}"
@@ -469,6 +470,7 @@ def test_sync_does_not_issue_statements_per_recipient(client, monkeypatch):
     # A sync used to flush per recipient, holding SQLite's write lock for the
     # whole loop so concurrent webhooks failed with "database is locked".
     from sqlalchemy import event
+
     from app.integrations import gophish_sync
     tid, _, _, camp = _setup(client)
     n = 150

@@ -24,9 +24,8 @@ Create Date: 2026-09-25
 """
 from typing import Sequence, Union
 
-from alembic import op
 import sqlalchemy as sa
-
+from alembic import op
 
 revision: str = 'd0e1f2a3b4c5'
 down_revision: Union[str, Sequence[str], None] = 'c9d0e1f2a3b4'

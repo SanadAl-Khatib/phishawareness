@@ -17,9 +17,9 @@ from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
+from app import models as m
 from app.config import settings
 from app.db import get_db
-from app import models as m
 
 _ALG = "HS256"
 _ROUNDS = 200_000

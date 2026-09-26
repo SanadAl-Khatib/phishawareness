@@ -33,11 +33,11 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.base import get_db
 from app.db import models as m
+from app.db.base import get_db
 from app.db.maintenance import normalise_email
-from app.scoring.service import score_tenant_from_db
 from app.scoring.persist import persist_scores
+from app.scoring.service import score_tenant_from_db
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
 

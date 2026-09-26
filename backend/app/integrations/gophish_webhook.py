@@ -32,12 +32,12 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.tenancy import shared_credential_allowed
-from app.db.base import get_db
 from app.db import models as m
+from app.db.base import get_db
 from app.db.maintenance import normalise_email
 from app.integrations.recipients import upsert_recipient
 from app.logging_config import get_logger
+from app.tenancy import shared_credential_allowed
 
 log = get_logger(__name__)
 

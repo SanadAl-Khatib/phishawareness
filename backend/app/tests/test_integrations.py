@@ -20,15 +20,16 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
-from app.db.base import init_db  # noqa: E402
 from app.db import models as m  # noqa: E402
+from app.db.base import init_db  # noqa: E402
 from app.integrations.gophish_webhook import verify_signature  # noqa: E402
+from app.main import app  # noqa: E402
 
 
 @pytest.fixture(scope="module")

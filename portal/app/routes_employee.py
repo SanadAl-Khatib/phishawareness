@@ -5,24 +5,26 @@ exams, and policy acknowledgement.
 """
 from __future__ import annotations
 
-import secrets
-
 import hashlib
 import hmac
 import random
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app import models as m
+from app import remediation as rem
 from app.config import settings
 from app.db import get_db
-from app import models as m
 from app.sanitize import safe_video_embed
-from app import remediation as rem
 from app.security import (
-    hash_password, verify_password, make_employee_token, current_employee,
+    current_employee,
+    hash_password,
+    make_employee_token,
+    verify_password,
 )
 
 router = APIRouter(prefix="/api/portal", tags=["employee"])

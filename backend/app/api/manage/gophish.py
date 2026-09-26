@@ -9,15 +9,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.db.base import get_db
+from app.api import schemas as s
+from app.api.manage.common import _ADMIN, _MANAGE, _allowed_host, _audit
+from app.api.security import CurrentUser, enforce_tenant
 from app.db import models as m
+from app.db.base import get_db
 from app.db.maintenance import normalise_email
 from app.integrations import gophish_admin as _gpa
 from app.integrations import gophish_sync as _gp
 from app.integrations.recipients import MIXED_GOPHISH_ERROR, is_mixed, record_recipients
-from app.api import schemas as s
-from app.api.security import enforce_tenant, CurrentUser
-from app.api.manage.common import _ADMIN, _MANAGE, _allowed_host, _audit
 
 log = logging.getLogger(__name__)
 

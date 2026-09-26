@@ -16,17 +16,17 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
-from app.logging_config import configure_logging
-from app.db import init_db, SessionLocal
-from app.seed import ensure_seed
 from app.crypto import ensure_secrets_encrypted
-from app.routes_employee import router as employee_router
+from app.db import SessionLocal, init_db
+from app.logging_config import configure_logging
+from app.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
 from app.routes_admin import router as admin_router
-from app.middleware import SecurityHeadersMiddleware, RateLimitMiddleware
+from app.routes_employee import router as employee_router
+from app.seed import ensure_seed
 
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 log = logging.getLogger(__name__)

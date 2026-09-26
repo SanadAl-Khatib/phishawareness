@@ -22,19 +22,22 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.integrations import gophish_admin as gpa  # noqa: E402
 from app.integrations import gophish_sync as gp  # noqa: E402
-from app.integrations import ldap_dir  # noqa: E402
-from app.integrations import outbound  # noqa: E402
+from app.integrations import (
+    ldap_dir,  # noqa: E402
+    outbound,  # noqa: E402
+)
+from app.main import app  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -101,6 +104,7 @@ def test_configured_urls_allow_their_own_port_only():
 
 def test_on_a_shared_install_loopback_is_the_configured_url_only(monkeypatch):
     from sqlalchemy.orm import Session as S
+
     from app.db.base import Base
     monkeypatch.setattr(settings, "GOPHISH_API_URL", "https://127.0.0.1:3333")
     eng = create_engine("sqlite://", connect_args={"check_same_thread": False},

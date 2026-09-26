@@ -29,14 +29,15 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
+from app.main import app  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 PREVIOUS_HEAD = "b8c9d0e1f2a3"     # the revision before one-employee-per-email

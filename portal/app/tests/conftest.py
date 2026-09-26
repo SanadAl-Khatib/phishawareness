@@ -17,16 +17,17 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 import app.db as dbm
+
 dbm.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 dbm.SessionLocal.configure(bind=dbm.engine)
 
-from app.main import app            # noqa: E402
-from app.db import Base             # noqa: E402
-from app import pa_client as pa     # noqa: E402
-from app import models as m         # noqa: E402
-from app.seed import ensure_seed    # noqa: E402
+from app import models as m  # noqa: E402
+from app import pa_client as pa  # noqa: E402
+from app.db import Base  # noqa: E402
+from app.main import app  # noqa: E402
+from app.seed import ensure_seed  # noqa: E402
 
 
 def _band(h: float) -> str:
@@ -125,6 +126,7 @@ def _no_dns(monkeypatch):
     """No real DNS lookups in tests: every name resolves to one public
     address; a test that needs another answer sets it."""
     import ipaddress
+
     from app import outbound
     monkeypatch.setattr(outbound, "_addresses",
                         lambda host: {ipaddress.ip_address("93.184.216.34")})

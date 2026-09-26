@@ -18,14 +18,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import distinct, func
 from sqlalchemy.orm import Session
 
-from app.db.base import get_db
+from app.api.security import (
+    CurrentUser,
+    dept_filter_for,
+    enforce_tenant,
+    require_roles,
+    visible_employee_filter,
+    visible_employee_ids,
+)
 from app.db import models as m
+from app.db.base import get_db
 from app.scoring import constants as C
 from app.scoring.engine import band_for
-from app.api.security import (
-    require_roles, enforce_tenant, dept_filter_for, CurrentUser,
-    visible_employee_filter, visible_employee_ids,
-)
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/dashboard", tags=["dashboard"])
 
@@ -269,8 +273,9 @@ def employee_detail(tenant_id: str, employee_id: str,
 # the score" behaviour we want to show - no historical snapshot table
 # required. The people are today's active roster, with today's baseline
 # floors.
-from datetime import datetime, timedelta, timezone   # noqa: E402
-from app.scoring.service import load_tenant_inputs   # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from app.scoring.service import load_tenant_inputs  # noqa: E402
 
 
 def _trend_dates(weeks: int, step_days: int) -> list[datetime]:

@@ -12,7 +12,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.scoring import (
-    Event, CampaignContext, score_campaign, score_employee,
+    CampaignContext,
+    Event,
+    score_campaign,
+    score_employee,
 )
 from app.scoring import constants as C
 

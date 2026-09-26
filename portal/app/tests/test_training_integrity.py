@@ -15,7 +15,11 @@ elapsed between heartbeats.
 import app.db as dbm
 from app import models as m
 from app.tests.conftest import (
-    CLOCK, auth, correct_answers_for, dwell, wrong_answers_for,
+    CLOCK,
+    auth,
+    correct_answers_for,
+    dwell,
+    wrong_answers_for,
 )
 
 

@@ -13,12 +13,15 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from app.config import settings
-from app.timeutil import as_utc
 from app.scoring.engine import (
-    Event, CampaignContext, CampaignScore, EmployeeScore,
-    score_campaign, score_employee,
+    CampaignContext,
+    CampaignScore,
+    EmployeeScore,
+    Event,
+    score_campaign,
+    score_employee,
 )
-
+from app.timeutil import as_utc
 
 log = logging.getLogger(__name__)
 
@@ -206,7 +209,11 @@ def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScor
     people: each person is scored on their own, and a trend shows one
     person or the caller's department (database review)."""
     from app.db.models import (
-        InteractionEvent, Campaign, CampaignTarget, Employee, Tenant,
+        Campaign,
+        CampaignTarget,
+        Employee,
+        InteractionEvent,
+        Tenant,
     )
     from app.integrations.recipients import concrete_vector, effective_tier, is_mixed
 

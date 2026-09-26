@@ -10,8 +10,8 @@ is recorded (credentials are never stored), exactly like the webhook adapter.
 from __future__ import annotations
 
 import json
-import urllib.request
 import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from typing import NamedTuple
 

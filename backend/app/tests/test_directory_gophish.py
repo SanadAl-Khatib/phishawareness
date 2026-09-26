@@ -17,17 +17,18 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.integrations import entra as entra_mod  # noqa: E402
 from app.integrations import gophish_admin as gpa_mod  # noqa: E402
 from app.integrations import gophish_sync as gp_sync_mod  # noqa: E402
 from app.integrations import ldap_dir as ldap_mod  # noqa: E402
+from app.main import app  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -55,6 +56,7 @@ def _own_gophish(tid, key="tenant-gp-key"):
     """Give the tenant its own GoPhish key: every module test seeds another
     tenant, and the server-wide connection is off once there are two (C4)."""
     from sqlalchemy.orm import Session
+
     from app.db import models as m
     with Session(base.engine) as s:
         s.get(m.Tenant, tid).gophish_api_key = key

@@ -12,8 +12,8 @@ import logging
 
 import httpx
 
-from app.config import settings
 from app import models as m
+from app.config import settings
 
 log = logging.getLogger(__name__)
 

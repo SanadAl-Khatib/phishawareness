@@ -229,7 +229,9 @@ def test_the_rotation_script_rekeys_a_database(tmp_path):
     import subprocess
     import sys
     from pathlib import Path
+
     from sqlalchemy import create_engine
+
     from app.db import Base
     portal = Path(__file__).resolve().parents[2]
     old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()

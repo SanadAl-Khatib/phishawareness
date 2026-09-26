@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from app.scoring import Event, CampaignContext, score_campaign, score_employee
+from app.scoring import CampaignContext, Event, score_campaign, score_employee
 from app.scoring import constants as C
 from app.scoring.engine import band_for
 

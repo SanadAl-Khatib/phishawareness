@@ -4,7 +4,11 @@ register -> onboarding -> Moderate floor pushed; failure -> remediation;
 new policy -> remediation + ack; stuck elevated -> in-person flag + ticket.
 """
 from app.tests.conftest import (
-    auth, set_setting, complete_assignment, correct_answers_for, dwell,
+    auth,
+    complete_assignment,
+    correct_answers_for,
+    dwell,
+    set_setting,
 )
 
 

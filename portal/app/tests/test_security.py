@@ -56,6 +56,7 @@ def test_module_rejects_javascript_urls(client, fake_pa):
 def test_the_portal_database_enforces_foreign_keys(client):
     import pytest
     from sqlalchemy.exc import IntegrityError
+
     import app.db as dbm
     from app import models as m
     with dbm.engine.connect() as c:
@@ -232,6 +233,7 @@ def test_production_refuses_to_start_on_the_development_secret():
     import subprocess
     import sys
     from pathlib import Path
+
     from app.config import settings
     env = {k: v for k, v in os.environ.items() if not k.startswith("PORTAL_")}
     env.update({"PORTAL_DATABASE_URL": "sqlite://", "PORTAL_ENV": "production",

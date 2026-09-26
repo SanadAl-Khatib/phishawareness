@@ -209,6 +209,7 @@ def add_audit_tenant_fk(conn) -> None:
     SQLite can only add a foreign key by rebuilding the table."""
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
+
     from app.db.models import AUDIT_TENANT_FK
     detach_orphan_audit_rows(conn)
     if conn.dialect.name == "postgresql":

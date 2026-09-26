@@ -29,7 +29,7 @@ import hashlib
 import hmac
 import os
 import secrets
-from base64 import urlsafe_b64encode, urlsafe_b64decode
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -39,10 +39,10 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import settings
-from app.db.base import get_db
-from app.db import models as m
 from app.api.csrf import verify_csrf
+from app.config import settings
+from app.db import models as m
+from app.db.base import get_db
 
 _PBKDF2_ROUNDS = 200_000
 _ALGO = "HS256"

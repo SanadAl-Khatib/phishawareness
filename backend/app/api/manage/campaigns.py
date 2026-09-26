@@ -7,17 +7,23 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.db.base import get_db
-from app.db import models as m
-from app.integrations.recipients import (
-    MIXED_GOPHISH_ERROR, MIXED_GOPHISH_NOTICE, forget_rids, is_mixed,
-)
 from app.api import schemas as s
-from app.api.security import (
-    enforce_tenant, dept_filter_for, visible_employee_ids, CurrentUser,
-)
 from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant, _vec
 from app.api.manage.gophish import check_gophish_link
+from app.api.security import (
+    CurrentUser,
+    dept_filter_for,
+    enforce_tenant,
+    visible_employee_ids,
+)
+from app.db import models as m
+from app.db.base import get_db
+from app.integrations.recipients import (
+    MIXED_GOPHISH_ERROR,
+    MIXED_GOPHISH_NOTICE,
+    forget_rids,
+    is_mixed,
+)
 
 router = APIRouter()
 

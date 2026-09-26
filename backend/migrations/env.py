@@ -1,17 +1,17 @@
 """Alembic environment, wired to the app's models and settings."""
 
-from logging.config import fileConfig
 import os
 import sys
+from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config, pool
 from alembic import context
+from sqlalchemy import engine_from_config, pool
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.db.base import Base  # noqa: E402
-from app.db import models  # noqa: F401,E402  (register models on Base.metadata)
 from app.config import settings  # noqa: E402
+from app.db import models  # noqa: F401,E402  (register models on Base.metadata)
+from app.db.base import Base  # noqa: E402
 from app.db.types import render_migration_item  # noqa: E402
 
 config = context.config

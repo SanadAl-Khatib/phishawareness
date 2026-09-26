@@ -1,8 +1,8 @@
 """Tests for the evaluation harness."""
 
+from eval.email_realism import aggregate_realism_csv
 from eval.scenarios import run_scenarios
 from eval.tracking_accuracy import tracking_accuracy
-from eval.email_realism import aggregate_realism_csv
 
 
 def test_all_score_sanity_scenarios_pass():

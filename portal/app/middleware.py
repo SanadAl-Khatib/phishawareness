@@ -15,6 +15,7 @@ from app.config import settings
 from app.sanitize import video_hosts
 from app.security import _decode
 
+
 # The SPA's clicks go through one delegated listener (no inline handlers), so
 # script-src forbids inline script (audit M15); inline style attributes remain,
 # so style-src still allows them. frame-src lists the video hosts (L2).

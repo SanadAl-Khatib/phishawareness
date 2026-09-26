@@ -16,17 +16,17 @@ import csv
 import io
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from app.db.base import get_db
-from app.db import models as m
-from app.integrations.recipients import MIXED_GOPHISH_ERROR, forget_rids, is_mixed
 from app.api import schemas as s
-from app.api.schemas import EVENT_TYPES, _FORBIDDEN_KEYS
-from app.api.security import require_roles, enforce_tenant, hash_password, CurrentUser
-from app.scoring.service import score_tenant_from_db
+from app.api.schemas import _FORBIDDEN_KEYS, EVENT_TYPES
+from app.api.security import CurrentUser, enforce_tenant, hash_password, require_roles
+from app.db import models as m
+from app.db.base import get_db
+from app.integrations.recipients import MIXED_GOPHISH_ERROR, forget_rids, is_mixed
 from app.scoring.persist import persist_scores
+from app.scoring.service import score_tenant_from_db
 from app.synthetic import generate_dataset
 
 router = APIRouter(prefix="/api/v1")
