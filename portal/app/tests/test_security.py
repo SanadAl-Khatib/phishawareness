@@ -50,3 +50,21 @@ def test_module_rejects_javascript_urls(client, fake_pa):
     mod = next(x for x in mods if x["key"] == "sec-test")
     assert mod["resource_url"] is None                      # javascript: dropped
     assert mod["video_embed_url"] == "http://ok.example/embed"
+
+
+# --- audit H15: foreign keys are enforced ------------------------------------
+def test_the_portal_database_enforces_foreign_keys(client):
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    import app.db as dbm
+    from app import models as m
+    with dbm.engine.connect() as c:
+        assert c.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+    db = dbm.SessionLocal()
+    try:
+        db.add(m.Assignment(user_id="no-such-user", module_id="no-such-module", reason="manual"))
+        with pytest.raises(IntegrityError):
+            db.flush()
+    finally:
+        db.rollback()
+        db.close()

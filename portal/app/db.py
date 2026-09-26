@@ -1,10 +1,23 @@
 """SQLAlchemy engine/session for the portal's own database."""
 from __future__ import annotations
 
-from sqlalchemy import create_engine
+import sqlite3
+
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from app.config import settings
+
+
+@event.listens_for(Engine, "connect")
+def _sqlite_foreign_keys(dbapi_conn, _record):
+    """SQLite ignores FOREIGN KEY clauses unless each connection turns them
+    on (audit H15). Registered on every Engine so tests behave the same."""
+    if isinstance(dbapi_conn, sqlite3.Connection):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
 
 _connect_args = (
     {"check_same_thread": False}
