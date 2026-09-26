@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -105,6 +106,65 @@ def score_synthetic(dataset, as_of: Optional[datetime] = None):
     return employee_scores, campaign_scores
 
 
+@dataclass
+class TenantScoringInputs:
+    """Everything scoring reads for one tenant, loaded once. A trend scores
+    the same data at many dates; it used to re-read and re-score the whole
+    tenant for every point (audit H17).
+
+    `groups` maps (employee_id, campaign_id) to the campaign as that person
+    is scored on it and their events, in the order the rows were read."""
+    aggregation: str
+    blend_alpha: float
+    employees: list
+    groups: dict[tuple[str, str], tuple[CampaignContext, list[Event]]]
+    _campaign_scores: dict = field(default_factory=dict, repr=False)
+
+    def _campaign_score(self, key: tuple[str, str]) -> CampaignScore:
+        # a campaign's score doesn't depend on the date it is looked at from
+        # (only its weight in the HRS does), so each is computed once
+        cs = self._campaign_scores.get(key)
+        if cs is None:
+            ctx, events = self.groups[key]
+            cs = self._campaign_scores[key] = score_campaign(events, ctx)
+        return cs
+
+    def score(self, as_of: Optional[datetime] = None):
+        """(employee_scores, campaign_scores) as of `as_of` - see
+        score_tenant_from_db."""
+        from app.scoring.engine import band_for
+        as_of = as_of or datetime.now(timezone.utc)
+
+        per_employee: dict[str, list[CampaignScore]] = defaultdict(list)
+        campaign_scores: list[tuple[str, CampaignScore]] = []
+        for key in self.groups:
+            cs = self._campaign_score(key)
+            per_employee[key[0]].append(cs)
+            campaign_scores.append((key[0], cs))
+
+        employee_scores: dict[str, EmployeeScore] = {}
+        for emp in self.employees:
+            sl = emp.seniority_level.value if getattr(emp, "seniority_level", None) \
+                and hasattr(emp.seniority_level, "value") else emp.seniority_level
+            employee_scores[emp.id] = score_employee(
+                per_employee.get(emp.id, []), seniority_level=sl, as_of=as_of,
+                aggregation=self.aggregation, blend_alpha=self.blend_alpha)
+
+        # Apply any per-employee baseline floor written by the remediation
+        # portal (e.g. a new hire held at Moderate after onboarding). The
+        # floor only ever raises a score, never lowers it, and is superseded
+        # once real behaviour produces a higher HRS.
+        for emp in self.employees:
+            es = employee_scores.get(emp.id)
+            floor = getattr(emp, "risk_floor", None)
+            if es is not None and floor and es.hrs < float(floor):
+                es.hrs = round(float(floor), 1)
+                es.hrs_band = band_for(es.hrs)
+                es.org_risk = round(es.hrs * es.role_sensitivity, 1)
+
+        return employee_scores, campaign_scores
+
+
 def score_tenant_from_db(session, tenant_id: str,
                          as_of: Optional[datetime] = None):
     """Score a tenant's employees from persisted InteractionEvent rows.
@@ -112,11 +172,16 @@ def score_tenant_from_db(session, tenant_id: str,
     Uses each target's `assigned_vector` and `effective_tier` so 'mixed'
     campaigns and Tier-3 fallbacks are scored on the concrete vector/tier.
     """
+    return load_tenant_inputs(session, tenant_id).score(as_of)
+
+
+def load_tenant_inputs(session, tenant_id: str) -> TenantScoringInputs:
+    """Read what scoring needs for one tenant (five queries, whatever the
+    number of dates it is then scored at)."""
     from app.db.models import (
         InteractionEvent, Campaign, CampaignTarget, Employee, Tenant,
     )
     from app.integrations.recipients import concrete_vector, effective_tier, is_mixed
-    as_of = as_of or datetime.now(timezone.utc)
 
     tenant = session.query(Tenant).filter_by(id=tenant_id).first()
     agg, alpha = resolve_scoring_settings(tenant)
@@ -139,9 +204,7 @@ def score_tenant_from_db(session, tenant_id: str,
                   value=r.value, breached=r.breached, occurred_at=r.occurred_at)
         )
 
-    per_employee: dict[str, list[CampaignScore]] = defaultdict(list)
-    campaign_scores: list[tuple[str, CampaignScore]] = []
-
+    groups: dict[tuple[str, str], tuple[CampaignContext, list[Event]]] = {}
     for (emp_id, cid), events in grouped.items():
         tgt = targets.get((cid, emp_id))
         camp = campaigns.get(cid)
@@ -161,29 +224,7 @@ def score_tenant_from_db(session, tenant_id: str,
         eff_tier = effective_tier(camp.tier, emp) if emp is not None else camp.tier
         ctx = CampaignContext(campaign_id=cid, tier=eff_tier, vector=vector,
                               campaign_date=camp.created_at)
-        cs = score_campaign(events, ctx)
-        per_employee[emp_id].append(cs)
-        campaign_scores.append((emp_id, cs))
+        groups[(emp_id, cid)] = (ctx, events)
 
-    employee_scores: dict[str, EmployeeScore] = {}
-    for emp in employees:
-        sl = emp.seniority_level.value if getattr(emp, "seniority_level", None) \
-            and hasattr(emp.seniority_level, "value") else emp.seniority_level
-        employee_scores[emp.id] = score_employee(
-            per_employee.get(emp.id, []), seniority_level=sl, as_of=as_of,
-            aggregation=agg, blend_alpha=alpha)
-
-    # Apply any per-employee baseline floor written by the remediation portal
-    # (e.g. a new hire held at Moderate after onboarding). The floor only ever
-    # raises a score, never lowers it, and is superseded once real behaviour
-    # produces a higher HRS.
-    from app.scoring.engine import band_for
-    for emp in employees:
-        es = employee_scores.get(emp.id)
-        floor = getattr(emp, "risk_floor", None)
-        if es is not None and floor and es.hrs < float(floor):
-            es.hrs = round(float(floor), 1)
-            es.hrs_band = band_for(es.hrs)
-            es.org_risk = round(es.hrs * es.role_sensitivity, 1)
-
-    return employee_scores, campaign_scores
+    return TenantScoringInputs(aggregation=agg, blend_alpha=alpha,
+                               employees=employees, groups=groups)

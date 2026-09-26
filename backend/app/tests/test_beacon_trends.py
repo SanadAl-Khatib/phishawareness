@@ -141,3 +141,29 @@ def test_org_and_employee_trend(client):
     assert len(ep) == 6 and all(0 <= p["hrs"] <= 100 for p in ep)
     # most recent trend point should agree with the stored headline HRS
     assert abs(ep[-1]["hrs"] - emp["hrs"]) < 0.05
+
+
+def _count_queries(fn):
+    from sqlalchemy import event
+    n = [0]
+
+    def _one(*_a, **_k):
+        n[0] += 1
+    event.listen(base.engine, "before_cursor_execute", _one)
+    try:
+        fn()
+    finally:
+        event.remove(base.engine, "before_cursor_execute", _one)
+    return n[0]
+
+
+def test_trend_cost_does_not_grow_with_the_number_of_points(client):
+    """Audit H17: every trend point used to re-read and re-score the whole
+    tenant - up to 52 times in one request. The tenant is read once now."""
+    body = _seed(client, seed=21); tid = body["tenant_id"]; H = _admin(client, body)
+    emp = client.get(f"/api/v1/tenants/{tid}/manage/employees", headers=H).json()[0]
+    for path in ("trend", f"employees/{emp['id']}/trend"):
+        url = f"/api/v1/tenants/{tid}/dashboard/{path}"
+        few = _count_queries(lambda: client.get(url + "?weeks=2", headers=H))
+        many = _count_queries(lambda: client.get(url + "?weeks=40", headers=H))
+        assert many == few, (path, few, many)

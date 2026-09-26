@@ -264,7 +264,7 @@ def employee_detail(tenant_id: str, employee_id: str,
 # lowers the score" behaviour we want to show - no historical snapshot table
 # required.
 from datetime import datetime, timedelta, timezone   # noqa: E402
-from app.scoring.service import score_tenant_from_db  # noqa: E402
+from app.scoring.service import load_tenant_inputs   # noqa: E402
 
 
 def _trend_dates(weeks: int, step_days: int) -> list[datetime]:
@@ -288,8 +288,9 @@ def org_trend(tenant_id: str, weeks: int = Query(8, ge=2, le=52),
     if not visible:
         return {"points": []}
     points = []
+    inputs = load_tenant_inputs(db, tenant_id)     # once, not once per point (H17)
     for as_of in _trend_dates(weeks, step_days):
-        emp_scores, _ = score_tenant_from_db(db, tenant_id, as_of=as_of)
+        emp_scores, _ = inputs.score(as_of)
         vals = [s.hrs for eid, s in emp_scores.items() if eid in visible]
         if not vals:
             points.append({"date": as_of.date().isoformat(), "mean_hrs": 0,
@@ -316,8 +317,9 @@ def employee_trend(tenant_id: str, employee_id: str,
     if employee_id not in visible:
         raise HTTPException(404, "employee not found in your scope")
     points = []
+    inputs = load_tenant_inputs(db, tenant_id)     # once, not once per point (H17)
     for as_of in _trend_dates(weeks, step_days):
-        emp_scores, _ = score_tenant_from_db(db, tenant_id, as_of=as_of)
+        emp_scores, _ = inputs.score(as_of)
         s = emp_scores.get(employee_id)
         points.append({
             "date": as_of.date().isoformat(),
