@@ -161,8 +161,10 @@ def portal_ensure_employee(tenant_id: str, body: EnsureEmployeeIn,
     """Find-or-create an employee by email so the portal can push a baseline
     on first sign-up even if HR hasn't loaded the roster yet. Idempotent:
     returns the existing record (created=false) when the email is known."""
-    lock_roster(db, tenant_id)
     e = _employee_by_email(db, tenant_id, body.email)
+    if not e:                         # creating: lock, then check again
+        lock_roster(db, tenant_id)
+        e = _employee_by_email(db, tenant_id, body.email)
     created = False
     if not e:
         sl = body.seniority_level if body.seniority_level in _SENIORITY else None

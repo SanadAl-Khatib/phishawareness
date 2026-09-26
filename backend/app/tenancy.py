@@ -11,6 +11,7 @@ operator's password or key to wherever the tenant pointed its own URL.
 """
 from __future__ import annotations
 
+from sqlalchemy import update
 from sqlalchemy.orm import object_session
 
 from app.config import settings
@@ -64,12 +65,17 @@ def own_or_server(tenant, fields, what: str) -> tuple[dict, str | None, str | No
 
 
 def lock_roster(db, tenant_id: str):
-    """Take the tenant's lock before writing its roster (FOR NO KEY UPDATE
-    on Postgres; SQLite already serialises writers) and hold it until the
-    transaction ends. Every roster writer - manual add or rename, CSV
-    import, directory sync, GoPhish sync, the portal - and the recompute
-    take it first, so one that read the roster isn't raced by another
-    inserting the same address (database review), and the lock order is
-    always tenant, then people. Returns the tenant, or None."""
+    """Take the tenant's lock before writing its roster and hold it until the
+    transaction ends: every roster writer - manual add, rename or delete,
+    CSV import, directory sync, GoPhish sync, the portal - takes it first,
+    so one that read the roster isn't raced by another inserting the same
+    address (database review), and the lock order is always tenant, then
+    people (recompute locks the same row). Postgres: the tenant row FOR NO
+    KEY UPDATE, which FK checks from child inserts don't wait for. SQLite
+    has no row locks and a plain read takes none: a no-op write takes its
+    database write lock now, so the next writer waits here. Returns the
+    tenant, or None."""
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(name=m.Tenant.name))
     return (db.query(m.Tenant).filter_by(id=tenant_id)
             .with_for_update(key_share=True).one_or_none())

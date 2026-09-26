@@ -8,6 +8,7 @@ import io
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -77,11 +78,11 @@ def create_employee(tenant_id: str, body: s.EmployeeCreate,
 def update_employee(tenant_id: str, employee_id: str, body: s.EmployeeUpdate,
                     db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGE)):
     enforce_tenant(user, tenant_id)
-    lock_roster(db, tenant_id)
     e = db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id).first()
     if not e:
         raise HTTPException(404, "employee not found")
     if body.email and body.email != e.email:
+        lock_roster(db, tenant_id)        # only an address change can clash
         if db.query(m.Employee).filter_by(tenant_id=tenant_id, email=body.email).first():
             raise HTTPException(409, f"email {body.email} already in use")
         e.email = body.email
@@ -109,6 +110,9 @@ def update_employee(tenant_id: str, employee_id: str, body: s.EmployeeUpdate,
 def delete_employee(tenant_id: str, employee_id: str,
                     db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGE)):
     enforce_tenant(user, tenant_id)
+    # a sync adding this person's targets or scores meanwhile would fail on the
+    # foreign key - or deadlock with this delete
+    lock_roster(db, tenant_id)
     e = db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id).first()
     if not e:
         raise HTTPException(404, "employee not found")
@@ -130,10 +134,16 @@ async def import_roster(tenant_id: str, file: UploadFile = File(...),
     Existing employees (matched by email) are updated; new ones are created.
     Credential-like columns are rejected."""
     enforce_tenant(user, tenant_id)
-    _require_tenant(db, tenant_id)
-    lock_roster(db, tenant_id)
     from app.api.uploads import read_upload_capped
     raw = (await read_upload_capped(file)).decode("utf-8-sig", errors="replace")
+    # everything that touches the database - the roster lock included - runs
+    # in a worker thread: waiting for the lock must never block the event loop
+    return await run_in_threadpool(_import_rows, db, tenant_id, raw, user)
+
+
+def _import_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.ImportResult:
+    _require_tenant(db, tenant_id)
+    lock_roster(db, tenant_id)
     reader = csv.DictReader(io.StringIO(raw))
     headers = {h.strip().lower() for h in (reader.fieldnames or [])}
     bad = headers & _FORBIDDEN_KEYS

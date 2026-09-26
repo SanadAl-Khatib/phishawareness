@@ -263,57 +263,88 @@ def test_merge_keeps_one_target_when_both_records_were_targeted(tmp_path, monkey
     assert n == 1
 
 
-def _tenant_lock_requests(monkeypatch):
-    """Every FOR UPDATE requested on the tenants table (on SQLite the lock
-    itself is a no-op, so the request is what can be observed)."""
+def _roster_trace(monkeypatch):
+    """What happens, in order: tenant lock requests (with their arguments and
+    whether an event loop is running in the calling thread) and every SQL
+    write to tenants or employees."""
+    import asyncio
+
+    from sqlalchemy import event
     from sqlalchemy.orm import Query
-    seen = []
+    trace = []
     real = Query.with_for_update
 
     def spy(self, *a, **k):
         if any(getattr(d.get("entity"), "__tablename__", None) == "tenants"
                for d in self.column_descriptions):
-            seen.append(k)
+            try:
+                asyncio.get_running_loop()
+                on_loop = True
+            except RuntimeError:
+                on_loop = False
+            trace.append(("lock", k, on_loop))
         return real(self, *a, **k)
     monkeypatch.setattr(Query, "with_for_update", spy)
-    return seen
+
+    def sql(_conn, _cur, statement, *_a, **_k):
+        s = " ".join(statement.split()).upper()
+        if s.startswith(("INSERT INTO EMPLOYEES", "UPDATE EMPLOYEES", "DELETE FROM EMPLOYEES",
+                         "UPDATE TENANTS")):
+            trace.append(("sql", s[:22], None))
+    event.listen(base.engine, "before_cursor_execute", sql)
+    return trace, lambda: event.remove(base.engine, "before_cursor_execute", sql)
 
 
-def test_every_roster_writer_takes_the_tenant_lock(client, monkeypatch):
-    """Database review: a writer that read the roster and then inserted could
-    be raced by another inserting the same address - the unique index then
-    failed the whole import or sync. Every roster writer takes the tenant's
-    lock first (FOR NO KEY UPDATE on Postgres, as recompute and directory
-    sync did), so they queue instead."""
+def test_every_roster_writer_takes_the_tenant_lock_first(client, monkeypatch):
+    """Database/code reviews: every roster writer takes the tenant's lock -
+    FOR NO KEY UPDATE, so FK checks from child inserts don't wait - before its
+    first write to employees, never on the event loop (CSV import is async),
+    once per campaign in the GoPhish sync (it commits per campaign). On
+    SQLite the lock is a no-op UPDATE of tenants, so the order is visible."""
     from app.integrations import entra, gophish_sync
     tid, h = _tenant(client)
     url = f"/api/v1/tenants/{tid}/manage"
-    locks = _tenant_lock_requests(monkeypatch)
+    trace, stop = _roster_trace(monkeypatch)
 
-    def locked(call):
-        before = len(locks)
+    def run(call, locks=1):
+        trace.clear()
         r = call()
         assert getattr(r, "status_code", 200) < 300, getattr(r, "text", r)
-        return len(locks) > before
+        got = [x for x in trace if x[0] == "lock"]
+        assert len(got) >= locks, trace
+        assert all(k == {"key_share": True} and not on_loop for _, k, on_loop in got), got
+        writes = [x[1] for x in trace if x[0] == "sql"]
+        first_employee_write = next(i for i, w in enumerate(writes) if "EMPLOYEES" in w)
+        assert any(w.startswith("UPDATE TENANTS") for w in writes[:first_employee_write]), writes
 
-    assert locked(lambda: client.post(f"{url}/employees", headers=h,
-                                      json=_new_employee("lock1@roster.test")))
-    emp = next(e for e in client.get(f"{url}/employees", headers=h).json()
-               if e["email"] == "lock1@roster.test")
-    assert locked(lambda: client.patch(f"{url}/employees/{emp['id']}", headers=h,
-                                       json={"email": "lock2@roster.test"}))
-    csv = "full_name,email,department,job_title\nLock Three,lock3@roster.test,Ops,Analyst\n"
-    assert locked(lambda: client.post(f"{url}/employees/import", headers=h,
-                                      files={"file": ("r.csv", csv, "text/csv")}))
-    monkeypatch.setattr(entra, "fetch_users", lambda tenant, limit=None: [
-        {"id": "lk4", "displayName": "Lock Four", "mail": "lock4@roster.test",
-         "department": "Ops", "jobTitle": "Analyst", "accountEnabled": True}])
-    assert locked(lambda: client.post(f"{url}/integration/entra/sync", headers=h))
-    monkeypatch.setattr(gophish_sync, "list_campaigns", lambda tenant: [
-        {"id": 9001, "name": "Lock", "results": [{"id": "rLk5", "email": "lock5@roster.test"}],
-         "timeline": []}])
-    with base.SessionLocal() as s:
-        assert locked(lambda: gophish_sync.sync_tenant(s, tid))
+    try:
+        run(lambda: client.post(f"{url}/employees", headers=h, json=_new_employee("lock1@roster.test")))
+        emp = next(e for e in client.get(f"{url}/employees", headers=h).json()
+                   if e["email"] == "lock1@roster.test")
+        run(lambda: client.patch(f"{url}/employees/{emp['id']}", headers=h,
+                                 json={"email": "lock2@roster.test"}))
+        csv = "full_name,email,department,job_title\nLock Three,lock3@roster.test,Ops,Analyst\n"
+        run(lambda: client.post(f"{url}/employees/import", headers=h,
+                                files={"file": ("r.csv", csv, "text/csv")}))
+        monkeypatch.setattr(entra, "fetch_users", lambda tenant, limit=None: [
+            {"id": "lk4", "displayName": "Lock Four", "mail": "lock4@roster.test",
+             "department": "Ops", "jobTitle": "Analyst", "accountEnabled": True}])
+        run(lambda: client.post(f"{url}/integration/entra/sync", headers=h))
+        monkeypatch.setattr(gophish_sync, "list_campaigns", lambda tenant: [
+            {"id": 9001, "name": "Lock A", "results": [{"id": "rLk5", "email": "lock5@roster.test"}],
+             "timeline": []},
+            {"id": 9002, "name": "Lock B", "results": [{"id": "rLk6", "email": "lock6@roster.test"}],
+             "timeline": []}])
+        with base.SessionLocal() as s:
+            run(lambda: gophish_sync.sync_tenant(s, tid), locks=2)
+        tok = client.post(f"{url}/integration/rotate", headers=h,
+                          json={"field": "portal_service_token"}).json()["value"]
+        run(lambda: client.post(f"/api/v1/tenants/{tid}/portal/employees/ensure",
+                                headers={"X-Portal-Token": tok},
+                                json={"email": "lock7@roster.test", "full_name": "Lock Seven"}))
+        run(lambda: client.delete(f"{url}/employees/{emp['id']}", headers=h))
+    finally:
+        stop()
 
 
 def test_gophish_sync_uses_a_person_added_while_it_ran(client, monkeypatch):
