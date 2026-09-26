@@ -50,8 +50,11 @@ def upsert_roster_from_directory(
                             "deactivated", "conflicts"), 0)
     now = datetime.now(timezone.utc)
     mine = f"{source}:"
-    by_dir = {e.directory_id: e for e in db.query(m.Employee).filter(
-        m.Employee.tenant_id == tenant_id, m.Employee.directory_id.isnot(None))}
+    # the whole roster, read once and kept current below - not one lookup
+    # per directory row (audit M7)
+    roster = db.query(m.Employee).filter(m.Employee.tenant_id == tenant_id).all()
+    by_dir = {e.directory_id: e for e in roster if e.directory_id is not None}
+    by_email = {e.email: e for e in roster}
     rows = []
     for raw in users:
         d = map_fn(raw)
@@ -68,16 +71,18 @@ def upsert_roster_from_directory(
             continue
         emp = by_dir.get(did) if did else None
         if emp is not None and emp.email != email:
-            if db.query(m.Employee.id).filter_by(tenant_id=tenant_id, email=email).first():
+            if email in by_email:
                 log.warning("directory rename of %s to %s skipped in tenant %s: "
                             "that address already belongs to another record",
                             emp.email, email, tenant_id)
                 counts["conflicts"] += 1
             else:
+                by_email.pop(emp.email, None)
                 emp.email = email
+                by_email[email] = emp
                 counts["renamed"] += 1
         if emp is None:
-            emp = db.query(m.Employee).filter_by(tenant_id=tenant_id, email=email).first()
+            emp = by_email.get(email)
             old = emp.directory_id if emp is not None else None
             if did and old and old != did and takeover and not old.startswith(mine):
                 by_dir.pop(old, None)            # the other directory is no longer used
@@ -104,6 +109,7 @@ def upsert_roster_from_directory(
                 office_location=d["office_location"], seniority_level=sl,
                 directory_id=did, active=True)
             db.add(emp)
+            by_email[email] = emp
             counts["created"] += 1
         else:
             emp.full_name = d["full_name"]
@@ -121,8 +127,9 @@ def upsert_roster_from_directory(
         if enabled and owned and emp.active is False:
             emp.active, emp.deactivated_at = True, None
             counts["reactivated"] += 1
-        # sessions don't autoflush: without this, the same address later in
-        # the page wouldn't see this row and would add a duplicate
+        # written row by row, so the unique email and directory-id indexes see
+        # the changes in the order they are made (a freed address or id can
+        # be taken by a later row)
         db.flush()
 
     if users:

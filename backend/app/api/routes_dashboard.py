@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
@@ -30,12 +31,23 @@ router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/dashboard", tags=["dashbo
 _ANY_ROLE = require_roles("org_admin", "operator", "dept_viewer")
 
 
-def _visible_employees(db: Session, tenant_id: str, user: CurrentUser):
-    q = db.query(m.Employee).filter_by(tenant_id=tenant_id, active=True)   # M6
+def _visible_filter(tenant_id: str, user: CurrentUser) -> list:
+    """Who the caller may see: the tenant's active people (M6), only their
+    own department for a departmental viewer."""
+    conds = [m.Employee.tenant_id == tenant_id, m.Employee.active.is_(True)]
     dept = dept_filter_for(user)
     if dept:
-        q = q.filter(m.Employee.department == dept)
-    return q.all()
+        conds.append(m.Employee.department == dept)
+    return conds
+
+
+def _visible_employees(db: Session, tenant_id: str, user: CurrentUser):
+    return db.query(m.Employee).filter(*_visible_filter(tenant_id, user)).all()
+
+
+def _visible_ids(tenant_id: str, user: CurrentUser):
+    """The same set as a subquery, for filtering in the database."""
+    return select(m.Employee.id).where(*_visible_filter(tenant_id, user))
 
 
 def _sl(e) -> str | None:
@@ -115,38 +127,43 @@ def departments(tenant_id: str, db: Session = Depends(get_db),
 def campaigns(tenant_id: str, db: Session = Depends(get_db),
               user: CurrentUser = Depends(_ANY_ROLE)):
     enforce_tenant(user, tenant_id)
-    visible_ids = {e.id for e in _visible_employees(db, tenant_id, user)}
+    visible = _visible_ids(tenant_id, user)
     camps = db.query(m.Campaign).filter_by(tenant_id=tenant_id).all()
-    events = db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id).all()
-    cscores = db.query(m.CampaignScoreRow).filter_by(tenant_id=tenant_id).all()
 
-    ev_by_camp = defaultdict(lambda: defaultdict(set))  # camp -> etype -> {emp}
-    for e in events:
-        if e.employee_id in visible_ids:
-            et = e.event_type.value if hasattr(e.event_type, "value") else e.event_type
-            ev_by_camp[e.campaign_id][et].add(e.employee_id)
+    # counted in the database, a fixed number of queries however many
+    # campaigns and events there are (audit M7)
+    ev = m.InteractionEvent
+    people = defaultdict(dict)       # camp -> etype -> distinct visible people
+    for cid, etype, n in (db.query(ev.campaign_id, ev.event_type,
+                                   func.count(distinct(ev.employee_id)))
+                          .filter(ev.tenant_id == tenant_id, ev.employee_id.in_(visible))
+                          .group_by(ev.campaign_id, ev.event_type)):
+        people[cid][etype.value if hasattr(etype, "value") else etype] = n
 
+    cs = m.CampaignScoreRow
     depth_by_camp = defaultdict(list)
-    for r in cscores:
-        if r.employee_id in visible_ids:
-            depth_by_camp[r.campaign_id].append(r.compromise_depth)
+    for cid, depth in (db.query(cs.campaign_id, cs.compromise_depth)
+                       .filter(cs.tenant_id == tenant_id, cs.employee_id.in_(visible))):
+        depth_by_camp[cid].append(depth)
+
+    ct = m.CampaignTarget
+    targeted = dict(db.query(ct.campaign_id, func.count())
+                    .filter(ct.tenant_id == tenant_id).group_by(ct.campaign_id))
 
     out = []
     for c in camps:
-        stats = ev_by_camp.get(c.id, {})
+        stats = people.get(c.id, {})
         depths = depth_by_camp.get(c.id, [])
         vec = c.attack_vector.value if hasattr(c.attack_vector, "value") else c.attack_vector
-        targeted = db.query(m.CampaignTarget).filter_by(
-            tenant_id=tenant_id, campaign_id=c.id).count()
         out.append({
             "campaign_id": c.id, "name": c.name, "tier": c.tier, "vector": vec,
             "created_at": c.created_at.isoformat() if c.created_at else None,
-            "targets": targeted,
-            "opened": len(stats.get("opened", set())),
-            "clicked": len(stats.get("clicked", set())),
-            "submitted": len(stats.get("submitted", set())),
-            "downloaded": len(stats.get("download", set())),
-            "reported": len(stats.get("reported", set())),
+            "targets": targeted.get(c.id, 0),
+            "opened": stats.get("opened", 0),
+            "clicked": stats.get("clicked", 0),
+            "submitted": stats.get("submitted", 0),
+            "downloaded": stats.get("download", 0),
+            "reported": stats.get("reported", 0),
             "mean_depth": round(sum(depths) / len(depths), 1) if depths else 0,
         })
     out.sort(key=lambda x: x["created_at"] or "", reverse=True)

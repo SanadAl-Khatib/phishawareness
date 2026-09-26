@@ -210,7 +210,11 @@ def load_tenant_inputs(session, tenant_id: str) -> TenantScoringInputs:
     employees_by_id = {e.id: e for e in employees}
 
     grouped: dict[tuple[str, str], list[Event]] = defaultdict(list)
-    rows = session.query(InteractionEvent).filter_by(tenant_id=tenant_id).all()
+    # only the columns scoring reads - not whole rows with their metadata
+    ev = InteractionEvent
+    rows = (session.query(ev.employee_id, ev.campaign_id, ev.event_type, ev.value,
+                          ev.breached, ev.occurred_at)
+            .filter(ev.tenant_id == tenant_id).all())
     for r in rows:
         grouped[(r.employee_id, r.campaign_id)].append(
             Event(event_type=r.event_type.value if hasattr(r.event_type, "value")

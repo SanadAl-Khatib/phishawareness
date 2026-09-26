@@ -7,6 +7,7 @@ import secrets as _secrets
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -95,23 +96,30 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
             return dt.replace(tzinfo=timezone.utc)
         return dt
 
+    # Counted in the database - one row per (source, event type) - instead
+    # of loading every event the tenant ever received (audit M7).
+    ev = m.InteractionEvent
+    source = ev.event_metadata["source"].as_string()
+    rows = (db.query(source, ev.event_type, func.count(), func.max(ev.occurred_at),
+                     func.sum(case((ev.occurred_at >= cutoff, 1), else_=0)))
+            .filter(ev.tenant_id == tenant_id)
+            .group_by(source, ev.event_type))
+
     buckets: dict[str, dict] = {}
     overall_last = None
-    for ev in db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id).all():
-        meta = ev.event_metadata or {}
-        src = meta.get("source") or "unknown"
-        b = buckets.setdefault(src, {"total": 0, "h24": 0, "last": None, "types": {}})
-        b["total"] += 1
-        et = ev.event_type.value if hasattr(ev.event_type, "value") else str(ev.event_type)
-        b["types"][et] = b["types"].get(et, 0) + 1
-        occ = _as_aware(ev.occurred_at)
-        if occ is not None:
-            if b["last"] is None or occ > b["last"]:
-                b["last"] = occ
-            if occ >= cutoff:
-                b["h24"] += 1
-            if overall_last is None or occ > overall_last:
-                overall_last = occ
+    for src, etype, total, last, h24 in rows:
+        b = buckets.setdefault(src or "unknown",
+                               {"total": 0, "h24": 0, "last": None, "types": {}})
+        b["total"] += total
+        b["h24"] += h24 or 0
+        et = etype.value if hasattr(etype, "value") else str(etype)
+        b["types"][et] = b["types"].get(et, 0) + total
+        last = _as_aware(last)
+        if last is not None:
+            if b["last"] is None or last > b["last"]:
+                b["last"] = last
+            if overall_last is None or last > overall_last:
+                overall_last = last
 
     # Always surface the two integration sources, even at zero, so the UI can
     # render a "no traffic yet" state instead of an empty list. Anything else

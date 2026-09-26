@@ -4,6 +4,7 @@ GoPhish campaign via `external_ref`)."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
@@ -19,9 +20,16 @@ from app.api.manage.gophish import check_gophish_link
 router = APIRouter()
 
 
-def _campaign_out(db, c) -> s.CampaignOut:
-    targets = db.query(m.CampaignTarget).filter_by(campaign_id=c.id).count()
-    events = db.query(m.InteractionEvent).filter_by(campaign_id=c.id).count()
+def _counts_by_campaign(db, model, tenant_id: str) -> dict[str, int]:
+    return dict(db.query(model.campaign_id, func.count())
+                .filter(model.tenant_id == tenant_id).group_by(model.campaign_id))
+
+
+def _campaign_out(db, c, targets: int | None = None, events: int | None = None) -> s.CampaignOut:
+    if targets is None:
+        targets = db.query(m.CampaignTarget).filter_by(campaign_id=c.id).count()
+    if events is None:
+        events = db.query(m.InteractionEvent).filter_by(campaign_id=c.id).count()
     return s.CampaignOut(
         id=c.id, name=c.name, tier=c.tier, attack_vector=_vec(c.attack_vector),
         status=_vec(c.status), scheduled_at=c.scheduled_at,
@@ -39,7 +47,10 @@ def list_campaigns(tenant_id: str, db: Session = Depends(get_db),
     _require_tenant(db, tenant_id)
     camps = (db.query(m.Campaign).filter_by(tenant_id=tenant_id)
              .order_by(m.Campaign.created_at.desc()).all())
-    return [_campaign_out(db, c) for c in camps]
+    # two grouped counts for the whole list, not two per campaign (audit M7)
+    targets = _counts_by_campaign(db, m.CampaignTarget, tenant_id)
+    events = _counts_by_campaign(db, m.InteractionEvent, tenant_id)
+    return [_campaign_out(db, c, targets.get(c.id, 0), events.get(c.id, 0)) for c in camps]
 
 
 @router.post("/campaigns", response_model=s.CampaignOut, status_code=201)
