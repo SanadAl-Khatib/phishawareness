@@ -221,13 +221,15 @@ def sync_tenant(db, tenant_id):
     # Bulk, and committed per campaign: row-by-row work held SQLite's single
     # write lock for the whole sync, so webhooks arriving meanwhile failed
     # with "database is locked".
-    roster = {e.email: e for e in db.query(m.Employee).filter_by(tenant_id=tenant_id)}
-    by_id = {e.id: e for e in roster.values()}
-
     for gc in campaigns:
-        # each campaign is its own transaction (committed below), so the
-        # roster lock is taken again for each
+        # each campaign is its own transaction (committed below): take the
+        # roster lock again and read the roster as it is now - someone may have
+        # been added, renamed or deleted since the last campaign committed
+        # (populate_existing: objects already loaded get the current values)
         lock_roster(db, tenant_id)
+        roster = {e.email: e for e in db.query(m.Employee).populate_existing()
+                  .filter(m.Employee.tenant_id == tenant_id)}
+        by_id = {e.id: e for e in roster.values()}
         ext = str(gc.get("id"))
         camp = db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=ext).first()
         if camp is None:
@@ -264,14 +266,7 @@ def sync_tenant(db, tenant_id):
             if rid in bound and bound[rid] in by_id:
                 person[em] = by_id[bound[rid]]
 
-        # 1) a roster record for every other address GoPhish mentions - one flush.
-        #    Someone may have been added since the roster was read (the lock is
-        #    released between campaigns): look those addresses up first.
-        missing = [em for em in rids if em not in person and em not in roster]
-        if missing:
-            for e in db.query(m.Employee).filter(m.Employee.tenant_id == tenant_id,
-                                                 m.Employee.email.in_(missing)):
-                roster[e.email] = by_id[e.id] = e
+        # 1) a roster record for every other address GoPhish mentions - one flush
         for em in rids:
             if em not in person:
                 if em not in roster:

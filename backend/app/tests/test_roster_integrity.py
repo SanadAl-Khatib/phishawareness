@@ -374,3 +374,51 @@ def test_gophish_sync_uses_a_person_added_while_it_ran(client, monkeypatch):
     with Session(base.engine) as s:
         late = s.query(m.Employee).filter_by(tenant_id=tid, email="late@race.test").one()
         assert late.full_name == "Added Meanwhile"
+
+
+def _two_campaign_sync(client, monkeypatch, first, second, meanwhile):
+    """GoPhish sync of two campaigns (recipient addresses `first`, `second`);
+    `meanwhile(db)` runs after the first campaign, as another writer would."""
+    from app.integrations import gophish_sync
+    tid, _ = _tenant(client)
+    monkeypatch.setattr(gophish_sync, "list_campaigns", lambda tenant: [
+        {"id": 9201, "name": "One", "results": [{"id": "rOne", "email": first}], "timeline": []},
+        {"id": 9202, "name": "Two", "results": [{"id": "rTwo", "email": second}], "timeline": []}])
+    real_record = gophish_sync.record_recipients
+
+    def record_then(db, camp, pairs):
+        real_record(db, camp, pairs)
+        if camp.external_ref == "9201":
+            meanwhile(db, tid)
+    monkeypatch.setattr(gophish_sync, "record_recipients", record_then)
+    with base.SessionLocal() as s:
+        out = gophish_sync.sync_tenant(s, tid)
+    return tid, out
+
+
+def test_gophish_sync_follows_a_rename_between_campaigns(client, monkeypatch):
+    """Database review: the roster read at the start was reused after each
+    campaign's commit, so someone renamed meanwhile was still filed under
+    the old address - the new one was inserted again and failed."""
+    def rename(db, tid):
+        db.execute(text("UPDATE employees SET email = 'renamed@race.test' "
+                        "WHERE tenant_id = :t AND email = 'before@race.test'"), {"t": tid})
+    tid, out = _two_campaign_sync(client, monkeypatch, "before@race.test",
+                                  "renamed@race.test", rename)
+    assert out["campaigns_synced"] == 2
+    assert _emails(tid).count("renamed@race.test") == 1
+    assert "before@race.test" not in _emails(tid)
+
+
+def test_gophish_sync_follows_a_deletion_between_campaigns(client, monkeypatch):
+    """...and someone deleted meanwhile stayed in it: their old address in the
+    next campaign pointed at a missing row (foreign-key failure)."""
+    def delete(db, tid):
+        eid = db.execute(text("SELECT id FROM employees WHERE tenant_id = :t AND "
+                              "email = 'gone@race.test'"), {"t": tid}).scalar()
+        for table in ("campaign_targets", "interaction_events"):
+            db.execute(text(f"DELETE FROM {table} WHERE employee_id = :e"), {"e": eid})
+        db.execute(text("DELETE FROM employees WHERE id = :e"), {"e": eid})
+    tid, out = _two_campaign_sync(client, monkeypatch, "gone@race.test", "gone@race.test", delete)
+    assert out["campaigns_synced"] == 2
+    assert _emails(tid).count("gone@race.test") == 1          # recreated from GoPhish's data
