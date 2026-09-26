@@ -10,7 +10,7 @@ import { useLatest } from "../hooks.js";
 // Defined at module level, not inside Integration: a component created during
 // render is a new type every render, so React would remount the row (and
 // reset its Copy button) each time the page re-renders (audit M9).
-function SecretRow({ label, set, revealed, canRotate, busy, onRotate }) {
+function SecretRow({ label, set, revealed, canRotate, busy, disabled, onRotate }) {
   return (
     <div className="int-row">
       <div>
@@ -27,7 +27,7 @@ function SecretRow({ label, set, revealed, canRotate, busy, onRotate }) {
         )}
       </div>
       {canRotate && (
-        <button className="btn-primary btn-sm" disabled={busy} onClick={onRotate}>
+        <button className="btn-primary btn-sm" disabled={disabled} onClick={onRotate}>
           {busy ? "..." : set ? "Rotate" : "Generate"}
         </button>
       )}
@@ -50,7 +50,7 @@ export default function Integration({ tenantId, role }) {
       .then((c) => current() && setCfg(c))
       .catch((e) => current() && setErr(e.message));
   };
-  useEffect(load, [tenantId]);
+  useEffect(() => { load(); }, [tenantId]);
 
   const rotate = async (field) => {
     if (!window.confirm(
@@ -65,7 +65,9 @@ export default function Integration({ tenantId, role }) {
     finally { setBusy(""); }
   };
 
-  if (err) return <div className="center-msg">Couldn't load integration config: {err}</div>;
+  // only a page that never loaded is replaced by the error: after a rotate the
+  // new value must stay on screen even if the refresh fails
+  if (err && !cfg) return <div className="center-msg">Couldn't load integration config: {err}</div>;
   if (!cfg) return <div className="center-msg"><span className="spinner" />Loading...</div>;
 
   const tokenForSnippet = revealed.ingest_token || "<YOUR_BEACON_INGEST_TOKEN>";
@@ -81,11 +83,12 @@ export default function Integration({ tenantId, role }) {
 
   const secret = (label, field, set) => (
     <SecretRow label={label} set={set} revealed={revealed[field]} canRotate={isAdmin}
-               busy={busy === field} onRotate={() => rotate(field)} />
+               busy={busy === field} disabled={!!busy} onRotate={() => rotate(field)} />
   );
 
   return (
     <div className="fade-in int-wrap">
+      {err && <div className="banner banner-error">{err}</div>}
       <StatusPanel tenantId={tenantId} />
       <DirectoryPanel tenantId={tenantId} role={role} />
       <GoPhishSyncPanel tenantId={tenantId} role={role} />

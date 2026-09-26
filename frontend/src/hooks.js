@@ -7,9 +7,13 @@ import { useCallback, useEffect, useRef } from "react";
 // overwrite a newer one. Use one guard per kind of request.
 export function useLatest() {
   const seq = useRef(0);
-  useEffect(() => () => { seq.current += 1; }, []);
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;          // set in setup, not at creation: StrictMode remounts
+    return () => { alive.current = false; seq.current += 1; };
+  }, []);
   return useCallback(() => {
     const mine = ++seq.current;
-    return () => mine === seq.current;
+    return () => alive.current && mine === seq.current;
   }, []);
 }

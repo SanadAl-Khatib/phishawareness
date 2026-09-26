@@ -30,7 +30,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
       })
       .catch((e) => current() && setErr(e.message));
   };
-  useEffect(loadStatus, [tenantId]);
+  useEffect(() => { loadStatus(); }, [tenantId]);
 
   // only an http(s) URL becomes a link (audit L3); the backend checks the
   // scheme on save, and this keeps any other stored value from being one
@@ -68,20 +68,20 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
     try {
       const r = await syncGoPhish(tenantId);
       setMsg(`Synced ${r.campaigns_synced} campaign(s): ${r.events_ingested} new event(s) ingested, ${r.skipped_existing} already known.`);
-      loadCampaigns();
+      await loadCampaigns();
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
 
   const doComplete = async (id) => {
     if (!window.confirm(`Mark GoPhish campaign #${id} complete?`)) return;
     setBusy("c" + id); setErr(""); setMsg("");
-    try { await gpComplete(tenantId, id); setMsg(`Campaign #${id} completed.`); loadCampaigns(); }
+    try { await gpComplete(tenantId, id); setMsg(`Campaign #${id} completed.`); await loadCampaigns(); }
     catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
   const doDelete = async (id) => {
     if (!window.confirm(`Delete GoPhish campaign #${id}? This removes it in GoPhish too.`)) return;
     setBusy("d" + id); setErr(""); setMsg("");
-    try { await gpDelete(tenantId, id); setMsg(`Campaign #${id} deleted.`); loadCampaigns(); }
+    try { await gpDelete(tenantId, id); setMsg(`Campaign #${id} deleted.`); await loadCampaigns(); }
     catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
 
@@ -134,7 +134,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
               <button className="btn-primary btn-sm" onClick={saveConfig} disabled={!!busy}>{busy === "save" ? "..." : "Save & connect"}</button>
             </div>
             <div className="faint" style={{ marginTop: 6 }}>
-              API key stored write-only, never shown again. Find it in GoPhish -> Settings -> API key.
+              API key stored write-only, never shown again. Find it in {"GoPhish -> Settings -> API key"}.
               GoPhish ships a self-signed admin cert by default - only skip verification if you know
               this tenant's GoPhish server uses one; verify against a real certificate in production.
             </div>

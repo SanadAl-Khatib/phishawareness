@@ -117,7 +117,7 @@ export default function App() {
         {tab === "overview" && <Overview tenantId={tid} refreshKey={refreshKey} />}
         {tab === "people" && <People tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
         {tab === "trends" && <Trends tenantId={tid} refreshKey={refreshKey} />}
-        {tab === "manage" && canManage && <Manage tenantId={tid} role={session.role} email={session.email} />}
+        {tab === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
       </main>
 
       {selected && (

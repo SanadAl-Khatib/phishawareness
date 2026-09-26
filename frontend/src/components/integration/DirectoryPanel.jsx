@@ -104,8 +104,8 @@ export default function DirectoryPanel({ tenantId, role }) {
       </div>
       <div className="panel-body">
         <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-          <button className={`btn btn-xs ${source === "entra" ? "btn-primary" : ""}`} onClick={() => setSource("entra")}>Azure AD (Entra)</button>
-          <button className={`btn btn-xs ${source === "ldap" ? "btn-primary" : ""}`} onClick={() => setSource("ldap")}>On-prem AD (LDAP)</button>
+          <button className={`btn btn-xs ${source === "entra" ? "btn-primary" : ""}`} disabled={!!busy} onClick={() => setSource("entra")}>Azure AD (Entra)</button>
+          <button className={`btn btn-xs ${source === "ldap" ? "btn-primary" : ""}`} disabled={!!busy} onClick={() => setSource("ldap")}>On-prem AD (LDAP)</button>
         </div>
         <p className="faint int-intro">
           Pulls your people into the employee roster - name, email, department, title, office, and a

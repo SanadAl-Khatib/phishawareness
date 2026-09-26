@@ -38,7 +38,7 @@ export default function ManageSettings({ tenantId, role }) {
       setDirty(false);
     }).catch((e) => current() && setErr(e.message));
   };
-  useEffect(load, [tenantId]);
+  useEffect(() => { load(); }, [tenantId]);
 
   const change = (fn) => { fn(); setDirty(true); setSavedMsg(""); setRecomputed(false); };
 

@@ -19,7 +19,7 @@ export default function StatusPanel({ tenantId }) {
       .catch((e) => current() && setErr(e.message))
       .finally(() => current() && setBusy(false));
   };
-  useEffect(load, [tenantId]);
+  useEffect(() => { load(); }, [tenantId]);
 
   const anyTraffic = st && st.sources.some((s) => s.total_events > 0);
 

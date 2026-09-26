@@ -12,7 +12,7 @@ export default function ManageUsers({ tenantId, currentEmail }) {
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
   const [issued, setIssued] = useState(null); // {email, password}
-  const [rowBusy, setRowBusy] = useState("");   // id of the user being changed
+  const [rowBusy, setRowBusy] = useState("");   // "<action>:<user id>" in progress
   const latest = useLatest();
 
   const load = () => {
@@ -36,7 +36,7 @@ export default function ManageUsers({ tenantId, currentEmail }) {
   }
 
   async function changeRole(uid, role, dept) {
-    setRowBusy(uid); setErr("");
+    setRowBusy(`role:${uid}`); setErr("");
     try {
       const body = { role };
       if (role === "dept_viewer") body.department_scope = dept || "Finance";
@@ -46,13 +46,13 @@ export default function ManageUsers({ tenantId, currentEmail }) {
   }
   async function reset(uid, email) {
     if (!window.confirm(`Reset password for ${email}?`)) return;
-    setRowBusy(uid); setErr("");
+    setRowBusy(`reset:${uid}`); setErr("");
     try { const r = await resetUserPassword(tenantId, uid); setIssued({ email: r.email, password: r.initial_password }); }
     catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
   async function remove(uid, email) {
     if (!window.confirm(`Delete user ${email}?`)) return;
-    setRowBusy(uid); setErr("");
+    setRowBusy(`delete:${uid}`); setErr("");
     try { await deleteUser(tenantId, uid); await load(); }
     catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
@@ -124,9 +124,10 @@ export default function ManageUsers({ tenantId, currentEmail }) {
                     </td>
                     <td className="dim">{u.department_scope || "-"}</td>
                     <td className="actions">
-                      <button className="btn btn-xs" disabled={!!rowBusy} onClick={() => reset(u.id, u.email)}>Reset password</button>
+                      <button className="btn btn-xs" disabled={!!rowBusy} onClick={() => reset(u.id, u.email)}>
+                        {rowBusy === `reset:${u.id}` ? "..." : "Reset password"}</button>
                       {!self && <button className="btn btn-xs btn-danger" disabled={!!rowBusy}
-                                         onClick={() => remove(u.id, u.email)}>{rowBusy === u.id ? "..." : "Delete"}</button>}
+                                         onClick={() => remove(u.id, u.email)}>{rowBusy === `delete:${u.id}` ? "..." : "Delete"}</button>}
                     </td>
                   </tr>
                 );
