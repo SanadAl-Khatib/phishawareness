@@ -25,7 +25,7 @@ if errorlevel 1 goto VENVFAIL
 
 :DEPS
 echo [i] Installing/refreshing backend dependencies...
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements.txt
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q --require-hashes -r requirements.txt
 if errorlevel 1 goto PIPFAIL
 cd ..
 

@@ -5,12 +5,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# System deps for psycopg2
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential libpq-dev && rm -rf /var/lib/apt/lists/*
-
+# Hash-checked wheels only (audit M11): every locked package ships a
+# manylinux wheel for Python 3.12 (psycopg2-binary bundles libpq), so no
+# compiler or build step - and nothing unpinned - enters the image.
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.txt
 
 COPY . .
 
