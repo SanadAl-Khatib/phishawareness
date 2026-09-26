@@ -6,3 +6,4 @@
 -c ../backend/requirements-dev.txt
 pytest
 httpx2            # starlette's TestClient
+pip-audit

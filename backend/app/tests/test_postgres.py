@@ -1,0 +1,107 @@
+"""
+Postgres-only checks (audit M11): run by CI's Postgres job against a
+database Alembic has upgraded to head, with TEST_POSTGRES_URL pointing at
+it. The main suite runs on in-memory SQLite; this covers what only Postgres
+shows - timestamptz, the JSON GROUP BY behind integration status, the
+recompute lock (FOR NO KEY UPDATE) and the dashboards' grouped queries.
+
+    TEST_POSTGRES_URL=postgresql+psycopg2://... pytest app/tests/test_postgres.py
+"""
+import os
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+PG = os.environ.get("TEST_POSTGRES_URL")
+if not PG:
+    pytest.skip("TEST_POSTGRES_URL is not set (CI's Postgres job)", allow_module_level=True)
+
+os.environ["DATABASE_URL"] = PG
+
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+
+import app.db.base as base  # noqa: E402
+
+base.engine = create_engine(PG, **base.engine_options(PG))
+base.SessionLocal.configure(bind=base.engine)
+
+from app.db import models as m  # noqa: E402
+from app.main import app  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def client():
+    return TestClient(app)
+
+
+def _org(client, **kw):
+    body = client.post("/api/v1/seed/synthetic",
+                       json={"n_employees": 20, "n_campaigns": 3, "seed": 71, **kw}).json()
+    u = next(u for u in body["demo_users"] if u["role"] == "org_admin")
+    tok = client.post("/api/v1/auth/login", data={
+        "username": u["email"], "password": u["password"]}).json()["access_token"]
+    return body["tenant_id"], {"Authorization": f"Bearer {tok}"}
+
+
+def test_the_database_is_postgres():
+    assert base.engine.dialect.name == "postgresql"
+
+
+def test_timestamps_round_trip_as_the_same_instant_in_utc():
+    """M8 on timestamptz: an offset time comes back as the same instant, UTC."""
+    with base.SessionLocal() as s:
+        t = m.Tenant(name="pg tz", created_at=datetime(2027, 3, 1, 7, 0,
+                                                       tzinfo=timezone(timedelta(hours=-5))))
+        s.add(t)
+        s.commit()
+        tid = t.id
+    with base.SessionLocal() as s:
+        got = s.get(m.Tenant, tid).created_at
+    assert got == datetime(2027, 3, 1, 12, 0, tzinfo=timezone.utc)
+    assert got.utcoffset() == timedelta(0)
+
+
+def test_recompute_dashboards_and_trends(client):
+    """The recompute lock and every grouped dashboard query run on Postgres."""
+    tid, h = _org(client)
+    r = client.post(f"/api/v1/tenants/{tid}/recompute", headers=h)
+    assert r.status_code == 200, r.text
+    base_url = f"/api/v1/tenants/{tid}/dashboard"
+    summary = client.get(f"{base_url}/summary", headers=h).json()
+    assert summary["employees"] == 20 and summary["scored"] == 20
+    camps = client.get(f"{base_url}/campaigns", headers=h).json()
+    assert len(camps) == 3 and sum(c["targets"] for c in camps) > 0
+    assert client.get(f"{base_url}/departments", headers=h).status_code == 200
+    trend = client.get(f"{base_url}/trend?weeks=6", headers=h).json()
+    assert len(trend["points"]) == 6
+    emp = client.get(f"{base_url}/employees", headers=h).json()[0]
+    et = client.get(f"{base_url}/employees/{emp['employee_id']}/trend?weeks=4", headers=h).json()
+    assert len(et["points"]) == 4 and abs(et["points"][-1]["hrs"] - emp["hrs"]) < 0.05
+    manage = client.get(f"/api/v1/tenants/{tid}/manage/campaigns", headers=h).json()
+    assert len(manage) == 3
+
+
+def test_integration_status_groups_by_json_source(client):
+    """M7: the JSON-path GROUP BY behind the integration health panel."""
+    tid, h = _org(client, n_campaigns=1)
+    now = datetime.now(timezone.utc)
+    with base.SessionLocal() as s:
+        seeded = s.query(m.InteractionEvent).filter_by(tenant_id=tid).count()
+        camp = s.query(m.Campaign).filter_by(tenant_id=tid).first()
+        emp = s.query(m.Employee).filter_by(tenant_id=tid).first()
+        for etype, ago, meta in (("clicked", timedelta(hours=1), {"source": "gophish"}),
+                                 ("opened", timedelta(days=3), {"source": "gophish"}),
+                                 ("dwell", timedelta(minutes=5), {"source": "beacon"}),
+                                 ("opened", timedelta(days=9), {"source": ""}),
+                                 ("opened", timedelta(days=9), None)):
+            s.add(m.InteractionEvent(tenant_id=tid, campaign_id=camp.id, employee_id=emp.id,
+                                     event_type=m.EventType(etype), occurred_at=now - ago,
+                                     event_metadata=meta))
+        s.commit()
+    j = client.get(f"/api/v1/tenants/{tid}/manage/integration/status", headers=h).json()
+    src = {x["source"]: x for x in j["sources"]}
+    assert (src["gophish"]["total_events"], src["gophish"]["events_24h"]) == (2, 1)
+    assert src["gophish"]["event_types"] == {"clicked": 1, "opened": 1}
+    assert (src["beacon"]["total_events"], src["beacon"]["events_24h"]) == (1, 1)
+    assert j["other_events"] == seeded + 2
