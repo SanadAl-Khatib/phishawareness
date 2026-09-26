@@ -201,3 +201,20 @@ def test_trend_points_only_count_what_had_happened_by_then(client):
     assert [p["date"] for p in after] == [p["date"] for p in before]
     assert after[:-1] == before[:-1]             # every point before yesterday
     assert after[-1]["hrs"] > before[-1]["hrs"]  # today's point has the failure
+
+
+def test_an_employee_trend_scores_only_that_employee(client, monkeypatch):
+    """Database review: one person's trend loaded and scored the whole tenant
+    at every point. Each person is scored on their own, so it loads them
+    only - one score per point."""
+    from app.scoring import service
+    body = _seed(client, seed=44); tid = body["tenant_id"]; H = _admin(client, body)
+    emp = client.get(f"/api/v1/tenants/{tid}/manage/employees", headers=H).json()[0]
+    calls = []
+    real = service.score_employee
+    monkeypatch.setattr(service, "score_employee",
+                        lambda *a, **k: calls.append(1) or real(*a, **k))
+    r = client.get(f"/api/v1/tenants/{tid}/dashboard/employees/{emp['id']}/trend?weeks=4",
+                   headers=H)
+    assert r.status_code == 200 and len(r.json()["points"]) == 4
+    assert len(calls) == 4

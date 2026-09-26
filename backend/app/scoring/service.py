@@ -6,6 +6,7 @@ calling the pure engine. Keeps the engine free of I/O concerns.
 from __future__ import annotations
 
 import logging
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -121,13 +122,20 @@ class TenantScoringInputs:
     employees: list
     groups: dict[tuple[str, str], tuple[CampaignContext, list[Event]]]
     _campaign_scores: dict = field(default_factory=dict, repr=False)
+    _times: dict = field(default_factory=dict, repr=False)
 
     def _campaign_score(self, key: tuple[str, str],
                         until: Optional[datetime]) -> Optional[CampaignScore]:
         """The campaign scored on the events that had happened by `until`
         (all of them when None); None if there were none yet."""
         ctx, events = self.groups[key]
-        n = len(events) if until is None else sum(1 for e in events if e.occurred_at <= until)
+        if until is None:
+            n = len(events)
+        else:
+            times = self._times.get(key)
+            if times is None:
+                times = self._times[key] = [e.occurred_at for e in events]
+            n = bisect_right(times, until)
         if not n:
             return None
         # a campaign's score doesn't depend on the date it is looked at from
@@ -190,9 +198,13 @@ def score_tenant_from_db(session, tenant_id: str,
     return load_tenant_inputs(session, tenant_id).score(as_of)
 
 
-def load_tenant_inputs(session, tenant_id: str) -> TenantScoringInputs:
+def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScoringInputs:
     """Read what scoring needs for one tenant (five queries, whatever the
-    number of dates it is then scored at)."""
+    number of dates it is then scored at).
+
+    `employee_ids` (a list of ids, or a SELECT of them) loads only those
+    people: each person is scored on their own, and a trend shows one
+    person or the caller's department (database review)."""
     from app.db.models import (
         InteractionEvent, Campaign, CampaignTarget, Employee, Tenant,
     )
@@ -203,19 +215,24 @@ def load_tenant_inputs(session, tenant_id: str) -> TenantScoringInputs:
 
     campaigns = {c.id: c for c in
                  session.query(Campaign).filter_by(tenant_id=tenant_id).all()}
+    def only(q, column):
+        return q if employee_ids is None else q.filter(column.in_(employee_ids))
+
     targets = {(t.campaign_id, t.employee_id): t for t in
-               session.query(CampaignTarget).filter_by(tenant_id=tenant_id).all()}
+               only(session.query(CampaignTarget).filter_by(tenant_id=tenant_id),
+                    CampaignTarget.employee_id).all()}
     # Departed people (audit M6) keep their events but drop out of scoring,
     # and so out of every dashboard and the portal's feed.
-    employees = session.query(Employee).filter_by(tenant_id=tenant_id, active=True).all()
+    employees = only(session.query(Employee).filter_by(tenant_id=tenant_id, active=True),
+                     Employee.id).all()
     employees_by_id = {e.id: e for e in employees}
 
     grouped: dict[tuple[str, str], list[Event]] = defaultdict(list)
     # only the columns scoring reads - not whole rows with their metadata
     ev = InteractionEvent
-    rows = (session.query(ev.employee_id, ev.campaign_id, ev.event_type, ev.value,
-                          ev.breached, ev.occurred_at)
-            .filter(ev.tenant_id == tenant_id).all())
+    rows = only(session.query(ev.employee_id, ev.campaign_id, ev.event_type, ev.value,
+                              ev.breached, ev.occurred_at)
+                .filter(ev.tenant_id == tenant_id), ev.employee_id).all()
     for r in rows:
         grouped[(r.employee_id, r.campaign_id)].append(
             Event(event_type=r.event_type.value if hasattr(r.event_type, "value")

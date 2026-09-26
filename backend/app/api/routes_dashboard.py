@@ -307,7 +307,8 @@ def org_trend(tenant_id: str, weeks: int = Query(8, ge=2, le=52),
     if not visible:
         return {"points": []}
     points = []
-    inputs = load_tenant_inputs(db, tenant_id)     # once, not once per point (H17)
+    # once, not once per point (H17), and only the people shown
+    inputs = load_tenant_inputs(db, tenant_id, _visible_ids(tenant_id, user))
     for as_of in _trend_dates(weeks, step_days):
         emp_scores, _ = inputs.score(as_of, until=as_of)
         vals = [s.hrs for eid, s in emp_scores.items() if eid in visible]
@@ -336,7 +337,8 @@ def employee_trend(tenant_id: str, employee_id: str,
     if employee_id not in visible:
         raise HTTPException(404, "employee not found in your scope")
     points = []
-    inputs = load_tenant_inputs(db, tenant_id)     # once, not once per point (H17)
+    # once, not once per point (H17), and only this person
+    inputs = load_tenant_inputs(db, tenant_id, [employee_id])
     for as_of in _trend_dates(weeks, step_days):
         emp_scores, _ = inputs.score(as_of, until=as_of)
         s = emp_scores.get(employee_id)
