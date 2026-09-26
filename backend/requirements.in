@@ -1,0 +1,14 @@
+# Direct dependencies. The pinned, hash-checked lock next to this file is
+# generated from it (audit M11) - edit this file, then re-run:
+#   uv pip compile requirements.in --universal --python-version 3.12 --generate-hashes -o requirements.txt
+fastapi
+uvicorn[standard]
+SQLAlchemy
+pydantic
+PyJWT
+psycopg2-binary
+python-multipart
+python-dotenv
+alembic
+ldap3
+cryptography

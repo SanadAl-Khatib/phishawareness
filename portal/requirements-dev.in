@@ -1,0 +1,8 @@
+# Direct dependencies. The pinned, hash-checked lock next to this file is
+# generated from it (audit M11) - edit this file, then re-run:
+#   uv pip compile requirements-dev.in --universal --python-version 3.12 --generate-hashes -o requirements-dev.txt
+-r requirements.in
+-c requirements.txt
+-c ../backend/requirements-dev.txt
+pytest
+httpx2            # starlette's TestClient
