@@ -16,18 +16,35 @@ PG = os.environ.get("TEST_POSTGRES_URL")
 if not PG:
     pytest.skip("TEST_POSTGRES_URL is not set (CI's Postgres job)", allow_module_level=True)
 
-os.environ["DATABASE_URL"] = PG
-
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.engine import make_url  # noqa: E402
 
 import app.db.base as base  # noqa: E402
-
-base.engine = create_engine(PG, **base.engine_options(PG))
-base.SessionLocal.configure(bind=base.engine)
-
+from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.main import app  # noqa: E402
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _postgres():
+    """Point the application at Postgres for this module only, then put back
+    the engine the other test modules share (each rebinds it at import, so
+    a swap at import time leaked into them). Only a throwaway database is
+    accepted - these tests create tenants and demo logins."""
+    name = make_url(PG).database or ""
+    if not name.endswith(("_ci", "_test")) or settings.is_production():
+        pytest.fail(f"refusing to run against database {name!r}: TEST_POSTGRES_URL must "
+                    "name a throwaway database ending in _ci or _test, outside production")
+    old_engine, old_bind = base.engine, base.SessionLocal.kw.get("bind")
+    base.engine = create_engine(PG, **base.engine_options(PG))
+    base.SessionLocal.configure(bind=base.engine)
+    try:
+        yield
+    finally:
+        base.engine.dispose()
+        base.engine = old_engine
+        base.SessionLocal.configure(bind=old_bind)
 
 
 @pytest.fixture(scope="module")
