@@ -259,10 +259,12 @@ def employee_detail(tenant_id: str, employee_id: str,
 
 # --- Trends: HRS over time -----------------------------------------------
 # The engine is deterministic and takes an `as_of`, so a trend is just the
-# same scoring evaluated at several past dates. Decay (90-day half-life) means
-# older failures weigh less at each point, which is exactly the "improvement
-# lowers the score" behaviour we want to show - no historical snapshot table
-# required.
+# same scoring evaluated at several past dates, each counting only the events
+# that had happened by then (N4). Decay (90-day half-life) means older
+# failures weigh less at each point, which is exactly the "improvement lowers
+# the score" behaviour we want to show - no historical snapshot table
+# required. The people are today's active roster, with today's baseline
+# floors.
 from datetime import datetime, timedelta, timezone   # noqa: E402
 from app.scoring.service import load_tenant_inputs   # noqa: E402
 
@@ -290,7 +292,7 @@ def org_trend(tenant_id: str, weeks: int = Query(8, ge=2, le=52),
     points = []
     inputs = load_tenant_inputs(db, tenant_id)     # once, not once per point (H17)
     for as_of in _trend_dates(weeks, step_days):
-        emp_scores, _ = inputs.score(as_of)
+        emp_scores, _ = inputs.score(as_of, until=as_of)
         vals = [s.hrs for eid, s in emp_scores.items() if eid in visible]
         if not vals:
             points.append({"date": as_of.date().isoformat(), "mean_hrs": 0,
@@ -319,7 +321,7 @@ def employee_trend(tenant_id: str, employee_id: str,
     points = []
     inputs = load_tenant_inputs(db, tenant_id)     # once, not once per point (H17)
     for as_of in _trend_dates(weeks, step_days):
-        emp_scores, _ = inputs.score(as_of)
+        emp_scores, _ = inputs.score(as_of, until=as_of)
         s = emp_scores.get(employee_id)
         points.append({
             "date": as_of.date().isoformat(),

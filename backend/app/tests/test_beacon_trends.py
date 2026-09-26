@@ -167,3 +167,37 @@ def test_trend_cost_does_not_grow_with_the_number_of_points(client):
         few = _count_queries(lambda: client.get(url + "?weeks=2", headers=H))
         many = _count_queries(lambda: client.get(url + "?weeks=40", headers=H))
         assert many == few, (path, few, many)
+
+
+def test_trend_points_only_count_what_had_happened_by_then(client):
+    """N4: a past trend point also counted campaigns that happened after it
+    - at full weight, as their age clamps to zero - so a failure from
+    yesterday showed up weeks back and the line wasn't history."""
+    from datetime import datetime, timedelta, timezone
+    body = _seed(client, seed=33); tid = body["tenant_id"]; H = _admin(client, body)
+    client.post(f"/api/v1/tenants/{tid}/recompute", headers=H)
+    emp = client.get(f"/api/v1/tenants/{tid}/dashboard/employees?sort=hrs&order=asc",
+                     headers=H).json()[0]
+    url = f"/api/v1/tenants/{tid}/dashboard/employees/{emp['employee_id']}/trend?weeks=6"
+    before = client.get(url, headers=H).json()["points"]
+
+    when = datetime.now(timezone.utc) - timedelta(days=1)
+    s = base.SessionLocal()
+    try:
+        camp = m.Campaign(tenant_id=tid, name="Yesterday", tier=3,
+                          attack_vector=m.AttackVector.credential_harvest,
+                          status=m.CampaignStatus.completed, created_at=when)
+        s.add(camp)
+        s.flush()
+        for et in ("opened", "clicked", "submitted"):
+            s.add(m.InteractionEvent(tenant_id=tid, campaign_id=camp.id,
+                                     employee_id=emp["employee_id"],
+                                     event_type=m.EventType(et), occurred_at=when))
+        s.commit()
+    finally:
+        s.close()
+
+    after = client.get(url, headers=H).json()["points"]
+    assert [p["date"] for p in after] == [p["date"] for p in before]
+    assert after[:-1] == before[:-1]             # every point before yesterday
+    assert after[-1]["hrs"] > before[-1]["hrs"]  # today's point has the failure

@@ -14,7 +14,7 @@ from typing import Optional
 from app.config import settings
 from app.scoring.engine import (
     Event, CampaignContext, CampaignScore, EmployeeScore,
-    score_campaign, score_employee,
+    _as_utc, score_campaign, score_employee,
 )
 
 
@@ -113,32 +113,46 @@ class TenantScoringInputs:
     tenant for every point (audit H17).
 
     `groups` maps (employee_id, campaign_id) to the campaign as that person
-    is scored on it and their events, in the order the rows were read."""
+    is scored on it and their events, oldest first (UTC); the groups keep
+    the order the rows were read in."""
     aggregation: str
     blend_alpha: float
     employees: list
     groups: dict[tuple[str, str], tuple[CampaignContext, list[Event]]]
     _campaign_scores: dict = field(default_factory=dict, repr=False)
 
-    def _campaign_score(self, key: tuple[str, str]) -> CampaignScore:
+    def _campaign_score(self, key: tuple[str, str],
+                        until: Optional[datetime]) -> Optional[CampaignScore]:
+        """The campaign scored on the events that had happened by `until`
+        (all of them when None); None if there were none yet."""
+        ctx, events = self.groups[key]
+        n = len(events) if until is None else sum(1 for e in events if e.occurred_at <= until)
+        if not n:
+            return None
         # a campaign's score doesn't depend on the date it is looked at from
-        # (only its weight in the HRS does), so each is computed once
-        cs = self._campaign_scores.get(key)
+        # (only its weight in the HRS does), so each is computed once per
+        # set of events - which, oldest first, is always a prefix
+        cs = self._campaign_scores.get((key, n))
         if cs is None:
-            ctx, events = self.groups[key]
-            cs = self._campaign_scores[key] = score_campaign(events, ctx)
+            cs = self._campaign_scores[(key, n)] = score_campaign(events[:n], ctx)
         return cs
 
-    def score(self, as_of: Optional[datetime] = None):
+    def score(self, as_of: Optional[datetime] = None,
+              until: Optional[datetime] = None):
         """(employee_scores, campaign_scores) as of `as_of` - see
-        score_tenant_from_db."""
+        score_tenant_from_db. `until` keeps only the events that had
+        happened by then - a trend point must not count a later campaign
+        (N4); the stored scores use every event."""
         from app.scoring.engine import band_for
         as_of = as_of or datetime.now(timezone.utc)
+        until = _as_utc(until) if until is not None else None
 
         per_employee: dict[str, list[CampaignScore]] = defaultdict(list)
         campaign_scores: list[tuple[str, CampaignScore]] = []
         for key in self.groups:
-            cs = self._campaign_score(key)
+            cs = self._campaign_score(key, until)
+            if cs is None:
+                continue
             per_employee[key[0]].append(cs)
             campaign_scores.append((key[0], cs))
 
@@ -201,11 +215,13 @@ def load_tenant_inputs(session, tenant_id: str) -> TenantScoringInputs:
         grouped[(r.employee_id, r.campaign_id)].append(
             Event(event_type=r.event_type.value if hasattr(r.event_type, "value")
                   else r.event_type,
-                  value=r.value, breached=r.breached, occurred_at=r.occurred_at)
+                  value=r.value, breached=r.breached, occurred_at=_as_utc(r.occurred_at))
         )
 
     groups: dict[tuple[str, str], tuple[CampaignContext, list[Event]]] = {}
     for (emp_id, cid), events in grouped.items():
+        # oldest first; a campaign's score doesn't depend on event order
+        events.sort(key=lambda e: e.occurred_at)
         tgt = targets.get((cid, emp_id))
         camp = campaigns.get(cid)
         if camp is None or emp_id not in employees_by_id:
