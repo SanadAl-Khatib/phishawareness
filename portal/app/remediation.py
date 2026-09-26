@@ -45,10 +45,6 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _aware(dt: datetime) -> datetime:
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-
-
 def _band_rank(b: str) -> int:
     return _BAND_RANK.get(b or "Low", 0)
 
@@ -320,10 +316,10 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     if elevated:
         if user.elevated_since is None:
             user.elevated_since = now
-        days = (now - _aware(user.elevated_since)).days
+        days = (now - user.elevated_since).days
         if days >= inperson_days(db) and not user.inperson_escalated:
             last = user.escalation_attempted_at
-            if last is not None and now - _aware(last) < _ESCALATION_RETRY:
+            if last is not None and now - last < _ESCALATION_RETRY:
                 res["actions"].append("inperson_pending")        # not every sync
             else:
                 user.escalation_attempted_at = now

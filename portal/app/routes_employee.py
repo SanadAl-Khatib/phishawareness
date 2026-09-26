@@ -42,13 +42,6 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _as_utc(dt: datetime | None) -> datetime | None:
-    """SQLite hands timestamps back naive; they were written in UTC."""
-    if dt is None or dt.tzinfo is not None:
-        return dt
-    return dt.replace(tzinfo=timezone.utc)
-
-
 def _choice_order(assignment_id: str, question_id: str, n: int) -> list[int]:
     """How one assignment displays a question's choices: position i shows
     original choice order[i]. Seeded per assignment, so it is stable across
@@ -203,7 +196,7 @@ def heartbeat(assignment_id: str, body: HeartbeatIn,
         a.status = "in_progress"
 
     now = _now()
-    last = _as_utc(a.last_heartbeat_at)
+    last = a.last_heartbeat_at
     elapsed = (now - last).total_seconds() if last else None
     if elapsed is None or elapsed < 0 or elapsed > HEARTBEAT_MAX_GAP:
         # first beat, or back after a break: start the clock, pay nothing

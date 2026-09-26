@@ -71,3 +71,29 @@ def test_logging_level_names_are_respected(monkeypatch):
         assert logging_config.configure_logging().level == logging.WARNING
     finally:
         logger.handlers = handlers
+
+
+def test_every_timestamp_column_reads_back_aware_utc():
+    """M8, as in PhishAwareness: timestamps are written as UTC and read back
+    aware on SQLite too, so no module keeps its own "make it UTC" helper."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import DateTime
+    import app.db as dbm
+    from app.db import Base, TZDateTime
+    from app import models as m
+    cols = [c for t in Base.metadata.tables.values() for c in t.columns]
+    assert [c for c in cols if isinstance(c.type, DateTime)] == []   # TZDateTime isn't one
+    assert sum(isinstance(c.type, TZDateTime) for c in cols) >= 15
+    db = dbm.SessionLocal()
+    try:
+        u = m.PortalUser(email="tz@x.test", full_name="Tz", password_hash="x",
+                         created_at=datetime(2027, 3, 1, 7, 0, tzinfo=timezone(timedelta(hours=-5))))
+        db.add(u)
+        db.commit()
+        uid = u.id
+        db.expunge_all()
+        got = db.get(m.PortalUser, uid).created_at
+    finally:
+        db.close()
+    assert got.utcoffset() == timedelta(0)
+    assert got == datetime(2027, 3, 1, 12, 0, tzinfo=timezone.utc)

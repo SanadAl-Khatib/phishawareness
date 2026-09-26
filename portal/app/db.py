@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import sqlite3
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import DateTime, create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.types import TypeDecorator
 
 from app.config import settings
+from app.timeutil import as_utc
 
 
 @event.listens_for(Engine, "connect")
@@ -18,6 +20,22 @@ def _sqlite_foreign_keys(dbapi_conn, _record):
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA foreign_keys=ON")
         cur.close()
+
+
+class TZDateTime(TypeDecorator):
+    """A timestamp written as UTC and always read back aware UTC (audit M8).
+    SQLite has no time-zone type: it returned naive values and stored an
+    aware one by dropping its offset. The column is still
+    DateTime(timezone=True), so the schema is unchanged."""
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return as_utc(value)
+
+    def process_result_value(self, value, dialect):
+        return as_utc(value)
+
 
 _connect_args = (
     {"check_same_thread": False}

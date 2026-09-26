@@ -11,12 +11,12 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text,
+    Boolean, Float, ForeignKey, Integer, JSON, String, Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db import Base
+from app.db import Base, TZDateTime
 from app.crypto import EncryptedSecret
 
 
@@ -67,14 +67,14 @@ class PortalUser(Base):
     last_hrs: Mapped[float] = mapped_column(Float, default=0.0)
     last_band: Mapped[str] = mapped_column(String(20), default="Low")
     last_campaigns_scored: Mapped[int] = mapped_column(Integer, default=0)
-    elevated_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    elevated_since: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     inperson_escalated: Mapped[bool] = mapped_column(Boolean, default=False)
     # set while an in-person escalation is waiting to be retried (M2)
     escalation_attempted_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True)
-    onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+        TZDateTime(), nullable=True)
+    onboarded_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
     assignments: Mapped[list["Assignment"]] = relationship(
         back_populates="user", cascade="all, delete-orphan")
@@ -98,7 +98,7 @@ class Module(Base):
     min_seconds: Mapped[int] = mapped_column(Integer, default=60)
     pass_threshold: Mapped[float] = mapped_column(Float, default=0.7)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
     questions: Mapped[list["Question"]] = relationship(
         back_populates="module", cascade="all, delete-orphan",
@@ -133,7 +133,7 @@ class Policy(Base):
     remediation_module_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
     acks: Mapped[list["PolicyAck"]] = relationship(
         back_populates="policy", cascade="all, delete-orphan")
@@ -145,7 +145,7 @@ class PolicyAck(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     policy_id: Mapped[str] = mapped_column(ForeignKey("policies.id"), index=True, nullable=False)
     user_id: Mapped[str] = mapped_column(ForeignKey("portal_users.id"), index=True, nullable=False)
-    acknowledged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    acknowledged_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
     policy: Mapped["Policy"] = relationship(back_populates="acks")
     user: Mapped["PortalUser"] = relationship(back_populates="acks")
@@ -164,14 +164,14 @@ class Assignment(Base):
     # Server clock anchor for dwell credit: a heartbeat only earns the time
     # that really passed since this moment (see routes_employee.heartbeat).
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True)
+        TZDateTime(), nullable=True)
     best_score: Mapped[float] = mapped_column(Float, default=0.0)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     # Consecutive failed exam attempts since the lesson was last studied;
     # reaching the limit sends the employee back to re-study the lesson.
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    assigned_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
+    completed_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
     user: Mapped["PortalUser"] = relationship(back_populates="assignments")
     module: Mapped["Module"] = relationship()
@@ -186,7 +186,7 @@ class ExamAttempt(Base):
     score: Mapped[float] = mapped_column(Float, nullable=False)
     passed: Mapped[bool] = mapped_column(Boolean, nullable=False)
     answers: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    attempted_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 class TicketConfig(Base):
@@ -198,7 +198,7 @@ class TicketConfig(Base):
     auth_header_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     auth_header_value: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     system_label: Mapped[str] = mapped_column(String(80), default="Jira")
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 class TicketLog(Base):
@@ -211,7 +211,7 @@ class TicketLog(Base):
     status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     ok: Mapped[bool] = mapped_column(Boolean, default=False)
     response_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 class Setting(Base):
@@ -229,4 +229,4 @@ class Setting(Base):
     pa_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     onboarding_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
     inperson_after_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
