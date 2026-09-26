@@ -7,7 +7,7 @@ the API never echoes them back, but the raw value sat unencrypted in the
 database. `EncryptedSecret` is a SQLAlchemy TypeDecorator that makes this
 transparent: application code reads and writes plain strings exactly as
 before (no call site changes needed anywhere in integrations/ or
-routes_manage.py), while the column itself only ever stores Fernet
+api/manage/), while the column itself only ever stores Fernet
 ciphertext.
 
 Fernet (symmetric, authenticated) is used rather than a bespoke scheme

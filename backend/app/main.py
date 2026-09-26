@@ -22,7 +22,7 @@ from app.api.security_headers import SecurityHeadersMiddleware
 from app.api.routes import router as api_router
 from app.api.routes_auth import router as auth_router
 from app.api.routes_dashboard import router as dashboard_router
-from app.api.routes_manage import router as manage_router
+from app.api.manage import router as manage_router
 from app.api.routes_portal import router as portal_router
 from app.integrations.gophish_webhook import router as gophish_router
 from app.integrations.beacon import router as beacon_router

@@ -1,0 +1,112 @@
+"""Manage -> Campaigns: campaign records (metadata that may link to a
+GoPhish campaign via `external_ref`)."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.db.base import get_db
+from app.db import models as m
+from app.integrations.recipients import (
+    MIXED_GOPHISH_ERROR, MIXED_GOPHISH_NOTICE, forget_rids, is_mixed,
+)
+from app.api import schemas as s
+from app.api.security import enforce_tenant, CurrentUser
+from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant, _vec
+from app.api.manage.gophish import check_gophish_link
+
+router = APIRouter()
+
+
+def _campaign_out(db, c) -> s.CampaignOut:
+    targets = db.query(m.CampaignTarget).filter_by(campaign_id=c.id).count()
+    events = db.query(m.InteractionEvent).filter_by(campaign_id=c.id).count()
+    return s.CampaignOut(
+        id=c.id, name=c.name, tier=c.tier, attack_vector=_vec(c.attack_vector),
+        status=_vec(c.status), scheduled_at=c.scheduled_at,
+        external_ref=c.external_ref, created_at=c.created_at,
+        targets=targets, events=events,
+        # linked to GoPhish before "mixed" was refused for real campaigns
+        notice=MIXED_GOPHISH_NOTICE if c.external_ref and is_mixed(c.attack_vector) else None,
+    )
+
+
+@router.get("/campaigns", response_model=list[s.CampaignOut])
+def list_campaigns(tenant_id: str, db: Session = Depends(get_db),
+                   user: CurrentUser = Depends(_ANY)):
+    enforce_tenant(user, tenant_id)
+    _require_tenant(db, tenant_id)
+    camps = (db.query(m.Campaign).filter_by(tenant_id=tenant_id)
+             .order_by(m.Campaign.created_at.desc()).all())
+    return [_campaign_out(db, c) for c in camps]
+
+
+@router.post("/campaigns", response_model=s.CampaignOut, status_code=201)
+def create_campaign(tenant_id: str, body: s.CampaignCreate,
+                    db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGE)):
+    enforce_tenant(user, tenant_id)
+    _require_tenant(db, tenant_id)
+    if body.external_ref and is_mixed(body.attack_vector):
+        raise HTTPException(422, MIXED_GOPHISH_ERROR)
+    check_gophish_link(db, tenant_id, body.external_ref)
+    c = m.Campaign(
+        tenant_id=tenant_id, name=body.name, tier=body.tier,
+        attack_vector=m.AttackVector(body.attack_vector),
+        status=m.CampaignStatus(body.status),
+        scheduled_at=body.scheduled_at, external_ref=body.external_ref,
+    )
+    db.add(c)
+    _audit(db, tenant_id, user.email, "create_campaign", {"name": body.name})
+    db.commit()
+    db.refresh(c)
+    return _campaign_out(db, c)
+
+
+@router.patch("/campaigns/{campaign_id}", response_model=s.CampaignOut)
+def update_campaign(tenant_id: str, campaign_id: str, body: s.CampaignUpdate,
+                    db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGE)):
+    enforce_tenant(user, tenant_id)
+    c = db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).first()
+    if not c:
+        raise HTTPException(404, "campaign not found")
+    linked = body.external_ref if body.external_ref is not None else c.external_ref
+    vector = body.attack_vector if body.attack_vector is not None else c.attack_vector
+    if linked and is_mixed(vector):
+        raise HTTPException(422, MIXED_GOPHISH_ERROR)
+    if body.external_ref is not None and body.external_ref != c.external_ref:
+        check_gophish_link(db, tenant_id, body.external_ref)
+    if body.name is not None:
+        c.name = body.name
+    if body.tier is not None:
+        c.tier = body.tier
+    if body.attack_vector is not None:
+        c.attack_vector = m.AttackVector(body.attack_vector)
+    if body.status is not None:
+        c.status = m.CampaignStatus(body.status)
+    if body.scheduled_at is not None:
+        c.scheduled_at = body.scheduled_at
+    if body.external_ref is not None and body.external_ref != c.external_ref:
+        c.external_ref = body.external_ref
+        forget_rids(db, c.id)     # they belonged to the previously linked campaign
+    _audit(db, tenant_id, user.email, "update_campaign", {"id": campaign_id})
+    db.commit()
+    db.refresh(c)
+    return _campaign_out(db, c)
+
+
+@router.delete("/campaigns/{campaign_id}")
+def delete_campaign(tenant_id: str, campaign_id: str,
+                    db: Session = Depends(get_db), user: CurrentUser = Depends(_MANAGE)):
+    enforce_tenant(user, tenant_id)
+    c = db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).first()
+    if not c:
+        raise HTTPException(404, "campaign not found")
+    # remove dependent rows, then the campaign
+    db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()
+    db.query(m.CampaignTarget).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()
+    db.query(m.CampaignScoreRow).filter_by(tenant_id=tenant_id, campaign_id=campaign_id).delete()
+    db.delete(c)
+    _audit(db, tenant_id, user.email, "delete_campaign", {"id": campaign_id})
+    db.commit()
+    return {"deleted": campaign_id, "note": "run recompute to refresh employee scores"}

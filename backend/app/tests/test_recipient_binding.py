@@ -254,10 +254,10 @@ def test_sync_records_every_recipient_even_without_events(client, monkeypatch):
 
 
 def test_launch_records_the_recipients_gophish_returns(client, monkeypatch):
-    from app.api import routes_manage
+    from app.integrations import gophish_admin
     tid, h, emp, _ = _setup(client)
-    monkeypatch.setattr(routes_manage._gpa, "list_pages", lambda tenant: [])
-    monkeypatch.setattr(routes_manage._gpa, "create_campaign", lambda tenant, spec: {
+    monkeypatch.setattr(gophish_admin, "list_pages", lambda tenant: [])
+    monkeypatch.setattr(gophish_admin, "create_campaign", lambda tenant, spec: {
         "id": 8801, "status": "In progress",
         "results": [{"id": "launchRid1", "email": emp["email"]}]})
     r = client.post(f"/api/v1/tenants/{tid}/manage/integration/gophish/campaigns/launch",

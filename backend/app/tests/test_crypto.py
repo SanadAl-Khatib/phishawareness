@@ -60,7 +60,7 @@ def test_decrypt_tampered_token_raises():
 
 
 def test_tenant_secret_columns_round_trip_through_orm():
-    """The whole point: application code (routes_manage.py, gophish_sync.py,
+    """The whole point: application code (api/manage/, gophish_sync.py,
     etc.) reads/writes plain strings on Tenant.*, never touching crypto.py
     directly - only the raw DB row should ever contain ciphertext."""
     s = base.SessionLocal()
