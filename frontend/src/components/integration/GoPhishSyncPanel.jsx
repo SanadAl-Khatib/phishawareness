@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   getGoPhishStatus, setGoPhishConfig, listGoPhishCampaigns, syncGoPhish, gpComplete, gpDelete,
 } from "../../api.js";
+import { useLatest } from "../../hooks.js";
 
 export default function GoPhishSyncPanel({ tenantId, role }) {
   const isAdmin = role === "org_admin" || role === "super_admin";
@@ -16,19 +17,24 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState("");
+  const latest = useLatest();
 
   const loadStatus = () => {
+    const current = latest();
     getGoPhishStatus(tenantId)
       .then((s) => {
+        if (!current()) return;
         setSt(s);
         if (s.base_url) setBaseUrl(s.base_url);
         setVerifyTls(s.verify_tls_override ?? null);
       })
-      .catch((e) => setErr(e.message));
+      .catch((e) => current() && setErr(e.message));
   };
   useEffect(loadStatus, [tenantId]);
 
-  const gpBase = st && st.base_url ? st.base_url.replace(/\/$/, "") : "";
+  // only an http(s) URL becomes a link (audit L3); the backend checks the
+  // scheme on save, and this keeps any other stored value from being one
+  const gpBase = st && /^https?:\/\//i.test(st.base_url || "") ? st.base_url.replace(/\/$/, "") : "";
 
   const saveConfig = async () => {
     setBusy("save"); setErr(""); setMsg("");

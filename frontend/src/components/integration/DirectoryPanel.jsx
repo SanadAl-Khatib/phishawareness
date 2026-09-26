@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   getEntraStatus, setEntraConfig, previewEntra, syncEntra, getLdapStatus, setLdapConfig, previewLdap, syncLdap,
 } from "../../api.js";
+import { useLatest } from "../../hooks.js";
 
 export default function DirectoryPanel({ tenantId, role }) {
   const isAdmin = role === "org_admin" || role === "super_admin";
@@ -19,11 +20,15 @@ export default function DirectoryPanel({ tenantId, role }) {
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState("");
+  const latest = useLatest();
 
   const load = (src) => {
-    setErr(""); setMsg(""); setPreview(null);
+    setErr(""); setMsg(""); setPreview(null); setSt(null);
+    const current = latest();
     const getter = src === "ldap" ? getLdapStatus : getEntraStatus;
     getter(tenantId).then((s) => {
+      // switching Entra <-> LDAP quickly: only the source now shown counts
+      if (!current()) return;
       setSt(s);
       // The server-wide connection's details stay out of the form: saving
       // them back would make an incomplete copy this organisation "owns".
@@ -35,7 +40,7 @@ export default function DirectoryPanel({ tenantId, role }) {
         if (s.ldap_bind_dn) setBindDn(s.ldap_bind_dn);
         if (s.ldap_user_filter) setFilter(s.ldap_user_filter);
       }
-    }).catch((e) => setErr(e.message));
+    }).catch((e) => current() && setErr(e.message));
   };
   useEffect(() => load(source), [tenantId, source]);
   // With the server-wide connection in use, "set" describes the server's

@@ -3,18 +3,21 @@ import {
   getIntegrationStatus,
 } from "../../api.js";
 import { timeAgo } from "./util.jsx";
+import { useLatest } from "../../hooks.js";
 
 export default function StatusPanel({ tenantId }) {
   const [st, setSt] = useState(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const latest = useLatest();
 
   const load = () => {
     setBusy(true);
+    const current = latest();
     getIntegrationStatus(tenantId)
-      .then((s) => { setSt(s); setErr(""); })
-      .catch((e) => setErr(e.message))
-      .finally(() => setBusy(false));
+      .then((s) => { if (current()) { setSt(s); setErr(""); } })
+      .catch((e) => current() && setErr(e.message))
+      .finally(() => current() && setBusy(false));
   };
   useEffect(load, [tenantId]);
 

@@ -13,6 +13,7 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [recomputing, setRecomputing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState("");
 
   function handleSession(s) {
@@ -63,8 +64,10 @@ export default function App() {
   }
 
   async function doExport() {
+    setExporting(true);
     setNotice("");
     try { await downloadEmployeesCsv(tid); } catch (e) { setNotice(`Export failed: ${e.message}`); }
+    finally { setExporting(false); }
   }
 
   return (
@@ -86,7 +89,9 @@ export default function App() {
           )}
         </nav>
         <div className="spacer" />
-        <button className="ghost-btn" onClick={doExport} title="Export risk scores as CSV">⬇ Export</button>
+        <button className="ghost-btn" onClick={doExport} disabled={exporting} title="Export risk scores as CSV">
+          {exporting ? <><span className="spinner" />Exporting...</> : "⬇ Export"}
+        </button>
         {canRecompute && (
           <button className="ghost-btn" onClick={doRecompute} disabled={recomputing} title="Recompute scores from the latest events">
             {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute"}

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { listRoster, createEmployee, deleteEmployee, importRoster, updateEmployee } from "../api.js";
+import { useLatest } from "../hooks.js";
 
 const SENIORITY = ["", "Staff", "Manager", "Director", "Exec"];
 const blank = { full_name: "", email: "", department: "", job_title: "", manager_email: "", seniority_level: "" };
@@ -14,12 +15,16 @@ export default function ManageRoster({ tenantId }) {
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState("");   // id of the row being changed
   const fileRef = useRef();
+  const latest = useLatest();
 
   const load = () => {
     setErr("");
-    listRoster(tenantId).then(setRows).catch((e) => setErr(e.message));
+    const current = latest();
+    return listRoster(tenantId)
+      .then((r) => current() && setRows(r))
+      .catch((e) => current() && setErr(e.message));
   };
-  useEffect(load, [tenantId]);
+  useEffect(() => { load(); }, [tenantId]);
 
   async function submit() {
     setBusy(true); setErr(""); setOk("");
@@ -52,13 +57,15 @@ export default function ManageRoster({ tenantId }) {
     try {
       await updateEmployee(tenantId, e.id, { active });
       setOk(active ? `${e.full_name} is active again - recompute to score them.` : `${e.full_name} marked as departed.`);
-      await listRoster(tenantId).then(setRows);
+      await load();
     } catch (x) { setErr(x.message); } finally { setRowBusy(""); }
   }
 
   async function remove(eid, name) {
     if (!window.confirm(`Remove ${name} and all their event history?`)) return;
-    try { await deleteEmployee(tenantId, eid); load(); } catch (e) { setErr(e.message); }
+    setRowBusy(eid); setErr(""); setOk("");
+    try { await deleteEmployee(tenantId, eid); await load(); }
+    catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
 
   return (
@@ -140,7 +147,8 @@ export default function ManageRoster({ tenantId }) {
                             aria-label={e.active === false ? `Reactivate ${e.full_name}` : `Mark ${e.full_name} as departed`}>
                       {e.active === false ? "Reactivate" : "Mark departed"}
                     </button>
-                    <button className="btn btn-xs btn-danger" onClick={() => remove(e.id, e.full_name)}>Remove</button>
+                    <button className="btn btn-xs btn-danger" disabled={!!rowBusy}
+                            onClick={() => remove(e.id, e.full_name)}>{rowBusy === e.id ? "..." : "Remove"}</button>
                   </td>
                 </tr>
               ))}

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { listUsers, createUser, updateUser, deleteUser, resetUserPassword } from "../api.js";
+import { useLatest } from "../hooks.js";
 
 const ROLES = ["org_admin", "operator", "dept_viewer"];
 const blank = { email: "", role: "operator", department_scope: "" };
@@ -11,12 +12,17 @@ export default function ManageUsers({ tenantId, currentEmail }) {
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
   const [issued, setIssued] = useState(null); // {email, password}
+  const [rowBusy, setRowBusy] = useState("");   // id of the user being changed
+  const latest = useLatest();
 
   const load = () => {
     setErr("");
-    listUsers(tenantId).then(setRows).catch((e) => setErr(e.message));
+    const current = latest();
+    return listUsers(tenantId)
+      .then((r) => current() && setRows(r))
+      .catch((e) => current() && setErr(e.message));
   };
-  useEffect(load, [tenantId]);
+  useEffect(() => { load(); }, [tenantId]);
 
   async function submit() {
     setBusy(true); setErr(""); setIssued(null);
@@ -30,21 +36,25 @@ export default function ManageUsers({ tenantId, currentEmail }) {
   }
 
   async function changeRole(uid, role, dept) {
+    setRowBusy(uid); setErr("");
     try {
       const body = { role };
       if (role === "dept_viewer") body.department_scope = dept || "Finance";
       await updateUser(tenantId, uid, body);
-      load();
-    } catch (e) { setErr(e.message); }
+      await load();
+    } catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
   async function reset(uid, email) {
     if (!window.confirm(`Reset password for ${email}?`)) return;
+    setRowBusy(uid); setErr("");
     try { const r = await resetUserPassword(tenantId, uid); setIssued({ email: r.email, password: r.initial_password }); }
-    catch (e) { setErr(e.message); }
+    catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
   async function remove(uid, email) {
     if (!window.confirm(`Delete user ${email}?`)) return;
-    try { await deleteUser(tenantId, uid); load(); } catch (e) { setErr(e.message); }
+    setRowBusy(uid); setErr("");
+    try { await deleteUser(tenantId, uid); await load(); }
+    catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
 
   return (
@@ -107,15 +117,16 @@ export default function ManageUsers({ tenantId, currentEmail }) {
                   <tr key={u.id}>
                     <td className="name">{u.email}{self && <span className="faint" style={{ fontSize: 11 }}> - you</span>}</td>
                     <td>
-                      <select className="inline" value={u.role} disabled={self}
+                      <select className="inline" value={u.role} disabled={self || !!rowBusy}
                               onChange={(e) => changeRole(u.id, e.target.value, u.department_scope)}>
                         {ROLES.map((r) => <option key={r} value={r}>{r.replace("_", " ")}</option>)}
                       </select>
                     </td>
                     <td className="dim">{u.department_scope || "-"}</td>
                     <td className="actions">
-                      <button className="btn btn-xs" onClick={() => reset(u.id, u.email)}>Reset password</button>
-                      {!self && <button className="btn btn-xs btn-danger" onClick={() => remove(u.id, u.email)}>Delete</button>}
+                      <button className="btn btn-xs" disabled={!!rowBusy} onClick={() => reset(u.id, u.email)}>Reset password</button>
+                      {!self && <button className="btn btn-xs btn-danger" disabled={!!rowBusy}
+                                         onClick={() => remove(u.id, u.email)}>{rowBusy === u.id ? "..." : "Delete"}</button>}
                     </td>
                   </tr>
                 );

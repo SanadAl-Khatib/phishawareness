@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { getSettings, updateSettings, recompute } from "../api.js";
+import { useLatest } from "../hooks.js";
 
 const MODES = [
   { key: "average", label: "Average",
@@ -23,15 +24,19 @@ export default function ManageSettings({ tenantId, role }) {
   const [recomputing, setRecomputing] = useState(false);
   const [recomputed, setRecomputed] = useState(false);
 
+  const latest = useLatest();
+
   const load = () => {
     setErr("");
+    const current = latest();
     getSettings(tenantId).then((c) => {
+      if (!current()) return;
       setCfg(c);
       setMode(c.aggregation);
       setAlpha(c.blend_alpha);
       setOverrideAgg(c.aggregation_source === "tenant");
       setDirty(false);
-    }).catch((e) => setErr(e.message));
+    }).catch((e) => current() && setErr(e.message));
   };
   useEffect(load, [tenantId]);
 

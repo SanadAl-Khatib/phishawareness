@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { listCampaigns, createCampaign, updateCampaign, deleteCampaign } from "../api.js";
+import { useLatest } from "../hooks.js";
 
 const VECTORS = ["link_only", "credential_harvest", "attachment_download", "chatbot", "mixed"];
 const STATUSES = ["draft", "scheduled", "running", "completed", "halted"];
@@ -12,12 +13,17 @@ export default function ManageCampaigns({ tenantId }) {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
+  const [rowBusy, setRowBusy] = useState("");   // id of the campaign being changed
+  const latest = useLatest();
 
   const load = () => {
     setErr("");
-    listCampaigns(tenantId).then(setRows).catch((e) => setErr(e.message));
+    const current = latest();
+    return listCampaigns(tenantId)
+      .then((r) => current() && setRows(r))
+      .catch((e) => current() && setErr(e.message));
   };
-  useEffect(load, [tenantId]);
+  useEffect(() => { load(); }, [tenantId]);
 
   async function submit() {
     setBusy(true);
@@ -36,13 +42,15 @@ export default function ManageCampaigns({ tenantId }) {
   }
 
   async function setStatus(cid, status) {
-    try { await updateCampaign(tenantId, cid, { status }); load(); }
-    catch (e) { setErr(e.message); }
+    setRowBusy(cid); setErr("");
+    try { await updateCampaign(tenantId, cid, { status }); await load(); }
+    catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
   async function remove(cid, name) {
     if (!window.confirm(`Delete campaign "${name}" and its events? Scores refresh on Recompute.`)) return;
-    try { await deleteCampaign(tenantId, cid); load(); }
-    catch (e) { setErr(e.message); }
+    setRowBusy(cid); setErr("");
+    try { await deleteCampaign(tenantId, cid); await load(); }
+    catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
 
   return (
@@ -121,7 +129,8 @@ export default function ManageCampaigns({ tenantId }) {
                     )}
                   </td>
                   <td>
-                    <select className="inline" value={c.status} onChange={(e) => setStatus(c.id, e.target.value)}>
+                    <select className="inline" value={c.status} disabled={!!rowBusy}
+                            onChange={(e) => setStatus(c.id, e.target.value)}>
                       {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
                     </select>
                   </td>
@@ -129,7 +138,8 @@ export default function ManageCampaigns({ tenantId }) {
                   <td className="num dim">{c.events}</td>
                   <td className="dim mono" style={{ fontSize: 12 }}>{c.external_ref || "-"}</td>
                   <td className="actions">
-                    <button className="btn btn-xs btn-danger" onClick={() => remove(c.id, c.name)}>Delete</button>
+                    <button className="btn btn-xs btn-danger" disabled={!!rowBusy}
+                            onClick={() => remove(c.id, c.name)}>{rowBusy === c.id ? "..." : "Delete"}</button>
                   </td>
                 </tr>
               ))}

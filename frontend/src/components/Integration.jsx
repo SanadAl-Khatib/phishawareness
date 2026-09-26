@@ -5,6 +5,7 @@ import GoPhishControlPanel from "./integration/GoPhishControlPanel.jsx";
 import GoPhishSyncPanel from "./integration/GoPhishSyncPanel.jsx";
 import StatusPanel from "./integration/StatusPanel.jsx";
 import { Copy } from "./integration/util.jsx";
+import { useLatest } from "../hooks.js";
 
 // Defined at module level, not inside Integration: a component created during
 // render is a new type every render, so React would remount the row (and
@@ -40,10 +41,14 @@ export default function Integration({ tenantId, role }) {
   const [err, setErr] = useState("");
   const [revealed, setRevealed] = useState({}); // field -> value shown once
   const [busy, setBusy] = useState("");
+  const latest = useLatest();
 
   const load = () => {
     setErr("");
-    getIntegration(tenantId).then(setCfg).catch((e) => setErr(e.message));
+    const current = latest();
+    getIntegration(tenantId)
+      .then((c) => current() && setCfg(c))
+      .catch((e) => current() && setErr(e.message));
   };
   useEffect(load, [tenantId]);
 
