@@ -1,6 +1,10 @@
 # Direct dependencies. The pinned, hash-checked lock next to this file is
 # generated from it (audit M11) - edit this file, then re-run:
 #   uv pip compile requirements-dev.in --universal --python-version 3.12 --generate-hashes -o requirements-dev.txt
+# Regenerate the four locks in this order - each constrains the next:
+#   backend/requirements.txt, backend/requirements-dev.txt,
+#   portal/requirements.txt, portal/requirements-dev.txt
+# (CI runs backend/scripts/check_lock_versions.py to catch a mismatch).
 -r requirements.in
 -c requirements.txt
 -c ../backend/requirements-dev.txt

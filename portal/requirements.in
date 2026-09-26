@@ -3,6 +3,10 @@
 #   uv pip compile requirements.in --universal --python-version 3.12 --generate-hashes -o requirements.txt
 # Shared packages are held to the backend's versions: setup.ps1 installs
 # both into one virtual environment.
+# Regenerate the four locks in this order - each constrains the next:
+#   backend/requirements.txt, backend/requirements-dev.txt,
+#   portal/requirements.txt, portal/requirements-dev.txt
+# (CI runs backend/scripts/check_lock_versions.py to catch a mismatch).
 -c ../backend/requirements.txt
 fastapi
 uvicorn[standard]

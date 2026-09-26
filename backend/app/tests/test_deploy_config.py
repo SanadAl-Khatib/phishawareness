@@ -44,3 +44,26 @@ def test_the_api_is_local_by_default_and_proxy_aware():
     backend = _services()["backend"]
     assert backend["ports"] == ["${API_BIND:-127.0.0.1}:8000:8000"]
     assert backend["environment"]["FORWARDED_ALLOW_IPS"] == "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
+
+
+def test_backend_and_portal_locks_agree_on_shared_packages(tmp_path):
+    """Code review (4b-1): the portal's lock is installed into the backend's
+    environment, so a shared package locked at two versions would silently
+    change one. The check CI runs finds none - and does catch one."""
+    import importlib.util
+    import shutil
+    from pathlib import Path
+    script = Path(__file__).parents[2] / "scripts" / "check_lock_versions.py"
+    spec = importlib.util.spec_from_file_location("check_lock_versions", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.mismatches() == []
+
+    for lock in mod.LOCKS:
+        (tmp_path / lock).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(mod.ROOT / lock, tmp_path / lock)
+    portal = tmp_path / "portal" / "requirements.txt"
+    text = portal.read_text(encoding="utf-8")
+    pin = next(line for line in text.splitlines() if line.startswith("fastapi=="))
+    portal.write_text(text.replace(pin, "fastapi==0.0.1 \\"), encoding="utf-8")
+    assert any(p.startswith("fastapi:") for p in mod.mismatches(tmp_path))
