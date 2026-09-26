@@ -1,9 +1,11 @@
 """
-Portal middleware: security response headers + a small per-IP rate limit on the
-auth endpoints (credential brute-force guard).
+Portal middleware: security response headers + small rate limits on sign-in
+(per address) and on lesson heartbeats / exam answers (per person).
 """
 from __future__ import annotations
 
+import hashlib
+import re
 import time
 from collections import defaultdict
 
@@ -43,22 +45,53 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return resp
 
 
-_hits: dict[str, list[float]] = defaultdict(list)
-_LIMITED = ("/api/portal/auth/login", "/api/portal/auth/register",
-            "/api/portal/admin/auth/login")
+# Sign-in is limited per address. Lesson heartbeats and exam answers are
+# signed in, so they are counted per person (the token) - employees behind
+# one office NAT address would otherwise share a single budget (audit M14).
+_LOGIN = {"/api/portal/auth/login", "/api/portal/auth/register",
+          "/api/portal/admin/auth/login"}
+_TRAINING = re.compile(r"^/api/portal/assignments/[^/]+/(heartbeat|exam)$")
+_PRUNE_AT = 10_000
+_PRUNE_EVERY = 5.0
+_last_prune = 0.0
+
+_hits: dict[tuple[str, str], list[float]] = defaultdict(list)
 
 
 def _reset() -> None:
     _hits.clear()
 
 
+def _prune(now: float) -> None:
+    """Forget keys with no hit in the last minute."""
+    cutoff = now - 60.0
+    for key in [k for k, w in _hits.items() if not w or w[-1] <= cutoff]:
+        del _hits[key]
+
+
+def _bucket(request) -> tuple[str, str] | None:
+    path = request.url.path
+    ip = request.client.host if request.client else "unknown"
+    if path in _LOGIN:
+        return "login", ip
+    if _TRAINING.match(path):
+        token = request.headers.get("authorization") or ""
+        who = hashlib.sha256(token.encode()).hexdigest()[:24] if token else ip
+        return "training", who
+    return None
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
-        limit = settings.RATE_LIMIT_PER_MINUTE
-        if limit and request.url.path in _LIMITED:
-            ip = request.client.host if request.client else "unknown"
+        global _last_prune
+        limit = settings.rate_limit()
+        key = _bucket(request) if limit else None
+        if key:
             now = time.time()
-            w = _hits[ip]
+            if len(_hits) > _PRUNE_AT and now - _last_prune >= _PRUNE_EVERY:
+                _last_prune = now
+                _prune(now)
+            w = _hits[key]
             w[:] = [t for t in w if t > now - 60.0]
             if len(w) >= limit:
                 return JSONResponse(

@@ -61,7 +61,10 @@ class Settings:
     CORS_ORIGINS = os.getenv("PORTAL_CORS_ORIGINS", "")
     # Per-IP request cap per minute on the auth endpoints (0 = disabled;
     # set e.g. 30 in production to blunt credential brute-forcing).
-    RATE_LIMIT_PER_MINUTE = int(os.getenv("PORTAL_RATE_LIMIT_PER_MINUTE", "0"))
+    # Requests/minute: sign-in per address; lesson heartbeats + exam answers
+    # per person. Unset = 60 in production, off elsewhere; 0 disables (M14).
+    RATE_LIMIT_PER_MINUTE = (int(os.environ["PORTAL_RATE_LIMIT_PER_MINUTE"])
+                             if os.getenv("PORTAL_RATE_LIMIT_PER_MINUTE") else None)
     # Internal hosts the ticketing webhook may reach (public ones always
     # may): comma-separated names, ".zone" includes subdomains (audit H8).
     TICKET_HOST_ALLOWLIST = os.getenv("PORTAL_TICKET_HOST_ALLOWLIST", "")
@@ -71,6 +74,11 @@ class Settings:
 
     def is_production(self) -> bool:
         return (self.ENV or "").lower() in ("production", "prod")
+
+    def rate_limit(self) -> int:
+        if self.RATE_LIMIT_PER_MINUTE is not None:
+            return self.RATE_LIMIT_PER_MINUTE
+        return 60 if self.is_production() else 0
 
     def secret_is_default(self) -> bool:
         return self.SECRET_KEY == self._DEV_SECRET
