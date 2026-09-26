@@ -9,8 +9,10 @@ employee + admin single-page app and talks to PhishAwareness only over REST.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 
 from app.config import settings
+from app.logging_config import configure_logging
 from app.db import init_db, SessionLocal
 from app.seed import ensure_seed
 from app.crypto import ensure_secrets_encrypted
@@ -26,24 +29,52 @@ from app.routes_admin import router as admin_router
 from app.middleware import SecurityHeadersMiddleware, RateLimitMiddleware
 
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+log = logging.getLogger(__name__)
+
+
+# The last automatic sync, for /health (details go to the log, not there).
+_last_sync: dict = {"last_run": None, "ok": None, "synced": 0}
+
+
+def _sync_once() -> dict:
+    from app import remediation as rem
+    db = SessionLocal()
+    try:
+        return rem.sync_all(db)
+    finally:
+        db.close()
+
+
+async def run_auto_sync() -> None:
+    """One automatic sync. The sync makes blocking HTTP calls to
+    PhishAwareness, so it runs in a worker thread instead of stalling every
+    portal request; a failure is logged and reported, never swallowed
+    (audit H12)."""
+    _last_sync["last_run"] = datetime.now(timezone.utc).isoformat()
+    try:
+        out = await asyncio.to_thread(_sync_once)
+    except Exception:
+        log.exception("automatic sync failed")
+        _last_sync.update(ok=False, synced=0)
+        return
+    unreachable = sum(1 for r in out.get("results", [])
+                      if "pa_unreachable" in (r.get("actions") or []))
+    if unreachable:
+        log.warning("automatic sync: PhishAwareness unreachable for %d of %d users",
+                    unreachable, out.get("synced", 0))
+    _last_sync.update(ok=not unreachable, synced=out.get("synced", 0))
 
 
 async def _auto_sync_loop() -> None:
     """Background escalation loop (enabled only when AUTO_SYNC_SECONDS > 0)."""
-    from app import remediation as rem
     while True:
         await asyncio.sleep(max(30, settings.AUTO_SYNC_SECONDS))
-        db = SessionLocal()
-        try:
-            rem.sync_all(db)
-        except Exception:
-            pass
-        finally:
-            db.close()
+        await run_auto_sync()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_logging()
     init_db()
     db = SessionLocal()
     try:
@@ -85,8 +116,10 @@ app.add_middleware(
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": settings.APP_NAME,
-            "version": settings.VERSION}
+    out = {"status": "ok", "service": settings.APP_NAME, "version": settings.VERSION}
+    if settings.AUTO_SYNC_SECONDS > 0 or _last_sync["last_run"]:
+        out["auto_sync"] = dict(_last_sync)
+    return out
 
 
 app.include_router(employee_router)
