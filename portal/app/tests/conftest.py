@@ -7,6 +7,9 @@ import os
 from datetime import datetime, timedelta, timezone
 
 os.environ["PORTAL_DATABASE_URL"] = "sqlite://"
+# tokens signed with a 32+ byte key, as RFC 7518 recommends for HS256 (the
+# development default is shorter and PyJWT warns on every token)
+os.environ.setdefault("PORTAL_SECRET_KEY", "test-only-portal-jwt-key-0123456789abcdef")
 
 import pytest
 from fastapi.testclient import TestClient

@@ -31,9 +31,12 @@ def test_cors_not_wildcard():
     assert "http://localhost:5173" in origins
 
 
-def test_secret_guard_helpers():
+def test_secret_guard_helpers(monkeypatch):
     # production + default secret must be flagged (main.py fails fast on this)
-    assert settings.secret_is_default() is True  # dev default in the test env
+    monkeypatch.setattr(settings, "SECRET_KEY", settings._DEV_SECRET)
+    assert settings.secret_is_default() is True
+    monkeypatch.setattr(settings, "SECRET_KEY", "a-real-deployment-key-0123456789abcdef")
+    assert settings.secret_is_default() is False
     assert isinstance(settings.is_production(), bool)
 
 

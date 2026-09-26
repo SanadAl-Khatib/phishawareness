@@ -60,7 +60,7 @@ def test_jwt_without_exp_is_rejected(client):
 
 def test_jwt_wrong_key_is_rejected(client):
     forged = jwt.encode({"sub": "x", "role": "org_admin", "exp": 9999999999},
-                        "not-the-real-key", algorithm="HS256")
+                        "not-the-real-key-but-just-as-long-0123456789", algorithm="HS256")
     r = client.get("/api/v1/tenants/t/manage/employees",
                    headers={"Authorization": f"Bearer {forged}"})
     assert r.status_code == 401

@@ -231,14 +231,14 @@ def test_per_tenant_webhook_secret_enforced(client):
     # signed with the tenant's own secret -> accepted
     good = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
     r = client.post(f"/api/v1/integrations/gophish/webhook?tenant_id={tid}",
-                    data=raw, headers={"X-Gophish-Signature": good,
+                    content=raw, headers={"X-Gophish-Signature": good,
                                        "Content-Type": "application/json"})
     assert r.status_code == 200 and r.json()["status"] == "recorded"
 
     # signed with the wrong secret -> rejected (tenant secret now governs)
     bad = "sha256=" + hmac.new(b"not-the-secret", raw, hashlib.sha256).hexdigest()
     r = client.post(f"/api/v1/integrations/gophish/webhook?tenant_id={tid}",
-                    data=raw, headers={"X-Gophish-Signature": bad,
+                    content=raw, headers={"X-Gophish-Signature": bad,
                                        "Content-Type": "application/json"})
     assert r.status_code == 401
 
