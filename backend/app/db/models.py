@@ -320,7 +320,7 @@ class InteractionEvent(Base):
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
-    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), index=True, nullable=False)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), nullable=False)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"), index=True, nullable=False)
     event_type: Mapped[EventType] = mapped_column(
         Enum(EventType, native_enum=False, length=30), nullable=False)

@@ -161,6 +161,7 @@ REDUNDANT_INDEXES = {
     "ix_campaign_targets_tenant_id": ("campaign_targets", "tenant_id"),
     "ix_campaign_scores_campaign_id": ("campaign_scores", "campaign_id"),
     "ix_employee_scores_tenant_id": ("employee_scores", "tenant_id"),
+    "ix_interaction_events_campaign_id": ("interaction_events", "campaign_id"),
 }
 
 
@@ -176,7 +177,8 @@ def ensure_no_redundant_indexes(engine) -> None:
     with engine.begin() as conn:
         ddl_limits(conn)
         for name in present:
-            conn.execute(sa.text(f"DROP INDEX {name}"))
+            # IF EXISTS: two instances starting at once may both have seen it
+            conn.execute(sa.text(f"DROP INDEX IF EXISTS {name}"))
 
 
 def ensure_employee_lifecycle(engine) -> None:

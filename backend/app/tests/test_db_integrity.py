@@ -299,6 +299,7 @@ REDUNDANT_INDEXES = {                      # (table, column) each leads a compos
     "ix_campaign_targets_tenant_id": ("campaign_targets", "tenant_id"),
     "ix_campaign_scores_campaign_id": ("campaign_scores", "campaign_id"),
     "ix_employee_scores_tenant_id": ("employee_scores", "tenant_id"),
+    "ix_interaction_events_campaign_id": ("interaction_events", "campaign_id"),
 }
 
 
@@ -325,3 +326,30 @@ def test_startup_drops_the_redundant_indexes_from_an_older_database(tmp_path):
     left = {ix["name"] for t in REDUNDANT_INDEXES.values() for ix in inspect(eng).get_indexes(t[0])}
     assert not left & set(REDUNDANT_INDEXES)
     init_db(eng)                                   # and again: a no-op
+
+
+def test_alembic_upgrade_drops_them_and_matches_the_models(tmp_path, monkeypatch):
+    """Code review: the upgrade path itself (not only startup) drops them, and
+    the migrated schema has no drift from the models."""
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, inspect
+
+    from app.config import settings
+    url = f"sqlite:///{tmp_path / 'mig.db'}"
+    monkeypatch.setattr(settings, "DATABASE_URL", url)
+    cfg = Config(str(Path(__file__).parents[2] / "alembic.ini"))
+    command.upgrade(cfg, "a3b4c5d6e7f8")                 # the head before the drop
+    eng = create_engine(url)
+    tables = {t for t, _ in REDUNDANT_INDEXES.values()}
+
+    def present():
+        insp = inspect(eng)
+        return {ix["name"] for t in tables for ix in insp.get_indexes(t)} & set(REDUNDANT_INDEXES)
+    assert present() == set(REDUNDANT_INDEXES)
+    command.upgrade(cfg, "head")
+    assert present() == set()
+    command.check(cfg)                                   # raises on any drift
+    eng.dispose()
