@@ -63,7 +63,7 @@ def test_campaign_lists_cost_the_same_for_more_campaigns(client, path):
     for tid, h in (small, big):
         url = f"/api/v1/tenants/{tid}/{path}"
         assert len(client.get(url, headers=h).json()) in (2, 9)
-        cost.append(_selects(lambda: client.get(url, headers=h)))
+        cost.append(_selects(lambda url=url, h=h: client.get(url, headers=h)))
     assert cost[0] == cost[1], cost
 
 
@@ -80,7 +80,7 @@ def test_directory_sync_costs_the_same_for_more_people(client, monkeypatch):
         users = _directory(n)
         monkeypatch.setattr(entra, "fetch_users", lambda tenant, limit=None, u=users: u)
         url = f"/api/v1/tenants/{tid}/manage/integration/entra/sync"
-        cost.append(_selects(lambda: client.post(url, headers=h)))
+        cost.append(_selects(lambda url=url, h=h: client.post(url, headers=h)))
         with base.SessionLocal() as s:     # and it did its job
             assert s.query(m.Employee).filter(m.Employee.tenant_id == tid,
                                               m.Employee.email.like("%@dir.test")).count() == n

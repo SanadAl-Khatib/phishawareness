@@ -69,7 +69,8 @@ def test_seed_creates_demo_users(client):
 def test_full_flow_with_auth(client):
     body = _seed(client, n_employees=40, n_campaigns=6, seed=11)
     tid = body["tenant_id"]
-    oe, op = _creds(body, "operator"); tok = _token(client, oe, op)
+    oe, op = _creds(body, "operator")
+    tok = _token(client, oe, op)
 
     r = client.post(f"/api/v1/tenants/{tid}/recompute", headers=_auth(tok))
     assert r.status_code == 200 and r.json()["employees_scored"] == 40
@@ -107,7 +108,8 @@ def test_auth_required_and_role_enforced(client):
     tid = body["tenant_id"]
     assert client.post(f"/api/v1/tenants/{tid}/recompute").status_code == 401
     assert client.get(f"/api/v1/tenants/{tid}/dashboard/summary").status_code == 401
-    ve, vp = _creds(body, "dept_viewer"); vtok = _token(client, ve, vp)
+    ve, vp = _creds(body, "dept_viewer")
+    vtok = _token(client, ve, vp)
     assert client.post(f"/api/v1/tenants/{tid}/recompute",
                        headers=_auth(vtok)).status_code == 403
 
@@ -123,7 +125,8 @@ def test_dept_viewer_scoping(client):
                           headers=_auth(otok)).json()
     assert len({x["department"] for x in all_rows}) > 1
 
-    ve, vp = _creds(body, "dept_viewer"); vtok = _token(client, ve, vp)
+    ve, vp = _creds(body, "dept_viewer")
+    vtok = _token(client, ve, vp)
     v_rows = client.get(f"/api/v1/tenants/{tid}/dashboard/employees",
                         headers=_auth(vtok)).json()
     assert v_rows
@@ -138,7 +141,8 @@ def test_dept_viewer_scoping(client):
 def test_credential_fields_rejected(client):
     body = _seed(client, n_employees=3, n_campaigns=1, seed=1)
     tid = body["tenant_id"]
-    oe, op = _creds(body, "operator"); tok = _token(client, oe, op)
+    oe, op = _creds(body, "operator")
+    tok = _token(client, oe, op)
     bad = {"events": [{
         "campaign_id": "c", "employee_id": "e", "event_type": "submitted",
         "event_metadata": {"password": "hunter2"},
@@ -185,7 +189,8 @@ def test_ingest_events_audit_records_caller(client):
 def test_csv_ingest_rejects_credential_columns(client):
     body = _seed(client, n_employees=3, n_campaigns=1, seed=2)
     tid = body["tenant_id"]
-    oe, op = _creds(body, "operator"); tok = _token(client, oe, op)
+    oe, op = _creds(body, "operator")
+    tok = _token(client, oe, op)
     csv_bad = "campaign_id,employee_id,event_type,password\nc,e,clicked,hunter2\n"
     r = client.post(f"/api/v1/tenants/{tid}/events/csv",
                     files={"file": ("e.csv", io.BytesIO(csv_bad.encode()), "text/csv")},
@@ -214,7 +219,8 @@ def test_csv_ingest_rejects_credential_columns(client):
 def test_employees_filters_and_sorting(client):
     body = _seed(client, n_employees=30, n_campaigns=5, seed=21)
     tid = body["tenant_id"]
-    ae, ap = _creds(body, "org_admin"); H = _auth(_token(client, ae, ap))
+    ae, ap = _creds(body, "org_admin")
+    H = _auth(_token(client, ae, ap))
     client.post(f"/api/v1/tenants/{tid}/recompute", headers=H)
 
     # default: sorted by HRS desc (matches the column users read)

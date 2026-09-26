@@ -80,7 +80,7 @@ def test_decrypt_tampered_token_raises():
     tampered = ct[:-4] + "abcd"
     try:
         crypto.decrypt(tampered)
-        assert False, "expected CryptoError"
+        raise AssertionError("expected CryptoError")
     except crypto.CryptoError:
         pass
 

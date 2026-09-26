@@ -74,7 +74,7 @@ def test_the_portal_database_enforces_foreign_keys(client):
 # --- audit L1: protocol-relative links ---------------------------------------
 def test_the_sanitizer_drops_links_to_other_hosts_disguised_as_paths():
     from app.sanitize import sanitize_html
-    for href in ("//evil.example/x", "/\evil.example", "/\t/evil.example", " //evil.example"):
+    for href in ("//evil.example/x", "/\\evil.example", "/\t/evil.example", " //evil.example"):
         out = sanitize_html(f'<a href="{href}">x</a>')
         assert "evil" not in out, href
     assert 'href="/api/portal/policies"' in sanitize_html('<a href="/api/portal/policies">p</a>')

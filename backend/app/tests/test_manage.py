@@ -211,7 +211,8 @@ def test_user_management(client):
                        data={"username": "newop@corp.example", "password": newpw}).status_code == 200
 
     # change role
-    r = client.patch(f"{m}/users/{uid}", headers=_A(admin), json={"role": "dept_viewer", "department_scope": "IT"})
+    r = client.patch(f"{m}/users/{uid}", headers=_A(admin),
+                     json={"role": "dept_viewer", "department_scope": "IT"})
     assert r.status_code == 200 and r.json()["role"] == "dept_viewer"
 
     # delete
@@ -228,10 +229,10 @@ def test_csv_export_scoped(client):
 
     r = client.get(f"/api/v1/tenants/{tid}/manage/export/employees.csv", headers=_A(op))
     assert r.status_code == 200 and "text/csv" in r.headers["content-type"]
-    op_lines = [l for l in r.text.splitlines() if l.strip()]
+    op_lines = [line for line in r.text.splitlines() if line.strip()]
 
     r = client.get(f"/api/v1/tenants/{tid}/manage/export/employees.csv", headers=_A(vt))
-    v_lines = [l for l in r.text.splitlines() if l.strip()]
+    v_lines = [line for line in r.text.splitlines() if line.strip()]
     # departmental viewer's export is scoped (fewer or equal rows), Finance only
     assert len(v_lines) <= len(op_lines)
     for row in v_lines[1:]:

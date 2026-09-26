@@ -127,7 +127,7 @@ def test_a_rotated_key_still_reads_secrets_saved_under_the_old_one(monkeypatch):
         tid = t.id
     monkeypatch.setattr(settings, "ENCRYPTION_KEY", new)
     with Session(base.engine) as s, pytest.raises(crypto.CryptoError):
-        s.get(m.Tenant, tid).gophish_api_key            # old key forgotten: unreadable
+        _ = s.get(m.Tenant, tid).gophish_api_key        # old key forgotten: unreadable
     monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", old)
     with Session(base.engine) as s:
         t = s.get(m.Tenant, tid)

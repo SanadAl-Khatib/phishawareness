@@ -67,7 +67,9 @@ def _events_of(emp_id):
 
 
 def test_beacon_records_metadata(client):
-    body = _seed(client); tid = body["tenant_id"]; H = _admin(client, body)
+    body = _seed(client)
+    tid = body["tenant_id"]
+    H = _admin(client, body)
     rid, emp = _bind_recipient(client, tid, H)
     r = client.post(
         f"/api/v1/integrations/beacon/events?tenant_id={tid}",
@@ -85,7 +87,9 @@ def test_beacon_records_metadata(client):
 
 
 def test_beacon_rejects_credential_field(client):
-    body = _seed(client, seed=10); tid = body["tenant_id"]; H = _admin(client, body)
+    body = _seed(client, seed=10)
+    tid = body["tenant_id"]
+    H = _admin(client, body)
     rid, _ = _bind_recipient(client, tid, H, ref="gp-cred", rid="ridCred1")
     # a password field smuggled into an event -> 422 (extra field forbidden)
     r = client.post(
@@ -116,7 +120,8 @@ def test_beacon_unknown_rid_gets_the_same_answer(client):
     # The endpoint is public (its token sits in the landing page), so it must
     # not reveal which recipients exist: an unknown rid is answered exactly
     # like a known one, and nothing is recorded for anyone.
-    body = _seed(client, seed=11); tid = body["tenant_id"]
+    body = _seed(client, seed=11)
+    tid = body["tenant_id"]
     r = client.post(
         f"/api/v1/integrations/beacon/events?tenant_id={tid}",
         json={"rid": "ghostRid", "events": [{"type": "clicked"}]})
@@ -124,7 +129,9 @@ def test_beacon_unknown_rid_gets_the_same_answer(client):
 
 
 def test_org_and_employee_trend(client):
-    body = _seed(client, seed=12); tid = body["tenant_id"]; H = _admin(client, body)
+    body = _seed(client, seed=12)
+    tid = body["tenant_id"]
+    H = _admin(client, body)
     client.post(f"/api/v1/tenants/{tid}/recompute", headers=H)
 
     ot = client.get(f"/api/v1/tenants/{tid}/dashboard/trend?weeks=6", headers=H)
@@ -162,12 +169,14 @@ def _count_queries(fn):
 def test_trend_cost_does_not_grow_with_the_number_of_points(client):
     """Audit H17: every trend point used to re-read and re-score the whole
     tenant - up to 52 times in one request. The tenant is read once now."""
-    body = _seed(client, seed=21); tid = body["tenant_id"]; H = _admin(client, body)
+    body = _seed(client, seed=21)
+    tid = body["tenant_id"]
+    H = _admin(client, body)
     emp = client.get(f"/api/v1/tenants/{tid}/manage/employees", headers=H).json()[0]
     for path in ("trend", f"employees/{emp['id']}/trend"):
         url = f"/api/v1/tenants/{tid}/dashboard/{path}"
-        few = _count_queries(lambda: client.get(url + "?weeks=2", headers=H))
-        many = _count_queries(lambda: client.get(url + "?weeks=40", headers=H))
+        few = _count_queries(lambda url=url: client.get(url + "?weeks=2", headers=H))
+        many = _count_queries(lambda url=url: client.get(url + "?weeks=40", headers=H))
         assert many == few, (path, few, many)
 
 
@@ -176,7 +185,9 @@ def test_trend_points_only_count_what_had_happened_by_then(client):
     - at full weight, as their age clamps to zero - so a failure from
     yesterday showed up weeks back and the line wasn't history."""
     from datetime import datetime, timedelta, timezone
-    body = _seed(client, seed=33); tid = body["tenant_id"]; H = _admin(client, body)
+    body = _seed(client, seed=33)
+    tid = body["tenant_id"]
+    H = _admin(client, body)
     client.post(f"/api/v1/tenants/{tid}/recompute", headers=H)
     emp = client.get(f"/api/v1/tenants/{tid}/dashboard/employees?sort=hrs&order=asc",
                      headers=H).json()[0]
@@ -210,7 +221,9 @@ def test_an_employee_trend_scores_only_that_employee(client, monkeypatch):
     at every point. Each person is scored on their own, so it loads them
     only - one score per point."""
     from app.scoring import service
-    body = _seed(client, seed=44); tid = body["tenant_id"]; H = _admin(client, body)
+    body = _seed(client, seed=44)
+    tid = body["tenant_id"]
+    H = _admin(client, body)
     emp = client.get(f"/api/v1/tenants/{tid}/manage/employees", headers=H).json()[0]
     calls = []
     real = service.score_employee

@@ -245,8 +245,10 @@ def test_gophish_pickers_and_group_from_roster(client, monkeypatch):
 
     pages = client.get(f"{m}/integration/gophish/pages", headers=_A(op)).json()
     assert any(p["name"] == "Login Clone" and p["capture_passwords"] for p in pages)
-    assert client.get(f"{m}/integration/gophish/templates", headers=_A(op)).json()[0]["name"] == "IT Password Reset"
-    assert client.get(f"{m}/integration/gophish/smtp", headers=_A(op)).json()[0]["from_address"] == "it@acme.io"
+    templates = client.get(f"{m}/integration/gophish/templates", headers=_A(op)).json()
+    assert templates[0]["name"] == "IT Password Reset"
+    smtp = client.get(f"{m}/integration/gophish/smtp", headers=_A(op)).json()
+    assert smtp[0]["from_address"] == "it@acme.io"
 
     r = client.post(f"{m}/integration/gophish/groups/from-roster", headers=_A(op),
                     json={"name": "All Staff"})
