@@ -51,8 +51,12 @@ async def run_auto_sync() -> None:
     portal request; a failure is logged and reported, never swallowed
     (audit H12)."""
     _last_sync["last_run"] = datetime.now(timezone.utc).isoformat()
+    from app import remediation as rem
     try:
         out = await asyncio.to_thread(_sync_once)
+    except rem.SyncBusy:
+        log.info("automatic sync skipped: a sync is already running")
+        return
     except Exception:
         log.exception("automatic sync failed")
         _last_sync.update(ok=False, synced=0)
@@ -118,7 +122,8 @@ app.add_middleware(
 def health():
     out = {"status": "ok", "service": settings.APP_NAME, "version": settings.VERSION}
     if settings.AUTO_SYNC_SECONDS > 0 or _last_sync["last_run"]:
-        out["auto_sync"] = dict(_last_sync)
+        # time and outcome only - no counts on a public endpoint
+        out["auto_sync"] = {"last_run": _last_sync["last_run"], "ok": _last_sync["ok"]}
     return out
 
 

@@ -15,7 +15,8 @@ it on a schedule).
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+import threading
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -25,6 +26,17 @@ from app import ticket
 from app.config import settings
 
 log = logging.getLogger(__name__)
+
+# One sync at a time: two overlapping ones (a double click, two admins, a
+# manual sync during the automatic one) could both escalate the same person
+# and send duplicate tickets.
+_SYNC_LOCK = threading.Lock()
+# A failed in-person escalation is retried at most this often (M2).
+_ESCALATION_RETRY = timedelta(hours=1)
+
+
+class SyncBusy(Exception):
+    """Another sync is running."""
 
 _BAND_RANK = {"Low": 0, "Moderate": 1, "High": 2, "Critical": 3}
 
@@ -172,17 +184,21 @@ def _default_policy_module(db):
             .order_by(m.Module.level).first())
 
 
+def _policy_module(db, policy):
+    mod = None
+    if policy.remediation_module_key:
+        mod = (db.query(m.Module)
+               .filter_by(key=policy.remediation_module_key, active=True).first())
+    return mod or _default_policy_module(db)
+
+
 def on_policy_created(db, policy) -> int:
     """A new policy (or version) is uploaded: everyone must acknowledge it, and
     (if configured) everyone is assigned a remediation module to re-train."""
     if not policy.triggers_remediation:
         db.commit()
         return 0
-    mod = None
-    if policy.remediation_module_key:
-        mod = (db.query(m.Module)
-               .filter_by(key=policy.remediation_module_key, active=True).first())
-    mod = mod or _default_policy_module(db)
+    mod = _policy_module(db, policy)
     n = 0
     if mod:
         for user in db.query(m.PortalUser).filter(
@@ -221,10 +237,10 @@ def _next_remediation_module(db, user):
 # ticket went out (or ticketing is off); otherwise nothing changes locally
 # and the next sync tries again - it used to be recorded regardless, so a
 # failed flag or ticket was never retried (audit M2).
-def _escalate_inperson(db, user, days: int) -> bool:
+def _escalate_inperson(db, user, days: int, pa_flagged: bool = False) -> bool:
     reason = (f"Stuck {user.last_band} for {days} days despite automated "
               f"remediation (HRS {user.last_hrs}).")
-    if user.pa_employee_id:
+    if user.pa_employee_id and not pa_flagged:
         try:
             pa.set_inperson_flag(db, user.pa_employee_id, True, reason)
         except pa.PAError as e:
@@ -272,15 +288,15 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     if sig.get("active") is False:
         if user.status != m.STATUS_DEPARTED:
             user.status = m.STATUS_DEPARTED
-            user.inperson_escalated = False
             user.elevated_since = None
+            user.escalation_attempted_at = None
             res["actions"].append("departed")
         user.last_synced_at = now
         db.commit()
         res.update(status=user.status)
         return res
     if user.status == m.STATUS_DEPARTED:
-        user.status = m.STATUS_ACTIVE if user.onboarded_at else m.STATUS_ONBOARDING
+        _return(db, user)
         res["actions"].append("returned")
 
     prev_camps = user.last_campaigns_scored
@@ -306,12 +322,23 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
             user.elevated_since = now
         days = (now - _aware(user.elevated_since)).days
         if days >= inperson_days(db) and not user.inperson_escalated:
-            done = _escalate_inperson(db, user, days)
-            res["actions"].append("inperson_escalated" if done else "inperson_pending")
+            last = user.escalation_attempted_at
+            if last is not None and now - _aware(last) < _ESCALATION_RETRY:
+                res["actions"].append("inperson_pending")        # not every sync
+            else:
+                user.escalation_attempted_at = now
+                done = _escalate_inperson(
+                    db, user, days, pa_flagged=bool(sig.get("needs_inperson_awareness")))
+                if done:
+                    user.escalation_attempted_at = None
+                res["actions"].append("inperson_escalated" if done else "inperson_pending")
     else:
         if user.elevated_since is not None:
             user.elevated_since = None
-        if user.inperson_escalated:
+        user.escalation_attempted_at = None
+        # PhishAwareness's own flag counts too: it can be set without a local
+        # escalation (the ticket failed) or survive a departure (review of M2)
+        if user.inperson_escalated or sig.get("needs_inperson_awareness"):
             done = _deescalate_inperson(db, user)
             res["actions"].append("inperson_cleared" if done else "inperson_clear_pending")
 
@@ -321,7 +348,32 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     return res
 
 
+def _return(db, user) -> None:
+    """Someone who left is back: catch up on policies that asked for
+    re-training while they were away, and resume any open work."""
+    acked = {a.policy_id for a in db.query(m.PolicyAck).filter_by(user_id=user.id)}
+    for policy in db.query(m.Policy).filter_by(active=True, triggers_remediation=True):
+        mod = _policy_module(db, policy) if policy.id not in acked else None
+        if mod:
+            assign(db, user, mod, m.REASON_POLICY)
+    open_rem = [a for a in outstanding_assignments(db, user)
+                if a.reason in (m.REASON_FAILURE, m.REASON_POLICY, m.REASON_ESCALATION)]
+    if not user.onboarded_at:
+        user.status = m.STATUS_ONBOARDING
+    else:
+        user.status = m.STATUS_REMEDIATION if open_rem else m.STATUS_ACTIVE
+
+
 def sync_all(db, now: datetime | None = None) -> dict:
+    if not _SYNC_LOCK.acquire(blocking=False):
+        raise SyncBusy()
+    try:
+        return _sync_all(db, now)
+    finally:
+        _SYNC_LOCK.release()
+
+
+def _sync_all(db, now: datetime | None = None) -> dict:
     now = now or _now()
     users = db.query(m.PortalUser).all()
     results = [sync_user(db, u, now) for u in users]

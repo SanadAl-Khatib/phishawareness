@@ -119,9 +119,12 @@ def client():
 
 @pytest.fixture(autouse=True)
 def _no_dns(monkeypatch):
-    """No real DNS lookups in tests; a test that needs one sets its answer."""
+    """No real DNS lookups in tests: every name resolves to one public
+    address; a test that needs another answer sets it."""
+    import ipaddress
     from app import outbound
-    monkeypatch.setattr(outbound, "_addresses", lambda host: set())
+    monkeypatch.setattr(outbound, "_addresses",
+                        lambda host: {ipaddress.ip_address("93.184.216.34")})
 
 
 @pytest.fixture

@@ -65,6 +65,11 @@ def _patch_schema() -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE assignments ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0")
 
+        ucols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_users)")}
+        if ucols and "escalation_attempted_at" not in ucols:
+            conn.exec_driver_sql(
+                "ALTER TABLE portal_users ADD COLUMN escalation_attempted_at DATETIME")
+
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN pa_service_token TEXT")

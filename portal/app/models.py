@@ -46,6 +46,8 @@ REASON_FAILURE = "phishing_failure"
 REASON_POLICY = "new_policy"
 REASON_ESCALATION = "escalation"
 REASON_MANUAL = "manual"
+REASONS = (REASON_ONBOARDING, REASON_FAILURE, REASON_POLICY, REASON_ESCALATION, REASON_MANUAL)
+KINDS = (KIND_ONBOARDING, KIND_REMEDIATION, KIND_POLICY)
 
 
 class PortalUser(Base):
@@ -67,6 +69,9 @@ class PortalUser(Base):
     last_campaigns_scored: Mapped[int] = mapped_column(Integer, default=0)
     elevated_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     inperson_escalated: Mapped[bool] = mapped_column(Boolean, default=False)
+    # set while an in-person escalation is waiting to be retried (M2)
+    escalation_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
     onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

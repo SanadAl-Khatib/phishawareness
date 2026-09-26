@@ -50,7 +50,7 @@ def test_the_sync_runs_off_the_event_loop(client, monkeypatch):
     asyncio.run(go())
     assert seen["thread"] is not seen["loop_thread"]
     health = client.get("/health").json()["auto_sync"]
-    assert health["ok"] is True and health["synced"] == 3
+    assert health["ok"] is True and "synced" not in health     # no counts in public
 
 
 def test_unreachable_phishawareness_is_not_reported_as_healthy(client, monkeypatch):

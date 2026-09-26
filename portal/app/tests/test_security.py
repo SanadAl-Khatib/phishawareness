@@ -139,3 +139,87 @@ def test_the_spa_has_no_inline_event_handlers():
         text = (static / name).read_text(encoding="utf-8")
         assert not re.search(r"\son[a-z]+\s*=\s*[\"']", text), name
         assert "javascript:" not in text, name
+
+
+
+# --- Phase 3b security review follow-ups ------------------------------------
+def _admin_tok(client):
+    return client.post("/api/portal/admin/auth/login",
+                       json={"email": "a@acme.test", "password": "x"}).json()["access_token"]
+
+
+def _employee_id(client, atok, email="h@acme.test"):
+    from app.tests.conftest import auth
+    client.post("/api/portal/auth/register", json={
+        "email": email, "password": "secret1", "full_name": "H", "department": "D",
+        "job_title": "J"})
+    rows = client.get("/api/portal/admin/employees", headers=auth(atok)).json()
+    return next(r["id"] for r in rows if r["email"] == email)
+
+
+def test_assignment_reasons_are_a_fixed_list(client, fake_pa):
+    # an operator stored HTML in `reason` that the SPA printed unescaped - with
+    # the delegated click listener, a hidden overlay that re-saved the settings
+    from app.tests.conftest import auth
+    atok = _admin_tok(client)
+    uid = _employee_id(client, atok)
+    key = client.get("/api/portal/admin/modules", headers=auth(atok)).json()[0]["key"]
+    bad = '<div data-act="Adm.saveSettings" style="position:fixed;inset:0"></div>'
+    r = client.post(f"/api/portal/admin/employees/{uid}/assign", headers=auth(atok),
+                    json={"module_key": key, "reason": bad})
+    assert r.status_code == 422
+    r = client.post(f"/api/portal/admin/employees/{uid}/assign", headers=auth(atok),
+                    json={"module_key": key, "reason": "manual"})
+    assert r.status_code == 200, r.text
+
+
+def test_module_kind_and_key_are_validated(client, fake_pa):
+    from app.tests.conftest import auth
+    atok = _admin_tok(client)
+    base = {"title": "T", "content_html": "<p>x</p>", "questions": []}
+    assert client.post("/api/portal/admin/modules", headers=auth(atok), json={
+        **base, "key": "ok-key", "kind": "<img src=https://x.example/p>"}).status_code == 422
+    assert client.post("/api/portal/admin/modules", headers=auth(atok), json={
+        **base, "key": "a<b", "kind": "remediation"}).status_code == 422
+    assert client.post("/api/portal/admin/modules", headers=auth(atok), json={
+        **base, "key": "fine-key-1", "kind": "remediation"}).status_code == 200
+
+
+def test_the_spa_escapes_and_only_runs_its_own_actions():
+    import re
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+    for raw in ("${a.reason}", "${m.kind}", "${m.key}", "}[a.reason]||a.reason"):
+        assert raw not in js, raw
+    assert re.findall(r'data-n="\$\{NONCE\}" data-act="', js)
+    # every action attribute carries the nonce (selectors like [data-act=...] aside)
+    assert not re.findall(r'(?<!\[)(?<!data-n="\$\{NONCE\}" )data-act="', js)
+    assert "el.dataset.n !== NONCE" in js
+
+
+def test_the_csp_forbids_forms_and_remote_images(client):
+    csp = client.get("/health").headers["content-security-policy"]
+    assert "form-action 'none'" in csp
+    img = next(d for d in csp.split(";") if d.strip().startswith("img-src"))
+    assert "https:" not in img
+
+
+def test_video_urls_are_parsed_like_a_browser_would():
+    from app.sanitize import safe_video_embed
+    assert safe_video_embed("https://evil.example\\@www.youtube.com/embed/x") is None
+    assert safe_video_embed("https://user@www.youtube.com/embed/x") is None
+    assert safe_video_embed("https://www.youtube.com/watch?v=x") is None
+    assert safe_video_embed("https://www.youtube.com/embed/x") == "https://www.youtube.com/embed/x"
+    assert safe_video_embed("https://player.vimeo.com/video/1") == "https://player.vimeo.com/video/1"
+
+
+def test_training_cannot_be_assigned_to_someone_who_left(client, fake_pa):
+    from app.tests.conftest import auth
+    atok = _admin_tok(client)
+    uid = _employee_id(client, atok, "gone@acme.test")
+    fake_pa.emps["gone@acme.test"]["active"] = False
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    key = client.get("/api/portal/admin/modules", headers=auth(atok)).json()[0]["key"]
+    r = client.post(f"/api/portal/admin/employees/{uid}/assign", headers=auth(atok),
+                    json={"module_key": key})
+    assert r.status_code == 409

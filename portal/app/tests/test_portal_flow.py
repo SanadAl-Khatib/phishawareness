@@ -197,6 +197,8 @@ def _ticketing(client, atok, monkeypatch, status):
 
 
 def test_escalation_waits_until_phishawareness_takes_the_flag(client, fake_pa, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    now = _clock_at(monkeypatch, datetime(2027, 1, 4, 9, tzinfo=timezone.utc))
     tok = _onboard(client, fake_pa)
     set_setting(inperson_after_days=0)
     atok = _admin_token(client)
@@ -211,13 +213,16 @@ def test_escalation_waits_until_phishawareness_takes_the_flag(client, fake_pa, m
     assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is False
     assert sent == []                                  # no ticket for a half-done escalation
     monkeypatch.setattr(pa, "set_inperson_flag", real)
-    client.post("/api/portal/admin/sync", headers=auth(atok))    # retried next sync
+    now["t"] += timedelta(hours=2)
+    client.post("/api/portal/admin/sync", headers=auth(atok))    # retried after the backoff
     assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is True
     assert fake_pa.emps["alice@acme.test"]["needs_inperson_awareness"] is True
     assert len(sent) == 1
 
 
 def test_a_failed_ticket_is_retried_not_forgotten(client, fake_pa, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    now = _clock_at(monkeypatch, datetime(2027, 1, 4, 9, tzinfo=timezone.utc))
     tok = _onboard(client, fake_pa)
     set_setting(inperson_after_days=0)
     atok = _admin_token(client)
@@ -227,6 +232,7 @@ def test_a_failed_ticket_is_retried_not_forgotten(client, fake_pa, monkeypatch):
     client.post("/api/portal/admin/sync", headers=auth(atok))
     assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is False
     status["code"] = 201
+    now["t"] += timedelta(hours=2)
     client.post("/api/portal/admin/sync", headers=auth(atok))
     assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is True
     assert len(sent) == 2
@@ -268,3 +274,75 @@ def test_a_departed_person_is_closed_in_the_portal(client, fake_pa, monkeypatch)
     fake_pa.emps["alice@acme.test"]["active"] = True          # rehired
     client.post("/api/portal/admin/sync", headers=auth(atok))
     assert client.get("/api/portal/me", headers=auth(tok)).json()["status"] != "departed"
+
+
+# --- Phase 3b review follow-ups ----------------------------------------------
+def _clock_at(monkeypatch, start):
+    from app import remediation as rem
+    now = {"t": start}
+    monkeypatch.setattr(rem, "_now", lambda: now["t"])
+    return now
+
+
+def test_phishawareness_is_unflagged_once_the_risk_drops_even_after_a_failed_ticket(
+        client, fake_pa, monkeypatch):
+    _onboard(client, fake_pa)
+    set_setting(inperson_after_days=0)
+    atok = _admin_token(client)
+    _ticketing(client, atok, monkeypatch, {"code": 500})
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1)
+    client.post("/api/portal/admin/sync", headers=auth(atok))     # PA flagged, ticket failed
+    assert fake_pa.emps["alice@acme.test"]["needs_inperson_awareness"] is True
+    fake_pa.set_state("alice@acme.test", hrs=10, band="Low")
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    assert fake_pa.emps["alice@acme.test"]["needs_inperson_awareness"] is False
+
+
+def test_a_pending_escalation_is_retried_hourly_and_shown(client, fake_pa, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    now = _clock_at(monkeypatch, datetime(2027, 1, 4, 9, tzinfo=timezone.utc))
+    _onboard(client, fake_pa)
+    set_setting(inperson_after_days=0)
+    atok = _admin_token(client)
+    sent = _ticketing(client, atok, monkeypatch, {"code": 401})
+    flags = []
+    real = pa.set_inperson_flag
+    monkeypatch.setattr(pa, "set_inperson_flag",
+                        lambda db, pid, on, reason=None: flags.append(on) or real(db, pid, on, reason))
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1)
+    for _ in range(5):
+        client.post("/api/portal/admin/sync", headers=auth(atok))
+    assert len(sent) == 1 and flags == [True]               # no retry storm
+    ov = client.get("/api/portal/admin/overview", headers=auth(atok)).json()
+    assert [p["email"] for p in ov["pending_escalations"]] == ["alice@acme.test"]
+    now["t"] += timedelta(hours=1, minutes=1)
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    assert len(sent) == 2 and flags == [True]               # PA already has the flag
+
+
+def test_only_one_sync_runs_at_a_time(client, fake_pa):
+    from app import remediation as rem
+    atok = _admin_token(client)
+    assert rem._SYNC_LOCK.acquire(blocking=False)
+    try:
+        assert client.post("/api/portal/admin/sync", headers=auth(atok)).status_code == 409
+    finally:
+        rem._SYNC_LOCK.release()
+    assert client.post("/api/portal/admin/sync", headers=auth(atok)).status_code == 200
+
+
+def test_a_returning_person_resumes_open_work(client, fake_pa, monkeypatch):
+    tok = _onboard(client, fake_pa)
+    atok = _admin_token(client)
+    fake_pa.emps["alice@acme.test"]["active"] = False
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    r = client.post("/api/portal/admin/policies", headers=auth(atok), json={
+        "title": "New rule", "body": "<p>x</p>", "triggers_remediation": True})
+    assert r.status_code == 200, r.text
+    fake_pa.emps["alice@acme.test"]["active"] = True
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    me = client.get("/api/portal/me", headers=auth(tok)).json()
+    assert me["status"] == "remediation"
+    reasons = {a["reason"] for a in client.get("/api/portal/assignments", headers=auth(tok)).json()
+               if a["status"] != "completed"}
+    assert "new_policy" in reasons

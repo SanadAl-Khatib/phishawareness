@@ -80,3 +80,43 @@ def test_redirects_are_never_followed(client, fake_pa, monkeypatch):
                json={"enabled": True, "webhook_url": "https://tickets.example/hook"})
     client.post("/api/portal/admin/ticket-config/test", headers=auth(tok))
     assert seen.get("follow_redirects") is False
+
+
+def test_a_name_that_does_not_resolve_is_refused_unless_listed(monkeypatch):
+    # behind an HTTP proxy the proxy would resolve it - maybe to an internal host
+    monkeypatch.setattr(outbound, "_addresses", lambda host: set())
+    with pytest.raises(outbound.HostNotAllowed):
+        outbound.check_webhook_url("https://jira.internal.example/hook")
+    monkeypatch.setattr(settings, "TICKET_HOST_ALLOWLIST", "jira.internal.example")
+    assert outbound.check_webhook_url("https://jira.internal.example/hook")
+
+
+def test_the_webhook_ignores_proxy_settings(client, fake_pa, monkeypatch):
+    from app import ticket
+    seen = {}
+
+    class R:
+        status_code, text = 201, "ok"
+    monkeypatch.setattr(ticket.httpx, "post", lambda url, **kw: seen.update(kw) or R())
+    tok = _admin(client)
+    client.put("/api/portal/admin/ticket-config", headers=auth(tok),
+               json={"enabled": True, "webhook_url": "https://tickets.example/hook"})
+    client.post("/api/portal/admin/ticket-config/test", headers=auth(tok))
+    assert seen.get("trust_env") is False
+
+
+
+def test_a_non_ascii_host_is_checked_as_the_request_will_send_it(monkeypatch):
+    # getaddrinfo (IDNA 2003) and httpx (IDNA 2008) spell some names
+    # differently; the check must resolve the name httpx will connect to
+    def answer(host):
+        internal = host.startswith("xn--")
+        return {ipaddress.ip_address("10.0.0.9" if internal else "93.184.216.34")}
+    monkeypatch.setattr(outbound, "_addresses", answer)
+    with pytest.raises(outbound.HostNotAllowed):
+        outbound.check_webhook_url("http://stra\u00dfe.example/hook")
+
+
+def test_nat64_addresses_are_judged_by_the_address_inside(monkeypatch):
+    with pytest.raises(outbound.HostNotAllowed):
+        outbound.check_webhook_url("http://[64:ff9b::a9fe:a9fe]/latest")

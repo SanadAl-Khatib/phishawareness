@@ -1,4 +1,9 @@
 /* Awareness & Remediation Portal - single-page app (vanilla JS). */
+// A random token per page load: every action attribute the app builds
+// carries it, and the click listener ignores any that doesn't.
+const NONCE = Array.from(crypto.getRandomValues(new Uint8Array(12)),
+                         (b) => b.toString(16).padStart(2, '0')).join('');
+
 const App = (() => {
   const K = { emp: 'portal_emp_token', adm: 'portal_admin_token', admMeta: 'portal_admin_meta' };
   const state = { mode: null, empToken: null, adminToken: null, empUser: null, admin: null };
@@ -44,11 +49,11 @@ const App = (() => {
     state.mode=null; setChrome();
     view().innerHTML = `
       <div class="choose">
-        <div class="card" data-act="App.enter" data-args='["employee"]'>
+        <div class="card" data-n="${NONCE}" data-act="App.enter" data-args='["employee"]'>
           <h2>I'm an employee</h2>
           <p class="muted">Do your training, take exams, and acknowledge policies.</p>
         </div>
-        <div class="card" data-act="App.enter" data-args='["admin"]'>
+        <div class="card" data-n="${NONCE}" data-act="App.enter" data-args='["admin"]'>
           <h2>I'm an administrator</h2>
           <p class="muted">Manage training, policies, results and escalations.</p>
         </div>
@@ -82,18 +87,18 @@ const Emp = (() => {
     App.view().innerHTML = `
       <div class="card" style="max-width:440px;margin:6vh auto">
         <div class="tabs">
-          <div class="tab ${tab==='login'?'active':''}" data-act="Emp.authScreen" data-args='["login"]'>Sign in</div>
-          <div class="tab ${tab==='register'?'active':''}" data-act="Emp.authScreen" data-args='["register"]'>Create account</div>
+          <div class="tab ${tab==='login'?'active':''}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Sign in</div>
+          <div class="tab ${tab==='register'?'active':''}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["register"]'>Create account</div>
         </div>
         ${tab==='login'?loginForm():registerForm()}
-        <p class="small muted center" style="margin-top:14px"><a data-act="App.landing"><- back</a></p>
+        <p class="small muted center" style="margin-top:14px"><a data-n="${NONCE}" data-act="App.landing"><- back</a></p>
       </div>`;
   }
   const loginForm=()=>`
     <label>Work email</label><input id="le" type="email" placeholder="you@company.com">
     <label>Password</label><input id="lp" type="password">
     <div class="spacer"></div>
-    <button class="primary" style="width:100%" data-act="Emp.doLogin">Sign in</button>`;
+    <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Emp.doLogin">Sign in</button>`;
   const registerForm=()=>`
     <label>Full name</label><input id="rn" placeholder="Jane Doe">
     <label>Work email</label><input id="re" type="email" placeholder="you@company.com">
@@ -103,7 +108,7 @@ const Emp = (() => {
     </div>
     <label>Password (min 6)</label><input id="rp" type="password">
     <div class="spacer"></div>
-    <button class="primary" style="width:100%" data-act="Emp.doRegister">Create account &amp; start training</button>`;
+    <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Emp.doRegister">Create account &amp; start training</button>`;
 
   async function doLogin(){
     try{
@@ -159,9 +164,9 @@ const Emp = (() => {
         <div class="stat grow"><div class="l">Outstanding</div><div class="n">${me.outstanding_count}</div></div>
       </div>
       <div class="tabs">
-        <div class="tab ${tab==='training'?'active':''}" data-act="Emp.render" data-args='["training"]'>My training</div>
-        <div class="tab ${tab==='policies'?'active':''}" data-act="Emp.render" data-args='["policies"]'>Policies ${me.unacked_policies?`<span class="pill">${me.unacked_policies}</span>`:''}</div>
-        <div class="tab ${tab==='history'?'active':''}" data-act="Emp.showHistory">History</div>
+        <div class="tab ${tab==='training'?'active':''}" data-n="${NONCE}" data-act="Emp.render" data-args='["training"]'>My training</div>
+        <div class="tab ${tab==='policies'?'active':''}" data-n="${NONCE}" data-act="Emp.render" data-args='["policies"]'>Policies ${me.unacked_policies?`<span class="pill">${me.unacked_policies}</span>`:''}</div>
+        <div class="tab ${tab==='history'?'active':''}" data-n="${NONCE}" data-act="Emp.showHistory">History</div>
       </div>
       <div id="empbody"></div>`;
     if(tab==='training') renderTraining();
@@ -176,14 +181,14 @@ const Emp = (() => {
     items.sort((a,b)=>(order[a.status]-order[b.status]));
     body.innerHTML = items.map(a=>{
       const m=a.module||{}; const done=a.status==='completed';
-      const reason={onboarding:'Onboarding',phishing_failure:'After a phishing failure',new_policy:'New policy',escalation:'Escalation',manual:'Assigned'}[a.reason]||a.reason;
+      const reason={onboarding:'Onboarding',phishing_failure:'After a phishing failure',new_policy:'New policy',escalation:'Escalation',manual:'Assigned'}[a.reason]||App.esc(a.reason);
       return `<div class="card tight row between">
         <div>
-          <div><b>${App.esc(m.title)}</b> <span class="pill">${m.kind}${m.level>1?' - L'+m.level:''}</span></div>
+          <div><b>${App.esc(m.title)}</b> <span class="pill">${App.esc(m.kind)}${m.level>1?' - L'+m.level:''}</span></div>
           <div class="small muted">${App.esc(m.description||'')}</div>
           <div class="small muted">Reason: ${reason} - ${done?('Completed - best '+Math.round(a.best_score*100)+'%'):(a.status==='in_progress'?'In progress':'Not started')}</div>
         </div>
-        <div>${done?'<span class="badge Low">Done</span>':`<button class="primary" data-act="Emp.openModule" data-args='["${a.id}"]'>${a.status==='in_progress'?'Continue':'Start'}</button>`}</div>
+        <div>${done?'<span class="badge Low">Done</span>':`<button class="primary" data-n="${NONCE}" data-act="Emp.openModule" data-args='["${a.id}"]'>${a.status==='in_progress'?'Continue':'Start'}</button>`}</div>
       </div>`;
     }).join('');
   }
@@ -200,9 +205,9 @@ const Emp = (() => {
     const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" allowfullscreen></iframe></div>` : '';
     const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener">↗ Open the official resource (opens in a new tab)</a></p>` : '';
     App.view().innerHTML = `
-      <p><a data-act="Emp.dashboard" data-args='["training"]'><- Back to my training</a></p>
+      <p><a data-n="${NONCE}" data-act="Emp.dashboard" data-args='["training"]'><- Back to my training</a></p>
       <div class="card">
-        <h2>${App.esc(m.title)} <span class="pill">${m.kind}${m.level>1?' - L'+m.level:''}</span></h2>
+        <h2>${App.esc(m.title)} <span class="pill">${App.esc(m.kind)}${m.level>1?' - L'+m.level:''}</span></h2>
         ${embed}
         <div class="lesson">${m.lesson_html||''}</div>
         ${resource}
@@ -215,7 +220,7 @@ const Emp = (() => {
       <div id="examcard" class="card ${d.unlocked?'':'hidden'}"><h3>Knowledge check</h3>
         <div id="exam">${examHtml(d.questions)}</div>
         <div class="spacer"></div>
-        <button class="primary" data-act="Emp.submitExam" data-args='["${aid}",${d.questions.length}]'>Submit answers</button>
+        <button class="primary" data-n="${NONCE}" data-act="Emp.submitExam" data-args='["${aid}",${d.questions.length}]'>Submit answers</button>
         <div id="examresult"></div>
       </div>`;
     runDwell(aid, d.module.min_seconds, d.watched_seconds);
@@ -294,7 +299,7 @@ const Emp = (() => {
       </div>
       <div class="lesson">${p.body_html||''}${p.file_name?`<p class="muted small">Document: ${App.esc(p.file_name)}</p>`:''}</div>
       ${p.acknowledged?`<div class="small muted">Acknowledged ${new Date(p.acknowledged_at).toLocaleString()}</div>`
-        :`<button class="primary" data-act="Emp.ackPolicy" data-args='["${p.id}"]'>I have read and agree</button>`}
+        :`<button class="primary" data-n="${NONCE}" data-act="Emp.ackPolicy" data-args='["${p.id}"]'>I have read and agree</button>`}
     </div>`).join('');
   }
 
@@ -335,8 +340,8 @@ const Adm = (() => {
         <label>Email</label><input id="ae" type="email" placeholder="operator@company.com">
         <label>Password</label><input id="ap" type="password">
         <div class="spacer"></div>
-        <button class="primary" style="width:100%" data-act="Adm.doLogin">Sign in</button>
-        <p class="small muted center" style="margin-top:14px"><a data-act="App.landing"><- back</a></p>
+        <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Adm.doLogin">Sign in</button>
+        <p class="small muted center" style="margin-top:14px"><a data-n="${NONCE}" data-act="App.landing"><- back</a></p>
       </div>`;
   }
 
@@ -362,7 +367,7 @@ const Adm = (() => {
 
   function home(tab='overview'){
     App.view().innerHTML = `
-      <div class="tabs">${TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<div class="tab ${tab===k?'active':''}" data-act="Adm.home" data-args='["${k}"]'>${l}</div>`).join('')}</div>
+      <div class="tabs">${TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<div class="tab ${tab===k?'active':''}" data-n="${NONCE}" data-act="Adm.home" data-args='["${k}"]'>${l}</div>`).join('')}</div>
       <div id="admbody"><div class="card muted">Loading...</div></div>`;
     if(!canConfigure()&&ORG_ADMIN_TABS.includes(tab)) tab='overview';
     ({overview,employees,policies,modules,ticketing,settings}[tab])();
@@ -377,7 +382,7 @@ const Adm = (() => {
     body.innerHTML = `
       <div class="row between">
         <h2>Overview</h2>
-        <button class="primary" data-act="Adm.sync">↻ Run sync &amp; escalation now</button>
+        <button class="primary" data-n="${NONCE}" data-act="Adm.sync">↻ Run sync &amp; escalation now</button>
       </div>
       <div class="grid">
         <div class="stat"><div class="l">Employees</div><div class="n">${o.employees}</div></div>
@@ -388,9 +393,11 @@ const Adm = (() => {
         <div class="stat"><div class="l">Active modules</div><div class="n">${o.modules}</div></div>
       </div>
       <div class="card">
+        ${(o.pending_escalations||[]).length?`<p class="small"><b>Waiting to be retried</b> (PhishAwareness or the ticket failed - see Recent tickets):
+          ${o.pending_escalations.map(p=>App.esc(p.email)).join(', ')}</p>`:''}
         <h3>Flagged for in-person awareness</h3>
         ${(o.flagged||[]).length? `<table><thead><tr><th>Name</th><th>Email</th><th>Band</th><th>Since</th></tr></thead><tbody>
-          ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${f.band}">${f.band}</span></td><td class="small muted">${f.elevated_since?new Date(f.elevated_since).toLocaleDateString():'-'}</td></tr>`).join('')}
+          ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${App.esc(f.band)}">${App.esc(f.band)}</span></td><td class="small muted">${f.elevated_since?new Date(f.elevated_since).toLocaleDateString():'-'}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">None - no one is stuck elevated. </p>`}
       </div>
       <div class="card">
@@ -403,10 +410,13 @@ const Adm = (() => {
   }
 
   async function sync(){
+    const btn=document.querySelector('[data-act="Adm.sync"]');
+    if(btn) btn.disabled=true;
     App.toast('Syncing with PhishAwareness...');
     try{ const r=await api('/api/portal/admin/sync',{method:'POST'});
       App.toast(`Synced ${r.synced} employees, ${r.changed} change(s).`); overview();
     }catch(e){ App.toast(e.message); }
+    finally{ if(btn) btn.disabled=false; }
   }
 
 
@@ -422,7 +432,7 @@ const Adm = (() => {
           <td><span class="badge ${u.band}">${u.band}</span> <span class="small muted">${u.hrs}</span></td>
           <td>${u.outstanding}</td>
           <td>${u.needs_inperson?'<span class="badge Critical">yes</span>':'<span class="muted">-</span>'}</td>
-          <td><button class="ghost" data-act="Adm.employeeDetail" data-args='["${u.id}"]'>View</button></td>
+          <td><button class="ghost" data-n="${NONCE}" data-act="Adm.employeeDetail" data-args='["${u.id}"]'>View</button></td>
         </tr>`).join('')}
         </tbody></table>` : `<p class="muted">No employees have signed up yet.</p>`}
     </div>`;
@@ -433,7 +443,7 @@ const Adm = (() => {
     catch(e){ App.toast(e.message); return; }
     const body=$id('admbody');
     body.innerHTML = `
-      <p><a data-act="Adm.employees"><- All employees</a></p>
+      <p><a data-n="${NONCE}" data-act="Adm.employees"><- All employees</a></p>
       <div class="card">
         <div class="row between"><h2>${App.esc(u.full_name)}</h2><span class="badge status ${u.status}">${u.status}</span></div>
         <p class="muted">${App.esc(u.email)} - ${App.esc(u.job_title)} - ${App.esc(u.department)}</p>
@@ -446,13 +456,13 @@ const Adm = (() => {
       </div>
       <div class="card">
         <h3>Assign a module</h3>
-        <div class="row"><select id="asgMod" class="grow">${mods.filter(m=>m.active).map(m=>`<option value="${m.key}">${App.esc(m.title)} (${m.kind}${m.level>1?' L'+m.level:''})</option>`).join('')}</select>
-        <button class="primary" data-act="Adm.assign" data-args='["${id}"]'>Assign</button></div>
+        <div class="row"><select id="asgMod" class="grow">${mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)} (${App.esc(m.kind)}${m.level>1?' L'+m.level:''})</option>`).join('')}</select>
+        <button class="primary" data-n="${NONCE}" data-act="Adm.assign" data-args='["${id}"]'>Assign</button></div>
       </div>
       <div class="card">
         <h3>Training record</h3>
         ${(u.assignments||[]).length? `<table><thead><tr><th>Module</th><th>Reason</th><th>Status</th><th>Best</th></tr></thead><tbody>
-          ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${a.reason}</td><td>${a.status}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
+          ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${App.esc(a.reason)}</td><td>${a.status}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No assignments.</p>`}
       </div>`;
   }
@@ -468,7 +478,7 @@ const Adm = (() => {
   async function policies(){
     let pols, mods; try{ [pols,mods]=await Promise.all([api('/api/portal/admin/policies'),api('/api/portal/admin/modules')]); }
     catch(e){ App.toast(e.message); return; }
-    const modOpts=mods.filter(m=>m.active).map(m=>`<option value="${m.key}">${App.esc(m.title)}</option>`).join('');
+    const modOpts=mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)}</option>`).join('');
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
@@ -477,7 +487,7 @@ const Adm = (() => {
           ${pols.map(p=>`<tr><td>${App.esc(p.title)}${p.file_name?` <span class="pill">file</span>`:''}</td><td>${App.esc(p.version)}</td>
             <td>${p.acks}/${p.of_users}</td><td>${p.triggers_remediation?'yes':'no'}</td>
             <td>${p.active?'yes':'<span class="muted">no</span>'}</td>
-            <td>${p.active&&canConfigure()?`<button class="danger ghost" data-act="Adm.deactivatePolicy" data-args='["${p.id}"]'>Retire</button>`:''}</td></tr>`).join('')}
+            <td>${p.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivatePolicy" data-args='["${p.id}"]'>Retire</button>`:''}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No policies yet.</p>`}
       </div>
       ${canConfigure()?`<div class="row">
@@ -489,7 +499,7 @@ const Adm = (() => {
           <label>Body (HTML allowed)</label><textarea id="pcBody" placeholder="<p>Policy text...</p>"></textarea>
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="pcRem" checked style="width:auto"> Assign remediation to everyone on publish</label>
           <div class="spacer"></div>
-          <button class="primary" data-act="Adm.createPolicy">Publish policy</button>
+          <button class="primary" data-n="${NONCE}" data-act="Adm.createPolicy">Publish policy</button>
         </div>
         <div class="card grow">
           <h3>Upload a policy document</h3>
@@ -499,7 +509,7 @@ const Adm = (() => {
           <label>File (PDF/DOCX/...) </label><input type="file" id="puFile">
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="puRem" checked style="width:auto"> Assign remediation on upload</label>
           <div class="spacer"></div>
-          <button class="primary" data-act="Adm.uploadPolicy">Upload &amp; publish</button>
+          <button class="primary" data-n="${NONCE}" data-act="Adm.uploadPolicy">Upload &amp; publish</button>
         </div>
       </div>`:''}`;
   }
@@ -542,9 +552,9 @@ const Adm = (() => {
         <h2>Training modules</h2>
         <table><thead><tr><th>Title</th><th>Kind</th><th>Level</th><th>Q's</th><th>Min&nbsp;s</th><th>Active</th><th></th></tr></thead><tbody>
           ${mods.map(m=>`<tr><td><b>${App.esc(m.title)}</b><div class="small muted">${App.esc(m.key)}</div></td>
-            <td>${m.kind}</td><td>${m.level}</td><td>${m.questions}</td><td>${m.min_seconds}</td>
+            <td>${App.esc(m.kind)}</td><td>${m.level}</td><td>${m.questions}</td><td>${m.min_seconds}</td>
             <td>${m.active?'yes':'<span class="muted">no</span>'}</td>
-            <td>${m.active&&canConfigure()?`<button class="danger ghost" data-act="Adm.deactivateModule" data-args='["${m.id}"]'>Retire</button>`:''}</td></tr>`).join('')}
+            <td>${m.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivateModule" data-args='["${m.id}"]'>Retire</button>`:''}</td></tr>`).join('')}
         </tbody></table>
       </div>
       ${canConfigure()?`<div class="card">
@@ -563,7 +573,7 @@ const Adm = (() => {
         <label>Lesson (HTML allowed)</label><textarea id="mLesson"></textarea>
         <label>Questions (JSON array)</label><textarea id="mQ" placeholder='${qExample}'></textarea>
         <div class="spacer"></div>
-        <button class="primary" data-act="Adm.createModule">Create module</button>
+        <button class="primary" data-n="${NONCE}" data-act="Adm.createModule">Create module</button>
       </div>`:''}`;
   }
 
@@ -604,8 +614,8 @@ const Adm = (() => {
         </div>
         <label>System label</label><input id="tLabel" value="${App.esc(cfg.system_label||'Jira')}">
         <div class="spacer"></div>
-        <div class="row"><button class="primary" data-act="Adm.saveTicketConfig">Save</button>
-        <button data-act="Adm.testTicket">Send test ticket</button></div>
+        <div class="row"><button class="primary" data-n="${NONCE}" data-act="Adm.saveTicketConfig">Save</button>
+        <button data-n="${NONCE}" data-act="Adm.testTicket">Send test ticket</button></div>
       </div>
       <div class="card">
         <h3>Ticket log</h3>
@@ -645,8 +655,8 @@ const Adm = (() => {
           <div><label>Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
         </div>
         <div class="spacer"></div>
-        <div class="row"><button class="primary" data-act="Adm.saveSettings">Save connection</button>
-        <button data-act="Adm.testSettings">Test connection</button></div>
+        <div class="row"><button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save connection</button>
+        <button data-n="${NONCE}" data-act="Adm.testSettings">Test connection</button></div>
       </div>
       <div class="card">
         <h2>Escalation policy</h2>
@@ -655,7 +665,7 @@ const Adm = (() => {
           <div><label>Days elevated before in-person + ticket</label><input id="sDays" type="number" value="${s.inperson_after_days}"></div>
         </div>
         <div class="spacer"></div>
-        <button class="primary" data-act="Adm.saveSettings">Save policy</button>
+        <button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save policy</button>
       </div>`;
   }
 
@@ -685,9 +695,12 @@ document.addEventListener('DOMContentLoaded', App.boot);
 // Content-Security-Policy can forbid inline script (audit M15). Only the
 // portal's own App / Emp / Adm functions can be called this way.
 const ACTIONS = { App, Emp, Adm };
+document.getElementById('logoutBtn').addEventListener('click', () => App.logout());
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
-  if (!el) return;
+  // only elements this page built carry this load's random token, so
+  // injected markup cannot trigger an action (Phase 3b security review)
+  if (!el || el.dataset.n !== NONCE) return;
   const [obj, fn] = el.dataset.act.split('.');
   const target = ACTIONS[obj];
   if (!target || typeof target[fn] !== 'function') return;

@@ -78,8 +78,10 @@ def _send(db, payload: dict, event: str, user=None) -> dict:
     if cfg.auth_header_name and cfg.auth_header_value:
         headers[cfg.auth_header_name] = cfg.auth_header_value
     try:
+        # no redirects, and no proxy from the environment: a proxy would
+        # resolve names the check above could not see
         r = httpx.post(cfg.webhook_url, json=payload, headers=headers, timeout=10.0,
-                       follow_redirects=False)
+                       follow_redirects=False, trust_env=False)
         log.status_code = r.status_code
         log.ok = 200 <= r.status_code < 300
         log.response_snippet = (r.text or "")[:300]

@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import ipaddress
 import socket
-from urllib.parse import urlsplit
+
+import httpx
 
 from app.config import settings
 
@@ -43,22 +44,35 @@ def _listed(host: str) -> bool:
     return False
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _public(addr) -> bool:
+    if addr.version == 6 and addr in _NAT64:          # an IPv4 address in disguise
+        addr = ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)
+    return addr.is_global
+
+
 def check_webhook_url(url: str) -> str:
-    """The URL unchanged if the portal may post to it, else HostNotAllowed."""
+    """The URL unchanged if the portal may post to it, else HostNotAllowed.
+    The host is taken exactly as httpx will send it (IDNA 2008), since
+    getaddrinfo spells some non-ASCII names differently."""
     try:
-        parts = urlsplit(url)
-        scheme, host = parts.scheme.lower(), (parts.hostname or "").lower()
-    except ValueError:
+        parsed = httpx.URL(url)
+        scheme, host = parsed.scheme.lower(), parsed.raw_host.decode("ascii").lower()
+    except (httpx.InvalidURL, UnicodeError, ValueError):
         scheme, host = "", ""
+    host = host.strip("[]")
     ok = scheme in ("http", "https") and bool(host)
     if ok and not _listed(host):
         try:
             addrs = {ipaddress.ip_address(host)}
         except ValueError:
-            addrs = set() if host == "localhost" else _addresses(host)
-            if host == "localhost":
-                addrs = {ipaddress.ip_address("127.0.0.1")}
-        ok = all(a.is_global for a in addrs)
+            addrs = ({ipaddress.ip_address("127.0.0.1")} if host.rstrip(".") == "localhost"
+                     else _addresses(host))
+        # a name that does not resolve here is refused too: behind an HTTP
+        # proxy, the proxy might resolve it - to an internal host
+        ok = bool(addrs) and all(_public(a) for a in addrs)
     if not ok:
         raise HostNotAllowed(
             f"{host or url} is internal or not a web address; list it in "

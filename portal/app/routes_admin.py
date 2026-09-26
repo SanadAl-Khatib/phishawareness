@@ -11,7 +11,9 @@ import os
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
-from pydantic import BaseModel, model_validator
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -110,6 +112,9 @@ def overview(admin=Depends(current_admin), db: Session = Depends(get_db)):
                 "band": u.last_band, "hrs": u.last_hrs,
                 "elevated_since": u.elevated_since.isoformat() if u.elevated_since else None}
                for u in users if u.inperson_escalated]
+    pending = [{"id": u.id, "email": u.email, "full_name": u.full_name,
+                "since": u.escalation_attempted_at.isoformat()}
+               for u in users if u.escalation_attempted_at and not u.inperson_escalated]
     tickets = (db.query(m.TicketLog).order_by(m.TicketLog.created_at.desc())
                .limit(5).all())
     last_sync = max((u.last_synced_at for u in users if u.last_synced_at),
@@ -118,6 +123,7 @@ def overview(admin=Depends(current_admin), db: Session = Depends(get_db)):
         "employees": len(users),
         "by_status": by_status,
         "flagged": flagged,
+        "pending_escalations": pending,
         "modules": db.query(m.Module).filter_by(active=True).count(),
         "policies": db.query(m.Policy).filter_by(active=True).count(),
         "recent_tickets": [{"event": t.event, "user_email": t.user_email,
@@ -173,7 +179,9 @@ def employee_detail(user_id: str, admin=Depends(current_admin),
 
 class AssignIn(BaseModel):
     module_key: str
-    reason: str = m.REASON_MANUAL
+    # a fixed list: the SPA prints it, and free text let an operator store
+    # HTML there (Phase 3b security review)
+    reason: Literal[m.REASONS] = m.REASON_MANUAL
 
 
 @router.post("/employees/{user_id}/assign")
@@ -182,6 +190,8 @@ def assign_module(user_id: str, body: AssignIn, admin=Depends(current_admin),
     u = db.query(m.PortalUser).filter_by(id=user_id).first()
     if not u:
         raise HTTPException(404, "user not found")
+    if u.status == m.STATUS_DEPARTED:
+        raise HTTPException(409, "this person has left the organisation")
     mod = db.query(m.Module).filter_by(key=body.module_key, active=True).first()
     if not mod:
         raise HTTPException(404, "module not found")
@@ -196,7 +206,10 @@ def assign_module(user_id: str, body: AssignIn, admin=Depends(current_admin),
 def run_sync(admin=Depends(current_admin), db: Session = Depends(get_db)):
     """Pull each employee's PhishAwareness signal and apply the escalation
     policy (assign remediation, flag stuck users, raise tickets)."""
-    return rem.sync_all(db)
+    try:
+        return rem.sync_all(db)
+    except rem.SyncBusy:
+        raise HTTPException(409, "a sync is already running - try again shortly") from None
 
 
 # --- policies -----------------------------------------------------------
@@ -325,9 +338,9 @@ class QuestionIn(BaseModel):
 
 
 class ModuleIn(BaseModel):
-    key: str
+    key: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,79}$")
     title: str
-    kind: str = m.KIND_REMEDIATION
+    kind: Literal[m.KINDS] = m.KIND_REMEDIATION
     level: int = 1
     description: str = ""
     lesson_html: str = ""

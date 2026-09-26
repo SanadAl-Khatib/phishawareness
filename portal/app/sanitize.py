@@ -89,6 +89,8 @@ def sanitize_html(html: str, max_len: int = 100_000) -> str:
 
 _VIDEO_HOSTS = ("www.youtube.com", "youtube.com", "www.youtube-nocookie.com",
                 "player.vimeo.com")
+_EMBED_PATHS = {"www.youtube.com": "/embed/", "youtube.com": "/embed/",
+                "www.youtube-nocookie.com": "/embed/", "player.vimeo.com": "/video/"}
 
 
 def video_hosts() -> tuple[str, ...]:
@@ -104,10 +106,17 @@ def safe_video_embed(url: str | None) -> str | None:
     https page used to be embeddable in a lesson (audit L2)."""
     from urllib.parse import urlsplit
     url = (url or "").strip()
+    # parsed the way a browser would: a backslash counts as "/", and user
+    # info ("x@host") can hide the real host from a Python parser
+    if "\\" in url or "@" in url:
+        return None
     try:
         parts = urlsplit(url)
     except ValueError:
         return None
-    if parts.scheme.lower() == "https" and (parts.hostname or "").lower() in video_hosts():
-        return url
-    return None
+    host = (parts.hostname or "").lower()
+    if parts.scheme.lower() != "https" or host not in video_hosts():
+        return None
+    if host in _EMBED_PATHS and not parts.path.startswith(_EMBED_PATHS[host]):
+        return None                       # a player, not an arbitrary page
+    return url

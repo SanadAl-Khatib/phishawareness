@@ -4,7 +4,6 @@ Portal middleware: security response headers + small rate limits on sign-in
 """
 from __future__ import annotations
 
-import hashlib
 import re
 import time
 from collections import defaultdict
@@ -14,6 +13,7 @@ from starlette.responses import JSONResponse
 
 from app.config import settings
 from app.sanitize import video_hosts
+from app.security import _decode
 
 # The SPA's clicks go through one delegated listener (no inline handlers), so
 # script-src forbids inline script (audit M15); inline style attributes remain,
@@ -24,10 +24,11 @@ def _csp() -> str:
     return ("default-src 'self'; "
             "script-src 'self'; "
             "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: https:; "
+            "img-src 'self' data:; "
             f"frame-src {frames}; "
             "connect-src 'self'; "
-            "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+            "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; "
+            "form-action 'none'")
 
 _DOCS = ("/docs", "/redoc", "/openapi.json")
 
@@ -79,10 +80,21 @@ def _bucket(request) -> tuple[str, str] | None:
     if path in _LOGIN:
         return "login", ip
     if _TRAINING.match(path):
-        token = request.headers.get("authorization") or ""
-        who = hashlib.sha256(token.encode()).hexdigest()[:24] if token else ip
-        return "training", who
+        return "training", _person(request) or ip
     return None
+
+
+def _person(request) -> str | None:
+    """The signed-in person (the verified token's subject): varying the
+    token string or signing in again must not buy a fresh budget. An
+    invalid token counts against the caller's address instead."""
+    scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        return None
+    try:
+        return "user:" + str(_decode(token.strip()).get("sub"))
+    except Exception:
+        return None
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):

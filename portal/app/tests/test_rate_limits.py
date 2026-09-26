@@ -64,3 +64,14 @@ def test_idle_entries_are_forgotten():
     middleware._hits.update({("login", f"10.0.0.{i}"): [0.0] for i in range(20)})
     middleware._prune(now=1_000.0)
     assert not middleware._hits
+
+
+def test_the_training_budget_follows_the_person_not_the_token_string(client, fake_pa, monkeypatch):
+    tok, aid = _employee(client, "c@acme.test")
+    again = client.post("/api/portal/auth/login", json={"email": "c@acme.test",
+                                                        "password": "secret1"}).json()["access_token"]
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 3)
+    hb = f"/api/portal/assignments/{aid}/heartbeat"
+    codes = [client.post(hb, headers={"Authorization": h}).status_code for h in (
+        f"Bearer {tok}", f"bearer {tok}", f"BEARER {again}", f"Bearer {again}")]
+    assert codes[3] == 429
