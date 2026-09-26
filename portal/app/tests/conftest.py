@@ -86,7 +86,8 @@ class FakePA:
         return {"ok": True, "employees": len(self.emps)}
 
     def login_verify(self, base, email, password, verify=True):
-        return {"role": "operator", "tenant_id": "T1", "email": email,
+        # an organisation admin: operators may not configure the portal (H6)
+        return {"role": "org_admin", "tenant_id": "T1", "email": email,
                 "access_token": "fake"}
 
     # test-only mutation

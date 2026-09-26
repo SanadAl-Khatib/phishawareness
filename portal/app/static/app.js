@@ -355,11 +355,16 @@ const Adm = (() => {
 
   const TABS=[['overview','Overview'],['employees','Employees'],['policies','Policies'],
               ['modules','Modules'],['ticketing','Ticketing'],['settings','Settings']];
+  // Portal configuration and publishing are for organisation admins (H6);
+  // operators run remediation. The server enforces it; this hides the controls.
+  const canConfigure=()=>['org_admin','super_admin'].includes((App.state.admin||{}).role);
+  const ORG_ADMIN_TABS=['ticketing','settings'];
 
   function home(tab='overview'){
     App.view().innerHTML = `
-      <div class="tabs">${TABS.map(([k,l])=>`<div class="tab ${tab===k?'active':''}" onclick="Adm.home('${k}')">${l}</div>`).join('')}</div>
+      <div class="tabs">${TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<div class="tab ${tab===k?'active':''}" onclick="Adm.home('${k}')">${l}</div>`).join('')}</div>
       <div id="admbody"><div class="card muted">Loading...</div></div>`;
+    if(!canConfigure()&&ORG_ADMIN_TABS.includes(tab)) tab='overview';
     ({overview,employees,policies,modules,ticketing,settings}[tab])();
   }
 
@@ -472,10 +477,10 @@ const Adm = (() => {
           ${pols.map(p=>`<tr><td>${App.esc(p.title)}${p.file_name?` <span class="pill">file</span>`:''}</td><td>${App.esc(p.version)}</td>
             <td>${p.acks}/${p.of_users}</td><td>${p.triggers_remediation?'yes':'no'}</td>
             <td>${p.active?'yes':'<span class="muted">no</span>'}</td>
-            <td>${p.active?`<button class="danger ghost" onclick="Adm.deactivatePolicy('${p.id}')">Retire</button>`:''}</td></tr>`).join('')}
+            <td>${p.active&&canConfigure()?`<button class="danger ghost" onclick="Adm.deactivatePolicy('${p.id}')">Retire</button>`:''}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No policies yet.</p>`}
       </div>
-      <div class="row">
+      ${canConfigure()?`<div class="row">
         <div class="card grow">
           <h3>Publish a policy (text)</h3>
           <label>Title</label><input id="pcTitle" placeholder="Acceptable Use Policy">
@@ -496,7 +501,7 @@ const Adm = (() => {
           <div class="spacer"></div>
           <button class="primary" onclick="Adm.uploadPolicy()">Upload &amp; publish</button>
         </div>
-      </div>`;
+      </div>`:''}`;
   }
 
   async function createPolicy(){
@@ -539,10 +544,10 @@ const Adm = (() => {
           ${mods.map(m=>`<tr><td><b>${App.esc(m.title)}</b><div class="small muted">${App.esc(m.key)}</div></td>
             <td>${m.kind}</td><td>${m.level}</td><td>${m.questions}</td><td>${m.min_seconds}</td>
             <td>${m.active?'yes':'<span class="muted">no</span>'}</td>
-            <td>${m.active?`<button class="danger ghost" onclick="Adm.deactivateModule('${m.id}')">Retire</button>`:''}</td></tr>`).join('')}
+            <td>${m.active&&canConfigure()?`<button class="danger ghost" onclick="Adm.deactivateModule('${m.id}')">Retire</button>`:''}</td></tr>`).join('')}
         </tbody></table>
       </div>
-      <div class="card">
+      ${canConfigure()?`<div class="card">
         <h3>Create a module</h3>
         <div class="formgrid">
           <div><label>Key (unique)</label><input id="mKey" placeholder="remediation-usb-safety"></div>
@@ -559,7 +564,7 @@ const Adm = (() => {
         <label>Questions (JSON array)</label><textarea id="mQ" placeholder='${qExample}'></textarea>
         <div class="spacer"></div>
         <button class="primary" onclick="Adm.createModule()">Create module</button>
-      </div>`;
+      </div>`:''}`;
   }
 
   async function createModule(){

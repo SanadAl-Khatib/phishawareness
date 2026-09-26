@@ -94,3 +94,16 @@ def current_admin(token: str = Depends(bearer)) -> dict:
     if data.get("kind") != "admin":
         raise HTTPException(403, "admin session required")
     return data
+
+
+_ORG_ADMIN_ROLES = ("super_admin", "org_admin")
+
+
+def current_org_admin(admin: dict = Depends(current_admin)) -> dict:
+    """Portal configuration (the backend connection and its service token,
+    the ticketing webhook) and publishing content are for organisation
+    admins, as in PhishAwareness itself - an operator runs remediation but
+    does not configure the portal (audit H6)."""
+    if admin.get("role") not in _ORG_ADMIN_ROLES:
+        raise HTTPException(403, "organisation administrators only")
+    return admin

@@ -20,7 +20,7 @@ from app import remediation as rem
 from app import pa_client as pa
 from app import ticket
 from app.config import settings
-from app.security import make_admin_token, current_admin
+from app.security import make_admin_token, current_admin, current_org_admin
 from app.sanitize import sanitize_html
 
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
@@ -227,7 +227,7 @@ class PolicyIn(BaseModel):
 
 
 @router.post("/policies")
-def create_policy(body: PolicyIn, admin=Depends(current_admin),
+def create_policy(body: PolicyIn, admin=Depends(current_org_admin),
                   db: Session = Depends(get_db)):
     p = m.Policy(title=body.title, version=body.version,
                  body_html=sanitize_html(body.body_html),
@@ -248,7 +248,7 @@ def upload_policy(file: UploadFile = File(...), title: str = Form(...),
                   version: str = Form("1.0"),
                   triggers_remediation: bool = Form(True),
                   remediation_module_key: str | None = Form(None),
-                  admin=Depends(current_admin), db: Session = Depends(get_db)):
+                  admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     os.makedirs(_POLICY_DIR, exist_ok=True)
     import re as _re
     import uuid as _uuid
@@ -280,7 +280,7 @@ def upload_policy(file: UploadFile = File(...), title: str = Form(...),
 
 
 @router.delete("/policies/{policy_id}")
-def deactivate_policy(policy_id: str, admin=Depends(current_admin),
+def deactivate_policy(policy_id: str, admin=Depends(current_org_admin),
                       db: Session = Depends(get_db)):
     p = db.query(m.Policy).filter_by(id=policy_id).first()
     if not p:
@@ -338,7 +338,7 @@ class ModuleIn(BaseModel):
 
 
 @router.post("/modules")
-def create_module(body: ModuleIn, admin=Depends(current_admin),
+def create_module(body: ModuleIn, admin=Depends(current_org_admin),
                   db: Session = Depends(get_db)):
     if db.query(m.Module).filter_by(key=body.key).first():
         raise HTTPException(409, "a module with this key already exists")
@@ -360,7 +360,7 @@ def create_module(body: ModuleIn, admin=Depends(current_admin),
 
 
 @router.delete("/modules/{module_id}")
-def deactivate_module(module_id: str, admin=Depends(current_admin),
+def deactivate_module(module_id: str, admin=Depends(current_org_admin),
                       db: Session = Depends(get_db)):
     mod = db.query(m.Module).filter_by(id=module_id).first()
     if not mod:
@@ -380,7 +380,7 @@ class TicketConfigIn(BaseModel):
 
 
 @router.get("/ticket-config")
-def get_ticket_config(admin=Depends(current_admin), db: Session = Depends(get_db)):
+def get_ticket_config(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     c = db.query(m.TicketConfig).filter_by(id="singleton").first()
     if not c:
         c = m.TicketConfig(id="singleton")
@@ -393,7 +393,7 @@ def get_ticket_config(admin=Depends(current_admin), db: Session = Depends(get_db
 
 
 @router.put("/ticket-config")
-def set_ticket_config(body: TicketConfigIn, admin=Depends(current_admin),
+def set_ticket_config(body: TicketConfigIn, admin=Depends(current_org_admin),
                       db: Session = Depends(get_db)):
     c = db.query(m.TicketConfig).filter_by(id="singleton").first() or m.TicketConfig(id="singleton")
     url = (body.webhook_url or "").strip()
@@ -412,7 +412,7 @@ def set_ticket_config(body: TicketConfigIn, admin=Depends(current_admin),
 
 
 @router.post("/ticket-config/test")
-def test_ticket(admin=Depends(current_admin), db: Session = Depends(get_db)):
+def test_ticket(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     return ticket.send_test(db)
 
 
@@ -437,7 +437,7 @@ class SettingsIn(BaseModel):
 
 
 @router.get("/settings")
-def get_settings(admin=Depends(current_admin), db: Session = Depends(get_db)):
+def get_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     s = rem.ensure_setting(db)
     conn = pa.resolve_conn(db)
     return {
@@ -450,7 +450,7 @@ def get_settings(admin=Depends(current_admin), db: Session = Depends(get_db)):
 
 
 @router.put("/settings")
-def update_settings(body: SettingsIn, admin=Depends(current_admin),
+def update_settings(body: SettingsIn, admin=Depends(current_org_admin),
                     db: Session = Depends(get_db)):
     s = rem.ensure_setting(db)
     if body.pa_base_url is not None:
@@ -472,5 +472,5 @@ def update_settings(body: SettingsIn, admin=Depends(current_admin),
 
 
 @router.post("/settings/test")
-def test_settings(admin=Depends(current_admin), db: Session = Depends(get_db)):
+def test_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     return pa.test_connection(db)
