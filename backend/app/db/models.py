@@ -17,12 +17,13 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text,
+    Boolean, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text,
 )
 from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+from app.db.types import TZDateTime
 from app.crypto import EncryptedSecret
 
 
@@ -83,7 +84,7 @@ class Tenant(Base):
     __tablename__ = "tenants"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
     # Self-service integration credentials (managed from the Integration tab).
     # webhook_secret: per-tenant HMAC secret for the GoPhish webhook
     #                 (falls back to the env secret, then dev-accept, if unset).
@@ -153,7 +154,7 @@ class CompanyProfile(Base):
     brand_color: Mapped[str | None] = mapped_column(String(20))
     footer_style: Mapped[str | None] = mapped_column(Text)
     key_contacts: Mapped[dict | None] = mapped_column(JSON)  # {role: email}
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 class CompanyEvent(Base):
@@ -163,7 +164,7 @@ class CompanyEvent(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
-    event_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    event_date: Mapped[datetime | None] = mapped_column(TZDateTime())
     tags: Mapped[list | None] = mapped_column(JSON)  # ["O365 migration", ...]
 
 
@@ -192,11 +193,11 @@ class Employee(Base):
         Enum(SeniorityLevel, native_enum=False, length=20))
     # optional enrichment
     office_location: Mapped[str | None] = mapped_column(String(160))
-    start_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    start_date: Mapped[datetime | None] = mapped_column(TZDateTime())
     primary_tools: Mapped[str | None] = mapped_column(String(300))
     current_projects: Mapped[str | None] = mapped_column(Text)
     phone: Mapped[str | None] = mapped_column(String(50))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
     # --- signals written by the Awareness & Remediation Portal (separate app) ---
     # risk_floor: a baseline HRS the score is held at-or-above (e.g. a new hire
     #   set to Moderate after onboarding, until real behaviour supersedes it).
@@ -213,9 +214,9 @@ class Employee(Base):
     directory_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,
                                          server_default=sa_true())
-    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deactivated_at: Mapped[datetime | None] = mapped_column(TZDateTime())
     inperson_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    inperson_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    inperson_since: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
     tenant: Mapped["Tenant"] = relationship(back_populates="employees")
     events: Mapped[list["InteractionEvent"]] = relationship(
@@ -241,8 +242,8 @@ class Campaign(Base):
     # optional link to an external simulator's campaign (e.g. a GoPhish
     # campaign_id) so inbound webhook events can be mapped to this campaign.
     external_ref: Mapped[str | None] = mapped_column(String(120), index=True)
-    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    scheduled_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
     tenant: Mapped["Tenant"] = relationship(back_populates="campaigns")
     targets: Mapped[list["CampaignTarget"]] = relationship(
@@ -291,7 +292,7 @@ class BeaconPending(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
     gophish_rid: Mapped[str] = mapped_column(String(64), nullable=False)
     events: Mapped[list] = mapped_column(JSON, nullable=False)  # [{"type", "seconds"?}]
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    received_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 # --- events (the scoring inputs) ----------------------------------------
@@ -317,7 +318,7 @@ class InteractionEvent(Base):
         Enum(EventType, native_enum=False, length=30), nullable=False)
     value: Mapped[float | None] = mapped_column(Float)
     breached: Mapped[bool | None] = mapped_column(Boolean)
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    occurred_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
     event_metadata: Mapped[dict | None] = mapped_column(JSON)
 
     campaign: Mapped["Campaign"] = relationship(back_populates="events")
@@ -344,7 +345,7 @@ class CampaignScoreRow(Base):
     reported: Mapped[bool] = mapped_column(Boolean, default=False)
     breached: Mapped[bool] = mapped_column(Boolean, default=False)
     reasons: Mapped[list | None] = mapped_column(JSON)
-    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    computed_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 class EmployeeScoreRow(Base):
@@ -361,7 +362,7 @@ class EmployeeScoreRow(Base):
     org_risk: Mapped[float] = mapped_column(Float, nullable=False)
     campaigns_scored: Mapped[int] = mapped_column(Integer, default=0)
     summary: Mapped[str | None] = mapped_column(Text)
-    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    computed_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 # --- dashboard users (our app's own auth; NOT harvested creds) ----------
@@ -374,7 +375,7 @@ class User(Base):
     role: Mapped[UserRole] = mapped_column(
         Enum(UserRole, native_enum=False, length=20), nullable=False)
     department_scope: Mapped[str | None] = mapped_column(String(120))  # for dept_viewer
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 # --- audit log (guardrail) ----------------------------------------------
@@ -391,4 +392,4 @@ class AuditLog(Base):
     actor: Mapped[str | None] = mapped_column(String(200))
     action: Mapped[str] = mapped_column(String(200), nullable=False)
     detail: Mapped[dict | None] = mapped_column(JSON)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)

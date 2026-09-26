@@ -12,9 +12,10 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from app.config import settings
+from app.timeutil import as_utc
 from app.scoring.engine import (
     Event, CampaignContext, CampaignScore, EmployeeScore,
-    _as_utc, score_campaign, score_employee,
+    score_campaign, score_employee,
 )
 
 
@@ -145,7 +146,7 @@ class TenantScoringInputs:
         (N4); the stored scores use every event."""
         from app.scoring.engine import band_for
         as_of = as_of or datetime.now(timezone.utc)
-        until = _as_utc(until) if until is not None else None
+        until = as_utc(until)
 
         per_employee: dict[str, list[CampaignScore]] = defaultdict(list)
         campaign_scores: list[tuple[str, CampaignScore]] = []
@@ -219,7 +220,7 @@ def load_tenant_inputs(session, tenant_id: str) -> TenantScoringInputs:
         grouped[(r.employee_id, r.campaign_id)].append(
             Event(event_type=r.event_type.value if hasattr(r.event_type, "value")
                   else r.event_type,
-                  value=r.value, breached=r.breached, occurred_at=_as_utc(r.occurred_at))
+                  value=r.value, breached=r.breached, occurred_at=r.occurred_at)
         )
 
     groups: dict[tuple[str, str], tuple[CampaignContext, list[Event]]] = {}

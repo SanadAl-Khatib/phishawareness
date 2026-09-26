@@ -21,6 +21,7 @@ from app.db.maintenance import normalise_email
 from app.integrations import outbound
 from app.integrations.recipients import record_recipients
 from app.tenancy import is_only_tenant
+from app.timeutil import as_utc
 
 # GoPhish timeline/webhook message -> our EventType value
 _EVENT_MAP = {
@@ -206,12 +207,6 @@ def _new_employee(tenant_id, email, details):
                       job_title=details.get("position") or "Unknown")
 
 
-def _utc_naive(dt):
-    """Timestamps compared as naive UTC: SQLite hands them back naive,
-    Postgres aware."""
-    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
-
-
 def sync_tenant(db, tenant_id):
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
@@ -285,13 +280,13 @@ def sync_tenant(db, tenant_id):
 
         # 3) timeline events not stored yet - by the webhook, a previous sync or
         #    earlier in this one: one query for what exists (audit M4)
-        stored = {(r.employee_id, r.event_type, _utc_naive(r.occurred_at)) for r in
+        stored = {(r.employee_id, r.event_type, r.occurred_at) for r in
                   db.query(m.InteractionEvent.employee_id, m.InteractionEvent.event_type,
                            m.InteractionEvent.occurred_at).filter_by(campaign_id=camp.id)}
         ingested = 0
         for et, em, ev in timeline:
             occurred = _parse_time(ev.get("time"))
-            key = (person[em].id, et, _utc_naive(occurred))
+            key = (person[em].id, et, as_utc(occurred))     # stored times are UTC (M8)
             if key in stored:
                 out["skipped_existing"] += 1
                 continue

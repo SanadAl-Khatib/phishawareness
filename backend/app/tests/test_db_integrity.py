@@ -238,3 +238,25 @@ def test_startup_ddl_on_postgres_gets_its_own_time_limits():
     ddl_limits(lite)
     assert pg.sql == ["SET LOCAL statement_timeout = 0", "SET LOCAL lock_timeout = '10s'"]
     assert lite.sql == []
+
+
+def test_every_timestamp_column_reads_back_aware_utc(client):
+    """M8: SQLite has no time-zone type and handed timestamps back naive -
+    so three modules each re-implemented "make it UTC". Every timestamp
+    column is a TZDateTime now: written as UTC, read back aware UTC."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import DateTime
+    from app.db.types import TZDateTime
+    cols = [c for t in base.Base.metadata.tables.values() for c in t.columns]
+    assert [c for c in cols if isinstance(c.type, DateTime)] == []   # TZDateTime isn't one
+    assert sum(isinstance(c.type, TZDateTime) for c in cols) >= 15
+    tz = timezone(timedelta(hours=-5))
+    with Session(base.engine) as s:
+        t = m.Tenant(name="tz", created_at=datetime(2027, 3, 1, 7, 0, tzinfo=tz))
+        s.add(t)
+        s.commit()
+        tid = t.id
+    with Session(base.engine) as s:
+        got = s.get(m.Tenant, tid).created_at
+    assert got.tzinfo is not None and got.utcoffset() == timedelta(0)
+    assert got == datetime(2027, 3, 1, 12, 0, tzinfo=timezone.utc)

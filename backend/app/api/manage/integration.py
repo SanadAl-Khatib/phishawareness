@@ -91,11 +91,6 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=24)
 
-    def _as_aware(dt):
-        if dt is not None and dt.tzinfo is None:
-            return dt.replace(tzinfo=timezone.utc)
-        return dt
-
     # Counted in the database - one row per (source, event type) - instead
     # of loading every event the tenant ever received (audit M7).
     ev = m.InteractionEvent
@@ -114,7 +109,6 @@ def integration_status(tenant_id: str, db: Session = Depends(get_db),
         b["h24"] += h24 or 0
         et = etype.value if hasattr(etype, "value") else str(etype)
         b["types"][et] = b["types"].get(et, 0) + total
-        last = _as_aware(last)
         if last is not None:
             if b["last"] is None or last > b["last"]:
                 b["last"] = last

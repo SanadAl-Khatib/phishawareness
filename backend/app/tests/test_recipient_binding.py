@@ -224,6 +224,31 @@ def test_sync_after_the_webhook_does_not_duplicate_events(client, monkeypatch):
     assert len(_events(emp["id"], "clicked")) == 1
 
 
+
+def test_sync_after_the_webhook_matches_times_with_an_offset(client, monkeypatch):
+    """M8: GoPhish may report local times with an offset. SQLite has no
+    time-zone type and the offset used to be dropped on the way in, so the
+    stored wall time never matched the sync's UTC key and every sync added
+    the event again. Times are stored as UTC now, whatever the offset."""
+    from app.integrations import gophish_sync
+    tid, _, emp, camp = _setup(client)
+    _webhook(client, tid, camp, emp, "offsetRid", time="2027-01-11T11:30:00+02:00")
+    monkeypatch.setattr(gophish_sync, "list_campaigns", lambda tenant: [{
+        "id": int(camp["external_ref"]), "name": camp["name"],
+        "results": [{"id": "offsetRid", "email": emp["email"]}],
+        "timeline": [{"message": "Clicked Link", "email": emp["email"],
+                      "time": "2027-01-11T11:30:00+02:00"}]}])
+    for _ in range(2):
+        s = base.SessionLocal()
+        try:
+            gophish_sync.sync_tenant(s, tid)
+        finally:
+            s.close()
+    clicks = _events(emp["id"], "clicked")
+    assert len(clicks) == 1
+    assert clicks[0].occurred_at == datetime(2027, 1, 11, 9, 30, tzinfo=timezone.utc)
+
+
 # --- H11: real campaigns record their recipients -------------------------
 def test_webhook_records_the_recipient_with_the_tier_3_fallback(client):
     tid, h, with_mgr, camp = _setup(client, tier=3)

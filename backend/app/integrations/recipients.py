@@ -60,10 +60,6 @@ def effective_tier(tier: int, employee: m.Employee) -> int:
     return 2 if tier == 3 and not employee.manager_email else tier
 
 
-def _as_utc(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
-
-
 def _chunks(items: list, size: int = _CHUNK):
     for i in range(0, len(items), size):
         yield items[i:i + size]
@@ -218,7 +214,7 @@ def _apply_pending_for(db, tenant_id: str, targets: list[m.CampaignTarget]) -> i
                 .order_by(m.BeaconPending.received_at).all())
         for p in rows:
             found = True
-            received = _as_utc(p.received_at)
+            received = p.received_at
             if received >= cutoff:
                 stored += record_landing_events(db, by_rid[p.gophish_rid], p.events, received)
             db.delete(p)

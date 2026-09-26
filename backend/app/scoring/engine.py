@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
+from app.timeutil import as_utc
 from . import constants as C
 
 
@@ -104,10 +105,7 @@ def band_for(score: float) -> str:
     return label
 
 
-def _as_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+_as_utc = as_utc    # naive means UTC (audit M8: one rule, app.timeutil)
 
 
 # --------------------------------------------------------------------------
