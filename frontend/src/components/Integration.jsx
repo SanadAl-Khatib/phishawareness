@@ -6,6 +6,34 @@ import GoPhishSyncPanel from "./integration/GoPhishSyncPanel.jsx";
 import StatusPanel from "./integration/StatusPanel.jsx";
 import { Copy } from "./integration/util.jsx";
 
+// Defined at module level, not inside Integration: a component created during
+// render is a new type every render, so React would remount the row (and
+// reset its Copy button) each time the page re-renders (audit M9).
+function SecretRow({ label, set, revealed, canRotate, busy, onRotate }) {
+  return (
+    <div className="int-row">
+      <div>
+        <div className="int-label">{label}</div>
+        <div className={`int-status ${set ? "ok" : "off"}`}>
+          {set ? "● configured" : "○ not set"}
+        </div>
+        {revealed && (
+          <div className="int-reveal">
+            <code>{revealed}</code>
+            <Copy text={revealed} />
+            <span className="faint"> - copy now; not shown again</span>
+          </div>
+        )}
+      </div>
+      {canRotate && (
+        <button className="btn-primary btn-sm" disabled={busy} onClick={onRotate}>
+          {busy ? "..." : set ? "Rotate" : "Generate"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function Integration({ tenantId, role }) {
   const isAdmin = role === "org_admin" || role === "super_admin";
   const [cfg, setCfg] = useState(null);
@@ -48,28 +76,9 @@ export default function Integration({ tenantId, role }) {
 </script>
 <script src="beacon.js" defer></script>`;
 
-  const Secret = ({ label, field, set }) => (
-    <div className="int-row">
-      <div>
-        <div className="int-label">{label}</div>
-        <div className={`int-status ${set ? "ok" : "off"}`}>
-          {set ? "● configured" : "○ not set"}
-        </div>
-        {revealed[field] && (
-          <div className="int-reveal">
-            <code>{revealed[field]}</code>
-            <Copy text={revealed[field]} />
-            <span className="faint"> - copy now; not shown again</span>
-          </div>
-        )}
-      </div>
-      {isAdmin && (
-        <button className="btn-primary btn-sm" disabled={busy === field}
-                onClick={() => rotate(field)}>
-          {busy === field ? "..." : set ? "Rotate" : "Generate"}
-        </button>
-      )}
-    </div>
+  const secret = (label, field, set) => (
+    <SecretRow label={label} set={set} revealed={revealed[field]} canRotate={isAdmin}
+               busy={busy === field} onRotate={() => rotate(field)} />
   );
 
   return (
@@ -89,7 +98,7 @@ export default function Integration({ tenantId, role }) {
           <div className="int-url">
             <code>{cfg.webhook_url}</code><Copy text={cfg.webhook_url} />
           </div>
-          <Secret label="Webhook signing secret" field="webhook_secret" set={cfg.webhook_secret_set} />
+          {secret("Webhook signing secret", "webhook_secret", cfg.webhook_secret_set)}
         </div>
       </div>
 
@@ -105,7 +114,7 @@ export default function Integration({ tenantId, role }) {
           <div className="int-url">
             <code>{cfg.beacon_url}</code><Copy text={cfg.beacon_url} />
           </div>
-          <Secret label="Beacon ingest token" field="ingest_token" set={cfg.ingest_token_set} />
+          {secret("Beacon ingest token", "ingest_token", cfg.ingest_token_set)}
           <div className="int-snippet">
             <div className="int-snippet-head">
               <span className="int-label">Landing-page snippet</span>
@@ -132,8 +141,7 @@ export default function Integration({ tenantId, role }) {
             it can reach only the portal signal endpoints, nothing else in Manage. Generate it here,
             then paste it into the Portal's Settings screen.
           </p>
-          <Secret label="Portal service token" field="portal_service_token"
-                  set={cfg.portal_service_token_set} />
+          {secret("Portal service token", "portal_service_token", cfg.portal_service_token_set)}
         </div>
       </div>
     </div>
