@@ -21,7 +21,7 @@ from app import pa_client as pa
 from app import ticket
 from app.config import settings
 from app.security import make_admin_token, current_admin, current_org_admin
-from app.sanitize import sanitize_html
+from app.sanitize import safe_video_embed, sanitize_html
 from app.outbound import HostNotAllowed, check_webhook_url
 
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
@@ -343,11 +343,15 @@ def create_module(body: ModuleIn, admin=Depends(current_org_admin),
                   db: Session = Depends(get_db)):
     if db.query(m.Module).filter_by(key=body.key).first():
         raise HTTPException(409, "a module with this key already exists")
+    video = safe_video_embed(body.video_embed_url)
+    if body.video_embed_url and not video:
+        raise HTTPException(422, "video_embed_url must be an https embed on YouTube, Vimeo "
+                                 "or a host listed in PORTAL_VIDEO_EMBED_HOSTS")
     mod = m.Module(key=body.key, title=body.title, kind=body.kind,
                    level=body.level, description=body.description,
                    lesson_html=sanitize_html(body.lesson_html),
                    resource_url=_http_url_or_none(body.resource_url),
-                   video_embed_url=_http_url_or_none(body.video_embed_url),
+                   video_embed_url=video,
                    min_seconds=body.min_seconds,
                    pass_threshold=body.pass_threshold)
     db.add(mod)

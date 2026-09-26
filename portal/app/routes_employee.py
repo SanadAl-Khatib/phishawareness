@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db
 from app import models as m
+from app.sanitize import safe_video_embed
 from app import remediation as rem
 from app.security import (
     hash_password, verify_password, make_employee_token, current_employee,
@@ -175,7 +176,7 @@ def assignment_detail(assignment_id: str, user=Depends(current_employee),
     view = _assignment_view(db, a)
     view["module"].update({
         "lesson_html": mod.lesson_html, "resource_url": mod.resource_url,
-        "video_embed_url": mod.video_embed_url,
+        "video_embed_url": safe_video_embed(mod.video_embed_url),   # L2
         "pass_threshold": mod.pass_threshold,
     })
     # questions WITHOUT the correct answer, choices in this assignment's order

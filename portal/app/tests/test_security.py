@@ -44,12 +44,12 @@ def test_module_rejects_javascript_urls(client, fake_pa):
                     json={"key": "sec-test", "title": "Sec", "kind": "remediation",
                           "lesson_html": "<b>ok</b><script>bad()</script>",
                           "resource_url": "javascript:alert(1)",
-                          "video_embed_url": "http://ok.example/embed"})
+                          "video_embed_url": "https://www.youtube.com/embed/ok"})
     assert r.status_code == 200
     mods = client.get("/api/portal/admin/modules", headers=auth(atok)).json()
     mod = next(x for x in mods if x["key"] == "sec-test")
     assert mod["resource_url"] is None                      # javascript: dropped
-    assert mod["video_embed_url"] == "http://ok.example/embed"
+    assert mod["video_embed_url"] == "https://www.youtube.com/embed/ok"
 
 
 # --- audit H15: foreign keys are enforced ------------------------------------
@@ -78,3 +78,47 @@ def test_the_sanitizer_drops_links_to_other_hosts_disguised_as_paths():
         assert "evil" not in out, href
     assert 'href="/api/portal/policies"' in sanitize_html('<a href="/api/portal/policies">p</a>')
     assert 'href="https://ok.example"' in sanitize_html('<a href="https://ok.example">o</a>')
+
+
+# --- audit L2: training video embeds -----------------------------------------
+def _module(client, video):
+    from app.tests.conftest import auth
+    tok = client.post("/api/portal/admin/auth/login",
+                      json={"email": "a@acme.test", "password": "x"}).json()["access_token"]
+    return client.post("/api/portal/admin/modules", headers=auth(tok), json={
+        "key": f"k-{abs(hash(video))}", "title": "T", "content_html": "<p>x</p>",
+        "video_embed_url": video, "questions": []})
+
+
+def test_videos_embed_only_from_known_video_hosts(client, fake_pa):
+    assert _module(client, "https://evil.example/embed/x").status_code == 422
+    assert _module(client, "http://www.youtube.com/embed/x").status_code == 422   # https only
+    assert _module(client, "https://www.youtube.com/embed/abc").status_code == 200
+    assert _module(client, "https://player.vimeo.com/video/1").status_code == 200
+
+
+def test_a_stored_foreign_embed_is_not_served(client, fake_pa):
+    import app.db as dbm
+    from app import models as m
+    from app.tests.conftest import auth
+    r = client.post("/api/portal/auth/register", json={
+        "email": "v@acme.test", "password": "secret1", "full_name": "V",
+        "department": "D", "job_title": "J"})
+    tok = r.json()["access_token"]
+    a = client.get("/api/portal/assignments", headers=auth(tok)).json()[0]
+    db = dbm.SessionLocal()
+    try:                                   # saved before the rule existed
+        db.query(m.Module).filter_by(key=a["module"]["key"]).one().video_embed_url = (
+            "https://evil.example/embed/x")
+        db.commit()
+    finally:
+        db.close()
+    view = client.get(f"/api/portal/assignments/{a['id']}", headers=auth(tok)).json()
+    assert view["module"]["video_embed_url"] is None
+
+
+def test_the_csp_frames_only_video_hosts(client):
+    csp = client.get("/health").headers["content-security-policy"]
+    frame = next(d for d in csp.split(";") if d.strip().startswith("frame-src"))
+    assert "https://www.youtube.com" in frame and "https://player.vimeo.com" in frame
+    assert " https: " not in frame + " " and not frame.strip().endswith("https:")

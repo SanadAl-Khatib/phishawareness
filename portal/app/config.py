@@ -68,6 +68,9 @@ class Settings:
     # Internal hosts the ticketing webhook may reach (public ones always
     # may): comma-separated names, ".zone" includes subdomains (audit H8).
     TICKET_HOST_ALLOWLIST = os.getenv("PORTAL_TICKET_HOST_ALLOWLIST", "")
+    # Hosts training videos may be embedded from, besides YouTube and Vimeo
+    # (comma-separated, https only) - audit L2.
+    VIDEO_EMBED_HOSTS = os.getenv("PORTAL_VIDEO_EMBED_HOSTS", "")
 
     _DEV_SECRET = "dev-portal-secret-change-me"
     _DEV_ENCRYPTION_KEY = "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM="

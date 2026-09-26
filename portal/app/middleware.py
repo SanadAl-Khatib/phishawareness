@@ -13,17 +13,21 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
 from app.config import settings
+from app.sanitize import video_hosts
 
 # The portal serves its own SPA (inline event handlers + inline styles), so the
 # CSP must permit 'unsafe-inline'. We still lock frame-ancestors, object-src and
 # base-uri, and allow https video embeds (admin-added training videos).
-_CSP = ("default-src 'self'; "
-        "script-src 'self' 'unsafe-inline'; "
-        "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: https:; "
-        "frame-src https:; "
-        "connect-src 'self'; "
-        "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+def _csp() -> str:
+    # frame-src: only the video hosts a lesson may embed (audit L2)
+    frames = " ".join(f"https://{h}" for h in video_hosts())
+    return ("default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: https:; "
+            f"frame-src {frames}; "
+            "connect-src 'self'; "
+            "frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
 
 _DOCS = ("/docs", "/redoc", "/openapi.json")
 
@@ -38,7 +42,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         h.setdefault("Permissions-Policy",
                      "geolocation=(), microphone=(), camera=()")
         if not request.url.path.startswith(_DOCS):
-            h.setdefault("Content-Security-Policy", _CSP)
+            h.setdefault("Content-Security-Policy", _csp())
         if settings.is_production():
             h.setdefault("Strict-Transport-Security",
                          "max-age=63072000; includeSubDomains")

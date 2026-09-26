@@ -85,3 +85,29 @@ def sanitize_html(html: str, max_len: int = 100_000) -> str:
     except Exception:
         return escape(html[:max_len])
     return "".join(p.out)
+
+
+_VIDEO_HOSTS = ("www.youtube.com", "youtube.com", "www.youtube-nocookie.com",
+                "player.vimeo.com")
+
+
+def video_hosts() -> tuple[str, ...]:
+    """Hosts a lesson may embed video from: YouTube, Vimeo and any listed in
+    PORTAL_VIDEO_EMBED_HOSTS. The CSP's frame-src is built from the same list."""
+    from app.config import settings
+    extra = [h.strip().lower() for h in (settings.VIDEO_EMBED_HOSTS or "").split(",")]
+    return _VIDEO_HOSTS + tuple(h for h in extra if h)
+
+
+def safe_video_embed(url: str | None) -> str | None:
+    """The embed URL if it is https on a known video host, else None - any
+    https page used to be embeddable in a lesson (audit L2)."""
+    from urllib.parse import urlsplit
+    url = (url or "").strip()
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme.lower() == "https" and (parts.hostname or "").lower() in video_hosts():
+        return url
+    return None
