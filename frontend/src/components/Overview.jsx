@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { getSummary, getDepartments, getCampaigns, getOrgTrend } from "../api.js";
-import { BandChip, BAND_COLOR, bandOf, TrendSparkline } from "./shared.jsx";
+import { BandChip, BAND_COLOR, TrendSparkline } from "./shared.jsx";
 
 function Stat({ label, value, sub }) {
   return (
@@ -58,9 +58,9 @@ function CampaignRow({ c }) {
       </div>
       <div className="funnel">
         <span className="seg">{c.opened} open</span>
-        <span className="arrow">></span>
+        <span className="arrow">{">"}</span>
         <span className="seg">{c.clicked} click</span>
-        <span className="arrow">></span>
+        <span className="arrow">{">"}</span>
         <span className="seg">{c.submitted} submit</span>
         {c.reported > 0 && <span className="seg" style={{ color: "var(--low)" }}>{c.reported} report</span>}
       </div>

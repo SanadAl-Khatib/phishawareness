@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { getIntegration, rotateSecret } from "../api.js";
 import DirectoryPanel from "./integration/DirectoryPanel.jsx";
 import GoPhishControlPanel from "./integration/GoPhishControlPanel.jsx";
@@ -43,14 +43,14 @@ export default function Integration({ tenantId, role }) {
   const [busy, setBusy] = useState("");
   const latest = useLatest();
 
-  const load = () => {
+  const load = useCallback(() => {
     setErr("");
     const current = latest();
     getIntegration(tenantId)
       .then((c) => current() && setCfg(c))
       .catch((e) => current() && setErr(e.message));
-  };
-  useEffect(() => { load(); }, [tenantId]);
+  }, [tenantId, latest]);
+  useEffect(() => { load(); }, [load]);
 
   const rotate = async (field) => {
     if (!window.confirm(

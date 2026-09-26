@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   getGoPhishStatus, setGoPhishConfig, listGoPhishCampaigns, syncGoPhish, gpComplete, gpDelete,
 } from "../../api.js";
@@ -19,7 +19,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   const [busy, setBusy] = useState("");
   const latest = useLatest();
 
-  const loadStatus = () => {
+  const loadStatus = useCallback(() => {
     const current = latest();
     getGoPhishStatus(tenantId)
       .then((s) => {
@@ -29,8 +29,8 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
         setVerifyTls(s.verify_tls_override ?? null);
       })
       .catch((e) => current() && setErr(e.message));
-  };
-  useEffect(() => { loadStatus(); }, [tenantId]);
+  }, [tenantId, latest]);
+  useEffect(() => { loadStatus(); }, [loadStatus]);
 
   // only an http(s) URL becomes a link (audit L3); the backend checks the
   // scheme on save, and this keeps any other stored value from being one

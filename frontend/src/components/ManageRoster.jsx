@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { listRoster, createEmployee, deleteEmployee, importRoster, updateEmployee } from "../api.js";
 import { useLatest } from "../hooks.js";
 
@@ -17,14 +17,14 @@ export default function ManageRoster({ tenantId }) {
   const fileRef = useRef();
   const latest = useLatest();
 
-  const load = () => {
+  const load = useCallback(() => {
     setErr("");
     const current = latest();
     return listRoster(tenantId)
       .then((r) => current() && setRows(r))
       .catch((e) => current() && setErr(e.message));
-  };
-  useEffect(() => { load(); }, [tenantId]);
+  }, [tenantId, latest]);
+  useEffect(() => { load(); }, [load]);
 
   async function submit() {
     setBusy(true); setErr(""); setOk("");

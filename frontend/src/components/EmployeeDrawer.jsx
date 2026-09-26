@@ -95,7 +95,6 @@ export default function EmployeeDrawer({ tenantId, employeeId, onClose }) {
                     vector={c.vector}
                     reasons={c.reasons}
                     depth={c.compromise_depth}
-                    reported={c.reported}
                   />
                   <div className="ladder-caption">
                     <span className="faint">{c.vector.replace(/_/g, " ")}</span>

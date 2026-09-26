@@ -112,7 +112,7 @@ export default function Login({ onSession }) {
                     <div className="du-role">{u.role.replace("_", " ")}</div>
                     <div className="du-mail">{u.email}</div>
                   </span>
-                  <span className="du-go">Sign in -></span>
+                  <span className="du-go">Sign in {"->"}</span>
                 </button>
               ))}
             </div>

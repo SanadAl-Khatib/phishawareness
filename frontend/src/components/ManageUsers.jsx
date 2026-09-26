@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { listUsers, createUser, updateUser, deleteUser, resetUserPassword } from "../api.js";
 import { useLatest } from "../hooks.js";
 
@@ -15,14 +15,14 @@ export default function ManageUsers({ tenantId, currentEmail }) {
   const [rowBusy, setRowBusy] = useState("");   // "<action>:<user id>" in progress
   const latest = useLatest();
 
-  const load = () => {
+  const load = useCallback(() => {
     setErr("");
     const current = latest();
     return listUsers(tenantId)
       .then((r) => current() && setRows(r))
       .catch((e) => current() && setErr(e.message));
-  };
-  useEffect(() => { load(); }, [tenantId]);
+  }, [tenantId, latest]);
+  useEffect(() => { load(); }, [load]);
 
   async function submit() {
     setBusy(true); setErr(""); setIssued(null);

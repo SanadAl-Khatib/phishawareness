@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   getIntegrationStatus,
 } from "../../api.js";
@@ -11,15 +11,15 @@ export default function StatusPanel({ tenantId }) {
   const [busy, setBusy] = useState(false);
   const latest = useLatest();
 
-  const load = () => {
+  const load = useCallback(() => {
     setBusy(true);
     const current = latest();
     getIntegrationStatus(tenantId)
       .then((s) => { if (current()) { setSt(s); setErr(""); } })
       .catch((e) => current() && setErr(e.message))
       .finally(() => current() && setBusy(false));
-  };
-  useEffect(() => { load(); }, [tenantId]);
+  }, [tenantId, latest]);
+  useEffect(() => { load(); }, [load]);
 
   const anyTraffic = st && st.sources.some((s) => s.total_events > 0);
 

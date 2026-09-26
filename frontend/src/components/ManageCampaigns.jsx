@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { listCampaigns, createCampaign, updateCampaign, deleteCampaign } from "../api.js";
 import { useLatest } from "../hooks.js";
 
@@ -16,14 +16,14 @@ export default function ManageCampaigns({ tenantId }) {
   const [rowBusy, setRowBusy] = useState("");   // id of the campaign being changed
   const latest = useLatest();
 
-  const load = () => {
+  const load = useCallback(() => {
     setErr("");
     const current = latest();
     return listCampaigns(tenantId)
       .then((r) => current() && setRows(r))
       .catch((e) => current() && setErr(e.message));
-  };
-  useEffect(() => { load(); }, [tenantId]);
+  }, [tenantId, latest]);
+  useEffect(() => { load(); }, [load]);
 
   async function submit() {
     setBusy(true);

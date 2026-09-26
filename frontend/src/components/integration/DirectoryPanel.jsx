@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   getEntraStatus, setEntraConfig, previewEntra, syncEntra, getLdapStatus, setLdapConfig, previewLdap, syncLdap,
 } from "../../api.js";
@@ -22,7 +22,7 @@ export default function DirectoryPanel({ tenantId, role }) {
   const [busy, setBusy] = useState("");
   const latest = useLatest();
 
-  const load = (src) => {
+  const load = useCallback((src) => {
     setErr(""); setMsg(""); setPreview(null); setSt(null);
     const current = latest();
     const getter = src === "ldap" ? getLdapStatus : getEntraStatus;
@@ -41,8 +41,8 @@ export default function DirectoryPanel({ tenantId, role }) {
         if (s.ldap_user_filter) setFilter(s.ldap_user_filter);
       }
     }).catch((e) => current() && setErr(e.message));
-  };
-  useEffect(() => load(source), [tenantId, source]);
+  }, [tenantId, latest]);
+  useEffect(() => load(source), [load, source]);
   // With the server-wide connection in use, "set" describes the server's
   // credentials, not this organisation's: saving here creates its own
   // connection, which must be complete (all or nothing).

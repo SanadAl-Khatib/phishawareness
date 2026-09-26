@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { getSettings, updateSettings, recompute } from "../api.js";
 import { useLatest } from "../hooks.js";
 
@@ -26,7 +26,7 @@ export default function ManageSettings({ tenantId, role }) {
 
   const latest = useLatest();
 
-  const load = () => {
+  const load = useCallback(() => {
     setErr("");
     const current = latest();
     getSettings(tenantId).then((c) => {
@@ -37,8 +37,8 @@ export default function ManageSettings({ tenantId, role }) {
       setOverrideAgg(c.aggregation_source === "tenant");
       setDirty(false);
     }).catch((e) => current() && setErr(e.message));
-  };
-  useEffect(() => { load(); }, [tenantId]);
+  }, [tenantId, latest]);
+  useEffect(() => { load(); }, [load]);
 
   const change = (fn) => { fn(); setDirty(true); setSavedMsg(""); setRecomputed(false); };
 

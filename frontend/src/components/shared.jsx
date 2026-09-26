@@ -66,7 +66,7 @@ function severityClass(depth) {
   return "sev-crit";
 }
 
-export function DepthLadder({ vector, reasons = [], depth = 0, reported = false }) {
+export function DepthLadder({ vector, reasons = [], depth = 0 }) {
   const keys = VECTOR_RUNGS[vector] || VECTOR_RUNGS.mixed;
   const text = reasons.join(" ").toLowerCase();
   const sev = severityClass(depth);
