@@ -4,6 +4,7 @@ ORM-level round trip through Setting/TicketConfig, and the
 ensure_secrets_encrypted() startup backfill (which the `client` fixture
 never exercises, since conftest.py's client skips the app lifespan).
 """
+import pytest
 from sqlalchemy import text
 
 import app.db as dbm
@@ -166,3 +167,84 @@ def test_ensure_secrets_encrypted_backfills_legacy_plaintext():
         assert setting.pa_service_token == "legacy-plaintext-token"
     finally:
         s3.close()
+
+
+# --- key rotation (audit H16, portal side) -----------------------------------
+from cryptography.fernet import Fernet  # noqa: E402
+
+from app.config import settings  # noqa: E402
+
+
+def _store_token(value):
+    db = dbm.SessionLocal()
+    try:
+        s = db.get(m.Setting, "singleton") or m.Setting(id="singleton")
+        s.pa_service_token = value
+        db.merge(s)
+        db.commit()
+    finally:
+        db.close()
+
+
+def _raw_token():
+    with dbm.engine.connect() as c:
+        return c.execute(text("SELECT pa_service_token FROM settings "
+                              "WHERE id = 'singleton'")).scalar()
+
+
+def test_a_rotated_key_keeps_old_secrets_readable_and_reencrypts(client, monkeypatch):
+    _store_token("svc-token-1")
+    old, new = settings.ENCRYPTION_KEY, Fernet.generate_key().decode()
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", new)
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", old)
+    db = dbm.SessionLocal()
+    try:
+        assert db.get(m.Setting, "singleton").pa_service_token == "svc-token-1"
+        assert crypto.reencrypt_all(db) >= 1
+        db.commit()
+        assert crypto.reencrypt_all(db) == 0
+    finally:
+        db.close()
+    assert Fernet(new.encode()).decrypt(_raw_token().encode()) == b"svc-token-1"
+
+
+def test_a_value_that_only_looks_encrypted_is_still_encrypted(client):
+    _store_token("gAAAAAnot-a-real-token")
+    assert _raw_token() != "gAAAAAnot-a-real-token"
+    db = dbm.SessionLocal()
+    try:
+        assert db.get(m.Setting, "singleton").pa_service_token == "gAAAAAnot-a-real-token"
+    finally:
+        db.close()
+
+
+def test_a_malformed_old_key_is_reported_clearly(monkeypatch):
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", "nope")
+    with pytest.raises(crypto.CryptoError, match="PORTAL_ENCRYPTION_OLD_KEYS"):
+        crypto.encrypt("x")
+
+
+def test_the_rotation_script_rekeys_a_database(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    from sqlalchemy import create_engine
+    from app.db import Base
+    portal = Path(__file__).resolve().parents[2]
+    old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    url = f"sqlite:///{(tmp_path / 'p.db').as_posix()}"
+    eng = create_engine(url, future=True)
+    Base.metadata.create_all(eng)
+    with eng.begin() as c:
+        c.execute(text("INSERT INTO settings (id, pa_service_token, updated_at) "
+                       "VALUES ('singleton', :t, '2026-01-01 00:00:00')"),
+                  {"t": Fernet(old.encode()).encrypt(b"svc").decode()})
+    env = {**os.environ, "PORTAL_DATABASE_URL": url, "PORTAL_ENCRYPTION_KEY": new,
+           "PORTAL_ENCRYPTION_OLD_KEYS": old}
+    run = subprocess.run([sys.executable, "scripts/rotate_encryption_key.py"], cwd=portal,
+                         env=env, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+    with eng.connect() as c:
+        stored = c.execute(text("SELECT pa_service_token FROM settings")).scalar()
+    assert Fernet(new.encode()).decrypt(stored.encode()) == b"svc"

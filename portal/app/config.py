@@ -30,6 +30,9 @@ class Settings:
     #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     ENCRYPTION_KEY = os.getenv(
         "PORTAL_ENCRYPTION_KEY", "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM=")
+    # Previous keys, comma-separated: still readable so the key can be
+    # rotated; scripts/rotate_encryption_key.py re-encrypts (audit H16).
+    ENCRYPTION_OLD_KEYS = os.getenv("PORTAL_ENCRYPTION_OLD_KEYS", "")
 
     # PhishAwareness REST connection (boot defaults; overridable in Settings).
     PA_BASE_URL = os.getenv("PA_BASE_URL", "http://127.0.0.1:8000")

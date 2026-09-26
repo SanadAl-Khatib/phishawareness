@@ -18,7 +18,7 @@ before these columns used EncryptedSecret.
 
 from __future__ import annotations
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from sqlalchemy import String, Text, column, select, table, update
 from sqlalchemy.types import TypeDecorator
 
@@ -31,8 +31,19 @@ class CryptoError(Exception):
     pass
 
 
-def _fernet() -> Fernet:
-    return Fernet(settings.ENCRYPTION_KEY.encode())
+def _fernet() -> MultiFernet:
+    """Encrypts with PORTAL_ENCRYPTION_KEY; also decrypts with every key in
+    PORTAL_ENCRYPTION_OLD_KEYS, so the key can be rotated (audit H16)."""
+    keys = [("PORTAL_ENCRYPTION_KEY", settings.ENCRYPTION_KEY)] + [
+        ("PORTAL_ENCRYPTION_OLD_KEYS", k.strip())
+        for k in (settings.ENCRYPTION_OLD_KEYS or "").split(",") if k.strip()]
+    fernets = []
+    for name, key in keys:
+        try:
+            fernets.append(Fernet(key.encode()))
+        except ValueError as e:
+            raise CryptoError(f"{name} holds a value that is not a Fernet key") from e
+    return MultiFernet(fernets)
 
 
 def looks_encrypted(value: str | None) -> bool:
@@ -42,9 +53,15 @@ def looks_encrypted(value: str | None) -> bool:
 def encrypt(value: str | None) -> str | None:
     if not value:
         return value
+    f = _fernet()
     if looks_encrypted(value):
-        return value
-    return _fernet().encrypt(value.encode()).decode()
+        # only a real token passes through - anyone can type one's prefix
+        try:
+            f.decrypt(value.encode())
+            return value
+        except InvalidToken:
+            pass
+    return f.encrypt(value.encode()).decode()
 
 
 def decrypt(value: str | None) -> str | None:
@@ -99,3 +116,35 @@ def ensure_secrets_encrypted(db) -> None:
             changed = True
     if changed:
         db.commit()
+
+
+def reencrypt_all(db) -> int:
+    """Re-encrypt every stored secret under the current key (encrypting any
+    legacy plaintext), from the raw stored values; the caller commits. A
+    value no configured key opens raises CryptoError. Updates only a value
+    that is unchanged since read, so a secret replaced meanwhile stays."""
+    f = _fernet()
+    current = Fernet(settings.ENCRYPTION_KEY.encode())
+    changed = 0
+    for table_name, row_id, col_name in _SECRET_FIELDS:
+        tbl = table(table_name, column("id", String), column(col_name, Text))
+        raw = db.execute(select(tbl.c[col_name]).where(tbl.c.id == row_id)).scalar()
+        if not raw:
+            continue
+        if not looks_encrypted(raw):
+            new = current.encrypt(raw.encode()).decode()
+        else:
+            try:
+                current.decrypt(raw.encode())
+                continue
+            except InvalidToken:
+                pass
+            try:
+                new = f.rotate(raw.encode()).decode()
+            except InvalidToken as e:
+                raise CryptoError(
+                    f"{table_name}.{col_name} was saved under a key that is neither "
+                    "PORTAL_ENCRYPTION_KEY nor in PORTAL_ENCRYPTION_OLD_KEYS") from e
+        changed += db.execute(update(tbl).where(tbl.c.id == row_id, tbl.c[col_name] == raw)
+                              .values({col_name: new})).rowcount
+    return changed
