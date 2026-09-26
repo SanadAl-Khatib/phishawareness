@@ -71,3 +71,29 @@ def test_rate_limit_disabled_by_default(client):
                          data={"username": "x@y.z", "password": "nope"}).status_code
              for _ in range(8)]
     assert 429 not in codes  # disabled (limit 0) -> never throttles
+
+
+def _import_main(**env):
+    """Import app.main in a fresh interpreter with the given environment."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    run_env = {k: v for k, v in os.environ.items() if k not in ("SECRET_KEY", "ENCRYPTION_KEY")}
+    run_env.update({"DATABASE_URL": "sqlite://", **env})
+    return subprocess.run([sys.executable, "-c", "import app.main"], env=run_env,
+                          cwd=Path(__file__).parents[2], capture_output=True, text=True,
+                          timeout=120)
+
+
+def test_production_refuses_to_start_on_the_development_keys():
+    """Security review: the fail-fast in main.py itself, not only the helper."""
+    from cryptography.fernet import Fernet
+    r = _import_main(ENV="production", SECRET_KEY=settings._DEV_SECRET)
+    assert r.returncode != 0 and "SECRET_KEY is still the development default" in r.stderr
+    r = _import_main(ENV="production", SECRET_KEY="a-real-deployment-key-0123456789abcdef",
+                     ENCRYPTION_KEY=settings._DEV_ENCRYPTION_KEY)
+    assert r.returncode != 0 and "ENCRYPTION_KEY is still the development default" in r.stderr
+    r = _import_main(ENV="production", SECRET_KEY="a-real-deployment-key-0123456789abcdef",
+                     ENCRYPTION_KEY=Fernet.generate_key().decode())
+    assert "development default" not in r.stderr

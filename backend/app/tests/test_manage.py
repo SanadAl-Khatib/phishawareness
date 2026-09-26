@@ -425,3 +425,22 @@ def test_manage_route_table_is_unchanged():
             found[(method.upper(), path[len(prefix):])] = (
                 op["operationId"].split("_api_v1_")[0], ok)
     assert found == _MANAGE_ROUTES
+
+
+def test_no_manage_route_shadows_another():
+    """Code review: the package registers the Manage routes in a different
+    order than the old single module. That is harmless while no route's
+    pattern also matches another route's URL - pinned here, so a later
+    catch-all such as '/integration/{x}' can't silently take over
+    '/integration/gophish/...' depending on which module is included first."""
+    import re
+    from starlette.routing import compile_path
+    prefix = "/api/v1/tenants/{tenant_id}/manage"
+    routes = [(method, path) for path, ops in app.openapi()["paths"].items()
+              if path.startswith(prefix) for method in ops]
+    for method, path in routes:
+        regex = compile_path(path)[0]
+        for other_method, other in routes:
+            if other_method == method and other != path:
+                sample = re.sub(r"\{[^}]+\}", "x1", other)
+                assert not regex.match(sample), f"{method} {path} also matches {other}"

@@ -223,3 +223,21 @@ def test_training_cannot_be_assigned_to_someone_who_left(client, fake_pa):
     r = client.post(f"/api/portal/admin/employees/{uid}/assign", headers=auth(atok),
                     json={"module_key": key})
     assert r.status_code == 409
+
+
+def test_production_refuses_to_start_on_the_development_secret():
+    """Security review: the portal's fail-fast in main.py itself, run in a
+    fresh interpreter (the tests run with their own key)."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    from app.config import settings
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PORTAL_")}
+    env.update({"PORTAL_DATABASE_URL": "sqlite://", "PORTAL_ENV": "production",
+                "PORTAL_SECRET_KEY": settings._DEV_SECRET})
+    r = subprocess.run([sys.executable, "-c", "import app.main"], env=env,
+                       cwd=Path(__file__).parents[2], capture_output=True, text=True,
+                       timeout=120)
+    assert r.returncode != 0
+    assert "PORTAL_SECRET_KEY is still the development default" in r.stderr
