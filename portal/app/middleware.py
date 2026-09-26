@@ -15,14 +15,14 @@ from starlette.responses import JSONResponse
 from app.config import settings
 from app.sanitize import video_hosts
 
-# The portal serves its own SPA (inline event handlers + inline styles), so the
-# CSP must permit 'unsafe-inline'. We still lock frame-ancestors, object-src and
-# base-uri, and allow https video embeds (admin-added training videos).
+# The SPA's clicks go through one delegated listener (no inline handlers), so
+# script-src forbids inline script (audit M15); inline style attributes remain,
+# so style-src still allows them. frame-src lists the video hosts (L2).
 def _csp() -> str:
     # frame-src: only the video hosts a lesson may embed (audit L2)
     frames = " ".join(f"https://{h}" for h in video_hosts())
     return ("default-src 'self'; "
-            "script-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; "
             "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: https:; "
             f"frame-src {frames}; "

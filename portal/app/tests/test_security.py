@@ -122,3 +122,20 @@ def test_the_csp_frames_only_video_hosts(client):
     frame = next(d for d in csp.split(";") if d.strip().startswith("frame-src"))
     assert "https://www.youtube.com" in frame and "https://player.vimeo.com" in frame
     assert " https: " not in frame + " " and not frame.strip().endswith("https:")
+
+
+# --- audit M15 (CSP half): no inline script ----------------------------------
+def test_the_csp_forbids_inline_script(client):
+    csp = client.get("/health").headers["content-security-policy"]
+    script = next(d for d in csp.split(";") if d.strip().startswith("script-src"))
+    assert "'unsafe-inline'" not in script
+
+
+def test_the_spa_has_no_inline_event_handlers():
+    import re
+    from pathlib import Path
+    static = Path(__file__).resolve().parents[1] / "static"
+    for name in ("app.js", "index.html"):
+        text = (static / name).read_text(encoding="utf-8")
+        assert not re.search(r"\son[a-z]+\s*=\s*[\"']", text), name
+        assert "javascript:" not in text, name
