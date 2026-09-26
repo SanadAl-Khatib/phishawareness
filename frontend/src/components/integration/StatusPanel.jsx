@@ -1,0 +1,76 @@
+import React, { useEffect, useState } from "react";
+import {
+  getIntegrationStatus,
+} from "../../api.js";
+import { timeAgo } from "./util.jsx";
+
+export default function StatusPanel({ tenantId }) {
+  const [st, setSt] = useState(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = () => {
+    setBusy(true);
+    getIntegrationStatus(tenantId)
+      .then((s) => { setSt(s); setErr(""); })
+      .catch((e) => setErr(e.message))
+      .finally(() => setBusy(false));
+  };
+  useEffect(load, [tenantId]);
+
+  const anyTraffic = st && st.sources.some((s) => s.total_events > 0);
+
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h2>Connection status</h2>
+        <div className="section-actions">
+          <button className="btn btn-xs" onClick={load} disabled={busy}>
+            {busy ? "..." : "↻ Refresh"}
+          </button>
+        </div>
+      </div>
+      <div className="panel-body">
+        {err && <div className="banner banner-error">{err}</div>}
+        {!st ? (
+          <div className="center-msg"><span className="spinner" />Checking...</div>
+        ) : (
+          <>
+            <p className="faint int-intro">
+              {anyTraffic
+                ? "Live view of simulation event metadata reaching the scoring pipeline."
+                : "No simulation events have arrived yet. Once GoPhish or the landing beacon posts here, traffic shows up below."}
+            </p>
+            <div className="status-grid">
+              {st.sources.map((s) => (
+                <div key={s.source} className={`status-card ${s.total_events ? "live" : "idle"}`}>
+                  <div className="status-head">
+                    <span className={`dot ${s.total_events ? "on" : "off"}`} />
+                    <span className="status-name">{s.source === "gophish" ? "GoPhish webhook" : "Landing beacon"}</span>
+                  </div>
+                  <div className="status-big">{s.total_events}</div>
+                  <div className="faint status-sub">events total - {s.events_24h} in last 24h</div>
+                  <div className="faint status-sub">last: {timeAgo(s.last_event_at)}</div>
+                  {!!Object.keys(s.event_types || {}).length && (
+                    <div className="status-types">
+                      {Object.entries(s.event_types).map(([t, n]) => (
+                        <span key={t} className="chip">{t.replace(/_/g, " ")} {n}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="faint status-foot">
+              {st.linked_campaigns} of {st.total_campaigns} campaigns linked to a GoPhish id.
+              {st.total_campaigns > 0 && st.linked_campaigns === 0 &&
+                " Link a campaign under Campaigns so inbound events can be matched."}
+              {st.other_events > 0 &&
+                ` - ${st.other_events} seeded/demo events (not from an integration) are also scored.`}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
