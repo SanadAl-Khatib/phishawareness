@@ -13,16 +13,20 @@ from app.integrations.recipients import (
     MIXED_GOPHISH_ERROR, MIXED_GOPHISH_NOTICE, forget_rids, is_mixed,
 )
 from app.api import schemas as s
-from app.api.security import enforce_tenant, CurrentUser
+from app.api.security import (
+    enforce_tenant, dept_filter_for, visible_employee_ids, CurrentUser,
+)
 from app.api.manage.common import _ANY, _MANAGE, _audit, _require_tenant, _vec
 from app.api.manage.gophish import check_gophish_link
 
 router = APIRouter()
 
 
-def _counts_by_campaign(db, model, tenant_id: str) -> dict[str, int]:
-    return dict(db.query(model.campaign_id, func.count())
-                .filter(model.tenant_id == tenant_id).group_by(model.campaign_id))
+def _counts_by_campaign(db, model, tenant_id: str, people=None) -> dict[str, int]:
+    q = db.query(model.campaign_id, func.count()).filter(model.tenant_id == tenant_id)
+    if people is not None:
+        q = q.filter(model.employee_id.in_(people))
+    return dict(q.group_by(model.campaign_id))
 
 
 def _campaign_out(db, c, targets: int | None = None, events: int | None = None) -> s.CampaignOut:
@@ -47,9 +51,11 @@ def list_campaigns(tenant_id: str, db: Session = Depends(get_db),
     _require_tenant(db, tenant_id)
     camps = (db.query(m.Campaign).filter_by(tenant_id=tenant_id)
              .order_by(m.Campaign.created_at.desc()).all())
-    # two grouped counts for the whole list, not two per campaign (audit M7)
-    targets = _counts_by_campaign(db, m.CampaignTarget, tenant_id)
-    events = _counts_by_campaign(db, m.InteractionEvent, tenant_id)
+    # two grouped counts for the whole list, not two per campaign (audit M7);
+    # a departmental viewer's cover only the people they may see
+    people = visible_employee_ids(tenant_id, user) if dept_filter_for(user) else None
+    targets = _counts_by_campaign(db, m.CampaignTarget, tenant_id, people)
+    events = _counts_by_campaign(db, m.InteractionEvent, tenant_id, people)
     return [_campaign_out(db, c, targets.get(c.id, 0), events.get(c.id, 0)) for c in camps]
 
 

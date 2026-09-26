@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import distinct, func, select
+from sqlalchemy import distinct, func
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
@@ -24,6 +24,7 @@ from app.scoring import constants as C
 from app.scoring.engine import band_for
 from app.api.security import (
     require_roles, enforce_tenant, dept_filter_for, CurrentUser,
+    visible_employee_filter, visible_employee_ids,
 )
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/dashboard", tags=["dashboard"])
@@ -31,23 +32,8 @@ router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/dashboard", tags=["dashbo
 _ANY_ROLE = require_roles("org_admin", "operator", "dept_viewer")
 
 
-def _visible_filter(tenant_id: str, user: CurrentUser) -> list:
-    """Who the caller may see: the tenant's active people (M6), only their
-    own department for a departmental viewer."""
-    conds = [m.Employee.tenant_id == tenant_id, m.Employee.active.is_(True)]
-    dept = dept_filter_for(user)
-    if dept:
-        conds.append(m.Employee.department == dept)
-    return conds
-
-
 def _visible_employees(db: Session, tenant_id: str, user: CurrentUser):
-    return db.query(m.Employee).filter(*_visible_filter(tenant_id, user)).all()
-
-
-def _visible_ids(tenant_id: str, user: CurrentUser):
-    """The same set as a subquery, for filtering in the database."""
-    return select(m.Employee.id).where(*_visible_filter(tenant_id, user))
+    return db.query(m.Employee).filter(*visible_employee_filter(tenant_id, user)).all()
 
 
 def _sl(e) -> str | None:
@@ -127,7 +113,7 @@ def departments(tenant_id: str, db: Session = Depends(get_db),
 def campaigns(tenant_id: str, db: Session = Depends(get_db),
               user: CurrentUser = Depends(_ANY_ROLE)):
     enforce_tenant(user, tenant_id)
-    visible = _visible_ids(tenant_id, user)
+    visible = visible_employee_ids(tenant_id, user)
     camps = db.query(m.Campaign).filter_by(tenant_id=tenant_id).all()
 
     # counted in the database, a fixed number of queries however many
@@ -148,7 +134,8 @@ def campaigns(tenant_id: str, db: Session = Depends(get_db),
 
     ct = m.CampaignTarget
     targeted = dict(db.query(ct.campaign_id, func.count())
-                    .filter(ct.tenant_id == tenant_id).group_by(ct.campaign_id))
+                    .filter(ct.tenant_id == tenant_id, ct.employee_id.in_(visible))
+                    .group_by(ct.campaign_id))
 
     out = []
     for c in camps:
@@ -308,7 +295,7 @@ def org_trend(tenant_id: str, weeks: int = Query(8, ge=2, le=52),
         return {"points": []}
     points = []
     # once, not once per point (H17), and only the people shown
-    inputs = load_tenant_inputs(db, tenant_id, _visible_ids(tenant_id, user))
+    inputs = load_tenant_inputs(db, tenant_id, visible_employee_ids(tenant_id, user))
     for as_of in _trend_dates(weeks, step_days):
         emp_scores, _ = inputs.score(as_of, until=as_of)
         vals = [s.hrs for eid, s in emp_scores.items() if eid in visible]

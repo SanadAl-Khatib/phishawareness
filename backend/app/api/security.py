@@ -36,6 +36,7 @@ from typing import Optional
 import jwt
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -199,3 +200,18 @@ def dept_filter_for(user: CurrentUser) -> Optional[str]:
     if user.role == "dept_viewer":
         return user.department_scope
     return None
+
+
+def visible_employee_filter(tenant_id: str, user: CurrentUser) -> list:
+    """Whom the caller's aggregates cover: the tenant's active people (audit
+    M6), only their own department for a departmental viewer."""
+    conds = [m.Employee.tenant_id == tenant_id, m.Employee.active.is_(True)]
+    dept = dept_filter_for(user)
+    if dept:
+        conds.append(m.Employee.department == dept)
+    return conds
+
+
+def visible_employee_ids(tenant_id: str, user: CurrentUser):
+    """The same people as a subquery, for filtering in the database."""
+    return select(m.Employee.id).where(*visible_employee_filter(tenant_id, user))

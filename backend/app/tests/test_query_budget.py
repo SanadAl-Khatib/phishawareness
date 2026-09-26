@@ -132,3 +132,47 @@ def test_integration_status_counts_by_source_and_window(client):
     assert src["beacon"]["event_types"] == {"dwell": 1}
     assert j["other_events"] == seeded + 2
     assert abs(at(j["last_event_at"]) - (now - timedelta(minutes=5))) < timedelta(seconds=1)
+
+
+def _login(client, body, role):
+    u = next(u for u in body["demo_users"] if u["role"] == role)
+    tok = client.post("/api/v1/auth/login", data={
+        "username": u["email"], "password": u["password"]}).json()["access_token"]
+    return {"Authorization": f"Bearer {tok}"}, u
+
+
+def test_campaign_counts_stay_inside_the_callers_scope(client):
+    """Security review: the grouped counts are tenant-filtered, and a
+    department viewer's campaign numbers - targets included - cover only
+    their own department's active people, as every dashboard aggregate
+    should. Another organisation's campaigns stay out of reach."""
+    body = client.post("/api/v1/seed/synthetic",
+                       json={"n_employees": 30, "n_campaigns": 3, "seed": 43}).json()
+    other = client.post("/api/v1/seed/synthetic",
+                        json={"n_employees": 8, "n_campaigns": 2, "seed": 44}).json()
+    tid = body["tenant_id"]
+    hv, viewer = _login(client, body, "dept_viewer")
+    ha, _ = _login(client, body, "org_admin")
+    with base.SessionLocal() as s:
+        dept = s.query(m.User).filter_by(email=viewer["email"]).one().department_scope
+        mine = {e.id for e in s.query(m.Employee).filter_by(
+            tenant_id=tid, active=True, department=dept)}
+        targets = {c.id: sum(1 for t in s.query(m.CampaignTarget).filter_by(campaign_id=c.id)
+                             if t.employee_id in mine)
+                   for c in s.query(m.Campaign).filter_by(tenant_id=tid)}
+        events = {c.id: sum(1 for e in s.query(m.InteractionEvent).filter_by(campaign_id=c.id)
+                            if e.employee_id in mine)
+                  for c in s.query(m.Campaign).filter_by(tenant_id=tid)}
+    assert mine and 0 < sum(targets.values())
+
+    dash = client.get(f"/api/v1/tenants/{tid}/dashboard/campaigns", headers=hv).json()
+    assert {c["campaign_id"]: c["targets"] for c in dash} == targets
+    manage = client.get(f"/api/v1/tenants/{tid}/manage/campaigns", headers=hv).json()
+    assert {c["id"]: (c["targets"], c["events"]) for c in manage} == {
+        cid: (targets[cid], events[cid]) for cid in targets}
+    # the org admin still sees the whole organisation in Manage
+    full = client.get(f"/api/v1/tenants/{tid}/manage/campaigns", headers=ha).json()
+    assert sum(c["targets"] for c in full) > sum(targets.values())
+    for path in ("dashboard/campaigns", "manage/campaigns", "manage/integration/status"):
+        r = client.get(f"/api/v1/tenants/{other['tenant_id']}/{path}", headers=ha)
+        assert r.status_code == 403, (path, r.status_code)
