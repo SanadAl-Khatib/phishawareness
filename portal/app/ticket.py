@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app import models as m
+from app.outbound import HostNotAllowed, check_webhook_url
 
 
 def _cfg(db):
@@ -64,11 +65,21 @@ def _send(db, payload: dict, event: str, user=None) -> dict:
         db.commit()
         return {"ok": False, "disabled": True, "reason": log.response_snippet}
 
+    try:
+        check_webhook_url(cfg.webhook_url)     # saved before the check existed
+    except HostNotAllowed as e:
+        log.ok = False
+        log.response_snippet = str(e)[:300]
+        db.add(log)
+        db.commit()
+        return {"ok": False, "reason": log.response_snippet}
+
     headers = {"Content-Type": "application/json"}
     if cfg.auth_header_name and cfg.auth_header_value:
         headers[cfg.auth_header_name] = cfg.auth_header_value
     try:
-        r = httpx.post(cfg.webhook_url, json=payload, headers=headers, timeout=10.0)
+        r = httpx.post(cfg.webhook_url, json=payload, headers=headers, timeout=10.0,
+                       follow_redirects=False)
         log.status_code = r.status_code
         log.ok = 200 <= r.status_code < 300
         log.response_snippet = (r.text or "")[:300]

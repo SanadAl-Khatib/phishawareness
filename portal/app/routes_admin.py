@@ -22,6 +22,7 @@ from app import ticket
 from app.config import settings
 from app.security import make_admin_token, current_admin, current_org_admin
 from app.sanitize import sanitize_html
+from app.outbound import HostNotAllowed, check_webhook_url
 
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
 log = logging.getLogger(__name__)
@@ -400,6 +401,11 @@ def set_ticket_config(body: TicketConfigIn, admin=Depends(current_org_admin),
     if url and not url.lower().startswith(("http://", "https://")):
         raise HTTPException(400, "webhook_url must be an http(s) URL")
     c.enabled = body.enabled
+    if url:
+        try:
+            check_webhook_url(url)          # not into the portal's own network (H8)
+        except HostNotAllowed as e:
+            raise HTTPException(400, str(e)) from e
     c.webhook_url = url or None
     c.auth_header_name = (body.auth_header_name or "").strip() or None
     if body.auth_header_value is not None:

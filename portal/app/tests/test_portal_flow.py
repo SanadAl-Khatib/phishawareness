@@ -138,7 +138,7 @@ def test_stuck_elevated_escalates_inperson_and_tickets(client, fake_pa, monkeypa
     # configure + capture the outbound ticket webhook
     captured = {}
 
-    def fake_post(url, json=None, headers=None, timeout=None):
+    def fake_post(url, json=None, headers=None, timeout=None, **kw):
         captured["url"] = url
         captured["json"] = json
         return _FakeResp(201, "ok")
@@ -189,7 +189,7 @@ from app import pa_client as pa  # noqa: E402
 def _ticketing(client, atok, monkeypatch, status):
     import app.ticket as tk
     sent = []
-    monkeypatch.setattr(tk.httpx, "post", lambda url, json=None, headers=None, timeout=None:
+    monkeypatch.setattr(tk.httpx, "post", lambda url, json=None, headers=None, timeout=None, **kw:
                         sent.append(json) or _FakeResp(status["code"], "x"))
     client.put("/api/portal/admin/ticket-config", headers=auth(atok),
                json={"enabled": True, "webhook_url": "https://tickets.example/hook"})

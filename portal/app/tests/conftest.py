@@ -117,6 +117,13 @@ def client():
     return TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def _no_dns(monkeypatch):
+    """No real DNS lookups in tests; a test that needs one sets its answer."""
+    from app import outbound
+    monkeypatch.setattr(outbound, "_addresses", lambda host: set())
+
+
 @pytest.fixture
 def fake_pa(monkeypatch):
     fp = FakePA()

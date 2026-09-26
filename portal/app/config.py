@@ -59,6 +59,9 @@ class Settings:
     # Per-IP request cap per minute on the auth endpoints (0 = disabled;
     # set e.g. 30 in production to blunt credential brute-forcing).
     RATE_LIMIT_PER_MINUTE = int(os.getenv("PORTAL_RATE_LIMIT_PER_MINUTE", "0"))
+    # Internal hosts the ticketing webhook may reach (public ones always
+    # may): comma-separated names, ".zone" includes subdomains (audit H8).
+    TICKET_HOST_ALLOWLIST = os.getenv("PORTAL_TICKET_HOST_ALLOWLIST", "")
 
     _DEV_SECRET = "dev-portal-secret-change-me"
     _DEV_ENCRYPTION_KEY = "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM="
