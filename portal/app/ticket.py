@@ -62,7 +62,7 @@ def _send(db, payload: dict, event: str, user=None) -> dict:
         log.response_snippet = "ticketing disabled or no webhook configured"
         db.add(log)
         db.commit()
-        return {"ok": False, "reason": log.response_snippet}
+        return {"ok": False, "disabled": True, "reason": log.response_snippet}
 
     headers = {"Content-Type": "application/json"}
     if cfg.auth_header_name and cfg.auth_header_value:

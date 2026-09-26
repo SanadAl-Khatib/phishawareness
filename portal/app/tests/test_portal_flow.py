@@ -180,3 +180,91 @@ def test_admin_overview_and_ticket_test(client, fake_pa, monkeypatch):
 def test_admin_requires_auth(client, fake_pa):
     assert client.get("/api/portal/admin/employees").status_code == 401
     assert client.post("/api/portal/admin/sync").status_code == 401
+
+
+# --- audit M2: escalation never diverges from PhishAwareness or the ticket ----
+from app import pa_client as pa  # noqa: E402
+
+
+def _ticketing(client, atok, monkeypatch, status):
+    import app.ticket as tk
+    sent = []
+    monkeypatch.setattr(tk.httpx, "post", lambda url, json=None, headers=None, timeout=None:
+                        sent.append(json) or _FakeResp(status["code"], "x"))
+    client.put("/api/portal/admin/ticket-config", headers=auth(atok),
+               json={"enabled": True, "webhook_url": "https://tickets.example/hook"})
+    return sent
+
+
+def test_escalation_waits_until_phishawareness_takes_the_flag(client, fake_pa, monkeypatch):
+    tok = _onboard(client, fake_pa)
+    set_setting(inperson_after_days=0)
+    atok = _admin_token(client)
+    sent = _ticketing(client, atok, monkeypatch, {"code": 201})
+    real = pa.set_inperson_flag
+
+    def refuse(db, pid, on, reason=None):
+        raise pa.PAError("PhishAwareness unavailable")
+    monkeypatch.setattr(pa, "set_inperson_flag", refuse)
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1)
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is False
+    assert sent == []                                  # no ticket for a half-done escalation
+    monkeypatch.setattr(pa, "set_inperson_flag", real)
+    client.post("/api/portal/admin/sync", headers=auth(atok))    # retried next sync
+    assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is True
+    assert fake_pa.emps["alice@acme.test"]["needs_inperson_awareness"] is True
+    assert len(sent) == 1
+
+
+def test_a_failed_ticket_is_retried_not_forgotten(client, fake_pa, monkeypatch):
+    tok = _onboard(client, fake_pa)
+    set_setting(inperson_after_days=0)
+    atok = _admin_token(client)
+    status = {"code": 500}
+    sent = _ticketing(client, atok, monkeypatch, status)
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1)
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is False
+    status["code"] = 201
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is True
+    assert len(sent) == 2
+
+
+def test_clearing_waits_until_phishawareness_clears_the_flag(client, fake_pa, monkeypatch):
+    tok = _onboard(client, fake_pa)
+    set_setting(inperson_after_days=0)
+    atok = _admin_token(client)
+    _ticketing(client, atok, monkeypatch, {"code": 201})
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=1)
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    real = pa.set_inperson_flag
+    monkeypatch.setattr(pa, "set_inperson_flag",
+                        lambda *a, **k: (_ for _ in ()).throw(pa.PAError("down")))
+    fake_pa.set_state("alice@acme.test", hrs=10, band="Low")
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is True
+    monkeypatch.setattr(pa, "set_inperson_flag", real)
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    assert client.get("/api/portal/me", headers=auth(tok)).json()["needs_inperson"] is False
+    assert fake_pa.emps["alice@acme.test"]["needs_inperson_awareness"] is False
+
+
+# --- audit M6 (portal side): people who left ---------------------------------
+def test_a_departed_person_is_closed_in_the_portal(client, fake_pa, monkeypatch):
+    tok = _onboard(client, fake_pa)
+    set_setting(inperson_after_days=0)
+    atok = _admin_token(client)
+    fake_pa.emps["alice@acme.test"]["active"] = False
+    fake_pa.set_state("alice@acme.test", hrs=92, band="Critical", campaigns=2)
+    res = client.post("/api/portal/admin/sync", headers=auth(atok)).json()
+    mine = next(r for r in res["results"] if r["email"] == "alice@acme.test")
+    assert "departed" in mine["actions"] and not any(
+        a.startswith(("remediation", "inperson")) for a in mine["actions"])
+    r = client.post("/api/portal/auth/login",
+                    json={"email": "alice@acme.test", "password": "secret1"})
+    assert r.status_code == 403
+    fake_pa.emps["alice@acme.test"]["active"] = True          # rehired
+    client.post("/api/portal/admin/sync", headers=auth(atok))
+    assert client.get("/api/portal/me", headers=auth(tok)).json()["status"] != "departed"

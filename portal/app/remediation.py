@@ -14,6 +14,7 @@ it on a schedule).
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
@@ -22,6 +23,8 @@ from app import models as m
 from app import pa_client as pa
 from app import ticket
 from app.config import settings
+
+log = logging.getLogger(__name__)
 
 _BAND_RANK = {"Low": 0, "Moderate": 1, "High": 2, "Critical": 3}
 
@@ -182,7 +185,8 @@ def on_policy_created(db, policy) -> int:
     mod = mod or _default_policy_module(db)
     n = 0
     if mod:
-        for user in db.query(m.PortalUser).all():
+        for user in db.query(m.PortalUser).filter(
+                m.PortalUser.status != m.STATUS_DEPARTED):
             assign(db, user, mod, m.REASON_POLICY)
             if user.status == m.STATUS_ACTIVE:
                 user.status = m.STATUS_REMEDIATION
@@ -213,28 +217,41 @@ def _next_remediation_module(db, user):
 
 
 # --- in-person escalation ------------------------------------------------
-def _escalate_inperson(db, user, days: int) -> None:
+# An escalation is only recorded once PhishAwareness has the flag and the
+# ticket went out (or ticketing is off); otherwise nothing changes locally
+# and the next sync tries again - it used to be recorded regardless, so a
+# failed flag or ticket was never retried (audit M2).
+def _escalate_inperson(db, user, days: int) -> bool:
     reason = (f"Stuck {user.last_band} for {days} days despite automated "
               f"remediation (HRS {user.last_hrs}).")
     if user.pa_employee_id:
         try:
             pa.set_inperson_flag(db, user.pa_employee_id, True, reason)
-        except pa.PAError:
-            pass
+        except pa.PAError as e:
+            log.warning("in-person escalation of %s postponed: PhishAwareness "
+                        "did not take the flag (%s)", user.email, e)
+            return False
+    sent = ticket.raise_inperson_ticket(db, user, days, reason)
+    if not sent.get("ok") and not sent.get("disabled"):
+        log.warning("in-person escalation of %s postponed: the ticket failed (%s)",
+                    user.email, sent.get("response") or sent.get("reason"))
+        return False
     user.inperson_escalated = True
     user.status = m.STATUS_FLAGGED
-    ticket.raise_inperson_ticket(db, user, days, reason)
+    return True
 
 
-def _deescalate_inperson(db, user) -> None:
+def _deescalate_inperson(db, user) -> bool:
     if user.pa_employee_id:
         try:
             pa.set_inperson_flag(db, user.pa_employee_id, False, None)
-        except pa.PAError:
-            pass
+        except pa.PAError as e:
+            log.warning("clearing the in-person flag of %s postponed (%s)", user.email, e)
+            return False
     user.inperson_escalated = False
     if user.status == m.STATUS_FLAGGED:
         user.status = m.STATUS_ACTIVE
+    return True
 
 
 # --- the sync: pull PA signal, apply the whole policy --------------------
@@ -249,6 +266,22 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
         res["actions"].append(f"pa_unreachable")
         res["error"] = str(e)
         return res
+
+    # Someone PhishAwareness marks as departed (M6) is closed here too: no
+    # training, no escalation, no sign-in - until they come back.
+    if sig.get("active") is False:
+        if user.status != m.STATUS_DEPARTED:
+            user.status = m.STATUS_DEPARTED
+            user.inperson_escalated = False
+            user.elevated_since = None
+            res["actions"].append("departed")
+        user.last_synced_at = now
+        db.commit()
+        res.update(status=user.status)
+        return res
+    if user.status == m.STATUS_DEPARTED:
+        user.status = m.STATUS_ACTIVE if user.onboarded_at else m.STATUS_ONBOARDING
+        res["actions"].append("returned")
 
     prev_camps = user.last_campaigns_scored
     prev_band = user.last_band
@@ -273,14 +306,14 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
             user.elevated_since = now
         days = (now - _aware(user.elevated_since)).days
         if days >= inperson_days(db) and not user.inperson_escalated:
-            _escalate_inperson(db, user, days)
-            res["actions"].append("inperson_escalated")
+            done = _escalate_inperson(db, user, days)
+            res["actions"].append("inperson_escalated" if done else "inperson_pending")
     else:
         if user.elevated_since is not None:
             user.elevated_since = None
         if user.inperson_escalated:
-            _deescalate_inperson(db, user)
-            res["actions"].append("inperson_cleared")
+            done = _deescalate_inperson(db, user)
+            res["actions"].append("inperson_cleared" if done else "inperson_clear_pending")
 
     user.last_synced_at = now
     db.commit()

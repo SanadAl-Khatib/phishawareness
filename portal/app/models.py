@@ -33,6 +33,7 @@ STATUS_ONBOARDING = "onboarding"   # must finish mandatory awareness first
 STATUS_ACTIVE = "active"           # baseline pushed, in good standing
 STATUS_REMEDIATION = "remediation" # has outstanding remediation to clear
 STATUS_FLAGGED = "flagged"         # stuck elevated -> in-person + ticket raised
+STATUS_DEPARTED = "departed"       # left the organisation (inactive in PhishAwareness)
 
 # module kinds
 KIND_ONBOARDING = "onboarding"

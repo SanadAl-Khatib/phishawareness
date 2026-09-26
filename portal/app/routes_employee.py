@@ -5,6 +5,8 @@ exams, and policy acknowledgement.
 """
 from __future__ import annotations
 
+import secrets
+
 import hashlib
 import hmac
 import random
@@ -95,6 +97,9 @@ def _assignment_view(db, a: m.Assignment) -> dict:
 
 
 # --- auth ---------------------------------------------------------------
+_UNKNOWN_USER_HASH = hash_password(secrets.token_urlsafe(16))
+
+
 @router.post("/auth/register")
 def register(body: RegisterIn, db: Session = Depends(get_db)):
     email = body.email.strip().lower()
@@ -121,8 +126,13 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
 def login(body: LoginIn, db: Session = Depends(get_db)):
     email = body.email.strip().lower()
     user = db.query(m.PortalUser).filter_by(email=email).first()
-    if not user or not verify_password(body.password, user.password_hash):
+    # an unknown email costs a password hash too, so timing doesn't reveal
+    # who has an account (audit M14)
+    stored = user.password_hash if user else _UNKNOWN_USER_HASH
+    if not verify_password(body.password, stored) or not user:
         raise HTTPException(401, "incorrect email or password")
+    if user.status == m.STATUS_DEPARTED:
+        raise HTTPException(403, "this account is closed")
     return {"access_token": make_employee_token(user), "token_type": "bearer",
             "user": _me(db, user)}
 
