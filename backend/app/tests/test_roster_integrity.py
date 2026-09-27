@@ -424,6 +424,40 @@ def test_gophish_sync_follows_a_deletion_between_campaigns(client, monkeypatch):
     assert _emails(tid).count("gone@race.test") == 1          # recreated from GoPhish's data
 
 
+def test_gophish_sync_loads_only_each_campaigns_people(client, monkeypatch):
+    """Database review: every campaign reloaded the tenant's WHOLE roster
+    under the lock - thousands of rows per campaign on a big tenant. Only
+    the campaign's addresses and the people its rids are bound to."""
+    from sqlalchemy import event
+
+    from app.integrations import gophish_sync
+    tid, _ = _tenant(client)
+    with Session(base.engine) as s:
+        for i in range(30):
+            s.add(m.Employee(tenant_id=tid, email=f"p{i}@load.test", full_name=f"P{i}",
+                             department="Ops", job_title="Analyst"))
+        s.commit()
+    monkeypatch.setattr(gophish_sync, "list_campaigns", lambda tenant: [
+        {"id": 9301, "name": "Load", "timeline": [],
+         "results": [{"id": "rL1", "email": "p1@load.test"},
+                     {"id": "rL2", "email": "new@load.test"}]}])
+    loaded = []
+
+    def note(target, *_):
+        loaded.append(target.email)
+
+    event.listen(m.Employee, "load", note)
+    event.listen(m.Employee, "refresh", note)
+    try:
+        with base.SessionLocal() as s:
+            out = gophish_sync.sync_tenant(s, tid)
+    finally:
+        event.remove(m.Employee, "load", note)
+        event.remove(m.Employee, "refresh", note)
+    assert out["employees_created"] == 1
+    assert set(loaded) == {"p1@load.test"}
+
+
 def test_gophish_sync_holds_no_transaction_during_the_gophish_call(client, monkeypatch):
     """Database review: GoPhish was called inside the transaction that had
     read the tenant (and the signed-in user) - on Postgres a connection

@@ -207,6 +207,24 @@ def _new_employee(tenant_id, email, details):
                       job_title=details.get("position") or "Unknown")
 
 
+_IN_CHUNK = 500     # values per IN (...) - well inside SQLite's variable limit
+
+
+def _campaign_people(db, tenant_id, emails, ids):
+    """The roster records one campaign concerns, read as they are now (under
+    the roster lock): its recipient addresses and the people its rids are
+    already bound to - not the whole roster (database review). Returns
+    ({email: employee}, {id: employee}); populate_existing gives objects
+    the session already holds their current values."""
+    found = {}
+    for column, values in ((m.Employee.email, list(emails)), (m.Employee.id, list(ids))):
+        for i in range(0, len(values), _IN_CHUNK):
+            for e in db.query(m.Employee).populate_existing().filter(
+                    m.Employee.tenant_id == tenant_id, column.in_(values[i:i + _IN_CHUNK])):
+                found[e.id] = e
+    return {e.email: e for e in found.values()}, found
+
+
 def sync_tenant(db, tenant_id):
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
@@ -226,24 +244,7 @@ def sync_tenant(db, tenant_id):
     # write lock for the whole sync, so webhooks arriving meanwhile failed
     # with "database is locked".
     for gc in campaigns:
-        # each campaign is its own transaction (committed below): take the
-        # roster lock again and read the roster as it is now - someone may have
-        # been added, renamed or deleted since the last campaign committed
-        # (populate_existing: objects already loaded get the current values)
-        lock_roster(db, tenant_id)
-        roster = {e.email: e for e in db.query(m.Employee).populate_existing()
-                  .filter(m.Employee.tenant_id == tenant_id)}
-        by_id = {e.id: e for e in roster.values()}
         ext = str(gc.get("id"))
-        camp = db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=ext).first()
-        if camp is None:
-            # New link: default tier/vector; the operator can refine in Manage.
-            camp = m.Campaign(tenant_id=tenant_id, name=gc.get("name") or f"GoPhish {ext}",
-                              tier=2, attack_vector=m.AttackVector.credential_harvest,
-                              status=m.CampaignStatus.running, external_ref=ext)
-            db.add(camp)
-            db.flush()
-
         names = {}
         for res in gc.get("results", []) or []:
             em = normalise_email(res.get("email") or "")
@@ -260,11 +261,25 @@ def sync_tenant(db, tenant_id):
         for _, em, _ in timeline:
             rids.setdefault(em, None)
 
+        # each campaign is its own transaction (committed below): take the
+        # roster lock again - someone may have been added, renamed or deleted
+        # since the last campaign committed
+        lock_roster(db, tenant_id)
+        camp = db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=ext).first()
+        if camp is None:
+            # New link: default tier/vector; the operator can refine in Manage.
+            camp = m.Campaign(tenant_id=tenant_id, name=gc.get("name") or f"GoPhish {ext}",
+                              tier=2, attack_vector=m.AttackVector.credential_harvest,
+                              status=m.CampaignStatus.running, external_ref=ext)
+            db.add(camp)
+            db.flush()
+
         # 0) a recipient whose rid is already bound is that person, even if
         #    their address has since changed in the directory (M6)
         bound = {t.gophish_rid: t.employee_id for t in db.query(
             m.CampaignTarget.gophish_rid, m.CampaignTarget.employee_id).filter(
             m.CampaignTarget.campaign_id == camp.id, m.CampaignTarget.gophish_rid.isnot(None))}
+        roster, by_id = _campaign_people(db, tenant_id, rids, set(bound.values()))
         person = {}
         for em, rid in rids.items():
             if rid in bound and bound[rid] in by_id:
