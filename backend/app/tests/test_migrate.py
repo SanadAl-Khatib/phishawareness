@@ -410,3 +410,30 @@ def test_an_interrupted_copy_is_never_taken_for_a_good_one(tmp_path, monkeypatch
     bak = _backup_sqlite(db, _head())                   # the next start
     assert _read(bak, "SELECT name FROM tenants") == [("Kept",)]
     assert [p.name for p in tmp_path.glob("*.tmp*")] == []
+
+
+def test_an_empty_migration_history_counts_as_none(tmp_path):
+    """DB re-review: `alembic upgrade head` run once by hand on a create_all
+    database fails, but SQLite has already kept the new, empty
+    alembic_version table - after which every start tried to create the
+    tables again ("table audit_log already exists")."""
+    eng = _engine(tmp_path)
+    _main_shaped(eng)
+    with eng.begin() as c:
+        c.exec_driver_sql("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL, "
+                          "CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num))")
+    assert migrate_to_head(eng) == "converted"
+    assert _revision(eng) == _head()
+
+
+def test_a_database_that_is_not_ours_is_refused(tmp_path):
+    """DB re-review: any non-empty database without migration history was
+    "converted" - DATABASE_URL pointed at another application's file (say
+    GoPhish's gophish.db) got all our tables added and a stamp."""
+    import pytest
+    eng = _engine(tmp_path)
+    with eng.begin() as c:
+        c.exec_driver_sql("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
+    with pytest.raises(RuntimeError, match="PhishAwareness"):
+        migrate_to_head(eng)
+    assert set(inspect(eng).get_table_names()) == {"notes"}

@@ -31,6 +31,8 @@ from app.db.legacy_schema import LEGACY_BASELINE, LEGACY_TABLES  # noqa: F401
 log = logging.getLogger(__name__)
 
 BACKEND = Path(__file__).resolve().parents[2]
+# a database without these (and without migration history) is not ours
+_CORE_TABLES = frozenset({"tenants", "employees", "campaigns"})
 MIGRATION_LOCK_KEY = 7_154_302_981          # arbitrary, fixed: "phishawareness schema"
 
 
@@ -171,7 +173,14 @@ def migrate_to_head(engine=None) -> str:
         engine = base.engine
     with engine.connect() as conn, migration_lock(conn):
         tables = set(sa.inspect(conn).get_table_names())
-        legacy = bool(tables) and "alembic_version" not in tables
+        # an empty alembic_version counts as no history: a failed manual
+        # `alembic upgrade` on SQLite leaves one behind (DDL is not rolled back)
+        legacy = bool(tables - {"alembic_version"}) and not _has_history(conn)
+        if legacy and not _CORE_TABLES <= tables:
+            raise RuntimeError(
+                "this database has tables but none of PhishAwareness's own "
+                f"({', '.join(sorted(_CORE_TABLES))}) and no migration history - is "
+                "DATABASE_URL pointing at another application's database? Nothing was changed.")
         cfg = alembic_config(conn)
         head = ScriptDirectory.from_config(cfg).get_current_head()
         changes = legacy or (bool(tables)
