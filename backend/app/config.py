@@ -98,6 +98,26 @@ class Settings:
     # Max upload size (MB) for CSV import; guards against memory exhaustion.
     MAX_UPLOAD_MB: int = int(os.getenv("MAX_UPLOAD_MB", "10"))
 
+    # --- account email (app/mail) ---
+    # Setup/invite/reset links and security notices to PhishAwareness's own
+    # users - never simulations (GoPhish sends those). Without SMTP_HOST,
+    # development saves each message as an .eml file in MAIL_OUTBOX_DIR
+    # (viewer: /dev/outbox on this machine) and production sends nothing.
+    SMTP_HOST: str = os.getenv("SMTP_HOST", "").strip()
+    # starttls (port 587) | ssl (implicit TLS, 465) | none (25; only for a
+    # relay on this machine - account links must not cross a network in clear)
+    SMTP_TLS: str = os.getenv("SMTP_TLS", "starttls").strip().lower()
+    SMTP_PORT: int | None = int(os.environ["SMTP_PORT"]) if os.getenv("SMTP_PORT") else None
+    # The server's certificate is always verified; an internal relay signed
+    # by a company CA needs that CA (PEM file) here.
+    SMTP_CA_FILE: str = os.getenv("SMTP_CA_FILE", "")
+    SMTP_USER: str = os.getenv("SMTP_USER", "")
+    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
+    # One sender address, optionally with a name: "PhishAwareness <no-reply@corp.com>"
+    SMTP_FROM: str = os.getenv("SMTP_FROM", "").strip()
+    MAIL_OUTBOX_DIR: str = os.getenv(
+        "MAIL_OUTBOX_DIR", str(Path(__file__).resolve().parents[1] / "mail_outbox"))
+
     _DEV_SECRET = "dev-only-change-me"
     _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
 

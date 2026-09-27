@@ -9,6 +9,9 @@
 **/*.sqlite3
 **/*.bak
 
+# The dev outbox (account email saved on this machine; holds live links)
+mail_outbox/
+
 # Virtualenvs, caches, bytecode
 .venv/
 venv/

@@ -1,0 +1,420 @@
+"""Account email (Phase 5a): the mailer, its templates, the dev outbox and
+the dev-only outbox viewer.
+
+PhishAwareness sends email only to its own users - setup/invite/reset links
+and security notices - never simulations (GoPhish sends those). SMTP comes
+from server settings; without SMTP_HOST, development saves each message as
+an .eml file (the dev outbox) and production sends nothing at all.
+
+SMTP delivery is exercised against a real SMTP conversation with a tiny
+server on 127.0.0.1; only the TLS paths (no certificate here) replace the
+outermost network class.
+"""
+import os
+
+os.environ["DATABASE_URL"] = "sqlite://"
+
+import email  # noqa: E402
+import email.policy  # noqa: E402
+import re  # noqa: E402
+import socket  # noqa: E402
+import socketserver  # noqa: E402
+import threading  # noqa: E402
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.config import settings  # noqa: E402
+from app.mail import mailer, outbox, templates  # noqa: E402
+from app.mail.mailer import (  # noqa: E402
+    InvalidMail,
+    Mail,
+    MailDeliveryError,
+    MailNotConfigured,
+    send,
+)
+from app.main import app  # noqa: E402
+
+LINK = "https://console.example.test/account/link#k=AbC123-_xyz"
+# anything a mail client could turn into a clickable link
+URLISH = re.compile("(?i)://|www[.。．｡]|[a-z0-9-][.。．｡][a-z]{2,}")
+
+
+@pytest.fixture(autouse=True)
+def mail_env(monkeypatch, tmp_path):
+    """Development, no SMTP, a private outbox folder per test."""
+    monkeypatch.setattr(settings, "ENV", "development")
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+    monkeypatch.setattr(settings, "SMTP_PORT", None)
+    monkeypatch.setattr(settings, "SMTP_TLS", "starttls")
+    monkeypatch.setattr(settings, "SMTP_USER", "")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "")
+    monkeypatch.setattr(settings, "SMTP_FROM", "")
+    monkeypatch.setattr(settings, "MAIL_OUTBOX_DIR", str(tmp_path / "outbox"))
+    return tmp_path / "outbox"
+
+
+def _eml_files(folder):
+    return sorted(folder.glob("*.eml")) if folder.exists() else []
+
+
+def _parse(raw: bytes):
+    return email.message_from_bytes(raw, policy=email.policy.default)
+
+
+# --- a tiny real SMTP server ----------------------------------------------
+class _SMTPHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        srv = self.server
+        self.wfile.write(b"220 test ESMTP ready\r\n")
+        data, lines = False, []
+        while True:
+            line = self.rfile.readline()
+            if not line:
+                return
+            if data:
+                if line in (b".\r\n", b".\n"):
+                    data = False
+                    srv.messages.append(b"".join(lines))
+                    lines = []
+                    self.wfile.write(b"250 2.0.0 queued\r\n")
+                else:
+                    lines.append(line[1:] if line.startswith(b"..") else line)
+                continue
+            cmd = line.strip().upper()
+            if cmd.startswith(b"EHLO"):
+                self.wfile.write(b"250-test\r\n250 8BITMIME\r\n")
+            elif cmd.startswith(b"HELO") or cmd.startswith(b"MAIL") or cmd in (b"RSET", b"NOOP"):
+                self.wfile.write(b"250 2.0.0 ok\r\n")
+            elif cmd.startswith(b"RCPT"):
+                srv.rcpts.append(line.strip().decode().split(":", 1)[1])
+                self.wfile.write(srv.rcpt_reply)
+            elif cmd == b"DATA":
+                data = True
+                self.wfile.write(b"354 go ahead\r\n")
+            elif cmd == b"QUIT":
+                self.wfile.write(b"221 bye\r\n")
+                return
+            else:
+                self.wfile.write(b"502 5.5.2 not implemented\r\n")
+
+
+class _SMTPServer(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+@pytest.fixture
+def smtp_server(monkeypatch):
+    srv = _SMTPServer(("127.0.0.1", 0), _SMTPHandler)
+    srv.messages, srv.rcpts, srv.rcpt_reply = [], [], b"250 2.1.5 ok\r\n"
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(settings, "SMTP_HOST", "127.0.0.1")
+    monkeypatch.setattr(settings, "SMTP_PORT", srv.server_address[1])
+    monkeypatch.setattr(settings, "SMTP_TLS", "none")
+    monkeypatch.setattr(settings, "SMTP_FROM", "PhishAwareness <no-reply@corp.test>")
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def _invite(to="new.person@corp.test", org="Acme"):
+    return templates.invite(to, org_name=org, role="operator", link=LINK, expires_hours=72)
+
+
+# --- transport choice -----------------------------------------------------
+def test_dev_outbox_saves_the_message_when_no_smtp_host_is_set(mail_env):
+    where = send(_invite())
+    files = _eml_files(mail_env)
+    assert len(files) == 1 and files[0].stem == where
+    msg = _parse(files[0].read_bytes())
+    assert msg["To"] == "new.person@corp.test"
+    assert "invited" in msg["Subject"].lower()
+    assert msg["From"] and msg["Date"] and msg["Message-ID"]
+    assert msg["Auto-Submitted"] == "auto-generated"
+    assert msg.get_content().count(LINK) == 1
+
+
+def test_production_never_uses_the_outbox(monkeypatch, mail_env):
+    monkeypatch.setattr(settings, "ENV", "production")
+    with pytest.raises(MailNotConfigured, match="SMTP_HOST"):
+        send(_invite())
+    with pytest.raises(RuntimeError):
+        outbox.save(mailer.build_message(_invite()))
+    assert _eml_files(mail_env) == []
+
+
+@pytest.mark.parametrize("env", ["development", "production"])
+def test_smtp_delivers_whenever_a_host_is_set(monkeypatch, mail_env, smtp_server, env):
+    monkeypatch.setattr(settings, "ENV", env)
+    assert send(_invite()) == "smtp"
+    assert len(smtp_server.messages) == 1
+    assert smtp_server.rcpts == ["<new.person@corp.test>"]
+    msg = _parse(smtp_server.messages[0])
+    assert msg["From"] == "PhishAwareness <no-reply@corp.test>"
+    assert msg.get_content().count(LINK) == 1
+    assert _eml_files(mail_env) == []  # SMTP set: the outbox is not a copy
+
+
+# --- TLS modes (no certificate here: the network class is replaced) --------
+class _FakeSMTP:
+    calls: list = []
+
+    def __init__(self, host, port, timeout=None, context=None):
+        type(self).calls.append(("connect", type(self).__name__, host, port, context is not None))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        type(self).calls.append(("quit",))
+
+    def starttls(self, context=None):
+        type(self).calls.append(("starttls", context is not None))
+
+    def login(self, user, password):
+        type(self).calls.append(("login", user, password))
+
+    def send_message(self, msg):
+        type(self).calls.append(("send", msg["To"]))
+        return {}
+
+
+class _FakeSMTP_SSL(_FakeSMTP):
+    pass
+
+
+@pytest.fixture
+def fake_smtp(monkeypatch):
+    _FakeSMTP.calls = []
+    monkeypatch.setattr(mailer.smtplib, "SMTP", _FakeSMTP)
+    monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", _FakeSMTP_SSL)
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.test")
+    monkeypatch.setattr(settings, "SMTP_FROM", "no-reply@corp.test")
+    monkeypatch.setattr(settings, "SMTP_USER", "mailer")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "s3cret")
+    return _FakeSMTP.calls
+
+
+def test_starttls_comes_before_the_password(fake_smtp):
+    send(_invite())
+    assert fake_smtp == [("connect", "_FakeSMTP", "smtp.example.test", 587, False),
+                         ("starttls", True), ("login", "mailer", "s3cret"),
+                         ("send", "new.person@corp.test"), ("quit",)]
+
+
+def test_ssl_mode_connects_with_tls_on_465(monkeypatch, fake_smtp):
+    monkeypatch.setattr(settings, "SMTP_TLS", "ssl")
+    send(_invite())
+    assert fake_smtp[0] == ("connect", "_FakeSMTP_SSL", "smtp.example.test", 465, True)
+    assert ("starttls", True) not in fake_smtp
+
+
+@pytest.mark.parametrize("user", ["mailer", ""])
+def test_no_tls_only_to_a_relay_on_this_machine(monkeypatch, fake_smtp, user):
+    """Account links are as good as a password while they last: without TLS
+    they may only go to a relay on this machine (the SMTP-server tests above
+    use one), whether or not a password is sent too."""
+    monkeypatch.setattr(settings, "SMTP_TLS", "none")
+    monkeypatch.setattr(settings, "SMTP_USER", user)
+    with pytest.raises(MailNotConfigured, match="TLS"):
+        send(_invite())
+    assert fake_smtp == []
+
+
+@pytest.mark.parametrize("name,value", [("SMTP_TLS", "tls1.3-please"), ("SMTP_FROM", ""),
+                                        ("SMTP_FROM", "a@x.test, b@x.test")])
+def test_bad_smtp_settings_are_configuration_errors(monkeypatch, fake_smtp, name, value):
+    monkeypatch.setattr(settings, name, value)
+    with pytest.raises(MailNotConfigured):
+        send(_invite())
+    assert fake_smtp == []
+
+
+# --- failures are raised, never swallowed ---------------------------------
+def test_a_refused_message_is_raised_and_logged(monkeypatch, mail_env, smtp_server):
+    # servers echo the recipient: it must not reach the log unmasked
+    smtp_server.rcpt_reply = b"550 5.1.1 <New.Person@corp.test>: Recipient address rejected\r\n"
+    logged = []
+    monkeypatch.setattr(mailer.log, "error", lambda *a, **k: logged.append(a[0] % a[1:]))
+    with pytest.raises(MailDeliveryError):
+        send(_invite())
+    assert smtp_server.messages == []
+    assert _eml_files(mail_env) == []  # no silent fallback to the outbox
+    assert len(logged) == 1 and "n***@corp.test" in logged[0]
+    assert "new.person@" not in logged[0].lower()
+
+
+def test_an_unreachable_server_is_raised(monkeypatch, mail_env):
+    with socket.socket() as s:  # a port nothing listens on
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    monkeypatch.setattr(settings, "SMTP_HOST", "127.0.0.1")
+    monkeypatch.setattr(settings, "SMTP_PORT", port)
+    monkeypatch.setattr(settings, "SMTP_TLS", "none")
+    monkeypatch.setattr(settings, "SMTP_FROM", "no-reply@corp.test")
+    with pytest.raises(MailDeliveryError):
+        send(_invite())
+    assert _eml_files(mail_env) == []
+
+
+# --- header injection -----------------------------------------------------
+@pytest.mark.parametrize("to", [
+    "a@corp.test\r\nBcc: evil@evil.test", "a@corp.test\nBcc: evil@evil.test",
+    "a@corp.test, evil@evil.test", "a@corp.test; evil@evil.test",
+    "Someone <a@corp.test>", "not-an-address", "a@corp.test\x00", "",
+])
+def test_a_bad_recipient_is_refused(mail_env, smtp_server, to):
+    with pytest.raises(InvalidMail):
+        send(Mail(to=to, subject="Hello", body="text", kind="notice"))
+    assert smtp_server.messages == [] and smtp_server.rcpts == []
+
+
+@pytest.mark.parametrize("subject", ["Hi\r\nBcc: evil@evil.test", "Hi\nX-Evil: 1", "Hi\rthere"])
+def test_a_subject_with_a_line_break_is_refused(mail_env, subject):
+    with pytest.raises(InvalidMail):
+        send(Mail(to="a@corp.test", subject=subject, body="text", kind="notice"))
+    assert _eml_files(mail_env) == []
+
+
+def test_template_values_cannot_add_headers(mail_env):
+    send(_invite(org="Acme\r\nBcc: evil@evil.test"))
+    msg = _parse(_eml_files(mail_env)[0].read_bytes())
+    assert msg["Bcc"] is None
+    assert "\n" not in msg["Subject"] and "\r" not in msg["Subject"]
+
+
+# --- templates ------------------------------------------------------------
+@pytest.mark.parametrize("mail,hours", [
+    (templates.setup_confirmation("root@corp.test", link=LINK, expires_hours=24), "24 hours"),
+    (templates.invite("op@corp.test", org_name="Acme", role="org_admin", link=LINK,
+                      expires_hours=72), "72 hours"),
+    (templates.password_reset("op@corp.test", link=LINK, expires_hours=1), "1 hour"),
+])
+def test_link_emails_carry_exactly_one_link(mail, hours):
+    assert mail.body.count(LINK) == 1
+    assert mail.body.count("://") == 1  # nothing else a client could open
+    assert hours in mail.body
+    assert "works once" in mail.body
+
+
+@pytest.mark.parametrize("link", [
+    "javascript:alert(1)", "ftp://console.example.test/x", "https://", "//console.example.test/x",
+    "https://console.example.test/a b", "https://console.example.test/\r\nBcc: x",
+])
+def test_a_link_must_be_one_http_url(link):
+    with pytest.raises(InvalidMail):
+        templates.password_reset("op@corp.test", link=link, expires_hours=1)
+
+
+def test_values_in_link_emails_cannot_add_links():
+    mail = _invite(org="Acme - sign in at https://evil.example/login or www.evil.example")
+    assert mail.body.count("://") == 1 and mail.body.count(LINK) == 1
+    assert "evil.example" not in mail.body and "evil.example" not in mail.subject
+
+
+def test_security_notices_contain_no_link():
+    mail = templates.security_notice(
+        "op@corp.test", headline="New sign-in to your account",
+        facts=[("When", "2026-09-27 14:00 UTC"),
+               ("Browser", "Mozilla/5.0 (compatible; +http://evil.example/bot) Chrome/120.0.0.0"),
+               ("Network", "203.0.113.0/24"), ("Note", "visit www.evil.example or evil.example"),
+               ("Other", "HTTPS://EVIL.EXAMPLE and evil。example")])
+    assert not URLISH.search(mail.body), URLISH.search(mail.body)
+    assert not URLISH.search(mail.subject)
+    assert "Security" in mail.body
+    assert "203.0.113.0/24" in mail.body and "Chrome/120.0.0.0" in mail.body
+    assert mail.kind == "notice"
+
+
+def test_the_fixed_notice_text_itself_has_no_link():
+    mail = templates.security_notice("op@corp.test", headline="Your password was changed")
+    assert not URLISH.search(mail.body) and not URLISH.search(mail.subject)
+
+
+# --- dev outbox + viewer --------------------------------------------------
+def _local():
+    return TestClient(app, client=("127.0.0.1", 50000))
+
+
+def test_outbox_viewer_lists_and_shows_messages_in_development(mail_env):
+    mid = send(_invite(org="<script>alert(1)</script>"))
+    c = _local()
+    listing = c.get("/api/v1/dev/outbox")
+    assert listing.status_code == 200
+    [row] = listing.json()
+    assert row["id"] == mid and row["to"] == "new.person@corp.test"
+    one = c.get(f"/api/v1/dev/outbox/{mid}").json()
+    assert one["body"].count(LINK) == 1 and one["to"] == "new.person@corp.test"
+
+    page = c.get("/dev/outbox")
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    assert f"/dev/outbox/{mid}" in page.text
+    assert "<script>" not in page.text and "&lt;script&gt;" in page.text
+    detail = c.get(f"/dev/outbox/{mid}")
+    assert detail.status_code == 200 and "<script>" not in detail.text
+    assert f'href="{LINK}"' in detail.text  # the one link is clickable for local testing
+    assert "default-src 'none'" in detail.headers["content-security-policy"]
+
+
+def test_outbox_viewer_is_404_in_production(monkeypatch, mail_env):
+    mid = send(_invite())
+    monkeypatch.setattr(settings, "ENV", "production")
+    c = _local()
+    for path in ("/api/v1/dev/outbox", f"/api/v1/dev/outbox/{mid}", "/dev/outbox",
+                 f"/dev/outbox/{mid}"):
+        r = c.get(path)
+        assert r.status_code == 404 and LINK not in r.text, path
+
+
+def test_outbox_viewer_is_404_off_this_machine(mail_env):
+    mid = send(_invite())
+    c = TestClient(app, client=("203.0.113.9", 50000))
+    for path in ("/api/v1/dev/outbox", f"/api/v1/dev/outbox/{mid}", "/dev/outbox",
+                 f"/dev/outbox/{mid}"):
+        assert c.get(path).status_code == 404, path
+
+
+@pytest.mark.parametrize("mid", ["..%2F..%2Fconfig", "abc", "20260927T140000000000Z-zzzzzzzz",
+                                 "20260927T140000000000Z-0123abcd"])
+def test_outbox_viewer_rejects_unknown_or_malformed_ids(mail_env, mid):
+    send(_invite())
+    assert _local().get(f"/api/v1/dev/outbox/{mid}").status_code == 404
+    assert _local().get(f"/dev/outbox/{mid}").status_code == 404
+
+
+def test_outbox_reads_only_its_own_files(mail_env, tmp_path):
+    """An id is checked before it becomes a file name: nothing outside the
+    outbox folder is ever read ("\\" separates folders on Windows)."""
+    send(_invite())
+    (tmp_path / "secret.eml").write_bytes(b"To: x@corp.test\nSubject: secret\n\nsecret\n")
+    assert outbox.read("../secret") is None
+    assert outbox.read("..\\secret") is None
+    assert _local().get("/api/v1/dev/outbox/..%5Csecret").status_code == 404
+
+
+def test_outbox_keeps_only_the_newest_messages(monkeypatch, mail_env):
+    monkeypatch.setattr(outbox, "MAX_KEPT", 3)
+    ids = [send(_invite(to=f"p{i}@corp.test")) for i in range(5)]
+    assert [f.stem for f in _eml_files(mail_env)] == sorted(ids)[-3:]
+
+
+# --- startup --------------------------------------------------------------
+def test_startup_says_where_mail_goes(monkeypatch, mail_env):
+    said = []
+    monkeypatch.setattr(mailer.log, "info", lambda *a, **k: said.append(("info", a[0] % a[1:])))
+    monkeypatch.setattr(mailer.log, "warning",
+                        lambda *a, **k: said.append(("warning", a[0] % a[1:])))
+    mailer.log_configuration()
+    assert said[-1][0] == "info" and "outbox" in said[-1][1]
+
+    monkeypatch.setattr(settings, "ENV", "production")
+    mailer.log_configuration()
+    assert said[-1][0] == "warning" and "SMTP_HOST" in said[-1][1]
+
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.test")
+    monkeypatch.setattr(settings, "SMTP_FROM", "no-reply@corp.test")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "s3cret")
+    mailer.log_configuration()
+    assert said[-1][0] == "info" and "smtp.example.test:587" in said[-1][1]
+    assert all("s3cret" not in text for _, text in said)

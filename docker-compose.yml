@@ -44,6 +44,15 @@ services:
       USE_ALEMBIC: ${USE_ALEMBIC:-}
       HRS_AGGREGATION: ${HRS_AGGREGATION:-blend}
       HRS_BLEND_ALPHA: ${HRS_BLEND_ALPHA:-0.5}
+      # account email (no SMTP_HOST: development keeps it in the container's
+      # dev outbox, production cannot send invites or resets)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_TLS: ${SMTP_TLS:-starttls}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_CA_FILE: ${SMTP_CA_FILE:-}
       # addresses of a reverse proxy whose X-Forwarded-For uvicorn may trust;
       # without it every client shares the proxy's address in rate limits
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}

@@ -7,6 +7,8 @@ venv/
 # SQLite journals and the copies startup takes before migrating (real data)
 *.db-*
 *.db.*
+# dev outbox: account email saved instead of sent (holds live links)
+mail_outbox/
 .pytest_cache/
 .env
 

@@ -4,8 +4,9 @@ FastAPI application entrypoint.
     uvicorn app.main:app --reload
 
 This is the measurement-layer API: it ingests interaction-event metadata
-and serves risk analytics. It does not generate lures, clone pages,
-capture credentials, or send anything.
+and serves risk analytics. It does not generate lures, clone pages or
+capture credentials, and it sends no simulations - only account and
+security email to its own users (app/mail).
 """
 
 from __future__ import annotations
@@ -20,17 +21,20 @@ from app.api.ratelimit import RateLimitMiddleware
 from app.api.routes import router as api_router
 from app.api.routes_auth import router as auth_router
 from app.api.routes_dashboard import router as dashboard_router
+from app.api.routes_dev import router as dev_router
 from app.api.routes_portal import router as portal_router
 from app.api.security_headers import SecurityHeadersMiddleware
 from app.config import settings
 from app.integrations.beacon import router as beacon_router
 from app.integrations.gophish_webhook import router as gophish_router
 from app.logging_config import configure_logging
+from app.mail.mailer import log_configuration as log_mail_configuration
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
+    log_mail_configuration()  # where account email goes; warns if production can't send
     # Bring the schema to the newest migration (SQLite and Postgres), so
     # `docker compose up` needs no manual step; a database from the old
     # create_all startup is converted once (app/db/migrate.py). Set
@@ -97,3 +101,4 @@ app.include_router(manage_router)
 app.include_router(portal_router)
 app.include_router(gophish_router)
 app.include_router(beacon_router)
+app.include_router(dev_router)  # dev outbox viewer: 404 in production / off this machine

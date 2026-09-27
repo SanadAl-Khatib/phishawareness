@@ -1,0 +1,203 @@
+"""Delivering account email.
+
+Where a message goes:
+  * SMTP_HOST set (any environment): that SMTP server - STARTTLS (default)
+    or implicit TLS; SMTP_TLS=none only to a relay on this machine, because
+    setup/invite/reset links are as good as a password while they last.
+  * no SMTP_HOST, outside production: the dev outbox (.eml files, outbox.py).
+  * no SMTP_HOST in production: nothing - MailNotConfigured.
+A message the server does not accept raises MailDeliveryError (and is
+logged); it never falls back to the outbox, so the caller can tell the user.
+A bad recipient or a line break in a header raises InvalidMail before
+anything is sent.
+
+send() blocks on the network: call it from a `def` route or a worker
+thread, never directly inside an async handler.
+"""
+from __future__ import annotations
+
+import ipaddress
+import re
+import smtplib
+import ssl
+from dataclasses import dataclass
+from email.message import EmailMessage
+from email.utils import formatdate, getaddresses, make_msgid, parseaddr
+
+from app.config import settings
+from app.logging_config import get_logger
+
+log = get_logger(__name__)
+
+_TIMEOUT = 20  # seconds, per SMTP operation
+_PORTS = {"starttls": 587, "ssl": 465, "none": 25}
+DEV_FROM = "PhishAwareness <no-reply@phishawareness.invalid>"
+_ATOM = r'[^@\s,;:<>()\[\]\\"]'
+_ADDRESS = re.compile(rf"^{_ATOM}{{1,64}}@{_ATOM}+\.{_ATOM}+$")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+class MailError(Exception):
+    """Base class of every mail failure."""
+
+
+class InvalidMail(MailError, ValueError):
+    """A recipient, header or link that must not be sent."""
+
+
+class MailNotConfigured(MailError):
+    """The settings do not allow sending (no SMTP in production, bad SMTP_*)."""
+
+
+class MailDeliveryError(MailError):
+    """The SMTP server could not be reached or did not accept the message."""
+
+
+@dataclass(frozen=True)
+class Mail:
+    to: str
+    subject: str
+    body: str   # plain text
+    kind: str   # "setup" | "invite" | "reset" | "notice" (logs)
+
+
+def is_loopback_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def check_address(value: str) -> str:
+    """One bare address - no display name, no list, nothing that could
+    become a second header or recipient."""
+    if (not isinstance(value, str) or len(value) > 254 or _CONTROL.search(value)
+            or not _ADDRESS.match(value)):
+        raise InvalidMail("the recipient must be one email address")
+    return value
+
+
+def _check_subject(value: str) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 250 or _CONTROL.search(value):
+        raise InvalidMail("the subject must be one line of text")
+    return value
+
+
+def _mask(address: str) -> str:
+    """For logs: n***@corp.test."""
+    local, _, domain = str(address).rpartition("@")
+    return f"{local[:1]}***@{domain}" if local else "***"
+
+
+def _transport() -> str:
+    if settings.SMTP_HOST:
+        return "smtp"
+    if settings.is_production():
+        raise MailNotConfigured(
+            "SMTP_HOST is not set: PhishAwareness cannot send account email (invites, "
+            "password resets) in production - set the SMTP_* settings (see .env.example)")
+    return "outbox"
+
+
+def _smtp_settings() -> tuple[str, int, str]:
+    host, mode = settings.SMTP_HOST, settings.SMTP_TLS
+    if mode not in _PORTS:
+        raise MailNotConfigured(f"SMTP_TLS must be starttls, ssl or none, not {mode!r}")
+    if mode == "none" and not is_loopback_host(host):
+        raise MailNotConfigured(
+            f"SMTP_TLS=none is only allowed for a relay on this machine, not {host}: "
+            "account links would cross the network unencrypted - use starttls or ssl")
+    return host, settings.SMTP_PORT or _PORTS[mode], mode
+
+
+def _sender() -> str:
+    if not settings.SMTP_HOST:
+        return DEV_FROM
+    raw = settings.SMTP_FROM
+    pairs = getaddresses([raw]) if raw else []
+    if len(pairs) != 1 or _CONTROL.search(raw) or not _ADDRESS.match(pairs[0][1]):
+        raise MailNotConfigured(
+            "SMTP_FROM must be one sender address, e.g. PhishAwareness <no-reply@example.com>")
+    return raw
+
+
+def build_message(mail: Mail) -> EmailMessage:
+    to = check_address(mail.to)
+    subject = _check_subject(mail.subject)
+    sender = _sender()
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg["Date"] = formatdate(usegmt=True)
+    msg["Message-ID"] = make_msgid(domain=parseaddr(sender)[1].rpartition("@")[2])
+    msg["Auto-Submitted"] = "auto-generated"  # RFC 3834: no auto-replies to this
+    msg["X-Auto-Response-Suppress"] = "All"   # nor Exchange out-of-office notes
+    msg.set_content(mail.body)
+    return msg
+
+
+def _reason(exc: Exception, to: str) -> str:
+    """What went wrong, for the log - with the recipient masked (servers
+    echo it: "<name@corp.com>: Recipient address rejected")."""
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        code, text = next(iter(exc.recipients.values()), (None, b""))
+        reason = f"recipient refused: {code} {text!r}"
+    elif isinstance(exc, smtplib.SMTPResponseException):
+        reason = f"{exc.smtp_code} {exc.smtp_error!r}"
+    else:
+        reason = f"{type(exc).__name__}: {exc}"
+    return re.sub(re.escape(to), _mask(to), reason, flags=re.IGNORECASE)[:300]
+
+
+def _deliver_smtp(msg: EmailMessage, kind: str) -> None:
+    host, port, mode = _smtp_settings()
+    to = msg["To"]
+    context = ssl.create_default_context(cafile=settings.SMTP_CA_FILE or None)
+    try:
+        if mode == "ssl":
+            conn = smtplib.SMTP_SSL(host, port, timeout=_TIMEOUT, context=context)
+        else:
+            conn = smtplib.SMTP(host, port, timeout=_TIMEOUT)
+        with conn:
+            if mode == "starttls":
+                conn.starttls(context=context)
+            if settings.SMTP_USER:
+                conn.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+            conn.send_message(msg)
+    except (smtplib.SMTPException, OSError) as exc:
+        log.error("mail: %s to %s not delivered by %s:%s: %s",
+                  kind, _mask(to), host, port, _reason(exc, to))
+        raise MailDeliveryError("the mail server did not accept the message") from exc
+
+
+def send(mail: Mail) -> str:
+    """Deliver `mail`. Returns "smtp", or the dev outbox id of the saved copy.
+    Raises InvalidMail, MailNotConfigured or MailDeliveryError."""
+    where = _transport()
+    if where == "smtp":
+        _smtp_settings()  # refuse bad settings before building anything
+    msg = build_message(mail)
+    if where == "outbox":
+        from app.mail import outbox
+        mid = outbox.save(msg)
+        log.info("mail: %s to %s saved in the dev outbox (%s)", mail.kind, _mask(mail.to), mid)
+        return mid
+    _deliver_smtp(msg, mail.kind)
+    log.info("mail: %s to %s sent", mail.kind, _mask(mail.to))
+    return "smtp"
+
+
+def log_configuration() -> None:
+    """One startup line saying where account email goes (never the password)."""
+    try:
+        if _transport() == "outbox":
+            log.info("mail: no SMTP_HOST - account email is saved in the dev outbox %s "
+                     "(read it at /dev/outbox on this machine)", settings.MAIL_OUTBOX_DIR)
+            return
+        host, port, mode = _smtp_settings()
+        log.info("mail: account email goes to %s:%s (%s) from %s", host, port, mode, _sender())
+    except MailNotConfigured as exc:
+        log.warning("mail: %s", exc)
