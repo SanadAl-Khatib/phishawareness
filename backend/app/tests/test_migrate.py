@@ -199,3 +199,27 @@ def test_a_database_the_conversion_cannot_match_is_not_stamped(tmp_path):
         migrate_to_head(eng)
     assert "alembic_version" not in inspect(eng).get_table_names()
 
+
+def test_the_conversion_never_stamps_over_another_process(tmp_path, monkeypatch):
+    """Database review: two processes starting on one SQLite file can both
+    see "no migration history"; the one that finishes second must not
+    stamp the baseline over the other's (possibly newer) revision."""
+    import app.db.migrate as migrate
+    eng = _engine(tmp_path)
+    _main_shaped(eng)
+    real_convert = migrate._convert_legacy
+
+    def convert_while_another_process_finishes(engine):
+        real_convert(engine)
+        with engine.connect() as c:                     # the other process, meanwhile
+            command.stamp(alembic_config(c), "head")
+            c.commit()
+
+    stamps = []
+    real_stamp = command.stamp
+    monkeypatch.setattr(migrate, "_convert_legacy", convert_while_another_process_finishes)
+    monkeypatch.setattr(migrate.command, "stamp",
+                        lambda cfg, rev, **kw: (stamps.append(rev), real_stamp(cfg, rev, **kw)))
+    migrate_to_head(eng)
+    assert stamps == ["head"]                           # only the other process's
+    assert _revision(eng) == _head()

@@ -58,6 +58,11 @@ def _convert_legacy(engine) -> None:
             f"{LEGACY_BASELINE}, so it was not stamped. Still different: {left}")
 
 
+def _has_history(conn) -> bool:
+    if "alembic_version" not in sa.inspect(conn).get_table_names():
+        return False
+    return conn.execute(sa.text("SELECT count(*) FROM alembic_version")).scalar() > 0
+
 
 def migrate_to_head(engine=None) -> str:
     """Run at startup. Returns what it did: "upgraded" or "converted"."""
@@ -78,7 +83,14 @@ def migrate_to_head(engine=None) -> str:
                 log.warning("database has no migration history: bringing it to revision %s "
                             "and stamping it (once)", LEGACY_BASELINE)
                 _convert_legacy(engine)
-                command.stamp(cfg, LEGACY_BASELINE)
+                # two processes on one SQLite file (no advisory lock) can both
+                # get here: the second must not stamp over the first's revision
+                stamped = _has_history(conn)
+                conn.commit()
+                if stamped:
+                    log.warning("another process converted the database meanwhile")
+                else:
+                    command.stamp(cfg, LEGACY_BASELINE)
             command.upgrade(cfg, "head")
             conn.commit()
         finally:
