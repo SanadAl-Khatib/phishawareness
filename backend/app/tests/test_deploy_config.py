@@ -67,3 +67,45 @@ def test_backend_and_portal_locks_agree_on_shared_packages(tmp_path):
     pin = next(line for line in text.splitlines() if line.startswith("fastapi=="))
     portal.write_text(text.replace(pin, "fastapi==0.0.1 \\"), encoding="utf-8")
     assert any(p.startswith("fastapi:") for p in mod.mismatches(tmp_path))
+
+
+def _docker_ignored(rel: str, patterns: list[str]) -> bool:
+    """Docker's rule for the build context, simplified: patterns are
+    relative to the context root, `**/` matches any depth, a directory
+    pattern excludes everything under it, the last matching line wins."""
+    from fnmatch import fnmatchcase
+    parts = rel.split("/")
+    prefixes = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+    ignored = False
+    for pat in patterns:
+        negate = pat.startswith("!")
+        pat = pat.lstrip("!").rstrip("/")
+        alternatives = {pat, pat[3:]} if pat.startswith("**/") else {pat}
+        if any(fnmatchcase(p, alt) for p in prefixes for alt in alternatives):
+            ignored = not negate
+    return ignored
+
+
+def test_backend_image_never_contains_local_data_or_environments():
+    """Final DB review (Phase 4): `docker compose build` copied the whole
+    backend folder into the image - the real roster database
+    (phishawareness.db, 180 people), the preview database, a Windows
+    virtualenv, caches and any local .env."""
+    backend = Path(__file__).resolve().parents[2]
+    ignore = backend / ".dockerignore"
+    assert ignore.is_file()
+    patterns = [ln.strip() for ln in ignore.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.lstrip().startswith("#")]
+    must_skip = ["phishawareness.db", "preview_backend.db", "data/other.sqlite3",
+                 "phishawareness.db-wal", "phishawareness.db.pre-b4c5d6e7f8a9.bak",
+                 ".venv/Scripts/python.exe", ".env", ".pytest_cache/v/x",
+                 ".ruff_cache/x", "app/__pycache__/main.cpython-312.pyc",
+                 "app/tests/test_api.py"]
+    for rel in must_skip:
+        assert _docker_ignored(rel, patterns), rel
+    must_keep = ["app/main.py", "app/db/migrate.py", "migrations/env.py",
+                 "migrations/versions/b4c5d6e7f8a9_drop_redundant_indexes.py",
+                 "alembic.ini", "requirements.txt", "scripts/rotate_encryption_key.py",
+                 ".env.example"]
+    for rel in must_keep:
+        assert not _docker_ignored(rel, patterns), rel
