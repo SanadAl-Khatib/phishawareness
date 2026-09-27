@@ -211,6 +211,10 @@ def sync_tenant(db, tenant_id):
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise GoPhishError("tenant not found")
+    # end the read transaction before calling GoPhish: on Postgres it would
+    # sit "idle in transaction" (a connection and its snapshot) for as long as
+    # GoPhish takes to answer. The session keeps `tenant` loaded.
+    db.commit()
     campaigns = list_campaigns(tenant)
     if not isinstance(campaigns, list):
         raise GoPhishError("unexpected GoPhish response")

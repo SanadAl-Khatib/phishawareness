@@ -422,3 +422,19 @@ def test_gophish_sync_follows_a_deletion_between_campaigns(client, monkeypatch):
     tid, out = _two_campaign_sync(client, monkeypatch, "gone@race.test", "gone@race.test", delete)
     assert out["campaigns_synced"] == 2
     assert _emails(tid).count("gone@race.test") == 1          # recreated from GoPhish's data
+
+
+def test_gophish_sync_holds_no_transaction_during_the_gophish_call(client, monkeypatch):
+    """Database review: GoPhish was called inside the transaction that had
+    read the tenant (and the signed-in user) - on Postgres a connection
+    "idle in transaction", holding its snapshot, for as long as GoPhish
+    takes to answer."""
+    from app.integrations import gophish_sync
+    tid, _ = _tenant(client)
+    seen = []
+    with base.SessionLocal() as s:
+        s.query(m.Tenant).filter_by(id=tid).one()           # as the request's session has
+        monkeypatch.setattr(gophish_sync, "list_campaigns",
+                            lambda tenant: seen.append(s.in_transaction()) or [])
+        gophish_sync.sync_tenant(s, tid)
+    assert seen == [False]
