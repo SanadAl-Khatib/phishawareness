@@ -489,3 +489,20 @@ def test_gophish_sync_holds_no_transaction_during_the_gophish_call(client, monke
                                 (url, s.in_transaction())) or [])
         gophish_sync.sync_tenant(s, tid)
     assert seen == [("https://gp.example", False)]
+
+
+def test_gophish_sync_works_with_a_session_that_expires_on_commit(client, monkeypatch):
+    """Focused re-review: detaching the tenant AFTER the commit relied on
+    SessionLocal's expire_on_commit=False; a default Session expired its
+    columns first and the sync failed with DetachedInstanceError (a 500)."""
+    from app.config import settings
+    from app.integrations import gophish_sync
+    tid, _ = _tenant(client)
+    with Session(base.engine) as s:
+        t = s.get(m.Tenant, tid)
+        t.gophish_base_url, t.gophish_api_key = "https://gp.example", "tenant-key"
+        s.commit()
+    monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "gp.example")
+    monkeypatch.setattr(gophish_sync, "_get", lambda url, key, path, verify: [])
+    with Session(base.engine) as s:                       # expire_on_commit=True
+        assert gophish_sync.sync_tenant(s, tid)["campaigns_synced"] == 0
