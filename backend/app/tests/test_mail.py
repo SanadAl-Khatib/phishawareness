@@ -357,6 +357,9 @@ def test_every_kind_of_line_break_in_a_subject_is_refused(mail_env, subject):
     "a\x9b@corp.test", "\u00fc\u00e9@corp.test", "a@b\u00fcro.test", "a%b@corp.test",
     "a@-corp.test", "a@corp-.test", "a@corp..test", ".a@corp.test", "a.@corp.test",
     "a..b@corp.test", "a@corp.test.", "a@.corp.test", "a@corp", "a\x85@corp.test",
+    # re-review: an RFC 2047 encoded word the email library would decode into
+    # the To: header ("attacker@evil.example, x@victim.example")
+    "=?utf-8?q?attacker=40evil=2Eexample=2C_x?=@victim.example",
 ])
 def test_only_plain_ascii_addresses_are_accepted(mail_env, to):
     with pytest.raises(InvalidMail):
@@ -429,6 +432,17 @@ def test_links_must_be_https_in_production(monkeypatch):
     assert templates.password_reset("op@corp.test", link=LINK, expires_hours=1)
 
 
+@pytest.mark.parametrize("env", ["staging", "production", ""])
+def test_links_must_be_https_outside_development(monkeypatch, env):
+    """Re-review: the same allow-list as the outbox - "staging" is not
+    development, so its real emails must not carry http links."""
+    monkeypatch.setattr(settings, "ENV", env)
+    monkeypatch.setattr(settings, "CONSOLE_URL", "http://console.example.test")
+    with pytest.raises(InvalidMail):
+        templates.password_reset("op@corp.test", link="http://console.example.test/x",
+                                 expires_hours=1)
+
+
 def test_a_local_http_console_is_fine_in_development(monkeypatch):
     monkeypatch.setattr(settings, "CONSOLE_URL", "http://localhost:5173")
     link = "http://localhost:5173/account/link#k=x"
@@ -477,7 +491,7 @@ def test_security_notices_contain_no_link():
 # the user's NTLM hash), a scheme right before its address (tel:, https:),
 # and invisible/bidi format characters.
 STRICT = re.compile("(?<=[^\\s\\[])[.\u3002\uff0e\uff61\u2024\ufe52](?=[^\\s\\]])|\\\\"
-                    "|\\b[a-z][a-z0-9+.-]*:(?=\\S)"
+                    "|(?<=[^\\s\\[]):(?=[^\\s\\d])"
                     "|[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u00ad\ufeff]", re.IGNORECASE)
 
 
@@ -486,6 +500,9 @@ STRICT = re.compile("(?<=[^\\s\\[])[.\u3002\uff0e\uff61\u2024\ufe52](?=[^\\s\\]]
     "evil\u0301.com", "evil\u200b.com", "evil\u00ad.com", "i\u2764.ws", "evil\u2024com",
     "evil\ufe52com", "evil\uff0ecom", "tel:+18005550100", "HTTPS://EVIL.EXAMPLE",
     "moc.live\u202e", "sms:+18005550100", "evil\u2026com", "\u24d4vil.com",
+    # re-review M1: a scheme right after a digit, "_" or a non-ASCII letter
+    "1https://1249763213/x", "_https://1249763213/x", "\u0430https://1249763213/x",
+    "Acme 1https://1249763213/login",
 ])
 def test_notice_values_are_defanged_for_mail_clients(value):
     """Security review M1: each of these came through the first defanger."""
@@ -570,7 +587,7 @@ def test_outbox_viewer_answers_local_host_names(mail_env, host):
     assert _local().get(f"/dev/outbox/{mid}", headers={"Host": host}).status_code == 200
 
 
-@pytest.mark.parametrize("header", [("X-Forwarded-For", "127.0.0.1"),
+@pytest.mark.parametrize("header", [("Via", "1.1 proxy"), ("X-Forwarded-For", "127.0.0.1"),
                                     ("Forwarded", "for=127.0.0.1"),
                                     ("X-Real-IP", "127.0.0.1"),
                                     ("X-Forwarded-Host", "localhost")])
@@ -746,3 +763,26 @@ def test_the_ehlo_name_is_looked_up_once(monkeypatch, mail_env, smtp_server):
     assert calls == [1]
     assert [c for c in smtp_server.commands if c.upper().startswith("EHLO")] == [
         "ehlo mailer.corp.test"] * 2
+
+
+def test_the_formatted_facts_stay_readable():
+    """Times and plain text keep their colons; only something glued to a
+    scheme is defanged."""
+    mail = templates.security_notice("op@corp.test", headline="New sign-in",
+                                     facts=[("When", "2026-09-27 14:00 UTC"),
+                                            ("Browser", "Chrome on Windows")])
+    assert "When: 2026-09-27 14:00 UTC" in mail.body
+    assert "Browser: Chrome on Windows" in mail.body
+
+
+def test_shutdown_waits_for_queued_mail(monkeypatch):
+    """Re-review: the sender is a daemon thread - a restart dropped resets
+    still in the queue. The app's shutdown now waits for them."""
+    import app.main as main_module
+    waited = []
+    monkeypatch.setattr(settings, "USE_ALEMBIC", True)  # no migration in this test
+    monkeypatch.setattr(main_module, "wait_for_queued_mail",
+                        lambda timeout: waited.append(timeout) or True)
+    with TestClient(app):
+        assert waited == []
+    assert waited and waited[0] > 0

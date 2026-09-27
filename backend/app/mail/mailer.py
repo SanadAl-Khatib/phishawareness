@@ -43,9 +43,11 @@ _TIMEOUT = 20  # seconds, per SMTP operation
 QUEUE_MAX = 200  # messages waiting for the background sender
 _PORTS = {"starttls": 587, "ssl": 465, "none": 25}
 DEV_FROM = "PhishAwareness <no-reply@phishawareness.invalid>"
-# A plain ASCII address: dot-atom local part (no "%" routing), host-name
-# labels that neither start nor end with "-", at least two of them.
-_LOCAL = r"[A-Za-z0-9!#$&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$&'*+/=?^_`{|}~-]+)*"
+# A plain ASCII address: dot-atom local part without "%" (routing) or "?"
+# (an RFC 2047 "=?utf-8?q?...?=" word the email library would decode into a
+# different To: header), host-name labels that neither start nor end with
+# "-", at least two of them.
+_LOCAL = r"[A-Za-z0-9!#$&'*+/=^_`{|}~-]+(?:\.[A-Za-z0-9!#$&'*+/=^_`{|}~-]+)*"
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _ADDRESS = re.compile(rf"(?P<local>{_LOCAL})@{_LABEL}(?:\.{_LABEL})+", re.ASCII)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")  # incl. every line break
@@ -291,6 +293,6 @@ def log_configuration() -> None:
         log.info("mail: account email goes to %s:%s (%s) from %s", host, port, mode, _sender())
     except MailNotConfigured as exc:
         log.warning("mail: %s", exc)
-    if settings.is_production() and not settings.CONSOLE_URL.lower().startswith("https://"):
+    if not settings.is_development() and not settings.CONSOLE_URL.lower().startswith("https://"):
         log.warning("mail: CONSOLE_URL %r is not https - account links (setup, invite, reset) "
-                    "are refused in production", settings.CONSOLE_URL)
+                    "are refused outside development", settings.CONSOLE_URL)

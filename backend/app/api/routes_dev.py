@@ -7,8 +7,11 @@ answers 404, exactly like an unknown URL, unless ALL of these hold:
   * DEV_OUTBOX_VIEWER=1 and ENV names a development environment (allow-list);
   * the connection comes from loopback and the Host header is a loopback
     name - a DNS-rebinding page connects from loopback but sends its own Host;
-  * no proxy is involved: no X-Forwarded-*/Forwarded/X-Real-IP header (a
-    trusted X-Forwarded-For could make a remote visitor look local);
+  * no proxy is involved: no X-Forwarded-*/Forwarded/X-Real-IP/Via header
+    (a trusted X-Forwarded-For could make a remote visitor look local). A
+    forwarder on this machine that adds none of them and rewrites Host (a
+    bare nginx proxy_pass, an ssh -R tunnel) cannot be told apart - so the
+    viewer stays off unless DEV_OUTBOX_VIEWER=1;
   * a browser request is not from another site (Sec-Fetch-Site).
 The routes live outside /api, which the console's dev server proxies to
 this backend. Not part of the API schema.
@@ -32,7 +35,7 @@ from app.mail.mailer import is_loopback_host
 
 _LOCAL_NAMES = {"localhost", "127.0.0.1", "[::1]"}
 _PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded",
-                  "x-real-ip")
+                  "x-real-ip", "via")
 
 
 def _host_name(host: str) -> str:

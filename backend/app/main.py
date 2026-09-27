@@ -14,6 +14,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.manage import router as manage_router
@@ -29,6 +30,7 @@ from app.integrations.beacon import router as beacon_router
 from app.integrations.gophish_webhook import router as gophish_router
 from app.logging_config import configure_logging
 from app.mail.mailer import log_configuration as log_mail_configuration
+from app.mail.mailer import wait_until_sent as wait_for_queued_mail
 
 
 @asynccontextmanager
@@ -43,6 +45,9 @@ async def lifespan(app: FastAPI):
         from app.db.migrate import migrate_to_head
         migrate_to_head()
     yield
+    # queued account email (forgot-password notes) would die with the
+    # process: give the background sender a moment to finish
+    await run_in_threadpool(wait_for_queued_mail, 25)
 
 
 # Fail fast: never run in production on the built-in dev secret.

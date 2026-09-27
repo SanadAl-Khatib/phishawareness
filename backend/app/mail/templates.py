@@ -25,7 +25,9 @@ ROLE_NAMES = {"super_admin": "super administrator", "org_admin": "organisation a
 _DOT_LOOKALIKES = str.maketrans(dict.fromkeys(
     "\u3002\uff61\u06d4\u0701\u0702\u2e33\u2e3c\ua60e", "."))
 _INNER_DOT = re.compile(r"(?<=\S)\.(?=\S)")
-_SCHEME = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*):(?=\S)")
+# A colon glued to what follows ("https://", "tel:+1...", "x_https://"),
+# whatever comes before it - but not one between two digits (14:00).
+_SCHEME = re.compile(r"(?<=[^\s\d\[]):(?=\S)|(?<=\d):(?=[^\s\d])")
 
 
 def _value(text, limit: int) -> str:
@@ -45,7 +47,7 @@ def _value(text, limit: int) -> str:
     if len(v) > limit:
         v = v[:limit - 1].rstrip() + "\u2026"
     v = v.replace("\\", "\u29f5")
-    return _INNER_DOT.sub("[.]", _SCHEME.sub(r"\1[:]", v))
+    return _INNER_DOT.sub("[.]", _SCHEME.sub("[:]", v))
 
 
 def _origin(url: str) -> tuple:
@@ -56,8 +58,8 @@ def _origin(url: str) -> tuple:
 
 def _check_link(link: str) -> str:
     """One plain URL on the console's own origin (CONSOLE_URL) - so a link
-    can never point where a request's Host header says - https in
-    production; no userinfo, no backslash (Python and browsers disagree on
+    can never point where a request's Host header says - https outside
+    development; no userinfo, no backslash (Python and browsers disagree on
     which host "https://evil" + backslash + "@good/" names), ASCII only."""
     try:
         ok = (isinstance(link, str) and len(link) <= 2048 and link.isascii()
@@ -66,12 +68,12 @@ def _check_link(link: str) -> str:
         parts = urlsplit(link) if ok else None
         ok = (ok and parts.scheme in ("https", "http") and "@" not in parts.netloc
               and _origin(link) == _origin(settings.CONSOLE_URL)
-              and (parts.scheme == "https" or not settings.is_production()))
+              and (parts.scheme == "https" or settings.is_development()))
     except ValueError:  # a port out of range, an unclosed [IPv6
         ok = False
     if not ok:
         raise InvalidMail("an account link must be one URL on the console's own address "
-                          "(CONSOLE_URL), https in production")
+                          "(CONSOLE_URL), https outside development")
     return link
 
 
