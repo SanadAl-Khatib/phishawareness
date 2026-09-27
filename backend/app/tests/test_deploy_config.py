@@ -129,6 +129,9 @@ def test_database_copies_and_journals_are_never_committed():
         pytest.skip("git is not available")
     repo = Path(__file__).resolve().parents[3]
     for rel in ("backend/phishawareness.db", "backend/phishawareness.db.pre-b4c5d6e7f8a9.bak",
+                "backend/phishawareness.db.pre-b4c5d6e7f8a9-20260927T000000Z.bak",
+                "backend/phishawareness.db.pre-b4c5d6e7f8a9.bak.tmp",
+                "backend/phishawareness.db.pre-b4c5d6e7f8a9.bak.tmp-journal",
                 "backend/phishawareness.db-wal", "backend/phishawareness.db-shm",
                 "portal/portal.db-journal"):
         run = subprocess.run(["git", "check-ignore", "-q", "--no-index", rel], cwd=repo)

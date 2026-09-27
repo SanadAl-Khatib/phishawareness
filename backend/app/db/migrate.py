@@ -16,7 +16,9 @@ to do. USE_ALEMBIC=1 skips all of this (an operator runs Alembic).
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -102,22 +104,50 @@ def _sqlite_file(engine) -> Path | None:
 
 def _backup_sqlite(path: Path, head: str) -> Path:
     """A consistent copy of the file (SQLite's online backup API) before
-    anything changes it. An existing copy is kept: after a failed start the
-    file may be half-migrated, and the copy made before the first attempt
-    is the good one."""
+    anything changes it, as <db>.pre-<head>.bak. That name exists only
+    while an attempt has not succeeded (_keep_backup renames it after
+    success), so an existing one is from an earlier FAILED attempt - taken
+    before the file was half-migrated - and is kept. The copy is written to
+    a temporary file and moved into place only when complete: a start
+    killed mid-copy never leaves a partial copy under the final name."""
     import sqlite3
     bak = path.with_name(f"{path.name}.pre-{head}.bak")
     if bak.exists():
         log.warning("keeping the existing copy %s from an earlier attempt", bak)
         return bak
-    src, dst = sqlite3.connect(path), sqlite3.connect(bak)
+    tmp = bak.with_name(bak.name + ".tmp")
+    for leftover in (tmp, tmp.with_name(tmp.name + "-journal")):
+        leftover.unlink(missing_ok=True)
+    src, dst = sqlite3.connect(path), sqlite3.connect(tmp)
     try:
         src.backup(dst)
     finally:
         dst.close()
         src.close()
+    with open(tmp, "rb+") as fh:
+        os.fsync(fh.fileno())
+    os.replace(tmp, bak)
     log.warning("copied the database to %s before migrating it", bak)
     return bak
+
+
+def _keep_backup(bak: Path) -> None:
+    """After a successful migration: keep the copy under a timestamped name,
+    so a later attempt never mistakes it for its own."""
+    kept = bak.with_name(f"{bak.stem}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.bak")
+    os.replace(bak, kept)
+    log.warning("migrated; the copy taken before is kept as %s", kept)
+
+
+def _release_wal(conn) -> None:
+    """After a failed migration: move the WAL into the file and empty it -
+    a WAL left beside the file would be replayed onto the copy once the
+    operator puts it back. Best effort."""
+    try:
+        conn.rollback()
+        conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+    except Exception:  # noqa: BLE001 - the migration's own error is what matters
+        log.exception("could not checkpoint the SQLite WAL after the failure")
 
 
 def _report_orphans(conn) -> None:
@@ -167,11 +197,15 @@ def migrate_to_head(engine=None) -> str:
             conn.commit()
         except Exception:
             if backup:
+                _release_wal(conn)
                 log.error("migrating the database failed and SQLite may have kept part of "
-                          "it; the copy taken before is %s - put it back before retrying",
-                          backup)
+                          "it. The copy taken before is %s: stop the application, delete "
+                          "%s-wal and %s-shm if present, then put the copy in place of %s "
+                          "before retrying", backup, path, path, path)
             raise
         if path and changes:
             _report_orphans(conn)
             conn.commit()
+            if backup:
+                _keep_backup(backup)
     return "converted" if legacy else "upgraded"

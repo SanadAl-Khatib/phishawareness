@@ -278,7 +278,16 @@ def _at_revision(tmp_path, rev):
 
 
 def _backup_of(tmp_path):
+    """The copy of an attempt that has not succeeded (yet)."""
     return tmp_path / f"app.db.pre-{_head()}.bak"
+
+
+def _kept_copy(tmp_path):
+    """After a successful migration the copy is kept under a timestamped
+    name, so a later attempt never mistakes it for its own."""
+    copies = list(tmp_path.glob(f"app.db.pre-{_head()}-*.bak"))
+    assert len(copies) == 1 and not _backup_of(tmp_path).exists(), list(tmp_path.iterdir())
+    return copies[0]
 
 
 def _read(path, sql):
@@ -296,7 +305,7 @@ def test_a_sqlite_file_is_copied_before_migrations_change_it(tmp_path):
     change lets the operator put the database back."""
     eng = _at_revision(tmp_path, "a3b4c5d6e7f8")
     assert migrate_to_head(eng) == "upgraded"
-    bak = _backup_of(tmp_path)
+    bak = _kept_copy(tmp_path)
     assert _read(bak, "SELECT version_num FROM alembic_version") == [("a3b4c5d6e7f8",)]
     assert _read(bak, "SELECT name FROM tenants") == [("Kept",)]
 
@@ -312,7 +321,7 @@ def test_the_legacy_conversion_is_copied_first(tmp_path):
     eng = _engine(tmp_path)
     _main_shaped(eng)
     migrate_to_head(eng)
-    assert _read(_backup_of(tmp_path), "SELECT count(*) FROM employees") == [(2,)]
+    assert _read(_kept_copy(tmp_path), "SELECT count(*) FROM employees") == [(2,)]
 
 
 def test_a_failed_migration_names_the_copy_and_an_earlier_copy_is_kept(tmp_path, monkeypatch,
@@ -333,6 +342,9 @@ def test_a_failed_migration_names_the_copy_and_an_earlier_copy_is_kept(tmp_path,
         migrate_to_head(eng)
     bak = _backup_of(tmp_path)
     assert str(bak) in caplog.text
+    # a WAL left behind would be replayed onto the copy once put back
+    wal = tmp_path / "app.db-wal"
+    assert not wal.exists() or wal.stat().st_size == 0
     first = bak.read_bytes()
     with pytest.raises(Exception, match="no such index"):
         migrate_to_head(eng)                      # half applied: every retry fails
@@ -370,3 +382,31 @@ def test_alembic_in_process_does_not_silence_the_apps_loggers(tmp_path, monkeypa
     ours = logging.getLogger("app.db.migrate")
     command.upgrade(Config(str(Path(__file__).resolve().parents[2] / "alembic.ini")), "head")
     assert not ours.disabled
+
+
+def test_an_interrupted_copy_is_never_taken_for_a_good_one(tmp_path, monkeypatch):
+    """Both re-reviews: the copy was written straight to its final name, so
+    a start killed mid-copy left an empty or partial .bak that every later
+    start kept as "the copy from an earlier attempt" - and the log would
+    have the operator put back an empty database."""
+    import os
+
+    import pytest
+
+    from app.db.migrate import _backup_sqlite
+    eng = _at_revision(tmp_path, "a3b4c5d6e7f8")
+    eng.dispose()
+    db = tmp_path / "app.db"
+
+    def killed(*_a, **_k):
+        raise KeyboardInterrupt("stopped mid-copy")
+
+    real_replace = os.replace
+    monkeypatch.setattr(os, "replace", killed)
+    with pytest.raises(KeyboardInterrupt):
+        _backup_sqlite(db, _head())
+    assert not _backup_of(tmp_path).exists()
+    monkeypatch.setattr(os, "replace", real_replace)
+    bak = _backup_sqlite(db, _head())                   # the next start
+    assert _read(bak, "SELECT name FROM tenants") == [("Kept",)]
+    assert [p.name for p in tmp_path.glob("*.tmp*")] == []
