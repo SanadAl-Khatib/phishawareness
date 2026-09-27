@@ -50,7 +50,8 @@ def create_user(tenant_id: str, body: s.UserCreate,
         raise HTTPException(422, "dept_viewer requires a department_scope")
     pw = body.password or generate_temp_password()
     u = m.User(tenant_id=tenant_id, email=body.email, password_hash=hash_password(pw),
-               role=m.UserRole(body.role), department_scope=body.department_scope)
+               role=m.UserRole(body.role), department_scope=body.department_scope,
+               status=m.UserStatus.active)
     db.add(u)
     _audit(db, tenant_id, user.email, "create_user", {"email": body.email, "role": body.role})
     db.commit()

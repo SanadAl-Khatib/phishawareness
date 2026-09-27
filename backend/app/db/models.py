@@ -87,6 +87,23 @@ class UserRole(str, enum.Enum):
     dept_viewer = "dept_viewer"
 
 
+class UserStatus(str, enum.Enum):
+    invited = "invited"      # waiting for its setup/invite link to set a password
+    active = "active"
+    disabled = "disabled"    # kept for the record, can never sign in
+
+
+class LinkPurpose(str, enum.Enum):
+    setup = "setup"          # confirms the super admin's address (24 h)
+    invite = "invite"        # a new account sets its own password (72 h)
+    reset = "reset"          # a password reset (1 h)
+
+
+class SetupPurpose(str, enum.Enum):
+    first_run = "first_run"  # no super admin yet: a new code at every start
+    recovery = "recovery"    # app.admin_recovery: a replacement super admin (1 h)
+
+
 # --- tenancy -------------------------------------------------------------
 class Tenant(Base):
     __tablename__ = "tenants"
@@ -379,11 +396,63 @@ class User(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str | None] = mapped_column(ForeignKey("tenants.id"), index=True)  # null = super_admin
     email: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    # NULL until the account's setup/invite link sets one - such an account
+    # can never sign in
+    password_hash: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[UserRole] = mapped_column(
         Enum(UserRole, native_enum=False, length=20), nullable=False)
     department_scope: Mapped[str | None] = mapped_column(String(120))  # for dept_viewer
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
+    # A new account starts invited (fail-safe: a code path that forgets to set
+    # the status creates an account nobody can sign in to). The DATABASE
+    # default is "active": it only ever applied to the accounts that existed
+    # when the column was added.
+    status: Mapped[UserStatus] = mapped_column(
+        Enum(UserStatus, native_enum=False, length=20), nullable=False,
+        default=UserStatus.invited, server_default=UserStatus.active.value)
+    # when a setup/invite link proved the address; NULL for accounts made
+    # before email confirmation existed
+    confirmed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+class AccountLink(Base):
+    """A single-use, expiring link emailed to an account (setup, invite,
+    password reset). The raw token exists only in the email; the database
+    keeps its SHA-256, so a copy of the database cannot be used to sign in."""
+    __tablename__ = "account_links"
+    __table_args__ = (
+        Index("uq_account_links_token_hash", "token_hash", unique=True),
+        Index("ix_account_links_user_purpose", "user_id", "purpose"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    purpose: Mapped[LinkPurpose] = mapped_column(
+        Enum(LinkPurpose, native_enum=False, length=20), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_by: Mapped[str | None] = mapped_column(String(200))    # actor, like AuditLog.actor
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+SETUP_CODE_ROW = "current"
+
+
+class SetupCode(Base):
+    """The one-time code printed on the server console: it creates the first
+    super admin, or (app.admin_recovery) a replacement for a lost one. At
+    most one row, and only the code's SHA-256 is stored."""
+    __tablename__ = "setup_codes"
+    id: Mapped[str] = mapped_column(String(16), primary_key=True, default=SETUP_CODE_ROW)
+    purpose: Mapped[SetupPurpose] = mapped_column(
+        Enum(SetupPurpose, native_enum=False, length=20), nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    expires_at: Mapped[datetime | None] = mapped_column(TZDateTime())   # NULL: first run
+    failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                                 server_default="0")
 
 
 # --- audit log (guardrail) ----------------------------------------------

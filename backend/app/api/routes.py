@@ -105,7 +105,7 @@ def seed_synthetic(req: s.SeedRequest, db: Session = Depends(get_db)):
         email = f"{localpart}+{suffix}@demo.local"
         db.add(m.User(tenant_id=tenant.id, email=email,
                       password_hash=hash_password(pw), role=role,
-                      department_scope=dept))
+                      department_scope=dept, status=m.UserStatus.active))
         demo.append({"email": email,
                      "role": role.value if hasattr(role, "value") else role,
                      "password": pw, "department_scope": dept})

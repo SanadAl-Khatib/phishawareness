@@ -24,6 +24,7 @@ import app.db.base as base  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.main import app  # noqa: E402
+from app.tests import migration_cases as cases  # noqa: E402
 from app.tests.accounts import login, make_user  # noqa: E402
 
 
@@ -142,10 +143,10 @@ def test_a_database_built_by_main_is_converted_on_postgres():
     database. Converted, stamped, then upgraded like any other."""
     from pathlib import Path
 
+    from alembic import command
     from sqlalchemy import inspect, text
 
-    from app.db import legacy_schema
-    from app.db.migrate import migrate_to_head
+    from app.db.migrate import alembic_config, migrate_to_head
     sql = (Path(__file__).parent / "fixtures" / "legacy_main_postgresql.sql").read_text(
         encoding="utf-8")
     sql = "\n".join(ln for ln in sql.splitlines() if not ln.startswith("--"))
@@ -175,7 +176,10 @@ def test_a_database_built_by_main_is_converted_on_postgres():
         assert "alembic_version" not in inspect(eng).get_table_names()
         assert migrate_to_head(eng) == "converted"
         with eng.connect() as c:
-            assert legacy_schema.differences(c) == []
+            # converted to the baseline, then every later migration applied:
+            # the models' schema exactly (the baseline itself is checked by
+            # test_the_frozen_baseline_is_what_the_migrations_build_on_postgres)
+            command.check(alembic_config(c))
             assert c.execute(text("SELECT count(*) FROM alembic_version")).scalar() == 1
             assert c.execute(text("SELECT id FROM employees")).scalars().all() == ["e-old"]
             assert c.execute(text("SELECT tenant_id FROM audit_log WHERE id = 'a1'")).scalar() is None
@@ -302,19 +306,20 @@ def test_the_command_line_waits_for_the_migration_lock():
     assert cli.returncode == 0, out[-2000:]
 
 
-def test_the_index_migration_puts_the_lock_limit_back():
+@pytest.mark.parametrize("filename", ["b4c5d6e7f8a9_drop_redundant_indexes.py",
+                                      "c5d6e7f8a9b0_accounts.py"])
+def test_the_migration_puts_the_lock_limit_back(filename):
     """Database review: migration b4c5d6e7f8a9 sets a 5 s lock limit (SET
     LOCAL) for its own DDL, and it stayed in force for every later
     migration in the same transaction. Both directions restore the limit
-    that was set before (env.py's 10 s)."""
+    that was set before (env.py's 10 s) - in every migration that sets one."""
     import importlib.util
     from pathlib import Path
 
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
-    path = (Path(__file__).resolve().parents[2] / "migrations" / "versions"
-            / "b4c5d6e7f8a9_drop_redundant_indexes.py")
-    spec = importlib.util.spec_from_file_location("b4c5_under_test", path)
+    path = Path(__file__).resolve().parents[2] / "migrations" / "versions" / filename
+    spec = importlib.util.spec_from_file_location("migration_under_test", path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
     with base.engine.connect() as c:
@@ -439,5 +444,25 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     try:
         assert migrate_to_head(eng) == "converted"
         assert seen == ["10s"]
+    finally:
+        _drop_schema(eng, schema)
+
+
+@pytest.mark.parametrize("case", [
+    cases.demo_logins_are_removed_and_real_accounts_stay_usable,
+    cases.a_database_without_demo_logins_gets_no_audit_row,
+    cases.downgrade_keeps_only_what_the_old_schema_can_hold,
+], ids=lambda case: case.__name__)
+def test_the_accounts_migration_on_postgres(case):
+    """The accounts migration's data steps and downgrade (Phase 5b-1), on a
+    fresh scratch schema - test_accounts_schema.py runs the same on SQLite."""
+    from sqlalchemy import text
+    schema = "accounts_migration_ci"
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    eng = create_engine(PG, connect_args={"options": f"-c search_path={schema}"})
+    try:
+        case(eng)
     finally:
         _drop_schema(eng, schema)

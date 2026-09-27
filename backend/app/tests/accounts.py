@@ -10,6 +10,7 @@ Manage user tests that log a created user in).
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from itertools import count
 
 import app.db.base as base
@@ -35,7 +36,8 @@ def make_user(tenant_id: str | None, role: str = "org_admin", *,
     s = base.SessionLocal()
     try:
         user = m.User(tenant_id=tenant_id, email=email, password_hash=_hash,
-                      role=m.UserRole(role), department_scope=department_scope)
+                      role=m.UserRole(role), department_scope=department_scope,
+                      status=m.UserStatus.active, confirmed_at=datetime.now(timezone.utc))
         s.add(user)
         s.commit()
         uid = user.id
