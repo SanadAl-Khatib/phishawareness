@@ -343,6 +343,42 @@ def test_template_values_cannot_add_headers(mail_env):
     assert "\n" not in msg["Subject"] and "\r" not in msg["Subject"]
 
 
+@pytest.mark.parametrize("subject", ["Hi\u2028there", "Hi\u2029there", "Hi\x85there",
+                                     "Hi\x9bthere"])
+def test_every_kind_of_line_break_in_a_subject_is_refused(mail_env, subject):
+    """Reviews L1/L3: Unicode line breaks reached the email library, which
+    refused them with a plain ValueError instead of InvalidMail."""
+    with pytest.raises(InvalidMail):
+        send(Mail(to="a@corp.test", subject=subject, body="text", kind="notice"))
+    assert _eml_files(mail_env) == []
+
+
+@pytest.mark.parametrize("to", [
+    "a\x9b@corp.test", "\u00fc\u00e9@corp.test", "a@b\u00fcro.test", "a%b@corp.test",
+    "a@-corp.test", "a@corp-.test", "a@corp..test", ".a@corp.test", "a.@corp.test",
+    "a..b@corp.test", "a@corp.test.", "a@.corp.test", "a@corp", "a\x85@corp.test",
+])
+def test_only_plain_ascii_addresses_are_accepted(mail_env, to):
+    with pytest.raises(InvalidMail):
+        send(Mail(to=to, subject="Hi", body="text", kind="notice"))
+
+
+@pytest.mark.parametrize("to", ["first.last+tag@sub.corp-x.test", "o'brien@corp.test",
+                                "A.B@Corp.Test", "x_1@a1.b2.test"])
+def test_ordinary_addresses_still_work(mail_env, to):
+    assert send(Mail(to=to, subject="Hi", body="text", kind="notice"))
+
+
+def test_the_delivery_error_does_not_carry_the_refused_address(mail_env, smtp_server):
+    """Security review L1: `raise ... from exc` kept SMTPRecipientsRefused
+    (with the full address) on the error for any handler to log."""
+    smtp_server.rcpt_reply = b"550 5.1.1 no such user\r\n"
+    with pytest.raises(MailDeliveryError) as caught:
+        send(_invite())
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert "new.person" not in repr(caught.value)
+
+
 # --- templates ------------------------------------------------------------
 @pytest.mark.parametrize("make,hours", [
     (lambda: templates.setup_confirmation("root@corp.test", link=LINK, expires_hours=24),
@@ -595,6 +631,25 @@ def test_outbox_reads_only_its_own_files(mail_env, tmp_path):
     assert outbox.read("../secret") is None
     assert outbox.read("..\\secret") is None
     assert _local().get("/dev/api/outbox/..%5Csecret").status_code == 404
+
+
+def test_outbox_ids_must_match_exactly(mail_env):
+    """Reviews L2/L4: `$` also matched before a trailing newline - on
+    Windows the file name was then invalid and the viewer answered 500."""
+    mid = send(_invite())
+    assert outbox.read(mid) is not None
+    for bad in (mid + "\n", mid.replace("2", "\u0662", 1)):
+        assert outbox.read(bad) is None
+    assert _local().get(f"/dev/outbox/{mid}%0A").status_code == 404
+    assert _local().get(f"/dev/api/outbox/{mid}%0A").status_code == 404
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_outbox_files_are_readable_only_by_their_owner(mail_env):
+    """Security review L5: they hold live account links."""
+    mid = send(_invite())
+    assert (mail_env.stat().st_mode & 0o777) == 0o700
+    assert ((mail_env / f"{mid}.eml").stat().st_mode & 0o777) == 0o600
 
 
 def test_outbox_keeps_only_the_newest_messages(monkeypatch, mail_env):

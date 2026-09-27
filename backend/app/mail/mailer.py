@@ -43,9 +43,12 @@ _TIMEOUT = 20  # seconds, per SMTP operation
 QUEUE_MAX = 200  # messages waiting for the background sender
 _PORTS = {"starttls": 587, "ssl": 465, "none": 25}
 DEV_FROM = "PhishAwareness <no-reply@phishawareness.invalid>"
-_ATOM = r'[^@\s,;:<>()\[\]\\"]'
-_ADDRESS = re.compile(rf"^{_ATOM}{{1,64}}@{_ATOM}+\.{_ATOM}+$")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# A plain ASCII address: dot-atom local part (no "%" routing), host-name
+# labels that neither start nor end with "-", at least two of them.
+_LOCAL = r"[A-Za-z0-9!#$&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$&'*+/=?^_`{|}~-]+)*"
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_ADDRESS = re.compile(rf"(?P<local>{_LOCAL})@{_LABEL}(?:\.{_LABEL})+", re.ASCII)
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")  # incl. every line break
 
 
 class MailError(Exception):
@@ -84,9 +87,9 @@ def is_loopback_host(host: str) -> bool:
 def check_address(value: str) -> str:
     """One bare address - no display name, no list, nothing that could
     become a second header or recipient."""
-    if (not isinstance(value, str) or len(value) > 254 or _CONTROL.search(value)
-            or not _ADDRESS.match(value)):
-        raise InvalidMail("the recipient must be one email address")
+    m = _ADDRESS.fullmatch(value) if isinstance(value, str) and len(value) <= 254 else None
+    if m is None or len(m.group("local")) > 64:
+        raise InvalidMail("the recipient must be one plain email address")
     return value
 
 
@@ -138,7 +141,7 @@ def _sender() -> str:
         return DEV_FROM
     raw = settings.SMTP_FROM
     pairs = getaddresses([raw]) if raw else []
-    if len(pairs) != 1 or _CONTROL.search(raw) or not _ADDRESS.match(pairs[0][1]):
+    if len(pairs) != 1 or _CONTROL.search(raw) or not _ADDRESS.fullmatch(pairs[0][1]):
         raise MailNotConfigured(
             "SMTP_FROM must be one sender address, e.g. PhishAwareness <no-reply@example.com>")
     return raw
@@ -191,7 +194,9 @@ def _deliver_smtp(msg: EmailMessage, kind: str) -> None:
     except (smtplib.SMTPException, OSError) as exc:
         log.error("mail: %s to %s not delivered by %s:%s: %s",
                   kind, _mask(to), host, port, _reason(exc, to))
-        raise MailDeliveryError("the mail server did not accept the message") from exc
+        # from None: the SMTP error holds the full address; the log line above
+        # has what an operator needs
+        raise MailDeliveryError("the mail server did not accept the message") from None
 
 
 @functools.lru_cache(maxsize=1)

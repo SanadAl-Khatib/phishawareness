@@ -21,7 +21,7 @@ from pathlib import Path
 from app.config import settings
 
 MAX_KEPT = 500
-_ID = re.compile(r"^\d{8}T\d{12}Z-[0-9a-f]{8}$")
+_ID = re.compile(r"[0-9]{8}T[0-9]{12}Z-[0-9a-f]{8}")  # always fullmatch()
 
 
 def _folder() -> Path:
@@ -33,10 +33,12 @@ def save(msg: EmailMessage) -> str:
     if not settings.is_development():
         raise RuntimeError("the dev outbox is only used in development")
     folder = _folder()
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)  # live links: owner only
     mid = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{secrets.token_hex(4)}"
     tmp = folder / f".{mid}.tmp"
-    tmp.write_bytes(msg.as_bytes())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(msg.as_bytes())
     os.replace(tmp, folder / f"{mid}.eml")  # a reader never sees half a file
     _prune(folder)
     return mid
@@ -46,7 +48,7 @@ def _ids(folder: Path) -> list[str]:
     """Message ids, oldest first."""
     if not folder.is_dir():
         return []
-    return sorted(p.stem for p in folder.glob("*.eml") if _ID.match(p.stem))
+    return sorted(p.stem for p in folder.glob("*.eml") if _ID.fullmatch(p.stem))
 
 
 def _prune(folder: Path) -> None:
@@ -56,11 +58,11 @@ def _prune(folder: Path) -> None:
 
 
 def _load(mid: str) -> EmailMessage | None:
-    if not _ID.match(mid):
+    if not isinstance(mid, str) or not _ID.fullmatch(mid):
         return None
     try:
         raw = (_folder() / f"{mid}.eml").read_bytes()
-    except FileNotFoundError:
+    except OSError:  # gone (pruned) or unreadable
         return None
     return email.message_from_bytes(raw, policy=email.policy.default)
 
