@@ -27,6 +27,7 @@ from app.api.routes_account import router as account_router
 from app.api.routes_auth import router as auth_router
 from app.api.routes_dashboard import router as dashboard_router
 from app.api.routes_dev import router as dev_router
+from app.api.routes_organisations import router as organisations_router
 from app.api.routes_portal import router as portal_router
 from app.api.routes_setup import router as setup_router
 from app.api.security_headers import SecurityHeadersMiddleware
@@ -115,6 +116,7 @@ def health():
 app.include_router(auth_router)
 app.include_router(setup_router)
 app.include_router(account_router)
+app.include_router(organisations_router)
 app.include_router(api_router)
 app.include_router(dashboard_router)
 app.include_router(manage_router)

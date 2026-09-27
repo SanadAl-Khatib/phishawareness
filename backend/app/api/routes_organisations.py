@@ -1,0 +1,89 @@
+"""Organisations - the super administrator's screen (Phase 5b-1, audit N6,
+decision G). Until now only the dev-only sample-data seed could create an
+organisation, so a production install had no way in.
+
+* list: every organisation with its active accounts, pending invitations and
+  active people;
+* create {name, admin_email}: the organisation and the invitation of its first
+  organisation administrator, as one unit - saved, then the invitation is
+  emailed; if it cannot be sent, both are taken back (nothing half-made).
+No rename or delete here: removing an organisation destroys its history.
+"""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.accounts import links
+from app.api import schemas as s
+from app.api.mail_errors import mail_failure
+from app.api.manage.common import _audit
+from app.api.security import CurrentUser, require_roles
+from app.db import models as m
+from app.db.base import get_db
+from app.mail import mailer, templates
+
+router = APIRouter(prefix="/api/v1/organisations", tags=["organisations"])
+
+_SUPER_ADMIN = require_roles()        # super_admin only
+
+
+def _counts(db: Session) -> dict[str, dict[str, int]]:
+    """Per organisation: active accounts, pending invitations, active people."""
+    def accounts(status):
+        return dict(db.query(m.User.tenant_id, func.count(m.User.id))
+                    .filter(m.User.status == status).group_by(m.User.tenant_id).all())
+    people = dict(db.query(m.Employee.tenant_id, func.count(m.Employee.id))
+                  .filter(m.Employee.active.is_(True)).group_by(m.Employee.tenant_id).all())
+    return {"users": accounts(m.UserStatus.active), "invited": accounts(m.UserStatus.invited),
+            "employees": people}
+
+
+def _out(tenant: m.Tenant, counts: dict) -> dict:
+    return {"id": tenant.id, "name": tenant.name, "created_at": tenant.created_at,
+            **{key: counts[key].get(tenant.id, 0) for key in ("users", "invited", "employees")}}
+
+
+@router.get("", response_model=list[s.OrganisationOut])
+def list_organisations(db: Session = Depends(get_db), user: CurrentUser = Depends(_SUPER_ADMIN)):
+    counts = _counts(db)
+    return [_out(t, counts) for t in db.query(m.Tenant).order_by(func.lower(m.Tenant.name))]
+
+
+@router.post("", response_model=s.OrganisationCreated, status_code=201)
+def create_organisation(body: s.OrganisationCreate, db: Session = Depends(get_db),
+                        user: CurrentUser = Depends(_SUPER_ADMIN)):
+    try:
+        email = mailer.check_address(body.admin_email).lower()
+    except mailer.InvalidMail:
+        raise HTTPException(422, "Enter a valid email address for the administrator.") from None
+    if db.query(m.Tenant.id).filter(func.lower(m.Tenant.name) == body.name.lower()).first():
+        raise HTTPException(409, "An organisation with that name already exists.")
+    if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
+        raise HTTPException(409, "That address already has an account.")
+    tenant = m.Tenant(name=body.name)
+    db.add(tenant)
+    db.flush()
+    admin = m.User(tenant_id=tenant.id, email=email, role=m.UserRole.org_admin,
+                   status=m.UserStatus.invited)
+    db.add(admin)
+    db.flush()
+    token, _link = links.issue(db, admin, m.LinkPurpose.invite, created_by=user.email)
+    detail = {"name": body.name, "admin_email": email}
+    _audit(db, tenant.id, user.email, "create_organisation", detail)
+    # the mail and the undo need nothing from the database after the commit
+    tenant_id, admin_id = tenant.id, admin.id
+    mail = templates.invite(email, org_name=body.name, role="org_admin", link=links.url(token),
+                            expires_hours=links.TTL_HOURS[m.LinkPurpose.invite])
+    db.commit()                          # saved first: no transaction while mail is sent
+    try:
+        where = mailer.send(mail)
+    except mailer.MailError as exc:
+        db.query(m.User).filter_by(id=admin_id).delete(synchronize_session=False)
+        db.query(m.AuditLog).filter_by(tenant_id=tenant_id).delete(synchronize_session=False)
+        db.query(m.Tenant).filter_by(id=tenant_id).delete(synchronize_session=False)
+        _audit(db, None, user.email, "organisation_mail_failed", detail)
+        db.commit()
+        raise mail_failure(exc, "The administrator's invitation", "Nothing was created.") from None
+    return {**_out(db.get(m.Tenant, tenant_id), _counts(db)), "outbox": where != "smtp"}

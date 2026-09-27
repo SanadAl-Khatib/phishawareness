@@ -8,6 +8,7 @@ or raw credential - this endpoint must never become a capture sink.
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import datetime
 from typing import Optional
 
@@ -507,3 +508,34 @@ class ForgotPassword(BaseModel):
 
 class ForgotAnswer(BaseModel):
     message: str
+
+
+# --- organisations (Phase 5b-1, super administrator) -------------------------
+class OrganisationCreate(BaseModel):
+    name: str
+    admin_email: str = Field(max_length=320)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        v = v.strip()
+        if not v:
+            raise ValueError("an organisation needs a name")
+        if len(v) > 200:
+            raise ValueError("an organisation name has at most 200 characters")
+        if any(unicodedata.category(c) in ("Cc", "Cf") for c in v):
+            raise ValueError("an organisation name cannot contain control characters")
+        return v
+
+
+class OrganisationOut(BaseModel):
+    id: str
+    name: str
+    created_at: Optional[datetime] = None
+    users: int                       # active console accounts
+    invited: int                     # invitations not accepted yet
+    employees: int                   # active people on the roster
+
+
+class OrganisationCreated(OrganisationOut):
+    outbox: bool                     # development: the invitation is in the dev outbox

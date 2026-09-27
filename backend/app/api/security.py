@@ -158,12 +158,14 @@ def _extract_token(
 
 
 def get_current_user(token: Optional[str] = Depends(_extract_token),
-                     db: Session = Depends(get_db)) -> CurrentUser:
+                     db: Session = Depends(get_db), request: Request = None) -> CurrentUser:
     """The token only says WHO (Phase 5b-1, interim for audit H1 until the
     Phase 6 sessions): the account must still exist and be active, and its
     role, organisation and department are read from the database - so
     disabling, removing or demoting someone takes effect at once, not when
-    their token runs out (and a recovery shuts the replaced super admin out)."""
+    their token runs out (and a recovery shuts the replaced super admin out).
+    A super administrator opening an organisation's data is noted in that
+    organisation's audit log (app/accounts/oversight.py, Gate 1 Q1)."""
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
     try:
@@ -173,6 +175,10 @@ def get_current_user(token: Optional[str] = Depends(_extract_token),
     account = db.get(m.User, claims.get("sub")) if isinstance(claims.get("sub"), str) else None
     if account is None or account.status != m.UserStatus.active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
+    tenant_id = request.path_params.get("tenant_id") if request is not None else None
+    if account.role == m.UserRole.super_admin and isinstance(tenant_id, str):
+        from app.accounts.oversight import note_opened
+        note_opened(db, account, tenant_id)
     return CurrentUser({"sub": account.id, "email": account.email, "role": account.role.value,
                         "tenant_id": account.tenant_id, "dept": account.department_scope})
 
