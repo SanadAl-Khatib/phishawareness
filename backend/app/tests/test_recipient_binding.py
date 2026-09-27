@@ -42,6 +42,7 @@ from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.tests.accounts import login, make_user  # noqa: E402
+from app.tests.legacy import boot_like_the_old_startup  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 WEBHOOK = "/api/v1/integrations/gophish/webhook?tenant_id={}"
@@ -386,9 +387,10 @@ def test_alembic_upgrade_adds_recipient_binding(tmp_path, monkeypatch):
 
 def _booted_without_alembic(tmp_path, monkeypatch):
     """A database at the previous head that the app then booted once without
-    Alembic (docker-compose's default): init_db's create_all + ensure_* ran."""
+    Alembic (docker-compose's default): init_db's create_all + ensure_* ran -
+    as they were then (frozen), not from today's models."""
     cfg, eng = _db_at(tmp_path, monkeypatch, "b8c9d0e1f2a3")
-    base.init_db(eng)
+    boot_like_the_old_startup(eng)
     return cfg, eng
 
 
@@ -408,8 +410,11 @@ def test_a_database_booted_without_alembic_can_upgrade_with_it(tmp_path, monkeyp
 
 def test_a_database_booted_without_alembic_can_be_stamped(tmp_path, monkeypatch):
     from alembic import command
+
+    from app.db.legacy_schema import LEGACY_BASELINE
     cfg, _ = _booted_without_alembic(tmp_path, monkeypatch)
-    command.stamp(cfg, "head")
+    command.stamp(cfg, LEGACY_BASELINE)       # the schema that startup built
+    command.upgrade(cfg, "head")              # and every later migration applies
     command.check(cfg)
 
 
@@ -498,9 +503,10 @@ def test_sync_does_not_issue_statements_per_recipient(client, monkeypatch):
 
 
 def test_startup_adds_recipient_binding_without_alembic(tmp_path, monkeypatch):
+    from app.db import legacy_schema
     from app.db.maintenance import ensure_recipient_binding
     _, eng = _db_at(tmp_path, monkeypatch, "c9d0e1f2a3b4")
-    base.Base.metadata.create_all(bind=eng)   # what init_db() does first
+    legacy_schema.metadata.create_all(bind=eng)   # what init_db() did first then
     ensure_recipient_binding(eng)
     assert "gophish_rid" in {c["name"] for c in inspect(eng).get_columns("campaign_targets")}
     ensure_recipient_binding(eng)             # idempotent on every boot

@@ -174,6 +174,8 @@ def test_an_older_database_gets_the_audit_tenant_key(tmp_path, monkeypatch):
     from alembic.config import Config
 
     from app.config import settings
+    from app.db.legacy_schema import LEGACY_BASELINE
+    from app.tests.legacy import boot_like_the_old_startup
     backend = Path(__file__).resolve().parents[2]
     url = f"sqlite:///{(tmp_path / 'old.db').as_posix()}"
     monkeypatch.setattr(settings, "DATABASE_URL", url)
@@ -187,7 +189,7 @@ def test_an_older_database_gets_the_audit_tenant_key(tmp_path, monkeypatch):
         c.exec_driver_sql("INSERT INTO audit_log (id, tenant_id, action, created_at) VALUES "
                           "('a1', 't1', 'kept', '2026-01-01 00:00:00'), "
                           "('a2', 'gone', 'orphan', '2026-01-01 00:00:00')")
-    base.init_db(eng)                               # the create_all startup path
+    boot_like_the_old_startup(eng)                  # the create_all startup path, frozen
     fks = sa.inspect(eng).get_foreign_keys("audit_log")
     assert [(f["referred_table"], f["constrained_columns"]) for f in fks] == [
         ("tenants", ["tenant_id"])]
@@ -196,7 +198,8 @@ def test_an_older_database_gets_the_audit_tenant_key(tmp_path, monkeypatch):
             "a1": "t1", "a2": None}
     with Session(eng) as s2:                        # the old id is kept for the record
         assert s2.get(m.AuditLog, "a2").detail == {"orphan_tenant_id": "gone"}
-    command.stamp(cfg, "head")
+    command.stamp(cfg, LEGACY_BASELINE)             # the schema that startup built
+    command.upgrade(cfg, "head")
     command.check(cfg)                              # the same object migrations build
 
 

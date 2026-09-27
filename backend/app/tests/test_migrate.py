@@ -15,6 +15,7 @@ from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
 from app.db.migrate import LEGACY_TABLES, alembic_config, migrate_to_head
+from app.tests.legacy import boot_like_the_old_startup
 
 
 def _engine(tmp_path, **kw):
@@ -45,7 +46,7 @@ def test_an_empty_database_is_migrated_to_head(tmp_path):
 
 def test_a_create_all_database_is_converted_once_and_keeps_its_data(tmp_path):
     eng = _engine(tmp_path)
-    base.init_db(eng)                              # the old startup path
+    boot_like_the_old_startup(eng)                 # the old startup path, frozen
     with eng.begin() as c:
         c.execute(text("INSERT INTO tenants (id, name, created_at) "
                        "VALUES ('t-legacy', 'Legacy', '2026-01-01 00:00:00.000000')"))
