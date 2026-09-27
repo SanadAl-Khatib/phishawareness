@@ -24,6 +24,7 @@ import app.db.base as base  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.main import app  # noqa: E402
+from app.tests import link_cases  # noqa: E402
 from app.tests import migration_cases as cases  # noqa: E402
 from app.tests.accounts import login, make_user  # noqa: E402
 
@@ -466,3 +467,11 @@ def test_the_accounts_migration_on_postgres(case):
         case(eng)
     finally:
         _drop_schema(eng, schema)
+
+
+def test_a_link_is_used_once_even_when_two_requests_race_on_postgres():
+    """READ COMMITTED: the second UPDATE waits for the first, then re-checks
+    "unused" - a read-then-write implementation would let both through."""
+    import uuid
+    link_cases.a_link_is_used_once_even_when_two_requests_race(
+        base.engine, email=f"race-{uuid.uuid4().hex[:8]}@acme.test")
