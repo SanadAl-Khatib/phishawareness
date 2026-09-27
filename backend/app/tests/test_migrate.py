@@ -223,3 +223,28 @@ def test_the_conversion_never_stamps_over_another_process(tmp_path, monkeypatch)
     migrate_to_head(eng)
     assert stamps == ["head"]                           # only the other process's
     assert _revision(eng) == _head()
+
+
+def test_a_percent_sign_in_the_database_url_does_not_stop_startup(tmp_path, monkeypatch):
+    """Code review: env.py gave DATABASE_URL to configparser, which reads `%`
+    as interpolation - an URL-encoded password (p%40ss) stopped EVERY start
+    with a ValueError quoting the whole URL, password included, into the
+    logs. Startup (a connection passed in) and the command line
+    (USE_ALEMBIC=1, env.py's own engine) must both take such a URL."""
+    import subprocess
+    import sys
+
+    from app.config import settings
+    url = f"sqlite:///{(tmp_path / 'p%40ss.db').as_posix()}"
+    monkeypatch.setattr(settings, "DATABASE_URL", url)
+    eng = create_engine(url)
+    assert migrate_to_head(eng) == "upgraded"
+    assert _revision(eng) == _head()
+
+    cli_url = f"sqlite:///{(tmp_path / 'cli%40ss.db').as_posix()}"
+    backend = Path(__file__).resolve().parents[2]
+    run = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=backend,
+                         env={**os.environ, "DATABASE_URL": cli_url, "USE_ALEMBIC": "1"},
+                         capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, run.stderr[-2000:]
+    assert _revision(create_engine(cli_url)) == _head()

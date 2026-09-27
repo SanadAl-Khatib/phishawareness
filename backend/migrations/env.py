@@ -15,7 +15,11 @@ from app.db.base import Base  # noqa: E402
 from app.db.types import render_migration_item  # noqa: E402
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+if "connection" not in config.attributes:
+    # configparser reads `%` as interpolation: an URL-encoded password
+    # (p%40ss) would stop the command with the whole URL in the error.
+    # Startup (app.db.migrate) passes its own connection and needs no URL.
+    config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
 # Alembic's own logging setup is for the command line: at app startup
 # (app.db.migrate passes a connection) it would disable the app's loggers.
