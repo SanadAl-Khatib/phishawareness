@@ -323,15 +323,10 @@ class UserInvited(UserOut):
     outbox: bool                     # development: the invitation is in the dev outbox
 
 
-class InviteSent(BaseModel):
+class LinkSent(BaseModel):
+    """An invitation or a reset link went out (no password is ever returned)."""
     sent_to: str
     outbox: bool
-
-
-class PasswordResetResult(BaseModel):
-    id: str
-    email: str
-    initial_password: str
 
 
 # --- Self-service integration (Integration tab) --------------------------
@@ -504,3 +499,11 @@ class LinkComplete(BaseModel):
 class LinkCompleted(BaseModel):
     email: str
     purpose: str
+
+
+class ForgotPassword(BaseModel):
+    email: str = Field(max_length=320)
+
+
+class ForgotAnswer(BaseModel):
+    message: str

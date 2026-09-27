@@ -74,12 +74,6 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-def generate_temp_password(nbytes: int = 9) -> str:
-    """A readable one-time password for newly provisioned / reset accounts."""
-    import secrets
-    return secrets.token_urlsafe(nbytes)
-
-
 # --- tokens --------------------------------------------------------------
 def create_access_token(user: "m.User") -> str:
     payload = {

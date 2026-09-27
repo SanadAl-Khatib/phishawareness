@@ -21,12 +21,7 @@ from app.accounts import links
 from app.api import schemas as s
 from app.api.mail_errors import mail_failure
 from app.api.manage.common import _ADMIN, _audit, _require_tenant
-from app.api.security import (
-    CurrentUser,
-    enforce_tenant,
-    generate_temp_password,
-    hash_password,
-)
+from app.api.security import CurrentUser, enforce_tenant
 from app.db import models as m
 from app.db.base import get_db
 from app.mail import mailer, templates
@@ -118,7 +113,7 @@ def invite_user(tenant_id: str, body: s.UserInvite,
     return s.UserInvited(**_user_out(u).model_dump(), outbox=where != "smtp")
 
 
-@router.post("/users/{user_id}/resend-invite", response_model=s.InviteSent)
+@router.post("/users/{user_id}/resend-invite", response_model=s.LinkSent)
 def resend_invite(tenant_id: str, user_id: str,
                   db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     """A new invitation link. The earlier one keeps working until the new one
@@ -179,13 +174,31 @@ def delete_user(tenant_id: str, user_id: str,
     return {"deleted": user_id}
 
 
-@router.post("/users/{user_id}/reset-password", response_model=s.PasswordResetResult)
+@router.post("/users/{user_id}/reset-password", response_model=s.LinkSent)
 def reset_password(tenant_id: str, user_id: str,
                    db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
+    """Email the account a 1-hour reset link; its password keeps working until
+    the link is used. An earlier reset link keeps working until this one has
+    been sent. (Phase 6: a completed reset also ends the account's sessions.)"""
     enforce_tenant(user, tenant_id)
     u = _target(db, tenant_id, user_id)
-    pw = generate_temp_password()
-    u.password_hash = hash_password(pw)
-    _audit(db, tenant_id, user.email, "reset_password", {"id": user_id})
+    _may_manage(user, u)
+    if u.status != m.UserStatus.active:
+        raise HTTPException(409, "Only an active account can reset its password - "
+                                 "an invited one gets its invitation resent instead.")
+    token, link = links.issue(db, u, m.LinkPurpose.reset, created_by=user.email,
+                              revoke_earlier=False)
+    link_id, email, user_ref = link.id, u.email, u.id
+    mail = templates.password_reset(email, link=links.url(token),
+                                    expires_hours=links.TTL_HOURS[m.LinkPurpose.reset])
+    _audit(db, tenant_id, user.email, "send_reset_link", {"email": email})
+    db.commit()                          # saved first: no transaction while mail is sent
+    try:
+        where = mailer.send(mail)
+    except mailer.MailError as exc:
+        db.query(m.AccountLink).filter_by(id=link_id).delete(synchronize_session=False)
+        db.commit()
+        raise mail_failure(exc, "The reset email", "Any earlier reset link still works.") from None
+    links.revoke(db, user_ref, m.LinkPurpose.reset, keep=link_id)
     db.commit()
-    return s.PasswordResetResult(id=u.id, email=u.email, initial_password=pw)
+    return {"sent_to": email, "outbox": where != "smtp"}
