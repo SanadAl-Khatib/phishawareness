@@ -468,16 +468,24 @@ def test_gophish_sync_loads_only_each_campaigns_people(client, monkeypatch):
 
 
 def test_gophish_sync_holds_no_transaction_during_the_gophish_call(client, monkeypatch):
-    """Database review: GoPhish was called inside the transaction that had
-    read the tenant (and the signed-in user) - on Postgres a connection
-    "idle in transaction", holding its snapshot, for as long as GoPhish
-    takes to answer."""
+    """Database review: GoPhish was called inside a transaction - on Postgres
+    a connection "idle in transaction", holding its snapshot, for as long as
+    GoPhish takes to answer. Checked at the real HTTP call: resolving the
+    tenant's connection (is_only_tenant, the host allowlist) reads the
+    database too, and must not reopen the request's transaction."""
+    from app.config import settings
     from app.integrations import gophish_sync
     tid, _ = _tenant(client)
+    with Session(base.engine) as s:
+        t = s.get(m.Tenant, tid)
+        t.gophish_base_url, t.gophish_api_key = "https://gp.example", "tenant-key"
+        s.commit()
+    monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "gp.example")
     seen = []
     with base.SessionLocal() as s:
         s.query(m.Tenant).filter_by(id=tid).one()           # as the request's session has
-        monkeypatch.setattr(gophish_sync, "list_campaigns",
-                            lambda tenant: seen.append(s.in_transaction()) or [])
+        monkeypatch.setattr(gophish_sync, "_get",
+                            lambda url, key, path, verify: seen.append(
+                                (url, s.in_transaction())) or [])
         gophish_sync.sync_tenant(s, tid)
-    assert seen == [False]
+    assert seen == [("https://gp.example", False)]

@@ -231,8 +231,11 @@ def sync_tenant(db, tenant_id):
         raise GoPhishError("tenant not found")
     # end the read transaction before calling GoPhish: on Postgres it would
     # sit "idle in transaction" (a connection and its snapshot) for as long as
-    # GoPhish takes to answer. The session keeps `tenant` loaded.
+    # GoPhish takes to answer. Detached (its columns stay loaded), the tenant
+    # no longer leads connection() -> is_only_tenant() back into this session
+    # to reopen one: those reads use a short session of their own.
     db.commit()
+    db.expunge(tenant)
     campaigns = list_campaigns(tenant)
     if not isinstance(campaigns, list):
         raise GoPhishError("unexpected GoPhish response")
