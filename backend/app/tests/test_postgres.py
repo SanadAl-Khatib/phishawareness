@@ -238,3 +238,28 @@ def test_migrations_run_under_the_ddl_limits(monkeypatch):
     monkeypatch.setattr(maintenance, "ddl_limits", spy)
     migrate_to_head(base.engine)
     assert seen == [(True, "0", "10s")]
+
+
+def test_a_failed_migration_reports_its_own_error_and_frees_the_lock(monkeypatch):
+    """Database review: a failed migration leaves the transaction aborted;
+    the unlock that followed failed with "current transaction is aborted",
+    hiding the real error - and the lock stayed with the pooled connection."""
+    from sqlalchemy import text
+    from sqlalchemy.pool import NullPool
+
+    import app.db.migrate as migrate
+
+    def a_migration_fails(cfg, revision):
+        cfg.attributes["connection"].execute(text("SELECT 1/0"))
+
+    monkeypatch.setattr(migrate.command, "upgrade", a_migration_fails)
+    with pytest.raises(Exception, match="division by zero"):
+        migrate.migrate_to_head(base.engine)
+    other = create_engine(PG, poolclass=NullPool)            # another instance
+    try:
+        with other.connect() as c:
+            k = {"k": migrate._ADVISORY_KEY}
+            assert c.execute(text("SELECT pg_try_advisory_lock(:k)"), k).scalar() is True
+            c.execute(text("SELECT pg_advisory_unlock(:k)"), k)
+    finally:
+        other.dispose()

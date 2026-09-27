@@ -99,6 +99,9 @@ def migrate_to_head(engine=None) -> str:
             conn.commit()
         finally:
             if postgres:
+                # after a failure the transaction is aborted: unlocking in it
+                # would fail too and hide the real error
+                conn.rollback()
                 conn.execute(sa.text("SELECT pg_advisory_unlock(:k)"), {"k": _ADVISORY_KEY})
                 conn.execute(sa.text("RESET statement_timeout"))    # back to the app's limit
                 conn.commit()
