@@ -265,8 +265,8 @@ def test_merge_keeps_one_target_when_both_records_were_targeted(tmp_path, monkey
 
 def _roster_trace(monkeypatch):
     """What happens, in order: tenant lock requests (with their arguments and
-    whether an event loop is running in the calling thread) and every SQL
-    write to tenants or employees."""
+    whether an event loop is running in the calling thread), every SQL
+    write to tenants or employees and every read of employees."""
     import asyncio
 
     from sqlalchemy import event
@@ -291,6 +291,8 @@ def _roster_trace(monkeypatch):
         if s.startswith(("INSERT INTO EMPLOYEES", "UPDATE EMPLOYEES", "DELETE FROM EMPLOYEES",
                          "UPDATE TENANTS")):
             trace.append(("sql", s[:22], None))
+        elif s.startswith("SELECT") and " FROM EMPLOYEES" in s:
+            trace.append(("sql", "SELECT FROM EMPLOYEES", None))
     event.listen(base.engine, "before_cursor_execute", sql)
     return trace, lambda: event.remove(base.engine, "before_cursor_execute", sql)
 
@@ -313,9 +315,16 @@ def test_every_roster_writer_takes_the_tenant_lock_first(client, monkeypatch):
         got = [x for x in trace if x[0] == "lock"]
         assert len(got) >= locks, trace
         assert all(k == {"key_share": True} and not on_loop for _, k, on_loop in got), got
-        writes = [x[1] for x in trace if x[0] == "sql"]
-        first_employee_write = next(i for i, w in enumerate(writes) if "EMPLOYEES" in w)
-        assert any(w.startswith("UPDATE TENANTS") for w in writes[:first_employee_write]), writes
+        # the lock comes before the first write AND before the roster read
+        # that write is decided on (code review) - a lookup by id for a 404
+        # may come first, but the last read before the write is under the lock
+        sql = [x[1] for x in trace if x[0] == "sql"]
+        first_write = next(i for i, w in enumerate(sql)
+                           if "EMPLOYEES" in w and not w.startswith("SELECT"))
+        lock = next((i for i, w in enumerate(sql) if w.startswith("UPDATE TENANTS")), None)
+        assert lock is not None and lock < first_write, sql
+        reads = [i for i, w in enumerate(sql[:first_write]) if w.startswith("SELECT")]
+        assert not reads or reads[-1] > lock, sql
 
     try:
         run(lambda: client.post(f"{url}/employees", headers=h, json=_new_employee("lock1@roster.test")))
