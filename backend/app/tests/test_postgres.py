@@ -300,3 +300,30 @@ def test_the_command_line_waits_for_the_migration_lock():
         holder.close()
         out, _ = cli.communicate(timeout=120)
     assert cli.returncode == 0, out[-2000:]
+
+
+def test_the_index_migration_puts_the_lock_limit_back():
+    """Database review: migration b4c5d6e7f8a9 sets a 5 s lock limit (SET
+    LOCAL) for its own DDL, and it stayed in force for every later
+    migration in the same transaction. Both directions restore the limit
+    that was set before (env.py's 10 s)."""
+    import importlib.util
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    path = (Path(__file__).resolve().parents[2] / "migrations" / "versions"
+            / "b4c5d6e7f8a9_drop_redundant_indexes.py")
+    spec = importlib.util.spec_from_file_location("b4c5_under_test", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    with base.engine.connect() as c:
+        c.exec_driver_sql("SET LOCAL lock_timeout = '10s'")     # as env.py leaves it
+        try:
+            with Operations.context(MigrationContext.configure(c)):
+                migration.downgrade()                            # rolled back below
+                assert c.exec_driver_sql("SHOW lock_timeout").scalar() == "10s"
+                migration.upgrade()
+                assert c.exec_driver_sql("SHOW lock_timeout").scalar() == "10s"
+        finally:
+            c.rollback()

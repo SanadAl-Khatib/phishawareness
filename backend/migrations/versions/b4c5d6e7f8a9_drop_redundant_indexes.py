@@ -44,23 +44,37 @@ def _present(table: str) -> set[str]:
     return {ix["name"] for ix in sa.inspect(op.get_bind()).get_indexes(table)}
 
 
-def _fail_fast() -> None:
+def _fail_fast() -> str | None:
     # DROP/CREATE INDEX needs an exclusive lock on busy tables: on Postgres,
     # give up after 5 s instead of queueing every query behind a long
-    # transaction (rerun the upgrade); it rolls back as a whole
-    if op.get_bind().dialect.name == "postgresql":
-        op.execute("SET LOCAL lock_timeout = '5s'")
+    # transaction (rerun the upgrade); it rolls back as a whole. Returns the
+    # limit in force before, for _restore.
+    bind = op.get_bind()
+    if bind.dialect.name != "postgresql":
+        return None
+    before = bind.exec_driver_sql("SHOW lock_timeout").scalar()
+    op.execute("SET LOCAL lock_timeout = '5s'")
+    return before
+
+
+def _restore(before: str | None) -> None:
+    # later migrations in the same transaction keep their own limit
+    if before is not None:
+        op.get_bind().execute(sa.text("SELECT set_config('lock_timeout', :v, true)"),
+                              {"v": before})
 
 
 def upgrade() -> None:
-    _fail_fast()
+    before = _fail_fast()
     for name, (table, _column) in INDEXES.items():
         if name in _present(table):
             op.drop_index(name, table_name=table)
+    _restore(before)
 
 
 def downgrade() -> None:
-    _fail_fast()
+    before = _fail_fast()
     for name, (table, column) in INDEXES.items():
         if name not in _present(table):
             op.create_index(name, table, [column], unique=False)
+    _restore(before)
