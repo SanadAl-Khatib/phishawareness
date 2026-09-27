@@ -14,14 +14,22 @@ A bad recipient or a line break in a header raises InvalidMail before
 anything is sent.
 
 send() blocks on the network: call it from a `def` route or a worker
-thread, never directly inside an async handler.
+thread, never directly inside an async handler. enqueue() hands a message
+to one background sender and returns at once - for a request whose answer
+must not depend on the email or its timing (forgot password); its failures
+are only logged.
 """
 from __future__ import annotations
 
+import functools
 import ipaddress
+import queue
 import re
 import smtplib
+import socket
 import ssl
+import threading
+import time
 from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formatdate, getaddresses, make_msgid, parseaddr
@@ -32,6 +40,7 @@ from app.logging_config import get_logger
 log = get_logger(__name__)
 
 _TIMEOUT = 20  # seconds, per SMTP operation
+QUEUE_MAX = 200  # messages waiting for the background sender
 _PORTS = {"starttls": 587, "ssl": 465, "none": 25}
 DEV_FROM = "PhishAwareness <no-reply@phishawareness.invalid>"
 _ATOM = r'[^@\s,;:<>()\[\]\\"]'
@@ -161,9 +170,10 @@ def _deliver_smtp(msg: EmailMessage, kind: str) -> None:
     context = ssl.create_default_context(cafile=settings.SMTP_CA_FILE or None)
     try:
         if mode == "ssl":
-            conn = smtplib.SMTP_SSL(host, port, timeout=_TIMEOUT, context=context)
+            conn = smtplib.SMTP_SSL(host, port, timeout=_TIMEOUT, context=context,
+                                    local_hostname=_helo_name())
         else:
-            conn = smtplib.SMTP(host, port, timeout=_TIMEOUT)
+            conn = smtplib.SMTP(host, port, timeout=_TIMEOUT, local_hostname=_helo_name())
         with conn:
             if mode == "starttls":
                 conn.starttls(context=context)
@@ -174,6 +184,13 @@ def _deliver_smtp(msg: EmailMessage, kind: str) -> None:
         log.error("mail: %s to %s not delivered by %s:%s: %s",
                   kind, _mask(to), host, port, _reason(exc, to))
         raise MailDeliveryError("the mail server did not accept the message") from exc
+
+
+@functools.lru_cache(maxsize=1)
+def _helo_name() -> str:
+    """This host's name for EHLO, looked up once: smtplib would otherwise call
+    socket.getfqdn() - a DNS lookup with no timeout - on every connection."""
+    return socket.getfqdn() or "localhost"
 
 
 def send(mail: Mail) -> str:
@@ -191,6 +208,60 @@ def send(mail: Mail) -> str:
     _deliver_smtp(msg, mail.kind)
     log.info("mail: %s to %s sent", mail.kind, _mask(mail.to))
     return "smtp"
+
+
+_queue: queue.Queue = queue.Queue(maxsize=QUEUE_MAX)
+_worker: threading.Thread | None = None
+_worker_lock = threading.Lock()
+
+
+def enqueue(mail: Mail) -> bool:
+    """Send `mail` in the background and return at once. A bad recipient or
+    subject still raises InvalidMail here; everything that goes wrong later
+    is logged. False (logged) when QUEUE_MAX messages are already waiting."""
+    check_address(mail.to)
+    _check_subject(mail.subject)
+    try:
+        _queue.put_nowait(mail)
+    except queue.Full:
+        log.error("mail: %s messages already waiting - %s to %s dropped",
+                  QUEUE_MAX, mail.kind, _mask(mail.to))
+        return False
+    _start_worker()
+    return True
+
+
+def _start_worker() -> None:
+    global _worker
+    with _worker_lock:
+        if _worker is None or not _worker.is_alive():
+            _worker = threading.Thread(target=_send_queued, name="mail-sender", daemon=True)
+            _worker.start()
+
+
+def _send_queued() -> None:
+    while True:
+        mail = _queue.get()
+        try:
+            send(mail)
+        except MailDeliveryError:
+            pass  # send() has logged it
+        except MailError as exc:
+            log.error("mail: %s to %s not sent: %s", mail.kind, _mask(mail.to), exc)
+        except Exception:  # the sender must outlive any one message
+            log.exception("mail: %s to %s failed", mail.kind, _mask(mail.to))
+        finally:
+            _queue.task_done()
+
+
+def wait_until_sent(timeout: float = 30) -> bool:
+    """True once every message queued so far has been handled (tests, shutdown)."""
+    deadline = time.monotonic() + timeout
+    while _queue.unfinished_tasks:
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 def log_configuration() -> None:

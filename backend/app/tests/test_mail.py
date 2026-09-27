@@ -20,6 +20,7 @@ import re  # noqa: E402
 import socket  # noqa: E402
 import socketserver  # noqa: E402
 import threading  # noqa: E402
+import time  # noqa: E402
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -37,7 +38,7 @@ from app.main import app  # noqa: E402
 
 LINK = "https://console.example.test/account/link#k=AbC123-_xyz"
 # anything a mail client could turn into a clickable link
-URLISH = re.compile("(?i)://|www[.。．｡]|[a-z0-9-][.。．｡][a-z]{2,}")
+URLISH = re.compile("(?i)://|www[.\u3002\uff0e\uff61]|[a-z0-9-][.\u3002\uff0e\uff61][a-z]{2,}")
 
 
 @pytest.fixture(autouse=True)
@@ -68,6 +69,7 @@ def _parse(raw: bytes):
 class _SMTPHandler(socketserver.StreamRequestHandler):
     def handle(self):
         srv = self.server
+        time.sleep(srv.greeting_delay)  # a slow server
         self.wfile.write(b"220 test ESMTP ready\r\n")
         data, lines = False, []
         while True:
@@ -84,6 +86,7 @@ class _SMTPHandler(socketserver.StreamRequestHandler):
                     lines.append(line[1:] if line.startswith(b"..") else line)
                 continue
             cmd = line.strip().upper()
+            srv.commands.append(line.strip().decode(errors="replace"))
             if cmd.startswith(b"EHLO"):
                 self.wfile.write(b"250-test\r\n250 8BITMIME\r\n")
             elif cmd.startswith(b"HELO") or cmd.startswith(b"MAIL") or cmd in (b"RSET", b"NOOP"):
@@ -110,6 +113,7 @@ class _SMTPServer(socketserver.ThreadingTCPServer):
 def smtp_server(monkeypatch):
     srv = _SMTPServer(("127.0.0.1", 0), _SMTPHandler)
     srv.messages, srv.rcpts, srv.rcpt_reply = [], [], b"250 2.1.5 ok\r\n"
+    srv.commands, srv.greeting_delay = [], 0
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setattr(settings, "SMTP_HOST", "127.0.0.1")
     monkeypatch.setattr(settings, "SMTP_PORT", srv.server_address[1])
@@ -162,7 +166,7 @@ def test_smtp_delivers_whenever_a_host_is_set(monkeypatch, mail_env, smtp_server
 class _FakeSMTP:
     calls: list = []
 
-    def __init__(self, host, port, timeout=None, context=None):
+    def __init__(self, host, port, timeout=None, context=None, local_hostname=None):
         type(self).calls.append(("connect", type(self).__name__, host, port, context is not None))
 
     def __enter__(self):
@@ -311,7 +315,7 @@ def test_link_emails_carry_exactly_one_link(make, hours):
     "https://evil.example/account/link#k=x", "http://console.example.test/account/link",
     "https://console.example.test:8443/account/link", "https://console.example.test.evil.example/",
     "https://console.example.test@evil.example/", "https://good:pw@console.example.test/x",
-    "https://evil.example\\@console.example.test/", "https://console.example.test/‮x",
+    "https://evil.example\\@console.example.test/", "https://console.example.test/\u202ex",
     "https://console.example.test:99999/x", "https://[::1",
     "https://console.example.test/account\\link",
 ])
@@ -370,7 +374,7 @@ def test_security_notices_contain_no_link():
         facts=[("When", "2026-09-27 14:00 UTC"),
                ("Browser", "Mozilla/5.0 (compatible; +http://evil.example/bot) Chrome/120.0.0.0"),
                ("Network", "203.0.113.0/24"), ("Note", "visit www.evil.example or evil.example"),
-               ("Other", "HTTPS://EVIL.EXAMPLE and evil。example")])
+               ("Other", "HTTPS://EVIL.EXAMPLE and evil\u3002example")])
     assert not URLISH.search(mail.body), URLISH.search(mail.body)
     assert not URLISH.search(mail.subject)
     assert "Security" in mail.body
@@ -383,9 +387,9 @@ def test_security_notices_contain_no_link():
 # non-spaces, a backslash (UNC path: Outlook opens \\host\share and sends
 # the user's NTLM hash), a scheme right before its address (tel:, https:),
 # and invisible/bidi format characters.
-STRICT = re.compile("(?<=[^\\s\\[])[.。．｡․﹒](?=[^\\s\\]])|\\\\"
+STRICT = re.compile("(?<=[^\\s\\[])[.\u3002\uff0e\uff61\u2024\ufe52](?=[^\\s\\]])|\\\\"
                     "|\\b[a-z][a-z0-9+.-]*:(?=\\S)"
-                    "|[​-‏‪-‮⁠-⁤­﻿]", re.IGNORECASE)
+                    "|[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u00ad\ufeff]", re.IGNORECASE)
 
 
 @pytest.mark.parametrize("value", [
@@ -565,3 +569,72 @@ def test_startup_says_where_mail_goes(monkeypatch, mail_env):
     mailer.log_configuration()
     assert said[-1][0] == "info" and "smtp.example.test:587" in said[-1][1]
     assert all("s3cret" not in text for _, text in said)
+
+
+# --- background sending (security review M3) ------------------------------
+def test_enqueue_answers_at_once_and_sends_in_the_background(mail_env, smtp_server):
+    """A request that must not reveal whether an account exists (forgot
+    password) hands the message over and answers immediately, however slow
+    the mail server is."""
+    smtp_server.greeting_delay = 1.0
+    started = time.monotonic()
+    assert mailer.enqueue(_invite()) is True
+    assert time.monotonic() - started < 0.3
+    assert mailer.wait_until_sent(timeout=15)
+    assert len(smtp_server.messages) == 1
+
+
+def test_enqueue_refuses_a_bad_recipient_at_once(mail_env, smtp_server):
+    with pytest.raises(InvalidMail):
+        mailer.enqueue(Mail(to="a@corp.test, b@corp.test", subject="Hi", body="x", kind="reset"))
+    assert mailer.wait_until_sent(timeout=5) and smtp_server.rcpts == []
+
+
+def test_background_failures_are_logged_and_the_next_message_still_goes(monkeypatch, mail_env,
+                                                                        smtp_server):
+    logged = []
+    monkeypatch.setattr(mailer.log, "error", lambda *a, **k: logged.append(a[0] % a[1:]))
+    smtp_server.rcpt_reply = b"550 5.1.1 no such user\r\n"
+    assert mailer.enqueue(_invite(to="gone@corp.test"))
+    assert mailer.wait_until_sent(timeout=15)
+    assert len(logged) == 1 and "g***@corp.test" in logged[0]
+    smtp_server.rcpt_reply = b"250 2.1.5 ok\r\n"
+    assert mailer.enqueue(_invite(to="next@corp.test"))
+    assert mailer.wait_until_sent(timeout=15)
+    assert len(smtp_server.messages) == 1
+
+
+def test_background_configuration_errors_are_logged(monkeypatch, mail_env):
+    logged = []
+    monkeypatch.setattr(mailer.log, "error", lambda *a, **k: logged.append(a[0] % a[1:]))
+    monkeypatch.setattr(settings, "ENV", "production")  # no SMTP_HOST: cannot send
+    assert mailer.enqueue(_invite())
+    assert mailer.wait_until_sent(timeout=15)
+    assert len(logged) == 1 and "SMTP_HOST" in logged[0] and "n***@corp.test" in logged[0]
+
+
+def test_a_full_queue_drops_the_message_and_says_so(monkeypatch, mail_env):
+    import queue
+    logged = []
+    monkeypatch.setattr(mailer.log, "error", lambda *a, **k: logged.append(a[0] % a[1:]))
+    monkeypatch.setattr(mailer, "_queue", queue.Queue(maxsize=1))
+    monkeypatch.setattr(mailer, "_start_worker", lambda: None)  # nothing takes messages out
+    assert mailer.enqueue(_invite(to="first@corp.test")) is True
+    assert mailer.enqueue(_invite(to="second@corp.test")) is False
+    assert len(logged) == 1 and "s***@corp.test" in logged[0]
+
+
+def test_the_ehlo_name_is_looked_up_once(monkeypatch, mail_env, smtp_server):
+    """smtplib would call socket.getfqdn() - a DNS lookup without a timeout -
+    on every connection."""
+    calls = []
+    monkeypatch.setattr(mailer.socket, "getfqdn", lambda *a: calls.append(1) or "mailer.corp.test")
+    mailer._helo_name.cache_clear()
+    try:
+        send(_invite())
+        send(_invite())
+    finally:
+        mailer._helo_name.cache_clear()
+    assert calls == [1]
+    assert [c for c in smtp_server.commands if c.upper().startswith("EHLO")] == [
+        "ehlo mailer.corp.test"] * 2
