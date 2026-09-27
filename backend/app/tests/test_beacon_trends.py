@@ -21,6 +21,7 @@ base.SessionLocal.configure(bind=base.engine)
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -35,9 +36,8 @@ def _seed(client, **kw):
 
 
 def _admin(client, body):
-    u = next(u for u in body["demo_users"] if u["role"] == "org_admin")
-    tok = client.post("/api/v1/auth/login",
-                      data={"username": u["email"], "password": u["password"]}).json()["access_token"]
+    u = make_user(body["tenant_id"], "org_admin")
+    tok = login(client, u)
     return {"Authorization": f"Bearer {tok}"}
 
 

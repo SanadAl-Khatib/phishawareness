@@ -41,6 +41,7 @@ base.SessionLocal.configure(bind=base.engine)
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 WEBHOOK = "/api/v1/integrations/gophish/webhook?tenant_id={}"
@@ -57,9 +58,8 @@ def client():
 def _tenant(client):
     body = client.post("/api/v1/seed/synthetic",
                        json={"n_employees": 3, "n_campaigns": 1, "seed": 21}).json()
-    u = next(u for u in body["demo_users"] if u["role"] == "org_admin")
-    tok = client.post("/api/v1/auth/login", data={
-        "username": u["email"], "password": u["password"]}).json()["access_token"]
+    u = make_user(body["tenant_id"], "org_admin")
+    tok = login(client, u)
     return body["tenant_id"], {"Authorization": f"Bearer {tok}"}
 
 

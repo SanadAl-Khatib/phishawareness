@@ -38,6 +38,7 @@ from app.integrations import (
     outbound,  # noqa: E402
 )
 from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -215,9 +216,8 @@ def client():
 def _admin(client):
     body = client.post("/api/v1/seed/synthetic",
                        json={"n_employees": 4, "n_campaigns": 1, "seed": 9}).json()
-    u = next(u for u in body["demo_users"] if u["role"] == "org_admin")
-    tok = client.post("/api/v1/auth/login", data={
-        "username": u["email"], "password": u["password"]}).json()["access_token"]
+    u = make_user(body["tenant_id"], "org_admin")
+    tok = login(client, u)
     return body["tenant_id"], {"Authorization": f"Bearer {tok}"}
 
 

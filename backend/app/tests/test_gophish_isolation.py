@@ -32,6 +32,7 @@ from app.db.base import Base, init_db  # noqa: E402
 from app.integrations import gophish_admin as gpa  # noqa: E402
 from app.integrations import gophish_sync as gp  # noqa: E402
 from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user  # noqa: E402
 
 SERVER_URL = "https://gophish.internal:3333"
 SERVER_KEY = "server-wide-key"
@@ -157,17 +158,14 @@ def _org(client, key=None):
                        json={"n_employees": 6, "n_campaigns": 1, "seed": 5}).json()
     tid = body["tenant_id"]
 
-    def login(role):
-        u = next(u for u in body["demo_users"] if u["role"] == role)
-        tok = client.post("/api/v1/auth/login", data={
-            "username": u["email"], "password": u["password"]}).json()["access_token"]
-        return {"Authorization": f"Bearer {tok}"}
+    def headers(role):
+        return {"Authorization": f"Bearer {login(client, make_user(tid, role))}"}
 
     if key:
         with Session(base.engine) as s:
             s.get(m.Tenant, tid).gophish_api_key = key
             s.commit()
-    return tid, login("org_admin"), login("operator")
+    return tid, headers("org_admin"), headers("operator")
 
 
 @pytest.fixture

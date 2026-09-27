@@ -32,6 +32,7 @@ from app.db.base import init_db  # noqa: E402
 from app.integrations import entra, ldap_dir  # noqa: E402
 from app.integrations import gophish_admin as gpa  # noqa: E402
 from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -44,9 +45,8 @@ def client():
 def org(client):
     body = client.post("/api/v1/seed/synthetic",
                        json={"n_employees": 5, "n_campaigns": 1, "seed": 31}).json()
-    u = next(u for u in body["demo_users"] if u["role"] == "org_admin")
-    tok = client.post("/api/v1/auth/login", data={
-        "username": u["email"], "password": u["password"]}).json()["access_token"]
+    u = make_user(body["tenant_id"], "org_admin")
+    tok = login(client, u)
     return body["tenant_id"], {"Authorization": f"Bearer {tok}"}
 
 

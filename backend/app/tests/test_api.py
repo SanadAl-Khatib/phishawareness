@@ -24,6 +24,7 @@ base.SessionLocal.configure(bind=base.engine)
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.tests.accounts import make_user  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -39,7 +40,7 @@ def _seed(client, **kw):
 
 
 def _creds(body, role):
-    u = next(u for u in body["demo_users"] if u["role"] == role)
+    u = make_user(body["tenant_id"], role)
     return u["email"], u["password"]
 
 

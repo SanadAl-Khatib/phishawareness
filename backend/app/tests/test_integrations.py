@@ -30,6 +30,7 @@ from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.integrations.gophish_webhook import verify_signature  # noqa: E402
 from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -44,10 +45,8 @@ def _seed(client):
 
 
 def _op_token(client, body):
-    u = next(u for u in body["demo_users"] if u["role"] == "operator")
-    r = client.post("/api/v1/auth/login",
-                    data={"username": u["email"], "password": u["password"]})
-    return r.json()["access_token"]
+    u = make_user(body["tenant_id"], "operator")
+    return login(client, u)
 
 
 def _first_campaign_and_employee(tenant_id):

@@ -25,6 +25,7 @@ from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.integrations import entra  # noqa: E402
 from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -36,9 +37,8 @@ def client():
 def _org(client, **kw):
     body = client.post("/api/v1/seed/synthetic",
                        json={"n_employees": 12, "n_campaigns": 2, "seed": 41, **kw}).json()
-    u = next(u for u in body["demo_users"] if u["role"] == "org_admin")
-    tok = client.post("/api/v1/auth/login", data={
-        "username": u["email"], "password": u["password"]}).json()["access_token"]
+    u = make_user(body["tenant_id"], "org_admin")
+    tok = login(client, u)
     return body["tenant_id"], {"Authorization": f"Bearer {tok}"}
 
 
@@ -136,9 +136,8 @@ def test_integration_status_counts_by_source_and_window(client):
 
 
 def _login(client, body, role):
-    u = next(u for u in body["demo_users"] if u["role"] == role)
-    tok = client.post("/api/v1/auth/login", data={
-        "username": u["email"], "password": u["password"]}).json()["access_token"]
+    u = make_user(body["tenant_id"], role)
+    tok = login(client, u)
     return {"Authorization": f"Bearer {tok}"}, u
 
 

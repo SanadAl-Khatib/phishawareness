@@ -29,6 +29,7 @@ from app.integrations import gophish_admin as gpa_mod  # noqa: E402
 from app.integrations import gophish_sync as gp_sync_mod  # noqa: E402
 from app.integrations import ldap_dir as ldap_mod  # noqa: E402
 from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -64,9 +65,8 @@ def _own_gophish(tid, key="tenant-gp-key"):
 
 
 def _tok(client, body, role):
-    u = next(u for u in body["demo_users"] if u["role"] == role)
-    return client.post("/api/v1/auth/login",
-                       data={"username": u["email"], "password": u["password"]}).json()["access_token"]
+    u = make_user(body["tenant_id"], role)
+    return login(client, u)
 
 
 def _A(t):
