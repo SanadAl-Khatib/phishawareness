@@ -11,12 +11,15 @@ security email to its own users (app/mail).
 
 from __future__ import annotations
 
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.accounts.passwords import log_configuration as log_password_configuration
+from app.accounts.passwords import preload as preload_password_list
 from app.api.manage import router as manage_router
 from app.api.ratelimit import RateLimitMiddleware
 from app.api.routes import router as api_router
@@ -37,6 +40,10 @@ from app.mail.mailer import wait_until_sent as wait_for_queued_mail
 async def lifespan(app: FastAPI):
     configure_logging()
     log_mail_configuration()  # where account email goes; warns if production can't send
+    log_password_configuration()  # which breach checks run; warns about a typo
+    # the leaked-password list (~1 s to load) off the event loop, so the
+    # first account that sets a password does not wait for it
+    threading.Thread(target=preload_password_list, name="password-list", daemon=True).start()
     # Bring the schema to the newest migration (SQLite and Postgres), so
     # `docker compose up` needs no manual step; a database from the old
     # create_all startup is converted once (app/db/migrate.py). Set

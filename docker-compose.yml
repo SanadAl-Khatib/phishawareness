@@ -44,6 +44,8 @@ services:
       USE_ALEMBIC: ${USE_ALEMBIC:-}
       HRS_AGGREGATION: ${HRS_AGGREGATION:-blend}
       HRS_BLEND_ALPHA: ${HRS_BLEND_ALPHA:-0.5}
+      # hibp | local - local never calls api.pwnedpasswords.com
+      PASSWORD_BREACH_CHECK: ${PASSWORD_BREACH_CHECK:-hibp}
       # account email (no SMTP_HOST: development keeps it in the container's
       # dev outbox, production cannot send invites or resets)
       SMTP_HOST: ${SMTP_HOST:-}

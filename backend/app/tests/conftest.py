@@ -8,3 +8,6 @@ it on every token. Production refuses the default key outright (main.py).
 import os
 
 os.environ.setdefault("SECRET_KEY", "test-only-jwt-signing-key-0123456789abcdef")
+# Tests never reach the internet: the password policy checks the bundled
+# list only; test_passwords.py fakes Have I Been Pwned at the network call.
+os.environ.setdefault("PASSWORD_BREACH_CHECK", "local")

@@ -102,6 +102,13 @@ class Settings:
     # Max upload size (MB) for CSV import; guards against memory exhaustion.
     MAX_UPLOAD_MB: int = int(os.getenv("MAX_UPLOAD_MB", "10"))
 
+    # --- account passwords (app/accounts/passwords.py) ---
+    # hibp: also ask Have I Been Pwned (only the first 5 characters of the
+    # password's SHA-1 leave the server; if it cannot be reached, the
+    # bundled list alone decides) | local: the bundled list only, never call
+    # out (offline installs). Anything else means hibp, with a warning.
+    PASSWORD_BREACH_CHECK: str = os.getenv("PASSWORD_BREACH_CHECK", "hibp").strip().lower()
+
     # --- account email (app/mail) ---
     # Setup/invite/reset links and security notices to PhishAwareness's own
     # users - never simulations (GoPhish sends those). Without SMTP_HOST,
