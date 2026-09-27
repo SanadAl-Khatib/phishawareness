@@ -55,11 +55,13 @@ def start_setup(body: s.SetupStart, db: Session = Depends(get_db)):
     token, _link = links.issue(db, user, m.LinkPurpose.setup, created_by=ACTOR)
     started = "setup_started" if purpose == m.SetupPurpose.first_run else "recovery_started"
     _audit(db, None, ACTOR, started, {"email": email})
-    db.commit()                          # saved first: no transaction while mail is sent
+    # the mail and the undo need nothing from the database after the commit,
+    # so no transaction can be open while the mail server is talked to
     user_id, hours = user.id, links.TTL_HOURS[m.LinkPurpose.setup]
+    mail = templates.setup_confirmation(email, link=links.url(token), expires_hours=hours)
+    db.commit()                          # saved first: no transaction while mail is sent
     try:
-        where = mailer.send(templates.setup_confirmation(email, link=links.url(token),
-                                                         expires_hours=hours))
+        where = mailer.send(mail)
     except mailer.MailError as exc:
         db.query(m.User).filter_by(id=user_id).delete(synchronize_session=False)
         _audit(db, None, ACTOR, "setup_mail_failed", {"email": email})

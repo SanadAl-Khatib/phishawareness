@@ -71,25 +71,33 @@ def url(token: str) -> str:
 
 
 def revoke(db: Session, user_id: str, purpose: m.LinkPurpose | None = None, *,
-           now: datetime | None = None) -> int:
-    """End the user's unused links (of one purpose, or all); returns how many."""
+           now: datetime | None = None, keep: str | None = None) -> int:
+    """End the user's unused links (of one purpose, or all; all but the link
+    `keep`); returns how many."""
     now = now or _now()
     stmt = (update(m.AccountLink)
             .where(m.AccountLink.user_id == user_id, m.AccountLink.used_at.is_(None),
                    m.AccountLink.revoked_at.is_(None)))
     if purpose is not None:
         stmt = stmt.where(m.AccountLink.purpose == m.LinkPurpose(purpose))
+    if keep is not None:
+        stmt = stmt.where(m.AccountLink.id != keep)
     result = db.execute(stmt.values(revoked_at=now).execution_options(synchronize_session=False))
     return result.rowcount
 
 
 def issue(db: Session, user: m.User, purpose: m.LinkPurpose, *, created_by: str,
-          now: datetime | None = None) -> tuple[str, m.AccountLink]:
+          now: datetime | None = None, revoke_earlier: bool = True
+          ) -> tuple[str, m.AccountLink]:
     """A new link for `user`; returns (raw token, row). The raw token goes into
-    the email and nowhere else - never log it or return it in a response."""
+    the email and nowhere else - never log it or return it in a response.
+    revoke_earlier=False keeps the earlier links working until the caller has
+    sent the new one (then revoke(..., keep=row.id)) - so a failed resend
+    leaves the invitation already in the person's mailbox usable."""
     purpose = m.LinkPurpose(purpose)
     now = now or _now()
-    revoke(db, user.id, purpose, now=now)
+    if revoke_earlier:
+        revoke(db, user.id, purpose, now=now)
     token = secrets.token_urlsafe(32)
     link = m.AccountLink(user_id=user.id, purpose=purpose, token_hash=hash_token(token),
                          created_by=created_by, created_at=now,

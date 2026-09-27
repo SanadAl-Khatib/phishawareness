@@ -282,11 +282,12 @@ class ImportResult(BaseModel):
 
 
 # ---- users ----
-class UserCreate(BaseModel):
-    email: str = Field(min_length=3, max_length=200)
+class UserInvite(BaseModel):
+    """An invitation: the person chooses their own password through the
+    emailed link (Phase 5b-1) - no password is ever set or shown here."""
+    email: str = Field(max_length=320)
     role: str
-    password: Optional[str] = None       # if omitted, a temp one is generated & returned
-    department_scope: Optional[str] = None
+    department_scope: Optional[str] = Field(default=None, max_length=120)
 
     @field_validator("role")
     @classmethod
@@ -314,11 +315,17 @@ class UserOut(BaseModel):
     role: str
     department_scope: Optional[str] = None
     created_at: Optional[datetime] = None
+    status: str = "active"           # invited | active | disabled
+    confirmed: bool = False          # a link has proved the address
 
 
-class UserCreated(UserOut):
-    # returned ONCE on create / reset so the admin can share the initial password
-    initial_password: Optional[str] = None
+class UserInvited(UserOut):
+    outbox: bool                     # development: the invitation is in the dev outbox
+
+
+class InviteSent(BaseModel):
+    sent_to: str
+    outbox: bool
 
 
 class PasswordResetResult(BaseModel):

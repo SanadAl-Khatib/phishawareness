@@ -174,7 +174,7 @@ def test_roster_csv_import_enforces_length_caps(client):
 
 
 # ---- users ----
-def test_user_management(client):
+def test_user_management(client, dev_mail):
     body = _seed(client)
     tid = body["tenant_id"]
     admin = _tok(client, body, "org_admin")
@@ -184,17 +184,15 @@ def test_user_management(client):
     # operator cannot manage users
     assert client.get(f"{m}/users", headers=_A(op)).status_code == 403
 
-    # admin creates a user; gets a one-time password back
+    # admin INVITES a user (Phase 5b-1): no password is set or returned; the
+    # person chooses one through the emailed link (test_invites.py)
     r = client.post(f"{m}/users", headers=_A(admin),
                     json={"email": "newop@corp.example", "role": "operator"})
     assert r.status_code == 201, r.text
     uid = r.json()["id"]
-    pw = r.json()["initial_password"]
-    assert pw
-
-    # the new user can actually log in with it
-    assert client.post("/api/v1/auth/login",
-                       data={"username": "newop@corp.example", "password": pw}).status_code == 200
+    assert r.json()["status"] == "invited" and "password" not in r.text
+    assert client.post("/api/v1/auth/login", data={
+        "username": "newop@corp.example", "password": "anything-at-all"}).status_code == 401
 
     # dept_viewer without scope -> 422
     assert client.post(f"{m}/users", headers=_A(admin),
@@ -203,12 +201,6 @@ def test_user_management(client):
     # cannot create super_admin
     assert client.post(f"{m}/users", headers=_A(admin),
                        json={"email": "sa@corp.example", "role": "super_admin"}).status_code == 403
-
-    # reset password issues a new one that works
-    r = client.post(f"{m}/users/{uid}/reset-password", headers=_A(admin))
-    newpw = r.json()["initial_password"]
-    assert client.post("/api/v1/auth/login",
-                       data={"username": "newop@corp.example", "password": newpw}).status_code == 200
 
     # change role
     r = client.patch(f"{m}/users/{uid}", headers=_A(admin),
@@ -381,7 +373,8 @@ _MANAGE_ROUTES = {
     ("POST", "/employees/import"): ("import_roster", "200"),
     ("GET", "/export/employees.csv"): ("export_employee_scores", "200"),
     ("GET", "/users"): ("list_users", "200"),
-    ("POST", "/users"): ("create_user", "201"),
+    ("POST", "/users"): ("invite_user", "201"),
+    ("POST", "/users/{user_id}/resend-invite"): ("resend_invite", "200"),
     ("PATCH", "/users/{user_id}"): ("update_user", "200"),
     ("DELETE", "/users/{user_id}"): ("delete_user", "200"),
     ("POST", "/users/{user_id}/reset-password"): ("reset_password", "200"),

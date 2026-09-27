@@ -1,11 +1,25 @@
-"""Manage -> Users: console accounts. Admins only."""
+"""Manage -> Users: console accounts. Admins only.
+
+Accounts are INVITED (Phase 5b-1, decision H): the person chooses their own
+password through the emailed link - nothing here sets, shows or returns a
+password. Who may manage whom (audit N7): an organisation administrator
+invites, changes and removes operators and department viewers; organisation
+administrators are the super administrator's (so an organisation
+administrator cannot demote or remove themselves either; the super
+administrator belongs to no organisation and is never listed here).
+Every invitation is saved first and emailed after (no transaction while the
+mail server is talked to); if it cannot be sent, it is taken back.
+"""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.accounts import links
 from app.api import schemas as s
+from app.api.mail_errors import mail_failure
 from app.api.manage.common import _ADMIN, _audit, _require_tenant
 from app.api.security import (
     CurrentUser,
@@ -15,8 +29,12 @@ from app.api.security import (
 )
 from app.db import models as m
 from app.db.base import get_db
+from app.mail import mailer, templates
 
 router = APIRouter()
+
+_ORG_ADMINS_ARE_THE_SUPER_ADMINS = (
+    "Only the super administrator can invite, change or remove organisation administrators.")
 
 
 # ============================================================
@@ -25,7 +43,35 @@ router = APIRouter()
 def _user_out(u) -> s.UserOut:
     return s.UserOut(id=u.id, email=u.email,
                      role=u.role.value if hasattr(u.role, "value") else u.role,
-                     department_scope=u.department_scope, created_at=u.created_at)
+                     department_scope=u.department_scope, created_at=u.created_at,
+                     status=u.status.value, confirmed=u.confirmed_at is not None)
+
+
+def _may_manage(actor: CurrentUser, target: m.User) -> None:
+    """N7: an organisation administrator's account is the super administrator's."""
+    if target.role == m.UserRole.org_admin and not actor.is_super_admin:
+        raise HTTPException(403, _ORG_ADMINS_ARE_THE_SUPER_ADMINS)
+
+
+def _may_grant(actor: CurrentUser, role: str) -> None:
+    if role == "super_admin":
+        raise HTTPException(403, "super_admin accounts cannot be created or granted here")
+    if role == "org_admin" and not actor.is_super_admin:
+        raise HTTPException(403, _ORG_ADMINS_ARE_THE_SUPER_ADMINS)
+
+
+def _target(db: Session, tenant_id: str, user_id: str) -> m.User:
+    u = db.query(m.User).filter_by(tenant_id=tenant_id, id=user_id).first()
+    if not u:
+        raise HTTPException(404, "user not found")
+    return u
+
+
+def _invitation(db: Session, u: m.User, token: str) -> mailer.Mail:
+    tenant = db.get(m.Tenant, u.tenant_id)
+    return templates.invite(u.email, org_name=tenant.name, role=u.role.value,
+                            link=links.url(token),
+                            expires_hours=links.TTL_HOURS[m.LinkPurpose.invite])
 
 
 @router.get("/users", response_model=list[s.UserOut])
@@ -37,40 +83,78 @@ def list_users(tenant_id: str, db: Session = Depends(get_db),
     return [_user_out(u) for u in users]
 
 
-@router.post("/users", response_model=s.UserCreated, status_code=201)
-def create_user(tenant_id: str, body: s.UserCreate,
+@router.post("/users", response_model=s.UserInvited, status_code=201)
+def invite_user(tenant_id: str, body: s.UserInvite,
                 db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
-    if db.query(m.User).filter_by(email=body.email).first():
-        raise HTTPException(409, f"a user with email {body.email} already exists")
-    if body.role == "super_admin":
-        raise HTTPException(403, "super_admin accounts cannot be created via this endpoint")
+    _may_grant(user, body.role)
     if body.role == "dept_viewer" and not body.department_scope:
         raise HTTPException(422, "dept_viewer requires a department_scope")
-    pw = body.password or generate_temp_password()
-    u = m.User(tenant_id=tenant_id, email=body.email, password_hash=hash_password(pw),
-               role=m.UserRole(body.role), department_scope=body.department_scope,
-               status=m.UserStatus.active)
+    try:
+        email = mailer.check_address(body.email).lower()
+    except mailer.InvalidMail:
+        raise HTTPException(422, "Enter a valid email address.") from None
+    if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
+        raise HTTPException(409, "That address already has an account.")
+    u = m.User(tenant_id=tenant_id, email=email, role=m.UserRole(body.role),
+               department_scope=body.department_scope, status=m.UserStatus.invited)
     db.add(u)
-    _audit(db, tenant_id, user.email, "create_user", {"email": body.email, "role": body.role})
-    db.commit()
+    db.flush()
+    token, _link = links.issue(db, u, m.LinkPurpose.invite, created_by=user.email)
+    _audit(db, tenant_id, user.email, "invite_user", {"email": email, "role": body.role})
+    # the mail and the undo need nothing from the database after the commit,
+    # so no transaction can be open while the mail server is talked to
+    mail, user_id = _invitation(db, u, token), u.id
+    db.commit()                          # saved first: no transaction while mail is sent
+    try:
+        where = mailer.send(mail)
+    except mailer.MailError as exc:
+        db.query(m.User).filter_by(id=user_id).delete(synchronize_session=False)
+        _audit(db, tenant_id, user.email, "invite_mail_failed", {"email": email})
+        db.commit()
+        raise mail_failure(exc, "The invitation", "Nothing was created.") from None
     db.refresh(u)
-    out = s.UserCreated(**_user_out(u).model_dump())
-    out.initial_password = pw if not body.password else None
-    return out
+    return s.UserInvited(**_user_out(u).model_dump(), outbox=where != "smtp")
+
+
+@router.post("/users/{user_id}/resend-invite", response_model=s.InviteSent)
+def resend_invite(tenant_id: str, user_id: str,
+                  db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
+    """A new invitation link. The earlier one keeps working until the new one
+    has been sent - a failed resend leaves the person's first email usable."""
+    enforce_tenant(user, tenant_id)
+    u = _target(db, tenant_id, user_id)
+    _may_manage(user, u)
+    if u.status != m.UserStatus.invited:
+        raise HTTPException(409, "This account is already set up - send a password reset instead.")
+    token, link = links.issue(db, u, m.LinkPurpose.invite, created_by=user.email,
+                              revoke_earlier=False)
+    link_id, email, user_ref = link.id, u.email, u.id
+    mail = _invitation(db, u, token)
+    _audit(db, tenant_id, user.email, "resend_invite", {"email": email})
+    db.commit()                          # saved first: no transaction while mail is sent
+    try:
+        where = mailer.send(mail)
+    except mailer.MailError as exc:
+        db.query(m.AccountLink).filter_by(id=link_id).delete(synchronize_session=False)
+        db.commit()
+        raise mail_failure(exc, "The invitation", "The earlier invitation still works.") from None
+    links.revoke(db, user_ref, m.LinkPurpose.invite, keep=link_id)
+    db.commit()
+    return {"sent_to": email, "outbox": where != "smtp"}
 
 
 @router.patch("/users/{user_id}", response_model=s.UserOut)
 def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
                 db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     enforce_tenant(user, tenant_id)
-    u = db.query(m.User).filter_by(tenant_id=tenant_id, id=user_id).first()
-    if not u:
-        raise HTTPException(404, "user not found")
-    if body.role is not None:
-        if body.role == "super_admin":
-            raise HTTPException(403, "cannot elevate to super_admin here")
+    u = _target(db, tenant_id, user_id)
+    _may_manage(user, u)
+    if body.role is not None and body.role != u.role.value:
+        _may_grant(user, body.role)
+        if body.role == "dept_viewer" and not (body.department_scope or u.department_scope):
+            raise HTTPException(422, "dept_viewer requires a department_scope")
         u.role = m.UserRole(body.role)
     if body.department_scope is not None:
         u.department_scope = body.department_scope
@@ -83,12 +167,12 @@ def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
 @router.delete("/users/{user_id}")
 def delete_user(tenant_id: str, user_id: str,
                 db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
+    """Removes the account; its unused links go with it."""
     enforce_tenant(user, tenant_id)
-    u = db.query(m.User).filter_by(tenant_id=tenant_id, id=user_id).first()
-    if not u:
-        raise HTTPException(404, "user not found")
+    u = _target(db, tenant_id, user_id)
     if u.id == user.id:
         raise HTTPException(400, "you cannot delete your own account")
+    _may_manage(user, u)
     db.delete(u)
     _audit(db, tenant_id, user.email, "delete_user", {"id": user_id})
     db.commit()
@@ -99,9 +183,7 @@ def delete_user(tenant_id: str, user_id: str,
 def reset_password(tenant_id: str, user_id: str,
                    db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     enforce_tenant(user, tenant_id)
-    u = db.query(m.User).filter_by(tenant_id=tenant_id, id=user_id).first()
-    if not u:
-        raise HTTPException(404, "user not found")
+    u = _target(db, tenant_id, user_id)
     pw = generate_temp_password()
     u.password_hash = hash_password(pw)
     _audit(db, tenant_id, user.email, "reset_password", {"id": user_id})

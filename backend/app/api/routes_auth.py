@@ -13,8 +13,10 @@ import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.accounts.passwords import MAX_LENGTH, normalise
 from app.api.security import (
     clear_auth_cookies,
     create_access_token,
@@ -33,12 +35,19 @@ _UNKNOWN_USER_HASH = hash_password(secrets.token_urlsafe(16))
 @router.post("/login")
 def login(response: Response, form: OAuth2PasswordRequestForm = Depends(),
           db: Session = Depends(get_db)):
-    """OAuth2 password flow. `username` is the user's email."""
-    user = db.query(m.User).filter_by(email=form.username).first()
-    # An unknown email costs a password hash too, so the answer's timing does
-    # not reveal which accounts exist (audit M14).
-    stored = user.password_hash if user else _UNKNOWN_USER_HASH
-    if not verify_password(form.password, stored) or not user:
+    """OAuth2 password flow. `username` is the user's email (any case)."""
+    email = form.username.strip().lower()
+    user = db.query(m.User).filter(func.lower(m.User.email) == email).first()
+    # Only an ACTIVE account with a password can sign in. Every other case -
+    # unknown address, invited (no password yet), disabled, wrong password -
+    # costs exactly one password hash and gets the same answer, so neither the
+    # timing nor the text says which accounts exist or what state they are in
+    # (audit M14, Phase 5b-1). Passwords are checked in their stored form.
+    usable = (user is not None and user.status == m.UserStatus.active
+              and user.password_hash is not None)
+    stored = user.password_hash if usable else _UNKNOWN_USER_HASH
+    typed = normalise(form.password) if len(form.password) <= 4 * MAX_LENGTH else ""
+    if not verify_password(typed, stored) or not usable or not typed:
         raise HTTPException(401, "incorrect email or password")
     token = create_access_token(user)
     set_auth_cookies(response, token)

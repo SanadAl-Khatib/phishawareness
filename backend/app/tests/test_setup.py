@@ -192,12 +192,13 @@ def test_no_database_lock_is_held_while_the_email_is_sent(client, capsys, monkey
     wait for the mail server."""
     code = _start(capsys)
     other = create_engine(fresh_db.url, connect_args={"timeout": 0.2})
-    real_save, seen = outbox.save, []
+    real_save, seen, held = outbox.save, [], []
 
     def save(msg):
         with other.begin() as c:        # another writer, while the mail goes out
             c.execute(text("UPDATE setup_codes SET failed_attempts = failed_attempts"))
             seen.append(c.execute(text("SELECT count(*) FROM users")).scalar())
+        held.append(fresh_db.pool.checkedout())       # the request holds no connection
         return real_save(msg)
     monkeypatch.setattr(outbox, "save", save)
     try:
@@ -205,6 +206,7 @@ def test_no_database_lock_is_held_while_the_email_is_sent(client, capsys, monkey
     finally:
         other.dispose()
     assert seen == [1]                  # and the pending account was already saved
+    assert held == [0]
 
 
 # --- once set up ------------------------------------------------------------

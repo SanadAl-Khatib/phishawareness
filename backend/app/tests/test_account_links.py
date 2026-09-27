@@ -109,6 +109,16 @@ def test_issuing_revokes_the_earlier_unused_links_of_that_purpose_only(db):
         assert links.consume(db, token, now=T0 + timedelta(minutes=6))
 
 
+def test_a_new_link_can_leave_the_earlier_ones_working_until_it_is_sent(db):
+    ann = _user(db)
+    first, _ = links.issue(db, ann, P.invite, created_by="x", now=T0)
+    second, row = links.issue(db, ann, P.invite, created_by="x", now=T0, revoke_earlier=False)
+    assert links.find(db, first, now=T0) and links.find(db, second, now=T0)
+    assert links.revoke(db, ann.id, P.invite, now=T0, keep=row.id) == 1     # sent: end the rest
+    _refused(db, first, now=T0)
+    assert links.consume(db, second, now=T0)
+
+
 def test_revoke_ends_every_unused_link_of_a_user(db):
     ann = _user(db)
     invite, _ = links.issue(db, ann, P.invite, created_by="x", now=T0)

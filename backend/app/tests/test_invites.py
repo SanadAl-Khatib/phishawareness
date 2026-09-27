@@ -1,0 +1,297 @@
+"""
+Invitations instead of temporary passwords (Phase 5b-1 task 6, decisions H and
+N7): an administrator invites by email, the person chooses their own password
+through the link; nothing ever shows or returns a password. An organisation
+administrator manages operators and department viewers only - organisation
+administrators are the super administrator's. Sign-in refuses invited and
+disabled accounts exactly like a wrong password.
+"""
+import os
+
+os.environ.setdefault("DATABASE_URL", "sqlite://")
+
+import hashlib  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine, text  # noqa: E402
+
+import app.api.security as security  # noqa: E402
+import app.db.base as base  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.db import models as m  # noqa: E402
+from app.mail import outbox  # noqa: E402
+from app.main import app  # noqa: E402
+from app.tests.accounts import (  # noqa: E402
+    PASSWORD,
+    link_token,
+    login,
+    login_with,
+    make_user,
+    sent_mail,
+)
+
+GOOD = "violet-harbor-ceramic-47"
+LOGIN = "/api/v1/auth/login"
+
+
+@pytest.fixture
+def client(fresh_db, dev_mail):
+    return TestClient(app)
+
+
+def _db():
+    return base.SessionLocal()
+
+
+@pytest.fixture
+def org(client):
+    with _db() as db:
+        tenant = m.Tenant(name="Northwind Traders")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    admin = make_user(tid, "org_admin", email="boss@northwind.test")
+    root = make_user(None, "super_admin", email="root@pa.test")
+    return SimpleNamespace(
+        tid=tid, url=f"/api/v1/tenants/{tid}/manage/users",
+        admin={"Authorization": f"Bearer {login(client, admin)}"},
+        root={"Authorization": f"Bearer {login(client, root)}"})
+
+
+def _invite(client, org, email="ann@northwind.test", role="operator", who="admin", **extra):
+    return client.post(org.url, headers=getattr(org, who),
+                       json={"email": email, "role": role, **extra})
+
+
+def _accept(client, email, password=GOOD):
+    token = link_token(sent_mail(email)[0])
+    r = client.post("/api/v1/account/link/complete", json={"token": token, "password": password})
+    assert r.status_code == 200, r.text
+
+
+def _user(email):
+    with _db() as db:
+        return db.query(m.User).filter_by(email=email).one_or_none()
+
+
+def _audit(action):
+    with _db() as db:
+        return [(a.actor, a.detail) for a in db.query(m.AuditLog).filter_by(action=action)]
+
+
+# --- the invitation ------------------------------------------------------------
+def test_an_invited_person_chooses_their_own_password_and_can_then_sign_in(client, org):
+    r = _invite(client, org, email="Ann@Northwind.test")
+    assert r.status_code == 201
+    body = r.json()
+    assert (body["email"], body["role"], body["status"], body["confirmed"], body["outbox"]) == (
+        "ann@northwind.test", "operator", "invited", False, True)
+    assert "password" not in r.text
+    mail, = sent_mail("ann@northwind.test")
+    assert "Northwind Traders" in mail["body"] and "operator" in mail["body"]
+    assert "https://console.example.test/#link=" in mail["body"]
+    with _db() as db:
+        link = db.query(m.AccountLink).one()
+        assert link.purpose == m.LinkPurpose.invite and link.created_by == "boss@northwind.test"
+        assert (link.expires_at - link.created_at).total_seconds() == 72 * 3600
+    _accept(client, "ann@northwind.test")
+    assert login_with(client, "ann@northwind.test", GOOD)
+    assert _audit("invite_user") == [("boss@northwind.test",
+                                      {"email": "ann@northwind.test", "role": "operator"})]
+
+
+def test_the_list_shows_who_is_invited_and_who_is_active(client, org):
+    _invite(client, org)
+    rows = {u["email"]: (u["status"], u["confirmed"])
+            for u in client.get(org.url, headers=org.admin).json()}
+    assert rows == {"ann@northwind.test": ("invited", False),
+                    "boss@northwind.test": ("active", True)}
+
+
+@pytest.mark.parametrize(("extra", "status"), [
+    ({"email": "not-an-address"}, 422), ({"email": "a@b.test\r\nBcc: c@d.test"}, 422),
+    ({"role": "super_admin"}, 403), ({"role": "dept_viewer"}, 422),
+    ({"email": "BOSS@northwind.test"}, 409), ({"email": "root@pa.test"}, 409),
+])
+def test_bad_invitations_create_nothing(client, org, extra, status):
+    assert _invite(client, org, **extra).status_code == status
+    with _db() as db:
+        assert db.query(m.User).count() == 2 and db.query(m.AccountLink).count() == 0
+    assert sent_mail() == []
+    assert _audit("invite_user") == [] and _audit("invite_mail_failed") == []   # never begun
+
+
+def test_a_department_viewer_is_invited_with_their_department(client, org):
+    r = _invite(client, org, role="dept_viewer", department_scope="Finance")
+    assert r.status_code == 201 and r.json()["department_scope"] == "Finance"
+
+
+def test_an_operator_cannot_invite(client, org):
+    op = make_user(org.tid, "operator", email="op@northwind.test")
+    headers = {"Authorization": f"Bearer {login(client, op)}"}
+    assert client.post(org.url, headers=headers,
+                       json={"email": "x@northwind.test", "role": "operator"}).status_code == 403
+
+
+# --- N7: organisation administrators are the super administrator's -------------
+def test_only_the_super_admin_invites_an_organisation_admin(client, org):
+    assert _invite(client, org, email="a2@northwind.test", role="org_admin").status_code == 403
+    assert _invite(client, org, email="a2@northwind.test", role="org_admin",
+                   who="root").status_code == 201
+
+
+def test_an_org_admin_cannot_promote_change_or_remove_an_org_admin(client, org):
+    _invite(client, org, email="ann@northwind.test")
+    _invite(client, org, email="a2@northwind.test", role="org_admin", who="root")
+    ann, other_admin = _user("ann@northwind.test").id, _user("a2@northwind.test").id
+    assert client.patch(f"{org.url}/{ann}", headers=org.admin,
+                        json={"role": "org_admin"}).status_code == 403
+    assert client.patch(f"{org.url}/{other_admin}", headers=org.admin,
+                        json={"role": "operator"}).status_code == 403
+    assert client.delete(f"{org.url}/{other_admin}", headers=org.admin).status_code == 403
+    assert _user("a2@northwind.test").role == m.UserRole.org_admin
+    # the super administrator may do all three
+    assert client.patch(f"{org.url}/{ann}", headers=org.root,
+                        json={"role": "org_admin"}).status_code == 200
+    assert client.patch(f"{org.url}/{other_admin}", headers=org.root,
+                        json={"role": "operator"}).status_code == 200
+    assert client.delete(f"{org.url}/{other_admin}", headers=org.root).status_code == 200
+
+
+def test_an_org_admin_still_manages_operators_and_viewers(client, org):
+    _invite(client, org)
+    ann = _user("ann@northwind.test").id
+    r = client.patch(f"{org.url}/{ann}", headers=org.admin,
+                     json={"role": "dept_viewer", "department_scope": "IT"})
+    assert r.status_code == 200 and r.json()["role"] == "dept_viewer"
+    assert client.delete(f"{org.url}/{ann}", headers=org.admin).status_code == 200
+
+
+def test_an_org_admin_cannot_demote_themselves_either(client, org):
+    boss = _user("boss@northwind.test").id
+    assert client.patch(f"{org.url}/{boss}", headers=org.admin,
+                        json={"role": "operator"}).status_code == 403
+    assert _user("boss@northwind.test").role == m.UserRole.org_admin
+
+
+def test_a_viewer_needs_a_department(client, org):
+    _invite(client, org)
+    ann = _user("ann@northwind.test").id
+    assert client.patch(f"{org.url}/{ann}", headers=org.admin,
+                        json={"role": "dept_viewer"}).status_code == 422
+
+
+# --- sending ------------------------------------------------------------------
+def _closed_smtp(monkeypatch):
+    for name, value in (("SMTP_HOST", "127.0.0.1"), ("SMTP_PORT", 1), ("SMTP_TLS", "none"),
+                        ("SMTP_FROM", "pa@northwind.test")):
+        monkeypatch.setattr(settings, name, value)
+
+
+def test_nothing_is_kept_when_the_invitation_cannot_be_sent(client, org, monkeypatch):
+    _closed_smtp(monkeypatch)
+    r = _invite(client, org)
+    assert r.status_code == 502 and "invitation" in r.json()["detail"]
+    assert _user("ann@northwind.test") is None
+    assert _audit("invite_mail_failed") == [("boss@northwind.test", {"email": "ann@northwind.test"})]
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+    assert _invite(client, org).status_code == 503
+
+
+def test_no_database_lock_is_held_while_the_invitation_is_sent(client, org, monkeypatch, fresh_db):
+    other = create_engine(fresh_db.url, connect_args={"timeout": 0.2})
+    real_save, seen, held = outbox.save, [], []
+
+    def save(msg):
+        with other.begin() as c:
+            c.execute(text("UPDATE tenants SET name = name"))
+            seen.append(c.execute(text("SELECT count(*) FROM users")).scalar())
+        held.append(fresh_db.pool.checkedout())       # the request holds no connection
+        return real_save(msg)
+    monkeypatch.setattr(outbox, "save", save)
+    try:
+        assert _invite(client, org).status_code == 201
+    finally:
+        other.dispose()
+    assert seen == [3] and held == [0]
+
+
+def test_resending_sends_a_new_link_and_ends_the_old_one(client, org):
+    _invite(client, org)
+    ann = _user("ann@northwind.test").id
+    first = link_token(sent_mail("ann@northwind.test")[0])
+    r = client.post(f"{org.url}/{ann}/resend-invite", headers=org.admin)
+    assert (r.status_code, r.json()) == (200, {"sent_to": "ann@northwind.test", "outbox": True})
+    second = link_token(sent_mail("ann@northwind.test")[0])            # newest first
+    assert second != first
+    assert client.post("/api/v1/account/link/inspect", json={"token": first}).status_code == 400
+    assert client.post("/api/v1/account/link/inspect", json={"token": second}).status_code == 200
+    assert _audit("resend_invite") == [("boss@northwind.test", {"email": "ann@northwind.test"})]
+
+
+def test_a_failed_resend_leaves_the_earlier_invitation_working(client, org, monkeypatch):
+    _invite(client, org)
+    ann = _user("ann@northwind.test").id
+    first = link_token(sent_mail("ann@northwind.test")[0])
+    _closed_smtp(monkeypatch)
+    r = client.post(f"{org.url}/{ann}/resend-invite", headers=org.admin)
+    assert r.status_code == 502 and "earlier invitation still works" in r.json()["detail"]
+    assert client.post("/api/v1/account/link/inspect", json={"token": first}).status_code == 200
+    with _db() as db:
+        assert db.query(m.AccountLink).filter(m.AccountLink.revoked_at.is_(None)).count() == 1
+
+
+def test_an_active_account_gets_no_invitation(client, org):
+    boss = _user("boss@northwind.test").id
+    assert client.post(f"{org.url}/{boss}/resend-invite", headers=org.root).status_code == 409
+
+
+def test_an_org_admin_cannot_resend_an_org_admins_invitation(client, org):
+    _invite(client, org, email="a2@northwind.test", role="org_admin", who="root")
+    other_admin = _user("a2@northwind.test").id
+    assert client.post(f"{org.url}/{other_admin}/resend-invite",
+                       headers=org.admin).status_code == 403
+
+
+def test_removing_an_invited_person_ends_their_link(client, org):
+    _invite(client, org)
+    token = link_token(sent_mail("ann@northwind.test")[0])
+    assert client.delete(f"{org.url}/{_user('ann@northwind.test').id}",
+                         headers=org.admin).status_code == 200
+    assert client.post("/api/v1/account/link/inspect", json={"token": token}).status_code == 400
+
+
+# --- sign-in --------------------------------------------------------------------
+def test_invited_disabled_unknown_and_wrong_get_the_same_answer_at_the_same_cost(
+        client, org, monkeypatch):
+    _invite(client, org)                                   # invited: no password at all
+    with _db() as db:
+        disabled = db.query(m.User).filter_by(email="boss@northwind.test").one()
+        disabled.status = m.UserStatus.disabled            # its password is still right
+        db.commit()
+    make_user(org.tid, "operator", email="op@northwind.test")
+    real, calls = hashlib.pbkdf2_hmac, []
+
+    def counted(*a, **kw):
+        calls.append(1)
+        return real(*a, **kw)
+    monkeypatch.setattr(security.hashlib, "pbkdf2_hmac", counted)
+    answers = set()
+    for email, password in (("ann@northwind.test", GOOD), ("boss@northwind.test", PASSWORD),
+                            ("nobody@northwind.test", PASSWORD),
+                            ("op@northwind.test", "wrong-" + GOOD)):
+        calls.clear()
+        r = client.post(LOGIN, data={"username": email, "password": password})
+        answers.add((r.status_code, r.text, len(calls)))
+    assert answers == {(401, '{"detail":"incorrect email or password"}', 1)}
+
+
+def test_sign_in_ignores_the_case_of_the_address_and_normalises_the_password(client, org):
+    _invite(client, org)
+    _accept(client, "ann@northwind.test")
+    fullwidth = "".join(chr(ord(c) + 0xFEE0) for c in "violet") + "-harbor-ceramic-47"
+    assert login_with(client, "ANN@northwind.TEST", GOOD)
+    assert login_with(client, "ann@northwind.test", fullwidth)
