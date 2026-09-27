@@ -37,10 +37,12 @@ import jwt
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.api.csrf import verify_csrf
 from app.config import settings
 from app.db import models as m
+from app.db.base import get_db
 
 _PBKDF2_ROUNDS = 200_000
 _ALGO = "HS256"
@@ -161,14 +163,24 @@ def _extract_token(
     return cookie_token
 
 
-def get_current_user(token: Optional[str] = Depends(_extract_token)) -> CurrentUser:
+def get_current_user(token: Optional[str] = Depends(_extract_token),
+                     db: Session = Depends(get_db)) -> CurrentUser:
+    """The token only says WHO (Phase 5b-1, interim for audit H1 until the
+    Phase 6 sessions): the account must still exist and be active, and its
+    role, organisation and department are read from the database - so
+    disabling, removing or demoting someone takes effect at once, not when
+    their token runs out (and a recovery shuts the replaced super admin out)."""
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
     try:
         claims = _decode(token)
     except jwt.PyJWTError:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or expired token") from None
-    return CurrentUser(claims)
+    account = db.get(m.User, claims.get("sub")) if isinstance(claims.get("sub"), str) else None
+    if account is None or account.status != m.UserStatus.active:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
+    return CurrentUser({"sub": account.id, "email": account.email, "role": account.role.value,
+                        "tenant_id": account.tenant_id, "dept": account.department_scope})
 
 
 def require_roles(*roles: str):
