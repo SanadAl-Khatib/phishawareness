@@ -207,3 +207,6 @@ def log_configuration() -> None:
         log.info("mail: account email goes to %s:%s (%s) from %s", host, port, mode, _sender())
     except MailNotConfigured as exc:
         log.warning("mail: %s", exc)
+    if settings.is_production() and not settings.CONSOLE_URL.lower().startswith("https://"):
+        log.warning("mail: CONSOLE_URL %r is not https - account links (setup, invite, reset) "
+                    "are refused in production", settings.CONSOLE_URL)

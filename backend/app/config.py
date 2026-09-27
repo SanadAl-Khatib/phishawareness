@@ -80,6 +80,10 @@ class Settings:
     ENV: str = os.getenv("ENV", "development")
     # Public URL of THIS backend, for the webhook/beacon links shown in the UI. Override in prod.
     PUBLIC_BASE_URL: str = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000")
+    # Public URL of the operator console. Account links in emails (setup,
+    # invite, reset) always point here - never at an address taken from a
+    # request - and must be https in production.
+    CONSOLE_URL: str = os.getenv("CONSOLE_URL", "http://localhost:5173").strip()
 
     # HRS aggregation: "average" | "peak" | "blend"  (see scoring.engine.score_employee)
     HRS_AGGREGATION: str = os.getenv("HRS_AGGREGATION", "blend")

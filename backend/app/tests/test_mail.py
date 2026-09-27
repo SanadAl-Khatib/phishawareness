@@ -52,6 +52,7 @@ def mail_env(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "SMTP_FROM", "")
     monkeypatch.setattr(settings, "MAIL_OUTBOX_DIR", str(tmp_path / "outbox"))
     monkeypatch.setattr(settings, "DEV_OUTBOX_VIEWER", True)
+    monkeypatch.setattr(settings, "CONSOLE_URL", "https://console.example.test")
     return tmp_path / "outbox"
 
 
@@ -286,13 +287,15 @@ def test_template_values_cannot_add_headers(mail_env):
 
 
 # --- templates ------------------------------------------------------------
-@pytest.mark.parametrize("mail,hours", [
-    (templates.setup_confirmation("root@corp.test", link=LINK, expires_hours=24), "24 hours"),
-    (templates.invite("op@corp.test", org_name="Acme", role="org_admin", link=LINK,
-                      expires_hours=72), "72 hours"),
-    (templates.password_reset("op@corp.test", link=LINK, expires_hours=1), "1 hour"),
+@pytest.mark.parametrize("make,hours", [
+    (lambda: templates.setup_confirmation("root@corp.test", link=LINK, expires_hours=24),
+     "24 hours"),
+    (lambda: templates.invite("op@corp.test", org_name="Acme", role="org_admin", link=LINK,
+                              expires_hours=72), "72 hours"),
+    (lambda: templates.password_reset("op@corp.test", link=LINK, expires_hours=1), "1 hour"),
 ])
-def test_link_emails_carry_exactly_one_link(mail, hours):
+def test_link_emails_carry_exactly_one_link(make, hours):
+    mail = make()
     assert mail.body.count(LINK) == 1
     assert mail.body.count("://") == 1  # nothing else a client could open
     assert hours in mail.body
@@ -302,10 +305,56 @@ def test_link_emails_carry_exactly_one_link(mail, hours):
 @pytest.mark.parametrize("link", [
     "javascript:alert(1)", "ftp://console.example.test/x", "https://", "//console.example.test/x",
     "https://console.example.test/a b", "https://console.example.test/\r\nBcc: x",
+    # security review M2: another origin (a reset link built from a request's
+    # Host header), userinfo, the backslash browsers and Python read
+    # differently, non-ASCII, a bad port, a broken IPv6 literal
+    "https://evil.example/account/link#k=x", "http://console.example.test/account/link",
+    "https://console.example.test:8443/account/link", "https://console.example.test.evil.example/",
+    "https://console.example.test@evil.example/", "https://good:pw@console.example.test/x",
+    "https://evil.example\\@console.example.test/", "https://console.example.test/‮x",
+    "https://console.example.test:99999/x", "https://[::1",
 ])
-def test_a_link_must_be_one_http_url(link):
+def test_a_link_must_be_one_url_on_the_console(link):
     with pytest.raises(InvalidMail):
         templates.password_reset("op@corp.test", link=link, expires_hours=1)
+
+
+def test_the_console_origin_is_compared_exactly(monkeypatch):
+    monkeypatch.setattr(settings, "CONSOLE_URL", "https://Console.Example.test:443/")
+    mail = templates.password_reset("op@corp.test", link=LINK, expires_hours=1)
+    assert mail.body.count(LINK) == 1
+
+
+def test_links_must_be_https_in_production(monkeypatch):
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "CONSOLE_URL", "http://console.example.test")
+    with pytest.raises(InvalidMail):
+        templates.password_reset("op@corp.test", link="http://console.example.test/x",
+                                 expires_hours=1)
+    monkeypatch.setattr(settings, "CONSOLE_URL", "https://console.example.test")
+    assert templates.password_reset("op@corp.test", link=LINK, expires_hours=1)
+
+
+def test_a_local_http_console_is_fine_in_development(monkeypatch):
+    monkeypatch.setattr(settings, "CONSOLE_URL", "http://localhost:5173")
+    link = "http://localhost:5173/account/link#k=x"
+    assert templates.invite("a@corp.test", org_name="Acme", role="operator", link=link,
+                            expires_hours=72).body.count(link) == 1
+
+
+def test_startup_warns_when_production_links_would_not_be_https(monkeypatch):
+    warned = []
+    monkeypatch.setattr(mailer.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.test")
+    monkeypatch.setattr(settings, "SMTP_FROM", "no-reply@corp.test")
+    monkeypatch.setattr(settings, "CONSOLE_URL", "http://console.example.test")
+    mailer.log_configuration()
+    assert any("CONSOLE_URL" in w for w in warned)
+    warned.clear()
+    monkeypatch.setattr(settings, "CONSOLE_URL", "https://console.example.test")
+    mailer.log_configuration()
+    assert warned == []
 
 
 def test_values_in_link_emails_cannot_add_links():

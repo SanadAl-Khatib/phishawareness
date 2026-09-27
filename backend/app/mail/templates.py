@@ -13,6 +13,7 @@ import re
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
+from app.config import settings
 from app.mail.mailer import InvalidMail, Mail
 
 FOOTER = "--\nPhishAwareness account email. It was sent automatically; replies are not read."
@@ -33,12 +34,30 @@ def _value(text, limit: int) -> str:
     return _DOMAIN_DOT.sub("[.]", v.replace("://", "[:]//"))
 
 
+def _origin(url: str) -> tuple:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    return scheme, (parts.hostname or "").lower(), parts.port or {"https": 443, "http": 80}.get(scheme)
+
+
 def _check_link(link: str) -> str:
-    bad = (not isinstance(link, str) or len(link) > 2048 or link.count("://") != 1
-           or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in link))
-    parts = None if bad else urlsplit(link)
-    if bad or parts.scheme not in ("https", "http") or not parts.hostname:
-        raise InvalidMail("an account link must be one http(s) URL")
+    """One plain URL on the console's own origin (CONSOLE_URL) - so a link
+    can never point where a request's Host header says - https in
+    production; no userinfo, no backslash (Python and browsers disagree on
+    which host "https://evil" + backslash + "@good/" names), ASCII only."""
+    try:
+        ok = (isinstance(link, str) and len(link) <= 2048 and link.isascii()
+              and link.count("://") == 1 and "\\" not in link
+              and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in link))
+        parts = urlsplit(link) if ok else None
+        ok = (ok and parts.scheme in ("https", "http") and "@" not in parts.netloc
+              and _origin(link) == _origin(settings.CONSOLE_URL)
+              and (parts.scheme == "https" or not settings.is_production()))
+    except ValueError:  # a port out of range, an unclosed [IPv6
+        ok = False
+    if not ok:
+        raise InvalidMail("an account link must be one URL on the console's own address "
+                          "(CONSOLE_URL), https in production")
     return link
 
 
