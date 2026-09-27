@@ -24,7 +24,7 @@ base.SessionLocal.configure(bind=base.engine)
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import make_user  # noqa: E402
+from app.tests.accounts import login_with, make_user  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -45,10 +45,7 @@ def _creds(body, role):
 
 
 def _token(client, email, password):
-    r = client.post("/api/v1/auth/login",
-                    data={"username": email, "password": password})
-    assert r.status_code == 200, r.text
-    return r.json()["access_token"]
+    return login_with(client, email, password)
 
 
 def _auth(token):

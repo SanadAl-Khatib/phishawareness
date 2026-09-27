@@ -4,7 +4,9 @@ Tests used to sign in with the demo logins /seed/synthetic creates. Phase 5
 removes those (no demo logins, audit L8), so a test makes the account it
 needs here - in whatever database the app is bound to right now
 (`base.SessionLocal`) - and signs in through the real login route. When
-sign-in gains a second step (Phase 6), only this module changes.
+sign-in gains a second step (Phase 6), this module changes, plus the tests
+that are about signing in itself (test_security's cookie/CSRF tests, the
+Manage user tests that log a created user in).
 """
 from __future__ import annotations
 
@@ -46,8 +48,11 @@ def make_user(tenant_id: str | None, role: str = "org_admin", *,
 def login(client, user: dict) -> str:
     """Sign `user` in through POST /auth/login; returns the bearer token.
     (The response also sets the session cookies on `client`, as before.)"""
-    r = client.post("/api/v1/auth/login",
-                    data={"username": user["email"], "password": user["password"]})
+    return login_with(client, user["email"], user["password"])
+
+
+def login_with(client, email: str, password: str) -> str:
+    r = client.post("/api/v1/auth/login", data={"username": email, "password": password})
     assert r.status_code == 200, r.text
     return r.json()["access_token"]
 
