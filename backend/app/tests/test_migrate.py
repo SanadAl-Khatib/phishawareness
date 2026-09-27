@@ -354,3 +354,19 @@ def test_rows_left_without_their_parent_are_reported_after_migrating(tmp_path, c
         c.exec_driver_sql("PRAGMA foreign_keys=ON")
     migrate_to_head(eng)
     assert "campaigns" in caplog.text and "missing" in caplog.text
+
+
+def test_alembic_in_process_does_not_silence_the_apps_loggers(tmp_path, monkeypatch):
+    """env.py's logging setup (for the command line) used fileConfig's
+    default, which disables every logger that already exists: Alembic run
+    in-process - a script, a test - silenced the app's own logs, e.g. the
+    startup migration's warnings."""
+    import logging
+
+    from alembic.config import Config
+
+    from app.config import settings
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{(tmp_path / 'x.db').as_posix()}")
+    ours = logging.getLogger("app.db.migrate")
+    command.upgrade(Config(str(Path(__file__).resolve().parents[2] / "alembic.ini")), "head")
+    assert not ours.disabled

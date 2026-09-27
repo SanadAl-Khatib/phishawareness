@@ -24,7 +24,9 @@ if "connection" not in config.attributes:
 # Alembic's own logging setup is for the command line: at app startup
 # (app.db.migrate passes a connection) it would disable the app's loggers.
 if config.config_file_name is not None and "connection" not in config.attributes:
-    fileConfig(config.config_file_name)
+    # never silence loggers that already exist (the app's, when Alembic runs
+    # in-process, e.g. from a script or a test)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 
