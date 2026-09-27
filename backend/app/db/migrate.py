@@ -57,11 +57,14 @@ def _convert_legacy(engine) -> None:
                  mt.ensure_employee_lifecycle, mt.ensure_no_redundant_indexes):
         step(engine)
     with engine.connect() as conn:
-        left = legacy_schema.differences(conn)
-    if left:
+        stop, extra = legacy_schema.blocking(legacy_schema.differences(conn))
+    for d in extra:
+        log.warning("keeping an object the baseline schema does not have: %s", d)
+    if stop:
         raise RuntimeError(
             f"this database has no migration history and could not be brought to revision "
-            f"{LEGACY_BASELINE}, so it was not stamped. Still different: {left}")
+            f"{LEGACY_BASELINE}, so it was not stamped. Missing or different: {stop}. "
+            "Correct these by hand (or put back the pre-migration copy), then start again.")
 
 
 def _has_history(conn) -> bool:

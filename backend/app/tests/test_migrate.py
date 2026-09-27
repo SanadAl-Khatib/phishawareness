@@ -437,3 +437,19 @@ def test_a_database_that_is_not_ours_is_refused(tmp_path):
     with pytest.raises(RuntimeError, match="PhishAwareness"):
         migrate_to_head(eng)
     assert set(inspect(eng).get_table_names()) == {"notes"}
+
+
+def test_an_extra_object_of_the_operators_does_not_stop_the_conversion(tmp_path, caplog):
+    """DB re-review: an index a DBA added (nothing a later migration needs
+    or removes) made every start refuse - and restart forever under
+    compose. Extras are kept and logged; only missing or changed objects
+    refuse the stamp."""
+    eng = _engine(tmp_path)
+    _main_shaped(eng)
+    with eng.begin() as c:
+        c.exec_driver_sql("CREATE INDEX dba_events_occurred ON interaction_events (occurred_at)")
+    assert migrate_to_head(eng) == "converted"
+    assert _revision(eng) == _head()
+    assert "dba_events_occurred" in {i["name"] for i in inspect(eng).get_indexes(
+        "interaction_events")}
+    assert "dba_events_occurred" in caplog.text

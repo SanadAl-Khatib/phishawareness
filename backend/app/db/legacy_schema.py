@@ -276,3 +276,14 @@ def differences(conn) -> list:
 
     ctx = MigrationContext.configure(conn, opts={"include_object": only_legacy})
     return compare_metadata(ctx, metadata)
+
+
+def blocking(diffs: list) -> tuple[list, list]:
+    """(missing or changed, extra): what the database lacks or has
+    differently blocks the stamp - a later migration builds on it. What it
+    has in addition (an operator's own index, say) is only reported."""
+    stop, extra = [], []
+    for d in diffs:
+        op = (d[0][0] if isinstance(d, list) else d[0])     # modify_* come as lists
+        (extra if op.startswith("remove_") else stop).append(d)
+    return stop, extra
