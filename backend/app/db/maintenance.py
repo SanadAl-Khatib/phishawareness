@@ -1,9 +1,10 @@
 """
 Roster data maintenance: one employee per (tenant, email) - audit H10.
 
-Shared by the Alembic migration c9d0e1f2a3b4 and by init_db(), because most
-installs never run Alembic: the app builds its tables with create_all(),
-which never adds a constraint to a table that already exists. Written in
+Shared by the Alembic migration c9d0e1f2a3b4 and by the one-time conversion
+of databases the old create_all() startup built (app.db.migrate; init_db()
+in tests) - create_all() never adds a constraint to a table that already
+exists, so the frozen ensure_* helpers here bring such tables up. Written in
 SQLAlchemy Core against plain table and column names, so it runs the same on
 SQLite and Postgres inside whatever transaction the caller holds - and so a
 later change to the ORM models can't silently change what the migration does.

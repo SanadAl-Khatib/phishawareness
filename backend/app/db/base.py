@@ -64,8 +64,9 @@ def get_db():
 
 
 def init_db(bind=None):
-    """Create all tables. In production, prefer Alembic migrations; this is
-    used for the SQLite dev/test path and first-run bootstrap.
+    """Create all tables from today's models, then run the frozen ensure_*
+    steps - for tests only. The application itself migrates at startup
+    (app.db.migrate.migrate_to_head); a schema change is a migration.
 
     create_all() only ever creates missing TABLES, so a constraint added to a
     model never reaches a table that already exists; ensure_roster_integrity()

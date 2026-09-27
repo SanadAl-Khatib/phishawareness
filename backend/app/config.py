@@ -84,7 +84,8 @@ class Settings:
     # HRS aggregation: "average" | "peak" | "blend"  (see scoring.engine.score_employee)
     HRS_AGGREGATION: str = os.getenv("HRS_AGGREGATION", "blend")
     HRS_BLEND_ALPHA: float = float(os.getenv("HRS_BLEND_ALPHA", "0.5"))
-    # Skip create_all on startup when using Alembic migrations.
+    # Unset: startup brings the database to the newest migration itself
+    # (app.db.migrate). 1: an operator runs `alembic upgrade head` instead.
     USE_ALEMBIC: bool = os.getenv("USE_ALEMBIC", "").lower() in ("1", "true", "yes")
 
     # --- production hardening ---
