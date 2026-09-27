@@ -44,20 +44,28 @@ def alembic_config(connection) -> Config:
     return cfg
 
 
-def _convert_legacy(engine) -> None:
+def _convert_legacy(bind) -> None:
     """Bring a create_all database to LEGACY_BASELINE, or refuse. Missing
     tables come from the frozen baseline, never from today's models: a
     later migration that alters such a table would otherwise find its
-    change already made and fail on every start (database review)."""
+    change already made and fail on every start (database review).
+
+    `bind` is the Engine on SQLite (each step commits; the pre-migration
+    copy is the way back) or, on Postgres, the locked Connection - every
+    step then runs in its one transaction, so a refusal changes nothing."""
     from app.db import legacy_schema
     from app.db import maintenance as mt
-    legacy_schema.metadata.create_all(bind=engine)          # only the missing tables
+    legacy_schema.metadata.create_all(bind=bind)            # only the missing tables
     for step in (mt.ensure_roster_integrity, mt.ensure_recipient_binding,
                  mt.ensure_score_cache_unique, mt.ensure_audit_tenant_fk,
                  mt.ensure_employee_lifecycle, mt.ensure_no_redundant_indexes):
-        step(engine)
-    with engine.connect() as conn:
-        stop, extra = legacy_schema.blocking(legacy_schema.differences(conn))
+        step(bind)
+    if isinstance(bind, sa.engine.Connection):
+        diffs = legacy_schema.differences(bind)
+    else:
+        with bind.connect() as conn:
+            diffs = legacy_schema.differences(conn)
+    stop, extra = legacy_schema.blocking(diffs)
     for d in extra:
         log.warning("keeping an object the baseline schema does not have: %s", d)
     if stop:
@@ -196,15 +204,21 @@ def migrate_to_head(engine=None) -> str:
             if legacy:
                 log.warning("database has no migration history: bringing it to revision %s "
                             "and stamping it (once)", LEGACY_BASELINE)
-                _convert_legacy(engine)
-                # two processes on one SQLite file (no advisory lock) can both
-                # get here: the second must not stamp over the first's revision
-                stamped = _has_history(conn)
-                conn.commit()
-                if stamped:
-                    log.warning("another process converted the database meanwhile")
-                else:
+                if conn.dialect.name == "postgresql":
+                    # conversion, stamp and upgrade in the locked connection's
+                    # one transaction (Alembic joins a transaction it finds open)
+                    _convert_legacy(conn)
                     command.stamp(cfg, LEGACY_BASELINE)
+                else:
+                    _convert_legacy(engine)
+                    # two processes on one SQLite file (no advisory lock) can
+                    # both get here: the second must not stamp over the first
+                    stamped = _has_history(conn)
+                    conn.commit()
+                    if stamped:
+                        log.warning("another process converted the database meanwhile")
+                    else:
+                        command.stamp(cfg, LEGACY_BASELINE)
             command.upgrade(cfg, "head")
             conn.commit()
         except Exception:

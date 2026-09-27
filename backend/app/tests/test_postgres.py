@@ -327,3 +327,72 @@ def test_the_index_migration_puts_the_lock_limit_back():
                 assert c.exec_driver_sql("SHOW lock_timeout").scalar() == "10s"
         finally:
             c.rollback()
+
+
+def _main_shaped_schema(schema):
+    """An engine on a fresh scratch schema holding main's (cb5707f) frozen
+    create_all DDL, with a tenant, two spellings of one address and an
+    orphan audit row. Drop the schema with _drop_schema."""
+    from pathlib import Path
+
+    from sqlalchemy import text
+    sql = (Path(__file__).parent / "fixtures" / "legacy_main_postgresql.sql").read_text(
+        encoding="utf-8")
+    sql = "\n".join(ln for ln in sql.splitlines() if not ln.startswith("--"))
+    opts = base.engine_options(PG)
+    options = (opts["connect_args"].get("options", "") + f" -c search_path={schema}").strip()
+    opts["connect_args"] = {**opts["connect_args"], "options": options}
+    eng = create_engine(PG, **opts)
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    with eng.begin() as c:
+        for stmt in (s.strip() for s in sql.split(";")):
+            if stmt:
+                c.exec_driver_sql(stmt)
+        c.execute(text("INSERT INTO tenants (id, name, created_at) VALUES ('t1', 'L', now())"))
+        for eid, email, created in (("e-old", "Ann@Acme.test", "2026-01-01"),
+                                    ("e-new", "ann@acme.test", "2026-02-01")):
+            c.execute(text(
+                "INSERT INTO employees (id, tenant_id, full_name, email, department, "
+                "job_title, created_at, needs_inperson_awareness) VALUES (:id, 't1', 'Ann', "
+                ":email, 'IT', 'Dev', :created, false)"),
+                {"id": eid, "email": email, "created": created})
+        c.execute(text("INSERT INTO audit_log (id, tenant_id, action, created_at) "
+                       "VALUES ('a1', 't-gone', 'x', now())"))
+    return eng
+
+
+def _drop_schema(eng, schema):
+    from sqlalchemy import text
+    eng.dispose()
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+
+
+def test_a_refused_conversion_changes_nothing_on_postgres():
+    """DB re-review: the create step and each ensure_* step committed on
+    their own, so a conversion refused at the final check had already
+    merged people, written audit rows and created tables - with no copy to
+    go back to on Postgres. The whole conversion now runs in the locked
+    connection's one transaction."""
+    import pytest
+    from sqlalchemy import inspect, text
+
+    from app.db.migrate import migrate_to_head
+    schema = "legacy_refused_ci"
+    eng = _main_shaped_schema(schema)
+    try:
+        with eng.begin() as c:
+            c.exec_driver_sql("ALTER TABLE users DROP COLUMN department_scope")
+        with pytest.raises(RuntimeError, match="department_scope"):
+            migrate_to_head(eng)
+        tables = set(inspect(eng).get_table_names())
+        assert "alembic_version" not in tables and "beacon_pending" not in tables
+        with eng.connect() as c:
+            assert sorted(c.execute(text("SELECT id FROM employees")).scalars()) == [
+                "e-new", "e-old"]
+            assert c.execute(text("SELECT count(*) FROM audit_log")).scalar() == 1
+    finally:
+        _drop_schema(eng, schema)
+

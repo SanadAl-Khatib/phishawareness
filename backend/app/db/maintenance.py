@@ -22,6 +22,7 @@ import json
 import logging
 import uuid
 from collections import defaultdict
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import sqlalchemy as sa
@@ -136,11 +137,23 @@ def ensure_score_cache_unique(engine) -> None:
             if t in tables and key not in unique_column_sets(insp, t)]
     if not todo:
         return
-    with engine.begin() as conn:
+    with _begin(engine) as conn:
         ddl_limits(conn)
         for table, name, key in todo:
             dedupe_score_cache(conn, table, key)
             conn.execute(sa.text(f"CREATE UNIQUE INDEX {name} ON {table} ({', '.join(key)})"))
+
+
+@contextmanager
+def _begin(bind):
+    """A transaction for an ensure_* step: engine.begin() for an Engine;
+    given a Connection (the startup conversion on Postgres, all in one
+    transaction), the connection's own transaction."""
+    if isinstance(bind, sa.engine.Connection):
+        yield bind
+    else:
+        with bind.begin() as conn:
+            yield conn
 
 
 def ddl_limits(conn) -> None:
@@ -175,7 +188,7 @@ def ensure_no_redundant_indexes(engine) -> None:
                if table in tables and name in {ix["name"] for ix in insp.get_indexes(table)}]
     if not present:
         return
-    with engine.begin() as conn:
+    with _begin(engine) as conn:
         ddl_limits(conn)
         for name in present:
             # IF EXISTS: two instances starting at once may both have seen it
@@ -194,7 +207,7 @@ def ensure_employee_lifecycle(engine) -> None:
     if {"active", "deactivated_at", "directory_id"} <= cols and not need_index:
         return
     true = "1" if engine.dialect.name == "sqlite" else "true"
-    with engine.begin() as conn:
+    with _begin(engine) as conn:
         ddl_limits(conn)
         if "active" not in cols:
             conn.execute(sa.text(
@@ -261,7 +274,7 @@ def ensure_audit_tenant_fk(engine) -> None:
     insp = sa.inspect(engine)
     if "audit_log" not in insp.get_table_names() or not audit_tenant_fk_missing(insp):
         return
-    with engine.begin() as conn:
+    with _begin(engine) as conn:
         ddl_limits(conn)
         add_audit_tenant_fk(conn)
 
@@ -294,7 +307,7 @@ def ensure_recipient_binding(engine) -> None:
         ix["name"] for ix in insp.get_indexes("interaction_events")}
     if not (need_column or need_pair or need_rid or need_dedupe):
         return
-    with engine.begin() as conn:
+    with _begin(engine) as conn:
         ddl_limits(conn)
         if need_dedupe:
             conn.execute(sa.text(
@@ -333,7 +346,7 @@ def ensure_roster_integrity(engine) -> list[dict]:
     merges: list[dict] = []
     if not (need_unique or need_index):
         return merges
-    with engine.begin() as conn:
+    with _begin(engine) as conn:
         ddl_limits(conn)
         if need_unique:
             normalise_employee_emails(conn)
