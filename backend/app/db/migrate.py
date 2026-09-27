@@ -54,7 +54,9 @@ def _convert_legacy(bind) -> None:
 
     `bind` is the Engine on SQLite (each step commits; the pre-migration
     copy is the way back) or, on Postgres, the locked Connection - every
-    step then runs in its one transaction, so a refusal changes nothing."""
+    step then runs in its one transaction, so a refusal changes nothing.
+    The stamp and every later migration join that transaction too, so no
+    migration may need Alembic's autocommit_block() (a test guards this)."""
     from app.db import legacy_schema
     from app.db import maintenance as mt
     if isinstance(bind, sa.engine.Connection):
@@ -76,10 +78,13 @@ def _convert_legacy(bind) -> None:
     for d in extra:
         log.warning("keeping an object the baseline schema does not have: %s", d)
     if stop:
+        way_back = ("Nothing was changed (the conversion was rolled back)"
+                    if isinstance(bind, sa.engine.Connection)
+                    else "The pre-migration copy beside the file holds the database as it was")
         raise RuntimeError(
             f"this database has no migration history and could not be brought to revision "
             f"{LEGACY_BASELINE}, so it was not stamped. Missing or different: {stop}. "
-            "Correct these by hand (or put back the pre-migration copy), then start again.")
+            f"{way_back}; correct these by hand, then start again.")
 
 
 def _has_history(conn) -> bool:
@@ -155,7 +160,13 @@ def _keep_backup(bak: Path) -> None:
     """After a successful migration: keep the copy under a timestamped name,
     so a later attempt never mistakes it for its own."""
     kept = bak.with_name(f"{bak.stem}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.bak")
-    os.replace(bak, kept)
+    try:
+        os.replace(bak, kept)
+    except OSError as e:      # held open (antivirus, say): never fail a good start
+        log.warning("migrated, but the copy %s could not be renamed to %s (%s) - rename it "
+                    "by hand, or a later failed start would take it for its own copy",
+                    bak, kept, e)
+        return
     log.warning("migrated; the copy taken before is kept as %s", kept)
 
 
@@ -198,7 +209,9 @@ def migrate_to_head(engine=None) -> str:
             raise RuntimeError(
                 "this database has tables but none of PhishAwareness's own "
                 f"({', '.join(sorted(_CORE_TABLES))}) and no migration history - is "
-                "DATABASE_URL pointing at another application's database? Nothing was changed.")
+                "DATABASE_URL pointing at another application's database? Nothing was changed. "
+                "(If they belong to a database extension such as PostGIS, give PhishAwareness "
+                "a database or schema of its own, or run the migrations with USE_ALEMBIC=1.)")
         cfg = alembic_config(conn)
         head = ScriptDirectory.from_config(cfg).get_current_head()
         changes = legacy or (bool(tables)
@@ -236,9 +249,9 @@ def migrate_to_head(engine=None) -> str:
                           "%s-wal and %s-shm if present, then put the copy in place of %s "
                           "before retrying", backup, path, path, path)
             raise
+        if backup:
+            _keep_backup(backup)
         if path and changes:
             _report_orphans(conn)
             conn.commit()
-            if backup:
-                _keep_backup(backup)
     return "converted" if legacy else "upgraded"

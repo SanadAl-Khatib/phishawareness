@@ -453,3 +453,31 @@ def test_an_extra_object_of_the_operators_does_not_stop_the_conversion(tmp_path,
     assert "dba_events_occurred" in {i["name"] for i in inspect(eng).get_indexes(
         "interaction_events")}
     assert "dba_events_occurred" in caplog.text
+
+
+def test_a_successful_start_is_not_failed_by_the_copy_rename(tmp_path, monkeypatch, caplog):
+    """Focused re-review: renaming the copy after a successful migration was
+    unguarded - a file briefly held open (Windows antivirus) failed a start
+    whose migration had succeeded."""
+    import os
+    eng = _at_revision(tmp_path, "a3b4c5d6e7f8")
+    real = os.replace
+
+    def held_open(src, dst):
+        if str(src).endswith(".bak"):
+            raise PermissionError("in use by another process")
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", held_open)
+    assert migrate_to_head(eng) == "upgraded"
+    assert "in use by another process" in caplog.text
+
+
+def test_no_migration_needs_to_run_outside_a_transaction():
+    """On Postgres the legacy conversion runs every migration inside its one
+    transaction, where Alembic's autocommit_block() (CREATE INDEX
+    CONCURRENTLY, ALTER TYPE ... ADD VALUE) cannot work. A migration that
+    needs it must first change app.db.migrate's conversion."""
+    versions = Path(__file__).resolve().parents[2] / "migrations" / "versions"
+    assert [p.name for p in versions.glob("*.py")
+            if "autocommit_block" in p.read_text(encoding="utf-8")] == []
