@@ -10,6 +10,7 @@ Manage user tests that log a created user in).
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from itertools import count
 
@@ -67,3 +68,18 @@ def token_for(client, tenant_id: str | None, role: str = "org_admin", **kw) -> s
 def headers_for(client, tenant_id: str | None, role: str = "org_admin", **kw) -> dict:
     """Make a user and sign it in: an Authorization header."""
     return {"Authorization": f"Bearer {token_for(client, tenant_id, role, **kw)}"}
+
+
+def sent_mail(to: str | None = None) -> list[dict]:
+    """The dev outbox's messages, newest first (all, or those to `to`):
+    id, to, subject, date, from, body. Needs the dev_mail fixture."""
+    from app.mail import outbox
+    found = [outbox.read(item["id"]) for item in outbox.list_messages()]
+    return [msg for msg in found if to is None or msg["to"] == to]
+
+
+def link_token(message: dict) -> str:
+    """The one account-link token in an email (setup, invite or reset)."""
+    found = re.findall(r"#link=([A-Za-z0-9_-]{43})", message["body"])
+    assert len(found) == 1, message["body"]
+    return found[0]

@@ -1,0 +1,274 @@
+"""
+First-run setup and super-admin recovery (Phase 5b-1, audit N6, decisions C/H,
+Gate 1 Q5). While no ACTIVE super administrator exists, every start prints a
+one-time code on the server console; the code + an email address create the
+super administrator (invited) and email a 24 h setup link. The recovery
+command prints a 1 h code that does the same for a replacement.
+"""
+import os
+
+os.environ.setdefault("DATABASE_URL", "sqlite://")
+
+import hashlib  # noqa: E402
+import re  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine, text  # noqa: E402
+
+import app.db.base as base  # noqa: E402
+from app import admin_recovery  # noqa: E402
+from app.accounts import links, setup  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.db import models as m  # noqa: E402
+from app.mail import outbox  # noqa: E402
+from app.main import app  # noqa: E402
+from app.tests.accounts import link_token, make_user, sent_mail  # noqa: E402
+
+CODE = re.compile(r"\b([2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4})\b")
+EMAIL = "owner@acme.test"
+
+
+@pytest.fixture
+def client(fresh_db, dev_mail):
+    return TestClient(app)
+
+
+def _start(capsys) -> str:
+    setup.on_startup()
+    found = CODE.findall(capsys.readouterr().out)
+    assert len(found) == 1
+    return found[0]
+
+
+def _db():
+    return base.SessionLocal()
+
+
+def _users():
+    with _db() as db:
+        return [(u.email, u.role, u.status, u.tenant_id, u.password_hash)
+                for u in db.query(m.User).order_by(m.User.email)]
+
+
+def _activate_super_admin(email=EMAIL):
+    with _db() as db:
+        user = m.User(email=email, role=m.UserRole.super_admin, status=m.UserStatus.active,
+                      password_hash="pbkdf2$1$x$y")
+        db.add(user)
+        db.commit()
+
+
+def _audit(action):
+    with _db() as db:
+        return [(a.tenant_id, a.actor, a.detail) for a in db.query(m.AuditLog).filter_by(action=action)]
+
+
+# --- the code ---------------------------------------------------------------
+def test_the_first_start_prints_a_code_on_the_console_and_nowhere_else(
+        client, capsys, monkeypatch):
+    logged = []
+    for level in ("debug", "info", "warning", "error"):
+        monkeypatch.setattr(setup.log, level, lambda *a, _l=level, **kw: logged.append(a))
+    code = _start(capsys)
+    assert not any(code in str(part) for entry in logged for part in entry)   # not in any log
+    with _db() as db:
+        row = db.get(m.SetupCode, m.SETUP_CODE_ROW)
+        stored = " ".join(str(v) for v in db.execute(text("SELECT * FROM setup_codes")).one())
+    assert row.purpose == m.SetupPurpose.first_run and row.expires_at is None
+    assert row.code_hash == hashlib.sha256(code.replace("-", "").encode()).hexdigest()
+    assert code not in stored and code.replace("-", "") not in stored
+    assert client.get("/api/v1/setup/status").json() == {"needed": True}
+
+
+def test_every_start_prints_a_new_code_and_the_old_one_stops_working(client, capsys):
+    first = _start(capsys)
+    second = _start(capsys)
+    assert first != second
+    assert client.post("/api/v1/setup", json={"code": first, "email": EMAIL}).status_code == 403
+    assert client.post("/api/v1/setup", json={"code": second, "email": EMAIL}).status_code == 202
+
+
+def test_the_code_may_be_typed_in_lower_case_with_spaces(client, capsys):
+    code = _start(capsys).lower().replace("-", " ")
+    assert client.post("/api/v1/setup", json={"code": f"  {code} ", "email": EMAIL}).status_code == 202
+
+
+# --- starting setup -----------------------------------------------------------
+def test_the_code_and_an_address_create_an_invited_super_admin_and_email_a_24_hour_link(
+        client, capsys):
+    code = _start(capsys)
+    r = client.post("/api/v1/setup", json={"code": code, "email": "Owner@Acme.test"})
+    assert r.status_code == 202
+    assert r.json() == {"sent_to": EMAIL, "expires_hours": 24, "outbox": True}
+    assert _users() == [(EMAIL, m.UserRole.super_admin, m.UserStatus.invited, None, None)]
+    mail, = sent_mail(EMAIL)
+    token = link_token(mail)
+    assert token not in r.text
+    assert mail["body"].count("https://console.example.test/#link=" + token) == 1
+    with _db() as db:
+        link = links.find(db, token)
+        assert link.purpose == m.LinkPurpose.setup and link.user_id is not None
+        assert link.expires_at - link.created_at == timedelta(hours=24)
+    assert _audit("setup_started") == [(None, "setup-code", {"email": EMAIL})]
+
+
+def test_sending_it_again_replaces_the_pending_address(client, capsys):
+    code = _start(capsys)
+    client.post("/api/v1/setup", json={"code": code, "email": "0wner@acme.test"})    # a typo
+    first_token = link_token(sent_mail("0wner@acme.test")[0])
+    assert client.post("/api/v1/setup", json={"code": code, "email": EMAIL}).status_code == 202
+    assert [u[0] for u in _users()] == [EMAIL]
+    with _db() as db, pytest.raises(links.LinkInvalid):
+        links.find(db, first_token)                       # went with the replaced account
+
+
+def test_a_wrong_code_is_refused_and_the_tenth_miss_replaces_the_code(client, capsys):
+    code = _start(capsys)
+    answers = set()
+    for _ in range(setup.MAX_FAILURES - 1):
+        r = client.post("/api/v1/setup", json={"code": "2222-2222-2222-2222", "email": EMAIL})
+        answers.add((r.status_code, r.text))
+    assert answers == {(403, '{"detail":"That code is not right - check the server console."}')}
+    assert CODE.findall(capsys.readouterr().out) == []
+    r = client.post("/api/v1/setup", json={"code": "2222-2222-2222-2223", "email": EMAIL})
+    assert (r.status_code, r.text) == answers.pop()
+    new, = CODE.findall(capsys.readouterr().out)           # printed again on the console
+    assert new != code
+    assert client.post("/api/v1/setup", json={"code": code, "email": EMAIL}).status_code == 403
+    assert client.post("/api/v1/setup", json={"code": new, "email": EMAIL}).status_code == 202
+    assert _users()[0][0] == EMAIL
+
+
+@pytest.mark.parametrize("email", ["not-an-address", "owner@acme.test\r\nBcc: x@evil.test",
+                                   "owner@exa" + chr(0x0301) + "mple.test", ""])
+def test_a_bad_address_creates_nothing(client, capsys, email):
+    code = _start(capsys)
+    assert client.post("/api/v1/setup", json={"code": code, "email": email}).status_code == 422
+    assert _users() == [] and sent_mail() == []
+
+
+def test_an_address_that_already_has_an_account_is_refused(client, capsys):
+    code = _start(capsys)
+    with _db() as db:
+        tenant = m.Tenant(name="Acme")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    make_user(tid, "operator", email=EMAIL)
+    r = client.post("/api/v1/setup", json={"code": code, "email": EMAIL.upper()})
+    assert r.status_code == 409
+    assert [u[1] for u in _users()] == [m.UserRole.operator] and sent_mail() == []
+
+
+# --- when email fails -------------------------------------------------------
+def test_nothing_is_kept_when_the_confirmation_cannot_be_sent(client, capsys, monkeypatch):
+    code = _start(capsys)
+    # a real SMTP attempt to a closed port on this machine
+    monkeypatch.setattr(settings, "SMTP_HOST", "127.0.0.1")
+    monkeypatch.setattr(settings, "SMTP_PORT", 1)
+    monkeypatch.setattr(settings, "SMTP_TLS", "none")
+    monkeypatch.setattr(settings, "SMTP_FROM", "pa@acme.test")
+    r = client.post("/api/v1/setup", json={"code": code, "email": EMAIL})
+    assert r.status_code == 502 and "could not be sent" in r.json()["detail"]
+    assert _users() == []
+    assert _audit("setup_mail_failed") == [(None, "setup-code", {"email": EMAIL})]
+    monkeypatch.setattr(settings, "SMTP_HOST", "")                      # mail works again
+    assert client.post("/api/v1/setup", json={"code": code, "email": EMAIL}).status_code == 202
+
+
+def test_a_server_that_cannot_send_email_says_so(client, capsys, monkeypatch):
+    code = _start(capsys)
+    monkeypatch.setattr(settings, "ENV", "production")                  # no SMTP_HOST
+    r = client.post("/api/v1/setup", json={"code": code, "email": EMAIL})
+    assert r.status_code == 503 and "SMTP" in r.json()["detail"]
+    assert _users() == []
+
+
+def test_no_database_lock_is_held_while_the_email_is_sent(client, capsys, monkeypatch, fresh_db):
+    """Plan change (d): save, THEN send. On SQLite a write transaction locks
+    the whole database - every other writer (beacon events, webhooks) would
+    wait for the mail server."""
+    code = _start(capsys)
+    other = create_engine(fresh_db.url, connect_args={"timeout": 0.2})
+    real_save, seen = outbox.save, []
+
+    def save(msg):
+        with other.begin() as c:        # another writer, while the mail goes out
+            c.execute(text("UPDATE setup_codes SET failed_attempts = failed_attempts"))
+            seen.append(c.execute(text("SELECT count(*) FROM users")).scalar())
+        return real_save(msg)
+    monkeypatch.setattr(outbox, "save", save)
+    try:
+        assert client.post("/api/v1/setup", json={"code": code, "email": EMAIL}).status_code == 202
+    finally:
+        other.dispose()
+    assert seen == [1]                  # and the pending account was already saved
+
+
+# --- once set up ------------------------------------------------------------
+def test_setup_is_closed_once_a_super_admin_is_active(client, capsys):
+    code = _start(capsys)
+    _activate_super_admin()
+    assert client.get("/api/v1/setup/status").json() == {"needed": False}
+    assert client.post("/api/v1/setup", json={"code": code, "email": "x@acme.test"}).status_code == 404
+    setup.on_startup()
+    assert CODE.findall(capsys.readouterr().out) == []
+    with _db() as db:
+        assert db.get(m.SetupCode, m.SETUP_CODE_ROW) is None          # dead forever
+
+
+def test_setup_needs_no_login_but_is_open_only_while_needed(client):
+    assert client.post("/api/v1/setup", json={"code": "2222-2222-2222-2222",
+                                             "email": EMAIL}).status_code == 404    # no code yet
+
+
+# --- recovery (Q5) -----------------------------------------------------------
+def test_recovery_prints_a_one_hour_code_for_a_replacement_super_admin(client, capsys):
+    _activate_super_admin("lost@acme.test")
+    assert admin_recovery.main([]) == 0
+    code, = CODE.findall(capsys.readouterr().out)
+    with _db() as db:
+        row = db.get(m.SetupCode, m.SETUP_CODE_ROW)
+        assert row.purpose == m.SetupPurpose.recovery
+        assert row.expires_at - row.created_at == timedelta(hours=1)
+    assert client.get("/api/v1/setup/status").json() == {"needed": True}
+    r = client.post("/api/v1/setup", json={"code": code, "email": "new-owner@acme.test"})
+    assert r.status_code == 202
+    assert [(u[0], u[2]) for u in _users()] == [("lost@acme.test", m.UserStatus.active),
+                                                ("new-owner@acme.test", m.UserStatus.invited)]
+    assert link_token(sent_mail("new-owner@acme.test")[0])
+    assert _audit("recovery_code_issued") == [(None, "server-console", None)]
+    assert _audit("recovery_started") == [(None, "setup-code", {"email": "new-owner@acme.test"})]
+
+
+def test_a_recovery_code_dies_after_an_hour(client, capsys):
+    _activate_super_admin("lost@acme.test")
+    admin_recovery.main([])
+    code, = CODE.findall(capsys.readouterr().out)
+    with _db() as db:
+        row = db.get(m.SetupCode, m.SETUP_CODE_ROW)
+        row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.commit()
+    assert client.get("/api/v1/setup/status").json() == {"needed": False}
+    assert client.post("/api/v1/setup", json={"code": code, "email": "n@acme.test"}).status_code == 404
+    setup.on_startup()                                          # and startup clears it
+    with _db() as db:
+        assert db.get(m.SetupCode, m.SETUP_CODE_ROW) is None
+
+
+def test_ten_wrong_recovery_codes_end_the_recovery(client, capsys):
+    _activate_super_admin("lost@acme.test")
+    admin_recovery.main([])
+    code, = CODE.findall(capsys.readouterr().out)
+    for _ in range(setup.MAX_FAILURES):
+        client.post("/api/v1/setup", json={"code": "2222-2222-2222-2222", "email": EMAIL})
+    assert CODE.findall(capsys.readouterr().out) == []           # no new code is printed
+    assert client.post("/api/v1/setup", json={"code": code, "email": EMAIL}).status_code == 404
+
+
+def test_recovery_needs_an_active_super_admin(client, capsys):
+    assert admin_recovery.main([]) == 1
+    out = capsys.readouterr().out
+    assert CODE.findall(out) == [] and "setup code" in out

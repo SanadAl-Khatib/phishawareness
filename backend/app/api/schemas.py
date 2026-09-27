@@ -459,3 +459,19 @@ class GoPhishSyncResult(BaseModel):
     events_ingested: int
     skipped_existing: int
     details: list = []
+
+
+# --- first-run setup and recovery (Phase 5b-1) -----------------------------
+class SetupStatus(BaseModel):
+    needed: bool           # show the setup screen (no super admin yet, or a recovery)
+
+
+class SetupStart(BaseModel):
+    code: str = Field(max_length=64)
+    email: str = Field(max_length=320)
+
+
+class SetupStarted(BaseModel):
+    sent_to: str
+    expires_hours: int
+    outbox: bool           # development: the email is in the dev outbox, not sent

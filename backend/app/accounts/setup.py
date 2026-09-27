@@ -1,0 +1,183 @@
+"""First-run setup and super-administrator recovery (Phase 5b-1, audit N6;
+decisions C and H; Gate 1 Q5).
+
+While no ACTIVE super administrator exists, every start of the server prints a
+new one-time SETUP CODE on the server console - stdout only, never the
+application log (logs may be shipped elsewhere). Whoever can read the server
+console enters it in the console with the super administrator's email
+address: that creates the account (invited) and emails a setup link (24 h);
+setting a password through the link confirms the address, activates the
+account and closes setup for good.
+
+`python -m app.admin_recovery`, run on the server, prints a RECOVERY CODE
+(1 hour) for a super administrator who lost their mailbox: the same screen
+with a NEW address; when that account is activated, the previous super
+administrator is disabled (there is one super administrator).
+
+Only the SHA-256 of a code is stored (80 random bits, so a hash is enough).
+Wrong codes are counted: after MAX_FAILURES a first-run code is replaced (and
+printed again), a recovery code ends the recovery.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import update
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.db import models as m
+from app.logging_config import get_logger
+from app.timeutil import as_utc
+
+log = get_logger(__name__)
+
+ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # 32 symbols: no 0/O, no 1/I
+LENGTH = 16                                     # 80 bits, shown as XXXX-XXXX-XXXX-XXXX
+MAX_FAILURES = 10
+RECOVERY_HOURS = 1
+ROW = m.SETUP_CODE_ROW
+
+
+class SetupClosed(Exception):
+    """No setup or recovery is open: the route answers as if it did not exist."""
+
+
+class WrongCode(Exception):
+    """The code does not match (the miss has been counted)."""
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _normalise(text) -> str | None:
+    """What the person typed, without spaces or dashes, in capitals - or None
+    if it cannot be a code at all."""
+    if not isinstance(text, str) or len(text) > 64:
+        return None
+    code = "".join(text.split()).replace("-", "").upper()
+    return code if len(code) == LENGTH and all(c in ALPHABET for c in code) else None
+
+
+def _hash(code: str) -> str:
+    return hashlib.sha256(code.encode("ascii")).hexdigest()
+
+
+def _display(code: str) -> str:
+    return "-".join(code[i:i + 4] for i in range(0, LENGTH, 4))
+
+
+def has_active_super_admin(db: Session) -> bool:
+    return db.query(m.User.id).filter(m.User.role == m.UserRole.super_admin,
+                                      m.User.status == m.UserStatus.active).first() is not None
+
+
+def open_code(db: Session, now: datetime | None = None) -> m.SetupCode | None:
+    """The code setup accepts right now, if any."""
+    row = db.get(m.SetupCode, ROW)
+    if row is None:
+        return None
+    if row.purpose == m.SetupPurpose.first_run:
+        return None if has_active_super_admin(db) else row
+    return row if row.expires_at and as_utc(row.expires_at) > (now or _now()) else None
+
+
+def is_needed(db: Session) -> bool:
+    """Should the console show the setup screen?"""
+    return not has_active_super_admin(db) or open_code(db) is not None
+
+
+def issue(db: Session, purpose: m.SetupPurpose, now: datetime | None = None) -> str:
+    """A new code (replacing any other) in the caller's transaction; returns
+    it for announce() - it is never stored or logged."""
+    now = now or _now()
+    code = "".join(secrets.choice(ALPHABET) for _ in range(LENGTH))
+    old = db.get(m.SetupCode, ROW)
+    if old is not None:
+        db.delete(old)
+        db.flush()
+    db.add(m.SetupCode(
+        id=ROW, purpose=purpose, code_hash=_hash(code), created_at=now, failed_attempts=0,
+        expires_at=now + timedelta(hours=RECOVERY_HOURS)
+        if purpose == m.SetupPurpose.recovery else None))
+    db.flush()
+    return _display(code)
+
+
+def announce(code: str, purpose: m.SetupPurpose) -> None:
+    """Print the code on the server console (stdout), never into the log."""
+    console = settings.CONSOLE_URL
+    if purpose == m.SetupPurpose.recovery:
+        lines = ["PhishAwareness - super administrator RECOVERY",
+                 f"Recovery code:  {code}   (valid for {RECOVERY_HOURS} hour)",
+                 f"Open {console} and enter it with the NEW administrator's email",
+                 "address. When that account is set up, the current super",
+                 "administrator is disabled. Keep this code private."]
+    else:
+        lines = ["PhishAwareness - first-run setup",
+                 f"Setup code:  {code}",
+                 f"Open {console} and enter it with the email address of the",
+                 "super administrator. It works until that account is set up;",
+                 "every restart prints a new one. Keep this code private."]
+    rule = "=" * 70
+    print("\n".join(["", rule, *(" " + line for line in lines), rule, ""]), flush=True)
+
+
+def on_startup() -> None:
+    """At every start: a new first-run code while no super administrator is
+    active; otherwise remove a first-run or expired recovery code."""
+    from app.db.base import SessionLocal
+    with SessionLocal() as db:
+        if not has_active_super_admin(db):
+            code = issue(db, m.SetupPurpose.first_run)
+            db.commit()
+            announce(code, m.SetupPurpose.first_run)
+            log.warning("no super administrator yet: the setup code is printed on the "
+                        "server console")
+            return
+        row = db.get(m.SetupCode, ROW)
+        if row is not None and open_code(db) is None:
+            db.delete(row)
+            db.commit()
+
+
+def check(db: Session, typed, now: datetime | None = None) -> m.SetupCode:
+    """The open code if `typed` matches it. A miss is counted (and committed:
+    the request then fails); after MAX_FAILURES a first-run code is replaced
+    and printed again, a recovery code ends the recovery."""
+    now = now or _now()
+    row = open_code(db, now)
+    if row is None:
+        raise SetupClosed()
+    given = _normalise(typed)
+    if given is not None and hmac.compare_digest(_hash(given), row.code_hash):
+        return row
+    db.execute(update(m.SetupCode).where(m.SetupCode.id == ROW)
+               .values(failed_attempts=m.SetupCode.failed_attempts + 1))
+    db.refresh(row)
+    if row.failed_attempts < MAX_FAILURES:
+        db.commit()
+    elif row.purpose == m.SetupPurpose.first_run:
+        code = issue(db, m.SetupPurpose.first_run, now)
+        db.commit()
+        announce(code, m.SetupPurpose.first_run)
+        log.warning("%d wrong setup codes: a new code is printed on the server console",
+                    MAX_FAILURES)
+    else:
+        db.delete(row)
+        db.commit()
+        log.warning("%d wrong recovery codes: the recovery was ended - run "
+                    "python -m app.admin_recovery again", MAX_FAILURES)
+    raise WrongCode()
+
+
+def close(db: Session) -> None:
+    """The super administrator is active: no code is accepted any more (in the
+    caller's transaction)."""
+    row = db.get(m.SetupCode, ROW)
+    if row is not None:
+        db.delete(row)

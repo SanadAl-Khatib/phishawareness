@@ -27,6 +27,7 @@ from app.api.routes_auth import router as auth_router
 from app.api.routes_dashboard import router as dashboard_router
 from app.api.routes_dev import router as dev_router
 from app.api.routes_portal import router as portal_router
+from app.api.routes_setup import router as setup_router
 from app.api.security_headers import SecurityHeadersMiddleware
 from app.config import settings
 from app.integrations.beacon import router as beacon_router
@@ -51,6 +52,10 @@ async def lifespan(app: FastAPI):
     if not settings.USE_ALEMBIC:
         from app.db.migrate import migrate_to_head
         migrate_to_head()
+    # no super administrator yet: print the one-time setup code on this
+    # console (app/accounts/setup.py); otherwise retire any leftover code
+    from app.accounts.setup import on_startup as setup_on_startup
+    setup_on_startup()
     yield
     # queued account email (forgot-password notes) would die with the
     # process: give the background sender a moment to finish
@@ -107,6 +112,7 @@ def health():
 
 
 app.include_router(auth_router)
+app.include_router(setup_router)
 app.include_router(api_router)
 app.include_router(dashboard_router)
 app.include_router(manage_router)
