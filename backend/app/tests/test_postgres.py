@@ -133,3 +133,54 @@ def test_startup_migration_is_a_no_op_on_an_upgraded_database():
     assert migrate_to_head(base.engine) == "upgraded"
     with base.engine.connect() as c:
         assert c.execute(text("SELECT count(*) FROM alembic_version")).scalar() == 1
+
+
+def test_a_database_built_by_main_is_converted_on_postgres():
+    """The legacy conversion's Postgres branches (NOT VALID foreign key, DDL
+    limits, advisory lock) on a database exactly as main's (cb5707f)
+    create_all built it - frozen DDL - in a scratch schema of the CI
+    database. Converted, stamped, then upgraded like any other."""
+    from pathlib import Path
+
+    from sqlalchemy import inspect, text
+
+    from app.db import legacy_schema
+    from app.db.migrate import migrate_to_head
+    sql = (Path(__file__).parent / "fixtures" / "legacy_main_postgresql.sql").read_text(
+        encoding="utf-8")
+    sql = "\n".join(ln for ln in sql.splitlines() if not ln.startswith("--"))
+    schema = "legacy_conversion_ci"
+    opts = base.engine_options(PG)
+    options = (opts["connect_args"].get("options", "") + f" -c search_path={schema}").strip()
+    opts["connect_args"] = {**opts["connect_args"], "options": options}
+    eng = create_engine(PG, **opts)
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    try:
+        with eng.begin() as c:
+            for stmt in (s.strip() for s in sql.split(";")):
+                if stmt:
+                    c.exec_driver_sql(stmt)
+            c.execute(text("INSERT INTO tenants (id, name, created_at) VALUES ('t1', 'L', now())"))
+            for eid, email, created in (("e-old", "Ann@Acme.test", "2026-01-01"),
+                                        ("e-new", "ann@acme.test", "2026-02-01")):
+                c.execute(text(
+                    "INSERT INTO employees (id, tenant_id, full_name, email, department, "
+                    "job_title, created_at, needs_inperson_awareness) VALUES (:id, 't1', 'Ann', "
+                    ":email, 'IT', 'Dev', :created, false)"),
+                    {"id": eid, "email": email, "created": created})
+            c.execute(text("INSERT INTO audit_log (id, tenant_id, action, created_at) "
+                           "VALUES ('a1', 't-gone', 'x', now())"))
+        assert "alembic_version" not in inspect(eng).get_table_names()
+        assert migrate_to_head(eng) == "converted"
+        with eng.connect() as c:
+            assert legacy_schema.differences(c) == []
+            assert c.execute(text("SELECT count(*) FROM alembic_version")).scalar() == 1
+            assert c.execute(text("SELECT id FROM employees")).scalars().all() == ["e-old"]
+            assert c.execute(text("SELECT tenant_id FROM audit_log WHERE id = 'a1'")).scalar() is None
+        assert migrate_to_head(eng) == "upgraded"
+    finally:
+        eng.dispose()
+        with base.engine.begin() as c:
+            c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))

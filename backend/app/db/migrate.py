@@ -3,9 +3,10 @@
 
 * An empty database, or one Alembic already manages: `upgrade head`.
 * A database built by the old create_all startup (tables, no
-  alembic_version): converted once - the frozen ensure_* helpers bring it
-  to the schema of LEGACY_BASELINE, which is stamped, then `upgrade head`
-  applies anything newer.
+  alembic_version): converted once - the tables it lacks are created as
+  they were at LEGACY_BASELINE (app.db.legacy_schema, frozen), the frozen
+  ensure_* helpers bring the rest to that schema, and only a database that
+  then matches it exactly is stamped; `upgrade head` applies anything newer.
 
 On Postgres a session advisory lock keeps two instances that start at the
 same time from migrating together; the second waits, then finds nothing
@@ -20,15 +21,12 @@ import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 
+# The head when the create_all startup path was retired, and its tables.
+from app.db.legacy_schema import LEGACY_BASELINE, LEGACY_TABLES  # noqa: F401
+
 log = logging.getLogger(__name__)
 
 BACKEND = Path(__file__).resolve().parents[2]
-# The head when the create_all startup path was retired: the ensure_* helpers
-# produce exactly this schema, and only these tables.
-LEGACY_BASELINE = "b4c5d6e7f8a9"
-LEGACY_TABLES = ("tenants", "company_profiles", "company_events", "employees", "campaigns",
-                 "campaign_targets", "beacon_pending", "interaction_events", "campaign_scores",
-                 "employee_scores", "users", "audit_log")
 _ADVISORY_KEY = 7_154_302_981          # arbitrary, fixed: "phishawareness schema"
 
 
@@ -41,15 +39,24 @@ def alembic_config(connection) -> Config:
 
 
 def _convert_legacy(engine) -> None:
+    """Bring a create_all database to LEGACY_BASELINE, or refuse. Missing
+    tables come from the frozen baseline, never from today's models: a
+    later migration that alters such a table would otherwise find its
+    change already made and fail on every start (database review)."""
+    from app.db import legacy_schema
     from app.db import maintenance as mt
-    from app.db import models  # noqa: F401  (registers the tables on Base.metadata)
-    from app.db.base import Base
-    Base.metadata.create_all(bind=engine,
-                             tables=[Base.metadata.tables[t] for t in LEGACY_TABLES])
+    legacy_schema.metadata.create_all(bind=engine)          # only the missing tables
     for step in (mt.ensure_roster_integrity, mt.ensure_recipient_binding,
                  mt.ensure_score_cache_unique, mt.ensure_audit_tenant_fk,
                  mt.ensure_employee_lifecycle, mt.ensure_no_redundant_indexes):
         step(engine)
+    with engine.connect() as conn:
+        left = legacy_schema.differences(conn)
+    if left:
+        raise RuntimeError(
+            f"this database has no migration history and could not be brought to revision "
+            f"{LEGACY_BASELINE}, so it was not stamped. Still different: {left}")
+
 
 
 def migrate_to_head(engine=None) -> str:

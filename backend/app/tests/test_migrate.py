@@ -4,6 +4,7 @@ newest migration - an empty one, one Alembic manages, and (once) one built
 by the old create_all startup - so schema changes live in migrations only.
 """
 import os
+from pathlib import Path
 
 os.environ["DATABASE_URL"] = "sqlite://"
 
@@ -76,10 +77,6 @@ def test_foreign_keys_stay_enforced_on_the_connection_it_used(tmp_path):
         assert c.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
 
 
-def test_the_legacy_conversion_knows_every_baseline_table():
-    assert set(LEGACY_TABLES) <= set(base.Base.metadata.tables)
-
-
 def test_startup_migrates_the_database(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
@@ -91,3 +88,114 @@ def test_startup_migrates_the_database(tmp_path, monkeypatch):
     with TestClient(app):                           # runs the lifespan
         pass
     assert _revision(eng) == _head()
+
+
+# --- Phase 4 closing review: the legacy conversion ------------------------
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _statements(dialect: str) -> list[str]:
+    sql = (FIXTURES / f"legacy_main_{dialect}.sql").read_text(encoding="utf-8")
+    sql = "\n".join(ln for ln in sql.splitlines() if not ln.startswith("--"))
+    return [s.strip() for s in sql.split(";") if s.strip()]
+
+
+def _main_shaped(eng):
+    """A database exactly as main's (cb5707f) create_all startup built it -
+    from a frozen DDL fixture, never from today's code - with some rows the
+    conversion must keep or repair: two spellings of one address (merged
+    into the older record) and an audit row naming a deleted tenant."""
+    with eng.begin() as c:
+        for stmt in _statements("sqlite"):
+            c.exec_driver_sql(stmt)
+        c.execute(text("INSERT INTO tenants (id, name, created_at) "
+                       "VALUES ('t1', 'Legacy', '2026-01-01 00:00:00.000000')"))
+        for eid, email, created in (("e-old", "Ann@Acme.test", "2026-01-01"),
+                                    ("e-new", "ann@acme.test", "2026-02-01")):
+            c.execute(text(
+                "INSERT INTO employees (id, tenant_id, full_name, email, department, job_title,"
+                " created_at, needs_inperson_awareness) VALUES (:id, 't1', 'Ann', :email, 'IT',"
+                " 'Dev', :created, 0)"), {"id": eid, "email": email, "created": created})
+        c.execute(text("INSERT INTO audit_log (id, tenant_id, action, created_at) "
+                       "VALUES ('a1', 't-gone', 'x', '2026-01-01 00:00:00')"))
+
+
+def _schema(eng) -> dict:
+    """Everything a migration could trip over, per table (column order
+    aside: migrations append columns, create_all follows the model)."""
+    insp = inspect(eng)
+    out = {}
+    for t in sorted(set(insp.get_table_names()) - {"alembic_version"}):
+        out[t] = {
+            "columns": sorted((c["name"], str(c["type"]), c["nullable"], c.get("default"))
+                              for c in insp.get_columns(t)),
+            "pk": insp.get_pk_constraint(t)["constrained_columns"],
+            "fks": sorted((tuple(f["constrained_columns"]), f["referred_table"])
+                          for f in insp.get_foreign_keys(t)),
+            "indexes": sorted((i["name"], tuple(i["column_names"]), bool(i["unique"]))
+                              for i in insp.get_indexes(t)),
+            "uniques": sorted(tuple(u["column_names"]) for u in insp.get_unique_constraints(t)),
+        }
+    return out
+
+
+def test_the_frozen_baseline_is_exactly_what_the_migrations_build(tmp_path):
+    """The conversion creates missing tables from app.db.legacy_schema: it
+    must be the schema `alembic upgrade LEGACY_BASELINE` produces, so a
+    converted database continues through later migrations like any other."""
+    from app.db import legacy_schema
+    migrated = create_engine(f"sqlite:///{tmp_path / 'migrated.db'}")
+    with migrated.connect() as c:
+        command.upgrade(alembic_config(c), legacy_schema.LEGACY_BASELINE)
+        c.commit()
+        assert legacy_schema.differences(c) == []
+    frozen = create_engine(f"sqlite:///{tmp_path / 'frozen.db'}")
+    legacy_schema.metadata.create_all(frozen)
+    assert _schema(frozen) == _schema(migrated)
+    assert set(_schema(migrated)) == set(LEGACY_TABLES)
+
+
+def test_a_database_built_by_main_is_converted_with_its_data(tmp_path):
+    eng = _engine(tmp_path)
+    _main_shaped(eng)
+    assert migrate_to_head(eng) == "converted"
+    assert _revision(eng) == _head()
+    _no_drift(eng)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT name FROM tenants")).scalar() == "Legacy"
+        assert c.execute(text("SELECT id, email FROM employees")).all() == [
+            ("e-old", "ann@acme.test")]                      # merged into the oldest
+        assert c.execute(text("SELECT tenant_id FROM audit_log WHERE id = 'a1'")).scalar() is None
+        assert c.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+    assert migrate_to_head(eng) == "upgraded"
+
+
+def test_missing_tables_come_from_the_frozen_baseline_not_todays_models(tmp_path, monkeypatch):
+    """Database review: main's database has no beacon_pending. Built from
+    today's models, it would get any column a LATER migration adds - and
+    that migration then fails with "duplicate column" on every start."""
+    import sqlalchemy as sa
+    moved_on = sa.MetaData()
+    for table in base.Base.metadata.sorted_tables:
+        table.to_metadata(moved_on)
+    moved_on.tables["beacon_pending"].append_column(sa.Column("added_later", sa.Integer()))
+    monkeypatch.setattr(base.Base, "metadata", moved_on)     # a model changed after b4c5
+    eng = _engine(tmp_path)
+    _main_shaped(eng)
+    migrate_to_head(eng)
+    assert "added_later" not in {c["name"] for c in inspect(eng).get_columns("beacon_pending")}
+
+
+def test_a_database_the_conversion_cannot_match_is_not_stamped(tmp_path):
+    """Only a database that matches the baseline exactly is stamped;
+    anything else would fail later migrations in confusing ways."""
+    import pytest
+    eng = _engine(tmp_path)
+    _main_shaped(eng)
+    with eng.begin() as c:
+        c.exec_driver_sql("ALTER TABLE users DROP COLUMN department_scope")
+    with pytest.raises(RuntimeError, match="department_scope"):
+        migrate_to_head(eng)
+    assert "alembic_version" not in inspect(eng).get_table_names()
+
