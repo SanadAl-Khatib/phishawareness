@@ -116,3 +116,20 @@ def test_the_backend_restarts_after_a_failed_start():
     a database that is not ready) stops the backend; compose starts it
     again rather than leaving the service down."""
     assert _services()["backend"]["restart"] == "unless-stopped"
+
+
+def test_database_copies_and_journals_are_never_committed():
+    """Startup copies a SQLite database before migrating it (real people's
+    data) and SQLite's WAL mode keeps -wal/-shm files beside it."""
+    import shutil
+    import subprocess
+
+    import pytest
+    if not shutil.which("git"):
+        pytest.skip("git is not available")
+    repo = Path(__file__).resolve().parents[3]
+    for rel in ("backend/phishawareness.db", "backend/phishawareness.db.pre-b4c5d6e7f8a9.bak",
+                "backend/phishawareness.db-wal", "backend/phishawareness.db-shm",
+                "portal/portal.db-journal"):
+        run = subprocess.run(["git", "check-ignore", "-q", "--no-index", rel], cwd=repo)
+        assert run.returncode == 0, f"{rel} is not git-ignored"

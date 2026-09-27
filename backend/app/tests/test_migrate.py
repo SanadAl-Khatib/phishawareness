@@ -262,3 +262,95 @@ def test_migrations_run_under_the_ddl_limits(tmp_path, monkeypatch):
                         lambda conn: (seen.append(conn.dialect.name), real(conn)))
     migrate_to_head(_engine(tmp_path))
     assert seen == ["sqlite"]
+
+
+# --- SQLite: schema changes cannot be rolled back (database review) -------
+
+def _at_revision(tmp_path, rev):
+    eng = _engine(tmp_path)
+    with eng.connect() as c:
+        command.upgrade(alembic_config(c), rev)
+        c.commit()
+    with eng.begin() as c:
+        c.execute(text("INSERT INTO tenants (id, name, created_at) "
+                       "VALUES ('t1', 'Kept', '2026-01-01 00:00:00.000000')"))
+    return eng
+
+
+def _backup_of(tmp_path):
+    return tmp_path / f"app.db.pre-{_head()}.bak"
+
+
+def _read(path, sql):
+    import sqlite3
+    con = sqlite3.connect(path)
+    try:
+        return con.execute(sql).fetchall()
+    finally:
+        con.close()
+
+
+def test_a_sqlite_file_is_copied_before_migrations_change_it(tmp_path):
+    """pysqlite DDL is not transactional: a migration failing halfway leaves
+    half its changes, and every later start fails. A copy taken before any
+    change lets the operator put the database back."""
+    eng = _at_revision(tmp_path, "a3b4c5d6e7f8")
+    assert migrate_to_head(eng) == "upgraded"
+    bak = _backup_of(tmp_path)
+    assert _read(bak, "SELECT version_num FROM alembic_version") == [("a3b4c5d6e7f8",)]
+    assert _read(bak, "SELECT name FROM tenants") == [("Kept",)]
+
+
+def test_no_copy_when_nothing_changes(tmp_path):
+    eng = _engine(tmp_path)
+    migrate_to_head(eng)                          # empty: nothing to lose
+    migrate_to_head(eng)                          # at head: nothing to apply
+    assert not list(tmp_path.glob("*.bak"))
+
+
+def test_the_legacy_conversion_is_copied_first(tmp_path):
+    eng = _engine(tmp_path)
+    _main_shaped(eng)
+    migrate_to_head(eng)
+    assert _read(_backup_of(tmp_path), "SELECT count(*) FROM employees") == [(2,)]
+
+
+def test_a_failed_migration_names_the_copy_and_an_earlier_copy_is_kept(tmp_path, monkeypatch,
+                                                                      caplog):
+    """After a failed start the file may be half-migrated: the copy made
+    before the FIRST attempt is the good one, so a retry never replaces it."""
+    import pytest
+
+    import app.db.migrate as migrate
+    eng = _at_revision(tmp_path, "a3b4c5d6e7f8")
+
+    def fails_halfway(cfg, rev):
+        cfg.attributes["connection"].exec_driver_sql("DROP INDEX ix_employees_tenant_id")
+        raise RuntimeError("a migration failed")
+
+    monkeypatch.setattr(migrate.command, "upgrade", fails_halfway)
+    with pytest.raises(RuntimeError, match="a migration failed"):
+        migrate_to_head(eng)
+    bak = _backup_of(tmp_path)
+    assert str(bak) in caplog.text
+    first = bak.read_bytes()
+    with pytest.raises(Exception, match="no such index"):
+        migrate_to_head(eng)                      # half applied: every retry fails
+    assert bak.read_bytes() == first
+    assert ("ix_employees_tenant_id",) in _read(
+        bak, "SELECT name FROM sqlite_master WHERE type = 'index'")
+
+
+def test_rows_left_without_their_parent_are_reported_after_migrating(tmp_path, caplog):
+    """Migrations run with SQLite foreign keys off (batch table rebuilds):
+    afterwards any row pointing at a missing parent is reported."""
+    eng = _at_revision(tmp_path, "a3b4c5d6e7f8")
+    with eng.connect() as c:
+        c.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        c.execute(text("INSERT INTO campaigns (id, tenant_id, name, tier, attack_vector, status,"
+                       " created_at) VALUES ('c1', 't-gone', 'x', 1, 'link_only', 'draft',"
+                       " '2026-01-01 00:00:00')"))
+        c.commit()
+        c.exec_driver_sql("PRAGMA foreign_keys=ON")
+    migrate_to_head(eng)
+    assert "campaigns" in caplog.text and "missing" in caplog.text

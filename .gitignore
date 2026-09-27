@@ -4,6 +4,9 @@ __pycache__/
 .venv/
 venv/
 *.db
+# SQLite journals and the copies startup takes before migrating (real data)
+*.db-*
+*.db.*.bak
 .pytest_cache/
 .env
 
