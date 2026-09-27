@@ -1,0 +1,103 @@
+"""The console's account-link page (Phase 5b-1, decisions C and H): every
+setup, invite and reset link opens "choose your password". No login - the
+link is the proof, and each works once (app/accounts/links.py).
+
+* inspect: whose link it is (address, organisation, purpose), without using it;
+* complete: the password policy first (app/accounts/passwords.py - it may ask
+  Have I Been Pwned, so no transaction is open meanwhile), then ONE short
+  write: use the link, store the password, activate the account, confirm its
+  address (every link proves the mailbox), end its other links. A setup link
+  also closes setup and - after a recovery - disables the previous super
+  administrator. (Phase 6 adds the 2FA enrolment here, and a reset ends the
+  account's sessions.)
+Every unusable link, whatever the reason, gets the same 400.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.accounts import links, setup
+from app.accounts import passwords as policy
+from app.api import schemas as s
+from app.api.manage.common import _audit
+from app.api.security import hash_password
+from app.db import models as m
+from app.db.base import get_db
+
+router = APIRouter(prefix="/api/v1/account", tags=["account"])
+
+_DONE = {m.LinkPurpose.setup: "account_activated", m.LinkPurpose.invite: "account_activated",
+         m.LinkPurpose.reset: "password_reset"}
+
+
+def _invalid() -> HTTPException:
+    return HTTPException(400, links.LinkInvalid().args[0])
+
+
+def _owner(db: Session, link: m.AccountLink) -> m.User:
+    user = db.get(m.User, link.user_id)
+    if user is None or user.status == m.UserStatus.disabled:
+        raise _invalid()
+    return user
+
+
+def _organisation(db: Session, user: m.User) -> str | None:
+    tenant = db.get(m.Tenant, user.tenant_id) if user.tenant_id else None
+    return tenant.name if tenant else None
+
+
+@router.post("/link/inspect", response_model=s.LinkInfo)
+def inspect_link(body: s.LinkToken, db: Session = Depends(get_db)):
+    try:
+        link = links.find(db, body.token)
+    except links.LinkInvalid:
+        raise _invalid() from None
+    user = _owner(db, link)
+    return {"purpose": link.purpose.value, "email": user.email,
+            "organisation": _organisation(db, user), "expires_at": link.expires_at}
+
+
+@router.post("/link/complete", response_model=s.LinkCompleted)
+def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
+    try:
+        user = _owner(db, links.find(db, body.token))
+    except links.LinkInvalid:
+        raise _invalid() from None
+    user_id, email, org = user.id, user.email, _organisation(db, user)
+    db.rollback()                        # no transaction while the policy may call out
+    problems = policy.problems(body.password, email=email, org_name=org)
+    if problems:
+        raise HTTPException(422, {"password": problems})
+    now = datetime.now(timezone.utc)
+    try:
+        link = links.consume(db, body.token, now=now)
+        user = _owner(db, link)
+    except (links.LinkInvalid, HTTPException):
+        db.rollback()
+        raise _invalid() from None
+    if user.id != user_id:               # cannot happen: one link, one account
+        db.rollback()
+        raise _invalid()
+    user.password_hash = hash_password(policy.normalise(body.password))
+    user.status = m.UserStatus.active
+    if user.confirmed_at is None:
+        user.confirmed_at = now
+    links.revoke(db, user.id, now=now)   # its other unused links
+    if link.purpose == m.LinkPurpose.setup:
+        setup.close(db)
+        replaced = (db.query(m.User)
+                    .filter(m.User.role == m.UserRole.super_admin, m.User.id != user.id,
+                            m.User.status != m.UserStatus.disabled)
+                    .order_by(m.User.email).all())
+        for other in replaced:           # one super administrator (recovery)
+            other.status = m.UserStatus.disabled
+            links.revoke(db, other.id, now=now)
+        if replaced:
+            _audit(db, None, user.email, "super_admin_replaced",
+                   {"disabled": [other.email for other in replaced]})
+    _audit(db, user.tenant_id, user.email, _DONE[link.purpose], {"purpose": link.purpose.value})
+    db.commit()
+    return {"email": user.email, "purpose": link.purpose.value}

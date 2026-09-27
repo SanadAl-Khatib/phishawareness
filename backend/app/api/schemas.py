@@ -475,3 +475,25 @@ class SetupStarted(BaseModel):
     sent_to: str
     expires_hours: int
     outbox: bool           # development: the email is in the dev outbox, not sent
+
+
+# --- account links: the "set your password" page (Phase 5b-1) ---------------
+class LinkToken(BaseModel):
+    token: str = Field(max_length=256)
+
+
+class LinkInfo(BaseModel):
+    purpose: str                     # setup | invite | reset
+    email: str
+    organisation: Optional[str] = None
+    expires_at: datetime
+
+
+class LinkComplete(BaseModel):
+    token: str = Field(max_length=256)
+    password: str = Field(max_length=1024)
+
+
+class LinkCompleted(BaseModel):
+    email: str
+    purpose: str

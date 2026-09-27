@@ -23,6 +23,7 @@ from app.accounts.passwords import preload as preload_password_list
 from app.api.manage import router as manage_router
 from app.api.ratelimit import RateLimitMiddleware
 from app.api.routes import router as api_router
+from app.api.routes_account import router as account_router
 from app.api.routes_auth import router as auth_router
 from app.api.routes_dashboard import router as dashboard_router
 from app.api.routes_dev import router as dev_router
@@ -113,6 +114,7 @@ def health():
 
 app.include_router(auth_router)
 app.include_router(setup_router)
+app.include_router(account_router)
 app.include_router(api_router)
 app.include_router(dashboard_router)
 app.include_router(manage_router)

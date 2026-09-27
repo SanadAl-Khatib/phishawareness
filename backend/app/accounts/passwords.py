@@ -59,6 +59,12 @@ _ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm")  # keyboard letter rows
 _DIGIT_ROW = "1234567890"
 
 
+def normalise(password: str) -> str:
+    """The form a password is stored and checked in (NFKC, NIST 800-63B): the
+    same password typed with full-width letters or composed accents works."""
+    return unicodedata.normalize("NFKC", password)
+
+
 def fold(password: str) -> str:
     """The one comparison form (scripts/build_password_list.py uses the same)."""
     return unicodedata.normalize("NFKC", password).casefold()
