@@ -57,6 +57,11 @@ def _convert_legacy(bind) -> None:
     step then runs in its one transaction, so a refusal changes nothing."""
     from app.db import legacy_schema
     from app.db import maintenance as mt
+    if isinstance(bind, sa.engine.Connection):
+        # bounded lock waits from the first statement on (SET LOCAL: until the
+        # one commit) - CREATE TABLE ... REFERENCES tenants queues behind a
+        # long transaction on tenants and holds up every write to it meanwhile
+        mt.ddl_limits(bind)
     legacy_schema.metadata.create_all(bind=bind)            # only the missing tables
     for step in (mt.ensure_roster_integrity, mt.ensure_recipient_binding,
                  mt.ensure_score_cache_unique, mt.ensure_audit_tenant_fk,

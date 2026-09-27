@@ -417,3 +417,27 @@ def test_the_frozen_baseline_is_what_the_migrations_build_on_postgres():
             assert legacy_schema.differences(c) == []
     finally:
         _drop_schema(eng, schema)
+
+
+def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
+    """Focused re-review: in the one-transaction conversion the CREATE TABLE
+    step ran before any ddl_limits - no statement limit (migration_lock) and
+    no lock limit - so it could queue behind a long transaction on tenants
+    forever, holding up every write to tenants meanwhile."""
+    from app.db import legacy_schema
+    from app.db.migrate import migrate_to_head
+    seen = []
+    real = legacy_schema.metadata.create_all
+
+    def spy(bind, **kw):
+        seen.append(bind.exec_driver_sql("SHOW lock_timeout").scalar())
+        return real(bind=bind, **kw)
+
+    monkeypatch.setattr(legacy_schema.metadata, "create_all", spy)
+    schema = "legacy_bounded_ci"
+    eng = _main_shaped_schema(schema)
+    try:
+        assert migrate_to_head(eng) == "converted"
+        assert seen == ["10s"]
+    finally:
+        _drop_schema(eng, schema)
