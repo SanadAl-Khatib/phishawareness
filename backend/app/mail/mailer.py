@@ -113,7 +113,9 @@ def _transport() -> str:
     return "outbox"
 
 
-def _smtp_settings() -> tuple[str, int, str]:
+def _smtp_settings() -> tuple[str, int, str, ssl.SSLContext | None]:
+    """Host, port, TLS mode and the TLS context (None for mode none), or
+    MailNotConfigured - also for an SMTP_CA_FILE that cannot be used."""
     host, mode = settings.SMTP_HOST, settings.SMTP_TLS
     if mode not in _PORTS:
         raise MailNotConfigured(f"SMTP_TLS must be starttls, ssl or none, not {mode!r}")
@@ -121,7 +123,14 @@ def _smtp_settings() -> tuple[str, int, str]:
         raise MailNotConfigured(
             f"SMTP_TLS=none is only allowed for a relay on this machine, not {host}: "
             "account links would cross the network unencrypted - use starttls or ssl")
-    return host, settings.SMTP_PORT or _PORTS[mode], mode
+    context = None
+    if mode != "none":
+        try:  # verifies the chain and the host name; a CA file replaces the system store
+            context = ssl.create_default_context(cafile=settings.SMTP_CA_FILE or None)
+        except (OSError, ValueError) as exc:  # missing file, not PEM (ssl.SSLError is an OSError)
+            raise MailNotConfigured(
+                f"SMTP_CA_FILE {settings.SMTP_CA_FILE!r} cannot be used: {exc}") from None
+    return host, settings.SMTP_PORT or _PORTS[mode], mode, context
 
 
 def _sender() -> str:
@@ -165,9 +174,8 @@ def _reason(exc: Exception, to: str) -> str:
 
 
 def _deliver_smtp(msg: EmailMessage, kind: str) -> None:
-    host, port, mode = _smtp_settings()
+    host, port, mode, context = _smtp_settings()
     to = msg["To"]
-    context = ssl.create_default_context(cafile=settings.SMTP_CA_FILE or None)
     try:
         if mode == "ssl":
             conn = smtplib.SMTP_SSL(host, port, timeout=_TIMEOUT, context=context,
@@ -274,7 +282,7 @@ def log_configuration() -> None:
                      if settings.DEV_OUTBOX_VIEWER else
                      "set DEV_OUTBOX_VIEWER=1 to read it in a browser on this machine")
             return
-        host, port, mode = _smtp_settings()
+        host, port, mode, _ = _smtp_settings()
         log.info("mail: account email goes to %s:%s (%s) from %s", host, port, mode, _sender())
     except MailNotConfigured as exc:
         log.warning("mail: %s", exc)

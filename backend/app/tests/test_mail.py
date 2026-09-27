@@ -19,6 +19,7 @@ import email.policy  # noqa: E402
 import re  # noqa: E402
 import socket  # noqa: E402
 import socketserver  # noqa: E402
+import ssl  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 
@@ -165,9 +166,12 @@ def test_smtp_delivers_whenever_a_host_is_set(monkeypatch, mail_env, smtp_server
 # --- TLS modes (no certificate here: the network class is replaced) --------
 class _FakeSMTP:
     calls: list = []
+    contexts: list = []
 
     def __init__(self, host, port, timeout=None, context=None, local_hostname=None):
         type(self).calls.append(("connect", type(self).__name__, host, port, context is not None))
+        if context is not None:
+            _FakeSMTP.contexts.append(context)
 
     def __enter__(self):
         return self
@@ -177,6 +181,7 @@ class _FakeSMTP:
 
     def starttls(self, context=None):
         type(self).calls.append(("starttls", context is not None))
+        _FakeSMTP.contexts.append(context)
 
     def login(self, user, password):
         type(self).calls.append(("login", user, password))
@@ -192,7 +197,7 @@ class _FakeSMTP_SSL(_FakeSMTP):
 
 @pytest.fixture
 def fake_smtp(monkeypatch):
-    _FakeSMTP.calls = []
+    _FakeSMTP.calls, _FakeSMTP.contexts = [], []
     monkeypatch.setattr(mailer.smtplib, "SMTP", _FakeSMTP)
     monkeypatch.setattr(mailer.smtplib, "SMTP_SSL", _FakeSMTP_SSL)
     monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.test")
@@ -235,6 +240,54 @@ def test_bad_smtp_settings_are_configuration_errors(monkeypatch, fake_smtp, name
     with pytest.raises(MailNotConfigured):
         send(_invite())
     assert fake_smtp == []
+
+
+def _verifies(context) -> bool:
+    return context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+
+@pytest.mark.parametrize("mode", ["starttls", "ssl"])
+def test_the_server_certificate_is_always_verified(monkeypatch, fake_smtp, mode):
+    """.env.example promises it: the context TLS runs with checks the
+    certificate chain AND the host name."""
+    monkeypatch.setattr(settings, "SMTP_TLS", mode)
+    send(_invite())
+    assert _FakeSMTP.contexts and all(_verifies(c) for c in _FakeSMTP.contexts)
+
+
+def test_a_server_without_starttls_never_sees_the_password_or_the_message(monkeypatch, mail_env,
+                                                                          smtp_server):
+    """The test server offers no STARTTLS: with SMTP_TLS=starttls the
+    conversation stops after EHLO - no downgrade to plain text."""
+    monkeypatch.setattr(settings, "SMTP_TLS", "starttls")
+    monkeypatch.setattr(settings, "SMTP_USER", "mailer")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "s3cret")
+    with pytest.raises(MailDeliveryError):
+        send(_invite())
+    sent = " ".join(smtp_server.commands).upper()
+    assert "AUTH" not in sent and "MAIL FROM" not in sent and "DATA" not in sent
+    assert "S3CRET" not in sent and smtp_server.messages == []
+
+
+@pytest.mark.parametrize("content", [None, b"this is not a certificate\n"])
+def test_a_bad_ca_file_is_a_configuration_error(monkeypatch, fake_smtp, tmp_path, content):
+    """Code review M1: it used to escape send() as FileNotFoundError/SSLError."""
+    ca = tmp_path / "company-ca.pem"
+    if content is not None:
+        ca.write_bytes(content)
+    monkeypatch.setattr(settings, "SMTP_CA_FILE", str(ca))
+    with pytest.raises(MailNotConfigured, match="SMTP_CA_FILE"):
+        send(_invite())
+    assert fake_smtp == []
+    warned = []
+    monkeypatch.setattr(mailer.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
+    mailer.log_configuration()
+    assert any("SMTP_CA_FILE" in w for w in warned)
+
+
+def test_a_relay_on_this_machine_needs_no_ca_file(monkeypatch, mail_env, smtp_server, tmp_path):
+    monkeypatch.setattr(settings, "SMTP_CA_FILE", str(tmp_path / "missing.pem"))
+    assert send(_invite()) == "smtp" and len(smtp_server.messages) == 1
 
 
 # --- failures are raised, never swallowed ---------------------------------
