@@ -396,3 +396,24 @@ def test_a_refused_conversion_changes_nothing_on_postgres():
     finally:
         _drop_schema(eng, schema)
 
+
+def test_the_frozen_baseline_is_what_the_migrations_build_on_postgres():
+    """legacy_schema against `alembic upgrade b4c5d6e7f8a9`, on Postgres too
+    (test_migrate.py checks SQLite)."""
+    from alembic import command
+    from sqlalchemy import text
+
+    from app.db import legacy_schema
+    from app.db.migrate import alembic_config
+    schema = "legacy_frozen_ci"
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    eng = create_engine(PG, connect_args={"options": f"-c search_path={schema}"})
+    try:
+        with eng.connect() as c:
+            command.upgrade(alembic_config(c), legacy_schema.LEGACY_BASELINE)
+            c.commit()
+            assert legacy_schema.differences(c) == []
+    finally:
+        _drop_schema(eng, schema)
