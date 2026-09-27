@@ -1,6 +1,7 @@
 """
-Lightweight per-IP rate limiting for login, the public landing-page beacon
-and the GoPhish webhook, each with its own budget. Fixed 60-second window,
+Lightweight per-IP rate limiting for login (with first-run setup and the
+account pages), the public landing-page beacon and the GoPhish webhook, each
+with its own budget. Fixed 60-second window,
 in-memory, dependency-free. On by default in production (login 60/min,
 audit M14), off elsewhere unless RATE_LIMIT_PER_MINUTE is set. Behind a
 reverse proxy, uvicorn must trust its X-Forwarded-For (FORWARDED_ALLOW_IPS),
@@ -22,7 +23,12 @@ from app.config import settings
 # interactively. A landing page fires several beacons per visit, often from
 # employees sharing one NAT address; GoPhish posts every webhook event from
 # its single address - so those budgets are far larger, but still bounded.
+# First-run setup and the account pages (links, "Forgot password?") share the
+# login budget: guessing a setup code, trying links and asking for resets all
+# count against the same per-address allowance as signing in (Phase 5b-1).
 GROUPS = (("/api/v1/auth/login", "login", 1),
+          ("/api/v1/setup", "login", 1),
+          ("/api/v1/account/", "login", 1),
           ("/api/v1/integrations/beacon/", "beacon", 10),
           ("/api/v1/integrations/gophish/", "webhook", 50))
 _PRUNE_AT = 10_000                     # tracked addresses before idle ones are dropped

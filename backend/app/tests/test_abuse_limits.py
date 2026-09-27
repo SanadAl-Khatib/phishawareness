@@ -191,3 +191,25 @@ def test_synthetic_seeding_is_the_super_admins(client):
         r = client.post("/api/v1/seed/synthetic", headers=headers_for(TestClient(app), tenant, role),
                         json={})
         assert r.status_code == 403, role
+
+
+def test_setup_and_the_account_pages_share_the_login_budget(client, monkeypatch):
+    # guessing setup codes, trying links and asking for resets all draw on the
+    # same per-address budget as signing in (Phase 5b-1)
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 5)
+    ratelimit._reset()
+    answers = [
+        client.post("/api/v1/setup", json={"code": "2222-2222-2222-2222", "email": "a@b.test"}),
+        client.get("/api/v1/setup/status"),
+        client.post("/api/v1/account/link/inspect", json={"token": "Z" * 43}),
+        client.post("/api/v1/account/forgot", json={"email": "a@b.test"}),
+        client.post("/api/v1/auth/login", data={"username": "x@y.z", "password": "n"}),
+    ]
+    assert 429 not in [r.status_code for r in answers]
+    for request in (lambda: client.post("/api/v1/account/link/complete",
+                                        json={"token": "Z" * 43, "password": "x"}),
+                    lambda: client.post("/api/v1/setup", json={"code": "x", "email": "a@b.test"}),
+                    lambda: client.post("/api/v1/auth/login",
+                                        data={"username": "x@y.z", "password": "n"})):
+        assert request().status_code == 429
+    assert client.get("/health").status_code == 200           # nothing else is limited
