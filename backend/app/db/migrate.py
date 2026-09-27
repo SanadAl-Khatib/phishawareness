@@ -11,7 +11,9 @@
 On Postgres a session advisory lock (migration_lock, also taken by the
 `alembic` command line) keeps two instances that start at the
 same time from migrating together; the second waits, then finds nothing
-to do. USE_ALEMBIC=1 skips all of this (an operator runs Alembic).
+to do. SQLite has no such lock: run ONE backend process per SQLite file (a
+second one starting at the same moment may fail its start). USE_ALEMBIC=1
+skips all of this (an operator runs Alembic).
 """
 from __future__ import annotations
 

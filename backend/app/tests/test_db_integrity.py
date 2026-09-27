@@ -367,10 +367,21 @@ def test_a_sqlite_file_waits_for_a_long_writer_and_lets_readers_through(tmp_path
     with eng.connect() as c:
         assert c.exec_driver_sql("PRAGMA busy_timeout").scalar() == 30000
         assert c.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
-    with eng.connect() as writer, eng.connect() as reader:
-        writer.exec_driver_sql("CREATE TABLE t (x INTEGER)")
-        writer.commit()
-        writer.exec_driver_sql("INSERT INTO t VALUES (1)")        # write lock held
-        assert reader.exec_driver_sql("SELECT count(*) FROM t").scalar() == 0
-        writer.rollback()
+    with eng.connect() as c:
+        c.exec_driver_sql("CREATE TABLE t (x INTEGER)")
+        c.commit()
     eng.dispose()
+    # a write commits while a read is in progress - in SQLite's default
+    # journal mode the writer would get "database is locked" (code review)
+    import sqlite3
+    path = str(tmp_path / "app.db")
+    reader = sqlite3.connect(path, timeout=0.5, isolation_level=None)
+    writer = sqlite3.connect(path, timeout=0.5, isolation_level=None)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM t").fetchone()
+        writer.execute("INSERT INTO t VALUES (1)")
+        assert reader.execute("SELECT count(*) FROM t").fetchone() == (0,)   # its snapshot
+    finally:
+        reader.close()
+        writer.close()

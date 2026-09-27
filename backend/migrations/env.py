@@ -22,7 +22,8 @@ if "connection" not in config.attributes:
     config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
 # Alembic's own logging setup is for the command line: at app startup
-# (app.db.migrate passes a connection) it would disable the app's loggers.
+# (app.db.migrate passes a connection) it would replace the root logger's
+# handlers and levels.
 if config.config_file_name is not None and "connection" not in config.attributes:
     # never silence loggers that already exist (the app's, when Alembic runs
     # in-process, e.g. from a script or a test)
