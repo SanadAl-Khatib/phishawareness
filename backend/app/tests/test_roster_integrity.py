@@ -38,7 +38,7 @@ base.SessionLocal.configure(bind=base.engine)
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 PREVIOUS_HEAD = "b8c9d0e1f2a3"     # the revision before one-employee-per-email
@@ -51,7 +51,7 @@ def client():
 
 
 def _tenant(client):
-    body = client.post("/api/v1/seed/synthetic",
+    body = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 5, "n_campaigns": 1, "seed": 11}).json()
     u = make_user(body["tenant_id"], "org_admin")
     tok = login(client, u)

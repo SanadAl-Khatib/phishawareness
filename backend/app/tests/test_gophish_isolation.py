@@ -32,7 +32,7 @@ from app.db.base import Base, init_db  # noqa: E402
 from app.integrations import gophish_admin as gpa  # noqa: E402
 from app.integrations import gophish_sync as gp  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 SERVER_URL = "https://gophish.internal:3333"
 SERVER_KEY = "server-wide-key"
@@ -154,7 +154,7 @@ def client():
 
 def _org(client, key=None):
     """A seeded tenant -> (tenant id, org_admin headers, operator headers)."""
-    body = client.post("/api/v1/seed/synthetic",
+    body = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 6, "n_campaigns": 1, "seed": 5}).json()
     tid = body["tenant_id"]
 

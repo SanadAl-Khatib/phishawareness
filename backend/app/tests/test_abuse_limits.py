@@ -35,6 +35,7 @@ from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.tests.accounts import seed_headers  # noqa: E402
 
 WEBHOOK = "/api/v1/integrations/gophish/webhook?tenant_id={}"
 BEACON = "/api/v1/integrations/beacon/events?tenant_id={}"
@@ -57,7 +58,7 @@ def shared_ingest_credentials(monkeypatch):
 
 
 def _tenant(client, **secrets):
-    tid = client.post("/api/v1/seed/synthetic",
+    tid = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                       json={"n_employees": 3, "n_campaigns": 1, "seed": 4}).json()["tenant_id"]
     if secrets:
         with Session(base.engine) as s:
@@ -167,9 +168,26 @@ def test_an_unknown_email_costs_a_password_hash_too(client, monkeypatch):
     {"n_employees": 0}, {"n_employees": 100_000}, {"n_campaigns": 0},
     {"n_campaigns": 10_000}, {"tenant_name": ""}, {"tenant_name": "x" * 201}])
 def test_synthetic_seeding_is_bounded(client, body):
-    assert client.post("/api/v1/seed/synthetic", json=body).status_code == 422
+    assert client.post("/api/v1/seed/synthetic", headers=seed_headers(), json=body).status_code == 422
 
 
-def test_synthetic_seeding_is_off_in_production(client, monkeypatch):
-    monkeypatch.setattr(settings, "ENV", "production")
-    assert client.post("/api/v1/seed/synthetic", json={}).status_code == 403
+@pytest.mark.parametrize("env", ["production", "staging", "prod", ""])
+def test_synthetic_seeding_exists_only_in_development(client, monkeypatch, env):
+    # an ALLOW-list (settings.is_development): staging and anything else too;
+    # even the super administrator gets a plain 404
+    monkeypatch.setattr(settings, "ENV", env)
+    for headers in (seed_headers(), {}):
+        assert client.post("/api/v1/seed/synthetic", headers=headers,
+                           json={}).status_code == 404
+
+
+def test_synthetic_seeding_is_the_super_admins(client):
+    from app.tests.accounts import headers_for
+    r = client.post("/api/v1/seed/synthetic", json={})                  # no login
+    assert r.status_code == 401
+    tenant = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
+                         json={"n_employees": 2, "n_campaigns": 1}).json()["tenant_id"]
+    for role in ("org_admin", "operator", "dept_viewer"):
+        r = client.post("/api/v1/seed/synthetic", headers=headers_for(TestClient(app), tenant, role),
+                        json={})
+        assert r.status_code == 403, role

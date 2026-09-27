@@ -25,7 +25,7 @@ base.SessionLocal.configure(bind=base.engine)
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -36,7 +36,7 @@ def client():
 
 def _org(client, seed=11):
     """A seeded tenant -> (tenant id, org_admin headers)."""
-    body = client.post("/api/v1/seed/synthetic",
+    body = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 5, "n_campaigns": 2, "seed": seed}).json()
     u = make_user(body["tenant_id"], "org_admin")
     tok = login(client, u)

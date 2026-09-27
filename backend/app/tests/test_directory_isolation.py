@@ -29,7 +29,7 @@ from app.db import models as m  # noqa: E402
 from app.db.base import Base, init_db  # noqa: E402
 from app.integrations import entra, ldap_dir  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 SERVER_LDAP = dict(LDAP_URI="ldaps://dc1.corp.local", LDAP_BIND_DN="cn=svc,dc=corp",
                    LDAP_BIND_PASSWORD="operator-ldap-pw", LDAP_BASE_DN="dc=corp")
@@ -111,7 +111,7 @@ def client():
 
 
 def _admin(client):
-    body = client.post("/api/v1/seed/synthetic",
+    body = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 4, "n_campaigns": 1, "seed": 21}).json()
     u = make_user(body["tenant_id"], "org_admin")
     tok = login(client, u)

@@ -41,7 +41,7 @@ base.SessionLocal.configure(bind=base.engine)
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 from app.tests.legacy import boot_like_the_old_startup  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -57,7 +57,7 @@ def client():
 
 
 def _tenant(client):
-    body = client.post("/api/v1/seed/synthetic",
+    body = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 3, "n_campaigns": 1, "seed": 21}).json()
     u = make_user(body["tenant_id"], "org_admin")
     tok = login(client, u)

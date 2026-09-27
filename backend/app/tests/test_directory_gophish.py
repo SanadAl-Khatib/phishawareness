@@ -29,7 +29,7 @@ from app.integrations import gophish_admin as gpa_mod  # noqa: E402
 from app.integrations import gophish_sync as gp_sync_mod  # noqa: E402
 from app.integrations import ldap_dir as ldap_mod  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -49,7 +49,7 @@ def any_integration_host(monkeypatch):
 
 
 def _seed(client, **kw):
-    return client.post("/api/v1/seed/synthetic",
+    return client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 12, "n_campaigns": 2, "seed": 3, **kw}).json()
 
 

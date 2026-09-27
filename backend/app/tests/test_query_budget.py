@@ -25,7 +25,7 @@ from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.integrations import entra  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -35,7 +35,7 @@ def client():
 
 
 def _org(client, **kw):
-    body = client.post("/api/v1/seed/synthetic",
+    body = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 12, "n_campaigns": 2, "seed": 41, **kw}).json()
     u = make_user(body["tenant_id"], "org_admin")
     tok = login(client, u)
@@ -146,9 +146,9 @@ def test_campaign_counts_stay_inside_the_callers_scope(client):
     department viewer's campaign numbers - targets included - cover only
     their own department's active people, as every dashboard aggregate
     should. Another organisation's campaigns stay out of reach."""
-    body = client.post("/api/v1/seed/synthetic",
+    body = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 30, "n_campaigns": 3, "seed": 43}).json()
-    other = client.post("/api/v1/seed/synthetic",
+    other = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                         json={"n_employees": 8, "n_campaigns": 2, "seed": 44}).json()
     tid = body["tenant_id"]
     hv, viewer = _login(client, body, "dept_viewer")

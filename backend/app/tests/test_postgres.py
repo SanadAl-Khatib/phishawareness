@@ -26,7 +26,7 @@ from app.db import models as m  # noqa: E402
 from app.main import app  # noqa: E402
 from app.tests import link_cases  # noqa: E402
 from app.tests import migration_cases as cases  # noqa: E402
-from app.tests.accounts import login, make_user  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -56,7 +56,7 @@ def client():
 
 
 def _org(client, **kw):
-    body = client.post("/api/v1/seed/synthetic",
+    body = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 20, "n_campaigns": 3, "seed": 71, **kw}).json()
     u = make_user(body["tenant_id"], "org_admin")
     tok = login(client, u)

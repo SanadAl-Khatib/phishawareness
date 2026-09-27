@@ -1,7 +1,7 @@
 """Console accounts for tests, made directly in the database.
 
-Tests used to sign in with the demo logins /seed/synthetic creates. Phase 5
-removes those (no demo logins, audit L8), so a test makes the account it
+Tests used to sign in with the demo logins /seed/synthetic created. Phase 5
+removed those (no demo logins, audit L8): a test makes the account it
 needs here - in whatever database the app is bound to right now
 (`base.SessionLocal`) - and signs in through the real login route. When
 sign-in gains a second step (Phase 6), this module changes, plus the tests
@@ -83,3 +83,17 @@ def link_token(message: dict) -> str:
     found = re.findall(r"#link=([A-Za-z0-9_-]{43})", message["body"])
     assert len(found) == 1, message["body"]
     return found[0]
+
+
+def seed_headers() -> dict:
+    """An Authorization header for the dev-only sample-data seed, which only a
+    super administrator may use (Phase 5b-1). The token is made directly - no
+    sign-in request, so no session cookie is left on anyone's test client."""
+    from app.api.security import create_access_token
+    user = make_user(None, "super_admin")
+    s = base.SessionLocal()
+    try:
+        token = create_access_token(s.get(m.User, user["id"]))
+    finally:
+        s.close()
+    return {"Authorization": f"Bearer {token}"}

@@ -95,8 +95,8 @@ class EmployeeScoreOut(BaseModel):
 
 
 class SeedRequest(BaseModel):
-    # Bounded (audit H13): the endpoint is unauthenticated outside production,
-    # and one request could otherwise generate an arbitrarily large tenant.
+    # Bounded (audit H13): one request could otherwise generate an
+    # arbitrarily large tenant (development only, super administrator only).
     n_employees: int = Field(60, ge=1, le=1000)
     n_campaigns: int = Field(8, ge=1, le=50)
     seed: Optional[int] = 42
@@ -113,7 +113,6 @@ class SeedResult(BaseModel):
     employees: int
     campaigns: int
     events: int
-    demo_users: list[dict] = Field(default_factory=list)
 
 
 # ============================================================

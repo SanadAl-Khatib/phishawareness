@@ -22,7 +22,7 @@ base.SessionLocal.configure(bind=base.engine)
 from app.config import settings  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -32,7 +32,7 @@ def client():
 
 
 def _seed(client):
-    return client.post("/api/v1/seed/synthetic",
+    return client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 4, "n_campaigns": 1, "seed": 5}).json()
 
 

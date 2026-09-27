@@ -24,7 +24,7 @@ base.SessionLocal.configure(bind=base.engine)
 from app.db import models as m  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login_with, make_user  # noqa: E402
+from app.tests.accounts import login_with, make_user, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -34,7 +34,7 @@ def client():
 
 
 def _seed(client, **kw):
-    r = client.post("/api/v1/seed/synthetic", json=kw)
+    r = client.post("/api/v1/seed/synthetic", headers=seed_headers(), json=kw)
     assert r.status_code == 200
     return r.json()
 
@@ -57,11 +57,15 @@ def test_health(client):
     assert r.status_code == 200 and r.json()["status"] == "ok"
 
 
-def test_seed_creates_demo_users(client):
+def test_seed_creates_sample_data_but_no_logins(client):
+    # no demo logins any more (audit L8, decision F): sample data only
     body = _seed(client, n_employees=40, n_campaigns=6, seed=7)
     assert body["employees"] == 40 and body["events"] > 0
-    roles = {u["role"] for u in body["demo_users"]}
-    assert {"org_admin", "operator", "dept_viewer"} <= roles
+    assert "demo_users" not in body and "password" not in str(body)
+    from app.db import models as m
+    from app.db.base import SessionLocal
+    with SessionLocal() as db:
+        assert db.query(m.User).filter_by(tenant_id=body["tenant_id"]).count() == 0
 
 
 def test_full_flow_with_auth(client):
