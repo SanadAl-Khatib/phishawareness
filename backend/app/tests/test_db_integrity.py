@@ -208,7 +208,8 @@ def test_postgres_engines_get_pool_and_statement_limits(monkeypatch):
     kw = base.engine_options("postgresql+psycopg2://u:p@db/x")
     assert kw["pool_size"] == 7 and kw["max_overflow"] == 3
     assert kw["connect_args"] == {"options": "-c statement_timeout=15000"}
-    assert base.engine_options("sqlite:///x.db")["connect_args"] == {"check_same_thread": False}
+    assert base.engine_options("sqlite:///x.db")["connect_args"] == {"check_same_thread": False,
+                                                               "timeout": 30}
 
 
 
@@ -352,4 +353,24 @@ def test_alembic_upgrade_drops_them_and_matches_the_models(tmp_path, monkeypatch
     command.upgrade(cfg, "head")
     assert present() == set()
     command.check(cfg)                                   # raises on any drift
+    eng.dispose()
+
+
+def test_a_sqlite_file_waits_for_a_long_writer_and_lets_readers_through(tmp_path):
+    """Database review (4b-2): a directory sync or CSV import holds SQLite's
+    write lock for its whole run (the roster lock); with the driver's 5 s
+    busy wait, webhook and beacon writes failed meanwhile. The app's SQLite
+    engine waits 30 s, and WAL mode lets readers read while a write runs."""
+    url = f"sqlite:///{(tmp_path / 'app.db').as_posix()}"
+    assert base.engine_options(url)["connect_args"]["timeout"] == 30
+    eng = create_engine(url, **base.engine_options(url))
+    with eng.connect() as c:
+        assert c.exec_driver_sql("PRAGMA busy_timeout").scalar() == 30000
+        assert c.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+    with eng.connect() as writer, eng.connect() as reader:
+        writer.exec_driver_sql("CREATE TABLE t (x INTEGER)")
+        writer.commit()
+        writer.exec_driver_sql("INSERT INTO t VALUES (1)")        # write lock held
+        assert reader.exec_driver_sql("SELECT count(*) FROM t").scalar() == 0
+        writer.rollback()
     eng.dispose()

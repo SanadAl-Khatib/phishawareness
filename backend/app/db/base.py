@@ -27,6 +27,10 @@ def _sqlite_foreign_keys(dbapi_conn, _record):
     if isinstance(dbapi_conn, sqlite3.Connection):
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA foreign_keys=ON")
+        # WAL: readers never wait for a writer (a directory sync or CSV import
+        # holds the write lock for its whole run). Kept by the file; an
+        # in-memory database answers "memory" and is unaffected.
+        cur.execute("PRAGMA journal_mode=WAL")
         cur.close()
 
 
@@ -34,7 +38,9 @@ def engine_options(url: str) -> dict:
     """create_engine() keyword arguments for this database URL. Postgres gets
     a bounded pool and a statement time limit (audit L6)."""
     if url.startswith("sqlite"):
-        return {"connect_args": {"check_same_thread": False},
+        # timeout: wait up to 30 s for SQLite's write lock (the driver's
+        # default is 5 s) - roster writers hold it for a whole sync or import
+        return {"connect_args": {"check_same_thread": False, "timeout": 30},
                 "pool_pre_ping": True, "future": True}
     connect_args = {}
     if settings.DB_STATEMENT_TIMEOUT_MS > 0 and url.startswith("postgresql"):
