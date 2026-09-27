@@ -117,6 +117,9 @@ class Settings:
     SMTP_FROM: str = os.getenv("SMTP_FROM", "").strip()
     MAIL_OUTBOX_DIR: str = os.getenv(
         "MAIL_OUTBOX_DIR", str(Path(__file__).resolve().parents[1] / "mail_outbox"))
+    # The outbox viewer (/dev/outbox) is off unless switched on here, and
+    # even then answers only in development, to a browser on this machine.
+    DEV_OUTBOX_VIEWER: bool = os.getenv("DEV_OUTBOX_VIEWER", "").lower() in ("1", "true", "yes")
 
     _DEV_SECRET = "dev-only-change-me"
     _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
@@ -131,7 +134,13 @@ class Settings:
         return self.ENCRYPTION_KEY == self._DEV_ENCRYPTION_KEY
 
     def is_production(self) -> bool:
-        return self.ENV.lower() in ("production", "prod")
+        return self.ENV.strip().lower() in ("production", "prod")
+
+    def is_development(self) -> bool:
+        """An explicitly named development environment. Development-only
+        conveniences that expose data (the mail outbox and its viewer) use
+        this allow-list, so "staging" or a typo never switches them on."""
+        return self.ENV.strip().lower() in ("development", "dev", "local", "test")
 
     def rate_limit(self) -> int:
         if self.RATE_LIMIT_PER_MINUTE is not None:

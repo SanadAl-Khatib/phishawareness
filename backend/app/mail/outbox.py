@@ -1,11 +1,11 @@
 """The dev outbox: account email kept as .eml files instead of sent.
 
-Used only outside production when SMTP_HOST is not set (mailer.py); save()
-refuses in production as well. Files are named <UTC time>-<random>.eml, so
+Used only in development when SMTP_HOST is not set (mailer.py); save()
+refuses anywhere else as well. Files are named <UTC time>-<random>.eml, so
 their names sort by age, and only the newest MAX_KEPT are kept. The folder
 (MAIL_OUTBOX_DIR, default backend/mail_outbox) is git-ignored. The messages
-hold live account links: the viewer (app/api/routes_dev.py) answers only on
-this machine and never in production.
+hold live account links: the viewer (app/api/routes_dev.py) is off unless
+DEV_OUTBOX_VIEWER=1 and answers only in development, on this machine.
 """
 from __future__ import annotations
 
@@ -30,8 +30,8 @@ def _folder() -> Path:
 
 def save(msg: EmailMessage) -> str:
     """Keep `msg` as <id>.eml; returns the id."""
-    if settings.is_production():
-        raise RuntimeError("the dev outbox is never used in production")
+    if not settings.is_development():
+        raise RuntimeError("the dev outbox is only used in development")
     folder = _folder()
     folder.mkdir(parents=True, exist_ok=True)
     mid = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{secrets.token_hex(4)}"

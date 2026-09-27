@@ -3,13 +3,20 @@
 In development without SMTP, setup/invite/reset messages land in the outbox
 instead of a mailbox; these pages let a developer read them - and open the
 one link - in a browser. They hold live account links, so every route
-answers 404, exactly like an unknown URL, in production and to any client
-that is not on this machine. Not part of the API schema.
+answers 404, exactly like an unknown URL, unless ALL of these hold:
+  * DEV_OUTBOX_VIEWER=1 and ENV names a development environment (allow-list);
+  * the connection comes from loopback and the Host header is a loopback
+    name - a DNS-rebinding page connects from loopback but sends its own Host;
+  * no proxy is involved: no X-Forwarded-*/Forwarded/X-Real-IP header (a
+    trusted X-Forwarded-For could make a remote visitor look local);
+  * a browser request is not from another site (Sec-Fetch-Site).
+The routes live outside /api, which the console's dev server proxies to
+this backend. Not part of the API schema.
 
     GET /dev/outbox              list (HTML)
     GET /dev/outbox/{id}         one message (HTML, its link clickable)
-    GET /api/v1/dev/outbox       list (JSON)
-    GET /api/v1/dev/outbox/{id}  one message (JSON)
+    GET /dev/api/outbox          list (JSON)
+    GET /dev/api/outbox/{id}     one message (JSON)
 """
 from __future__ import annotations
 
@@ -23,10 +30,27 @@ from app.config import settings
 from app.mail import outbox
 from app.mail.mailer import is_loopback_host
 
+_LOCAL_NAMES = {"localhost", "127.0.0.1", "[::1]"}
+_PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded",
+                  "x-real-ip")
+
+
+def _host_name(host: str) -> str:
+    """The Host header without its port: "[::1]:8000" -> "[::1]"."""
+    host = host.strip().lower()
+    if host.startswith("["):
+        return host[:host.find("]") + 1] if "]" in host else host
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
 
 def _local_development_only(request: Request) -> None:
-    host = request.client.host if request.client else ""
-    if settings.is_production() or not is_loopback_host(host):
+    h = request.headers
+    allowed = (settings.is_development() and settings.DEV_OUTBOX_VIEWER
+               and request.client is not None and is_loopback_host(request.client.host)
+               and _host_name(h.get("host", "")) in _LOCAL_NAMES
+               and not any(name in h for name in _PROXY_HEADERS)
+               and h.get("sec-fetch-site", "none") in ("none", "same-origin"))
+    if not allowed:
         raise HTTPException(404, "Not Found")
 
 
@@ -59,12 +83,12 @@ def _linkify(text: str) -> str:
     return "".join(out)
 
 
-@router.get("/api/v1/dev/outbox")
+@router.get("/dev/api/outbox")
 def outbox_list() -> list[dict]:
     return outbox.list_messages()
 
 
-@router.get("/api/v1/dev/outbox/{mid}")
+@router.get("/dev/api/outbox/{mid}")
 def outbox_message(mid: str) -> dict:
     return _message_or_404(mid)
 

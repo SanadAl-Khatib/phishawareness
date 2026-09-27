@@ -4,8 +4,10 @@ Where a message goes:
   * SMTP_HOST set (any environment): that SMTP server - STARTTLS (default)
     or implicit TLS; SMTP_TLS=none only to a relay on this machine, because
     setup/invite/reset links are as good as a password while they last.
-  * no SMTP_HOST, outside production: the dev outbox (.eml files, outbox.py).
-  * no SMTP_HOST in production: nothing - MailNotConfigured.
+  * no SMTP_HOST in development (settings.is_development()): the dev outbox
+    (.eml files, outbox.py).
+  * no SMTP_HOST anywhere else (production, staging...): nothing -
+    MailNotConfigured.
 A message the server does not accept raises MailDeliveryError (and is
 logged); it never falls back to the outbox, so the caller can tell the user.
 A bad recipient or a line break in a header raises InvalidMail before
@@ -94,10 +96,11 @@ def _mask(address: str) -> str:
 def _transport() -> str:
     if settings.SMTP_HOST:
         return "smtp"
-    if settings.is_production():
+    if not settings.is_development():
         raise MailNotConfigured(
             "SMTP_HOST is not set: PhishAwareness cannot send account email (invites, "
-            "password resets) in production - set the SMTP_* settings (see .env.example)")
+            f"password resets) outside development (ENV={settings.ENV!r}) - set the SMTP_* "
+            "settings (see .env.example)")
     return "outbox"
 
 
@@ -194,8 +197,11 @@ def log_configuration() -> None:
     """One startup line saying where account email goes (never the password)."""
     try:
         if _transport() == "outbox":
-            log.info("mail: no SMTP_HOST - account email is saved in the dev outbox %s "
-                     "(read it at /dev/outbox on this machine)", settings.MAIL_OUTBOX_DIR)
+            log.info("mail: no SMTP_HOST - account email is saved in the dev outbox %s (%s)",
+                     settings.MAIL_OUTBOX_DIR,
+                     "read it at http://localhost:8000/dev/outbox on this machine"
+                     if settings.DEV_OUTBOX_VIEWER else
+                     "set DEV_OUTBOX_VIEWER=1 to read it in a browser on this machine")
             return
         host, port, mode = _smtp_settings()
         log.info("mail: account email goes to %s:%s (%s) from %s", host, port, mode, _sender())

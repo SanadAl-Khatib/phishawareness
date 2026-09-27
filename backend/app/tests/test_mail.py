@@ -51,6 +51,7 @@ def mail_env(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "SMTP_PASSWORD", "")
     monkeypatch.setattr(settings, "SMTP_FROM", "")
     monkeypatch.setattr(settings, "MAIL_OUTBOX_DIR", str(tmp_path / "outbox"))
+    monkeypatch.setattr(settings, "DEV_OUTBOX_VIEWER", True)
     return tmp_path / "outbox"
 
 
@@ -333,18 +334,23 @@ def test_the_fixed_notice_text_itself_has_no_link():
 
 
 # --- dev outbox + viewer --------------------------------------------------
-def _local():
-    return TestClient(app, client=("127.0.0.1", 50000))
+def _local(**kw):
+    """A browser on this machine: loopback client, local Host header."""
+    return TestClient(app, client=("127.0.0.1", 50000), base_url="http://localhost:8000", **kw)
+
+
+def _viewer_paths(mid):
+    return ("/dev/api/outbox", f"/dev/api/outbox/{mid}", "/dev/outbox", f"/dev/outbox/{mid}")
 
 
 def test_outbox_viewer_lists_and_shows_messages_in_development(mail_env):
     mid = send(_invite(org="<script>alert(1)</script>"))
     c = _local()
-    listing = c.get("/api/v1/dev/outbox")
+    listing = c.get("/dev/api/outbox")
     assert listing.status_code == 200
     [row] = listing.json()
     assert row["id"] == mid and row["to"] == "new.person@corp.test"
-    one = c.get(f"/api/v1/dev/outbox/{mid}").json()
+    one = c.get(f"/dev/api/outbox/{mid}").json()
     assert one["body"].count(LINK) == 1 and one["to"] == "new.person@corp.test"
 
     page = c.get("/dev/outbox")
@@ -357,29 +363,97 @@ def test_outbox_viewer_lists_and_shows_messages_in_development(mail_env):
     assert "default-src 'none'" in detail.headers["content-security-policy"]
 
 
-def test_outbox_viewer_is_404_in_production(monkeypatch, mail_env):
+@pytest.mark.parametrize("env", ["production", "Production ", "staging", "prod", ""])
+def test_outbox_viewer_is_404_outside_development(monkeypatch, mail_env, env):
+    """Security review H1: an allow-list, not "anything but production"."""
     mid = send(_invite())
-    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "ENV", env)
     c = _local()
-    for path in ("/api/v1/dev/outbox", f"/api/v1/dev/outbox/{mid}", "/dev/outbox",
-                 f"/dev/outbox/{mid}"):
+    for path in _viewer_paths(mid):
         r = c.get(path)
         assert r.status_code == 404 and LINK not in r.text, path
 
 
+def test_outbox_viewer_is_off_unless_switched_on(monkeypatch, mail_env):
+    mid = send(_invite())
+    monkeypatch.setattr(settings, "DEV_OUTBOX_VIEWER", False)
+    for path in _viewer_paths(mid):
+        assert _local().get(path).status_code == 404, path
+
+
 def test_outbox_viewer_is_404_off_this_machine(mail_env):
     mid = send(_invite())
-    c = TestClient(app, client=("203.0.113.9", 50000))
-    for path in ("/api/v1/dev/outbox", f"/api/v1/dev/outbox/{mid}", "/dev/outbox",
-                 f"/dev/outbox/{mid}"):
+    c = TestClient(app, client=("203.0.113.9", 50000), base_url="http://localhost:8000")
+    for path in _viewer_paths(mid):
         assert c.get(path).status_code == 404, path
+
+
+@pytest.mark.parametrize("host", ["attacker.example:8000", "attacker.example", "127.0.0.1.nip.io",
+                                  "testserver", "192.168.1.5:5173"])
+def test_outbox_viewer_refuses_other_host_names(mail_env, host):
+    """DNS rebinding: a page on attacker.example whose name now points at
+    127.0.0.1 connects from loopback but still sends its own Host."""
+    mid = send(_invite())
+    for path in _viewer_paths(mid):
+        assert _local().get(path, headers={"Host": host}).status_code == 404, (host, path)
+
+
+@pytest.mark.parametrize("host", ["localhost:8000", "localhost", "127.0.0.1:8000", "[::1]:8000"])
+def test_outbox_viewer_answers_local_host_names(mail_env, host):
+    mid = send(_invite())
+    assert _local().get(f"/dev/outbox/{mid}", headers={"Host": host}).status_code == 200
+
+
+@pytest.mark.parametrize("header", [("X-Forwarded-For", "127.0.0.1"),
+                                    ("Forwarded", "for=127.0.0.1"),
+                                    ("X-Real-IP", "127.0.0.1"),
+                                    ("X-Forwarded-Host", "localhost")])
+def test_outbox_viewer_refuses_forwarded_requests(mail_env, header):
+    """A proxy on this machine (or a trusted X-Forwarded-For) must not make
+    a remote visitor look local."""
+    mid = send(_invite())
+    for path in _viewer_paths(mid):
+        assert _local().get(path, headers=dict([header])).status_code == 404, (header, path)
+
+
+@pytest.mark.parametrize("site,code", [("cross-site", 404), ("same-site", 404),
+                                       ("none", 200), ("same-origin", 200)])
+def test_outbox_viewer_refuses_requests_from_other_sites(mail_env, site, code):
+    mid = send(_invite())
+    assert _local().get(f"/dev/outbox/{mid}", headers={"Sec-Fetch-Site": site}).status_code == code
+
+
+def test_outbox_viewer_is_not_under_the_api_prefix(mail_env):
+    """The console's dev server proxies /api/* to the backend: the viewer
+    lives outside it, so that proxy never makes it reachable."""
+    mid = send(_invite())
+    assert _local().get("/api/v1/dev/outbox").status_code == 404
+    assert _local().get(f"/api/v1/dev/outbox/{mid}").status_code == 404
+    assert not any(p.startswith("/api") for p in _viewer_paths(mid))
+
+
+@pytest.mark.parametrize("env", ["production", " Production ", "staging", ""])
+def test_the_outbox_is_never_written_outside_development(monkeypatch, mail_env, env):
+    monkeypatch.setattr(settings, "ENV", env)
+    with pytest.raises(MailNotConfigured, match="SMTP_HOST"):
+        send(_invite())
+    with pytest.raises(RuntimeError):
+        outbox.save(mailer.build_message(_invite()))
+    assert _eml_files(mail_env) == []
+
+
+def test_env_is_read_without_surrounding_spaces(monkeypatch):
+    monkeypatch.setattr(settings, "ENV", " Production ")
+    assert settings.is_production() and not settings.is_development()
+    monkeypatch.setattr(settings, "ENV", "Development\n")
+    assert settings.is_development() and not settings.is_production()
 
 
 @pytest.mark.parametrize("mid", ["..%2F..%2Fconfig", "abc", "20260927T140000000000Z-zzzzzzzz",
                                  "20260927T140000000000Z-0123abcd"])
 def test_outbox_viewer_rejects_unknown_or_malformed_ids(mail_env, mid):
     send(_invite())
-    assert _local().get(f"/api/v1/dev/outbox/{mid}").status_code == 404
+    assert _local().get(f"/dev/api/outbox/{mid}").status_code == 404
     assert _local().get(f"/dev/outbox/{mid}").status_code == 404
 
 
@@ -390,7 +464,7 @@ def test_outbox_reads_only_its_own_files(mail_env, tmp_path):
     (tmp_path / "secret.eml").write_bytes(b"To: x@corp.test\nSubject: secret\n\nsecret\n")
     assert outbox.read("../secret") is None
     assert outbox.read("..\\secret") is None
-    assert _local().get("/api/v1/dev/outbox/..%5Csecret").status_code == 404
+    assert _local().get("/dev/api/outbox/..%5Csecret").status_code == 404
 
 
 def test_outbox_keeps_only_the_newest_messages(monkeypatch, mail_env):
