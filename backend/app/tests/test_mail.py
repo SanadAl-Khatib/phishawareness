@@ -313,6 +313,7 @@ def test_link_emails_carry_exactly_one_link(make, hours):
     "https://console.example.test@evil.example/", "https://good:pw@console.example.test/x",
     "https://evil.example\\@console.example.test/", "https://console.example.test/‮x",
     "https://console.example.test:99999/x", "https://[::1",
+    "https://console.example.test/account\\link",
 ])
 def test_a_link_must_be_one_url_on_the_console(link):
     with pytest.raises(InvalidMail):
@@ -373,8 +374,31 @@ def test_security_notices_contain_no_link():
     assert not URLISH.search(mail.body), URLISH.search(mail.body)
     assert not URLISH.search(mail.subject)
     assert "Security" in mail.body
-    assert "203.0.113.0/24" in mail.body and "Chrome/120.0.0.0" in mail.body
+    # every inner dot is defanged, IP addresses and versions included
+    assert "203[.]0[.]113[.]0/24" in mail.body and "Chrome/120[.]0[.]0[.]0" in mail.body
     assert mail.kind == "notice"
+
+
+# Anything a mail client could open: a dot (or look-alike) between two
+# non-spaces, a backslash (UNC path: Outlook opens \\host\share and sends
+# the user's NTLM hash), a scheme right before its address (tel:, https:),
+# and invisible/bidi format characters.
+STRICT = re.compile("(?<=[^\\s\\[])[.。．｡․﹒](?=[^\\s\\]])|\\\\"
+                    "|\\b[a-z][a-z0-9+.-]*:(?=\\S)"
+                    "|[​-‏‪-‮⁠-⁤­﻿]", re.IGNORECASE)
+
+
+@pytest.mark.parametrize("value", [
+    "\\\\203.0.113.5\\share", "203.0.113.5:8080/login", "\u0928\u092e\u0938\u094d\u0924\u0947.com/login",
+    "evil\u0301.com", "evil\u200b.com", "evil\u00ad.com", "i\u2764.ws", "evil\u2024com",
+    "evil\ufe52com", "evil\uff0ecom", "tel:+18005550100", "HTTPS://EVIL.EXAMPLE",
+    "moc.live\u202e", "sms:+18005550100", "evil\u2026com", "\u24d4vil.com",
+])
+def test_notice_values_are_defanged_for_mail_clients(value):
+    """Security review M1: each of these came through the first defanger."""
+    mail = templates.security_notice("op@corp.test", headline=value, facts=[("Note", value)])
+    for text in (mail.subject, mail.body):
+        assert not STRICT.search(text), (value, STRICT.search(text), text)
 
 
 def test_the_fixed_notice_text_itself_has_no_link():

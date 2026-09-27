@@ -10,6 +10,7 @@ neither add a header nor smuggle in text a mail client would make clickable.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
@@ -20,18 +21,31 @@ FOOTER = "--\nPhishAwareness account email. It was sent automatically; replies a
 ROLE_NAMES = {"super_admin": "super administrator", "org_admin": "organisation administrator",
               "operator": "operator", "dept_viewer": "department viewer"}
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]+")
-_WIDE_DOTS = str.maketrans({"。": ".", "．": ".", "｡": "."})
-_DOMAIN_DOT = re.compile(r"(?<=[\w-])\.(?=[^\W\d_])")  # evil.example, not 120.0 or 203.0
+# Dots that NFKC leaves alone but a mail client may still read as a dot.
+_DOT_LOOKALIKES = str.maketrans(dict.fromkeys(
+    "\u3002\uff61\u06d4\u0701\u0702\u2e33\u2e3c\ua60e", "."))
+_INNER_DOT = re.compile(r"(?<=\S)\.(?=\S)")
+_SCHEME = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*):(?=\S)")
 
 
 def _value(text, limit: int) -> str:
-    """One line, at most `limit` characters, nothing a mail client would
-    turn into a link: "https://evil.example" becomes "https[:]//evil[.]example"."""
-    v = " ".join(_CONTROL.sub(" ", str(text or "")).translate(_WIDE_DOTS).split())
+    """One line of plain text, at most `limit` characters before defanging,
+    that no mail client turns into something to open: compatibility forms
+    are folded first (NFKC: full-width dots, circled letters), invisible and
+    bidi format characters dropped, line breaks made spaces; then every dot
+    between two non-spaces becomes "[.]" (IP addresses and versions too), a
+    scheme glued to its address "https[:]//..." or "tel[:]+1...", and a
+    backslash "\u29f5" (Outlook opens UNC paths such as \\\\host\\share).
+    Callers still pass facts the system made (a browser family, an IP
+    prefix), never a raw User-Agent: phone numbers, for one, stay as typed."""
+    v = unicodedata.normalize("NFKC", str(text or ""))
+    v = "".join(" " if unicodedata.category(c) in ("Cc", "Zl", "Zp") else c
+                for c in v if unicodedata.category(c) != "Cf")
+    v = " ".join(v.translate(_DOT_LOOKALIKES).split())
     if len(v) > limit:
-        v = v[:limit - 1].rstrip() + "…"
-    return _DOMAIN_DOT.sub("[.]", v.replace("://", "[:]//"))
+        v = v[:limit - 1].rstrip() + "\u2026"
+    v = v.replace("\\", "\u29f5")
+    return _INNER_DOT.sub("[.]", _SCHEME.sub(r"\1[:]", v))
 
 
 def _origin(url: str) -> tuple:
