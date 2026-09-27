@@ -197,17 +197,17 @@ def test_a_waiting_instance_is_not_cancelled_by_the_statement_limit():
 
     from sqlalchemy import text
 
-    from app.db.migrate import _ADVISORY_KEY, migrate_to_head
+    from app.db.migrate import MIGRATION_LOCK_KEY, migrate_to_head
     opts = base.engine_options(PG)
     opts["connect_args"] = {"options": "-c statement_timeout=300"}
     eng = create_engine(PG, **{**opts, "pool_size": 1, "max_overflow": 0})
     holder = base.engine.connect()
-    holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _ADVISORY_KEY})
+    holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": MIGRATION_LOCK_KEY})
     holder.commit()
 
     def the_other_instance_finishes():
         time.sleep(1.5)
-        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _ADVISORY_KEY})
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": MIGRATION_LOCK_KEY})
         holder.commit()
         holder.close()
 
@@ -258,8 +258,45 @@ def test_a_failed_migration_reports_its_own_error_and_frees_the_lock(monkeypatch
     other = create_engine(PG, poolclass=NullPool)            # another instance
     try:
         with other.connect() as c:
-            k = {"k": migrate._ADVISORY_KEY}
+            k = {"k": migrate.MIGRATION_LOCK_KEY}
             assert c.execute(text("SELECT pg_try_advisory_lock(:k)"), k).scalar() is True
             c.execute(text("SELECT pg_advisory_unlock(:k)"), k)
     finally:
         other.dispose()
+
+
+def test_the_command_line_waits_for_the_migration_lock():
+    """Database review: `alembic upgrade head` (USE_ALEMBIC=1, an operator)
+    did not take the lock startup takes, so it could migrate alongside a
+    starting instance. It must wait for the lock like a second instance."""
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    from sqlalchemy import text
+
+    from app.db.migrate import MIGRATION_LOCK_KEY
+    k = {"k": MIGRATION_LOCK_KEY}
+    holder = base.engine.connect()
+    holder.execute(text("SELECT pg_advisory_lock(:k)"), k)
+    holder.commit()
+    cli = subprocess.Popen([sys.executable, "-m", "alembic", "upgrade", "head"],
+                           cwd=Path(__file__).resolve().parents[2],
+                           env={**os.environ, "DATABASE_URL": PG, "USE_ALEMBIC": "1"},
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        waiting = False
+        deadline = time.monotonic() + 60
+        while not waiting and cli.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.2)
+            with base.engine.connect() as c:
+                waiting = c.execute(text("SELECT count(*) FROM pg_locks WHERE "
+                                         "locktype = 'advisory' AND NOT granted")).scalar() > 0
+        assert waiting, "the command line did not wait for the migration lock"
+    finally:
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), k)
+        holder.commit()
+        holder.close()
+        out, _ = cli.communicate(timeout=120)
+    assert cli.returncode == 0, out[-2000:]

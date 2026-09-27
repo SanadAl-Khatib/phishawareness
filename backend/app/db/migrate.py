@@ -8,13 +8,15 @@
   ensure_* helpers bring the rest to that schema, and only a database that
   then matches it exactly is stamped; `upgrade head` applies anything newer.
 
-On Postgres a session advisory lock keeps two instances that start at the
+On Postgres a session advisory lock (migration_lock, also taken by the
+`alembic` command line) keeps two instances that start at the
 same time from migrating together; the second waits, then finds nothing
 to do. USE_ALEMBIC=1 skips all of this (an operator runs Alembic).
 """
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -27,7 +29,7 @@ from app.db.legacy_schema import LEGACY_BASELINE, LEGACY_TABLES  # noqa: F401
 log = logging.getLogger(__name__)
 
 BACKEND = Path(__file__).resolve().parents[2]
-_ADVISORY_KEY = 7_154_302_981          # arbitrary, fixed: "phishawareness schema"
+MIGRATION_LOCK_KEY = 7_154_302_981          # arbitrary, fixed: "phishawareness schema"
 
 
 def alembic_config(connection) -> Config:
@@ -64,45 +66,53 @@ def _has_history(conn) -> bool:
     return conn.execute(sa.text("SELECT count(*) FROM alembic_version")).scalar() > 0
 
 
+@contextmanager
+def migration_lock(conn):
+    """Postgres: one process migrates at a time - a session advisory lock on
+    `conn`, taken by startup and by the `alembic` command line (env.py)
+    alike; the others wait, then find nothing to do. A no-op elsewhere."""
+    if conn.dialect.name != "postgresql":
+        yield
+        return
+    # a pool connection carries the app's per-statement limit (audit L6):
+    # waiting for another instance's migration, or one long migration
+    # step, must not be cancelled by it
+    conn.execute(sa.text("SET statement_timeout = 0"))
+    conn.execute(sa.text("SELECT pg_advisory_lock(:k)"), {"k": MIGRATION_LOCK_KEY})
+    conn.commit()
+    try:
+        yield
+    finally:
+        # after a failure the transaction is aborted: unlocking in it would
+        # fail too and hide the real error
+        conn.rollback()
+        conn.execute(sa.text("SELECT pg_advisory_unlock(:k)"), {"k": MIGRATION_LOCK_KEY})
+        conn.execute(sa.text("RESET statement_timeout"))        # back to the app's limit
+        conn.commit()
+
+
 def migrate_to_head(engine=None) -> str:
     """Run at startup. Returns what it did: "upgraded" or "converted"."""
     if engine is None:
         from app.db import base
         engine = base.engine
-    postgres = engine.dialect.name == "postgresql"
-    with engine.connect() as conn:
-        if postgres:
-            # a pool connection carries the app's per-statement limit (audit
-            # L6): waiting for another instance's migration, or one long
-            # migration step, must not be cancelled by it
-            conn.execute(sa.text("SET statement_timeout = 0"))
-            conn.execute(sa.text("SELECT pg_advisory_lock(:k)"), {"k": _ADVISORY_KEY})
+    with engine.connect() as conn, migration_lock(conn):
+        tables = set(sa.inspect(conn).get_table_names())
+        legacy = bool(tables) and "alembic_version" not in tables
+        conn.commit()                  # end the read: the conversion writes elsewhere
+        cfg = alembic_config(conn)
+        if legacy:
+            log.warning("database has no migration history: bringing it to revision %s "
+                        "and stamping it (once)", LEGACY_BASELINE)
+            _convert_legacy(engine)
+            # two processes on one SQLite file (no advisory lock) can both
+            # get here: the second must not stamp over the first's revision
+            stamped = _has_history(conn)
             conn.commit()
-        try:
-            tables = set(sa.inspect(conn).get_table_names())
-            legacy = bool(tables) and "alembic_version" not in tables
-            conn.commit()                  # end the read: the conversion writes elsewhere
-            cfg = alembic_config(conn)
-            if legacy:
-                log.warning("database has no migration history: bringing it to revision %s "
-                            "and stamping it (once)", LEGACY_BASELINE)
-                _convert_legacy(engine)
-                # two processes on one SQLite file (no advisory lock) can both
-                # get here: the second must not stamp over the first's revision
-                stamped = _has_history(conn)
-                conn.commit()
-                if stamped:
-                    log.warning("another process converted the database meanwhile")
-                else:
-                    command.stamp(cfg, LEGACY_BASELINE)
-            command.upgrade(cfg, "head")
-            conn.commit()
-        finally:
-            if postgres:
-                # after a failure the transaction is aborted: unlocking in it
-                # would fail too and hide the real error
-                conn.rollback()
-                conn.execute(sa.text("SELECT pg_advisory_unlock(:k)"), {"k": _ADVISORY_KEY})
-                conn.execute(sa.text("RESET statement_timeout"))    # back to the app's limit
-                conn.commit()
+            if stamped:
+                log.warning("another process converted the database meanwhile")
+            else:
+                command.stamp(cfg, LEGACY_BASELINE)
+        command.upgrade(cfg, "head")
+        conn.commit()
     return "converted" if legacy else "upgraded"

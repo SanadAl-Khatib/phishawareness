@@ -68,12 +68,15 @@ def run_migrations_online() -> None:
     if connection is not None:        # startup (app.db.migrate) passes its own
         _run_on(connection)
         return
+    from app.db.migrate import migration_lock
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
-    with connectable.connect() as connection:
+    # the command line (USE_ALEMBIC=1) waits for a starting instance's
+    # migration like a second instance would (startup holds the lock itself)
+    with connectable.connect() as connection, migration_lock(connection):
         _run_on(connection)
 
 
