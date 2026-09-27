@@ -109,3 +109,10 @@ def test_backend_image_never_contains_local_data_or_environments():
                  ".env.example"]
     for rel in must_keep:
         assert not _docker_ignored(rel, patterns), rel
+
+
+def test_the_backend_restarts_after_a_failed_start():
+    """Database review: a startup migration that fails (a lock wait given up,
+    a database that is not ready) stops the backend; compose starts it
+    again rather than leaving the service down."""
+    assert _services()["backend"]["restart"] == "unless-stopped"

@@ -184,3 +184,57 @@ def test_a_database_built_by_main_is_converted_on_postgres():
         eng.dispose()
         with base.engine.begin() as c:
             c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+
+
+def test_a_waiting_instance_is_not_cancelled_by_the_statement_limit():
+    """Database review: startup migrated on a pool connection carrying the
+    app's statement_timeout (30 s), so a second instance waiting on the
+    migration lock was cancelled - and so was any longer migration step.
+    Here the limit is 300 ms and another instance holds the lock 1.5 s.
+    Afterwards the pooled connection has the app's limit back."""
+    import threading
+    import time
+
+    from sqlalchemy import text
+
+    from app.db.migrate import _ADVISORY_KEY, migrate_to_head
+    opts = base.engine_options(PG)
+    opts["connect_args"] = {"options": "-c statement_timeout=300"}
+    eng = create_engine(PG, **{**opts, "pool_size": 1, "max_overflow": 0})
+    holder = base.engine.connect()
+    holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _ADVISORY_KEY})
+    holder.commit()
+
+    def the_other_instance_finishes():
+        time.sleep(1.5)
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _ADVISORY_KEY})
+        holder.commit()
+        holder.close()
+
+    other = threading.Thread(target=the_other_instance_finishes)
+    other.start()
+    try:
+        assert migrate_to_head(eng) == "upgraded"
+        with eng.connect() as c:                       # the same pooled connection
+            assert c.execute(text("SHOW statement_timeout")).scalar() == "300ms"
+    finally:
+        other.join()
+        eng.dispose()
+
+
+def test_migrations_run_under_the_ddl_limits(monkeypatch):
+    """Inside the migration transaction: no statement limit, lock waits
+    bounded (env.py applies app.db.maintenance.ddl_limits)."""
+    from app.db import maintenance
+    from app.db.migrate import migrate_to_head
+    seen = []
+    real = maintenance.ddl_limits
+
+    def spy(conn):
+        real(conn)
+        seen.append((conn.in_transaction(), conn.exec_driver_sql("SHOW statement_timeout").scalar(),
+                     conn.exec_driver_sql("SHOW lock_timeout").scalar()))
+
+    monkeypatch.setattr(maintenance, "ddl_limits", spy)
+    migrate_to_head(base.engine)
+    assert seen == [(True, "0", "10s")]

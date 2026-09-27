@@ -248,3 +248,17 @@ def test_a_percent_sign_in_the_database_url_does_not_stop_startup(tmp_path, monk
                          capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stderr[-2000:]
     assert _revision(create_engine(cli_url)) == _head()
+
+
+def test_migrations_run_under_the_ddl_limits(tmp_path, monkeypatch):
+    """Database review: every migration run gets the same limits as the
+    ensure_* steps - no statement time limit, a bounded lock wait (on
+    Postgres, where test_postgres.py checks them in force; a no-op here) -
+    whether startup or the command line runs it."""
+    from app.db import maintenance
+    seen = []
+    real = maintenance.ddl_limits
+    monkeypatch.setattr(maintenance, "ddl_limits",
+                        lambda conn: (seen.append(conn.dialect.name), real(conn)))
+    migrate_to_head(_engine(tmp_path))
+    assert seen == ["sqlite"]

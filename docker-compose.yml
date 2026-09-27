@@ -23,6 +23,9 @@ services:
 
   backend:
     build: ./backend
+    # startup runs the migrations; if that fails (a lock wait given up, the
+    # database not ready yet) the process exits and compose starts it again
+    restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-phish}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-phishawareness}
       ENV: ${ENV:-development}

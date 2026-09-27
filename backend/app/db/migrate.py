@@ -72,6 +72,10 @@ def migrate_to_head(engine=None) -> str:
     postgres = engine.dialect.name == "postgresql"
     with engine.connect() as conn:
         if postgres:
+            # a pool connection carries the app's per-statement limit (audit
+            # L6): waiting for another instance's migration, or one long
+            # migration step, must not be cancelled by it
+            conn.execute(sa.text("SET statement_timeout = 0"))
             conn.execute(sa.text("SELECT pg_advisory_lock(:k)"), {"k": _ADVISORY_KEY})
             conn.commit()
         try:
@@ -96,5 +100,6 @@ def migrate_to_head(engine=None) -> str:
         finally:
             if postgres:
                 conn.execute(sa.text("SELECT pg_advisory_unlock(:k)"), {"k": _ADVISORY_KEY})
+                conn.execute(sa.text("RESET statement_timeout"))    # back to the app's limit
                 conn.commit()
     return "converted" if legacy else "upgraded"

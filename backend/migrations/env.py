@@ -10,7 +10,7 @@ from sqlalchemy import engine_from_config, pool
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.config import settings  # noqa: E402
-from app.db import models  # noqa: F401,E402  (register models on Base.metadata)
+from app.db import maintenance, models  # noqa: F401,E402  (models: registers the tables)
 from app.db.base import Base  # noqa: E402
 from app.db.types import render_migration_item  # noqa: E402
 
@@ -50,6 +50,9 @@ def _run_on(connection) -> None:
         context.configure(connection=connection, target_metadata=target_metadata,
                           render_as_batch=True, render_item=render_migration_item)
         with context.begin_transaction():
+            # Postgres: no statement time limit, lock waits bounded (a no-op
+            # on SQLite) - the same limits as the ensure_* steps
+            maintenance.ddl_limits(connection)
             context.run_migrations()
     finally:
         if sqlite:
