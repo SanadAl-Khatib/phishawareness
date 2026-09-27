@@ -251,3 +251,37 @@ def test_employees_filters_and_sorting(client):
     bad = client.get(f"/api/v1/tenants/{tid}/dashboard/employees",
                      params={"sort": "nope"}, headers=H)
     assert bad.status_code == 422
+
+
+def test_csv_event_import_does_no_database_work_on_the_event_loop(client):
+    """Code review (4b-2): the async events-CSV handler queried and wrote on
+    the event loop; behind a roster writer's SQLite write lock that is up
+    to 30 s of every other request stalled. The roster import already runs
+    its database work in a worker thread; this handler now does too."""
+    import asyncio
+
+    from sqlalchemy import event
+    body = _seed(client, n_employees=3, n_campaigns=1, seed=4)
+    tid = body["tenant_id"]
+    tok = _token(client, *_creds(body, "operator"))
+    cid = client.get(f"/api/v1/tenants/{tid}/manage/campaigns", headers=_auth(tok)).json()[0]["id"]
+    eid = client.get(f"/api/v1/tenants/{tid}/manage/employees", headers=_auth(tok)).json()[0]["id"]
+    on_loop = []
+
+    def note(_conn, _cur, statement, *_a, **_k):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        on_loop.append(" ".join(statement.split())[:60])
+
+    event.listen(base.engine, "before_cursor_execute", note)
+    try:
+        r = client.post(f"/api/v1/tenants/{tid}/events/csv",
+                        files={"file": ("e.csv", io.BytesIO(
+                            f"campaign_id,employee_id,event_type\n{cid},{eid},clicked\n".encode()),
+                            "text/csv")}, headers=_auth(tok))
+    finally:
+        event.remove(base.engine, "before_cursor_execute", note)
+    assert r.status_code == 200 and r.json()["ingested"] == 1
+    assert on_loop == []

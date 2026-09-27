@@ -17,6 +17,7 @@ import io
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.api import schemas as s
@@ -154,11 +155,16 @@ async def ingest_events_csv(tenant_id: str, file: UploadFile = File(...),
     `value`, `breached`, `occurred_at` are optional. Credential-like columns
     are rejected."""
     enforce_tenant(user, tenant_id)
-    if not db.query(m.Tenant).filter_by(id=tenant_id).first():
-        raise HTTPException(404, "tenant not found")
-
     from app.api.uploads import read_upload_capped
     raw = (await read_upload_capped(file)).decode("utf-8-sig", errors="replace")
+    # the database work runs in a worker thread: on SQLite it can wait for a
+    # roster writer's lock, which must never block the event loop
+    return await run_in_threadpool(_ingest_csv_rows, db, tenant_id, raw, user)
+
+
+def _ingest_csv_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.IngestResult:
+    if not db.query(m.Tenant).filter_by(id=tenant_id).first():
+        raise HTTPException(404, "tenant not found")
     reader = csv.DictReader(io.StringIO(raw))
     header_lower = {h.strip().lower() for h in (reader.fieldnames or [])}
     bad = header_lower & _FORBIDDEN_KEYS
