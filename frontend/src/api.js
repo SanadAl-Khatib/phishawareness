@@ -167,13 +167,6 @@ export const createOrganisation = (name, admin_email) =>
 export const seedSample = (n_employees = 60, n_campaigns = 8) =>
   req("/api/v1/seed/synthetic", post({ n_employees, n_campaigns }));
 
-// --- demo bootstrap ---
-export const seedDemo = (n_employees = 60, n_campaigns = 8) =>
-  req("/api/v1/seed/synthetic", {
-    method: "POST",
-    body: JSON.stringify({ n_employees, n_campaigns }),
-  });
-
 export const recompute = (tid) =>
   req(`/api/v1/tenants/${tid}/recompute`, { method: "POST" });
 

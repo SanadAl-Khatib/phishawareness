@@ -1,0 +1,58 @@
+import React, { useState } from "react";
+import { forgotPassword } from "../api.js";
+import AuthCard from "./AuthCard.jsx";
+
+// "Forgot password?" The server answers the same whether or not the address
+// has an account (it never says which) - the console shows that answer as it is.
+export default function ForgotPassword({ initialEmail = "", onBack }) {
+  const [email, setEmail] = useState(initialEmail);
+  const [answer, setAnswer] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    setErr("");
+    setBusy(true);
+    try {
+      setAnswer((await forgotPassword(email)).message);
+    } catch (ex) {
+      setErr(ex.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AuthCard
+      title="Forgot your password?"
+      sub="Enter the address you sign in with. If it has an account, it gets an email with a link to choose a new password."
+    >
+      {answer ? (
+        <div className="banner banner-ok flush" role="status">{answer}</div>
+      ) : (
+        <form onSubmit={submit}>
+          <div className="field">
+            <label htmlFor="forgot-email">Email</label>
+            <input
+              id="forgot-email"
+              className="input"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              autoComplete="username"
+            />
+          </div>
+          <button className="primary-btn" disabled={busy || !email}>
+            {busy ? <><span className="spinner" />Sending...</> : "Send reset link"}
+          </button>
+          <div className="err" role="alert">{err}</div>
+        </form>
+      )}
+      <button type="button" className="link-btn" onClick={() => onBack(email)}>
+        Back to sign in
+      </button>
+    </AuthCard>
+  );
+}

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { getSession, setSession, recompute, downloadEmployeesCsv, logout } from "./api.js";
-import Login from "./components/Login.jsx";
+import Entrance from "./components/Entrance.jsx";
 import Overview from "./components/Overview.jsx";
 import People from "./components/People.jsx";
 import EmployeeDrawer from "./components/EmployeeDrawer.jsx";
@@ -41,7 +41,7 @@ export default function App() {
     return () => window.removeEventListener("phish-unauthorized", onExpire);
   }, []);
 
-  if (!session) return <Login onSession={handleSession} />;
+  if (!session) return <Entrance onSession={handleSession} />;
 
   const tid = session.tenant_id;
   const canRecompute = ["super_admin", "org_admin", "operator"].includes(session.role);
