@@ -11,6 +11,7 @@ Manage user tests that log a created user in).
 from __future__ import annotations
 
 import re
+import secrets
 from datetime import datetime, timezone
 from itertools import count
 
@@ -21,6 +22,9 @@ from app.db import models as m
 PASSWORD = "test-account-password-0123"
 _hash: str | None = None  # PBKDF2 is slow on purpose: hash the shared password once
 _n = count(1)
+# unique per test run: a kept database (the Postgres tests, rerun against the
+# same scratch database) still holds the accounts an earlier run made
+_RUN = secrets.token_hex(3)
 
 
 def make_user(tenant_id: str | None, role: str = "org_admin", *,
@@ -33,7 +37,7 @@ def make_user(tenant_id: str | None, role: str = "org_admin", *,
         _hash = hash_password(PASSWORD)
     if role == "dept_viewer" and department_scope is None:
         department_scope = "Finance"
-    email = email or f"{role}.{next(_n)}.{(tenant_id or 'global')[:8]}@accounts.test"
+    email = email or f"{role}.{_RUN}{next(_n)}.{(tenant_id or 'global')[:8]}@accounts.test"
     s = base.SessionLocal()
     try:
         user = m.User(tenant_id=tenant_id, email=email, password_hash=_hash,
