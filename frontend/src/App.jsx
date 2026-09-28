@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { downloadEmployeesCsv, getSession, listOrganisations, logout, recompute, setSession } from "./api.js";
 import { useLatest } from "./hooks.js";
 import AccountLink from "./components/AccountLink.jsx";
+import AuthCard from "./components/AuthCard.jsx";
 import Entrance from "./components/Entrance.jsx";
 import EmployeeDrawer from "./components/EmployeeDrawer.jsx";
 import Manage from "./components/Manage.jsx";
@@ -105,6 +106,18 @@ export default function App({ initialLink = null }) {
     return <AccountLink token={link} onDone={linkDone} onCancel={() => setLink(null)} />;
   }
   if (!session) return <Entrance onSession={handleSession} arrival={arrival} />;
+  // The server refuses every request of a department viewer without a
+  // department (fail closed, 5b-1) - say why instead of a screen of refusals.
+  if (session.role === "dept_viewer" && !session.department_scope) {
+    return (
+      <AuthCard title="No department yet">
+        <div className="banner banner-info flush" role="status">
+          This account has no department yet - ask your administrator to set one, then sign in again.
+        </div>
+        <button className="primary-btn" onClick={signOut}>Sign out</button>
+      </AuthCard>
+    );
+  }
 
   // The organisation on show: the account's own - or the super admin's pick,
   // once the list confirms it still exists (a stale id opens nothing).
