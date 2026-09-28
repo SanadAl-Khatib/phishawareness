@@ -43,10 +43,61 @@ function handleUnauthorized() {
   }
 }
 
-async function req(path, opts = {}) {
-  const res = await fetch(BASE + path, {
+// A refused request. `message` is always one sentence to show as it is;
+// `problems` lists what is wrong with a new password (the backend's
+// PasswordProblems answer); `busy` marks the super admin's "try again" 503.
+export class ApiError extends Error {
+  constructor(status, message, { problems = [], retryAfter = null } = {}) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.problems = problems;
+    this.retryAfter = retryAfter;
+    this.busy = status === 503 && retryAfter !== null;
+  }
+}
+
+const UNREACHABLE = "The server cannot be reached - check the connection and try again.";
+const LONGEST_WAIT_S = 30;      // a longer Retry-After is shown, not waited for
+
+// Refusal bodies (backend schemas.py): {"detail": "<sentence>"} (ErrorOut);
+// {"detail": {"password": [...]}} (PasswordProblems); FastAPI's own 422 is a
+// list of {loc, msg} - it never echoes what was sent.
+async function toError(res) {
+  let detail = null;
+  try { detail = (await res.json()).detail; } catch { /* not JSON - e.g. a proxy page */ }
+  const header = (res.headers.get("Retry-After") || "").trim();     // seconds; a date is ignored
+  const retryAfter = /^\d+$/.test(header) ? Number(header) : null;
+  const extra = { retryAfter };
+  if (typeof detail === "string" && detail) return new ApiError(res.status, detail, extra);
+  if (detail && Array.isArray(detail.password)) {
+    return new ApiError(res.status, "This password cannot be used.",
+                        { ...extra, problems: detail.password.map(String) });
+  }
+  if (Array.isArray(detail) && detail.length) {
+    const parts = detail.map((d) => {
+      const field = Array.isArray(d?.loc) ? d.loc[d.loc.length - 1] : "";
+      const what = String(d?.msg || "not valid").replace(/^Value error, /, "");
+      const said = what.charAt(0).toLowerCase() + what.slice(1);
+      return field ? `${field}: ${said}` : said;
+    });
+    return new ApiError(res.status, `${parts.join("; ")}.`, extra);
+  }
+  return new ApiError(res.status,
+    `The server did not answer properly (${res.status}) - try again in a moment.`, extra);
+}
+
+async function send(path, opts) {
+  try {
+    return await fetch(BASE + path, { ...opts, credentials: "include" });
+  } catch {
+    throw new ApiError(0, UNREACHABLE);
+  }
+}
+
+async function req(path, opts = {}, retried = false) {
+  const res = await send(path, {
     ...opts,
-    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...csrfHeaders(opts.method),
@@ -55,15 +106,13 @@ async function req(path, opts = {}) {
   });
   if (res.status === 401) handleUnauthorized();
   if (!res.ok) {
-    let msg = `${res.status}`;
-    try {
-      const body = await res.json();
-      msg = body.detail || JSON.stringify(body);
-    } catch {
-      /* ignore */
+    const err = await toError(res);
+    // The busy 503 comes from the visit note, written before the route runs
+    // (backend security.py), so asking again is safe for every method - once.
+    if (err.busy && !retried && err.retryAfter <= LONGEST_WAIT_S) {
+      await new Promise((resolve) => setTimeout(resolve, err.retryAfter * 1000));
+      return req(path, opts, true);
     }
-    const err = new Error(msg);
-    err.status = res.status;
     throw err;
   }
   return res.status === 204 ? null : res.json();
@@ -72,13 +121,15 @@ async function req(path, opts = {}) {
 // --- auth ---
 export async function login(email, password) {
   const body = new URLSearchParams({ username: email, password });
-  const res = await fetch(BASE + "/api/v1/auth/login", {
+  const res = await send("/api/v1/auth/login", {
     method: "POST",
-    credentials: "include",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
   });
-  if (!res.ok) throw new Error("Incorrect email or password");
+  // One sentence for every account that cannot sign in (the backend gives
+  // unknown / invited / disabled / wrong password the same 401).
+  if (res.status === 401) throw new ApiError(401, "Incorrect email or password.");
+  if (!res.ok) throw await toError(res);
   const data = await res.json();
   // The httpOnly cookie set on this response is what actually authenticates
   // future requests - never keep access_token in JS-readable storage, or
@@ -98,6 +149,23 @@ export async function logout() {
     setSession(null);
   }
 }
+
+// --- first-run setup + account links (no session: the code / token is the proof) ---
+const post = (body) => ({ method: "POST", body: JSON.stringify(body) });
+export const setupStatus = () => req("/api/v1/setup/status");
+export const startSetup = (code, email) => req("/api/v1/setup", post({ code, email }));
+export const inspectLink = (token) => req("/api/v1/account/link/inspect", post({ token }));
+export const completeLink = (token, password) =>
+  req("/api/v1/account/link/complete", post({ token, password }));
+export const forgotPassword = (email) => req("/api/v1/account/forgot", post({ email }));
+
+// --- organisations (super admin) ---
+export const listOrganisations = () => req("/api/v1/organisations");
+export const createOrganisation = (name, admin_email) =>
+  req("/api/v1/organisations", post({ name, admin_email }));
+// "Load sample data": development servers only (anywhere else a plain 404)
+export const seedSample = (n_employees = 60, n_campaigns = 8) =>
+  req("/api/v1/seed/synthetic", post({ n_employees, n_campaigns }));
 
 // --- demo bootstrap ---
 export const seedDemo = (n_employees = 60, n_campaigns = 8) =>
@@ -145,23 +213,23 @@ export const deleteEmployee = (tid, eid) =>
 export async function importRoster(tid, file) {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(BASE + `${mg(tid)}/employees/import`, {
+  const res = await send(`${mg(tid)}/employees/import`, {
     method: "POST",
-    credentials: "include",
     headers: csrfHeaders("POST"), // let the browser set the multipart boundary itself
     body: fd,
   });
   if (res.status === 401) handleUnauthorized();
-  if (!res.ok) {
-    let msg = `${res.status}`;
-    try { const b = await res.json(); msg = b.detail || JSON.stringify(b); } catch { /**/ }
-    throw new Error(msg);
-  }
+  if (!res.ok) throw await toError(res);
   return res.json();
 }
 
-// --- management: users ---
+// --- management: users (invitations - nobody is ever given a password) ---
 export const listUsers = (tid) => req(`${mg(tid)}/users`);
+export const inviteUser = (tid, body) => req(`${mg(tid)}/users`, post(body));
+export const resendInvite = (tid, uid) =>
+  req(`${mg(tid)}/users/${uid}/resend-invite`, { method: "POST" });
+export const sendResetLink = (tid, uid) =>
+  req(`${mg(tid)}/users/${uid}/reset-password`, { method: "POST" });
 export const createUser = (tid, body) =>
   req(`${mg(tid)}/users`, { method: "POST", body: JSON.stringify(body) });
 export const updateUser = (tid, uid, body) =>
@@ -173,11 +241,9 @@ export const resetUserPassword = (tid, uid) =>
 
 // --- CSV export (auth'd download via blob) ---
 export async function downloadEmployeesCsv(tid) {
-  const res = await fetch(BASE + `${mg(tid)}/export/employees.csv`, {
-    credentials: "include",
-  });
+  const res = await send(`${mg(tid)}/export/employees.csv`, {});
   if (res.status === 401) { handleUnauthorized(); return; }
-  if (!res.ok) throw new Error(`export failed (${res.status})`);
+  if (!res.ok) throw await toError(res);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

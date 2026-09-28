@@ -1,6 +1,173 @@
-import { describe, expect, test } from "vitest";
-import { getSession, login, logout } from "./api.js";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  ApiError, completeLink, createOrganisation, forgotPassword, getSession, inspectLink,
+  inviteUser, listOrganisations, listUsers, login, logout, resendInvite, seedSample,
+  sendResetLink, setupStatus, startSetup,
+} from "./api.js";
 import { fakeServer, signIn } from "./test/server.js";
+
+const USERS = "/api/v1/tenants/t1/manage/users";
+const BUSY = { status: 503, body: { detail: "The server is busy - try again in a moment." },
+               headers: { "Retry-After": "5" } };
+
+describe("refusals", () => {
+  test("a refusal shows the server's sentence as it is", async () => {
+    fakeServer({ "POST /api/v1/setup": {
+      status: 403, body: { detail: "That code is not right - check the server console." } } });
+    const err = await startSetup("AAAA-BBBB-CCCC-DDDD", "me@example.test").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(403);
+    expect(err.message).toBe("That code is not right - check the server console.");
+    expect(err.problems).toEqual([]);
+  });
+
+  test("a refused password lists every problem, in the server's order", async () => {
+    const problems = ["Use at least 12 characters.", "This password is on a list of leaked ones."];
+    fakeServer({ "POST /api/v1/account/link/complete": {
+      status: 422, body: { detail: { password: problems } } } });
+    const err = await completeLink("t".repeat(43), "short").catch((e) => e);
+    expect(err.status).toBe(422);
+    expect(err.problems).toEqual(problems);
+    expect(err.message).toBe("This password cannot be used.");
+  });
+
+  test("a validation list says what is wrong with which field - never [object Object]", async () => {
+    fakeServer({ "POST /api/v1/organisations": { status: 422, body: { detail: [
+      { loc: ["body", "name"], msg: "Value error, an organisation needs a name", type: "value_error" },
+      { loc: ["body", "admin_email"], msg: "Field required", type: "missing" },
+    ] } } });
+    const err = await createOrganisation("", "").catch((e) => e);
+    expect(err.status).toBe(422);
+    expect(err.message).toBe("name: an organisation needs a name; admin_email: field required.");
+  });
+
+  test("an answer that is not JSON still reads as a sentence", async () => {
+    // e.g. the Vite proxy while the backend is down
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("Bad Gateway", { status: 502 })));
+    const err = await listOrganisations().catch((e) => e);
+    expect(err.status).toBe(502);
+    expect(err.message).toBe("The server did not answer properly (502) - try again in a moment.");
+  });
+
+  test("no connection at all reads as a sentence too", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    const err = await setupStatus().catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(0);
+    expect(err.message).toBe("The server cannot be reached - check the connection and try again.");
+  });
+
+  test("a 401 anywhere else signs the console out", async () => {
+    fakeServer({ [`GET ${USERS}`]: { status: 401, body: { detail: "Not authenticated" } } });
+    signIn({});
+    const heard = vi.fn();
+    window.addEventListener("phish-unauthorized", heard);
+    await listUsers("t1").catch(() => {});
+    window.removeEventListener("phish-unauthorized", heard);
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(getSession()).toBeNull();
+  });
+});
+
+describe("a busy server (the super admin's visit note could not be written)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  test("is asked once more, after Retry-After", async () => {
+    vi.useFakeTimers();
+    const server = fakeServer({ [`GET ${USERS}`]: [BUSY, { body: [] }] });
+    const answer = listUsers("t1");
+    await vi.advanceTimersByTimeAsync(4900);
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(answer).resolves.toEqual([]);
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(2);
+  });
+
+  test("still busy after that: the calm sentence, and no third try", async () => {
+    vi.useFakeTimers();
+    const server = fakeServer({ [`GET ${USERS}`]: BUSY });
+    const answer = listUsers("t1").catch((e) => e);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const err = await answer;
+    expect(err.status).toBe(503);
+    expect(err.busy).toBe(true);
+    expect(err.message).toBe("The server is busy - try again in a moment.");
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(2);
+  });
+
+  test("a 503 without Retry-After (the email could not be sent) is not repeated", async () => {
+    const server = fakeServer({ [`POST ${USERS}`]: { status: 503, body: {
+      detail: "The invitation could not be sent: this server cannot send email yet. Nothing was created." } } });
+    const err = await inviteUser("t1", { email: "a@example.test", role: "operator" }).catch((e) => e);
+    expect(err.status).toBe(503);
+    expect(err.busy).toBe(false);
+    expect(server.sent(`POST ${USERS}`)).toHaveLength(1);
+  });
+
+  test("only the busy 503 is repeated - a rate limit is not spent again", async () => {
+    const server = fakeServer({ [`GET ${USERS}`]: {
+      status: 429, body: { detail: "rate limit exceeded - try again shortly" },
+      headers: { "Retry-After": "1" } } });
+    const err = await listUsers("t1").catch((e) => e);
+    expect(err.status).toBe(429);
+    expect(err.busy).toBe(false);
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(1);
+  });
+
+  test("an unreasonable Retry-After is not waited for", async () => {
+    const server = fakeServer({ [`GET ${USERS}`]: { ...BUSY, headers: { "Retry-After": "3600" } } });
+    const err = await listUsers("t1").catch((e) => e);
+    expect(err.status).toBe(503);
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(1);
+  });
+});
+
+describe("sign-in refusals", () => {
+  test("a wrong password (or any account that cannot sign in) reads the same", async () => {
+    fakeServer({ "POST /api/v1/auth/login": { status: 401, body: { detail: "incorrect email or password" } } });
+    const err = await login("a@example.test", "wrong").catch((e) => e);
+    expect(err.status).toBe(401);
+    expect(err.message).toBe("Incorrect email or password.");
+  });
+
+  test("too many attempts says so instead of 'incorrect password'", async () => {
+    fakeServer({ "POST /api/v1/auth/login": {
+      status: 429, body: { detail: "rate limit exceeded - try again shortly" } } });
+    const err = await login("a@example.test", "whatever").catch((e) => e);
+    expect(err.status).toBe(429);
+    expect(err.message).toBe("rate limit exceeded - try again shortly");
+  });
+});
+
+describe("account calls send what the backend expects", () => {
+  const TOKEN = "k".repeat(43);
+  test.each([
+    ["setup status", () => setupStatus(), "GET /api/v1/setup/status", undefined],
+    ["start setup", () => startSetup("abcd efgh ijkl mnop", "me@example.test"),
+     "POST /api/v1/setup", { code: "abcd efgh ijkl mnop", email: "me@example.test" }],
+    ["inspect a link", () => inspectLink(TOKEN), "POST /api/v1/account/link/inspect", { token: TOKEN }],
+    ["complete a link", () => completeLink(TOKEN, "pw"),
+     "POST /api/v1/account/link/complete", { token: TOKEN, password: "pw" }],
+    ["forgot password", () => forgotPassword("me@example.test"),
+     "POST /api/v1/account/forgot", { email: "me@example.test" }],
+    ["list organisations", () => listOrganisations(), "GET /api/v1/organisations", undefined],
+    ["create an organisation", () => createOrganisation("Northwind", "boss@example.test"),
+     "POST /api/v1/organisations", { name: "Northwind", admin_email: "boss@example.test" }],
+    ["load sample data", () => seedSample(), "POST /api/v1/seed/synthetic",
+     { n_employees: 60, n_campaigns: 8 }],
+    ["invite", () => inviteUser("t1", { email: "a@example.test", role: "dept_viewer", department_scope: "Finance" }),
+     `POST ${USERS}`, { email: "a@example.test", role: "dept_viewer", department_scope: "Finance" }],
+    ["resend an invitation", () => resendInvite("t1", "u1"), `POST ${USERS}/u1/resend-invite`, undefined],
+    ["send a reset link", () => sendResetLink("t1", "u1"), `POST ${USERS}/u1/reset-password`, undefined],
+  ])("%s", async (_name, call, route, body) => {
+    const server = fakeServer({ [route]: { body: {} } });
+    await call();
+    const [sent] = server.sent(route);
+    expect(sent).toBeDefined();
+    if (body === undefined) expect(sent.body).toBeUndefined();
+    else expect(sent.json()).toEqual(body);
+  });
+});
 
 describe("session", () => {
   test("sign-in keeps the profile but never the access token", async () => {
