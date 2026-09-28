@@ -29,7 +29,13 @@ export function getSession() {
   }
 }
 
+// Moves on whenever the account at this browser changes (a sign-in stored,
+// a sign-out or a 401 forgotten): work started for one account - a busy
+// retry, a slow sign-out - never lands on the next one (review FX3).
+let generation = 0;
+
 export function setSession(session) {
+  generation += 1;
   if (session) localStorage.setItem("phish_session", JSON.stringify(session));
   else localStorage.removeItem("phish_session");
 }
@@ -105,12 +111,14 @@ async function send(path, opts) {
 // from the visit note, written before the route runs (backend security.py),
 // so asking again is safe for every method - once.
 async function call(path, opts, retried = false) {
+  const asked = generation;
   const res = await send(path, opts);
   if (res.status === 401) handleUnauthorized();
   if (!res.ok) {
     const err = await toError(res);
     if (err.busy && !retried && err.retryAfter <= LONGEST_WAIT_S) {
       await new Promise((resolve) => setTimeout(resolve, err.retryAfter * 1000));
+      if (generation !== asked) throw err;      // another account now: never ask for it
       return call(path, opts, true);
     }
     throw err;
@@ -161,19 +169,27 @@ export async function login(email, password) {
   return profile; // { role, tenant_id, email, department_scope }
 }
 
-// Never throws: offline, the session is still forgotten here and the
-// cookie simply expires (callers do not wait for it).
+// Never throws, and gives up after LOGOUT_WAIT_MS: offline, the session is
+// still forgotten here and the cookie simply expires. Callers wait for it
+// before offering sign-in (its answer clears the cookies - it must not land
+// after the next sign-in), and it forgets only the account it signed out.
+const LOGOUT_WAIT_MS = 5000;
 export async function logout() {
+  const leaving = generation;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), LOGOUT_WAIT_MS);
   try {
     await fetch(BASE + "/api/v1/auth/logout", {
       method: "POST",
       credentials: "include",
       headers: csrfHeaders("POST"),
+      signal: stop.signal,
     });
   } catch {
-    /* no connection - nothing more to do */
+    /* no connection, or no answer in time - nothing more to do */
   } finally {
-    setSession(null);
+    clearTimeout(timer);
+    if (generation === leaving) setSession(null);
   }
 }
 

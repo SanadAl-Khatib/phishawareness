@@ -68,7 +68,7 @@ export default function AccountLink({ token, onDone, onCancel }) {
     const current = latestSave();
     try {
       const done = await completeLink(token, password);
-      if (current()) onDone(done.email);
+      if (current()) await onDone(done.email);     // stays "Saving..." until App has moved on
     } catch (ex) {
       if (!current()) return;
       if (ex.status === 400) setDead(ex.message);

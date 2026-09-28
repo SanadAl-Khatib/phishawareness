@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
 import { getSession } from "./api.js";
-import { fakeServer, signIn } from "./test/server.js";
+import { deferred, fakeServer, signIn } from "./test/server.js";
 
 const dashboard = (tid, answer) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET /api/v1/tenants/${tid}/dashboard/${p}`, answer]));
@@ -46,4 +46,40 @@ test("a server still busy after the one retry: the view says so calmly", async (
   expect(await screen.findByText("Couldn't load overview: The server is busy - try again in a moment."))
     .toBeInTheDocument();
   expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(2);
+});
+
+describe("signing out (review FX3)", () => {
+  test("sign-in is offered only once the server has ended the old session", async () => {
+    signIn({ role: "org_admin", tenant_id: "t1" });
+    const held = deferred();
+    fakeServer({ ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }),
+                 "POST /api/v1/auth/logout": () => held.promise,
+                 "GET /api/v1/setup/status": { body: { needed: false } } });
+    render(<App />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Signing out" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    held.resolve({ body: { status: "logged_out" } });
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  test("a link used while signed in waits for the old session to end before sign-in", async () => {
+    signIn({ email: "someone.else@example.test" });
+    const held = deferred();
+    fakeServer({
+      "POST /api/v1/account/link/inspect": { body: { purpose: "invite", email: "new@example.test",
+                                                     organisation: "Contoso", expires_at: null } },
+      "POST /api/v1/account/link/complete": { body: { email: "new@example.test", purpose: "invite" } },
+      "POST /api/v1/auth/logout": () => held.promise });
+    render(<App initialLink={"T".repeat(43)} />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("New password"), "violet-harbor-ceramic-47");
+    await user.type(screen.getByLabelText("Repeat the password"), "violet-harbor-ceramic-47");
+    await user.click(screen.getByRole("button", { name: "Set password" }));
+    expect(await screen.findByRole("button", { name: /Saving/ })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
+    held.resolve({ body: { status: "logged_out" } });
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(getSession()).toBeNull();
+  });
 });

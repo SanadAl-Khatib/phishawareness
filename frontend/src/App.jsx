@@ -36,6 +36,7 @@ export default function App({ initialLink = null }) {
   const [orgs, setOrgs] = useState(null);         // the super admin's organisations
   const [orgsErr, setOrgsErr] = useState("");
   const [sampleOff, setSampleOff] = useState(false);   // "Load sample data" answered 404
+  const [leaving, setLeaving] = useState(false);       // the server is ending the session
   const [tab, setTab] = useState("overview");
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -67,12 +68,13 @@ export default function App({ initialLink = null }) {
 
   // A link was used: its account signs in next (Gate 1 Q2 - Phase 6 puts
   // 2FA enrolment here). Whoever was signed in at this browser is signed out
-  // first, so the new account never inherits their session.
-  function linkDone(email) {
+  // first, so the new account never inherits their session - and sign-in is
+  // offered only once that sign-out has finished (its answer clears cookies).
+  async function linkDone(email) {
     if (session) {
       setSess(null);
       setSelected(null);
-      logout();
+      await logout();
     }
     setArrival({ email, notice: "Your password is set - sign in with it." });
     setLink(null);
@@ -86,11 +88,15 @@ export default function App({ initialLink = null }) {
     setTab("overview");
   }
 
+  // Sign-in is offered again only once the server has answered: a late answer
+  // would clear the NEXT account's cookies (review FX3).
   async function signOut() {
+    setLeaving(true);
     setSess(null);
     setSelected(null);
     setNotice("");
     await logout(); // clears the httpOnly session cookie server-side
+    setLeaving(false);
   }
 
   // A link pasted into a tab where the console is already open changes only
@@ -118,6 +124,13 @@ export default function App({ initialLink = null }) {
     return () => window.removeEventListener("phish-unauthorized", onExpire);
   }, []);
 
+  if (leaving) {
+    return (
+      <AuthCard title="Signing out">
+        <div className="center-msg" role="status"><span className="spinner" />Signing out...</div>
+      </AuthCard>
+    );
+  }
   if (link !== null) {
     // keyed by the token: another link pasted meanwhile gets a fresh page -
     // nothing checked, typed or on its way for the previous one carries over

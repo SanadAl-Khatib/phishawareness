@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   ApiError, completeLink, createOrganisation, downloadEmployeesCsv, forgotPassword, getSession,
   importRoster, inspectLink, inviteUser, listOrganisations, listUsers, login, logout,
-  resendInvite, seedSample, sendResetLink, setupStatus, startSetup,
+  resendInvite, seedSample, sendResetLink, setSession, setupStatus, startSetup,
 } from "./api.js";
-import { fakeServer, signIn } from "./test/server.js";
+import { deferred, fakeServer, signIn } from "./test/server.js";
 
 const USERS = "/api/v1/tenants/t1/manage/users";
 const BUSY = { status: 503, body: { detail: "The server is busy - try again in a moment." },
@@ -181,6 +181,47 @@ test("a CSV export refused with 401 signs out quietly (nothing to report)", asyn
   signIn({});
   await expect(downloadEmployeesCsv("t1")).resolves.toBeUndefined();
   expect(getSession()).toBeNull();
+});
+
+describe("account boundaries (review FX3)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const NEXT = { role: "operator", tenant_id: "t2", email: "next@example.test", department_scope: null };
+
+  test("a busy retry is dropped when another account signed in meanwhile", async () => {
+    vi.useFakeTimers();
+    const server = fakeServer({ [`GET ${USERS}`]: [BUSY, { body: [] }] });
+    signIn({});
+    const answer = listUsers("t1").catch((e) => e);
+    await vi.advanceTimersByTimeAsync(1000);
+    setSession(NEXT);                                     // someone else signs in
+    await vi.advanceTimersByTimeAsync(5000);
+    const err = await answer;
+    expect(err.status).toBe(503);
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(1);  // never sent under the new account
+  });
+
+  test("a slow sign-out never forgets the account that signed in meanwhile", async () => {
+    const held = deferred();
+    fakeServer({ "POST /api/v1/auth/logout": () => held.promise });
+    signIn({});
+    const leaving = logout();
+    setSession(NEXT);
+    held.resolve({ body: { status: "logged_out" } });
+    await leaving;
+    expect(getSession()).toEqual(NEXT);
+  });
+
+  test("sign-out stops waiting for a server that does not answer", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn((url, opts) => new Promise((_, reject) => {
+      opts?.signal?.addEventListener("abort", () => reject(new DOMException("gave up", "AbortError")));
+    })));
+    signIn({});
+    const leaving = logout();
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(leaving).resolves.toBeUndefined();
+    expect(getSession()).toBeNull();
+  });
 });
 
 describe("sign-in refusals", () => {
