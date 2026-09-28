@@ -87,13 +87,19 @@ _openapi = None if settings.is_production() else "/openapi.json"
 app = FastAPI(title=settings.APP_NAME, version="0.7.0", lifespan=lifespan,
               docs_url=_docs, redoc_url=_redoc, openapi_url=_openapi)
 
-# Security response headers (nosniff, frame-deny, strict CSP on the API, HSTS
-# in production). Added first so it wraps everything below.
-app.add_middleware(SecurityHeadersMiddleware)
+# Middleware order: Starlette makes the LAST one added the OUTERMOST. So a
+# request passes security headers -> CORS -> rate limit -> the app, and every
+# answer - a 429 and a CORS preflight included - gets the CORS and security
+# headers on its way out (review FA-L6: the limiter was outermost, its 429 had
+# neither, and preflights used up the login budget).
+
+# Per-IP rate limiting on auth + ingestion (no-op unless RATE_LIMIT_PER_MINUTE > 0).
+app.add_middleware(RateLimitMiddleware)
 
 # CORS locked to configured origins (never '*' in production - the console
 # now relies on a cookie, and allow_credentials forbids a wildcard origin
-# anyway). Defaults to local dev origins; override with CORS_ORIGINS.
+# anyway). Defaults to local dev origins; override with CORS_ORIGINS. It
+# answers preflights itself - they never reach the limiter.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list(),
@@ -102,8 +108,9 @@ app.add_middleware(
     allow_credentials=True,
 )
 
-# Per-IP rate limiting on auth + ingestion (no-op unless RATE_LIMIT_PER_MINUTE > 0).
-app.add_middleware(RateLimitMiddleware)
+# Security response headers (nosniff, frame-deny, strict CSP on the API, HSTS
+# in production) - outermost, on every answer.
+app.add_middleware(SecurityHeadersMiddleware)
 
 # CSRF protection (double-submit pattern) is NOT a blanket middleware here -
 # see app/api/csrf.py's module docstring for why it's checked instead from

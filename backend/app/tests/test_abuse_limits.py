@@ -213,3 +213,27 @@ def test_setup_and_the_account_pages_share_the_login_budget(client, monkeypatch)
                                         data={"username": "x@y.z", "password": "n"})):
         assert request().status_code == 429
     assert client.get("/health").status_code == 200           # nothing else is limited
+
+
+def test_preflights_are_free_and_a_429_carries_the_usual_headers(client, monkeypatch):
+    """Review FA-L6: the limiter was the OUTERMOST middleware - CORS preflights
+    used up the login budget, and its 429 had neither the CORS nor the
+    security headers, so a console on another origin saw a CORS error
+    instead of "rate limit exceeded"."""
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 2)
+    ratelimit._reset()
+    origin = "http://localhost:5173"                       # an allowed dev origin
+    preflight = {"Origin": origin, "Access-Control-Request-Method": "POST"}
+    for _ in range(5):
+        assert client.options("/api/v1/auth/login", headers=preflight).status_code == 200
+        # an OPTIONS that is no preflight reaches the limiter - and is no attempt either
+        assert client.options("/api/v1/auth/login").status_code == 405
+
+    def login():
+        return client.post("/api/v1/auth/login", data={"username": "x@y.z", "password": "n"},
+                           headers={"Origin": origin})
+    answers = [login() for _ in range(3)]
+    assert [r.status_code for r in answers] == [401, 401, 429]
+    limited = answers[-1]
+    assert limited.headers.get("access-control-allow-origin") == origin
+    assert limited.headers.get("x-content-type-options") == "nosniff"

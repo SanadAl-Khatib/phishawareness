@@ -53,6 +53,8 @@ def _prune(now: float) -> None:
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
+        if request.method == "OPTIONS":      # a CORS preflight is not an attempt
+            return await call_next(request)
         base = settings.rate_limit()
         group = next(((name, factor) for prefix, name, factor in GROUPS
                       if request.url.path.startswith(prefix)), None)
