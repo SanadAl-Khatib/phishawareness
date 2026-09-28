@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { DEV_OUTBOX_URL, createOrganisation, recompute, seedSample } from "../api.js";
 
 // The super administrator's organisations (audit N6, decision G): the list,
@@ -6,6 +6,7 @@ import { DEV_OUTBOX_URL, createOrganisation, recompute, seedSample } from "../ap
 // and - on development servers only - sample data. The list itself lives in
 // App (the header's organisation picker shows it too).
 const blank = { name: "", admin_email: "" };
+const SAMPLE_OFF = "Sample data is only available on a development server.";
 
 export default function Organisations({ orgs, error, onReload, current, onOpen, sampleOff, onSampleOff }) {
   const [showForm, setShowForm] = useState(false);
@@ -13,6 +14,10 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
   const [busy, setBusy] = useState("");            // "create" | "sample"
   const [err, setErr] = useState("");
   const [done, setDone] = useState(null);          // {text, outbox}
+  const toggle = useRef(null);                     // "+ New organisation": focus comes back here
+  const firstField = useRef(null);
+  const message = useRef(null);                    // the status region
+  useEffect(() => { if (showForm) firstField.current?.focus(); }, [showForm]);
 
   async function create(e) {
     e.preventDefault();
@@ -22,6 +27,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
       const o = await createOrganisation(form.name.trim(), form.admin_email);
       setDone({ text: `${o.name} created - invitation sent to ${form.admin_email}.`, outbox: o.outbox });
       setForm(blank); setShowForm(false);
+      toggle.current?.focus();
       onReload();
     } catch (ex) { setErr(ex.message); } finally { setBusy(""); }
   }
@@ -42,8 +48,10 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
       }
       onReload();
     } catch (ex) {
-      if (ex.status === 404) onSampleOff();
-      else setErr(ex.message);
+      if (ex.status === 404) {
+        onSampleOff();                             // the button goes: the focus goes to why
+        message.current?.focus();
+      } else setErr(ex.message);
     } finally { setBusy(""); }
   }
 
@@ -57,17 +65,18 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
               {busy === "sample" ? "Loading..." : "Load sample data"}
             </button>
           )}
-          <button className="btn btn-xs" onClick={() => setShowForm((v) => !v)}>
+          <button className="btn btn-xs" ref={toggle} aria-expanded={showForm} aria-controls="org-form"
+                  onClick={() => setShowForm((v) => !v)}>
             {showForm ? "Cancel" : "+ New organisation"}
           </button>
         </div>
       </div>
 
       {showForm && (
-        <form className="form-panel" onSubmit={create}>
+        <form className="form-panel" id="org-form" onSubmit={create}>
           <div className="form-grid">
             <div className="form-field"><label htmlFor="org-name">Name</label>
-              <input id="org-name" value={form.name} maxLength={200}
+              <input id="org-name" ref={firstField} value={form.name} maxLength={200}
                      onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             <div className="form-field"><label htmlFor="org-admin">First administrator's email</label>
               <input id="org-admin" type="email" value={form.admin_email} autoComplete="off"
@@ -84,21 +93,16 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
         </form>
       )}
 
-      {sampleOff && (
-        <div className="banner banner-info" role="status">
-          Sample data is only available on a development server.
-        </div>
-      )}
-      {done && (
-        <div className="banner banner-ok" role="status">
-          {done.text}
-          {done.outbox && (
-            <> Development server: the invitation is in the{" "}
-              <a href={DEV_OUTBOX_URL} target="_blank" rel="noopener noreferrer">dev outbox</a>, not sent.</>
-          )}
-        </div>
-      )}
-      {(err || error) && <div className="banner banner-error" role="alert">{err || error}</div>}
+      {/* live regions present from the start: what appears in them is announced */}
+      <div role="status" ref={message} tabIndex={-1}
+           className={done ? "banner banner-ok" : sampleOff ? "banner banner-info" : undefined}>
+        {done ? done.text : sampleOff ? SAMPLE_OFF : ""}
+        {done?.outbox && (
+          <> Development server: the invitation is in the{" "}
+            <a href={DEV_OUTBOX_URL} target="_blank" rel="noopener noreferrer">dev outbox</a>, not sent.</>
+        )}
+      </div>
+      <div role="alert" className={err || error ? "banner banner-error" : undefined}>{err || error}</div>
 
       <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
         {error ? (

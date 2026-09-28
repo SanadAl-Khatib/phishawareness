@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import Manage from "./Manage.jsx";
 import ManageUsers from "./ManageUsers.jsx";
-import { deferred, fakeServer } from "../test/server.js";
+import { announced, deferred, fakeServer } from "../test/server.js";
 
 const USERS = "/api/v1/tenants/t1/manage/users";
 const ME = "admin@example.test";
@@ -85,12 +85,39 @@ test("a list that cannot be loaded says why and can be tried again (review FX6)"
   const server = fakeServer({ [`GET ${USERS}`]: [
     { status: 500, body: { detail: "The database is not reachable." } }, { body: ROWS }] });
   render(<ManageUsers tenantId="t1" currentEmail={ME} role="org_admin" />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("The database is not reachable.");
+  await announced("alert", "The database is not reachable.");
   expect(screen.queryByText("Loading...")).toBeNull();
   await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("op@example.test")).toBeInTheDocument();
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("alert")).toBeEmptyDOMElement();
   expect(server.sent(`GET ${USERS}`)).toHaveLength(2);
+});
+
+describe("keyboard and screen-reader users (review FX8)", () => {
+  test("the invite form opens with the focus in it and closes back to its button", async () => {
+    const { user } = usersScreen({ [`POST ${USERS}`]: { status: 201, body: {
+      ...row("u9", "op2@example.test", "operator", "invited"), outbox: false } } });
+    const region = screen.getByRole("status");                          // there from the start
+    expect(region).toBeEmptyDOMElement();
+    await openInvite(user);
+    const toggle = screen.getByRole("button", { name: "Cancel" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("Email")).toHaveFocus();
+    await user.type(screen.getByLabelText("Email"), "op2@example.test");
+    await user.click(screen.getByRole("button", { name: "Send invitation" }));
+    await announced("status", "Invitation sent to op2@example.test.");
+    const again = screen.getByRole("button", { name: "+ Invite user" });
+    expect(again).toHaveAttribute("aria-expanded", "false");
+    expect(again).toHaveFocus();
+  });
+
+  test("a removed account is announced and the focus goes to that message", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { user } = usersScreen({ [`DELETE ${USERS}/u5`]: { body: { deleted: "u5" } } });
+    await user.click(within(await rowOf("gone@example.test")).getByRole("button", { name: "Remove" }));
+    await announced("status", "Removed gone@example.test.");
+    expect(screen.getByRole("status")).toHaveFocus();
+  });
 });
 
 describe("from the Manage tab", () => {
@@ -130,7 +157,7 @@ describe("inviting", () => {
     expect(send).toBeDisabled();                             // a viewer needs a department
     await user.type(screen.getByLabelText("Department"), "HR");
     await user.click(send);
-    expect(await screen.findByRole("status")).toHaveTextContent("Invitation sent to viewer@example.test.");
+    await announced("status", "Invitation sent to viewer@example.test.");
     expect(server.sent(`POST ${USERS}`)[0].json())
       .toEqual({ email: "viewer@example.test", role: "dept_viewer", department_scope: "HR" });
     await waitFor(() => expect(server.sent(`GET ${USERS}`)).toHaveLength(2));
@@ -143,7 +170,7 @@ describe("inviting", () => {
     await openInvite(user);
     await user.type(screen.getByLabelText("Email"), "op2@example.test");
     await user.click(screen.getByRole("button", { name: "Send invitation" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("dev outbox");
+    await announced("status", "dev outbox");
     expect(server.sent(`POST ${USERS}`)[0].json()).toEqual({ email: "op2@example.test", role: "operator" });
   });
 
@@ -158,7 +185,7 @@ describe("inviting", () => {
     await openInvite(user);
     await user.type(screen.getByLabelText("Email"), "x@example.test");
     await user.click(screen.getByRole("button", { name: "Send invitation" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    await announced("alert", detail);
     expect(screen.getByLabelText("Email")).toHaveValue("x@example.test");
   });
 
@@ -173,7 +200,7 @@ describe("inviting", () => {
     await user.click(button);
     act(() => { button.form.requestSubmit(); });
     held.resolve({ status: 201, body: { ...row("u9", "x@example.test", "operator", "invited"), outbox: false } });
-    await screen.findByRole("status");
+    await announced("status");
     expect(server.sent(`POST ${USERS}`)).toHaveLength(1);
   });
 });
@@ -183,7 +210,7 @@ describe("row actions", () => {
     const { server, user } = usersScreen({ [`POST ${USERS}/u4/resend-invite`]: {
       body: { sent_to: "new@example.test", outbox: false } } });
     await user.click(within(await rowOf("new@example.test")).getByRole("button", { name: "Resend invitation" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Invitation sent again to new@example.test.");
+    await announced("status", "Invitation sent again to new@example.test.");
     expect(server.sent(`POST ${USERS}/u4/resend-invite`)).toHaveLength(1);
   });
 
@@ -195,7 +222,7 @@ describe("row actions", () => {
     await user.click(button);
     expect(server.sent(route)).toHaveLength(0);
     await user.click(button);
-    expect(await screen.findByRole("status")).toHaveTextContent("Reset link sent to op@example.test.");
+    await announced("status", "Reset link sent to op@example.test.");
     expect(confirm.mock.calls[0][0]).toMatch(/current password keeps working until/);
     expect(server.sent(route)).toHaveLength(1);
   });
@@ -244,7 +271,7 @@ describe("row actions", () => {
     await user.click(remove);                                  // "no"
     expect(server.sent(route)).toHaveLength(0);
     await user.click(remove);                                  // "yes"
-    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    await announced("alert", detail);
     expect(server.sent(route)).toHaveLength(1);
   });
 
@@ -267,7 +294,7 @@ describe("row actions", () => {
     for (const b of within(await rowOf("op@example.test")).getAllByRole("button")) expect(b).toBeDisabled();
     await user.click(resend);
     held.resolve({ body: { sent_to: "new@example.test", outbox: false } });
-    await screen.findByRole("status");
+    await announced("status");
     expect(server.sent(route)).toHaveLength(1);
   });
 });

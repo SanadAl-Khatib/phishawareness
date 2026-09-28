@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   DEV_OUTBOX_URL, deleteUser, inviteUser, listUsers, resendInvite, sendResetLink, updateUser,
 } from "../api.js";
@@ -23,6 +23,11 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
   const [rowBusy, setRowBusy] = useState("");       // "<action>:<user id>" in progress
   const [editing, setEditing] = useState(null);     // {id, role, department_scope}
   const latest = useLatest();
+  const toggle = useRef(null);         // "+ Invite user": the focus comes back here
+  const firstField = useRef(null);
+  const message = useRef(null);        // the status region: focus lands here when the
+                                       // control used disappeared (a removed row)
+  useEffect(() => { if (showForm) firstField.current?.focus(); }, [showForm]);
 
   const load = useCallback(() => {
     const current = latest();
@@ -45,6 +50,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
       const res = await inviteUser(tenantId, body);
       setSent({ text: `Invitation sent to ${res.email}.`, outbox: res.outbox });
       setForm(blank); setShowForm(false);
+      toggle.current?.focus();
       load();
     } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
   }
@@ -69,7 +75,12 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
   }
   function remove(u) {
     if (!window.confirm(`Remove ${u.email}? The account and any unused links go.`)) return;
-    act(`delete:${u.id}`, async () => { await deleteUser(tenantId, u.id); await load(); });
+    act(`delete:${u.id}`, async () => {
+      await deleteUser(tenantId, u.id);
+      await load();
+      setSent({ text: `Removed ${u.email}.` });
+      message.current?.focus();
+    });
   }
   const save = () => act(`edit:${editing.id}`, async () => {
     // a department only for a viewer; any other role clears it (never a stale one)
@@ -85,17 +96,18 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
       <div className="panel-head">
         <h2>Console users</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={() => setShowForm((v) => !v)}>
+          <button className="btn btn-xs" ref={toggle} aria-expanded={showForm} aria-controls="invite-form"
+                  onClick={() => setShowForm((v) => !v)}>
             {showForm ? "Cancel" : "+ Invite user"}
           </button>
         </div>
       </div>
 
       {showForm && (
-        <form className="form-panel" onSubmit={invite}>
+        <form className="form-panel" id="invite-form" onSubmit={invite}>
           <div className="form-grid">
             <div className="form-field"><label htmlFor="invite-email">Email</label>
-              <input id="invite-email" type="email" value={form.email} autoComplete="off"
+              <input id="invite-email" ref={firstField} type="email" value={form.email} autoComplete="off"
                      onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
             <div className="form-field"><label htmlFor="invite-role">Role</label>
               <select id="invite-role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
@@ -118,16 +130,15 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
         </form>
       )}
 
-      {sent && (
-        <div className="banner banner-ok" role="status">
-          {sent.text}
-          {sent.outbox && (
-            <> Development server: it is in the{" "}
-              <a href={DEV_OUTBOX_URL} target="_blank" rel="noopener noreferrer">dev outbox</a>, not sent.</>
-          )}
-        </div>
-      )}
-      {err && <div className="banner banner-error" role="alert">{err}</div>}
+      {/* live regions present from the start: what appears in them is announced */}
+      <div role="status" ref={message} tabIndex={-1} className={sent ? "banner banner-ok" : undefined}>
+        {sent?.text}
+        {sent?.outbox && (
+          <> Development server: it is in the{" "}
+            <a href={DEV_OUTBOX_URL} target="_blank" rel="noopener noreferrer">dev outbox</a>, not sent.</>
+        )}
+      </div>
+      <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
 
       <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
         {!rows && err ? (

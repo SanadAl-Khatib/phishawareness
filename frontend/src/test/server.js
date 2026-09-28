@@ -3,7 +3,8 @@
 // run unchanged. Keys are "METHOD /path" (the query string is ignored); a
 // value is an answer {status, body, headers}, a list of answers used in turn
 // (the last one repeats), or a function (request) -> answer (may be async).
-import { vi } from "vitest";
+import { screen, waitFor } from "@testing-library/react";
+import { expect, vi } from "vitest";
 
 let unexpected = [];
 
@@ -65,4 +66,14 @@ export function signIn(profile) {
     role: "org_admin", tenant_id: "t1", email: "admin@example.test",
     department_scope: null, ...profile,
   }));
+}
+
+// A live region present from the start (role status / alert) that now says
+// `text` - or anything at all when no text is given.
+export function announced(role, text) {
+  return waitFor(() => {
+    const region = screen.getByRole(role);
+    if (text === undefined) expect(region).not.toBeEmptyDOMElement();
+    else expect(region).toHaveTextContent(text);
+  });
 }

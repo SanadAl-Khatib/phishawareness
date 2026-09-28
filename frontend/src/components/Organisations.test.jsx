@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
-import { deferred, fakeServer, signIn } from "../test/server.js";
+import { announced, deferred, fakeServer, signIn } from "../test/server.js";
 
 const ORGS = "/api/v1/organisations";
 const SEED = "POST /api/v1/seed/synthetic";
@@ -84,7 +84,7 @@ describe("the super admin's organisations", () => {
   test("when the list cannot be loaded, it says so and can be tried again", async () => {
     const { server, user } = asSuperAdmin({ [`GET ${ORGS}`]: [
       { status: 503, body: { detail: "The server is busy - try again in a moment." } }, { body: LIST }] });
-    expect(await screen.findByRole("alert")).toHaveTextContent("The server is busy - try again in a moment.");
+    await announced("alert", "The server is busy - try again in a moment.");
     expect(within(screen.getByLabelText("Organisation")).getAllByRole("option")[0])
       .toHaveTextContent("Could not load");                             // not "Loading..." (FX6)
     await user.click(screen.getByRole("button", { name: "Try again" }));
@@ -170,9 +170,8 @@ describe("creating an organisation", () => {
       ...org("o3", "Fabrikam", 0, 1), outbox: true } } });
     await openForm(user);
     await user.click(screen.getByRole("button", { name: "Create and invite" }));
-    expect(await screen.findByRole("status"))
-      .toHaveTextContent("Fabrikam created - invitation sent to boss@fabrikam.test.");
-    expect(screen.getByRole("status")).toHaveTextContent("dev outbox");
+    await announced("status", "Fabrikam created - invitation sent to boss@fabrikam.test.");
+    await announced("status", "dev outbox");
     expect(server.sent(`POST ${ORGS}`)[0].json()).toEqual({ name: "Fabrikam", admin_email: "boss@fabrikam.test" });
     await waitFor(() => expect(server.sent(`GET ${ORGS}`)).toHaveLength(2));
   });
@@ -186,7 +185,7 @@ describe("creating an organisation", () => {
     const { user } = asSuperAdmin({ [`POST ${ORGS}`]: { status, body: { detail } } });
     await openForm(user);
     await user.click(screen.getByRole("button", { name: "Create and invite" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    await announced("alert", detail);
     expect(screen.getByLabelText("Name")).toHaveValue("  Fabrikam ");
   });
 
@@ -200,8 +199,34 @@ describe("creating an organisation", () => {
     await user.click(button);
     act(() => { button.form.requestSubmit(); });
     held.resolve({ status: 201, body: { ...org("o3", "Fabrikam", 0, 1), outbox: false } });
-    await screen.findByRole("status");
+    await announced("status");
     expect(server.sent(`POST ${ORGS}`)).toHaveLength(1);
+  });
+});
+
+describe("keyboard and screen-reader users (review FX8)", () => {
+  test("the new-organisation form opens with the focus in it and closes back to its button", async () => {
+    const { user } = asSuperAdmin({ [`POST ${ORGS}`]: { status: 201, body: {
+      ...org("o3", "Fabrikam", 0, 1), outbox: false } } });
+    await rowOf("Contoso");
+    await user.click(screen.getByRole("button", { name: "+ New organisation" }));
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("Name")).toHaveFocus();
+    await user.type(screen.getByLabelText("Name"), "Fabrikam");
+    await user.type(screen.getByLabelText("First administrator's email"), "boss@fabrikam.test");
+    await user.click(screen.getByRole("button", { name: "Create and invite" }));
+    await announced("status", "Fabrikam created");
+    const again = screen.getByRole("button", { name: "+ New organisation" });
+    expect(again).toHaveAttribute("aria-expanded", "false");
+    expect(again).toHaveFocus();
+  });
+
+  test("when the sample-data button goes away (404), the focus goes to the reason", async () => {
+    const { user } = asSuperAdmin({ [SEED]: { status: 404, body: { detail: "Not Found" } } });
+    await rowOf("Contoso");
+    await user.click(screen.getByRole("button", { name: "Load sample data" }));
+    await announced("status", "Sample data is only available on a development server.");
+    expect(screen.getByRole("status")).toHaveFocus();
   });
 });
 
@@ -214,7 +239,7 @@ describe("Load sample data (development servers only - Gate 1 Q3)", () => {
       "POST /api/v1/tenants/o9/recompute": { body: { scored: 60 } } });
     await rowOf("Contoso");
     await user.click(screen.getByRole("button", { name: "Load sample data" }));
-    expect(await screen.findByRole("status")).toHaveTextContent(
+    await announced("status", 
       'Sample organisation "Northwind Trading Co." loaded: 60 people, 8 campaigns, scores computed.');
     expect(server.sent("POST /api/v1/tenants/o9/recompute")).toHaveLength(1);
     await waitFor(() => expect(server.sent(`GET ${ORGS}`)).toHaveLength(2));
@@ -224,10 +249,9 @@ describe("Load sample data (development servers only - Gate 1 Q3)", () => {
     const { user } = asSuperAdmin({ [SEED]: { status: 404, body: { detail: "Not Found" } } });
     await rowOf("Contoso");
     await user.click(screen.getByRole("button", { name: "Load sample data" }));
-    expect(await screen.findByRole("status"))
-      .toHaveTextContent("Sample data is only available on a development server.");
+    await announced("status", "Sample data is only available on a development server.");
     expect(screen.queryByRole("button", { name: "Load sample data" })).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
   });
 
   test("sample data loaded but not scored says both", async () => {
@@ -235,7 +259,7 @@ describe("Load sample data (development servers only - Gate 1 Q3)", () => {
       "POST /api/v1/tenants/o9/recompute": { status: 500, body: { detail: "scoring failed" } } });
     await rowOf("Contoso");
     await user.click(screen.getByRole("button", { name: "Load sample data" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    await announced("alert", 
       'Sample organisation "Northwind Trading Co." loaded, but its scores could not be computed: scoring failed');
   });
 
@@ -249,7 +273,7 @@ describe("Load sample data (development servers only - Gate 1 Q3)", () => {
     expect(button).toBeDisabled();
     await user.click(button);
     held.resolve(SEEDED);
-    await screen.findByRole("status");
+    await announced("status");
     expect(server.sent(SEED)).toHaveLength(1);
   });
 });
