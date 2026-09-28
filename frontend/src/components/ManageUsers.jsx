@@ -132,7 +132,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
         <form className="form-panel" id="invite-form" onSubmit={invite}>
           <div className="form-grid">
             <div className="form-field"><label htmlFor="invite-email">Email</label>
-              <input id="invite-email" ref={firstField} type="email" value={form.email} autoComplete="off"
+              <input id="invite-email" ref={firstField} required type="email" value={form.email} autoComplete="off"
                      onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
             <div className="form-field"><label htmlFor="invite-role">Role</label>
               <select id="invite-role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
@@ -140,8 +140,11 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
               </select></div>
             {form.role === "dept_viewer" && (
               <div className="form-field"><label htmlFor="invite-dept">Department</label>
-                <input id="invite-dept" value={form.department_scope} maxLength={120} placeholder="e.g. Finance"
-                       onChange={(e) => setForm({ ...form, department_scope: e.target.value })} /></div>
+                <input id="invite-dept" required aria-describedby="invite-dept-hint"
+                       value={form.department_scope} maxLength={120} placeholder="e.g. Finance"
+                       onChange={(e) => setForm({ ...form, department_scope: e.target.value })} />
+                <span id="invite-dept-hint" className="faint" style={{ fontSize: 11 }}>
+                  A department viewer sees only this department.</span></div>
             )}
           </div>
           <div className="form-actions">
@@ -200,9 +203,16 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
                         </td>
                         <td>
                           {edit.role === "dept_viewer" ? (
-                            <input className="inline" aria-label={`Department of ${u.email}`} maxLength={120}
-                                   value={edit.department_scope} placeholder="e.g. Finance"
-                                   onChange={(e) => setEditing({ ...edit, department_scope: e.target.value })} />
+                            <>
+                              <input className="inline" aria-label={`Department of ${u.email}`} maxLength={120}
+                                     required aria-describedby={`dept-hint-${u.id}`}
+                                     value={edit.department_scope} placeholder="e.g. Finance"
+                                     onChange={(e) => setEditing({ ...edit, department_scope: e.target.value })} />
+                              {!edit.department_scope.trim() && (
+                                <div id={`dept-hint-${u.id}`} className="faint" style={{ fontSize: 11 }}>
+                                  Enter a department to save.</div>
+                              )}
+                            </>
                           ) : "-"}
                         </td>
                       </>

@@ -180,6 +180,8 @@ describe("creating an organisation", () => {
   async function openForm(user) {
     await rowOf("Contoso");
     await user.click(screen.getByRole("button", { name: "+ New organisation" }));
+    expect(screen.getByLabelText("Name")).toBeRequired();                 // FX13
+    expect(screen.getByLabelText("First administrator's email")).toBeRequired();
     await user.type(screen.getByLabelText("Name"), "  Fabrikam ");
     await user.type(screen.getByLabelText("First administrator's email"), "boss@fabrikam.test");
   }

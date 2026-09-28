@@ -34,6 +34,8 @@ describe("sign-in", () => {
     expect(screen.getByLabelText("Email").getAttribute("placeholder") || "").not.toMatch(/demo/i);
     expect(screen.getAllByRole("button").map((b) => b.textContent))
       .toEqual(["Sign in", "Forgot password?"]);
+    expect(screen.getByLabelText("Email")).toBeRequired();                 // FX13
+    expect(screen.getByLabelText("Password")).toBeRequired();
   });
 
   test("a correct password opens the console with the profile", async () => {

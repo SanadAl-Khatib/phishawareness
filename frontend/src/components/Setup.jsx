@@ -60,6 +60,7 @@ export default function Setup({ onSignIn }) {
           <label htmlFor="setup-code">Setup code</label>
           <input
             id="setup-code"
+            required
             className="input mono"
             value={code}
             onChange={(e) => setCode(e.target.value)}
@@ -73,6 +74,7 @@ export default function Setup({ onSignIn }) {
           <label htmlFor="setup-email">Super administrator's email</label>
           <input
             id="setup-email"
+            required
             className="input"
             type="email"
             value={email}

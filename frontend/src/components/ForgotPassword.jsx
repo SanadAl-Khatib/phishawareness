@@ -41,6 +41,7 @@ export default function ForgotPassword({ initialEmail = "", onBack }) {
             <label htmlFor="forgot-email">Email</label>
             <input
               id="forgot-email"
+              required
               className="input"
               type="email"
               value={email}

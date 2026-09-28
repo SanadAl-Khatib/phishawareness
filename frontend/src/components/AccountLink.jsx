@@ -18,6 +18,7 @@ const HINTS = [
   "Not your name, email address or organisation",
   "No runs like 1234 or abcd, no repeats like aaaa",
 ];
+const MISMATCH = "The two passwords are not the same.";
 const UNUSABLE = "This link is not valid any more - it may have expired or already been used. "
   + "Ask for a new one.";
 
@@ -60,7 +61,7 @@ export default function AccountLink({ token, onDone, onCancel }) {
     if (busy) return;
     setProblems([]);
     if (password !== repeat) {
-      setErr("The two passwords are not the same.");
+      setErr(MISMATCH);
       return;
     }
     setErr("");
@@ -118,10 +119,11 @@ export default function AccountLink({ token, onDone, onCancel }) {
           <label htmlFor="link-password">New password</label>
           <input
             id="link-password"
+            required
             className="input"
             type="password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => { setPassword(e.target.value); setErr(""); }}
             autoComplete="new-password"
             aria-describedby="link-hints link-problems"
             aria-invalid={refused}
@@ -131,10 +133,13 @@ export default function AccountLink({ token, onDone, onCancel }) {
           <label htmlFor="link-repeat">Repeat the password</label>
           <input
             id="link-repeat"
+            required
             className="input"
             type="password"
             value={repeat}
-            onChange={(e) => setRepeat(e.target.value)}
+            onChange={(e) => { setRepeat(e.target.value); setErr(""); }}
+            aria-describedby="link-problems"
+            aria-invalid={err === MISMATCH}
             autoComplete="new-password"
           />
         </div>

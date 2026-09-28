@@ -81,8 +81,17 @@ describe("the account link page", () => {
   test("two different passwords are caught before anything is sent", async () => {
     const { server, user } = openLink();
     await choose(user, GOOD, `${GOOD}x`);
-    expect(await screen.findByRole("alert")).toHaveTextContent("The two passwords are not the same.");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The two passwords are not the same.");
     expect(server.sent(COMPLETE)).toHaveLength(0);
+    const repeat = screen.getByLabelText("Repeat the password");               // FX13
+    expect(repeat).toBeRequired();
+    expect(repeat).toHaveAttribute("aria-invalid", "true");
+    expect(repeat).toHaveAccessibleDescription("The two passwords are not the same.");
+    await user.type(repeat, "y");                                     // typing clears it...
+    expect(alert).toBeEmptyDOMElement();
+    await user.click(screen.getByRole("button", { name: "Set password" }));
+    expect(alert).toHaveTextContent("The two passwords are not the same.");   // ...so it is said again
   });
 
   test("an unusable link says so and leads to sign-in", async () => {

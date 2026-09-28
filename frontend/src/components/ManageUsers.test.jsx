@@ -183,6 +183,10 @@ describe("inviting", () => {
     await user.selectOptions(screen.getByLabelText("Role"), "dept_viewer");
     const send = screen.getByRole("button", { name: "Send invitation" });
     expect(send).toBeDisabled();                             // a viewer needs a department
+    expect(screen.getByLabelText("Email")).toBeRequired();                 // FX13
+    expect(screen.getByLabelText("Department")).toBeRequired();
+    expect(screen.getByLabelText("Department"))
+      .toHaveAccessibleDescription("A department viewer sees only this department.");
     await user.type(screen.getByLabelText("Department"), "HR");
     await user.click(send);
     await announced("status", "Invitation sent to viewer@example.test.");
@@ -265,6 +269,9 @@ describe("row actions", () => {
     await user.selectOptions(within(r).getByLabelText("Role of op@example.test"), "dept_viewer");
     const save = within(r).getByRole("button", { name: "Save" });
     expect(save).toBeDisabled();
+    const dept = within(r).getByLabelText("Department of op@example.test");   // FX13: why Save waits
+    expect(dept).toBeRequired();
+    expect(dept).toHaveAccessibleDescription("Enter a department to save.");
     await user.type(within(r).getByLabelText("Department of op@example.test"), "HR");
     await user.click(save);
     await waitFor(() => expect(server.sent(route)).toHaveLength(1));

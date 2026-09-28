@@ -76,10 +76,10 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
         <form className="form-panel" id="org-form" onSubmit={create}>
           <div className="form-grid">
             <div className="form-field"><label htmlFor="org-name">Name</label>
-              <input id="org-name" ref={firstField} value={form.name} maxLength={200}
+              <input id="org-name" ref={firstField} required value={form.name} maxLength={200}
                      onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             <div className="form-field"><label htmlFor="org-admin">First administrator's email</label>
-              <input id="org-admin" type="email" value={form.admin_email} autoComplete="off"
+              <input id="org-admin" required type="email" value={form.admin_email} autoComplete="off"
                      onChange={(e) => setForm({ ...form, admin_email: e.target.value })} /></div>
           </div>
           <div className="form-actions">

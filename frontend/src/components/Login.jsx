@@ -32,6 +32,7 @@ export default function Login({ onSession, initialEmail = "", notice = "", onFor
           <label htmlFor="signin-email">Email</label>
           <input
             id="signin-email"
+            required
             className="input"
             type="email"                /* strips surrounding spaces itself */
             value={email}
@@ -43,6 +44,7 @@ export default function Login({ onSession, initialEmail = "", notice = "", onFor
           <label htmlFor="signin-password">Password</label>
           <input
             id="signin-password"
+            required
             className="input"
             type="password"
             value={password}

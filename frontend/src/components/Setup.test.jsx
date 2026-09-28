@@ -28,6 +28,8 @@ describe("first visit", () => {
     const { server } = arrive();
     expect(await screen.findByRole("heading", { name: "Set up PhishAwareness" })).toBeInTheDocument();
     expect(screen.getByText(/printed in the server console/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Setup code")).toBeRequired();            // FX13
+    expect(screen.getByLabelText("Super administrator's email")).toBeRequired();
     expect(server.sent(STATUS)).toHaveLength(1);
   });
 
