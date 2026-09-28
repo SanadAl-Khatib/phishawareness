@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { downloadEmployeesCsv, getSession, listOrganisations, logout, recompute, setSession } from "./api.js";
 import { useLatest } from "./hooks.js";
+import { takeLinkToken } from "./link.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
 import Entrance from "./components/Entrance.jsx";
@@ -90,6 +91,17 @@ export default function App({ initialLink = null }) {
     setNotice("");
     await logout(); // clears the httpOnly session cookie server-side
   }
+
+  // A link pasted into a tab where the console is already open changes only
+  // the #fragment - no reload, so main.jsx does not see it: take it here too.
+  useEffect(() => {
+    const onHash = () => {
+      const token = takeLinkToken();
+      if (token !== null) setLink(token);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   // If any API call reports the token expired, return to the login screen.
   useEffect(() => {

@@ -137,6 +137,26 @@ describe("the account link page", () => {
   });
 });
 
+test("a link pasted into a tab where the console is already open is taken too", async () => {
+  // only the #fragment changes: the page does not reload, main.jsx does not run again
+  const server = fakeServer({ [STATUS]: { body: { needed: false } }, [INSPECT]: { body: INVITE } });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Sign in" });
+  act(() => { window.location.hash = `#link=${TOKEN}`; });
+  expect(await screen.findByRole("heading", { name: "Accept your invitation" })).toBeInTheDocument();
+  expect(window.location.hash).toBe("");
+  expect(server.sent(INSPECT)[0].json()).toEqual({ token: TOKEN });
+});
+
+test("a damaged link pasted the same way is refused too", async () => {
+  fakeServer({ [STATUS]: { body: { needed: false } } });
+  render(<App />);
+  await screen.findByRole("heading", { name: "Sign in" });
+  act(() => { window.location.hash = "#link=not a token"; });
+  expect(await screen.findByRole("heading", { name: "This link cannot be used" })).toBeInTheDocument();
+  expect(window.location.hash).toBe("");
+});
+
 describe("a link opened while someone is signed in", () => {
   const DASHBOARD = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
     (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));
