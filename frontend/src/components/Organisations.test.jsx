@@ -91,6 +91,19 @@ describe("the super admin's organisations", () => {
   });
 });
 
+test("while an account link page shows, the organisations are not loaded (review FX2)", async () => {
+  signIn({ role: "super_admin", tenant_id: null, email: "root@example.test" });
+  const server = fakeServer({ [`GET ${ORGS}`]: { body: LIST },
+    "POST /api/v1/account/link/inspect": { body: { purpose: "invite", email: "x@example.test",
+                                                   organisation: "Contoso", expires_at: null } } });
+  render(<App initialLink={"T".repeat(43)} />);
+  await screen.findByRole("heading", { name: "Accept your invitation" });
+  expect(server.sent(`GET ${ORGS}`)).toHaveLength(0);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Cancel" }));
+  expect(await rowOf("Contoso")).toBeInTheDocument();                  // back: now they load
+  expect(server.sent(`GET ${ORGS}`)).toHaveLength(1);
+});
+
 describe("creating an organisation", () => {
   async function openForm(user) {
     await rowOf("Contoso");

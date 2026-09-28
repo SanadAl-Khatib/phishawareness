@@ -52,7 +52,8 @@ export default function App({ initialLink = null }) {
       .then((list) => current() && setOrgs(list))
       .catch((e) => current() && setOrgsErr(e.message));
   }, [latestOrgs]);
-  useEffect(() => { if (isSuper) loadOrgs(); }, [isSuper, loadOrgs]);
+  // not while an account link page shows: that page may be someone else's
+  useEffect(() => { if (isSuper && link === null) loadOrgs(); }, [isSuper, link, loadOrgs]);
 
   function handleSession(s) {
     setSession(s);
