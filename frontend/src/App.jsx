@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { downloadEmployeesCsv, getSession, listOrganisations, logout, recompute, setSession } from "./api.js";
 import { useLatest } from "./hooks.js";
 import { takeLinkToken } from "./link.js";
@@ -44,6 +44,9 @@ export default function App({ initialLink = null }) {
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState("");
   const latestOrgs = useLatest();
+  // Moves on with every change of account or organisation: a Recompute or
+  // Export still running for the last one then lands nowhere (review FX5).
+  const scope = useRef(0);
   const isSuper = session?.role === "super_admin";
 
   const loadOrgs = useCallback(() => {
@@ -56,7 +59,14 @@ export default function App({ initialLink = null }) {
   // not while an account link page shows: that page may be someone else's
   useEffect(() => { if (isSuper && link === null) loadOrgs(); }, [isSuper, link, loadOrgs]);
 
+  function moveOn() {
+    scope.current += 1;
+    setRecomputing(false);
+    setExporting(false);
+  }
+
   function handleSession(s) {
+    moveOn();
     setSession(s);
     setSess(s);
     setArrival(null);
@@ -81,6 +91,7 @@ export default function App({ initialLink = null }) {
   }
 
   function pick(id) {
+    moveOn();
     setOrgId(id);
     rememberOrg(id);
     setSelected(null);
@@ -91,6 +102,7 @@ export default function App({ initialLink = null }) {
   // Sign-in is offered again only once the server has answered: a late answer
   // would clear the NEXT account's cookies (review FX3).
   async function signOut() {
+    moveOn();
     setLeaving(true);
     setSess(null);
     setSelected(null);
@@ -161,24 +173,32 @@ export default function App({ initialLink = null }) {
   // A 401 signs the user out (api.js); anything else is shown here - these
   // two actions have no view of their own to report into (audit H18).
   async function doRecompute() {
+    const mine = scope.current;
     setRecomputing(true);
     setNotice("");
     try {
       await recompute(tid);
+      if (scope.current !== mine) return;
       setSelected(null);
       setRefreshKey((k) => k + 1); // re-fetch the active view
     } catch (e) {
-      if (e.status !== 401) setNotice(`Recompute failed: ${e.message}`);
+      if (scope.current === mine && e.status !== 401) setNotice(`Recompute failed: ${e.message}`);
     } finally {
-      setRecomputing(false);
+      if (scope.current === mine) setRecomputing(false);
     }
   }
 
   async function doExport() {
+    const mine = scope.current;
     setExporting(true);
     setNotice("");
-    try { await downloadEmployeesCsv(tid); } catch (e) { setNotice(`Export failed: ${e.message}`); }
-    finally { setExporting(false); }
+    try {
+      await downloadEmployeesCsv(tid);
+    } catch (e) {
+      if (scope.current === mine) setNotice(`Export failed: ${e.message}`);
+    } finally {
+      if (scope.current === mine) setExporting(false);
+    }
   }
 
   const tabButton = (id, label) => (

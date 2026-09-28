@@ -104,6 +104,57 @@ test("while an account link page shows, the organisations are not loaded (review
   expect(server.sent(`GET ${ORGS}`)).toHaveLength(1);
 });
 
+describe("switching organisation while an action runs (review FX5)", () => {
+  test("a recompute still running for the last organisation does not spill into the next", async () => {
+    localStorage.setItem("phish_org", "o1");
+    const held = deferred();
+    const { user } = asSuperAdmin({ ...dashboard("o1"), ...dashboard("o2"),
+                                    "POST /api/v1/tenants/o1/recompute": () => held.promise });
+    await user.click(await screen.findByRole("button", { name: /Recompute/ }));
+    expect(screen.getByRole("button", { name: /Recomputing/ })).toBeDisabled();
+    const picker = screen.getByLabelText("Organisation");
+    await user.selectOptions(picker, "o2");
+    const again = await screen.findByRole("button", { name: /Recompute/ });
+    expect(again).toBeEnabled();
+    expect(again).not.toHaveTextContent("Recomputing");
+    held.resolve({ status: 500, body: { detail: "scoring failed" } });
+    await act(async () => { await held.promise; });
+    expect(screen.queryByText(/Recompute failed/)).toBeNull();
+    expect(screen.getByRole("button", { name: /Recompute/ })).toBeEnabled();
+  });
+
+  test("the last organisation's late answer does not end the next one's recompute", async () => {
+    localStorage.setItem("phish_org", "o1");
+    const first = deferred();
+    const second = deferred();
+    const { user } = asSuperAdmin({ ...dashboard("o1"), ...dashboard("o2"),
+                                    "POST /api/v1/tenants/o1/recompute": () => first.promise,
+                                    "POST /api/v1/tenants/o2/recompute": () => second.promise });
+    await user.click(await screen.findByRole("button", { name: /Recompute/ }));
+    await user.selectOptions(screen.getByLabelText("Organisation"), "o2");
+    await user.click(await screen.findByRole("button", { name: /Recompute/ }));
+    expect(screen.getByRole("button", { name: /Recomputing/ })).toBeDisabled();
+    first.resolve({ body: { scored: 1 } });                          // o1's answer, late
+    await act(async () => { await first.promise; });
+    expect(screen.getByRole("button", { name: /Recomputing/ })).toBeDisabled();
+    second.resolve({ body: { scored: 2 } });
+    expect(await screen.findByRole("button", { name: /^.?\s*Recompute$/ })).toBeEnabled();
+  });
+
+  test("so does an export", async () => {
+    localStorage.setItem("phish_org", "o1");
+    const held = deferred();
+    const { user } = asSuperAdmin({ ...dashboard("o1"), ...dashboard("o2"),
+                                    "GET /api/v1/tenants/o1/manage/export/employees.csv": () => held.promise });
+    await user.click(await screen.findByRole("button", { name: /Export/ }));
+    await user.selectOptions(screen.getByLabelText("Organisation"), "o2");
+    expect(await screen.findByRole("button", { name: /Export/ })).toBeEnabled();
+    held.resolve({ status: 500, body: { detail: "export broke" } });
+    await act(async () => { await held.promise; });
+    expect(screen.queryByText(/Export failed/)).toBeNull();
+  });
+});
+
 describe("creating an organisation", () => {
   async function openForm(user) {
     await rowOf("Contoso");
