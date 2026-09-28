@@ -3,6 +3,7 @@
 // later token change that breaks it fails here.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
 import { describe, expect, test } from "vitest";
 
 const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8");   // run from frontend/
