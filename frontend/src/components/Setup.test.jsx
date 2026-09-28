@@ -36,9 +36,20 @@ describe("first visit", () => {
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 
-  test("when the check itself fails, sign-in is shown", async () => {
-    arrive({ [STATUS]: { status: 429, body: { detail: "rate limit exceeded - try again shortly" } } });
-    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  test("when the check itself fails, it says why and can be tried again (review FX7)", async () => {
+    const { server } = arrive({ [STATUS]: [
+      { status: 429, body: { detail: "rate limit exceeded - try again shortly" } }, { body: { needed: true } }] });
+    expect(await screen.findByRole("alert")).toHaveTextContent("rate limit exceeded - try again shortly");
+    expect(screen.queryByLabelText("Password")).toBeNull();          // not a silent sign-in
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "Set up PhishAwareness" })).toBeInTheDocument();
+    expect(server.sent(STATUS)).toHaveLength(2);
+  });
+
+  test("...or the visitor can go on to sign in", async () => {
+    arrive({ [STATUS]: { status: 502, body: "Bad Gateway" } });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Sign in" }));
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 
   test("during a recovery an existing account can still sign in", async () => {
