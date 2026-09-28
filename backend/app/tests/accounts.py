@@ -126,3 +126,32 @@ def taken_meanwhile(email: str, *, tenant_id: str | None = None, role: str = "op
         yield done
     finally:
         event.remove(base.SessionLocal, "before_flush", insert)
+
+
+def forgot_at_once(email: str, n: int = 6) -> list[int]:
+    """`n` "Forgot password?" requests for one address at the same moment,
+    each on its own client; returns their status codes."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    def one(_):
+        return TestClient(app).post("/api/v1/account/forgot", json={"email": email}).status_code
+    with ThreadPoolExecutor(max_workers=n) as pool:
+        return list(pool.map(one, range(n)))
+
+
+def slow_link_issue(monkeypatch, seconds: float = 0.3) -> None:
+    """A slow disk between counting an account's links and writing a new one:
+    holds the race window open for every request that is not kept waiting."""
+    import time
+
+    from app.accounts import links
+    real = links.issue
+
+    def slow(*args, **kwargs):
+        time.sleep(seconds)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(links, "issue", slow)

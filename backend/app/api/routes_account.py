@@ -25,7 +25,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.accounts import links, setup
@@ -149,7 +149,23 @@ def forgot_password(body: s.ForgotPassword, db: Session = Depends(get_db)):
     return {"message": FORGOT_ANSWER}
 
 
+def _hold(db: Session, email: str) -> None:
+    """Make the hourly count and the new link ONE step (review DB-L9): the
+    first statement writes, so simultaneous requests for one address wait
+    for each other instead of all counting the same links. SQLite: a no-op
+    UPDATE takes the database write lock - as the transaction's first
+    statement (a transaction that has read cannot take it once another
+    writer has committed); Postgres: the account's row FOR UPDATE. An
+    unknown address does the same work."""
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(m.User).where(func.lower(m.User.email) == email)
+                   .values(email=m.User.email))
+    else:
+        db.execute(select(m.User.id).where(func.lower(m.User.email) == email).with_for_update())
+
+
 def _send_reset_link(db: Session, email: str) -> None:
+    _hold(db, email)
     user = db.query(m.User).filter(func.lower(m.User.email) == email).first()
     if (user is None or user.status != m.UserStatus.active
             or not is_password_hash(user.password_hash)):

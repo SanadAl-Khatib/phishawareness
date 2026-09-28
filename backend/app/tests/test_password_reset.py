@@ -312,3 +312,14 @@ def test_forgot_never_waits_for_the_mail_server(client, org, monkeypatch):
     monkeypatch.setattr(outbox, "save", save)
     _forgot(client, "op@northwind.test")
     assert senders == ["mail-sender"]           # the background sender, not the request
+
+
+def test_simultaneous_forgot_requests_are_counted_one_after_another(client, org, monkeypatch):
+    """Review DB-L9: the hourly count was read before anything was written, so
+    requests arriving together each saw fewer than three - each sent a link."""
+    from app.tests.accounts import forgot_at_once, slow_link_issue
+    slow_link_issue(monkeypatch)
+    assert forgot_at_once("op@northwind.test") == [202] * 6
+    with _db() as db:
+        assert db.query(m.AccountLink).filter_by(
+            created_by="self-service").count() == routes_account.FORGOT_PER_HOUR

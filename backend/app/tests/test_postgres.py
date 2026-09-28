@@ -520,3 +520,21 @@ def test_the_setup_code_is_issued_by_one_starting_server_at_a_time():
     assert done
     with base.engine.connect() as c:
         assert c.execute(text("SELECT count(*) FROM setup_codes")).scalar() == 1
+
+
+def test_simultaneous_forgot_requests_are_counted_one_after_another(dev_mail, monkeypatch):
+    """Review DB-L9 on Postgres: the account row is locked FOR UPDATE first."""
+    from app.api import routes_account
+    from app.db import models as m
+    from app.tests.accounts import forgot_at_once, make_user, slow_link_issue
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Forgot at once")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    person = make_user(tid, "operator")
+    slow_link_issue(monkeypatch)
+    assert forgot_at_once(person["email"]) == [202] * 6
+    with base.SessionLocal() as db:
+        assert db.query(m.AccountLink).filter_by(
+            user_id=person["id"], created_by="self-service").count() == routes_account.FORGOT_PER_HOUR
