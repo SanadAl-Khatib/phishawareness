@@ -135,7 +135,7 @@ jobs:
           pip-audit -r requirements-dev.txt --require-hashes --disable-pip
 
   frontend:
-    name: Console lint, build, audit
+    name: Console lint, tests, build, audit
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -151,6 +151,8 @@ jobs:
         run: npm ci
       - name: ESLint
         run: npm run lint
+      - name: Component tests (Vitest)
+        run: npm test
       - name: Build
         run: npm run build
       - name: Known vulnerabilities (npm audit)

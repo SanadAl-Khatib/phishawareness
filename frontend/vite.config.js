@@ -13,4 +13,12 @@ export default defineConfig({
       "/health": "http://localhost:8000",
     },
   },
+  // Console component tests (`npm test`, also run in CI): jsdom + React
+  // Testing Library; tests replace only fetch (src/test/server.js).
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.js"],
+    unstubGlobals: true,
+    restoreMocks: true,
+  },
 });
