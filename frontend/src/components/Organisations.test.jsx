@@ -200,13 +200,14 @@ describe("creating an organisation", () => {
   test.each([
     [409, "An organisation with that name already exists."],
     [409, "That address already has an account."],
-    [422, "name: an organisation needs a name."],
+    [422, [{ loc: ["body", "name"], msg: "Value error, an organisation needs a name", type: "value_error" }],
+     "name: an organisation needs a name."],
     [503, "The invitation could not be sent: this server cannot send email yet (SMTP_HOST is not set). Nothing was created."],
-  ])("a %i refusal is shown as the server words it, and the form stays", async (status, detail) => {
+  ])("a %i refusal is shown as the server words it, and the form stays", async (status, detail, shown = detail) => {
     const { user } = asSuperAdmin({ [`POST ${ORGS}`]: { status, body: { detail } } });
     await openForm(user);
     await user.click(screen.getByRole("button", { name: "Create and invite" }));
-    await announced("alert", detail);
+    await announced("alert", shown);
     expect(screen.getByLabelText("Name")).toHaveValue("  Fabrikam ");
   });
 

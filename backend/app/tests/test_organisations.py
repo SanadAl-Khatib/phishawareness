@@ -348,6 +348,7 @@ def test_a_console_on_another_origin_can_read_when_to_try_again(client, root, fr
     assert r.status_code == 503
     assert r.headers["retry-after"] == str(int(oversight.RETRY_AFTER.total_seconds()))
     assert r.headers.get("access-control-allow-origin") == origin
+    assert r.headers.get("access-control-allow-credentials") == "true"   # else the browser hides it all
     exposed = [h.strip().lower() for h in r.headers.get("access-control-expose-headers", "").split(",")]
     assert "retry-after" in exposed
 

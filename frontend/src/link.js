@@ -1,10 +1,13 @@
 // Account links arrive as CONSOLE_URL/#link=<token> (first-run setup, an
 // invitation, a password reset - one-time and expiring, backend links.py).
-// The token is read ONCE, when the app starts, and removed from the address
-// bar and from the current history entry at once (replaceState adds no
-// entry), so it is not left for the Back button, the next person at this
-// browser or a screenshot. It is read here, at module level via main.jsx -
-// not in a component: React StrictMode runs state initialisers twice.
+// The token is taken when the app starts (main.jsx, at module level - React
+// StrictMode runs state initialisers twice) and when a link is pasted into an
+// open console tab (App's hashchange listener), and removed at once from the
+// address bar and the current history entry (replaceState adds no entry): it
+// is not left for the Back button or a screenshot. It CANNOT be removed from
+// the browser's own history list / address-bar suggestions, which recorded
+// the URL as it was opened - so open account links on your own device
+// (Phase 11 docs; review FX14).
 const LINK_PREFIX = "#link=";
 const TOKEN = /^[A-Za-z0-9_-]{1,256}$/;
 

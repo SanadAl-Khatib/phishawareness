@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
@@ -46,6 +46,78 @@ test("a server still busy after the one retry: the view says so calmly", async (
   expect(await screen.findByText("Couldn't load overview: The server is busy - try again in a moment."))
     .toBeInTheDocument();
   expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(2);
+});
+
+describe("as main.jsx renders it - inside React.StrictMode (review FX14)", () => {
+  test("a first visit reaches the setup screen", async () => {
+    fakeServer({ "GET /api/v1/setup/status": { body: { needed: true } } });
+    render(<React.StrictMode><App /></React.StrictMode>);
+    expect(await screen.findByRole("heading", { name: "Set up PhishAwareness" })).toBeInTheDocument();
+  });
+
+  test("the super admin's organisations load", async () => {
+    signIn({ role: "super_admin", tenant_id: null });
+    fakeServer({ "GET /api/v1/organisations": { body: [{ id: "o1", name: "Contoso", created_at: null,
+                                                          users: 1, invited: 0, employees: 3 }] } });
+    render(<React.StrictMode><App /></React.StrictMode>);
+    expect(await screen.findByRole("rowheader", { name: "Contoso" })).toBeInTheDocument();
+  });
+});
+
+test("the next account starts fresh: no organisations, sample note or tab from the last one", async () => {
+  const LIST = [{ id: "o1", name: "Contoso", created_at: null, users: 1, invited: 0, employees: 3 }];
+  const profile = (role, tenant_id) => ({ body: { access_token: "jwt", token_type: "bearer", role, tenant_id,
+                                                  email: `${role}@example.test`, department_scope: null } });
+  signIn({ role: "super_admin", tenant_id: null, email: "super_admin@example.test" });
+  const again = deferred();
+  const server = fakeServer({
+    "GET /api/v1/organisations": [{ body: LIST }, () => again.promise],
+    "POST /api/v1/seed/synthetic": { status: 404, body: { detail: "Not Found" } },
+    "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
+    "GET /api/v1/setup/status": { body: { needed: false } },
+    "POST /api/v1/auth/login": [profile("org_admin", "t1"), profile("super_admin", null)],
+    ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }) });
+  render(<App />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Load sample data" }));
+  await screen.findByText("Sample data is only available on a development server.");
+  const signInAs = async () => {
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await user.type(await screen.findByLabelText("Email"), "x@example.test");
+    await user.type(screen.getByLabelText("Password"), "a long passphrase here");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+  };
+  await signInAs();                                                      // an org admin
+  await waitFor(() => expect(within(screen.getByRole("navigation")).getAllByRole("button")
+    .map((b) => b.textContent)).toEqual(["Overview", "People", "Trends", "Manage"]));
+  await signInAs();                                                      // a super admin again
+  await waitFor(() => expect(server.sent("GET /api/v1/organisations")).toHaveLength(2));
+  expect(screen.queryByRole("rowheader", { name: "Contoso" })).toBeNull();   // not the last list
+  again.resolve({ body: LIST });
+  expect(await screen.findByRole("rowheader", { name: "Contoso" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Load sample data" })).toBeInTheDocument();
+  expect(screen.queryByText("Sample data is only available on a development server.")).toBeNull();
+  expect(server.sent("GET /api/v1/organisations")).toHaveLength(2);     // loaded afresh
+});
+
+test("the next account opens on Overview, whatever tab the last one was on", async () => {
+  signIn({ role: "org_admin", tenant_id: "t1" });
+  const server = fakeServer({
+    ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }),
+    "GET /api/v1/tenants/t1/manage/campaigns": { body: [] },
+    "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
+    "GET /api/v1/setup/status": { body: { needed: false } },
+    "POST /api/v1/auth/login": { body: { access_token: "jwt", token_type: "bearer", role: "dept_viewer",
+                                         tenant_id: "t1", email: "v@example.test", department_scope: "Finance" } } });
+  render(<App />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Manage" }));
+  await user.click(screen.getByRole("button", { name: "Sign out" }));
+  await user.type(await screen.findByLabelText("Email"), "v@example.test");
+  await user.type(screen.getByLabelText("Password"), "a long passphrase here");
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await waitFor(() => expect(server.sent("GET /api/v1/tenants/t1/dashboard/summary")).toHaveLength(2));
+  expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active");
 });
 
 describe("signing out (review FX3)", () => {

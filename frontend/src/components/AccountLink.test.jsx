@@ -126,8 +126,9 @@ describe("the account link page", () => {
 
   test("when the link cannot be checked (no connection), it can be tried again", async () => {
     const { server, user } = openLink({ [INSPECT]: [
-      { status: 429, body: { detail: "rate limit exceeded - try again shortly" } }, { body: INVITE }] });
-    expect(await screen.findByRole("alert")).toHaveTextContent("rate limit exceeded - try again shortly");
+      () => { throw new TypeError("Failed to fetch"); }, { body: INVITE }] });
+    expect(await screen.findByRole("alert"))
+      .toHaveTextContent("The server cannot be reached - check the connection and try again.");
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Accept your invitation" })).toBeInTheDocument();
     expect(server.sent(INSPECT)).toHaveLength(2);

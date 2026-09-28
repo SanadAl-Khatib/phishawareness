@@ -114,6 +114,27 @@ describe("a busy server (the super admin's visit note could not be written)", ()
     expect(server.sent(`GET ${USERS}`)).toHaveLength(1);
   });
 
+  test("a 401 on the second try signs out and is not tried again", async () => {
+    vi.useFakeTimers();
+    const server = fakeServer({ [`GET ${USERS}`]: [BUSY, { status: 401, body: { detail: "Not authenticated" } }] });
+    signIn({});
+    const answer = listUsers("t1").catch((e) => e);
+    await vi.advanceTimersByTimeAsync(6000);
+    const err = await answer;
+    expect(err.status).toBe(401);
+    expect(getSession()).toBeNull();
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(2);
+  });
+
+  test.each([[30, 2], [31, 1]])("Retry-After %i s -> %i request(s): 30 s is the longest wait", async (s, n) => {
+    vi.useFakeTimers();
+    const server = fakeServer({ [`GET ${USERS}`]: [{ ...BUSY, headers: { "Retry-After": String(s) } }, { body: [] }] });
+    const answer = listUsers("t1").catch((e) => e);
+    await vi.advanceTimersByTimeAsync(31_000);
+    await answer;
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(n);
+  });
+
   test("an unreasonable Retry-After is not waited for", async () => {
     const server = fakeServer({ [`GET ${USERS}`]: { ...BUSY, headers: { "Retry-After": "3600" } } });
     const err = await listUsers("t1").catch((e) => e);
