@@ -298,6 +298,28 @@ def test_a_failed_resend_leaves_the_earlier_invitation_working(client, org, monk
         assert db.query(m.AccountLink).filter(m.AccountLink.revoked_at.is_(None)).count() == 1
 
 
+def test_two_overlapping_resends_leave_a_working_invitation(client, org, monkeypatch):
+    """Review DB-M2: each resend ended every link but its own after sending,
+    so two resends in flight at once (a double click) ended each other's."""
+    _invite(client, org)
+    url = f"{org.url}/{_user('ann@northwind.test').id}/resend-invite"
+    real_save, calls = outbox.save, []
+
+    def save(msg):
+        calls.append(msg)
+        if len(calls) == 1:          # the first resend is still sending: a second one runs
+            assert client.post(url, headers=org.admin).status_code == 200
+        return real_save(msg)
+
+    monkeypatch.setattr(outbox, "save", save)
+    assert client.post(url, headers=org.admin).status_code == 200
+    assert len(calls) == 2
+    # the second resend's link is the newest: it always works (the first may
+    # work too when both got the same clock tick - never neither)
+    newest = link_token({"body": calls[1].get_body().get_content()})
+    assert client.post("/api/v1/account/link/inspect", json={"token": newest}).status_code == 200
+
+
 def test_an_active_account_gets_no_invitation(client, org):
     boss = _user("boss@northwind.test").id
     assert client.post(f"{org.url}/{boss}/resend-invite", headers=org.root).status_code == 409

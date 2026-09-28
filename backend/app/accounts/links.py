@@ -71,17 +71,18 @@ def url(token: str) -> str:
 
 
 def revoke(db: Session, user_id: str, purpose: m.LinkPurpose | None = None, *,
-           now: datetime | None = None, keep: str | None = None) -> int:
-    """End the user's unused links (of one purpose, or all; all but the link
-    `keep`); returns how many."""
+           now: datetime | None = None, older_than: datetime | None = None) -> int:
+    """End the user's unused links (of one purpose, or all; with `older_than`
+    only those made strictly before it - a link just sent ends the earlier
+    ones, never a newer one another request sent meanwhile); returns how many."""
     now = now or _now()
     stmt = (update(m.AccountLink)
             .where(m.AccountLink.user_id == user_id, m.AccountLink.used_at.is_(None),
                    m.AccountLink.revoked_at.is_(None)))
     if purpose is not None:
         stmt = stmt.where(m.AccountLink.purpose == m.LinkPurpose(purpose))
-    if keep is not None:
-        stmt = stmt.where(m.AccountLink.id != keep)
+    if older_than is not None:
+        stmt = stmt.where(m.AccountLink.created_at < older_than)
     result = db.execute(stmt.values(revoked_at=now).execution_options(synchronize_session=False))
     return result.rowcount
 
@@ -92,7 +93,7 @@ def issue(db: Session, user: m.User, purpose: m.LinkPurpose, *, created_by: str,
     """A new link for `user`; returns (raw token, row). The raw token goes into
     the email and nowhere else - never log it or return it in a response.
     revoke_earlier=False keeps the earlier links working until the caller has
-    sent the new one (then revoke(..., keep=row.id)) - so a failed resend
+    sent the new one (then revoke(..., older_than=row.created_at)) - so a failed resend
     leaves the invitation already in the person's mailbox usable."""
     purpose = m.LinkPurpose(purpose)
     now = now or _now()

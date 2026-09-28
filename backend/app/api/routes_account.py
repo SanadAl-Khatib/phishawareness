@@ -149,7 +149,10 @@ def _send_reset_link(db: Session, email: str) -> None:
         log.info("forgot password: account %s already had %d reset emails this hour",
                  user.id, recent)
         return
-    token, _link = links.issue(db, user, m.LinkPurpose.reset, created_by=SELF_SERVICE, now=now)
+    # earlier links stay: this email goes in the background and may never
+    # arrive (anyone can ask) - using any link ends the others
+    token, _link = links.issue(db, user, m.LinkPurpose.reset, created_by=SELF_SERVICE, now=now,
+                               revoke_earlier=False)
     mail = templates.password_reset(user.email, link=links.url(token),
                                     expires_hours=links.TTL_HOURS[m.LinkPurpose.reset])
     _audit(db, user.tenant_id, SELF_SERVICE, "reset_requested", {"email": user.email})

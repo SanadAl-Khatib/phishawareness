@@ -111,12 +111,16 @@ def test_issuing_revokes_the_earlier_unused_links_of_that_purpose_only(db):
 
 def test_a_new_link_can_leave_the_earlier_ones_working_until_it_is_sent(db):
     ann = _user(db)
-    first, _ = links.issue(db, ann, P.invite, created_by="x", now=T0)
-    second, row = links.issue(db, ann, P.invite, created_by="x", now=T0, revoke_earlier=False)
-    assert links.find(db, first, now=T0) and links.find(db, second, now=T0)
-    assert links.revoke(db, ann.id, P.invite, now=T0, keep=row.id) == 1     # sent: end the rest
-    _refused(db, first, now=T0)
-    assert links.consume(db, second, now=T0)
+    t1, t2, t3 = T0, T0 + timedelta(seconds=1), T0 + timedelta(seconds=2)
+    first, _ = links.issue(db, ann, P.invite, created_by="x", now=t1)
+    second, row = links.issue(db, ann, P.invite, created_by="x", now=t2, revoke_earlier=False)
+    assert links.find(db, first, now=t2) and links.find(db, second, now=t2)
+    # another request sent a newer link meanwhile (review DB-M2): it must survive
+    third, _ = links.issue(db, ann, P.invite, created_by="x", now=t3, revoke_earlier=False)
+    assert links.revoke(db, ann.id, P.invite, now=t3, older_than=row.created_at) == 1
+    _refused(db, first, now=t3)
+    assert links.find(db, second, now=t3) and links.find(db, third, now=t3)
+    assert links.consume(db, third, now=t3)
 
 
 def test_revoke_ends_every_unused_link_of_a_user(db):

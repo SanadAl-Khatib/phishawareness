@@ -132,7 +132,7 @@ def resend_invite(tenant_id: str, user_id: str,
         raise HTTPException(409, "This account is already set up - send a password reset instead.")
     token, link = links.issue(db, u, m.LinkPurpose.invite, created_by=user.email,
                               revoke_earlier=False)
-    link_id, email, user_ref = link.id, u.email, u.id
+    link_id, link_at, email, user_ref = link.id, link.created_at, u.email, u.id
     mail = _invitation(db, u, token)
     _audit(db, tenant_id, user.email, "resend_invite", {"email": email})
     db.commit()                          # saved first: no transaction while mail is sent
@@ -142,7 +142,7 @@ def resend_invite(tenant_id: str, user_id: str,
         db.query(m.AccountLink).filter_by(id=link_id).delete(synchronize_session=False)
         db.commit()
         raise mail_failure(exc, "The invitation", "The earlier invitation still works.") from None
-    links.revoke(db, user_ref, m.LinkPurpose.invite, keep=link_id)
+    links.revoke(db, user_ref, m.LinkPurpose.invite, older_than=link_at)
     db.commit()
     return {"sent_to": email, "outbox": where != "smtp"}
 
@@ -197,7 +197,7 @@ def reset_password(tenant_id: str, user_id: str,
                                  "an invited one gets its invitation resent instead.")
     token, link = links.issue(db, u, m.LinkPurpose.reset, created_by=user.email,
                               revoke_earlier=False)
-    link_id, email, user_ref = link.id, u.email, u.id
+    link_id, link_at, email, user_ref = link.id, link.created_at, u.email, u.id
     mail = templates.password_reset(email, link=links.url(token),
                                     expires_hours=links.TTL_HOURS[m.LinkPurpose.reset])
     _audit(db, tenant_id, user.email, "send_reset_link", {"email": email})
@@ -208,6 +208,6 @@ def reset_password(tenant_id: str, user_id: str,
         db.query(m.AccountLink).filter_by(id=link_id).delete(synchronize_session=False)
         db.commit()
         raise mail_failure(exc, "The reset email", "Any earlier reset link still works.") from None
-    links.revoke(db, user_ref, m.LinkPurpose.reset, keep=link_id)
+    links.revoke(db, user_ref, m.LinkPurpose.reset, older_than=link_at)
     db.commit()
     return {"sent_to": email, "outbox": where != "smtp"}

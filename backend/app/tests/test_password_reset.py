@@ -218,6 +218,16 @@ def test_forgot_never_reaches_an_account_whose_password_was_locked(client, org):
         assert db.query(m.AccountLink).count() == 0
 
 
+def test_forgot_leaves_a_reset_link_an_admin_sent_working(client, org):
+    """Review SF-M3 / SEC-L7: anyone who knows the address could end the link
+    an administrator had just sent (forgot's own email goes in the background
+    and may never arrive)."""
+    client.post(f"{org.url}/{org.op['id']}/reset-password", headers=org.admin)
+    admin_link = link_token(sent_mail("op@northwind.test")[0])
+    assert _forgot(client, "op@northwind.test").status_code == 202
+    assert _complete(client, admin_link).status_code == 200
+
+
 def test_forgot_answers_the_same_when_mail_cannot_be_sent(client, org, monkeypatch):
     _closed_smtp(monkeypatch)
     r = _forgot(client, "op@northwind.test")
