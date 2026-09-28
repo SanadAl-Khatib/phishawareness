@@ -267,6 +267,12 @@ def test_parallel_requests_opening_an_organisation_write_one_note(client, root, 
         time.sleep(0.3)
         real_insert(*args)
     monkeypatch.setattr(oversight, "_insert", slow_insert)
+    real_record, records = oversight._record, []
+
+    def counting_record(*args):
+        records.append(args[2])
+        return real_record(*args)
+    monkeypatch.setattr(oversight, "_record", counting_record)
     tid = _create(client, root).json()["id"]
     urls = [f"/api/v1/tenants/{tid}/dashboard/summary", f"/api/v1/tenants/{tid}/manage/users",
             f"/api/v1/tenants/{tid}/dashboard/departments"] * 3
@@ -274,6 +280,7 @@ def test_parallel_requests_opening_an_organisation_write_one_note(client, root, 
         codes = list(pool.map(lambda u: TestClient(app).get(u, headers=root.h).status_code, urls))
     assert codes == [200] * len(urls)
     assert len(_audit(oversight.OPENED, tid)) == 1
+    assert records == [tid]                 # the others found it noted - no query of their own
 
 
 def test_the_note_after_a_restart_still_honours_the_half_hour(client, root, monkeypatch):
@@ -314,8 +321,73 @@ def test_a_note_that_cannot_be_written_refuses_the_request_quickly(
         writer.exec_driver_sql("ROLLBACK")
         writer.close()
         other.dispose()
+    later = oversight._now() + oversight.RETRY_AFTER + timedelta(seconds=1)
+    monkeypatch.setattr(oversight, "_now", lambda: later)          # after Retry-After
     assert client.get(f"/api/v1/tenants/{fresh}/manage/users", headers=root.h).status_code == 200
     assert len(_audit(oversight.OPENED, fresh)) == 1
+
+
+def test_parallel_notes_that_cannot_be_written_fail_together_and_noted_ones_never_wait(
+        client, root, monkeypatch, fresh_db):
+    """Focused review M2: one process-wide lock was held across the 2 s wait,
+    so the console's parallel panels got their 503s one after another (2, 4,
+    ... 14 s) - and an organisation ALREADY noted waited behind them too."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sqlalchemy import create_engine
+    noted = _create(client, root).json()["id"]
+    client.get(f"/api/v1/tenants/{noted}/manage/users", headers=root.h)
+    fresh = _create(client, root, "Contoso", "boss@contoso.test").json()["id"]
+    monkeypatch.setattr(oversight.log, "error", lambda *a, **k: None)
+    other = create_engine(fresh_db.url, connect_args={"timeout": 0.2})
+    writer = other.connect()
+    writer.exec_driver_sql("BEGIN IMMEDIATE")                       # an import is running
+    took = {}
+
+    def get(tid, label):
+        started = time.monotonic()
+        code = TestClient(app).get(f"/api/v1/tenants/{tid}/dashboard/summary",
+                                   headers=root.h).status_code
+        took.setdefault(label, []).append((code, time.monotonic() - started))
+    try:
+        with ThreadPoolExecutor(max_workers=7) as pool:
+            for _ in range(6):
+                pool.submit(get, fresh, "fresh")
+            time.sleep(0.5)                                         # they are waiting now
+            threading.Thread(target=get, args=(noted, "noted")).run()
+    finally:
+        writer.exec_driver_sql("ROLLBACK")
+        writer.close()
+        other.dispose()
+    assert [code for code, _ in took["fresh"]] == [503] * 6
+    assert max(t for _, t in took["fresh"]) < 4.5                   # together, not in a queue
+    (code, seconds), = took["noted"]
+    assert code == 200 and seconds < 1.5                            # never behind them
+
+
+def test_a_note_that_just_failed_is_not_retried_by_every_request(client, root, monkeypatch, fresh_db):
+    """Within Retry-After a failed note is refused at once - no request sits
+    through another 2 s wait for the same organisation."""
+    import time
+
+    from sqlalchemy import create_engine
+    fresh = _create(client, root).json()["id"]
+    monkeypatch.setattr(oversight.log, "error", lambda *a, **k: None)
+    other = create_engine(fresh_db.url, connect_args={"timeout": 0.2})
+    writer = other.connect()
+    writer.exec_driver_sql("BEGIN IMMEDIATE")
+    try:
+        url = f"/api/v1/tenants/{fresh}/manage/users"
+        assert client.get(url, headers=root.h).status_code == 503
+        started = time.monotonic()
+        assert client.get(url, headers=root.h).status_code == 503
+        assert time.monotonic() - started < 1
+    finally:
+        writer.exec_driver_sql("ROLLBACK")
+        writer.close()
+        other.dispose()
 
 
 def test_within_the_half_hour_opening_it_again_runs_no_query(client, root, monkeypatch):
@@ -353,3 +425,33 @@ def test_an_organisation_name_is_taken_whatever_its_case_or_form(client, root, a
     r = _create(client, root, again, "other@aerzte.test")
     assert r.status_code == 409
     assert _tenants() == ["\u00c4rzte Nord"]
+
+
+def test_an_organisation_already_noted_needs_no_lock(client, root):
+    """Focused review M2: within the half hour nothing waits - not even
+    behind a slow write for the same organisation still in flight."""
+    import time
+    tid = _create(client, root).json()["id"]
+    url = f"/api/v1/tenants/{tid}/manage/users"
+    client.get(url, headers=root.h)                                  # noted
+    with oversight._locks[(root.user["id"], tid)]:                   # a slow write holds it
+        started = time.monotonic()
+        assert client.get(url, headers=root.h).status_code == 200
+        assert time.monotonic() - started < 1
+
+
+def test_a_note_stuck_behind_another_is_refused_within_the_wait(client, root):
+    """A write that hangs (no connection free in the pool, say) must not make
+    the next request for that organisation wait with it."""
+    import threading
+    tid = _create(client, root).json()["id"]
+    key = (root.user["id"], tid)
+    lock = oversight._locks.setdefault(key, threading.Lock())
+    answers = []
+    with lock:                                                       # the stuck write
+        other = threading.Thread(target=lambda: answers.append(client.get(
+            f"/api/v1/tenants/{tid}/manage/users", headers=root.h).status_code))
+        other.start()
+        other.join(oversight.BUSY_WAIT_MS / 1000 + 3)
+        assert answers == [503]
+    other.join(5)

@@ -193,7 +193,8 @@ def get_current_user(token: Optional[str] = Depends(_extract_token),
         except oversight.NoteNotWritten:     # fail closed: no data without the record
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                                 "The server is busy - try again in a moment.",
-                                headers={"Retry-After": "5"}) from None
+                                headers={"Retry-After": str(int(
+                                    oversight.RETRY_AFTER.total_seconds()))}) from None
     return CurrentUser({"sub": account.id, "email": account.email, "role": account.role.value,
                         "tenant_id": account.tenant_id, "dept": account.department_scope})
 
