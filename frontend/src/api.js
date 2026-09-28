@@ -232,14 +232,10 @@ export const resendInvite = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}/resend-invite`, { method: "POST" });
 export const sendResetLink = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}/reset-password`, { method: "POST" });
-export const createUser = (tid, body) =>
-  req(`${mg(tid)}/users`, { method: "POST", body: JSON.stringify(body) });
 export const updateUser = (tid, uid, body) =>
   req(`${mg(tid)}/users/${uid}`, { method: "PATCH", body: JSON.stringify(body) });
 export const deleteUser = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}`, { method: "DELETE" });
-export const resetUserPassword = (tid, uid) =>
-  req(`${mg(tid)}/users/${uid}/reset-password`, { method: "POST" });
 
 // --- CSV export (auth'd download via blob) ---
 export async function downloadEmployeesCsv(tid) {

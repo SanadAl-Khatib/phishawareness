@@ -1,0 +1,261 @@
+import React from "react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
+import Manage from "./Manage.jsx";
+import ManageUsers from "./ManageUsers.jsx";
+import { deferred, fakeServer } from "../test/server.js";
+
+const USERS = "/api/v1/tenants/t1/manage/users";
+const ME = "admin@example.test";
+const row = (id, email, role, status = "active", extra = {}) => ({
+  id, email, role, department_scope: null, created_at: "2026-09-01T10:00:00Z", status,
+  confirmed: status !== "invited", ...extra });
+const ROWS = [
+  row("u1", ME, "org_admin"),
+  row("u2", "other.admin@example.test", "org_admin"),
+  row("u3", "op@example.test", "operator"),
+  row("u4", "new@example.test", "dept_viewer", "invited", { department_scope: "Finance" }),
+  row("u5", "gone@example.test", "operator", "disabled"),
+];
+
+function usersScreen(routes = {}, role = "org_admin") {
+  const server = fakeServer({ [`GET ${USERS}`]: { body: ROWS }, ...routes });
+  render(<ManageUsers tenantId="t1" currentEmail={ME} role={role} />);
+  return { server, user: userEvent.setup() };
+}
+const rowOf = async (email) => (await screen.findByText(email)).closest("tr");
+
+async function openInvite(user) {
+  await screen.findByText("op@example.test");
+  await user.click(screen.getByRole("button", { name: "+ Invite user" }));
+}
+
+describe("the users table", () => {
+  test("never shows or promises a password (invitations only)", async () => {
+    usersScreen();
+    await screen.findByText("op@example.test");
+    expect(document.body.textContent).not.toMatch(/one-time password|shown once|initial password/i);
+    expect(screen.queryByRole("button", { name: /Reset password|New user/ })).toBeNull();
+  });
+
+  test("shows each account's role, department, status and whether its address is confirmed", async () => {
+    usersScreen();
+    const cells = within(await rowOf("new@example.test")).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells.slice(0, 5)).toEqual(["new@example.test", "Department viewer", "Finance", "Invited", "No"]);
+    const op = within(await rowOf("op@example.test")).getAllByRole("cell").map((c) => c.textContent);
+    expect(op.slice(0, 5)).toEqual(["op@example.test", "Operator", "-", "Active", "Yes"]);
+  });
+
+  test("invited rows can be sent again; active rows get a reset link; disabled rows neither", async () => {
+    usersScreen();
+    const names = async (email) => within(await rowOf(email)).queryAllByRole("button").map((b) => b.textContent);
+    expect(await names("new@example.test")).toEqual(["Edit", "Resend invitation", "Remove"]);
+    expect(await names("op@example.test")).toEqual(["Edit", "Send reset link", "Remove"]);
+    expect(await names("gone@example.test")).toEqual(["Edit", "Remove"]);
+  });
+
+  test("an org admin cannot act on other organisation admins, nor on their own account", async () => {
+    usersScreen();
+    const other = await rowOf("other.admin@example.test");
+    expect(within(other).queryAllByRole("button")).toHaveLength(0);
+    expect(other).toHaveTextContent("Managed by the super administrator");
+    const mine = await rowOf(ME);
+    expect(within(mine).queryAllByRole("button")).toHaveLength(0);
+    expect(mine).toHaveTextContent("you");
+  });
+
+  test("nobody acts on their own account, whatever its role", async () => {
+    fakeServer({ [`GET ${USERS}`]: { body: ROWS } });
+    render(<ManageUsers tenantId="t1" currentEmail="op@example.test" role="super_admin" />);
+    const mine = await rowOf("op@example.test");
+    expect(within(mine).queryAllByRole("button")).toHaveLength(0);
+    expect(mine).not.toHaveTextContent("Managed by the super administrator");
+  });
+
+  test("the super admin can act on organisation admins", async () => {
+    usersScreen({}, "super_admin");
+    const other = await rowOf("other.admin@example.test");
+    expect(within(other).getAllByRole("button").map((b) => b.textContent))
+      .toEqual(["Edit", "Send reset link", "Remove"]);
+  });
+});
+
+describe("from the Manage tab", () => {
+  test("the Users screen knows who is asking (the super admin may invite organisation admins)", async () => {
+    fakeServer({ "GET /api/v1/tenants/t1/manage/campaigns": { body: [] }, [`GET ${USERS}`]: { body: ROWS } });
+    render(<Manage tenantId="t1" role="super_admin" email="root@example.test" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Users" }));
+    await openInvite(user);
+    expect(within(screen.getByLabelText("Role")).getAllByRole("option").map((o) => o.value))
+      .toContain("org_admin");
+  });
+});
+
+describe("inviting", () => {
+  test("an org admin may invite operators and department viewers only", async () => {
+    const { user } = usersScreen();
+    await openInvite(user);
+    expect(within(screen.getByLabelText("Role")).getAllByRole("option").map((o) => o.textContent))
+      .toEqual(["Operator", "Department viewer"]);
+  });
+
+  test("the super admin may also invite organisation admins", async () => {
+    const { user } = usersScreen({}, "super_admin");
+    await openInvite(user);
+    expect(within(screen.getByLabelText("Role")).getAllByRole("option").map((o) => o.textContent))
+      .toEqual(["Organisation admin", "Operator", "Department viewer"]);
+  });
+
+  test("a department viewer is invited with a department, and the list refreshes", async () => {
+    const { server, user } = usersScreen({ [`POST ${USERS}`]: { status: 201, body: {
+      ...row("u9", "viewer@example.test", "dept_viewer", "invited", { department_scope: "HR" }), outbox: false } } });
+    await openInvite(user);
+    await user.type(screen.getByLabelText("Email"), "viewer@example.test");
+    await user.selectOptions(screen.getByLabelText("Role"), "dept_viewer");
+    const send = screen.getByRole("button", { name: "Send invitation" });
+    expect(send).toBeDisabled();                             // a viewer needs a department
+    await user.type(screen.getByLabelText("Department"), "HR");
+    await user.click(send);
+    expect(await screen.findByRole("status")).toHaveTextContent("Invitation sent to viewer@example.test.");
+    expect(server.sent(`POST ${USERS}`)[0].json())
+      .toEqual({ email: "viewer@example.test", role: "dept_viewer", department_scope: "HR" });
+    await waitFor(() => expect(server.sent(`GET ${USERS}`)).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: "Send invitation" })).toBeNull();
+  });
+
+  test("an operator is invited without a department; a dev server says where the email is", async () => {
+    const { server, user } = usersScreen({ [`POST ${USERS}`]: { status: 201, body: {
+      ...row("u9", "op2@example.test", "operator", "invited"), outbox: true } } });
+    await openInvite(user);
+    await user.type(screen.getByLabelText("Email"), "op2@example.test");
+    await user.click(screen.getByRole("button", { name: "Send invitation" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("dev outbox");
+    expect(server.sent(`POST ${USERS}`)[0].json()).toEqual({ email: "op2@example.test", role: "operator" });
+  });
+
+  test.each([
+    [403, "Only the super administrator can invite, change or remove organisation administrators."],
+    [409, "That address already has an account."],
+    [422, "Enter a valid email address."],
+    [502, "The invitation could not be sent: the mail server did not accept it (the server log has its reply). Nothing was created."],
+    [503, "The invitation could not be sent: this server cannot send email yet (SMTP_HOST is not set). Nothing was created."],
+  ])("a %i refusal is shown as the server words it, and the form stays", async (status, detail) => {
+    const { user } = usersScreen({ [`POST ${USERS}`]: { status, body: { detail } } });
+    await openInvite(user);
+    await user.type(screen.getByLabelText("Email"), "x@example.test");
+    await user.click(screen.getByRole("button", { name: "Send invitation" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(screen.getByLabelText("Email")).toHaveValue("x@example.test");
+  });
+
+  test("while sending, more clicks or a script submit send nothing more", async () => {
+    const held = deferred();
+    const { server, user } = usersScreen({ [`POST ${USERS}`]: () => held.promise });
+    await openInvite(user);
+    await user.type(screen.getByLabelText("Email"), "x@example.test");
+    await user.click(screen.getByRole("button", { name: "Send invitation" }));
+    const button = await screen.findByRole("button", { name: /Sending/ });
+    expect(button).toBeDisabled();
+    await user.click(button);
+    act(() => { button.form.requestSubmit(); });
+    held.resolve({ status: 201, body: { ...row("u9", "x@example.test", "operator", "invited"), outbox: false } });
+    await screen.findByRole("status");
+    expect(server.sent(`POST ${USERS}`)).toHaveLength(1);
+  });
+});
+
+describe("row actions", () => {
+  test("resending an invitation says where it went", async () => {
+    const { server, user } = usersScreen({ [`POST ${USERS}/u4/resend-invite`]: {
+      body: { sent_to: "new@example.test", outbox: false } } });
+    await user.click(within(await rowOf("new@example.test")).getByRole("button", { name: "Resend invitation" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Invitation sent again to new@example.test.");
+    expect(server.sent(`POST ${USERS}/u4/resend-invite`)).toHaveLength(1);
+  });
+
+  test("a reset link is sent only after a yes, and says the old password works until it is used", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const route = `POST ${USERS}/u3/reset-password`;
+    const { server, user } = usersScreen({ [route]: { body: { sent_to: "op@example.test", outbox: false } } });
+    const button = within(await rowOf("op@example.test")).getByRole("button", { name: "Send reset link" });
+    await user.click(button);
+    expect(server.sent(route)).toHaveLength(0);
+    await user.click(button);
+    expect(await screen.findByRole("status")).toHaveTextContent("Reset link sent to op@example.test.");
+    expect(confirm.mock.calls[0][0]).toMatch(/current password keeps working until/);
+    expect(server.sent(route)).toHaveLength(1);
+  });
+
+  test("changing a role to department viewer asks for the department - never assumes one", async () => {
+    const route = `PATCH ${USERS}/u3`;
+    const { server, user } = usersScreen({ [route]: { body: row("u3", "op@example.test", "dept_viewer", "active",
+                                                                { department_scope: "HR" }) } });
+    await user.click(within(await rowOf("op@example.test")).getByRole("button", { name: "Edit" }));
+    const r = await rowOf("op@example.test");
+    await user.selectOptions(within(r).getByLabelText("Role of op@example.test"), "dept_viewer");
+    const save = within(r).getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await user.type(within(r).getByLabelText("Department of op@example.test"), "HR");
+    await user.click(save);
+    await waitFor(() => expect(server.sent(route)).toHaveLength(1));
+    expect(server.sent(route)[0].json()).toEqual({ role: "dept_viewer", department_scope: "HR" });
+    await waitFor(() => expect(server.sent(`GET ${USERS}`)).toHaveLength(2));
+  });
+
+  test("changing a department viewer to operator clears the department", async () => {
+    const route = `PATCH ${USERS}/u4`;
+    const { server, user } = usersScreen({ [route]: { body: row("u4", "new@example.test", "operator", "invited") } });
+    await user.click(within(await rowOf("new@example.test")).getByRole("button", { name: "Edit" }));
+    const r = await rowOf("new@example.test");
+    await user.selectOptions(within(r).getByLabelText("Role of new@example.test"), "operator");
+    await user.click(within(r).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.sent(route)).toHaveLength(1));
+    expect(server.sent(route)[0].json()).toEqual({ role: "operator", department_scope: "" });
+  });
+
+  test("an org admin's role list in a row has no organisation admin", async () => {
+    const { user } = usersScreen();
+    await user.click(within(await rowOf("op@example.test")).getByRole("button", { name: "Edit" }));
+    const r = await rowOf("op@example.test");
+    expect(within(within(r).getByLabelText("Role of op@example.test")).getAllByRole("option")
+      .map((o) => o.value)).toEqual(["operator", "dept_viewer"]);
+  });
+
+  test("removing asks first; a refusal is shown as the server words it", async () => {
+    vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const route = `DELETE ${USERS}/u3`;
+    const detail = "Only the super administrator can invite, change or remove organisation administrators.";
+    const { server, user } = usersScreen({ [route]: { status: 403, body: { detail } } });
+    const remove = within(await rowOf("op@example.test")).getByRole("button", { name: "Remove" });
+    await user.click(remove);                                  // "no"
+    expect(server.sent(route)).toHaveLength(0);
+    await user.click(remove);                                  // "yes"
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(server.sent(route)).toHaveLength(1);
+  });
+
+  test("removing an account refreshes the list", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const route = `DELETE ${USERS}/u5`;
+    const { server, user } = usersScreen({ [route]: { body: { deleted: "u5" } } });
+    await user.click(within(await rowOf("gone@example.test")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(server.sent(`GET ${USERS}`)).toHaveLength(2));
+    expect(server.sent(route)).toHaveLength(1);
+  });
+
+  test("while one row's action runs, every row action waits", async () => {
+    const held = deferred();
+    const route = `POST ${USERS}/u4/resend-invite`;
+    const { server, user } = usersScreen({ [route]: () => held.promise });
+    const resend = within(await rowOf("new@example.test")).getByRole("button", { name: "Resend invitation" });
+    await user.click(resend);
+    expect(resend).toBeDisabled();
+    for (const b of within(await rowOf("op@example.test")).getAllByRole("button")) expect(b).toBeDisabled();
+    await user.click(resend);
+    held.resolve({ body: { sent_to: "new@example.test", outbox: false } });
+    await screen.findByRole("status");
+    expect(server.sent(route)).toHaveLength(1);
+  });
+});
