@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts import links, setup
 from app.api import schemas as s
+from app.api.addresses import account_address, add_account
 from app.api.mail_errors import send_or_undo
 from app.api.manage.common import _audit
 from app.db import models as m
@@ -37,7 +38,7 @@ def start_setup(body: s.SetupStart, db: Session = Depends(get_db)):
     except setup.WrongCode:
         raise HTTPException(403, "That code is not right - check the server console.") from None
     try:
-        email = mailer.check_address(body.email).lower()
+        email = account_address(body.email)
     except mailer.InvalidMail:
         raise HTTPException(422, "Enter a valid email address.") from None
     pending = [u for u in db.query(m.User).filter(m.User.role == m.UserRole.super_admin,
@@ -51,8 +52,7 @@ def start_setup(body: s.SetupStart, db: Session = Depends(get_db)):
     db.flush()
     user = m.User(tenant_id=None, email=email, role=m.UserRole.super_admin,
                   status=m.UserStatus.invited)
-    db.add(user)
-    db.flush()
+    add_account(db, user)                # taken meanwhile: 409
     purpose = code.purpose
     recovery = purpose == m.SetupPurpose.recovery
     # a recovery's link ends with its code (review SEC-M1)

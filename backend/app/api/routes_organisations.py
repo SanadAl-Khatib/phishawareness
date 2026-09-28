@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts import links
 from app.api import schemas as s
+from app.api.addresses import account_address, add_account
 from app.api.mail_errors import send_or_undo
 from app.api.manage.common import _audit
 from app.api.security import CurrentUser, require_roles
@@ -55,7 +56,7 @@ def list_organisations(db: Session = Depends(get_db), user: CurrentUser = Depend
 def create_organisation(body: s.OrganisationCreate, db: Session = Depends(get_db),
                         user: CurrentUser = Depends(_SUPER_ADMIN)):
     try:
-        email = mailer.check_address(body.admin_email).lower()
+        email = account_address(body.admin_email)
     except mailer.InvalidMail:
         raise HTTPException(422, "Enter a valid email address for the administrator.") from None
     if db.query(m.Tenant.id).filter(func.lower(m.Tenant.name) == body.name.lower()).first():
@@ -67,8 +68,7 @@ def create_organisation(body: s.OrganisationCreate, db: Session = Depends(get_db
     db.flush()
     admin = m.User(tenant_id=tenant.id, email=email, role=m.UserRole.org_admin,
                    status=m.UserStatus.invited)
-    db.add(admin)
-    db.flush()
+    add_account(db, admin)               # taken meanwhile: 409 (the organisation goes too)
     token, _link = links.issue(db, admin, m.LinkPurpose.invite, created_by=user.email)
     detail = {"name": body.name, "admin_email": email}
     _audit(db, tenant.id, user.email, "create_organisation", detail)

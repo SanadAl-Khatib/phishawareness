@@ -54,6 +54,14 @@ def test_a_downgraded_disabled_account_stays_disabled_after_upgrade(eng):
     cases.a_downgraded_disabled_account_stays_disabled_after_upgrade(eng)
 
 
+def test_addresses_that_differ_only_in_case_are_refused_and_nothing_changes(eng):
+    cases.addresses_that_differ_only_in_case_are_refused_and_nothing_changes(eng)
+
+
+def test_one_account_per_address_whatever_its_case(eng):
+    cases.one_account_per_address_whatever_its_case(eng)
+
+
 def _user(db, email="new@acme.test", **kw):
     user = m.User(tenant_id=db.info["tenant_id"], email=email, role=m.UserRole.operator, **kw)
     db.add(user)

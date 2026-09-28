@@ -23,7 +23,14 @@ from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.mail import outbox  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import link_token, login, login_with, make_user, sent_mail  # noqa: E402
+from app.tests.accounts import (  # noqa: E402
+    link_token,
+    login,
+    login_with,
+    make_user,
+    sent_mail,
+    taken_meanwhile,
+)
 
 GOOD = "violet-harbor-ceramic-47"
 ORGS = "/api/v1/organisations"
@@ -102,6 +109,7 @@ def test_the_list_counts_people_and_accounts(client, root):
     ("", "boss@northwind.test", 422), ("   ", "boss@northwind.test", 422),
     ("Bad" + chr(7) + "Name", "boss@northwind.test", 422), ("x" * 201, "boss@northwind.test", 422),
     ("Fine Name", "not-an-address", 422), ("Fine Name", "root@pa.test", 409),
+    ("Fine Name", "a" * 60 + "@" + ".".join(["b" * 50] * 3) + ".test", 422),
 ])
 def test_a_bad_organisation_creates_nothing(client, root, name, email, status):
     assert _create(client, root, name, email).status_code == status
@@ -323,3 +331,12 @@ def test_within_the_half_hour_opening_it_again_runs_no_query(client, root, monke
     for _ in range(4):
         assert client.get(f"/api/v1/tenants/{tid}/manage/users", headers=root.h).status_code == 200
     assert calls == [tid]
+
+
+def test_an_admin_address_taken_at_the_same_moment_is_refused_cleanly(client, root):
+    with taken_meanwhile("Boss@Northwind.test") as taken:
+        r = TestClient(app, raise_server_exceptions=False).post(
+            ORGS, headers=root.h, json={"name": "Northwind Traders",
+                                        "admin_email": "boss@northwind.test"})
+    assert taken and r.status_code == 409
+    assert _tenants() == []

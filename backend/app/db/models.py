@@ -26,6 +26,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    func,
 )
 from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -413,6 +414,11 @@ class User(Base):
     # when a setup/invite link proved the address; NULL for accounts made
     # before email confirmation existed
     confirmed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+# one account per address, whatever its case (migration d6e7f8a9b0c1; review
+# DB-M4) - also serves the sign-in / "Forgot password?" lookups by lower(email)
+Index("uq_users_email_lower", func.lower(User.email), unique=True)
 
 
 class AccountLink(Base):

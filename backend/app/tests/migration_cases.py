@@ -17,6 +17,7 @@ from app.db import legacy_schema
 from app.db.migrate import alembic_config
 
 ACCOUNTS = "c5d6e7f8a9b0"
+ADDRESSES = "d6e7f8a9b0c1"
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -158,3 +159,38 @@ def a_downgraded_disabled_account_stays_disabled_after_upgrade(eng):
             (None, "system:migration", {"emails": ["replaced@acme.test"]})]
     assert [r.levelno for r in told.records] == [logging.WARNING]
     assert "1 account(s) locked by an earlier downgrade stay disabled" in told.records[0].getMessage()
+
+
+
+def addresses_that_differ_only_in_case_are_refused_and_nothing_changes(eng):
+    """Review DB-M4: before 5b-1 an address was stored as typed and compared
+    exactly, so an old database may hold Bob@x and bob@x - sign-in then finds
+    one of them and never the other. The migration stops and names them."""
+    import pytest
+    _upgrade(eng, ACCOUNTS)
+    pw = hash_password("the-old-password")
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "Bob@acme.test", pw, status="active")
+        _add_user(c, "u2", "bob@ACME.test", pw, status="active")
+    with pytest.raises(Exception, match="bob@acme.test"):
+        _upgrade(eng, ADDRESSES)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == ACCOUNTS
+        assert "uq_users_email_lower" not in {i["name"] for i in inspect(c).get_indexes("users")}
+        assert c.execute(text("SELECT count(*) FROM users")).scalar() == 2
+
+
+def one_account_per_address_whatever_its_case(eng):
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, ADDRESSES)
+    pw = hash_password("the-old-password")
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "Bob@acme.test", pw, status="active")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_user(c, "u2", "bob@acme.test", pw, status="active")
+    _downgrade(eng, ACCOUNTS)                  # and back: the index goes
+    with eng.connect() as c:
+        assert "uq_users_email_lower" not in {i["name"] for i in inspect(c).get_indexes("users")}

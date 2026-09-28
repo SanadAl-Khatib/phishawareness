@@ -30,6 +30,7 @@ from app.tests.accounts import (  # noqa: E402
     login_with,
     make_user,
     sent_mail,
+    taken_meanwhile,
 )
 
 GOOD = "violet-harbor-ceramic-47"
@@ -114,6 +115,8 @@ def test_the_list_shows_who_is_invited_and_who_is_active(client, org):
     ({"email": "not-an-address"}, 422), ({"email": "a@b.test\r\nBcc: c@d.test"}, 422),
     ({"role": "super_admin"}, 403), ({"role": "dept_viewer"}, 422),
     ({"email": "BOSS@northwind.test"}, 409), ({"email": "root@pa.test"}, 409),
+    # longer than an address may be stored (218 characters, otherwise valid)
+    ({"email": "a" * 60 + "@" + ".".join(["b" * 50] * 3) + ".test"}, 422),
 ])
 def test_bad_invitations_create_nothing(client, org, extra, status):
     assert _invite(client, org, **extra).status_code == status
@@ -430,3 +433,16 @@ def test_sign_in_ignores_the_case_of_the_address_and_normalises_the_password(cli
     fullwidth = "".join(chr(ord(c) + 0xFEE0) for c in "violet") + "-harbor-ceramic-47"
     assert login_with(client, "ANN@northwind.TEST", GOOD)
     assert login_with(client, "ann@northwind.test", fullwidth)
+
+
+def test_an_address_taken_at_the_same_moment_is_refused_cleanly(client, org):
+    """Review DB-M4: two invitations of one address at once - even in a
+    different case - leave ONE account, and the loser gets 409, not a 500."""
+    with taken_meanwhile("Ann@Northwind.test", tenant_id=org.tid) as taken:
+        r = TestClient(app, raise_server_exceptions=False).post(
+            org.url, headers=org.admin, json={"email": "ann@northwind.test", "role": "operator"})
+    assert taken and r.status_code == 409
+    with _db() as db:
+        assert [u.email for u in db.query(m.User).filter(m.User.email.ilike("ann@%"))] == [
+            "Ann@Northwind.test"]
+    assert sent_mail() == []

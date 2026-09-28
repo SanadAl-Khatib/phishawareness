@@ -24,7 +24,7 @@ from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.mail import outbox  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import link_token, make_user, sent_mail  # noqa: E402
+from app.tests.accounts import link_token, make_user, sent_mail, taken_meanwhile  # noqa: E402
 
 CODE = re.compile(r"\b([2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4})\b")
 EMAIL = "owner@acme.test"
@@ -142,7 +142,8 @@ def test_a_wrong_code_is_refused_and_the_tenth_miss_replaces_the_code(client, ca
 
 
 @pytest.mark.parametrize("email", ["not-an-address", "owner@acme.test\r\nBcc: x@evil.test",
-                                   "owner@exa" + chr(0x0301) + "mple.test", ""])
+                                   "owner@exa" + chr(0x0301) + "mple.test", "",
+                                   "a" * 60 + "@" + ".".join(["b" * 50] * 3) + ".test"])
 def test_a_bad_address_creates_nothing(client, capsys, email):
     code = _start(capsys)
     assert client.post("/api/v1/setup", json={"code": code, "email": email}).status_code == 422
@@ -451,3 +452,12 @@ def test_a_recovery_that_ends_while_the_password_is_checked_replaces_nobody(
     assert _complete(client, token).status_code == 400
     assert [(u[0], u[2]) for u in _users()] == [("lost@acme.test", m.UserStatus.active),
                                                 ("new-owner@acme.test", m.UserStatus.invited)]
+
+
+def test_an_address_taken_at_the_same_moment_is_refused_cleanly(client, capsys):
+    code = _start(capsys)
+    with taken_meanwhile("Owner@Acme.test", tenant_id=None) as taken:
+        r = TestClient(app, raise_server_exceptions=False).post(
+            "/api/v1/setup", json={"code": code, "email": EMAIL})
+    assert taken and r.status_code == 409
+    assert [u[0] for u in _users()] == ["Owner@Acme.test"]

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import secrets
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from itertools import count
 
@@ -101,3 +102,27 @@ def seed_headers() -> dict:
     finally:
         s.close()
     return {"Authorization": f"Bearer {token}"}
+
+
+@contextmanager
+def taken_meanwhile(email: str, *, tenant_id: str | None = None, role: str = "operator"):
+    """Another request creates an account for `email` just before this app's
+    next database flush - the race a route's own "is it taken?" check cannot
+    see (review DB-M4). The account is written on a second connection."""
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+    done = []
+
+    def insert(session, *_):
+        if done:
+            return
+        done.append(email)
+        with Session(base.engine) as other:
+            other.add(m.User(tenant_id=tenant_id, email=email, role=m.UserRole(role),
+                             status=m.UserStatus.invited))
+            other.commit()
+    event.listen(base.SessionLocal, "before_flush", insert)
+    try:
+        yield done
+    finally:
+        event.remove(base.SessionLocal, "before_flush", insert)

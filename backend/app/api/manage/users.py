@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts import links
 from app.api import schemas as s
+from app.api.addresses import account_address, add_account
 from app.api.mail_errors import send_or_undo
 from app.api.manage.common import _ADMIN, _audit, _require_tenant
 from app.api.security import CurrentUser, enforce_tenant
@@ -109,15 +110,14 @@ def invite_user(tenant_id: str, body: s.UserInvite,
     if body.role == "dept_viewer" and not scope:
         raise HTTPException(422, "dept_viewer requires a department_scope")
     try:
-        email = mailer.check_address(body.email).lower()
+        email = account_address(body.email)
     except mailer.InvalidMail:
         raise HTTPException(422, "Enter a valid email address.") from None
     if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
         raise HTTPException(409, "That address already has an account.")
     u = m.User(tenant_id=tenant_id, email=email, role=m.UserRole(body.role),
                department_scope=scope, status=m.UserStatus.invited)
-    db.add(u)
-    db.flush()
+    add_account(db, u)                   # taken meanwhile: 409
     token, _link = links.issue(db, u, m.LinkPurpose.invite, created_by=user.email)
     _audit(db, tenant_id, user.email, "invite_user", {"email": email, "role": body.role})
     # the mail and the undo need nothing from the database after the commit,
