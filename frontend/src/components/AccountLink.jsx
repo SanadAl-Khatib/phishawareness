@@ -39,6 +39,7 @@ export default function AccountLink({ token, onDone, onCancel }) {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const latest = useLatest();
+  const latestSave = useLatest();       // a save answered after this page was replaced is ignored
 
   const load = useCallback(() => {
     if (!token) return;
@@ -64,10 +65,12 @@ export default function AccountLink({ token, onDone, onCancel }) {
     }
     setErr("");
     setBusy(true);
+    const current = latestSave();
     try {
       const done = await completeLink(token, password);
-      onDone(done.email);
+      if (current()) onDone(done.email);
     } catch (ex) {
+      if (!current()) return;
       if (ex.status === 400) setDead(ex.message);
       else if (ex.problems?.length) setProblems(ex.problems);
       else setErr(ex.message);

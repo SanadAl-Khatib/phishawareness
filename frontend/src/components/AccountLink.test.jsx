@@ -157,6 +157,66 @@ test("a damaged link pasted the same way is refused too", async () => {
   expect(window.location.hash).toBe("");
 });
 
+describe("another link pasted while a link page is open (review FX1)", () => {
+  const TOKEN_B = "Bbb_bbb-0123456789abcdefghijklmnopqrstuvwxy";
+  const BOB = { ...INVITE, purpose: "reset", email: "bob@example.test" };
+  const byToken = (b) => (request) => (request.json().token === TOKEN_B ? b : { body: INVITE });
+
+  test("a good link pasted over an unusable one is checked afresh", async () => {
+    fakeServer({ [INSPECT]: { body: INVITE } });
+    render(<App initialLink="" />);
+    await screen.findByRole("heading", { name: "This link cannot be used" });
+    act(() => { window.location.hash = `#link=${TOKEN}`; });
+    expect(await screen.findByRole("heading", { name: "Accept your invitation" })).toBeInTheDocument();
+  });
+
+  test("the new link starts clean: nothing typed for the first one is kept or sent with it", async () => {
+    const held = deferred();
+    const server = fakeServer({ [INSPECT]: byToken(held.promise), [COMPLETE]: { body: { email: BOB.email, purpose: "reset" } } });
+    render(<App initialLink={TOKEN} />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("New password"), "typed for new.person");
+    act(() => { window.location.hash = `#link=${TOKEN_B}`; });
+    expect(await screen.findByRole("heading", { name: "Checking your link" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("New password")).toBeNull();          // not the old form
+    held.resolve({ body: BOB });
+    expect(await screen.findByRole("heading", { name: "Choose a new password" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toHaveValue(BOB.email);
+    expect(screen.getByLabelText("New password")).toHaveValue("");
+    await choose(user, GOOD);
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(server.sent(COMPLETE)[0].json()).toEqual({ token: TOKEN_B, password: GOOD });
+  });
+
+  test("the first link's answer arriving after the second link came is ignored", async () => {
+    const held = deferred();
+    fakeServer({ [INSPECT]: byToken({ body: BOB }), [COMPLETE]: () => held.promise });
+    render(<App initialLink={TOKEN} />);
+    const user = userEvent.setup();
+    await choose(user, GOOD);                                            // A's save is on its way
+    act(() => { window.location.hash = `#link=${TOKEN_B}`; });
+    await screen.findByRole("heading", { name: "Choose a new password" });
+    held.resolve(DONE);                                                  // A's answer, too late
+    await act(async () => { await held.promise; });
+    expect(screen.getByRole("heading", { name: "Choose a new password" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
+  });
+
+  test("a new link clears the note left by the previous one", async () => {
+    fakeServer({ [INSPECT]: byToken({ body: BOB }), [COMPLETE]: DONE,
+                 [STATUS]: { body: { needed: false } } });
+    render(<App initialLink={TOKEN} />);
+    const user = userEvent.setup();
+    await choose(user, GOOD);
+    expect(await screen.findByRole("status")).toHaveTextContent("Your password is set");
+    act(() => { window.location.hash = `#link=${TOKEN_B}`; });
+    await screen.findByRole("heading", { name: "Choose a new password" });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.queryByText("Your password is set - sign in with it.")).toBeNull();
+  });
+});
+
 describe("a link opened while someone is signed in", () => {
   const DASHBOARD = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
     (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));

@@ -97,7 +97,10 @@ export default function App({ initialLink = null }) {
   useEffect(() => {
     const onHash = () => {
       const token = takeLinkToken();
-      if (token !== null) setLink(token);
+      if (token !== null) {
+        setArrival(null);          // the previous link's "password is set" note is over
+        setLink(token);
+      }
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
@@ -115,7 +118,9 @@ export default function App({ initialLink = null }) {
   }, []);
 
   if (link !== null) {
-    return <AccountLink token={link} onDone={linkDone} onCancel={() => setLink(null)} />;
+    // keyed by the token: another link pasted meanwhile gets a fresh page -
+    // nothing checked, typed or on its way for the previous one carries over
+    return <AccountLink key={link} token={link} onDone={linkDone} onCancel={() => setLink(null)} />;
   }
   if (!session) return <Entrance onSession={handleSession} arrival={arrival} />;
   // The server refuses every request of a department viewer without a
