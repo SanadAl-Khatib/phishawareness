@@ -9,19 +9,21 @@ import Setup from "./Setup.jsx";
 // Everything a signed-out visitor can reach. On arrival the server says
 // whether it still needs first-run setup (or a recovery is open): then the
 // setup screen, otherwise sign-in. "Forgot password?" hangs off sign-in; the
-// typed address travels between the screens.
-export default function Entrance({ onSession }) {
-  const [mode, setMode] = useState("checking");
-  const [email, setEmail] = useState("");
-  const [notice, setNotice] = useState("");
+// typed address travels between the screens. `arrival` ({email, notice}):
+// an account link was just used - straight to sign-in with that address.
+export default function Entrance({ onSession, arrival = null }) {
+  const [mode, setMode] = useState(arrival ? "signin" : "checking");
+  const [email, setEmail] = useState(arrival?.email || "");
+  const [notice, setNotice] = useState(arrival?.notice || "");
   const latest = useLatest();
 
   useEffect(() => {
+    if (arrival) return;
     const current = latest();
     setupStatus()
       .then((s) => current() && setMode(s.needed ? "setup" : "signin"))
       .catch(() => current() && setMode("signin"));     // sign-in says what is wrong
-  }, [latest]);
+  }, [arrival, latest]);
 
   function show(next, address = email, note = "") {
     setEmail(address);

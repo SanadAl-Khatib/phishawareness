@@ -143,6 +143,8 @@ export async function login(email, password) {
   return profile; // { role, tenant_id, email, department_scope }
 }
 
+// Never throws: offline, the session is still forgotten here and the
+// cookie simply expires (callers do not wait for it).
 export async function logout() {
   try {
     await fetch(BASE + "/api/v1/auth/logout", {
@@ -150,6 +152,8 @@ export async function logout() {
       credentials: "include",
       headers: csrfHeaders("POST"),
     });
+  } catch {
+    /* no connection - nothing more to do */
   } finally {
     setSession(null);
   }

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { getSession, setSession, recompute, downloadEmployeesCsv, logout } from "./api.js";
+import AccountLink from "./components/AccountLink.jsx";
 import Entrance from "./components/Entrance.jsx";
 import Overview from "./components/Overview.jsx";
 import People from "./components/People.jsx";
@@ -7,8 +8,12 @@ import EmployeeDrawer from "./components/EmployeeDrawer.jsx";
 import Manage from "./components/Manage.jsx";
 import Trends from "./components/Trends.jsx";
 
-export default function App() {
+// `initialLink`: the token of an emailed account link this page was opened
+// with (main.jsx takes it out of the address first - link.js).
+export default function App({ initialLink = null }) {
   const [session, setSess] = useState(getSession());
+  const [link, setLink] = useState(initialLink);
+  const [arrival, setArrival] = useState(null);   // {email, notice} after a link was used
   const [tab, setTab] = useState("overview");
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -19,8 +24,22 @@ export default function App() {
   function handleSession(s) {
     setSession(s);
     setSess(s);
+    setArrival(null);
     setTab("overview");
     setNotice("");     // never show the previous session's error
+  }
+
+  // A link was used: its account signs in next (Gate 1 Q2 - Phase 6 puts
+  // 2FA enrolment here). Whoever was signed in at this browser is signed out
+  // first, so the new account never inherits their session.
+  function linkDone(email) {
+    if (session) {
+      setSess(null);
+      setSelected(null);
+      logout();
+    }
+    setArrival({ email, notice: "Your password is set - sign in with it." });
+    setLink(null);
   }
 
   async function signOut() {
@@ -41,7 +60,10 @@ export default function App() {
     return () => window.removeEventListener("phish-unauthorized", onExpire);
   }, []);
 
-  if (!session) return <Entrance onSession={handleSession} />;
+  if (link !== null) {
+    return <AccountLink token={link} onDone={linkDone} onCancel={() => setLink(null)} />;
+  }
+  if (!session) return <Entrance onSession={handleSession} arrival={arrival} />;
 
   const tid = session.tenant_id;
   const canRecompute = ["super_admin", "org_admin", "operator"].includes(session.role);

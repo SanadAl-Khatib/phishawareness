@@ -194,6 +194,13 @@ describe("session", () => {
     expect(getSession()).toBeNull();
   });
 
+  test("sign-out without a connection still forgets the session, and never throws", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    signIn({});
+    await expect(logout()).resolves.toBeUndefined();
+    expect(getSession()).toBeNull();
+  });
+
   test("a damaged stored session counts as signed out", () => {
     localStorage.setItem("phish_session", "{not json");
     expect(getSession()).toBeNull();
