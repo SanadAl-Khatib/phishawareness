@@ -11,12 +11,11 @@ import os
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 
-from datetime import datetime, timedelta, timezone  # noqa: E402
+from datetime import timedelta  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import text  # noqa: E402
 
 import app.db.base as base  # noqa: E402
 from app.accounts import oversight  # noqa: E402
@@ -209,7 +208,8 @@ def test_no_connection_is_held_while_the_invitation_is_sent(client, root, monkey
 
 
 # --- Q1: opening an organisation is on its record ----------------------------------
-def test_opening_an_organisation_is_written_to_its_audit_log_once_per_half_hour(client, root):
+def test_opening_an_organisation_is_written_to_its_audit_log_once_per_half_hour(
+        client, root, monkeypatch):
     tid = _create(client, root).json()["id"]
     other = _create(client, root, "Contoso", "boss@contoso.test").json()["id"]
     for _ in range(3):
@@ -217,12 +217,13 @@ def test_opening_an_organisation_is_written_to_its_audit_log_once_per_half_hour(
     opened = _audit(oversight.OPENED, tid)
     assert opened == [(tid, "root@pa.test", {"super_admin_id": root.user["id"]})]
     assert _audit(oversight.OPENED, other) == []                   # only the one opened
-    with _db() as db:                                              # half an hour later
-        db.execute(text("UPDATE audit_log SET created_at = :t WHERE action = :a"),
-                   {"t": datetime.now(timezone.utc) - timedelta(minutes=31), "a": oversight.OPENED})
-        db.commit()
+    real_now = oversight._now
+    monkeypatch.setattr(oversight, "_now", lambda: real_now() + timedelta(minutes=29))
     client.get(f"/api/v1/tenants/{tid}/manage/users", headers=root.h)
-    assert len(_audit(oversight.OPENED, tid)) == 2
+    assert len(_audit(oversight.OPENED, tid)) == 1                 # still within the window
+    monkeypatch.setattr(oversight, "_now", lambda: real_now() + timedelta(minutes=31))
+    client.get(f"/api/v1/tenants/{tid}/manage/users", headers=root.h)
+    assert len(_audit(oversight.OPENED, tid)) == 2                 # half an hour later
 
 
 def test_an_organisations_own_people_are_not_noted(client, root):
@@ -243,3 +244,82 @@ def test_listing_organisations_opens_none_of_them(client, root):
     _create(client, root)
     client.get(ORGS, headers=root.h)
     assert _audit(oversight.OPENED) == []
+
+
+def test_parallel_requests_opening_an_organisation_write_one_note(client, root, monkeypatch):
+    """Review CR-L4 / FA-L1: the console loads its panels in parallel; the
+    check-then-insert let several requests each write a row. A slow write
+    (the disk) holds the window open, so every request checks before any
+    row exists - only the lock keeps it to one."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    real_insert = oversight._insert
+
+    def slow_insert(*args):
+        time.sleep(0.3)
+        real_insert(*args)
+    monkeypatch.setattr(oversight, "_insert", slow_insert)
+    tid = _create(client, root).json()["id"]
+    urls = [f"/api/v1/tenants/{tid}/dashboard/summary", f"/api/v1/tenants/{tid}/manage/users",
+            f"/api/v1/tenants/{tid}/dashboard/departments"] * 3
+    with ThreadPoolExecutor(max_workers=len(urls)) as pool:
+        codes = list(pool.map(lambda u: TestClient(app).get(u, headers=root.h).status_code, urls))
+    assert codes == [200] * len(urls)
+    assert len(_audit(oversight.OPENED, tid)) == 1
+
+
+def test_the_note_after_a_restart_still_honours_the_half_hour(client, root, monkeypatch):
+    tid = _create(client, root).json()["id"]
+    client.get(f"/api/v1/tenants/{tid}/manage/users", headers=root.h)
+    monkeypatch.setattr(oversight, "_noted", {})                   # a new process
+    client.get(f"/api/v1/tenants/{tid}/manage/users", headers=root.h)
+    assert len(_audit(oversight.OPENED, tid)) == 1
+
+
+def test_a_note_that_cannot_be_written_refuses_the_request_quickly(
+        client, root, monkeypatch, fresh_db):
+    """Review DB-M3 / SF-L2: a roster import holds SQLite's write lock for its
+    whole run - the super admin's GET waited 30 s for it and then failed with a
+    bare 500. Now: a short wait, a clear 503 (fail closed: no data without the
+    note), and a line in the log. An organisation already noted needs no write."""
+    import time
+
+    from sqlalchemy import create_engine
+    noted = _create(client, root).json()["id"]
+    client.get(f"/api/v1/tenants/{noted}/manage/users", headers=root.h)        # noted now
+    fresh = _create(client, root, "Contoso", "boss@contoso.test").json()["id"]
+    logged = []
+    monkeypatch.setattr(oversight.log, "error", lambda *a, **k: logged.append(a[0] % a[1:]))
+    other = create_engine(fresh_db.url, connect_args={"timeout": 0.2})
+    writer = other.connect()
+    writer.exec_driver_sql("BEGIN IMMEDIATE")                       # an import is running
+    try:
+        started = time.monotonic()
+        r = client.get(f"/api/v1/tenants/{fresh}/manage/users", headers=root.h)
+        took = time.monotonic() - started
+        assert r.status_code == 503 and "try again" in r.json()["detail"]
+        assert took < 10
+        assert logged and fresh in logged[0]
+        assert client.get(f"/api/v1/tenants/{noted}/manage/users",     # no write needed
+                          headers=root.h).status_code == 200
+    finally:
+        writer.exec_driver_sql("ROLLBACK")
+        writer.close()
+        other.dispose()
+    assert client.get(f"/api/v1/tenants/{fresh}/manage/users", headers=root.h).status_code == 200
+    assert len(_audit(oversight.OPENED, fresh)) == 1
+
+
+def test_within_the_half_hour_opening_it_again_runs_no_query(client, root, monkeypatch):
+    """Review DB-L7: the check ran two queries (loading the organisation
+    decrypts its secrets) on every request of the super admin."""
+    tid = _create(client, root).json()["id"]
+    real_record, calls = oversight._record, []
+
+    def counting(*args):
+        calls.append(args[2])
+        return real_record(*args)
+    monkeypatch.setattr(oversight, "_record", counting)
+    for _ in range(4):
+        assert client.get(f"/api/v1/tenants/{tid}/manage/users", headers=root.h).status_code == 200
+    assert calls == [tid]

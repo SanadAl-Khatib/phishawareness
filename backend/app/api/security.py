@@ -187,8 +187,13 @@ def get_current_user(token: Optional[str] = Depends(_extract_token),
                                                        "ask your administrator to set one.")
     tenant_id = request.path_params.get("tenant_id") if request is not None else None
     if account.role == m.UserRole.super_admin and isinstance(tenant_id, str):
-        from app.accounts.oversight import note_opened
-        note_opened(db, account, tenant_id)
+        from app.accounts import oversight
+        try:
+            oversight.note_opened(account.id, account.email, tenant_id)
+        except oversight.NoteNotWritten:     # fail closed: no data without the record
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                                "The server is busy - try again in a moment.",
+                                headers={"Retry-After": "5"}) from None
     return CurrentUser({"sub": account.id, "email": account.email, "role": account.role.value,
                         "tenant_id": account.tenant_id, "dept": account.department_scope})
 
