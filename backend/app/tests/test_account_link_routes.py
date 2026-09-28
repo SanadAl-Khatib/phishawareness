@@ -273,3 +273,26 @@ def test_no_password_is_set_while_the_password_list_is_unavailable(client, monke
     assert _user(uid).status == m.UserStatus.invited
     health = client.get("/health").json()
     assert (health["status"], health["password_check"]) == ("degraded", "unavailable")
+
+
+def test_the_password_is_hashed_before_the_write_begins(client, monkeypatch, fresh_db):
+    """Review CR-L6 / DB-L8: PBKDF2 (~180 ms) ran after the link's UPDATE had
+    taken SQLite's write lock - every other writer waited for it."""
+    from app.api import routes_account
+    token, uid = _account("ann@acme.test")
+    other = create_engine(fresh_db.url, connect_args={"timeout": 0.2})
+    real, wrote = routes_account.hash_password, []
+
+    def hashing(password):
+        with other.begin() as c:            # another writer while the password is hashed
+            c.execute(text("UPDATE users SET department_scope = department_scope"))
+        wrote.append(True)
+        return real(password)
+    monkeypatch.setattr(routes_account, "hash_password", hashing)
+    try:
+        r = TestClient(app, raise_server_exceptions=False).post(
+            COMPLETE, json={"token": token, "password": GOOD})
+    finally:
+        other.dispose()
+    assert r.status_code == 200 and wrote == [True]
+    assert _user(uid).status == m.UserStatus.active

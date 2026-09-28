@@ -104,6 +104,8 @@ def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
                                  "can be set - the server log says why.") from None
     if problems:
         raise HTTPException(422, {"password": problems})
+    # PBKDF2 takes ~180 ms: before the write, not while it holds the lock (review CR-L6)
+    password_hash = hash_password(policy.normalise(body.password))
     now = datetime.now(timezone.utc)
     try:
         link = links.consume(db, body.token, now=now)
@@ -115,7 +117,7 @@ def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
     if user.id != user_id:               # cannot happen: one link, one account
         db.rollback()
         raise _invalid()
-    user.password_hash = hash_password(policy.normalise(body.password))
+    user.password_hash = password_hash
     user.status = m.UserStatus.active
     if user.confirmed_at is None:
         user.confirmed_at = now
