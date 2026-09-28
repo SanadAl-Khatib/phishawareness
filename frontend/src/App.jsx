@@ -38,6 +38,7 @@ export default function App({ initialLink = null }) {
   const [sampleOff, setSampleOff] = useState(false);   // "Load sample data" answered 404
   const [leaving, setLeaving] = useState(false);       // the server is ending the session
   const [tab, setTab] = useState("overview");
+  const [choice, setChoice] = useState(null);     // picked in the header, not opened yet
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [recomputing, setRecomputing] = useState(false);
@@ -92,6 +93,7 @@ export default function App({ initialLink = null }) {
 
   function pick(id) {
     moveOn();
+    setChoice(null);
     setOrgId(id);
     rememberOrg(id);
     setSelected(null);
@@ -228,12 +230,18 @@ export default function App({ initialLink = null }) {
         <div className="spacer" />
         {isSuper && (
           <div className="org-pick">
+            {/* choosing does not switch - arrowing through the list would open each one
+                (WCAG 3.2.2): Open does, and the switch is announced */}
             <label htmlFor="org-picker">Organisation</label>
-            <select id="org-picker" className="select" value={org ? org.id : ""} disabled={!orgs?.length}
-                    onChange={(e) => pick(e.target.value || null)}>
+            <select id="org-picker" className="select" value={choice ?? (org ? org.id : "")}
+                    disabled={!orgs?.length} onChange={(e) => setChoice(e.target.value)}>
               <option value="">{orgs ? "Choose..." : orgsErr ? "Could not load" : "Loading..."}</option>
               {(orgs || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
             </select>
+            <button className="btn btn-xs" aria-label="Open organisation"
+                    disabled={!choice || choice === (org ? org.id : "")} onClick={() => pick(choice)}>
+              Open</button>
+            <span className="sr-only" aria-live="polite">{org ? `Showing ${org.name}` : ""}</span>
           </div>
         )}
         {tid && (

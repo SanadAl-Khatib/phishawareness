@@ -45,10 +45,24 @@ describe("the super admin's organisations", () => {
     const picker = await screen.findByLabelText("Organisation");
     await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(3));
     await user.selectOptions(picker, "o2");
+    await user.click(screen.getByRole("button", { name: "Open organisation" }));
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(1));
     expect(tabs()).toEqual(["Overview", "People", "Trends", "Manage", "Organisations"]);
     expect(localStorage.getItem("phish_org")).toBe("o2");
     expect(screen.getByRole("button", { name: /Export/ })).toBeInTheDocument();
+  });
+
+  test("choosing in the header opens nothing until Open is pressed (review FX10, WCAG 3.2.2)", async () => {
+    localStorage.setItem("phish_org", "o1");
+    const { server, user } = asSuperAdmin({ ...dashboard("o1"), ...dashboard("o2") });
+    await waitFor(() => expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(1));
+    const open = screen.getByRole("button", { name: "Open organisation" });
+    expect(open).toBeDisabled();                                         // o1 is open already
+    await user.selectOptions(screen.getByLabelText("Organisation"), "o2");   // arrowing through
+    expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(0);
+    await user.click(open);
+    await waitFor(() => expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(1));
+    expect(document.querySelector('[aria-live="polite"]')).toHaveTextContent("Showing Northwind");
   });
 
   test("Open in the list does the same", async () => {
@@ -118,6 +132,7 @@ describe("switching organisation while an action runs (review FX5)", () => {
     expect(screen.getByRole("button", { name: /Recomputing/ })).toBeDisabled();
     const picker = screen.getByLabelText("Organisation");
     await user.selectOptions(picker, "o2");
+    await user.click(screen.getByRole("button", { name: "Open organisation" }));
     const again = await screen.findByRole("button", { name: /Recompute/ });
     expect(again).toBeEnabled();
     expect(again).not.toHaveTextContent("Recomputing");
@@ -136,6 +151,7 @@ describe("switching organisation while an action runs (review FX5)", () => {
                                     "POST /api/v1/tenants/o2/recompute": () => second.promise });
     await user.click(await screen.findByRole("button", { name: /Recompute/ }));
     await user.selectOptions(screen.getByLabelText("Organisation"), "o2");
+    await user.click(screen.getByRole("button", { name: "Open organisation" }));
     await user.click(await screen.findByRole("button", { name: /Recompute/ }));
     expect(screen.getByRole("button", { name: /Recomputing/ })).toBeDisabled();
     first.resolve({ body: { scored: 1 } });                          // o1's answer, late
@@ -152,6 +168,7 @@ describe("switching organisation while an action runs (review FX5)", () => {
                                     "GET /api/v1/tenants/o1/manage/export/employees.csv": () => held.promise });
     await user.click(await screen.findByRole("button", { name: /Export/ }));
     await user.selectOptions(screen.getByLabelText("Organisation"), "o2");
+    await user.click(screen.getByRole("button", { name: "Open organisation" }));
     expect(await screen.findByRole("button", { name: /Export/ })).toBeEnabled();
     held.resolve({ status: 500, body: { detail: "export broke" } });
     await act(async () => { await held.promise; });
