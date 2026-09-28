@@ -68,6 +68,7 @@ describe("the setup screen", () => {
       "We sent a link to owner@example.test. Open it to choose the super administrator's password - it works for 24 hours.");
     expect(server.sent(SETUP)[0].json()).toEqual({ code: CODE, email: "owner@example.test" });
     expect(screen.queryByRole("link", { name: /dev outbox/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Check your email" })).toHaveFocus();   // FX8
   });
 
   test("a recovery link works for 1 hour, and a development server points to the dev outbox", async () => {

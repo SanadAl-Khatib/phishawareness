@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { forgotPassword } from "../api.js";
 import AuthCard from "./AuthCard.jsx";
 
@@ -9,6 +9,9 @@ export default function ForgotPassword({ initialEmail = "", onBack }) {
   const [answer, setAnswer] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const answerBox = useRef(null);
+  // the form goes away with the answer: the focus goes to the answer
+  useEffect(() => { if (answer) answerBox.current?.focus(); }, [answer]);
 
   async function submit(e) {
     e.preventDefault();
@@ -29,9 +32,10 @@ export default function ForgotPassword({ initialEmail = "", onBack }) {
       title="Forgot your password?"
       sub="Enter the address you sign in with. If it has an account, it gets an email with a link to choose a new password."
     >
-      {answer ? (
-        <div className="banner banner-ok flush" role="status">{answer}</div>
-      ) : (
+      {/* a live region present from the start: an answer that appears in it is announced */}
+      <div role="status" ref={answerBox} tabIndex={-1}
+           className={answer ? "banner banner-ok flush" : undefined}>{answer}</div>
+      {!answer && (
         <form onSubmit={submit}>
           <div className="field">
             <label htmlFor="forgot-email">Email</label>

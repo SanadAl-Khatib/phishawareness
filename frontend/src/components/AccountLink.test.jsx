@@ -59,6 +59,7 @@ describe("the account link page", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Your password is set - sign in with it.");
     expect(server.sent(COMPLETE)[0].json()).toEqual({ token: TOKEN, password: GOOD });
     expect(server.sent(STATUS)).toHaveLength(0);         // straight to sign-in
+    expect(screen.getByRole("heading", { name: "Sign in" })).toHaveFocus();   // FX8
   });
 
   test("every problem with the password is listed, in the server's order", async () => {

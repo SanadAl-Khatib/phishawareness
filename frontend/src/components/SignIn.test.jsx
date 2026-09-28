@@ -82,6 +82,14 @@ describe("sign-in", () => {
   });
 });
 
+test("each new screen takes the focus to its heading (review FX8)", async () => {
+  const { user } = await signInScreen();
+  await user.click(screen.getByRole("button", { name: "Forgot password?" }));
+  expect(screen.getByRole("heading", { name: "Forgot your password?" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Back to sign in" }));
+  expect(screen.getByRole("heading", { name: "Sign in" })).toHaveFocus();
+});
+
 describe("forgot password", () => {
   test("takes the typed address along and shows the server's answer", async () => {
     const { server, user } = await signInScreen({ [FORGOT]: { status: 202, body: { message: FORGOT_ANSWER } } });
@@ -92,8 +100,11 @@ describe("forgot password", () => {
     expect(email).toHaveValue("op@example.test");
     await user.clear(email);
     await user.type(email, " someone@example.test ");
+    const region = screen.getByRole("status");                           // there before the answer
+    expect(region).toBeEmptyDOMElement();
     await user.click(screen.getByRole("button", { name: "Send reset link" }));
-    expect(await screen.findByRole("status")).toHaveTextContent(FORGOT_ANSWER);
+    await waitFor(() => expect(region).toHaveTextContent(FORGOT_ANSWER));
+    expect(region).toHaveFocus();                                          // the form is gone (FX8)
     expect(server.sent(FORGOT)[0].json()).toEqual({ email: "someone@example.test" });
     expect(screen.queryByRole("button", { name: "Send reset link" })).toBeNull();
   });
@@ -120,7 +131,7 @@ describe("forgot password", () => {
     await user.type(screen.getByLabelText("Email"), "{Enter}");
     act(() => { button.form.requestSubmit(); });
     held.resolve({ status: 202, body: { message: FORGOT_ANSWER } });
-    expect(await screen.findByRole("status")).toHaveTextContent(FORGOT_ANSWER);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(FORGOT_ANSWER));
     expect(server.sent(FORGOT)).toHaveLength(1);
   });
 
