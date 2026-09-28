@@ -124,21 +124,32 @@ def test_sending_it_again_replaces_the_pending_address(client, capsys):
         links.find(db, first_token)                       # went with the replaced account
 
 
-def test_a_wrong_code_is_refused_and_the_tenth_miss_replaces_the_code(client, capsys):
+def test_wrong_codes_are_counted_and_logged_but_the_code_stays_valid(client, capsys, monkeypatch):
+    """Review FA-L3 / SEC-L2: ten misses used to replace the code - anyone who
+    can reach the server could keep the operator's printed code changing
+    faster than it can be typed. 80 random bits need no rotation; the misses
+    are counted and every tenth is logged for the operator."""
     code = _start(capsys)
+    warned = []
+    monkeypatch.setattr(setup.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
     answers = set()
-    for _ in range(setup.MAX_FAILURES - 1):
+    for _ in range(2 * setup.WARN_EVERY):
         r = client.post("/api/v1/setup", json={"code": "2222-2222-2222-2222", "email": EMAIL})
         answers.add((r.status_code, r.text))
     assert answers == {(403, '{"detail":"That code is not right - check the server console."}')}
-    assert CODE.findall(capsys.readouterr().out) == []
-    r = client.post("/api/v1/setup", json={"code": "2222-2222-2222-2223", "email": EMAIL})
-    assert (r.status_code, r.text) == answers.pop()
-    new, = CODE.findall(capsys.readouterr().out)           # printed again on the console
-    assert new != code
-    assert client.post("/api/v1/setup", json={"code": code, "email": EMAIL}).status_code == 403
-    assert client.post("/api/v1/setup", json={"code": new, "email": EMAIL}).status_code == 202
+    assert CODE.findall(capsys.readouterr().out) == []      # nothing new printed
+    assert len(warned) == 2 and "20 wrong setup codes" in warned[1]
+    assert client.post("/api/v1/setup", json={"code": code, "email": EMAIL}).status_code == 202
     assert _users()[0][0] == EMAIL
+
+
+@pytest.mark.parametrize("typed", ["", "not a code", "0000-0000-0000-0000", "2222-2222-2222"])
+def test_input_that_cannot_be_a_code_is_refused_without_counting(client, capsys, typed):
+    _start(capsys)
+    r = client.post("/api/v1/setup", json={"code": typed, "email": EMAIL})
+    assert r.status_code == 403
+    with _db() as db:
+        assert db.get(m.SetupCode, m.SETUP_CODE_ROW).failed_attempts == 0
 
 
 @pytest.mark.parametrize("email", ["not-an-address", "owner@acme.test\r\nBcc: x@evil.test",
@@ -313,14 +324,16 @@ def test_a_recovery_code_dies_after_an_hour(client, capsys):
         assert db.get(m.SetupCode, m.SETUP_CODE_ROW) is None
 
 
-def test_ten_wrong_recovery_codes_end_the_recovery(client, capsys):
+def test_wrong_recovery_codes_do_not_end_the_recovery(client, capsys):
+    """Review FA-L3 / SEC-L2: ten misses used to END a recovery - anyone could
+    block the replacement of a lost super admin. Cancel it with --cancel."""
     _activate_super_admin("lost@acme.test")
     admin_recovery.main([])
     code, = CODE.findall(capsys.readouterr().out)
-    for _ in range(setup.MAX_FAILURES):
+    for _ in range(setup.WARN_EVERY):
         client.post("/api/v1/setup", json={"code": "2222-2222-2222-2222", "email": EMAIL})
     assert CODE.findall(capsys.readouterr().out) == []           # no new code is printed
-    assert client.post("/api/v1/setup", json={"code": code, "email": EMAIL}).status_code == 404
+    assert client.post("/api/v1/setup", json={"code": code, "email": EMAIL}).status_code == 202
 
 
 def test_recovery_needs_an_active_super_admin(client, capsys):

@@ -18,8 +18,11 @@ ends with its code: once a recovery has ended (expired, or `--cancel`), the
 replacement it invited is removed and can take over nothing (review SEC-M1).
 
 Only the SHA-256 of a code is stored (80 random bits, so a hash is enough).
-Wrong codes are counted: after MAX_FAILURES a first-run code is replaced (and
-printed again), a recovery code ends the recovery.
+Wrong codes are counted and every WARN_EVERY-th is logged, but the code stays
+valid: 80 random bits cannot be guessed at the rate the login budget allows,
+while replacing or ending it after misses let anyone who can reach the server
+keep cancelling a setup or a recovery (review FA-L3, SEC-L2). Input that
+cannot be a code at all is refused without counting.
 """
 from __future__ import annotations
 
@@ -40,7 +43,7 @@ log = get_logger(__name__)
 
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # 32 symbols: no 0/O, no 1/I
 LENGTH = 16                                     # 80 bits, shown as XXXX-XXXX-XXXX-XXXX
-MAX_FAILURES = 10
+WARN_EVERY = 10                                 # wrong codes between two log lines
 RECOVERY_HOURS = 1
 ROW = m.SETUP_CODE_ROW
 
@@ -175,32 +178,26 @@ def on_startup() -> None:
 
 
 def check(db: Session, typed, now: datetime | None = None) -> m.SetupCode:
-    """The open code if `typed` matches it. A miss is counted (and committed:
-    the request then fails); after MAX_FAILURES a first-run code is replaced
-    and printed again, a recovery code ends the recovery."""
+    """The open code if `typed` matches it. A wrong code is counted (and
+    committed: the request then fails) and every WARN_EVERY-th is logged - the
+    code stays valid. Input that cannot be a code is refused uncounted."""
     now = now or _now()
     row = open_code(db, now)
     if row is None:
         raise SetupClosed()
     given = _normalise(typed)
-    if given is not None and hmac.compare_digest(_hash(given), row.code_hash):
+    if given is None:
+        raise WrongCode()                # not a code at all: nothing to count
+    if hmac.compare_digest(_hash(given), row.code_hash):
         return row
     db.execute(update(m.SetupCode).where(m.SetupCode.id == ROW)
                .values(failed_attempts=m.SetupCode.failed_attempts + 1))
     db.refresh(row)
-    if row.failed_attempts < MAX_FAILURES:
-        db.commit()
-    elif row.purpose == m.SetupPurpose.first_run:
-        code = issue(db, m.SetupPurpose.first_run, now)
-        db.commit()
-        announce(code, m.SetupPurpose.first_run)
-        log.warning("%d wrong setup codes: a new code is printed on the server console",
-                    MAX_FAILURES)
-    else:
-        end_recovery(db, reason="too many wrong codes", actor="system")
-        db.commit()
-        log.warning("%d wrong recovery codes: the recovery was ended - run "
-                    "python -m app.admin_recovery again", MAX_FAILURES)
+    db.commit()
+    if row.failed_attempts % WARN_EVERY == 0:
+        kind = "setup" if row.purpose == m.SetupPurpose.first_run else "recovery"
+        log.warning("%d wrong %s codes so far - the code stays valid (80 random bits; the "
+                    "attempts are rate-limited per address)", row.failed_attempts, kind)
     raise WrongCode()
 
 
