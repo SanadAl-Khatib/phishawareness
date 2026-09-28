@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts import links, setup
 from app.api import schemas as s
-from app.api.mail_errors import mail_failure
+from app.api.mail_errors import send_or_undo
 from app.api.manage.common import _audit
 from app.db import models as m
 from app.db.base import get_db
@@ -45,6 +45,7 @@ def start_setup(body: s.SetupStart, db: Session = Depends(get_db)):
     taken = db.query(m.User).filter(func.lower(m.User.email) == email).one_or_none()
     if taken is not None and taken not in pending:
         raise HTTPException(409, "That address already has an account.")
+    replaced = bool(pending)
     for user in pending:                 # a typo in the address: start again
         db.delete(user)
     db.flush()
@@ -65,11 +66,17 @@ def start_setup(body: s.SetupStart, db: Session = Depends(get_db)):
     hours = setup.RECOVERY_HOURS if recovery else links.TTL_HOURS[m.LinkPurpose.setup]
     mail = templates.setup_confirmation(email, link=links.url(token), expires_hours=hours)
     db.commit()                          # saved first: no transaction while mail is sent
-    try:
-        where = mailer.send(mail)
-    except mailer.MailError as exc:
-        db.query(m.User).filter_by(id=user_id).delete(synchronize_session=False)
-        _audit(db, None, ACTOR, "setup_mail_failed", {"email": email})
-        db.commit()
-        raise mail_failure(exc, "The confirmation email", "Nothing was created.") from None
+
+    def undo(db: Session) -> bool:       # never once the account is set up
+        gone = (db.query(m.User)
+                .filter(m.User.id == user_id, m.User.status == m.UserStatus.invited,
+                        m.User.password_hash.is_(None))
+                .delete(synchronize_session=False))
+        if gone:
+            _audit(db, None, ACTOR, "setup_mail_failed", {"email": email})
+        return bool(gone)
+    undone = "Nothing was created." + (
+        " The earlier setup email no longer works - send the code again." if replaced else "")
+    where = send_or_undo(db, mail, undo, what="The confirmation email", undone=undone,
+                         ref=f"account {user_id}")
     return {"sent_to": email, "expires_hours": hours, "outbox": where != "smtp"}

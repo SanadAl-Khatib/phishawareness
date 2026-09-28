@@ -178,6 +178,58 @@ def test_nothing_is_kept_when_the_confirmation_cannot_be_sent(client, capsys, mo
     assert client.post("/api/v1/setup", json={"code": code, "email": EMAIL}).status_code == 202
 
 
+def test_a_failed_confirmation_says_when_an_earlier_one_no_longer_works(
+        client, capsys, monkeypatch):
+    """Review SF-M2: sending the code again replaces the pending address - if
+    that email then fails, "Nothing was created" alone is not the whole story."""
+    code = _start(capsys)
+    client.post("/api/v1/setup", json={"code": code, "email": "0wner@acme.test"})
+    monkeypatch.setattr(settings, "SMTP_HOST", "127.0.0.1")
+    monkeypatch.setattr(settings, "SMTP_PORT", 1)
+    monkeypatch.setattr(settings, "SMTP_TLS", "none")
+    monkeypatch.setattr(settings, "SMTP_FROM", "pa@acme.test")
+    r = client.post("/api/v1/setup", json={"code": code, "email": EMAIL})
+    assert r.status_code == 502
+    assert "earlier setup email no longer works" in r.json()["detail"]
+    assert _users() == []
+
+
+def test_nothing_is_kept_when_the_confirmation_fails_in_an_unexpected_way(
+        client, capsys, monkeypatch):
+    code = _start(capsys)
+
+    def save(msg):
+        raise OSError("disk full")
+    monkeypatch.setattr(outbox, "save", save)
+    r = TestClient(app, raise_server_exceptions=False).post(
+        "/api/v1/setup", json={"code": code, "email": EMAIL})
+    assert r.status_code == 500 and "Nothing was created" in r.json()["detail"]
+    assert _users() == []
+
+
+def _used_then_failed(client, monkeypatch, password):
+    """The mail server accepts the message, the person uses the link, THEN
+    the server reports an error (review DB-L5)."""
+    from app.mail import mailer
+    real_save = outbox.save
+
+    def save(msg):
+        real_save(msg)
+        token = link_token({"body": msg.get_body().get_content()})
+        assert client.post("/api/v1/account/link/complete",
+                           json={"token": token, "password": password}).status_code == 200
+        raise mailer.MailDeliveryError("the server hung up after accepting the message")
+    monkeypatch.setattr(outbox, "save", save)
+
+
+def test_a_super_admin_set_up_before_the_failure_report_is_kept(client, capsys, monkeypatch):
+    code = _start(capsys)
+    _used_then_failed(client, monkeypatch, GOOD)
+    assert client.post("/api/v1/setup", json={"code": code, "email": EMAIL}).status_code == 202
+    assert [(u[0], u[2]) for u in _users()] == [(EMAIL, m.UserStatus.active)]
+    assert _audit("setup_mail_failed") == []
+
+
 def test_a_server_that_cannot_send_email_says_so(client, capsys, monkeypatch):
     code = _start(capsys)
     monkeypatch.setattr(settings, "ENV", "production")                  # no SMTP_HOST

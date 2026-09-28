@@ -138,6 +138,65 @@ def test_nothing_is_kept_when_the_invitation_cannot_be_sent(client, root, monkey
         (None, "root@pa.test", {"name": "Northwind Traders", "admin_email": "boss@northwind.test"})]
 
 
+def test_nothing_is_kept_when_sending_fails_in_an_unexpected_way(client, root, monkeypatch):
+    def save(msg):
+        raise OSError("disk full")
+    monkeypatch.setattr(outbox, "save", save)
+    r = TestClient(app, raise_server_exceptions=False).post(
+        ORGS, headers=root.h, json={"name": "Northwind Traders", "admin_email": "boss@northwind.test"})
+    assert r.status_code == 500 and "Nothing was created" in r.json()["detail"]
+    assert _tenants() == []
+    monkeypatch.undo()
+    assert _create(client, root).status_code == 201
+
+
+def test_a_failed_undo_is_reported_and_logged(client, root, monkeypatch):
+    """If what was saved cannot be taken back (something was added to the new
+    organisation meanwhile), the answer and the log say so - no bare 500."""
+    from app.api import mail_errors
+    logged = []
+    monkeypatch.setattr(mail_errors.log, "exception", lambda *a, **k: logged.append(a))
+
+    def save(msg):
+        with _db() as db:                      # someone adds a person to the new organisation
+            tenant = db.query(m.Tenant).one()
+            db.add(m.Employee(tenant_id=tenant.id, email="p@northwind.test", full_name="P",
+                              department="Sales", job_title="Clerk"))
+            db.commit()
+        raise OSError("disk full")
+    monkeypatch.setattr(outbox, "save", save)
+    r = TestClient(app, raise_server_exceptions=False).post(
+        ORGS, headers=root.h, json={"name": "Northwind Traders", "admin_email": "boss@northwind.test"})
+    assert r.status_code == 500 and "could not be taken back" in r.json()["detail"]
+    with _db() as db:
+        tenant_id = db.query(m.Tenant.id).scalar()
+    assert _tenants() == ["Northwind Traders"]
+    assert logged and f"organisation {tenant_id}" in str(logged[0])    # names what is left
+
+
+def _used_then_failed(client, monkeypatch, password):
+    """The mail server accepts the message, the person uses the link, THEN
+    the server reports an error (review DB-L5)."""
+    from app.mail import mailer
+    real_save = outbox.save
+
+    def save(msg):
+        real_save(msg)
+        token = link_token({"body": msg.get_body().get_content()})
+        assert client.post("/api/v1/account/link/complete",
+                           json={"token": token, "password": password}).status_code == 200
+        raise mailer.MailDeliveryError("the server hung up after accepting the message")
+    monkeypatch.setattr(outbox, "save", save)
+
+
+def test_an_organisation_whose_admin_set_up_before_the_failure_report_is_kept(
+        client, root, monkeypatch):
+    _used_then_failed(client, monkeypatch, "violet-harbor-ceramic-47")
+    assert _create(client, root).status_code == 201
+    assert _tenants() == ["Northwind Traders"]
+    assert _audit("organisation_mail_failed") == []
+
+
 def test_no_connection_is_held_while_the_invitation_is_sent(client, root, monkeypatch, fresh_db):
     real_save, held = outbox.save, []
 

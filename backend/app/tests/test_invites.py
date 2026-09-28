@@ -21,7 +21,7 @@ import app.api.security as security  # noqa: E402
 import app.db.base as base  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
-from app.mail import outbox  # noqa: E402
+from app.mail import mailer, outbox  # noqa: E402
 from app.main import app  # noqa: E402
 from app.tests.accounts import (  # noqa: E402
     PASSWORD,
@@ -255,6 +255,47 @@ def test_nothing_is_kept_when_the_invitation_cannot_be_sent(client, org, monkeyp
     assert _invite(client, org).status_code == 503
 
 
+def _failing_save(monkeypatch, error):
+    """The dev outbox write (the outermost I/O of a send) fails."""
+    def save(msg):
+        raise error
+    monkeypatch.setattr(outbox, "save", save)
+
+
+def test_nothing_is_kept_when_sending_fails_in_an_unexpected_way(client, org, monkeypatch):
+    """Review SF-M2: only MailError was undone - any other failure (an outbox
+    write error, a non-ASCII SMTP password) left the invited account behind,
+    so a retry answered 409."""
+    _failing_save(monkeypatch, OSError("disk full"))
+    r = TestClient(app, raise_server_exceptions=False).post(
+        org.url, headers=org.admin, json={"email": "ann@northwind.test", "role": "operator"})
+    assert r.status_code == 500 and "could not be sent" in r.json()["detail"]
+    assert "Nothing was created" in r.json()["detail"]
+    assert _user("ann@northwind.test") is None
+    assert _audit("invite_mail_failed") == [("boss@northwind.test", {"email": "ann@northwind.test"})]
+    monkeypatch.undo()
+    assert _invite(client, org).status_code == 201
+
+
+def test_an_invitation_used_before_the_mail_server_reports_a_failure_is_kept(
+        client, org, monkeypatch):
+    """Review DB-L5: the mail left, the person set a password, THEN the mail
+    server reported an error (e.g. at QUIT) - the undo must not delete the
+    active account."""
+    real_save = outbox.save
+
+    def save(msg):
+        real_save(msg)
+        token = link_token({"body": msg.get_body().get_content()})
+        assert client.post("/api/v1/account/link/complete",
+                           json={"token": token, "password": GOOD}).status_code == 200
+        raise mailer.MailDeliveryError("the server hung up after accepting the message")
+    monkeypatch.setattr(outbox, "save", save)
+    assert _invite(client, org).status_code == 201
+    assert _user("ann@northwind.test").status == m.UserStatus.active
+    assert _audit("invite_mail_failed") == []
+
+
 def test_no_database_lock_is_held_while_the_invitation_is_sent(client, org, monkeypatch, fresh_db):
     other = create_engine(fresh_db.url, connect_args={"timeout": 0.2})
     real_save, seen, held = outbox.save, [], []
@@ -296,6 +337,9 @@ def test_a_failed_resend_leaves_the_earlier_invitation_working(client, org, monk
     assert client.post("/api/v1/account/link/inspect", json={"token": first}).status_code == 200
     with _db() as db:
         assert db.query(m.AccountLink).filter(m.AccountLink.revoked_at.is_(None)).count() == 1
+    # review CR-L5: the audit trail says the resend failed, not only that it began
+    assert _audit("resend_invite_mail_failed") == [
+        ("boss@northwind.test", {"email": "ann@northwind.test"})]
 
 
 def test_two_overlapping_resends_leave_a_working_invitation(client, org, monkeypatch):
@@ -318,6 +362,21 @@ def test_two_overlapping_resends_leave_a_working_invitation(client, org, monkeyp
     # work too when both got the same clock tick - never neither)
     newest = link_token({"body": calls[1].get_body().get_content()})
     assert client.post("/api/v1/account/link/inspect", json={"token": newest}).status_code == 200
+
+
+def test_a_resend_that_fails_unexpectedly_takes_its_link_back(client, org, monkeypatch):
+    _invite(client, org)
+    ann = _user("ann@northwind.test").id
+    first = link_token(sent_mail("ann@northwind.test")[0])
+    _failing_save(monkeypatch, OSError("disk full"))
+    r = TestClient(app, raise_server_exceptions=False).post(
+        f"{org.url}/{ann}/resend-invite", headers=org.admin)
+    assert r.status_code == 500 and "earlier invitation still works" in r.json()["detail"]
+    with _db() as db:
+        assert db.query(m.AccountLink).count() == 1                  # only the first one
+    assert client.post("/api/v1/account/link/inspect", json={"token": first}).status_code == 200
+    assert _audit("resend_invite_mail_failed") == [
+        ("boss@northwind.test", {"email": "ann@northwind.test"})]
 
 
 def test_an_active_account_gets_no_invitation(client, org):

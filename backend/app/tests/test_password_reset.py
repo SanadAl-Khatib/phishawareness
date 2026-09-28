@@ -129,8 +129,25 @@ def test_a_failed_reset_email_leaves_the_earlier_link_working(client, org, monke
     assert r.status_code == 502 and "earlier reset link" in r.json()["detail"]
     with _db() as db:
         assert db.query(m.AccountLink).count() == 1                    # the failed one is gone
+    assert [a[:2] for a in _audit("reset_mail_failed")] == [("boss@northwind.test",
+                                                             {"email": "op@northwind.test"})]
     monkeypatch.setattr(settings, "SMTP_HOST", "")
     assert _complete(client, first).status_code == 200
+
+
+def test_a_reset_link_used_before_the_failure_report_is_kept(client, org, monkeypatch):
+    real_save = outbox.save
+
+    def save(msg):
+        real_save(msg)
+        token = link_token({"body": msg.get_body().get_content()})
+        assert _complete(client, token).status_code == 200
+        raise mailer.MailDeliveryError("the server hung up after accepting the message")
+    monkeypatch.setattr(outbox, "save", save)
+    r = client.post(f"{org.url}/{org.op['id']}/reset-password", headers=org.admin)
+    assert r.status_code == 200
+    assert _audit("reset_mail_failed") == []
+    assert login_with(client, "op@northwind.test", GOOD)
 
 
 def test_a_second_reset_link_ends_the_first(client, org):

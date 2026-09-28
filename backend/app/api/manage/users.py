@@ -8,7 +8,8 @@ administrators are the super administrator's (so an organisation
 administrator cannot demote or remove themselves either; the super
 administrator belongs to no organisation and is never listed here).
 Every invitation is saved first and emailed after (no transaction while the
-mail server is talked to); if it cannot be sent, it is taken back.
+mail server is talked to); if it cannot be sent, it is taken back
+(app/api/mail_errors.py send_or_undo).
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts import links
 from app.api import schemas as s
-from app.api.mail_errors import mail_failure
+from app.api.mail_errors import send_or_undo
 from app.api.manage.common import _ADMIN, _audit, _require_tenant
 from app.api.security import CurrentUser, enforce_tenant
 from app.db import models as m
@@ -68,6 +69,20 @@ def _target(db: Session, tenant_id: str, user_id: str) -> m.User:
     return u
 
 
+def _link_taker(link_id: str, tenant_id: str, actor: str, action: str, email: str):
+    """The undo of a new link whose email failed: the link goes (unless it was
+    used meanwhile - the email arrived after all) and the failure is on the
+    record (review CR-L5)."""
+    def undo(db: Session) -> bool:
+        gone = (db.query(m.AccountLink)
+                .filter(m.AccountLink.id == link_id, m.AccountLink.used_at.is_(None))
+                .delete(synchronize_session=False))
+        if gone:
+            _audit(db, tenant_id, actor, action, {"email": email})
+        return bool(gone)
+    return undo
+
+
 def _invitation(db: Session, u: m.User, token: str) -> mailer.Mail:
     tenant = db.get(m.Tenant, u.tenant_id)
     return templates.invite(u.email, org_name=tenant.name, role=u.role.value,
@@ -109,13 +124,17 @@ def invite_user(tenant_id: str, body: s.UserInvite,
     # so no transaction can be open while the mail server is talked to
     mail, user_id = _invitation(db, u, token), u.id
     db.commit()                          # saved first: no transaction while mail is sent
-    try:
-        where = mailer.send(mail)
-    except mailer.MailError as exc:
-        db.query(m.User).filter_by(id=user_id).delete(synchronize_session=False)
-        _audit(db, tenant_id, user.email, "invite_mail_failed", {"email": email})
-        db.commit()
-        raise mail_failure(exc, "The invitation", "Nothing was created.") from None
+
+    def undo(db: Session) -> bool:       # never an account someone has set up meanwhile
+        gone = (db.query(m.User)
+                .filter(m.User.id == user_id, m.User.status == m.UserStatus.invited,
+                        m.User.password_hash.is_(None))
+                .delete(synchronize_session=False))
+        if gone:
+            _audit(db, tenant_id, user.email, "invite_mail_failed", {"email": email})
+        return bool(gone)
+    where = send_or_undo(db, mail, undo, what="The invitation", undone="Nothing was created.",
+                         ref=f"account {user_id}")
     db.refresh(u)
     return s.UserInvited(**_user_out(u).model_dump(), outbox=where != "smtp")
 
@@ -136,12 +155,10 @@ def resend_invite(tenant_id: str, user_id: str,
     mail = _invitation(db, u, token)
     _audit(db, tenant_id, user.email, "resend_invite", {"email": email})
     db.commit()                          # saved first: no transaction while mail is sent
-    try:
-        where = mailer.send(mail)
-    except mailer.MailError as exc:
-        db.query(m.AccountLink).filter_by(id=link_id).delete(synchronize_session=False)
-        db.commit()
-        raise mail_failure(exc, "The invitation", "The earlier invitation still works.") from None
+    where = send_or_undo(db, mail, _link_taker(link_id, tenant_id, user.email,
+                                               "resend_invite_mail_failed", email),
+                         what="The invitation", undone="The earlier invitation still works.",
+                         ref=f"account {user_ref}, link {link_id}")
     links.revoke(db, user_ref, m.LinkPurpose.invite, older_than=link_at)
     db.commit()
     return {"sent_to": email, "outbox": where != "smtp"}
@@ -202,12 +219,10 @@ def reset_password(tenant_id: str, user_id: str,
                                     expires_hours=links.TTL_HOURS[m.LinkPurpose.reset])
     _audit(db, tenant_id, user.email, "send_reset_link", {"email": email})
     db.commit()                          # saved first: no transaction while mail is sent
-    try:
-        where = mailer.send(mail)
-    except mailer.MailError as exc:
-        db.query(m.AccountLink).filter_by(id=link_id).delete(synchronize_session=False)
-        db.commit()
-        raise mail_failure(exc, "The reset email", "Any earlier reset link still works.") from None
+    where = send_or_undo(db, mail, _link_taker(link_id, tenant_id, user.email,
+                                               "reset_mail_failed", email),
+                         what="The reset email", undone="Any earlier reset link still works.",
+                         ref=f"account {user_ref}, link {link_id}")
     links.revoke(db, user_ref, m.LinkPurpose.reset, older_than=link_at)
     db.commit()
     return {"sent_to": email, "outbox": where != "smtp"}
