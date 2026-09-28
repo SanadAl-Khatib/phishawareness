@@ -61,6 +61,9 @@ def main(argv: list[str] | None = None) -> int:
             print("The recovery was cancelled: its code no longer works"
                   + (f"; removed the pending account {', '.join(removed)}." if removed else "."))
             return 0
+        # a recovery still open (a leaked code the operator reacts to) ends
+        # first - with the replacement it invited (focused review M1)
+        setup.end_recovery(db, reason="replaced", actor=ACTOR)
         code = setup.issue(db, m.SetupPurpose.recovery)
         db.add(m.AuditLog(tenant_id=None, actor=ACTOR, action="recovery_code_issued"))
         db.commit()

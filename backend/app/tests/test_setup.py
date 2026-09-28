@@ -497,3 +497,30 @@ def test_an_address_taken_at_the_same_moment_is_refused_cleanly(client, capsys):
             "/api/v1/setup", json={"code": code, "email": EMAIL})
     assert taken and r.status_code == 409
     assert [u[0] for u in _users()] == ["Owner@Acme.test"]
+
+
+def test_a_second_recovery_code_ends_the_first_recovery(client, capsys):
+    """Focused review M1: running the recovery command AGAIN (instead of
+    --cancel) replaced the code but left the replacement the first recovery
+    had invited - and its setup link still took over."""
+    token = _recovery_link(client, capsys, new="attacker@evil.test")
+    assert admin_recovery.main([]) == 0                         # the operator reacts
+    capsys.readouterr()
+    assert _complete(client, token).status_code == 400
+    assert [(u[0], u[2]) for u in _users()] == [("lost@acme.test", m.UserStatus.active)]
+    assert _audit("recovery_ended") == [
+        (None, "server-console", {"reason": "replaced", "removed": ["attacker@evil.test"]})]
+
+
+def test_a_setup_link_older_than_the_open_recovery_code_is_refused(client, capsys):
+    """Belt and braces for M1: whatever issued the newer recovery code, a
+    setup link from before it belongs to an earlier recovery."""
+    token = _recovery_link(client, capsys, new="attacker@evil.test")
+    with _db() as db:                       # a newer recovery code, the pending account left
+        setup.issue(db, m.SetupPurpose.recovery,
+                    now=datetime.now(timezone.utc) + timedelta(seconds=1))
+        db.commit()
+    assert client.post("/api/v1/account/link/inspect", json={"token": token}).status_code == 400
+    assert _complete(client, token).status_code == 400
+    assert [(u[0], u[2]) for u in _users()] == [("attacker@evil.test", m.UserStatus.invited),
+                                                ("lost@acme.test", m.UserStatus.active)]

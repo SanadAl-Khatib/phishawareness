@@ -37,6 +37,7 @@ from app.db import models as m
 from app.db.base import get_db
 from app.logging_config import get_logger
 from app.mail import mailer, templates
+from app.timeutil import as_utc
 
 log = get_logger(__name__)
 
@@ -66,7 +67,15 @@ def _setup_still_open(db: Session, link: m.AccountLink) -> None:
     """A setup link works only while setup or its recovery is open: once a
     recovery has ended, the replacement it invited takes over nothing
     (review SEC-M1)."""
-    if link.purpose == m.LinkPurpose.setup and setup.open_code(db) is None:
+    if link.purpose != m.LinkPurpose.setup:
+        return
+    code = setup.open_code(db)
+    if code is None:
+        raise _invalid()
+    # a link from before the open RECOVERY code belongs to an earlier recovery
+    # (focused review M1); a first-run link outlives a restart's new code
+    if (code.purpose == m.SetupPurpose.recovery
+            and as_utc(link.created_at) < as_utc(code.created_at)):
         raise _invalid()
 
 
