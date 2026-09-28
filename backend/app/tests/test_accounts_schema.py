@@ -50,6 +50,10 @@ def test_downgrade_keeps_only_what_the_old_schema_can_hold(eng):
     cases.downgrade_keeps_only_what_the_old_schema_can_hold(eng)
 
 
+def test_a_downgraded_disabled_account_stays_disabled_after_upgrade(eng):
+    cases.a_downgraded_disabled_account_stays_disabled_after_upgrade(eng)
+
+
 def _user(db, email="new@acme.test", **kw):
     user = m.User(tenant_id=db.info["tenant_id"], email=email, role=m.UserRole.operator, **kw)
     db.add(user)

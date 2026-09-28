@@ -203,6 +203,21 @@ def test_forgot_hides_a_stored_address_the_mailer_refuses(client, org):
         assert db.query(m.AccountLink).count() == 0               # nothing left behind
 
 
+def test_forgot_never_reaches_an_account_whose_password_was_locked(client, org):
+    """Review CR-M1 backstop: a hash that is not a password (an earlier
+    downgrade locked the account) never gets a reset link, even if the
+    account somehow reads as active."""
+    with _db() as db:
+        db.execute(text("UPDATE users SET password_hash = '!locked-by-downgrade' WHERE id = :i"),
+                   {"i": org.op["id"]})
+        db.commit()
+    r = _forgot(client, "op@northwind.test")
+    assert (r.status_code, r.json()) == (202, {"message": routes_account.FORGOT_ANSWER})
+    assert sent_mail() == []
+    with _db() as db:
+        assert db.query(m.AccountLink).count() == 0
+
+
 def test_forgot_answers_the_same_when_mail_cannot_be_sent(client, org, monkeypatch):
     _closed_smtp(monkeypatch)
     r = _forgot(client, "op@northwind.test")

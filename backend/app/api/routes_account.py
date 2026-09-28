@@ -30,7 +30,7 @@ from app.accounts import links, setup
 from app.accounts import passwords as policy
 from app.api import schemas as s
 from app.api.manage.common import _audit
-from app.api.security import hash_password
+from app.api.security import hash_password, is_password_hash
 from app.db import models as m
 from app.db.base import get_db
 from app.logging_config import get_logger
@@ -131,7 +131,8 @@ def forgot_password(body: s.ForgotPassword, db: Session = Depends(get_db)):
 
 def _send_reset_link(db: Session, email: str) -> None:
     user = db.query(m.User).filter(func.lower(m.User.email) == email).first()
-    if user is None or user.status != m.UserStatus.active or user.password_hash is None:
+    if (user is None or user.status != m.UserStatus.active
+            or not is_password_hash(user.password_hash)):
         return
     try:
         mailer.check_address(user.email)

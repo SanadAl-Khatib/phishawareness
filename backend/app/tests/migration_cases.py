@@ -129,3 +129,32 @@ def downgrade_keeps_only_what_the_old_schema_can_hold(eng):
                                         "locked": ["disabled@acme.test"]})]
         assert legacy_schema.differences(c) == []
         assert not {"account_links", "setup_codes"} & set(inspect(c).get_table_names())
+
+
+def a_downgraded_disabled_account_stays_disabled_after_upgrade(eng):
+    """Review CR-M1 / DB-M1: the downgrade can only LOCK a disabled account
+    (the old schema has no status); upgrading again must not make it active
+    through the column default - e.g. a super administrator replaced by a
+    recovery would come back and could reset its password."""
+    _upgrade(eng, ACCOUNTS)
+    pw = hash_password("the-old-password")
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u-active", "active@acme.test", pw, status="active", confirmed_at=_NOW)
+        _add_user(c, "u-gone", "replaced@acme.test", pw, tenant_id=None, role="super_admin",
+                  status="disabled", confirmed_at=_NOW)
+    _downgrade(eng, legacy_schema.LEGACY_BASELINE)
+    told = _Records()
+    logger = logging.getLogger("phishawareness.migrations")
+    logger.addHandler(told)
+    try:
+        _upgrade(eng, ACCOUNTS)
+    finally:
+        logger.removeHandler(told)
+    with eng.connect() as c:
+        status = dict(c.execute(text("SELECT email, status FROM users")).all())
+        assert status == {"active@acme.test": "active", "replaced@acme.test": "disabled"}
+        assert _audit(c, "keep_locked_accounts_disabled") == [
+            (None, "system:migration", {"emails": ["replaced@acme.test"]})]
+    assert [r.levelno for r in told.records] == [logging.WARNING]
+    assert "1 account(s) locked by an earlier downgrade stay disabled" in told.records[0].getMessage()

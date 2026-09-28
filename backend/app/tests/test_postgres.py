@@ -453,6 +453,7 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.demo_logins_are_removed_and_real_accounts_stay_usable,
     cases.a_database_without_demo_logins_gets_no_audit_row,
     cases.downgrade_keeps_only_what_the_old_schema_can_hold,
+    cases.a_downgraded_disabled_account_stays_disabled_after_upgrade,
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a

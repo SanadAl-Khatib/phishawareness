@@ -20,7 +20,9 @@ Phase 5b-1 (audit N6, M13, L8; decisions C, F, H):
 downgrade(): the old schema cannot hold an account without a password or a
 disabled one - accounts without a password are deleted, the other
 not-active ones get a password hash that nothing matches (so a disabled
-account never becomes usable again); both are audit-logged.
+account never becomes usable again); both are audit-logged. Upgrading again
+keeps those locked accounts DISABLED (not active through the column default:
+a super administrator replaced by a recovery must not come back).
 
 Revision ID: c5d6e7f8a9b0
 Revises: b4c5d6e7f8a9
@@ -99,6 +101,19 @@ def _remove_demo_accounts() -> None:
     log.warning("removed %d demo login(s) (@demo.local, published passwords)", len(emails))
 
 
+def _keep_locked_accounts_disabled() -> None:
+    # accounts an earlier downgrade() locked were disabled (or not yet set up)
+    bind = op.get_bind()
+    locked = sorted(email for (email,) in bind.execute(
+        sa.text("SELECT email FROM users WHERE password_hash = :h"), {"h": LOCKED_HASH}))
+    if not locked:
+        return
+    bind.execute(sa.text("UPDATE users SET status = 'disabled' WHERE password_hash = :h"),
+                 {"h": LOCKED_HASH})
+    _audit("keep_locked_accounts_disabled", {"emails": locked})
+    log.warning("%d account(s) locked by an earlier downgrade stay disabled", len(locked))
+
+
 def upgrade() -> None:
     before = _fail_fast()
     with op.batch_alter_table("users") as batch:
@@ -139,6 +154,7 @@ def upgrade() -> None:
         sa.Column("failed_attempts", sa.Integer(), nullable=False, server_default="0"),
         sa.PrimaryKeyConstraint("id"),
     )
+    _keep_locked_accounts_disabled()
     _remove_demo_accounts()
     _restore(before)
 
