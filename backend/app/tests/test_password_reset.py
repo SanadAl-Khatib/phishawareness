@@ -293,14 +293,16 @@ def test_the_hourly_limit_forgets_links_older_than_an_hour(client, org):
 
 def test_an_unexpected_failure_still_gets_the_same_answer_and_is_logged(client, org, monkeypatch):
     logged = []
-    monkeypatch.setattr(routes_account.log, "exception", lambda *a, **kw: logged.append(a[0]))
+    monkeypatch.setattr(routes_account.log, "exception",
+                        lambda *a, **kw: logged.append(a[0] % a[1:]))
 
     def broken(*a, **kw):
         raise RuntimeError("database went away")
     monkeypatch.setattr(routes_account.links, "issue", broken)
     r = _forgot(client, "op@northwind.test")
     assert (r.status_code, r.json()) == (202, {"message": routes_account.FORGOT_ANSWER})
-    assert logged == ["forgot password: a reset link could not be prepared"]
+    # review SF-L6: which request failed - masked like every other log line
+    assert logged == ["forgot password: a reset link for o***@northwind.test could not be prepared"]
 
 
 def test_forgot_never_waits_for_the_mail_server(client, org, monkeypatch):

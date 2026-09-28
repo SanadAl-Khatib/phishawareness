@@ -99,3 +99,23 @@ def test_production_refuses_to_start_on_the_development_keys():
     r = _import_main(ENV="production", SECRET_KEY="a-real-deployment-key-0123456789abcdef",
                      ENCRYPTION_KEY=Fernet.generate_key().decode())
     assert "development default" not in r.stderr
+
+
+@pytest.mark.parametrize(("env", "hidden"), [("production", True), ("staging", True),
+                                            ("development", False)])
+def test_database_errors_show_no_values_outside_development(monkeypatch, env, hidden):
+    """Review SF-L6: SQLAlchemy puts the bound values of a failed statement
+    (email addresses among them) into the error and so into the log."""
+    from sqlalchemy import create_engine, text
+
+    from app.db import base
+    monkeypatch.setattr(settings, "ENV", env)
+    opts = base.engine_options("sqlite://")
+    assert opts["hide_parameters"] is hidden
+    eng = create_engine("sqlite://", **opts)
+    try:
+        with eng.connect() as c, pytest.raises(Exception) as caught:
+            c.execute(text("SELECT email FROM nowhere WHERE email = :e"), {"e": "ann@acme.test"})
+    finally:
+        eng.dispose()
+    assert ("ann@acme.test" in str(caught.value)) is not hidden

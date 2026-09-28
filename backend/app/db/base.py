@@ -36,17 +36,21 @@ def _sqlite_foreign_keys(dbapi_conn, _record):
 
 def engine_options(url: str) -> dict:
     """create_engine() keyword arguments for this database URL. Postgres gets
-    a bounded pool and a statement time limit (audit L6)."""
+    a bounded pool and a statement time limit (audit L6). Outside development
+    a failed statement's error (and so the log) never shows its bound values -
+    email addresses among them (review SF-L6)."""
+    hide = not settings.is_development()
     if url.startswith("sqlite"):
         # timeout: wait up to 30 s for SQLite's write lock (the driver's
         # default is 5 s) - roster writers hold it for a whole sync or import
         return {"connect_args": {"check_same_thread": False, "timeout": 30},
-                "pool_pre_ping": True, "future": True}
+                "pool_pre_ping": True, "future": True, "hide_parameters": hide}
     connect_args = {}
     if settings.DB_STATEMENT_TIMEOUT_MS > 0 and url.startswith("postgresql"):
         connect_args["options"] = f"-c statement_timeout={settings.DB_STATEMENT_TIMEOUT_MS}"
     return {"connect_args": connect_args, "pool_size": settings.DB_POOL_SIZE,
-            "max_overflow": settings.DB_MAX_OVERFLOW, "pool_pre_ping": True, "future": True}
+            "max_overflow": settings.DB_MAX_OVERFLOW, "pool_pre_ping": True, "future": True,
+            "hide_parameters": hide}
 
 
 engine = create_engine(settings.DATABASE_URL, **engine_options(settings.DATABASE_URL))

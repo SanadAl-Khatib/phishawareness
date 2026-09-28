@@ -107,6 +107,9 @@ def _mask(address: str) -> str:
     return f"{local[:1]}***@{domain}" if local else "***"
 
 
+mask = _mask            # the same masking for other modules' log lines
+
+
 def _transport() -> str:
     if settings.SMTP_HOST:
         return "smtp"

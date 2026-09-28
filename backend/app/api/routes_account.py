@@ -145,7 +145,8 @@ def forgot_password(body: s.ForgotPassword, db: Session = Depends(get_db)):
         _send_reset_link(db, body.email.strip().lower())
     except Exception:   # deliberate: the answer must not depend on it - but the log says
         db.rollback()
-        log.exception("forgot password: a reset link could not be prepared")
+        log.exception("forgot password: a reset link for %s could not be prepared",
+                      mailer.mask(body.email.strip().lower()))
     return {"message": FORGOT_ANSWER}
 
 
