@@ -105,3 +105,21 @@ def test_there_is_at_most_one_setup_code(db):
     db.add(m.SetupCode(purpose=m.SetupPurpose.recovery, code_hash="c" * 64))
     with pytest.raises(IntegrityError):
         db.flush()
+
+
+def test_one_account_per_address_holds_at_head(eng):
+    """Focused review L1: SQLite cannot reflect an expression index, so
+    `alembic check` cannot see it go - and a batch migration that rebuilds
+    users (any alter_column on SQLite) drops uq_users_email_lower silently.
+    Whichever migration touches users next must re-create it; this fails if
+    it does not."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+    migrate_to_head(eng)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM sqlite_master WHERE type = 'index' "
+                              "AND name = 'uq_users_email_lower'")).scalar() == 1
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        c.execute(text("INSERT INTO users (id, email, role, status, created_at) VALUES "
+                       "('a', 'Bob@acme.test', 'operator', 'active', '2026-09-28'), "
+                       "('b', 'bob@acme.test', 'operator', 'active', '2026-09-28')"))

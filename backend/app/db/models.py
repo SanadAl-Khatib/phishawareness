@@ -417,7 +417,9 @@ class User(Base):
 
 
 # one account per address, whatever its case (migration d6e7f8a9b0c1; review
-# DB-M4) - also serves the sign-in / "Forgot password?" lookups by lower(email)
+# DB-M4) - also serves the sign-in / "Forgot password?" lookups by lower(email).
+# A later SQLite batch migration on users drops it silently: re-create it there
+# (see that migration's docstring).
 Index("uq_users_email_lower", func.lower(User.email), unique=True)
 
 

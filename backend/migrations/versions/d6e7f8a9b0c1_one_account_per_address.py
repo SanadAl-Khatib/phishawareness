@@ -12,6 +12,13 @@ changed - keep one of each and start again); otherwise a unique index on
 lower(email), which also serves every sign-in and "Forgot password?" lookup.
 downgrade(): drops the index.
 
+FOR EVERY LATER MIGRATION THAT TOUCHES users: on SQLite a batch migration
+rebuilds the table (any alter_column does) and drops this expression index
+SILENTLY - SQLite cannot reflect it, so `alembic check` cannot see it gone.
+Re-create it at the end of that migration (op.create_index(INDEX, "users",
+[sa.text("lower(email)")], unique=True)); test_accounts_schema's
+test_one_account_per_address_holds_at_head fails otherwise.
+
 Revision ID: d6e7f8a9b0c1
 Revises: c5d6e7f8a9b0
 Create Date: 2026-09-28
