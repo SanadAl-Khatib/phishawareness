@@ -14,8 +14,10 @@ from __future__ import annotations
 import threading
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.accounts import passwords
@@ -107,6 +109,16 @@ app.add_middleware(RateLimitMiddleware)
 # see app/api/csrf.py's module docstring for why it's checked instead from
 # inside the auth dependency, only when a request is actually about to be
 # authenticated via the session cookie.
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, exc: RequestValidationError):
+    """FastAPI's 422, without echoing what was sent ("input") or the rule's
+    internals ("ctx"): a rejected password must not come back in a response
+    body, where proxies and clients may log it (review FA-L5)."""
+    from fastapi.responses import JSONResponse
+    errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
 @app.get("/health")

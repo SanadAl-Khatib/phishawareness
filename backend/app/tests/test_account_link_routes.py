@@ -296,3 +296,15 @@ def test_the_password_is_hashed_before_the_write_begins(client, monkeypatch, fre
         other.dispose()
     assert r.status_code == 200 and wrote == [True]
     assert _user(uid).status == m.UserStatus.active
+
+
+def test_a_rejected_password_is_not_echoed_in_the_validation_answer(client):
+    """Review FA-L5: FastAPI's 422 carried the whole rejected value ("input")
+    - a proxy or client that logs response bodies would store the password."""
+    secret = "my-secret-passphrase-" * 60                # over the 1024 the schema accepts
+    r = client.post(COMPLETE, json={"token": "x" * 43, "password": secret})
+    assert r.status_code == 422
+    assert "my-secret-passphrase" not in r.text
+    detail = r.json()["detail"]
+    assert detail and all("input" not in e and "ctx" not in e for e in detail)
+    assert detail[0]["loc"] == ["body", "password"] and detail[0]["msg"]
