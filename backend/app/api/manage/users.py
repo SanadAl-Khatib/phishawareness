@@ -178,8 +178,13 @@ def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
         _may_grant(user, role)
     if role == "dept_viewer" and not _department(scope):
         raise HTTPException(422, "dept_viewer requires a department_scope")
+    detail = {"id": user_id, "email": u.email}       # who, and what changed from -> to
+    if role != u.role.value:
+        detail["role"] = [u.role.value, role]
+    if scope != u.department_scope:
+        detail["department_scope"] = [u.department_scope, scope]
     u.role, u.department_scope = m.UserRole(role), scope
-    _audit(db, tenant_id, user.email, "update_user", {"id": user_id})
+    _audit(db, tenant_id, user.email, "update_user", detail)
     db.commit()
     db.refresh(u)
     return _user_out(u)
@@ -194,8 +199,9 @@ def delete_user(tenant_id: str, user_id: str,
     if u.id == user.id:
         raise HTTPException(400, "you cannot delete your own account")
     _may_manage(user, u)
+    gone = {"id": user_id, "email": u.email, "role": u.role.value, "status": u.status.value}
     db.delete(u)
-    _audit(db, tenant_id, user.email, "delete_user", {"id": user_id})
+    _audit(db, tenant_id, user.email, "delete_user", gone)     # whose account it was
     db.commit()
     return {"deleted": user_id}
 

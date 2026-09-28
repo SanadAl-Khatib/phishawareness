@@ -446,3 +446,24 @@ def test_an_address_taken_at_the_same_moment_is_refused_cleanly(client, org):
         assert [u.email for u in db.query(m.User).filter(m.User.email.ilike("ann@%"))] == [
             "Ann@Northwind.test"]
     assert sent_mail() == []
+
+
+def test_changing_or_removing_an_account_says_who_and_what_in_the_audit_log(client, org):
+    """The audit rows held only the account's id - once it was removed, nobody
+    could tell whose account it had been, and a change did not say what
+    changed (found in the 5b-1 preview walk)."""
+    _invite(client, org)
+    ann = _user("ann@northwind.test").id
+    client.patch(f"{org.url}/{ann}", headers=org.admin,
+                 json={"role": "dept_viewer", "department_scope": "Finance"})
+    client.patch(f"{org.url}/{ann}", headers=org.admin, json={"department_scope": "Finance"})
+    assert _audit("update_user") == [
+        ("boss@northwind.test", {"id": ann, "email": "ann@northwind.test",
+                                 "role": ["operator", "dept_viewer"],
+                                 "department_scope": [None, "Finance"]}),
+        ("boss@northwind.test", {"id": ann, "email": "ann@northwind.test"}),   # nothing changed
+    ]
+    client.delete(f"{org.url}/{ann}", headers=org.admin)
+    assert _audit("delete_user") == [
+        ("boss@northwind.test", {"id": ann, "email": "ann@northwind.test", "role": "dept_viewer",
+                                 "status": "invited"})]
