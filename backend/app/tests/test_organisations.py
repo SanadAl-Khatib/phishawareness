@@ -327,6 +327,31 @@ def test_a_note_that_cannot_be_written_refuses_the_request_quickly(
     assert len(_audit(oversight.OPENED, fresh)) == 1
 
 
+def test_a_console_on_another_origin_can_read_when_to_try_again(client, root, fresh_db):
+    """Phase 5b-2: the console waits for the busy 503's Retry-After before its
+    one automatic retry. Retry-After is not a CORS-safelisted header, so a
+    console served from another origin (VITE_API_BASE) could not read it
+    unless the answer exposes it."""
+    from sqlalchemy import create_engine
+    origin = "http://localhost:5173"                                # an allowed origin
+    fresh = _create(client, root).json()["id"]
+    other = create_engine(fresh_db.url, connect_args={"timeout": 0.2})
+    writer = other.connect()
+    writer.exec_driver_sql("BEGIN IMMEDIATE")                       # the note cannot be written
+    try:
+        r = client.get(f"/api/v1/tenants/{fresh}/manage/users",
+                       headers={**root.h, "Origin": origin})
+    finally:
+        writer.exec_driver_sql("ROLLBACK")
+        writer.close()
+        other.dispose()
+    assert r.status_code == 503
+    assert r.headers["retry-after"] == str(int(oversight.RETRY_AFTER.total_seconds()))
+    assert r.headers.get("access-control-allow-origin") == origin
+    exposed = [h.strip().lower() for h in r.headers.get("access-control-expose-headers", "").split(",")]
+    assert "retry-after" in exposed
+
+
 def test_parallel_notes_that_cannot_be_written_fail_together_and_noted_ones_never_wait(
         client, root, monkeypatch, fresh_db):
     """Focused review M2: one process-wide lock was held across the 2 s wait,

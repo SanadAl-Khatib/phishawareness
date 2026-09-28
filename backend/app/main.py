@@ -99,13 +99,15 @@ app.add_middleware(RateLimitMiddleware)
 # CORS locked to configured origins (never '*' in production - the console
 # now relies on a cookie, and allow_credentials forbids a wildcard origin
 # anyway). Defaults to local dev origins; override with CORS_ORIGINS. It
-# answers preflights itself - they never reach the limiter.
+# answers preflights itself - they never reach the limiter. Retry-After is
+# exposed so a console on another origin can wait out a busy 503 (5b-2).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list(),
     allow_methods=["*"],
     allow_headers=["*"],
     allow_credentials=True,
+    expose_headers=["Retry-After"],
 )
 
 # Security response headers (nosniff, frame-deny, strict CSP on the API, HSTS
