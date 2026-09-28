@@ -308,3 +308,44 @@ def test_a_rejected_password_is_not_echoed_in_the_validation_answer(client):
     detail = r.json()["detail"]
     assert detail and all("input" not in e and "ctx" not in e for e in detail)
     assert detail[0]["loc"] == ["body", "password"] and detail[0]["msg"]
+
+
+_USERS = "/api/v1/tenants/{tenant_id}/manage/users"
+DOCUMENTED = {                     # the refusals each account route can answer (review FA-M2)
+    ("get", "/api/v1/setup/status"): {429},
+    ("post", "/api/v1/setup"): {403, 404, 409, 422, 429, 500, 502, 503},
+    ("post", "/api/v1/account/link/inspect"): {400, 429},
+    ("post", "/api/v1/account/link/complete"): {400, 422, 429, 503},
+    ("post", "/api/v1/account/forgot"): {429},
+    ("get", "/api/v1/organisations"): {401, 403},
+    ("post", "/api/v1/organisations"): {401, 403, 409, 422, 500, 502, 503},
+    ("get", _USERS): {401, 403, 404},
+    ("post", _USERS): {401, 403, 404, 409, 422, 500, 502, 503},
+    ("post", _USERS + "/{user_id}/resend-invite"): {401, 403, 404, 409, 500, 502, 503},
+    ("patch", _USERS + "/{user_id}"): {401, 403, 404, 422},
+    ("delete", _USERS + "/{user_id}"): {400, 401, 403, 404},
+    ("post", _USERS + "/{user_id}/reset-password"): {401, 403, 404, 409, 500, 502, 503},
+}
+
+
+@pytest.mark.parametrize(("method", "path"), sorted(DOCUMENTED), ids=lambda v: str(v))
+def test_the_account_routes_document_their_refusals(method, path):
+    """Review FA-M2: the API description showed only the success answer and
+    FastAPI's validation list - a console (5b-2) or a generated client had to
+    guess every refusal. Each one is described, with its body."""
+    spec = app.openapi()
+    responses = spec["paths"][path][method]["responses"]
+    missing = DOCUMENTED[(method, path)] - {int(code) for code in responses if code.isdigit()}
+    assert not missing, missing
+    for code in DOCUMENTED[(method, path)] - {422}:
+        schema = responses[str(code)]["content"]["application/json"]["schema"]
+        assert schema == {"$ref": "#/components/schemas/ErrorOut"}, (code, schema)
+
+
+def test_the_password_answer_is_described_as_it_is_sent():
+    spec = app.openapi()
+    r422 = spec["paths"]["/api/v1/account/link/complete"]["post"]["responses"]["422"]
+    assert r422["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/PasswordProblems"}
+    rules = spec["components"]["schemas"]["PasswordRules"]["properties"]["password"]
+    assert rules["type"] == "array" and rules["items"] == {"type": "string"}

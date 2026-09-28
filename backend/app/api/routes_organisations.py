@@ -55,13 +55,14 @@ def _out(tenant: m.Tenant, counts: dict) -> dict:
             **{key: counts[key].get(tenant.id, 0) for key in ("users", "invited", "employees")}}
 
 
-@router.get("", response_model=list[s.OrganisationOut])
+@router.get("", response_model=list[s.OrganisationOut], responses=s.refusals(401, 403))
 def list_organisations(db: Session = Depends(get_db), user: CurrentUser = Depends(_SUPER_ADMIN)):
     counts = _counts(db)
     return [_out(t, counts) for t in db.query(m.Tenant).order_by(func.lower(m.Tenant.name))]
 
 
-@router.post("", response_model=s.OrganisationCreated, status_code=201)
+@router.post("", response_model=s.OrganisationCreated, status_code=201,
+             responses=s.refusals(401, 403, 409, 500, 502, 503))
 def create_organisation(body: s.OrganisationCreate, db: Session = Depends(get_db),
                         user: CurrentUser = Depends(_SUPER_ADMIN)):
     try:

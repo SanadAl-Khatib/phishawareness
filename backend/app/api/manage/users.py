@@ -91,7 +91,7 @@ def _invitation(db: Session, u: m.User, token: str) -> mailer.Mail:
                             expires_hours=links.TTL_HOURS[m.LinkPurpose.invite])
 
 
-@router.get("/users", response_model=list[s.UserOut])
+@router.get("/users", response_model=list[s.UserOut], responses=s.refusals(401, 403, 404))
 def list_users(tenant_id: str, db: Session = Depends(get_db),
                user: CurrentUser = Depends(_ADMIN)):
     enforce_tenant(user, tenant_id)
@@ -100,7 +100,8 @@ def list_users(tenant_id: str, db: Session = Depends(get_db),
     return [_user_out(u) for u in users]
 
 
-@router.post("/users", response_model=s.UserInvited, status_code=201)
+@router.post("/users", response_model=s.UserInvited, status_code=201,
+             responses=s.refusals(401, 403, 404, 409, 500, 502, 503))
 def invite_user(tenant_id: str, body: s.UserInvite,
                 db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     enforce_tenant(user, tenant_id)
@@ -139,7 +140,8 @@ def invite_user(tenant_id: str, body: s.UserInvite,
     return s.UserInvited(**_user_out(u).model_dump(), outbox=where != "smtp")
 
 
-@router.post("/users/{user_id}/resend-invite", response_model=s.LinkSent)
+@router.post("/users/{user_id}/resend-invite", response_model=s.LinkSent,
+             responses=s.refusals(401, 403, 404, 409, 500, 502, 503))
 def resend_invite(tenant_id: str, user_id: str,
                   db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     """A new invitation link. The earlier one keeps working until the new one
@@ -164,7 +166,8 @@ def resend_invite(tenant_id: str, user_id: str,
     return {"sent_to": email, "outbox": where != "smtp"}
 
 
-@router.patch("/users/{user_id}", response_model=s.UserOut)
+@router.patch("/users/{user_id}", response_model=s.UserOut,
+              responses=s.refusals(401, 403, 404))
 def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
                 db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     enforce_tenant(user, tenant_id)
@@ -190,7 +193,7 @@ def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
     return _user_out(u)
 
 
-@router.delete("/users/{user_id}")
+@router.delete("/users/{user_id}", responses=s.refusals(400, 401, 403, 404))
 def delete_user(tenant_id: str, user_id: str,
                 db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     """Removes the account; its unused links go with it."""
@@ -206,7 +209,8 @@ def delete_user(tenant_id: str, user_id: str,
     return {"deleted": user_id}
 
 
-@router.post("/users/{user_id}/reset-password", response_model=s.LinkSent)
+@router.post("/users/{user_id}/reset-password", response_model=s.LinkSent,
+             responses=s.refusals(401, 403, 404, 409, 500, 502, 503))
 def reset_password(tenant_id: str, user_id: str,
                    db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     """Email the account a 1-hour reset link; its password keeps working until

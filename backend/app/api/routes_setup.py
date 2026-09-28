@@ -25,12 +25,13 @@ router = APIRouter(prefix="/api/v1/setup", tags=["setup"])
 ACTOR = "setup-code"
 
 
-@router.get("/status", response_model=s.SetupStatus)
+@router.get("/status", response_model=s.SetupStatus, responses=s.refusals(429))
 def setup_status(db: Session = Depends(get_db)):
     return {"needed": setup.is_needed(db)}
 
 
-@router.post("", status_code=202, response_model=s.SetupStarted)
+@router.post("", status_code=202, response_model=s.SetupStarted,
+             responses=s.refusals(403, 404, 409, 429, 500, 502, 503))
 def start_setup(body: s.SetupStart, db: Session = Depends(get_db)):
     """The code + the super administrator's address: an invited account and a
     setup link by email. Sending it again replaces the pending address."""

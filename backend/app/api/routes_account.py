@@ -75,7 +75,7 @@ def _organisation(db: Session, user: m.User) -> str | None:
     return tenant.name if tenant else None
 
 
-@router.post("/link/inspect", response_model=s.LinkInfo)
+@router.post("/link/inspect", response_model=s.LinkInfo, responses=s.refusals(400, 429))
 def inspect_link(body: s.LinkToken, db: Session = Depends(get_db)):
     try:
         link = links.find(db, body.token)
@@ -87,7 +87,10 @@ def inspect_link(body: s.LinkToken, db: Session = Depends(get_db)):
             "organisation": _organisation(db, user), "expires_at": link.expires_at}
 
 
-@router.post("/link/complete", response_model=s.LinkCompleted)
+@router.post("/link/complete", response_model=s.LinkCompleted, responses={
+    **s.refusals(400, 429, 503),
+    422: {"model": s.PasswordProblems,
+          "description": "The password breaks rules: detail.password lists them all."}})
 def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
     try:
         found = links.find(db, body.token)
@@ -139,7 +142,8 @@ def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
     return {"email": user.email, "purpose": link.purpose.value}
 
 
-@router.post("/forgot", status_code=202, response_model=s.ForgotAnswer)
+@router.post("/forgot", status_code=202, response_model=s.ForgotAnswer,
+             responses=s.refusals(429))
 def forgot_password(body: s.ForgotPassword, db: Session = Depends(get_db)):
     try:
         _send_reset_link(db, body.email.strip().lower())

@@ -538,3 +538,41 @@ class OrganisationOut(BaseModel):
 
 class OrganisationCreated(OrganisationOut):
     outbox: bool                     # development: the invitation is in the dev outbox
+
+
+# --- the account routes' refusals, as the API description shows them (5b-1 review FA-M2)
+class ErrorOut(BaseModel):
+    """Every refusal of the account routes: one sentence, to show as it is."""
+    detail: str
+
+
+class PasswordRules(BaseModel):
+    password: list[str]
+
+
+class PasswordProblems(BaseModel):
+    """422 from /account/link/complete: every rule the new password breaks, as
+    the messages to show, in a fixed order."""
+    detail: PasswordRules
+
+
+_REFUSALS = {
+    400: "The request cannot be done as asked - the message says why (for a link: one "
+         "message whatever the reason).",
+    401: "Not signed in, or the account can no longer sign in.",
+    403: "Not allowed - the message says why (for setup: the code is not right).",
+    404: "Not found, or not open (setup is closed; an id that does not exist).",
+    409: "Conflict - the message says what (an address or name already taken, an account "
+         "not in a state that allows it, no setup code open).",
+    429: "Too many attempts from this address - try again shortly.",
+    500: "It could not be done - the message says what was taken back; the server log has "
+         "the rest.",
+    502: "The mail server did not accept the email - nothing half-made was kept.",
+    503: "Not possible right now - no email configured, the password check unavailable, "
+         "or a busy database; try again later.",
+}
+
+
+def refusals(*codes: int) -> dict:
+    """A route's `responses=`: each refusal code with its ErrorOut body."""
+    return {code: {"model": ErrorOut, "description": _REFUSALS[code]} for code in codes}
