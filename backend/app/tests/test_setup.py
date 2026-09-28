@@ -271,6 +271,131 @@ def test_ten_wrong_recovery_codes_end_the_recovery(client, capsys):
 
 
 def test_recovery_needs_an_active_super_admin(client, capsys):
-    assert admin_recovery.main([]) == 1
+    assert admin_recovery.main([]) == 3
+    told = capsys.readouterr()
+    assert CODE.findall(told.out + told.err) == [] and "setup code" in told.err
+
+
+# --- an ended recovery replaces nobody (review SEC-M1) -------------------------
+GOOD = "violet-harbor-ceramic-47"
+
+
+def _recovery_link(client, capsys, new="new-owner@acme.test") -> str:
+    _activate_super_admin("lost@acme.test")
+    assert admin_recovery.main([]) == 0
+    code, = CODE.findall(capsys.readouterr().out)
+    assert client.post("/api/v1/setup", json={"code": code, "email": new}).status_code == 202
+    return link_token(sent_mail(new)[0])
+
+
+def _expire_the_code():
+    with _db() as db:
+        db.get(m.SetupCode, m.SETUP_CODE_ROW).expires_at = (
+            datetime.now(timezone.utc) - timedelta(seconds=1))
+        db.commit()
+
+
+def _complete(client, token):
+    return client.post("/api/v1/account/link/complete", json={"token": token, "password": GOOD})
+
+
+def test_a_recovery_link_lives_only_as_long_as_the_recovery_code(client, capsys):
+    token = _recovery_link(client, capsys)
+    with _db() as db:
+        code_ends = db.get(m.SetupCode, m.SETUP_CODE_ROW).expires_at
+        assert links.find(db, token).expires_at == code_ends
+    assert "within 1 hour" in sent_mail("new-owner@acme.test")[0]["body"]
+
+
+def test_an_expired_recovery_cannot_replace_the_super_admin(client, capsys):
+    """A leaked recovery code: the operator waits it out - the address the
+    attacker gave must not take over later with its setup link."""
+    token = _recovery_link(client, capsys)
+    _expire_the_code()
+    inspect = client.post("/api/v1/account/link/inspect", json={"token": token})
+    assert inspect.status_code == 400
+    # refused before any password check: no password advice for a dead link
+    weak = client.post("/api/v1/account/link/complete", json={"token": token, "password": "short"})
+    assert weak.status_code == 400
+    assert _complete(client, token).status_code == 400
+    assert [(u[0], u[2]) for u in _users()] == [("lost@acme.test", m.UserStatus.active),
+                                                ("new-owner@acme.test", m.UserStatus.invited)]
+    setup.on_startup()                         # the next start tidies the pending account away
+    assert [(u[0], u[2]) for u in _users()] == [("lost@acme.test", m.UserStatus.active)]
+    assert _audit("recovery_ended") == [
+        (None, "system", {"reason": "expired", "removed": ["new-owner@acme.test"]})]
+
+
+def test_the_recovery_command_can_cancel_a_recovery(client, capsys):
+    token = _recovery_link(client, capsys)
+    assert admin_recovery.main(["--cancel"]) == 0
     out = capsys.readouterr().out
-    assert CODE.findall(out) == [] and "setup code" in out
+    assert "cancelled" in out and "new-owner@acme.test" in out
+    assert _complete(client, token).status_code == 400
+    assert [(u[0], u[2]) for u in _users()] == [("lost@acme.test", m.UserStatus.active)]
+    assert client.get("/api/v1/setup/status").json() == {"needed": False}
+    assert _audit("recovery_ended") == [
+        (None, "server-console", {"reason": "cancelled", "removed": ["new-owner@acme.test"]})]
+    assert admin_recovery.main(["--cancel"]) == 3                  # nothing left to cancel
+    assert "No recovery is open" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["--help"], ["--bogus"], ["now"]])
+def test_the_recovery_command_issues_nothing_for_help_or_unknown_arguments(client, capsys, argv):
+    _activate_super_admin("lost@acme.test")
+    with pytest.raises(SystemExit):
+        admin_recovery.main(argv)
+    assert CODE.findall(capsys.readouterr().out) == []
+    with _db() as db:
+        assert db.get(m.SetupCode, m.SETUP_CODE_ROW) is None
+    assert _audit("recovery_code_issued") == []
+
+
+def test_the_recovery_command_names_the_database_without_its_password(client, capsys, monkeypatch):
+    _activate_super_admin("lost@acme.test")
+    assert admin_recovery.main([]) == 0
+    out = capsys.readouterr().out
+    assert f"Database: {base.engine.url.render_as_string(hide_password=True)}" in out
+
+
+def test_a_restart_during_first_run_setup_keeps_the_emailed_link_working(client, capsys):
+    code = _start(capsys)
+    client.post("/api/v1/setup", json={"code": code, "email": EMAIL})
+    token = link_token(sent_mail(EMAIL)[0])
+    _start(capsys)                              # a new code printed; the link is still good
+    assert _complete(client, token).status_code == 200
+    assert _users()[0][2] == m.UserStatus.active
+
+
+class _Answer:
+    status = 200
+
+    def read(self, n=-1):
+        return b"0000000000000000000000000000000000A:1\r\n"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_a_recovery_that_ends_while_the_password_is_checked_replaces_nobody(
+        client, capsys, monkeypatch):
+    """The window between reading the link and using it (Have I Been Pwned is
+    asked in between, with no transaction open): the check is repeated inside
+    the write."""
+    from app.accounts import breach
+    token = _recovery_link(client, capsys)
+
+    class Opener:
+        handlers = []
+
+        def open(self, req, timeout=None):
+            _expire_the_code()                  # the recovery ends meanwhile
+            return _Answer()
+    monkeypatch.setattr(settings, "PASSWORD_BREACH_CHECK", "hibp")
+    monkeypatch.setattr(breach, "_OPENER", Opener())
+    assert _complete(client, token).status_code == 400
+    assert [(u[0], u[2]) for u in _users()] == [("lost@acme.test", m.UserStatus.active),
+                                                ("new-owner@acme.test", m.UserStatus.invited)]

@@ -88,21 +88,24 @@ def revoke(db: Session, user_id: str, purpose: m.LinkPurpose | None = None, *,
 
 
 def issue(db: Session, user: m.User, purpose: m.LinkPurpose, *, created_by: str,
-          now: datetime | None = None, revoke_earlier: bool = True
-          ) -> tuple[str, m.AccountLink]:
+          now: datetime | None = None, revoke_earlier: bool = True,
+          not_after: datetime | None = None) -> tuple[str, m.AccountLink]:
     """A new link for `user`; returns (raw token, row). The raw token goes into
     the email and nowhere else - never log it or return it in a response.
     revoke_earlier=False keeps the earlier links working until the caller has
     sent the new one (then revoke(..., older_than=row.created_at)) - so a failed resend
-    leaves the invitation already in the person's mailbox usable."""
+    leaves the invitation already in the person's mailbox usable.
+    not_after caps the expiry (a recovery's setup link ends with its code)."""
     purpose = m.LinkPurpose(purpose)
     now = now or _now()
     if revoke_earlier:
         revoke(db, user.id, purpose, now=now)
     token = secrets.token_urlsafe(32)
+    expires = now + timedelta(hours=TTL_HOURS[purpose])
+    if not_after is not None:
+        expires = min(expires, not_after)
     link = m.AccountLink(user_id=user.id, purpose=purpose, token_hash=hash_token(token),
-                         created_by=created_by, created_at=now,
-                         expires_at=now + timedelta(hours=TTL_HOURS[purpose]))
+                         created_by=created_by, created_at=now, expires_at=expires)
     db.add(link)
     db.flush()
     return token, link

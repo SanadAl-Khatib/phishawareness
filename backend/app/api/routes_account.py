@@ -60,6 +60,14 @@ def _owner(db: Session, link: m.AccountLink) -> m.User:
     return user
 
 
+def _setup_still_open(db: Session, link: m.AccountLink) -> None:
+    """A setup link works only while setup or its recovery is open: once a
+    recovery has ended, the replacement it invited takes over nothing
+    (review SEC-M1)."""
+    if link.purpose == m.LinkPurpose.setup and setup.open_code(db) is None:
+        raise _invalid()
+
+
 def _organisation(db: Session, user: m.User) -> str | None:
     tenant = db.get(m.Tenant, user.tenant_id) if user.tenant_id else None
     return tenant.name if tenant else None
@@ -72,6 +80,7 @@ def inspect_link(body: s.LinkToken, db: Session = Depends(get_db)):
     except links.LinkInvalid:
         raise _invalid() from None
     user = _owner(db, link)
+    _setup_still_open(db, link)
     return {"purpose": link.purpose.value, "email": user.email,
             "organisation": _organisation(db, user), "expires_at": link.expires_at}
 
@@ -79,9 +88,11 @@ def inspect_link(body: s.LinkToken, db: Session = Depends(get_db)):
 @router.post("/link/complete", response_model=s.LinkCompleted)
 def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
     try:
-        user = _owner(db, links.find(db, body.token))
+        found = links.find(db, body.token)
     except links.LinkInvalid:
         raise _invalid() from None
+    user = _owner(db, found)
+    _setup_still_open(db, found)
     user_id, email, org = user.id, user.email, _organisation(db, user)
     db.rollback()                        # no transaction while the policy may call out
     problems = policy.problems(body.password, email=email, org_name=org)
@@ -91,6 +102,7 @@ def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
     try:
         link = links.consume(db, body.token, now=now)
         user = _owner(db, link)
+        _setup_still_open(db, link)          # again, inside the write: it may have ended
     except (links.LinkInvalid, HTTPException):
         db.rollback()
         raise _invalid() from None

@@ -12,7 +12,10 @@ account and closes setup for good.
 `python -m app.admin_recovery`, run on the server, prints a RECOVERY CODE
 (1 hour) for a super administrator who lost their mailbox: the same screen
 with a NEW address; when that account is activated, the previous super
-administrator is disabled (there is one super administrator).
+administrator is disabled (there is one super administrator). A setup link
+works only while setup or its recovery is still open, and a recovery's link
+ends with its code: once a recovery has ended (expired, or `--cancel`), the
+replacement it invited is removed and can take over nothing (review SEC-M1).
 
 Only the SHA-256 of a code is stored (80 random bits, so a hash is enough).
 Wrong codes are counted: after MAX_FAILURES a first-run code is replaced (and
@@ -86,6 +89,31 @@ def open_code(db: Session, now: datetime | None = None) -> m.SetupCode | None:
     return row if row.expires_at and as_utc(row.expires_at) > (now or _now()) else None
 
 
+def pending_super_admins(db: Session) -> list[m.User]:
+    """Super administrators invited by a setup or recovery, not set up yet."""
+    return (db.query(m.User).filter(m.User.role == m.UserRole.super_admin,
+                                    m.User.status == m.UserStatus.invited)
+            .order_by(m.User.email).all())
+
+
+def end_recovery(db: Session, *, reason: str, actor: str) -> list[str]:
+    """End a recovery in the caller's transaction: its code goes, and so does
+    the replacement it invited (with its setup link) - an ended recovery can
+    replace nobody later. Returns the removed addresses."""
+    row = db.get(m.SetupCode, ROW)
+    was_recovery = row is not None and row.purpose == m.SetupPurpose.recovery
+    if row is not None:
+        db.delete(row)
+    pending = pending_super_admins(db)
+    removed = [u.email for u in pending]
+    for user in pending:
+        db.delete(user)                  # its links go with it
+    if was_recovery or removed:
+        db.add(m.AuditLog(tenant_id=None, actor=actor, action="recovery_ended",
+                          detail={"reason": reason, "removed": removed}))
+    return removed
+
+
 def is_needed(db: Session) -> bool:
     """Should the console show the setup screen?"""
     return not has_active_super_admin(db) or open_code(db) is not None
@@ -129,7 +157,8 @@ def announce(code: str, purpose: m.SetupPurpose) -> None:
 
 def on_startup() -> None:
     """At every start: a new first-run code while no super administrator is
-    active; otherwise remove a first-run or expired recovery code."""
+    active; otherwise end an expired recovery (and remove a stale code or a
+    replacement left without an open recovery)."""
     from app.db.base import SessionLocal
     with SessionLocal() as db:
         if not has_active_super_admin(db):
@@ -140,8 +169,8 @@ def on_startup() -> None:
                         "server console")
             return
         row = db.get(m.SetupCode, ROW)
-        if row is not None and open_code(db) is None:
-            db.delete(row)
+        if open_code(db) is None and (row is not None or pending_super_admins(db)):
+            end_recovery(db, reason="expired", actor="system")
             db.commit()
 
 
@@ -168,7 +197,7 @@ def check(db: Session, typed, now: datetime | None = None) -> m.SetupCode:
         log.warning("%d wrong setup codes: a new code is printed on the server console",
                     MAX_FAILURES)
     else:
-        db.delete(row)
+        end_recovery(db, reason="too many wrong codes", actor="system")
         db.commit()
         log.warning("%d wrong recovery codes: the recovery was ended - run "
                     "python -m app.admin_recovery again", MAX_FAILURES)

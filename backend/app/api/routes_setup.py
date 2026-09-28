@@ -31,7 +31,7 @@ def start_setup(body: s.SetupStart, db: Session = Depends(get_db)):
     """The code + the super administrator's address: an invited account and a
     setup link by email. Sending it again replaces the pending address."""
     try:
-        purpose = setup.check(db, body.code).purpose
+        code = setup.check(db, body.code)
     except setup.SetupClosed:
         raise HTTPException(404, "Not Found") from None
     except setup.WrongCode:
@@ -52,12 +52,17 @@ def start_setup(body: s.SetupStart, db: Session = Depends(get_db)):
                   status=m.UserStatus.invited)
     db.add(user)
     db.flush()
-    token, _link = links.issue(db, user, m.LinkPurpose.setup, created_by=ACTOR)
-    started = "setup_started" if purpose == m.SetupPurpose.first_run else "recovery_started"
+    purpose = code.purpose
+    recovery = purpose == m.SetupPurpose.recovery
+    # a recovery's link ends with its code (review SEC-M1)
+    token, _link = links.issue(db, user, m.LinkPurpose.setup, created_by=ACTOR,
+                               not_after=code.expires_at if recovery else None)
+    started = "recovery_started" if recovery else "setup_started"
     _audit(db, None, ACTOR, started, {"email": email})
     # the mail and the undo need nothing from the database after the commit,
     # so no transaction can be open while the mail server is talked to
-    user_id, hours = user.id, links.TTL_HOURS[m.LinkPurpose.setup]
+    user_id = user.id
+    hours = setup.RECOVERY_HOURS if recovery else links.TTL_HOURS[m.LinkPurpose.setup]
     mail = templates.setup_confirmation(email, link=links.url(token), expires_hours=hours)
     db.commit()                          # saved first: no transaction while mail is sent
     try:
