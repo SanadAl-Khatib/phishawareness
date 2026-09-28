@@ -69,7 +69,7 @@ export default function StatusPanel({ tenantId }) {
               {st.total_campaigns > 0 && st.linked_campaigns === 0 &&
                 " Link a campaign under Campaigns so inbound events can be matched."}
               {st.other_events > 0 &&
-                ` - ${st.other_events} seeded/demo events (not from an integration) are also scored.`}
+                ` - ${st.other_events} sample-data events (not from an integration) are also scored.`}
             </div>
           </>
         )}

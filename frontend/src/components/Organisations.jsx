@@ -1,0 +1,138 @@
+import React, { useState } from "react";
+import { DEV_OUTBOX_URL, createOrganisation, recompute, seedSample } from "../api.js";
+
+// The super administrator's organisations (audit N6, decision G): the list,
+// a new organisation together with its first administrator's invitation,
+// and - on development servers only - sample data. The list itself lives in
+// App (the header's organisation picker shows it too).
+const blank = { name: "", admin_email: "" };
+
+export default function Organisations({ orgs, error, onReload, current, onOpen, sampleOff, onSampleOff }) {
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState(blank);
+  const [busy, setBusy] = useState("");            // "create" | "sample"
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState(null);          // {text, outbox}
+
+  async function create(e) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy("create"); setErr(""); setDone(null);
+    try {
+      const o = await createOrganisation(form.name.trim(), form.admin_email);
+      setDone({ text: `${o.name} created - invitation sent to ${form.admin_email}.`, outbox: o.outbox });
+      setForm(blank); setShowForm(false);
+      onReload();
+    } catch (ex) { setErr(ex.message); } finally { setBusy(""); }
+  }
+
+  // Synthetic people and campaigns, no logins (5b-1); scored at once so the
+  // dashboards have something to show. Anywhere but development: a plain 404.
+  async function sample() {
+    if (busy) return;
+    setBusy("sample"); setErr(""); setDone(null);
+    try {
+      const s = await seedSample();
+      try {
+        await recompute(s.tenant_id);
+        setDone({ text: `Sample organisation "${s.tenant_name}" loaded: ${s.employees} people, `
+                        + `${s.campaigns} campaigns, scores computed.` });
+      } catch (ex) {
+        setErr(`Sample organisation "${s.tenant_name}" loaded, but its scores could not be computed: ${ex.message}`);
+      }
+      onReload();
+    } catch (ex) {
+      if (ex.status === 404) onSampleOff();
+      else setErr(ex.message);
+    } finally { setBusy(""); }
+  }
+
+  return (
+    <div className="panel fade-in">
+      <div className="panel-head">
+        <h2>Organisations</h2>
+        <div className="section-actions">
+          {!sampleOff && (
+            <button className="btn btn-xs" onClick={sample} disabled={!!busy}>
+              {busy === "sample" ? "Loading..." : "Load sample data"}
+            </button>
+          )}
+          <button className="btn btn-xs" onClick={() => setShowForm((v) => !v)}>
+            {showForm ? "Cancel" : "+ New organisation"}
+          </button>
+        </div>
+      </div>
+
+      {showForm && (
+        <form className="form-panel" onSubmit={create}>
+          <div className="form-grid">
+            <div className="form-field"><label htmlFor="org-name">Name</label>
+              <input id="org-name" value={form.name} maxLength={200}
+                     onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+            <div className="form-field"><label htmlFor="org-admin">First administrator's email</label>
+              <input id="org-admin" type="email" value={form.admin_email} autoComplete="off"
+                     onChange={(e) => setForm({ ...form, admin_email: e.target.value })} /></div>
+          </div>
+          <div className="form-actions">
+            <button className="btn btn-primary" disabled={!!busy || !form.name.trim() || !form.admin_email}>
+              {busy === "create" ? "Creating..." : "Create and invite"}
+            </button>
+            <span className="faint" style={{ fontSize: 12 }}>
+              The administrator gets an email with a link to choose their own password.
+            </span>
+          </div>
+        </form>
+      )}
+
+      {sampleOff && (
+        <div className="banner banner-info" role="status">
+          Sample data is only available on a development server.
+        </div>
+      )}
+      {done && (
+        <div className="banner banner-ok" role="status">
+          {done.text}
+          {done.outbox && (
+            <> Development server: the invitation is in the{" "}
+              <a href={DEV_OUTBOX_URL} target="_blank" rel="noopener noreferrer">dev outbox</a>, not sent.</>
+          )}
+        </div>
+      )}
+      {(err || error) && <div className="banner banner-error" role="alert">{err || error}</div>}
+
+      <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
+        {error ? (
+          <div className="center-msg"><button className="btn" onClick={onReload}>Try again</button></div>
+        ) : !orgs ? (
+          <div className="center-msg"><span className="spinner" />Loading...</div>
+        ) : orgs.length === 0 ? (
+          <div className="center-msg">No organisations yet - create the first one.</div>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr><th>Name</th><th>Users</th><th>Invited</th><th>People</th><th>Created</th><th></th></tr>
+            </thead>
+            <tbody>
+              {orgs.map((o) => (
+                <tr key={o.id}>
+                  <td className="name">{o.name}</td>
+                  <td>{o.users}</td>
+                  <td>{o.invited}</td>
+                  <td>{o.employees}</td>
+                  <td className="dim">{o.created_at ? new Date(o.created_at).toLocaleDateString() : "-"}</td>
+                  <td className="actions">
+                    {o.id === current ? (
+                      <span className="faint" style={{ fontSize: 11 }}>Open now</span>
+                    ) : (
+                      <button className="btn btn-xs" onClick={() => onOpen(o.id)}>Open</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}

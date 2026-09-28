@@ -1,0 +1,201 @@
+import React from "react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test } from "vitest";
+import App from "../App.jsx";
+import { deferred, fakeServer, signIn } from "../test/server.js";
+
+const ORGS = "/api/v1/organisations";
+const SEED = "POST /api/v1/seed/synthetic";
+const org = (id, name, users = 1, invited = 0, employees = 0) =>
+  ({ id, name, created_at: "2026-09-20T08:00:00Z", users, invited, employees });
+const LIST = [org("o1", "Contoso", 3, 1, 120), org("o2", "Northwind", 1, 0, 40)];
+// A tenant's dashboard, answered with refusals: the views are not under test here.
+const dashboard = (tid) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
+  (p) => [`GET /api/v1/tenants/${tid}/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));
+
+function asSuperAdmin(routes = {}) {
+  signIn({ role: "super_admin", tenant_id: null, email: "root@example.test" });
+  const server = fakeServer({ [`GET ${ORGS}`]: { body: LIST }, ...routes });
+  render(<App />);
+  return { server, user: userEvent.setup() };
+}
+const tabs = () => within(screen.getByRole("navigation")).getAllByRole("button").map((b) => b.textContent);
+const rowOf = async (name) => (await screen.findByRole("cell", { name })).closest("tr");
+
+describe("the super admin's organisations", () => {
+  test("without a chosen organisation: only the Organisations tab, and no organisation is opened", async () => {
+    const { server } = asSuperAdmin();
+    expect(await screen.findByRole("heading", { name: "Organisations" })).toBeInTheDocument();
+    expect(tabs()).toEqual(["Organisations"]);
+    expect(screen.queryByRole("button", { name: /Export|Recompute/ })).toBeNull();
+    expect(server.requests.every((r) => !r.path.includes("/tenants/"))).toBe(true);
+  });
+
+  test("the list counts active users, open invitations and people", async () => {
+    asSuperAdmin();
+    const cells = within(await rowOf("Contoso")).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells.slice(0, 4)).toEqual(["Contoso", "3", "1", "120"]);
+  });
+
+  test("picking one in the header opens its overview, with every tab, and is remembered", async () => {
+    const { server, user } = asSuperAdmin(dashboard("o2"));
+    const picker = await screen.findByLabelText("Organisation");
+    await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(3));
+    await user.selectOptions(picker, "o2");
+    await waitFor(() => expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(1));
+    expect(tabs()).toEqual(["Overview", "People", "Trends", "Manage", "Organisations"]);
+    expect(localStorage.getItem("phish_org")).toBe("o2");
+    expect(screen.getByRole("button", { name: /Export/ })).toBeInTheDocument();
+  });
+
+  test("Open in the list does the same", async () => {
+    const { server, user } = asSuperAdmin(dashboard("o1"));
+    await user.click(within(await rowOf("Contoso")).getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(1));
+    expect(screen.getByLabelText("Organisation")).toHaveValue("o1");
+  });
+
+  test("opening another one from the Organisations tab shows its overview", async () => {
+    localStorage.setItem("phish_org", "o1");
+    const { server, user } = asSuperAdmin({ ...dashboard("o1"), ...dashboard("o2") });
+    await waitFor(() => expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(1));
+    await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: "Organisations" }));
+    expect(within(await rowOf("Contoso")).queryByRole("button", { name: "Open" })).toBeNull();   // open now
+    await user.click(within(await rowOf("Northwind")).getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(1));
+    expect(within(screen.getByRole("navigation")).getByRole("button", { name: "Overview" }))
+      .toHaveClass("active");
+  });
+
+  test("the remembered organisation opens on the next visit", async () => {
+    localStorage.setItem("phish_org", "o1");
+    const { server } = asSuperAdmin(dashboard("o1"));
+    await waitFor(() => expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(1));
+  });
+
+  test("a remembered organisation that is gone is not opened", async () => {
+    localStorage.setItem("phish_org", "gone");
+    const { server } = asSuperAdmin();
+    expect(await screen.findByRole("heading", { name: "Organisations" })).toBeInTheDocument();
+    expect(server.requests.every((r) => !r.path.includes("/tenants/"))).toBe(true);
+  });
+
+  test("when the list cannot be loaded, it says so and can be tried again", async () => {
+    const { server, user } = asSuperAdmin({ [`GET ${ORGS}`]: [
+      { status: 503, body: { detail: "The server is busy - try again in a moment." } }, { body: LIST }] });
+    expect(await screen.findByRole("alert")).toHaveTextContent("The server is busy - try again in a moment.");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await rowOf("Contoso")).toBeInTheDocument();
+    expect(server.sent(`GET ${ORGS}`)).toHaveLength(2);
+  });
+});
+
+describe("creating an organisation", () => {
+  async function openForm(user) {
+    await rowOf("Contoso");
+    await user.click(screen.getByRole("button", { name: "+ New organisation" }));
+    await user.type(screen.getByLabelText("Name"), "  Fabrikam ");
+    await user.type(screen.getByLabelText("First administrator's email"), "boss@fabrikam.test");
+  }
+
+  test("creates it with its first admin's invitation, and refreshes the list", async () => {
+    const { server, user } = asSuperAdmin({ [`POST ${ORGS}`]: { status: 201, body: {
+      ...org("o3", "Fabrikam", 0, 1), outbox: true } } });
+    await openForm(user);
+    await user.click(screen.getByRole("button", { name: "Create and invite" }));
+    expect(await screen.findByRole("status"))
+      .toHaveTextContent("Fabrikam created - invitation sent to boss@fabrikam.test.");
+    expect(screen.getByRole("status")).toHaveTextContent("dev outbox");
+    expect(server.sent(`POST ${ORGS}`)[0].json()).toEqual({ name: "Fabrikam", admin_email: "boss@fabrikam.test" });
+    await waitFor(() => expect(server.sent(`GET ${ORGS}`)).toHaveLength(2));
+  });
+
+  test.each([
+    [409, "An organisation with that name already exists."],
+    [409, "That address already has an account."],
+    [422, "name: an organisation needs a name."],
+    [503, "The invitation could not be sent: this server cannot send email yet (SMTP_HOST is not set). Nothing was created."],
+  ])("a %i refusal is shown as the server words it, and the form stays", async (status, detail) => {
+    const { user } = asSuperAdmin({ [`POST ${ORGS}`]: { status, body: { detail } } });
+    await openForm(user);
+    await user.click(screen.getByRole("button", { name: "Create and invite" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(screen.getByLabelText("Name")).toHaveValue("  Fabrikam ");
+  });
+
+  test("while creating, more clicks or a script submit send nothing more", async () => {
+    const held = deferred();
+    const { server, user } = asSuperAdmin({ [`POST ${ORGS}`]: () => held.promise });
+    await openForm(user);
+    await user.click(screen.getByRole("button", { name: "Create and invite" }));
+    const button = await screen.findByRole("button", { name: /Creating/ });
+    expect(button).toBeDisabled();
+    await user.click(button);
+    act(() => { button.form.requestSubmit(); });
+    held.resolve({ status: 201, body: { ...org("o3", "Fabrikam", 0, 1), outbox: false } });
+    await screen.findByRole("status");
+    expect(server.sent(`POST ${ORGS}`)).toHaveLength(1);
+  });
+});
+
+describe("Load sample data (development servers only - Gate 1 Q3)", () => {
+  const SEEDED = { body: { tenant_id: "o9", tenant_name: "Northwind Trading Co.", employees: 60,
+                           campaigns: 8, events: 900 } };
+
+  test("loads a sample organisation, computes its scores and refreshes the list", async () => {
+    const { server, user } = asSuperAdmin({ [SEED]: SEEDED,
+      "POST /api/v1/tenants/o9/recompute": { body: { scored: 60 } } });
+    await rowOf("Contoso");
+    await user.click(screen.getByRole("button", { name: "Load sample data" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      'Sample organisation "Northwind Trading Co." loaded: 60 people, 8 campaigns, scores computed.');
+    expect(server.sent("POST /api/v1/tenants/o9/recompute")).toHaveLength(1);
+    await waitFor(() => expect(server.sent(`GET ${ORGS}`)).toHaveLength(2));
+  });
+
+  test("a server that is not for development (404): the button goes, and why", async () => {
+    const { user } = asSuperAdmin({ [SEED]: { status: 404, body: { detail: "Not Found" } } });
+    await rowOf("Contoso");
+    await user.click(screen.getByRole("button", { name: "Load sample data" }));
+    expect(await screen.findByRole("status"))
+      .toHaveTextContent("Sample data is only available on a development server.");
+    expect(screen.queryByRole("button", { name: "Load sample data" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("sample data loaded but not scored says both", async () => {
+    const { user } = asSuperAdmin({ [SEED]: SEEDED,
+      "POST /api/v1/tenants/o9/recompute": { status: 500, body: { detail: "scoring failed" } } });
+    await rowOf("Contoso");
+    await user.click(screen.getByRole("button", { name: "Load sample data" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      'Sample organisation "Northwind Trading Co." loaded, but its scores could not be computed: scoring failed');
+  });
+
+  test("while loading, a second click sends nothing more", async () => {
+    const held = deferred();
+    const { server, user } = asSuperAdmin({ [SEED]: () => held.promise,
+      "POST /api/v1/tenants/o9/recompute": { body: { scored: 60 } } });
+    await rowOf("Contoso");
+    const button = screen.getByRole("button", { name: "Load sample data" });
+    await user.click(button);
+    expect(button).toBeDisabled();
+    await user.click(button);
+    held.resolve(SEEDED);
+    await screen.findByRole("status");
+    expect(server.sent(SEED)).toHaveLength(1);
+  });
+});
+
+describe("everyone else", () => {
+  test("an organisation admin sees neither the picker nor the Organisations tab", async () => {
+    signIn({ role: "org_admin", tenant_id: "t1" });
+    const server = fakeServer(dashboard("t1"));
+    render(<App />);
+    await waitFor(() => expect(server.sent("GET /api/v1/tenants/t1/dashboard/summary")).toHaveLength(1));
+    expect(tabs()).toEqual(["Overview", "People", "Trends", "Manage"]);
+    expect(screen.queryByLabelText("Organisation")).toBeNull();
+    expect(server.sent(`GET ${ORGS}`)).toHaveLength(0);
+  });
+});

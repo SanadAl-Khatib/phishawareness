@@ -1,12 +1,28 @@
-import React, { useState, useEffect } from "react";
-import { getSession, setSession, recompute, downloadEmployeesCsv, logout } from "./api.js";
+import React, { useCallback, useEffect, useState } from "react";
+import { downloadEmployeesCsv, getSession, listOrganisations, logout, recompute, setSession } from "./api.js";
+import { useLatest } from "./hooks.js";
 import AccountLink from "./components/AccountLink.jsx";
 import Entrance from "./components/Entrance.jsx";
-import Overview from "./components/Overview.jsx";
-import People from "./components/People.jsx";
 import EmployeeDrawer from "./components/EmployeeDrawer.jsx";
 import Manage from "./components/Manage.jsx";
+import Organisations from "./components/Organisations.jsx";
+import Overview from "./components/Overview.jsx";
+import People from "./components/People.jsx";
 import Trends from "./components/Trends.jsx";
+
+// The super administrator belongs to no organisation: they choose one (the
+// header's picker or the Organisations tab - Gate 1 Q1). Its id - not a
+// secret - is remembered in this browser for the next visit.
+const ORG_KEY = "phish_org";
+function rememberedOrg() {
+  try { return localStorage.getItem(ORG_KEY); } catch { return null; }
+}
+function rememberOrg(id) {
+  try {
+    if (id) localStorage.setItem(ORG_KEY, id);
+    else localStorage.removeItem(ORG_KEY);
+  } catch { /* storage unavailable: just not remembered */ }
+}
 
 // `initialLink`: the token of an emailed account link this page was opened
 // with (main.jsx takes it out of the address first - link.js).
@@ -14,17 +30,34 @@ export default function App({ initialLink = null }) {
   const [session, setSess] = useState(getSession());
   const [link, setLink] = useState(initialLink);
   const [arrival, setArrival] = useState(null);   // {email, notice} after a link was used
+  const [orgId, setOrgId] = useState(rememberedOrg);
+  const [orgs, setOrgs] = useState(null);         // the super admin's organisations
+  const [orgsErr, setOrgsErr] = useState("");
+  const [sampleOff, setSampleOff] = useState(false);   // "Load sample data" answered 404
   const [tab, setTab] = useState("overview");
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [recomputing, setRecomputing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState("");
+  const latestOrgs = useLatest();
+  const isSuper = session?.role === "super_admin";
+
+  const loadOrgs = useCallback(() => {
+    const current = latestOrgs();
+    setOrgsErr("");
+    return listOrganisations()
+      .then((list) => current() && setOrgs(list))
+      .catch((e) => current() && setOrgsErr(e.message));
+  }, [latestOrgs]);
+  useEffect(() => { if (isSuper) loadOrgs(); }, [isSuper, loadOrgs]);
 
   function handleSession(s) {
     setSession(s);
     setSess(s);
     setArrival(null);
+    setOrgs(null);
+    setSampleOff(false);
     setTab("overview");
     setNotice("");     // never show the previous session's error
   }
@@ -40,6 +73,14 @@ export default function App({ initialLink = null }) {
     }
     setArrival({ email, notice: "Your password is set - sign in with it." });
     setLink(null);
+  }
+
+  function pick(id) {
+    setOrgId(id);
+    rememberOrg(id);
+    setSelected(null);
+    setNotice("");
+    setTab("overview");
   }
 
   async function signOut() {
@@ -65,7 +106,11 @@ export default function App({ initialLink = null }) {
   }
   if (!session) return <Entrance onSession={handleSession} arrival={arrival} />;
 
-  const tid = session.tenant_id;
+  // The organisation on show: the account's own - or the super admin's pick,
+  // once the list confirms it still exists (a stale id opens nothing).
+  const org = isSuper ? (orgs || []).find((o) => o.id === orgId) || null : null;
+  const tid = isSuper ? (org ? org.id : null) : session.tenant_id;
+  const view = tid ? tab : "organisations";
   const canRecompute = ["super_admin", "org_admin", "operator"].includes(session.role);
   const canManage = ["super_admin", "org_admin", "operator"].includes(session.role);
 
@@ -92,6 +137,9 @@ export default function App({ initialLink = null }) {
     finally { setExporting(false); }
   }
 
+  const tabButton = (id, label) => (
+    <button className={`tab ${view === id ? "active" : ""}`} onClick={() => setTab(id)}>{label}</button>
+  );
   return (
     <div className="shell">
       <header className="topbar">
@@ -103,18 +151,33 @@ export default function App({ initialLink = null }) {
           </div>
         </div>
         <nav className="tabs">
-          <button className={`tab ${tab === "overview" ? "active" : ""}`} onClick={() => setTab("overview")}>Overview</button>
-          <button className={`tab ${tab === "people" ? "active" : ""}`} onClick={() => setTab("people")}>People</button>
-          <button className={`tab ${tab === "trends" ? "active" : ""}`} onClick={() => setTab("trends")}>Trends</button>
-          {canManage && (
-            <button className={`tab ${tab === "manage" ? "active" : ""}`} onClick={() => setTab("manage")}>Manage</button>
+          {tid && (
+            <>
+              {tabButton("overview", "Overview")}
+              {tabButton("people", "People")}
+              {tabButton("trends", "Trends")}
+              {canManage && tabButton("manage", "Manage")}
+            </>
           )}
+          {isSuper && tabButton("organisations", "Organisations")}
         </nav>
         <div className="spacer" />
-        <button className="ghost-btn" onClick={doExport} disabled={exporting} title="Export risk scores as CSV">
-          {exporting ? <><span className="spinner" />Exporting...</> : "⬇ Export"}
-        </button>
-        {canRecompute && (
+        {isSuper && (
+          <div className="org-pick">
+            <label htmlFor="org-picker">Organisation</label>
+            <select id="org-picker" className="select" value={org ? org.id : ""} disabled={!orgs?.length}
+                    onChange={(e) => pick(e.target.value || null)}>
+              <option value="">{orgs ? "Choose..." : "Loading..."}</option>
+              {(orgs || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </select>
+          </div>
+        )}
+        {tid && (
+          <button className="ghost-btn" onClick={doExport} disabled={exporting} title="Export risk scores as CSV">
+            {exporting ? <><span className="spinner" />Exporting...</> : "⬇ Export"}
+          </button>
+        )}
+        {tid && canRecompute && (
           <button className="ghost-btn" onClick={doRecompute} disabled={recomputing} title="Recompute scores from the latest events">
             {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute"}
           </button>
@@ -136,13 +199,17 @@ export default function App({ initialLink = null }) {
             <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
           </div>
         )}
-        {tab === "overview" && <Overview tenantId={tid} refreshKey={refreshKey} />}
-        {tab === "people" && <People tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
-        {tab === "trends" && <Trends tenantId={tid} refreshKey={refreshKey} />}
-        {tab === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
+        {view === "organisations" && isSuper && (
+          <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
+                         sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
+        )}
+        {view === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} />}
+        {view === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
+        {view === "trends" && <Trends key={tid} tenantId={tid} refreshKey={refreshKey} />}
+        {view === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
       </main>
 
-      {selected && (
+      {selected && tid && (
         <EmployeeDrawer
           tenantId={tid}
           employeeId={selected}
