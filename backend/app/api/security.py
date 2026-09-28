@@ -181,6 +181,10 @@ def get_current_user(token: Optional[str] = Depends(_extract_token),
     account = db.get(m.User, claims.get("sub")) if isinstance(claims.get("sub"), str) else None
     if account is None or account.status != m.UserStatus.active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
+    if account.role == m.UserRole.dept_viewer and not (account.department_scope or "").strip():
+        # fail closed: a blank department would mean "every department"
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This account has no department yet - "
+                                                       "ask your administrator to set one.")
     tenant_id = request.path_params.get("tenant_id") if request is not None else None
     if account.role == m.UserRole.super_admin and isinstance(tenant_id, str):
         from app.accounts.oversight import note_opened

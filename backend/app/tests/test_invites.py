@@ -183,6 +183,60 @@ def test_a_viewer_needs_a_department(client, org):
                         json={"role": "dept_viewer"}).status_code == 422
 
 
+
+@pytest.mark.parametrize("body", [
+    {"role": "dept_viewer", "department_scope": ""},       # the old scope must not count
+    {"role": "dept_viewer", "department_scope": "   "},
+], ids=["blank", "spaces"])
+def test_a_viewer_cannot_be_made_with_a_blank_department(client, org, body):
+    """Review CR-M2 / SEC-L6: an empty department means "no filter" to the
+    dashboards - a viewer must never end up without one."""
+    _invite(client, org)
+    ann = _user("ann@northwind.test").id
+    assert client.patch(f"{org.url}/{ann}", headers=org.admin,
+                        json={"department_scope": "Finance"}).status_code == 200
+    assert client.patch(f"{org.url}/{ann}", headers=org.admin, json=body).status_code == 422
+    assert (_user("ann@northwind.test").role, _user("ann@northwind.test").department_scope) == (
+        m.UserRole.operator, "Finance")
+
+
+@pytest.mark.parametrize("scope", ["", "  "])
+def test_a_viewers_department_cannot_be_cleared(client, org, scope):
+    _invite(client, org, role="dept_viewer", department_scope="Finance")
+    ann = _user("ann@northwind.test").id
+    assert client.patch(f"{org.url}/{ann}", headers=org.admin,
+                        json={"department_scope": scope}).status_code == 422
+    assert _user("ann@northwind.test").department_scope == "Finance"
+    r = _invite(client, org, email="bea@northwind.test", role="dept_viewer", department_scope=scope)
+    assert r.status_code == 422 and _user("bea@northwind.test") is None
+
+
+def test_a_department_name_is_stored_without_stray_spaces_and_at_most_120_characters(client, org):
+    _invite(client, org, role="dept_viewer", department_scope="  Finance ")
+    ann = _user("ann@northwind.test")
+    assert ann.department_scope == "Finance"
+    assert client.patch(f"{org.url}/{ann.id}", headers=org.admin,
+                        json={"department_scope": "F" * 121}).status_code == 422
+
+
+def test_a_viewer_without_a_department_sees_nothing(client, org):
+    """Fail closed: a viewer whose stored department is blank (made before
+    this rule, or by hand) is refused everywhere instead of seeing every
+    department."""
+    viewer = make_user(org.tid, "dept_viewer", department_scope="Finance",
+                       email="vic@northwind.test")
+    headers = {"Authorization": f"Bearer {login(client, viewer)}"}
+    summary = f"/api/v1/tenants/{org.tid}/dashboard/summary"
+    assert client.get(summary, headers=headers).status_code == 200
+    for blank in ("", "  ", None):
+        with _db() as db:
+            db.get(m.User, viewer["id"]).department_scope = blank
+            db.commit()
+        r = client.get(summary, headers=headers)
+        assert r.status_code == 403, (blank, r.status_code)
+        assert "department" in r.json()["detail"]
+
+
 # --- sending ------------------------------------------------------------------
 def _closed_smtp(monkeypatch):
     for name, value in (("SMTP_HOST", "127.0.0.1"), ("SMTP_PORT", 1), ("SMTP_TLS", "none"),

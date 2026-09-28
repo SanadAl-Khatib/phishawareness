@@ -299,7 +299,7 @@ class UserInvite(BaseModel):
 
 class UserUpdate(BaseModel):
     role: Optional[str] = None
-    department_scope: Optional[str] = None
+    department_scope: Optional[str] = Field(default=None, max_length=120)
 
     @field_validator("role")
     @classmethod

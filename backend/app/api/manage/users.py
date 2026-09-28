@@ -55,6 +55,12 @@ def _may_grant(actor: CurrentUser, role: str) -> None:
         raise HTTPException(403, _ORG_ADMINS_ARE_THE_SUPER_ADMINS)
 
 
+def _department(value: str | None) -> str | None:
+    """A department name as stored: no stray spaces; blank means none (a
+    department viewer must have one - blank would mean "every department")."""
+    return (value or "").strip() or None
+
+
 def _target(db: Session, tenant_id: str, user_id: str) -> m.User:
     u = db.query(m.User).filter_by(tenant_id=tenant_id, id=user_id).first()
     if not u:
@@ -84,7 +90,8 @@ def invite_user(tenant_id: str, body: s.UserInvite,
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
     _may_grant(user, body.role)
-    if body.role == "dept_viewer" and not body.department_scope:
+    scope = _department(body.department_scope)
+    if body.role == "dept_viewer" and not scope:
         raise HTTPException(422, "dept_viewer requires a department_scope")
     try:
         email = mailer.check_address(body.email).lower()
@@ -93,7 +100,7 @@ def invite_user(tenant_id: str, body: s.UserInvite,
     if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
         raise HTTPException(409, "That address already has an account.")
     u = m.User(tenant_id=tenant_id, email=email, role=m.UserRole(body.role),
-               department_scope=body.department_scope, status=m.UserStatus.invited)
+               department_scope=scope, status=m.UserStatus.invited)
     db.add(u)
     db.flush()
     token, _link = links.issue(db, u, m.LinkPurpose.invite, created_by=user.email)
@@ -146,13 +153,15 @@ def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
     enforce_tenant(user, tenant_id)
     u = _target(db, tenant_id, user_id)
     _may_manage(user, u)
-    if body.role is not None and body.role != u.role.value:
-        _may_grant(user, body.role)
-        if body.role == "dept_viewer" and not (body.department_scope or u.department_scope):
-            raise HTTPException(422, "dept_viewer requires a department_scope")
-        u.role = m.UserRole(body.role)
-    if body.department_scope is not None:
-        u.department_scope = body.department_scope
+    # the RESULT decides (review CR-M2): a viewer never ends up without a department
+    role = body.role if body.role is not None else u.role.value
+    scope = (_department(body.department_scope) if body.department_scope is not None
+             else u.department_scope)
+    if role != u.role.value:
+        _may_grant(user, role)
+    if role == "dept_viewer" and not _department(scope):
+        raise HTTPException(422, "dept_viewer requires a department_scope")
+    u.role, u.department_scope = m.UserRole(role), scope
     _audit(db, tenant_id, user.email, "update_user", {"id": user_id})
     db.commit()
     db.refresh(u)
