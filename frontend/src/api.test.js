@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
-  ApiError, completeLink, createOrganisation, forgotPassword, getSession, inspectLink,
-  inviteUser, listOrganisations, listUsers, login, logout, resendInvite, seedSample,
-  sendResetLink, setupStatus, startSetup,
+  ApiError, completeLink, createOrganisation, downloadEmployeesCsv, forgotPassword, getSession,
+  importRoster, inspectLink, inviteUser, listOrganisations, listUsers, login, logout,
+  resendInvite, seedSample, sendResetLink, setupStatus, startSetup,
 } from "./api.js";
 import { fakeServer, signIn } from "./test/server.js";
 
@@ -120,6 +120,67 @@ describe("a busy server (the super admin's visit note could not be written)", ()
     expect(err.status).toBe(503);
     expect(server.sent(`GET ${USERS}`)).toHaveLength(1);
   });
+});
+
+describe("answers that are not what the console expects (review FX4)", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const html = () => vi.fn(async () => new Response("<!doctype html><html></html>",
+    { status: 200, headers: { "Content-Type": "text/html" } }));
+
+  test("a success answer that is not JSON reads as a sentence, not a parser error", async () => {
+    vi.stubGlobal("fetch", html());
+    const err = await listOrganisations().catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.message).toBe("The server did not answer properly (200) - try again in a moment.");
+  });
+
+  test("so does a sign-in answered by something that is not the API", async () => {
+    vi.stubGlobal("fetch", html());
+    const err = await login("a@example.test", "whatever it is").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.message).toBe("The server did not answer properly (200) - try again in a moment.");
+  });
+
+  test("a roster import that meets a busy server is asked once more", async () => {
+    vi.useFakeTimers();
+    const route = "POST /api/v1/tenants/t1/manage/employees/import";
+    const server = fakeServer({ [route]: [BUSY, { body: { created: 2, updated: 0, skipped: 0 } }] });
+    const csv = ["email", "a@example.test"].join(String.fromCharCode(10));
+    const answer = importRoster("t1", new File([csv], "roster.csv"));
+    await vi.advanceTimersByTimeAsync(5100);
+    await expect(answer).resolves.toEqual({ created: 2, updated: 0, skipped: 0 });
+    const sent = server.sent(route);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].body).toBeInstanceOf(FormData);                 // still multipart
+    expect(sent[1].headers["Content-Type"]).toBeUndefined();
+  });
+
+  test("a CSV export that meets a busy server is asked once more", async () => {
+    vi.useFakeTimers();
+    const route = "GET /api/v1/tenants/t1/manage/export/employees.csv";
+    const server = fakeServer({ [route]: [BUSY, { body: "email,hrs" }] });
+    const made = vi.fn(() => "blob:csv");
+    const { createObjectURL, revokeObjectURL } = URL;
+    URL.createObjectURL = made;
+    URL.revokeObjectURL = () => {};
+    try {
+      const answer = downloadEmployeesCsv("t1");
+      await vi.advanceTimersByTimeAsync(5100);
+      await answer;
+    } finally {
+      URL.createObjectURL = createObjectURL;
+      URL.revokeObjectURL = revokeObjectURL;
+    }
+    expect(server.sent(route)).toHaveLength(2);
+    expect(made).toHaveBeenCalledTimes(1);
+  });
+});
+
+test("a CSV export refused with 401 signs out quietly (nothing to report)", async () => {
+  fakeServer({ "GET /api/v1/tenants/t1/manage/export/employees.csv": { status: 401, body: { detail: "Not authenticated" } } });
+  signIn({});
+  await expect(downloadEmployeesCsv("t1")).resolves.toBeUndefined();
+  expect(getSession()).toBeNull();
 });
 
 describe("sign-in refusals", () => {

@@ -100,27 +100,45 @@ async function send(path, opts) {
   }
 }
 
-async function req(path, opts = {}, retried = false) {
-  const res = await send(path, {
+// One request under the console's rules - the answer if it succeeded; a 401
+// signs the console out; any refusal throws an ApiError. The busy 503 comes
+// from the visit note, written before the route runs (backend security.py),
+// so asking again is safe for every method - once.
+async function call(path, opts, retried = false) {
+  const res = await send(path, opts);
+  if (res.status === 401) handleUnauthorized();
+  if (!res.ok) {
+    const err = await toError(res);
+    if (err.busy && !retried && err.retryAfter <= LONGEST_WAIT_S) {
+      await new Promise((resolve) => setTimeout(resolve, err.retryAfter * 1000));
+      return call(path, opts, true);
+    }
+    throw err;
+  }
+  return res;
+}
+
+// A success answer's JSON - one that is not JSON (e.g. a web server's own
+// page in place of the API) reads as a sentence, not a parser error.
+async function readJson(res) {
+  if (res.status === 204) return null;
+  try {
+    return await res.json();
+  } catch {
+    throw new ApiError(res.status,
+      `The server did not answer properly (${res.status}) - try again in a moment.`);
+  }
+}
+
+async function req(path, opts = {}) {
+  return readJson(await call(path, {
     ...opts,
     headers: {
       "Content-Type": "application/json",
       ...csrfHeaders(opts.method),
       ...(opts.headers || {}),
     },
-  });
-  if (res.status === 401) handleUnauthorized();
-  if (!res.ok) {
-    const err = await toError(res);
-    // The busy 503 comes from the visit note, written before the route runs
-    // (backend security.py), so asking again is safe for every method - once.
-    if (err.busy && !retried && err.retryAfter <= LONGEST_WAIT_S) {
-      await new Promise((resolve) => setTimeout(resolve, err.retryAfter * 1000));
-      return req(path, opts, true);
-    }
-    throw err;
-  }
-  return res.status === 204 ? null : res.json();
+  }));
 }
 
 // --- auth ---
@@ -135,7 +153,7 @@ export async function login(email, password) {
   // unknown / invited / disabled / wrong password the same 401).
   if (res.status === 401) throw new ApiError(401, "Incorrect email or password.");
   if (!res.ok) throw await toError(res);
-  const data = await res.json();
+  const data = await readJson(res);
   // The httpOnly cookie set on this response is what actually authenticates
   // future requests - never keep access_token in JS-readable storage, or
   // an XSS payload could read it there just as easily as from localStorage.
@@ -215,14 +233,11 @@ export const deleteEmployee = (tid, eid) =>
 export async function importRoster(tid, file) {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await send(`${mg(tid)}/employees/import`, {
+  return readJson(await call(`${mg(tid)}/employees/import`, {
     method: "POST",
     headers: csrfHeaders("POST"), // let the browser set the multipart boundary itself
     body: fd,
-  });
-  if (res.status === 401) handleUnauthorized();
-  if (!res.ok) throw await toError(res);
-  return res.json();
+  }));
 }
 
 // --- management: users (invitations - nobody is ever given a password) ---
@@ -239,9 +254,13 @@ export const deleteUser = (tid, uid) =>
 
 // --- CSV export (auth'd download via blob) ---
 export async function downloadEmployeesCsv(tid) {
-  const res = await send(`${mg(tid)}/export/employees.csv`, {});
-  if (res.status === 401) { handleUnauthorized(); return; }
-  if (!res.ok) throw await toError(res);
+  let res;
+  try {
+    res = await call(`${mg(tid)}/export/employees.csv`, {});
+  } catch (e) {
+    if (e.status === 401) return;          // signed out already - nothing to report
+    throw e;
+  }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
