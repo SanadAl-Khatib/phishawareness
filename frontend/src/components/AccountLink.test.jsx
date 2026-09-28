@@ -129,7 +129,8 @@ describe("the account link page", () => {
     const { server, user } = openLink({ [COMPLETE]: () => held.promise });
     await choose(user, GOOD);
     const button = await screen.findByRole("button", { name: /Saving/ });
-    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toBeDisabled();                  // keeps the focus (FX9)
     await user.click(button);
     act(() => { button.form.requestSubmit(); });
     held.resolve(DONE);

@@ -48,7 +48,7 @@ export default function ForgotPassword({ initialEmail = "", onBack }) {
               autoComplete="username"
             />
           </div>
-          <button className="primary-btn" disabled={busy || !email}>
+          <button className="primary-btn" disabled={!email} aria-disabled={busy || undefined}>
             {busy ? <><span className="spinner" />Sending...</> : "Send reset link"}
           </button>
           <div className="err" role="alert">{err}</div>

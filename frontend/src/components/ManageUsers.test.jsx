@@ -196,7 +196,8 @@ describe("inviting", () => {
     await user.type(screen.getByLabelText("Email"), "x@example.test");
     await user.click(screen.getByRole("button", { name: "Send invitation" }));
     const button = await screen.findByRole("button", { name: /Sending/ });
-    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toBeDisabled();                  // keeps the focus (FX9)
     await user.click(button);
     act(() => { button.form.requestSubmit(); });
     held.resolve({ status: 201, body: { ...row("u9", "x@example.test", "operator", "invited"), outbox: false } });

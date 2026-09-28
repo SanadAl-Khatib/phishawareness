@@ -195,7 +195,8 @@ describe("creating an organisation", () => {
     await openForm(user);
     await user.click(screen.getByRole("button", { name: "Create and invite" }));
     const button = await screen.findByRole("button", { name: /Creating/ });
-    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toBeDisabled();                  // keeps the focus (FX9)
     await user.click(button);
     act(() => { button.form.requestSubmit(); });
     held.resolve({ status: 201, body: { ...org("o3", "Fabrikam", 0, 1), outbox: false } });
@@ -270,7 +271,8 @@ describe("Load sample data (development servers only - Gate 1 Q3)", () => {
     await rowOf("Contoso");
     const button = screen.getByRole("button", { name: "Load sample data" });
     await user.click(button);
-    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toBeDisabled();                  // keeps the focus (FX9)
     await user.click(button);
     held.resolve(SEEDED);
     await announced("status");

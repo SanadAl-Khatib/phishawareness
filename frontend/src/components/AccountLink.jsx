@@ -138,7 +138,7 @@ export default function AccountLink({ token, onDone, onCancel }) {
             autoComplete="new-password"
           />
         </div>
-        <button className="primary-btn" disabled={busy || !password || !repeat}>
+        <button className="primary-btn" disabled={!password || !repeat} aria-disabled={busy || undefined}>
           {busy ? <><span className="spinner" />Saving...</> : "Set password"}
         </button>
         <div className="err" role="alert" id="link-problems">

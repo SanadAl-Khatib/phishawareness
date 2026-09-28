@@ -61,7 +61,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
         <h2>Organisations</h2>
         <div className="section-actions">
           {!sampleOff && (
-            <button className="btn btn-xs" onClick={sample} disabled={!!busy}>
+            <button className="btn btn-xs" onClick={sample} aria-disabled={!!busy || undefined}>
               {busy === "sample" ? "Loading..." : "Load sample data"}
             </button>
           )}
@@ -83,7 +83,8 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
                      onChange={(e) => setForm({ ...form, admin_email: e.target.value })} /></div>
           </div>
           <div className="form-actions">
-            <button className="btn btn-primary" disabled={!!busy || !form.name.trim() || !form.admin_email}>
+            <button className="btn btn-primary" disabled={!form.name.trim() || !form.admin_email}
+                    aria-disabled={!!busy || undefined}>
               {busy === "create" ? "Creating..." : "Create and invite"}
             </button>
             <span className="faint" style={{ fontSize: 12 }}>

@@ -50,7 +50,7 @@ export default function Login({ onSession, initialEmail = "", notice = "", onFor
             autoComplete="current-password"
           />
         </div>
-        <button className="primary-btn" disabled={busy || !email || !password}>
+        <button className="primary-btn" disabled={!email || !password} aria-disabled={busy || undefined}>
           {busy ? <><span className="spinner" />Signing in...</> : "Sign in"}
         </button>
         <div className="err" role="alert">{err}</div>

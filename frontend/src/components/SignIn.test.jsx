@@ -71,7 +71,8 @@ describe("sign-in", () => {
     await fillIn(user, "op@example.test", "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     const button = await screen.findByRole("button", { name: /Signing in/ });
-    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toBeDisabled();                  // keeps the focus (FX9)
     await user.click(button);
     await user.type(screen.getByLabelText("Password"), "{Enter}");
     // a password manager submitting the form itself passes the disabled button
@@ -126,7 +127,8 @@ describe("forgot password", () => {
     await user.type(screen.getByLabelText("Email"), "op@example.test");
     await user.click(screen.getByRole("button", { name: "Send reset link" }));
     const button = await screen.findByRole("button", { name: /Sending/ });
-    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toBeDisabled();                  // keeps the focus (FX9)
     await user.click(button);
     await user.type(screen.getByLabelText("Email"), "{Enter}");
     act(() => { button.form.requestSubmit(); });

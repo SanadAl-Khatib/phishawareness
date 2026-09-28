@@ -120,7 +120,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
             )}
           </div>
           <div className="form-actions">
-            <button className="btn btn-primary" disabled={busy || !form.email || needsDept}>
+            <button className="btn btn-primary" disabled={!form.email || needsDept} aria-disabled={busy || undefined}>
               {busy ? "Sending..." : "Send invitation"}
             </button>
             <span className="faint" style={{ fontSize: 12 }}>

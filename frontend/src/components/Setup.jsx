@@ -80,7 +80,7 @@ export default function Setup({ onSignIn }) {
             autoComplete="email"
           />
         </div>
-        <button className="primary-btn" disabled={busy || !code.trim() || !email}>
+        <button className="primary-btn" disabled={!code.trim() || !email} aria-disabled={busy || undefined}>
           {busy ? <><span className="spinner" />Sending...</> : "Send the setup link"}
         </button>
         <div className="err" role="alert">{err}</div>
