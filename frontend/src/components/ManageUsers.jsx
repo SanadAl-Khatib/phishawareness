@@ -26,6 +26,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
 
   const load = useCallback(() => {
     const current = latest();
+    setErr("");
     return listUsers(tenantId)
       .then((r) => current() && setRows(r))
       .catch((e) => current() && setErr(e.message));
@@ -129,7 +130,9 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
       {err && <div className="banner banner-error" role="alert">{err}</div>}
 
       <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
-        {!rows ? (
+        {!rows && err ? (
+          <div className="center-msg"><button className="btn" onClick={load}>Try again</button></div>
+        ) : !rows ? (
           <div className="center-msg"><span className="spinner" />Loading...</div>
         ) : (
           <table className="table">

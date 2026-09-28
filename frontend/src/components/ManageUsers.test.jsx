@@ -81,6 +81,18 @@ describe("the users table", () => {
   });
 });
 
+test("a list that cannot be loaded says why and can be tried again (review FX6)", async () => {
+  const server = fakeServer({ [`GET ${USERS}`]: [
+    { status: 500, body: { detail: "The database is not reachable." } }, { body: ROWS }] });
+  render(<ManageUsers tenantId="t1" currentEmail={ME} role="org_admin" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("The database is not reachable.");
+  expect(screen.queryByText("Loading...")).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("op@example.test")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(server.sent(`GET ${USERS}`)).toHaveLength(2);
+});
+
 describe("from the Manage tab", () => {
   test("the Users screen knows who is asking (the super admin may invite organisation admins)", async () => {
     fakeServer({ "GET /api/v1/tenants/t1/manage/campaigns": { body: [] }, [`GET ${USERS}`]: { body: ROWS } });

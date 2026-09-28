@@ -85,6 +85,8 @@ describe("the super admin's organisations", () => {
     const { server, user } = asSuperAdmin({ [`GET ${ORGS}`]: [
       { status: 503, body: { detail: "The server is busy - try again in a moment." } }, { body: LIST }] });
     expect(await screen.findByRole("alert")).toHaveTextContent("The server is busy - try again in a moment.");
+    expect(within(screen.getByLabelText("Organisation")).getAllByRole("option")[0])
+      .toHaveTextContent("Could not load");                             // not "Loading..." (FX6)
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await rowOf("Contoso")).toBeInTheDocument();
     expect(server.sent(`GET ${ORGS}`)).toHaveLength(2);

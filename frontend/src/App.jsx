@@ -231,7 +231,7 @@ export default function App({ initialLink = null }) {
             <label htmlFor="org-picker">Organisation</label>
             <select id="org-picker" className="select" value={org ? org.id : ""} disabled={!orgs?.length}
                     onChange={(e) => pick(e.target.value || null)}>
-              <option value="">{orgs ? "Choose..." : "Loading..."}</option>
+              <option value="">{orgs ? "Choose..." : orgsErr ? "Could not load" : "Loading..."}</option>
               {(orgs || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
             </select>
           </div>
