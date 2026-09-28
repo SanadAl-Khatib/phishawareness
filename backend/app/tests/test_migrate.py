@@ -85,6 +85,9 @@ def test_startup_migrates_the_database(tmp_path, monkeypatch):
     from app.main import app
     eng = _engine(tmp_path)
     monkeypatch.setattr(base, "engine", eng)
+    # the lifespan's later steps (the first-run setup code) use sessions: they
+    # must see this database too, not whatever the shared test engine holds
+    monkeypatch.setitem(base.SessionLocal.kw, "bind", eng)
     monkeypatch.setattr(settings, "USE_ALEMBIC", False)
     with TestClient(app):                           # runs the lifespan
         pass
