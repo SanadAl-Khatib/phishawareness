@@ -189,6 +189,16 @@ a { color: var(--brand); }
   border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--ink-750);
 }
 .table td { padding: 11px 12px; border-bottom: 1px solid var(--line-soft); }
+/* a row's first cell as its header (screen readers name the row): looks like a cell */
+.table tbody th[scope="row"] {
+  font-size: inherit; color: inherit; text-transform: none; letter-spacing: normal;
+  padding: 11px 12px; border-bottom: 1px solid var(--line-soft); position: static; background: none;
+}
+/* read by screen readers, not shown */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
 .table tbody tr:hover { background: var(--ink-700); cursor: pointer; }
 .table td.num { font-family: var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
 .table .name { font-weight: 550; }

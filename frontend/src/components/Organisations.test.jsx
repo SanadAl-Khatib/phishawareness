@@ -21,7 +21,7 @@ function asSuperAdmin(routes = {}) {
   return { server, user: userEvent.setup() };
 }
 const tabs = () => within(screen.getByRole("navigation")).getAllByRole("button").map((b) => b.textContent);
-const rowOf = async (name) => (await screen.findByRole("cell", { name })).closest("tr");
+const rowOf = async (name) => (await screen.findByRole("rowheader", { name })).closest("tr");
 
 describe("the super admin's organisations", () => {
   test("without a chosen organisation: only the Organisations tab, and no organisation is opened", async () => {
@@ -34,8 +34,10 @@ describe("the super admin's organisations", () => {
 
   test("the list counts active users, open invitations and people", async () => {
     asSuperAdmin();
-    const cells = within(await rowOf("Contoso")).getAllByRole("cell").map((c) => c.textContent);
-    expect(cells.slice(0, 4)).toEqual(["Contoso", "3", "1", "120"]);
+    const row = await rowOf("Contoso");
+    expect(within(row).getAllByRole("cell").map((c) => c.textContent).slice(0, 3)).toEqual(["3", "1", "120"]);
+    expect(within(row).getByRole("button", { name: "Open" })).toHaveAccessibleDescription("Contoso");   // FX11
+    expect(screen.getByRole("columnheader", { name: "Actions" })).toBeInTheDocument();
   });
 
   test("picking one in the header opens its overview, with every tab, and is remembered", async () => {

@@ -115,12 +115,15 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
         ) : (
           <table className="table">
             <thead>
-              <tr><th>Name</th><th>Users</th><th>Invited</th><th>People</th><th>Created</th><th></th></tr>
+              <tr>
+                <th>Name</th><th>Users</th><th>Invited</th><th>People</th><th>Created</th>
+                <th><span className="sr-only">Actions</span></th>
+              </tr>
             </thead>
             <tbody>
               {orgs.map((o) => (
                 <tr key={o.id}>
-                  <td className="name">{o.name}</td>
+                  <th scope="row" className="name" id={`org-${o.id}`}>{o.name}</th>
                   <td>{o.users}</td>
                   <td>{o.invited}</td>
                   <td>{o.employees}</td>
@@ -129,7 +132,8 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
                     {o.id === current ? (
                       <span className="faint" style={{ fontSize: 11 }}>Open now</span>
                     ) : (
-                      <button className="btn btn-xs" onClick={() => onOpen(o.id)}>Open</button>
+                      <button className="btn btn-xs" aria-describedby={`org-${o.id}`}
+                              onClick={() => onOpen(o.id)}>Open</button>
                     )}
                   </td>
                 </tr>

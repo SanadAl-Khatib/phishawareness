@@ -41,10 +41,12 @@ describe("the users table", () => {
 
   test("shows each account's role, department, status and whether its address is confirmed", async () => {
     usersScreen();
-    const cells = within(await rowOf("new@example.test")).getAllByRole("cell").map((c) => c.textContent);
-    expect(cells.slice(0, 5)).toEqual(["new@example.test", "Department viewer", "Finance", "Invited", "No"]);
+    const row = await rowOf("new@example.test");
+    expect(within(row).getByRole("rowheader")).toHaveTextContent("new@example.test");
+    expect(within(row).getAllByRole("cell").map((c) => c.textContent).slice(0, 4))
+      .toEqual(["Department viewer", "Finance", "Invited", "No"]);
     const op = within(await rowOf("op@example.test")).getAllByRole("cell").map((c) => c.textContent);
-    expect(op.slice(0, 5)).toEqual(["op@example.test", "Operator", "-", "Active", "Yes"]);
+    expect(op.slice(0, 4)).toEqual(["Operator", "-", "Active", "Yes"]);
   });
 
   test("invited rows can be sent again; active rows get a reset link; disabled rows neither", async () => {
@@ -117,6 +119,32 @@ describe("keyboard and screen-reader users (review FX8)", () => {
     await user.click(within(await rowOf("gone@example.test")).getByRole("button", { name: "Remove" }));
     await announced("status", "Removed gone@example.test.");
     expect(screen.getByRole("status")).toHaveFocus();
+  });
+});
+
+describe("row buttons for keyboard and screen-reader users (review FX9 / FX11)", () => {
+  test("each row's buttons say which account they act on", async () => {
+    usersScreen();
+    const row = await rowOf("op@example.test");
+    expect(within(row).getByRole("rowheader")).toHaveTextContent("op@example.test");
+    for (const b of within(row).getAllByRole("button")) expect(b).toHaveAccessibleDescription("op@example.test");
+    expect(screen.getByRole("columnheader", { name: "Actions" })).toBeInTheDocument();
+  });
+
+  test("Edit takes the focus to the role; Cancel brings it back to Edit", async () => {
+    const { user } = usersScreen();
+    await user.click(within(await rowOf("new@example.test")).getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Role of new@example.test")).toHaveFocus();
+    await user.click(within(await rowOf("new@example.test")).getByRole("button", { name: "Cancel" }));
+    expect(within(await rowOf("new@example.test")).getByRole("button", { name: "Edit" })).toHaveFocus();
+  });
+
+  test("after Save the focus is back on the row's Edit", async () => {
+    const { user } = usersScreen({ [`PATCH ${USERS}/u3`]: { body: row("u3", "op@example.test", "operator") } });
+    await user.click(within(await rowOf("op@example.test")).getByRole("button", { name: "Edit" }));
+    await user.click(within(await rowOf("op@example.test")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(within(screen.getByText("op@example.test").closest("tr"))
+      .getByRole("button", { name: "Edit" })).toHaveFocus());
   });
 });
 
@@ -291,8 +319,13 @@ describe("row actions", () => {
     const { server, user } = usersScreen({ [route]: () => held.promise });
     const resend = within(await rowOf("new@example.test")).getByRole("button", { name: "Resend invitation" });
     await user.click(resend);
-    expect(resend).toBeDisabled();
-    for (const b of within(await rowOf("op@example.test")).getAllByRole("button")) expect(b).toBeDisabled();
+    expect(resend).toHaveTextContent("Resending...");                   // words, not "..." (FX9)
+    expect(resend).toHaveAttribute("aria-disabled", "true");
+    expect(resend).not.toBeDisabled();                                  // keeps the focus
+    const others = within(await rowOf("op@example.test")).getAllByRole("button");
+    for (const b of others) expect(b).toHaveAttribute("aria-disabled", "true");
+    await user.click(others[0]);                                        // Edit: nothing opens
+    expect(screen.queryByLabelText("Role of op@example.test")).toBeNull();
     await user.click(resend);
     held.resolve({ body: { sent_to: "new@example.test", outbox: false } });
     await announced("status");

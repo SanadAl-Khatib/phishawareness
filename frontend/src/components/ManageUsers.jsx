@@ -28,6 +28,18 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
   const message = useRef(null);        // the status region: focus lands here when the
                                        // control used disappeared (a removed row)
   useEffect(() => { if (showForm) firstField.current?.focus(); }, [showForm]);
+  // Row controls by key, and a focus move waiting for the next render: Edit
+  // takes the focus to the role, Save / Cancel bring it back to Edit (FX9).
+  const targets = useRef({});
+  const focusNext = useRef(null);
+  const target = (key) => (el) => {
+    if (el) targets.current[key] = el;
+    else delete targets.current[key];
+  };
+  useEffect(() => {
+    const el = focusNext.current && targets.current[focusNext.current];
+    if (el) { el.focus(); focusNext.current = null; }
+  });
 
   const load = useCallback(() => {
     const current = latest();
@@ -65,7 +77,18 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
     const r = await resendInvite(tenantId, u.id);
     setSent({ text: `Invitation sent again to ${r.sent_to}.`, outbox: r.outbox });
   });
+  function startEditing(u) {
+    if (rowBusy) return;
+    focusNext.current = `role:${u.id}`;
+    setEditing({ id: u.id, role: u.role, department_scope: u.department_scope || "" });
+  }
+  function stopEditing(id) {
+    if (rowBusy) return;
+    focusNext.current = `edit:${id}`;
+    setEditing(null);
+  }
   function reset(u) {
+    if (rowBusy) return;
     if (!window.confirm(`Send a password reset link to ${u.email}? Their current password keeps `
                         + "working until they use the link.")) return;
     act(`reset:${u.id}`, async () => {
@@ -74,6 +97,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
     });
   }
   function remove(u) {
+    if (rowBusy) return;
     if (!window.confirm(`Remove ${u.email}? The account and any unused links go.`)) return;
     act(`delete:${u.id}`, async () => {
       await deleteUser(tenantId, u.id);
@@ -86,6 +110,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
     // a department only for a viewer; any other role clears it (never a stale one)
     const department_scope = editing.role === "dept_viewer" ? editing.department_scope : "";
     await updateUser(tenantId, editing.id, { role: editing.role, department_scope });
+    focusNext.current = `edit:${editing.id}`;
     setEditing(null);
     await load();
   });
@@ -148,19 +173,27 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
         ) : (
           <table className="table">
             <thead>
-              <tr><th>Email</th><th>Role</th><th>Department</th><th>Status</th><th>Confirmed</th><th></th></tr>
+              <tr>
+                <th>Email</th><th>Role</th><th>Department</th><th>Status</th><th>Confirmed</th>
+                <th><span className="sr-only">Actions</span></th>
+              </tr>
             </thead>
             <tbody>
               {rows.map((u) => {
                 const self = u.email === currentEmail;
                 const edit = editing?.id === u.id ? editing : null;
+                const who = `user-${u.id}`;              // the row header describes every button in the row
+                const rowBtn = { "aria-describedby": who, "aria-disabled": rowBusy ? true : undefined };
                 return (
                   <tr key={u.id}>
-                    <td className="name">{u.email}{self && <span className="faint" style={{ fontSize: 11 }}> - you</span>}</td>
+                    <th scope="row" className="name" id={who}>
+                      {u.email}{self && <span className="faint" style={{ fontSize: 11 }}> - you</span>}
+                    </th>
                     {edit ? (
                       <>
                         <td>
                           <select className="inline" aria-label={`Role of ${u.email}`} value={edit.role}
+                                  ref={target(`role:${u.id}`)}
                                   onChange={(e) => setEditing({ ...edit, role: e.target.value })}>
                             {roles.map((r) => <option key={r} value={r}>{ROLE_NAMES[r]}</option>)}
                           </select>
@@ -186,26 +219,26 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
                         !self && <span className="faint" style={{ fontSize: 11 }}>Managed by the super administrator</span>
                       ) : edit ? (
                         <>
-                          <button className="btn btn-xs btn-primary" onClick={save}
-                                  disabled={!!rowBusy || (edit.role === "dept_viewer" && !edit.department_scope.trim())}>
-                            {rowBusy === `edit:${u.id}` ? "..." : "Save"}</button>
-                          <button className="btn btn-xs" disabled={!!rowBusy} onClick={() => setEditing(null)}>Cancel</button>
+                          <button key="save" className="btn btn-xs btn-primary" onClick={save} {...rowBtn}
+                                  disabled={edit.role === "dept_viewer" && !edit.department_scope.trim()}>
+                            {rowBusy === `edit:${u.id}` ? "Saving..." : "Save"}</button>
+                          <button key="cancel" className="btn btn-xs" {...rowBtn} onClick={() => stopEditing(u.id)}>
+                            Cancel</button>
                         </>
                       ) : (
                         <>
-                          <button className="btn btn-xs" disabled={!!rowBusy}
-                                  onClick={() => setEditing({ id: u.id, role: u.role, department_scope: u.department_scope || "" })}>
-                            Edit</button>
+                          <button key="edit" className="btn btn-xs" {...rowBtn} ref={target(`edit:${u.id}`)}
+                                  onClick={() => startEditing(u)}>Edit</button>
                           {u.status === "invited" && (
-                            <button className="btn btn-xs" disabled={!!rowBusy} onClick={() => resend(u)}>
-                              {rowBusy === `resend:${u.id}` ? "..." : "Resend invitation"}</button>
+                            <button key="resend" className="btn btn-xs" {...rowBtn} onClick={() => resend(u)}>
+                              {rowBusy === `resend:${u.id}` ? "Resending..." : "Resend invitation"}</button>
                           )}
                           {u.status === "active" && (
-                            <button className="btn btn-xs" disabled={!!rowBusy} onClick={() => reset(u)}>
-                              {rowBusy === `reset:${u.id}` ? "..." : "Send reset link"}</button>
+                            <button key="reset" className="btn btn-xs" {...rowBtn} onClick={() => reset(u)}>
+                              {rowBusy === `reset:${u.id}` ? "Sending..." : "Send reset link"}</button>
                           )}
-                          <button className="btn btn-xs btn-danger" disabled={!!rowBusy} onClick={() => remove(u)}>
-                            {rowBusy === `delete:${u.id}` ? "..." : "Remove"}</button>
+                          <button key="remove" className="btn btn-xs btn-danger" {...rowBtn} onClick={() => remove(u)}>
+                            {rowBusy === `delete:${u.id}` ? "Removing..." : "Remove"}</button>
                         </>
                       )}
                     </td>
