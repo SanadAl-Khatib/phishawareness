@@ -11,6 +11,8 @@ No rename or delete here: removing an organisation destroys its history.
 """
 from __future__ import annotations
 
+import unicodedata
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -41,6 +43,13 @@ def _counts(db: Session) -> dict[str, dict[str, int]]:
             "employees": people}
 
 
+def _name_key(name: str) -> str:
+    """How organisation names are compared: NFKC, case-folded, runs of spaces
+    as one - in Python, because SQLite's lower() folds only ASCII (review
+    CR-L3: the same non-English name could be created twice)."""
+    return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+
+
 def _out(tenant: m.Tenant, counts: dict) -> dict:
     return {"id": tenant.id, "name": tenant.name, "created_at": tenant.created_at,
             **{key: counts[key].get(tenant.id, 0) for key in ("users", "invited", "employees")}}
@@ -59,7 +68,8 @@ def create_organisation(body: s.OrganisationCreate, db: Session = Depends(get_db
         email = account_address(body.admin_email)
     except mailer.InvalidMail:
         raise HTTPException(422, "Enter a valid email address for the administrator.") from None
-    if db.query(m.Tenant.id).filter(func.lower(m.Tenant.name) == body.name.lower()).first():
+    key = _name_key(body.name)
+    if any(_name_key(name) == key for (name,) in db.query(m.Tenant.name)):
         raise HTTPException(409, "An organisation with that name already exists.")
     if db.query(m.User.id).filter(func.lower(m.User.email) == email).first():
         raise HTTPException(409, "That address already has an account.")

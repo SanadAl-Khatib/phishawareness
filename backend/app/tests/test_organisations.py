@@ -340,3 +340,16 @@ def test_an_admin_address_taken_at_the_same_moment_is_refused_cleanly(client, ro
                                         "admin_email": "boss@northwind.test"})
     assert taken and r.status_code == 409
     assert _tenants() == []
+
+
+@pytest.mark.parametrize("again", [
+    "\u00c4rzte Nord", "\u00c4RZTE NORD", "\u00e4rzte nord", "\u00c4rzte  Nord",
+    "A\u0308rzte Nord",                      # the same letter, written as A + combining mark
+], ids=["same", "upper", "lower", "spaces", "decomposed"])
+def test_an_organisation_name_is_taken_whatever_its_case_or_form(client, root, again):
+    """Review CR-L3 / DB-L6: SQLite's lower() folds only ASCII - the same
+    non-English name could be created twice (Postgres answered 409)."""
+    assert _create(client, root, "\u00c4rzte Nord").status_code == 201
+    r = _create(client, root, again, "other@aerzte.test")
+    assert r.status_code == 409
+    assert _tenants() == ["\u00c4rzte Nord"]
