@@ -232,7 +232,8 @@ def problems(password: str, *, email: str, org_name: str | None = None,
         found.append(PATTERN)
     if len(set(folded)) < MIN_DISTINCT:
         found.append(VARIETY)
-    if not found and breach.mode() == "hibp" and breach.pwned_count(password):
+    # the form that is stored and checked at sign-in (review CR-L7)
+    if not found and breach.mode() == "hibp" and breach.pwned_count(normalise(password)):
         found.append(BREACHED)
     return found
 

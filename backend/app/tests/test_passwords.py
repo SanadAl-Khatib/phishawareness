@@ -310,6 +310,57 @@ def test_an_unreachable_service_leaves_the_bundled_list_with_a_warning(hibp, fai
     assert GOOD not in hibp.warnings[0] and _sha1(GOOD)[:5] not in hibp.warnings[0]
 
 
+def test_the_warning_says_why_without_the_address_or_the_hash(hibp):
+    """Review SF-L1: the log said only "HTTPError" - a 429, a TLS-inspecting
+    proxy and an outage looked the same."""
+    hibp.answer = urllib.error.HTTPError(breach.API + _sha1(GOOD)[:5], 429, "Too Many Requests",
+                                         {}, None)
+    assert check(GOOD) == []
+    warning, = hibp.warnings
+    assert "429" in warning and "Too Many Requests" in warning
+    assert "pwnedpasswords.com/range" not in warning and _sha1(GOOD)[:5] not in warning
+
+
+def test_a_bug_while_asking_is_not_taken_for_an_unreachable_service(hibp):
+    hibp.answer = AttributeError("a bug in our own code")
+    with pytest.raises(AttributeError):
+        check(GOOD)
+
+
+def test_the_service_gets_at_most_the_deadline(hibp, monkeypatch):
+    """The 3 s timeout is per socket operation - a name lookup has none, and a
+    trickling answer could hold the request much longer."""
+    import threading
+    import time
+    monkeypatch.setattr(breach, "DEADLINE_S", 0.3)
+    release = threading.Event()
+
+    class Hanging:
+        handlers = []
+
+        def open(self, req, timeout=None):
+            release.wait(10)
+            raise urllib.error.URLError("gave up")
+    monkeypatch.setattr(breach, "_OPENER", Hanging())
+    started = time.monotonic()
+    try:
+        assert check(GOOD) == []                      # the bundled list decides
+        assert time.monotonic() - started < 3
+        assert "took longer than" in hibp.warnings[0]
+    finally:
+        release.set()
+
+
+def test_the_service_is_asked_about_the_password_as_it_is_stored(hibp):
+    """Review CR-L7 / SEC-L3: the password is stored (and checked at sign-in)
+    in NFKC form - full-width letters from an input method become ASCII."""
+    wide = "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in GOOD)
+    assert wide != GOOD and pw.normalise(wide) == GOOD
+    check(wide)
+    (req, _timeout), = hibp.requests
+    assert req.full_url.endswith("/" + _sha1(GOOD)[:5])
+
+
 def test_redirects_are_never_followed():
     assert any(isinstance(h, breach._NoRedirect) for h in breach._OPENER.handlers)
 

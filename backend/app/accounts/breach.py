@@ -10,13 +10,21 @@ When the service cannot be reached - offline install, firewall, outage, a
 captive portal answering instead - pwned_count() returns None, a warning is
 logged and the bundled list alone decides (fail-open, decided by the user
 2026-09-27). PASSWORD_BREACH_CHECK=local never calls out.
+
+The whole question has a DEADLINE_S (TIMEOUT_S is per socket operation - a
+name lookup has none, and a trickling answer could hold the request long).
+Only network, HTTP and malformed-answer failures count as "could not be
+asked"; anything else is a bug and raises (review SF-L1). The warning says
+what went wrong - never the address, which holds the hash prefix.
 """
 from __future__ import annotations
 
 import hashlib
+import http.client
 import ssl
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from app.config import settings
 from app.logging_config import get_logger
@@ -24,8 +32,13 @@ from app.logging_config import get_logger
 log = get_logger(__name__)
 
 API = "https://api.pwnedpasswords.com/range/"
-TIMEOUT_S = 3
+TIMEOUT_S = 3              # per socket operation
+DEADLINE_S = 5             # the whole question, name lookup included
 MAX_BODY = 1 << 20          # a padded answer is ~30 KB
+# network / TLS / timeouts (OSError), HTTP protocol, a wrong or oversized answer
+_UNREACHABLE = (OSError, http.client.HTTPException, ValueError)
+# a few workers: a hung lookup ties one up until the resolver gives up
+_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="hibp")
 _HEADERS = {"Add-Padding": "true", "User-Agent": "PhishAwareness-password-check"}
 
 
@@ -55,21 +68,37 @@ def _suffix_counts(body: bytes) -> dict[str, int]:
     return rows
 
 
+def _ask(prefix: str) -> dict[str, int]:
+    req = urllib.request.Request(API + prefix, headers=_HEADERS, method="GET")
+    with _OPENER.open(req, timeout=TIMEOUT_S) as resp:
+        if resp.status != 200:
+            raise ValueError(f"HTTP {resp.status}")
+        body = resp.read(MAX_BODY + 1)
+    if len(body) > MAX_BODY:
+        raise ValueError("answer too large")
+    return _suffix_counts(body)
+
+
+def _why(exc: BaseException) -> str:
+    """What went wrong, for the operator - never the address."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code} {exc.reason}"
+    if isinstance(exc, urllib.error.URLError):
+        return f"{type(exc).__name__}: {exc.reason}"
+    return f"{type(exc).__name__}: {exc}"
+
+
 def pwned_count(password: str) -> int | None:
     """How often the password appears in known breaches (0 = never), or None
-    when the service could not be asked."""
+    when the service could not be asked (in time)."""
     digest = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
-    req = urllib.request.Request(API + digest[:5], headers=_HEADERS, method="GET")
+    future = _POOL.submit(_ask, digest[:5])
     try:
-        with _OPENER.open(req, timeout=TIMEOUT_S) as resp:
-            if resp.status != 200:
-                raise ValueError(f"HTTP {resp.status}")
-            body = resp.read(MAX_BODY + 1)
-        if len(body) > MAX_BODY:
-            raise ValueError("answer too large")
-        rows = _suffix_counts(body)
-    except Exception as exc:     # every failure is the same: the bundled list decides
-        log.warning("Have I Been Pwned could not be asked (%s) - this password was "
-                    "checked against the bundled list only", type(exc).__name__)
+        rows = future.result(timeout=DEADLINE_S)
+    except _UNREACHABLE as exc:          # the bundled list decides
+        why = (f"it took longer than {DEADLINE_S} s" if not future.done()
+               else f"could not be asked ({_why(exc)})")
+        log.warning("Have I Been Pwned %s - this password was checked against the "
+                    "bundled list only", why)
         return None
     return rows.get(digest[5:], 0)
