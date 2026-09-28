@@ -15,7 +15,10 @@ from app.api.mail_errors import send_or_undo
 from app.api.manage.common import _audit
 from app.db import models as m
 from app.db.base import get_db
+from app.logging_config import get_logger
 from app.mail import mailer, templates
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/api/v1/setup", tags=["setup"])
 
@@ -34,6 +37,11 @@ def start_setup(body: s.SetupStart, db: Session = Depends(get_db)):
     try:
         code = setup.check(db, body.code)
     except setup.SetupClosed:
+        if not setup.has_active_super_admin(db):     # needed, but no code is open
+            log.warning("first-run setup was tried, but no setup code is open (there is no "
+                        "active super administrator) - restart the server to print one")
+            raise HTTPException(409, "No setup code is open - restart the server to print "
+                                     "a new one on its console.") from None
         raise HTTPException(404, "Not Found") from None
     except setup.WrongCode:
         raise HTTPException(403, "That code is not right - check the server console.") from None

@@ -285,9 +285,32 @@ def test_setup_is_closed_once_a_super_admin_is_active(client, capsys):
         assert db.get(m.SetupCode, m.SETUP_CODE_ROW) is None          # dead forever
 
 
-def test_setup_needs_no_login_but_is_open_only_while_needed(client):
-    assert client.post("/api/v1/setup", json={"code": "2222-2222-2222-2222",
-                                             "email": EMAIL}).status_code == 404    # no code yet
+def test_setup_without_an_open_code_asks_for_a_restart(client, monkeypatch):
+    """Review SF-L4: no active super administrator but no code either (it was
+    removed while the server ran) - the answer says what to do and the log
+    says it too, instead of a bare 404 that nothing explains."""
+    from app.api import routes_setup
+    warned = []
+    monkeypatch.setattr(routes_setup.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
+    assert client.get("/api/v1/setup/status").json() == {"needed": True}
+    r = client.post("/api/v1/setup", json={"code": "2222-2222-2222-2222", "email": EMAIL})
+    assert r.status_code == 409 and "restart the server" in r.json()["detail"]
+    assert warned and "restart" in warned[0]
+    assert _users() == []
+
+
+def test_a_setup_code_with_no_console_to_print_on_is_reported(client, monkeypatch):
+    """Review SF-L3: with no stdout (a service, pythonw) print() does nothing -
+    the code went nowhere while the log said it was on the console."""
+    from types import SimpleNamespace
+    errors, warnings = [], []
+    monkeypatch.setattr(setup, "sys", SimpleNamespace(stdout=None))
+    monkeypatch.setattr(setup.log, "error", lambda *a, **k: errors.append(a[0] % a[1:]))
+    monkeypatch.setattr(setup.log, "warning", lambda *a, **k: warnings.append(a[0] % a[1:]))
+    setup.on_startup()
+    assert errors and "no console" in errors[0]
+    assert CODE.findall(" ".join(errors + warnings)) == []          # never the code itself
+    assert not any("printed on the server console" in w for w in warnings)
 
 
 # --- recovery (Q5) -----------------------------------------------------------

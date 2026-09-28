@@ -479,3 +479,44 @@ def test_a_link_is_used_once_even_when_two_requests_race_on_postgres():
     import uuid
     link_cases.a_link_is_used_once_even_when_two_requests_race(
         base.engine, email=f"race-{uuid.uuid4().hex[:8]}@acme.test")
+
+
+def test_the_setup_code_is_issued_by_one_starting_server_at_a_time():
+    """Review DB-L10: two instances starting together both inserted the one
+    setup-code row - the second start crashed on the primary key. Issuing
+    waits for a transaction-scoped advisory lock."""
+    import threading
+    import time
+
+    from sqlalchemy import text
+
+    from app.accounts import setup
+    from app.db import models as m
+    holder = base.engine.connect()
+    holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": setup.SETUP_LOCK_KEY})
+    holder.commit()
+    done = []
+
+    def the_other_start():
+        with base.SessionLocal() as db:
+            setup.issue(db, m.SetupPurpose.first_run)
+            db.commit()
+        done.append(True)
+    other = threading.Thread(target=the_other_start)
+    other.start()
+    try:
+        waiting, deadline = False, time.monotonic() + 30
+        while not waiting and time.monotonic() < deadline:
+            time.sleep(0.2)
+            with base.engine.connect() as c:
+                waiting = c.execute(text("SELECT count(*) FROM pg_locks WHERE locktype = "
+                                         "'advisory' AND NOT granted")).scalar() > 0
+        assert waiting and not done, "issuing the setup code did not wait for the lock"
+    finally:
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": setup.SETUP_LOCK_KEY})
+        holder.commit()
+        holder.close()
+        other.join(30)
+    assert done
+    with base.engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM setup_codes")).scalar() == 1

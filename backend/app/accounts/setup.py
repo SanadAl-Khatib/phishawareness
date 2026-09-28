@@ -29,9 +29,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+import sys
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -46,6 +47,7 @@ LENGTH = 16                                     # 80 bits, shown as XXXX-XXXX-XX
 WARN_EVERY = 10                                 # wrong codes between two log lines
 RECOVERY_HOURS = 1
 ROW = m.SETUP_CODE_ROW
+SETUP_LOCK_KEY = 7_154_302_982           # next to app.db.migrate's: "setup code"
 
 
 class SetupClosed(Exception):
@@ -126,6 +128,11 @@ def issue(db: Session, purpose: m.SetupPurpose, now: datetime | None = None) -> 
     """A new code (replacing any other) in the caller's transaction; returns
     it for announce() - it is never stored or logged."""
     now = now or _now()
+    if db.get_bind().dialect.name == "postgresql":
+        # one process at a time (until the caller's transaction ends): two
+        # servers starting together both inserted the one row and the second
+        # start crashed (review DB-L10)
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SETUP_LOCK_KEY})
     code = "".join(secrets.choice(ALPHABET) for _ in range(LENGTH))
     old = db.get(m.SetupCode, ROW)
     if old is not None:
@@ -139,8 +146,15 @@ def issue(db: Session, purpose: m.SetupPurpose, now: datetime | None = None) -> 
     return _display(code)
 
 
-def announce(code: str, purpose: m.SetupPurpose) -> None:
-    """Print the code on the server console (stdout), never into the log."""
+def announce(code: str, purpose: m.SetupPurpose) -> bool:
+    """Print the code on the server console (stdout), never into the log.
+    False when this process has no console (a service, pythonw): the log then
+    says so - without the code (review SF-L3)."""
+    if sys.stdout is None:
+        log.error("the %s code could not be printed: this server process has no console "
+                  "(stdout) - start it from a console, or where its output is kept, to see it",
+                  "recovery" if purpose == m.SetupPurpose.recovery else "setup")
+        return False
     console = settings.CONSOLE_URL
     if purpose == m.SetupPurpose.recovery:
         lines = ["PhishAwareness - super administrator RECOVERY",
@@ -155,7 +169,9 @@ def announce(code: str, purpose: m.SetupPurpose) -> None:
                  "super administrator. It works until that account is set up;",
                  "every restart prints a new one. Keep this code private."]
     rule = "=" * 70
-    print("\n".join(["", rule, *(" " + line for line in lines), rule, ""]), flush=True)
+    print("\n".join(["", rule, *(" " + line for line in lines), rule, ""]), file=sys.stdout,
+          flush=True)
+    return True
 
 
 def on_startup() -> None:
@@ -167,9 +183,9 @@ def on_startup() -> None:
         if not has_active_super_admin(db):
             code = issue(db, m.SetupPurpose.first_run)
             db.commit()
-            announce(code, m.SetupPurpose.first_run)
-            log.warning("no super administrator yet: the setup code is printed on the "
-                        "server console")
+            if announce(code, m.SetupPurpose.first_run):
+                log.warning("no super administrator yet: the setup code is printed on the "
+                            "server console")
             return
         row = db.get(m.SetupCode, ROW)
         if open_code(db) is None and (row is not None or pending_super_admins(db)):
