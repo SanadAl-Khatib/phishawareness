@@ -325,3 +325,22 @@ def test_simultaneous_forgot_requests_are_counted_one_after_another(client, org,
     with _db() as db:
         assert db.query(m.AccountLink).filter_by(
             created_by="self-service").count() == routes_account.FORGOT_PER_HOUR
+
+
+def test_a_failure_log_never_carries_what_a_stranger_typed(client, org, monkeypatch):
+    """Focused review L2: the failure line showed the typed address masked -
+    but the mask keeps everything after the last "@", line breaks included,
+    so anyone could write a forged line into the log."""
+    logged = []
+    monkeypatch.setattr(routes_account.log, "exception",
+                        lambda *a, **kw: logged.append(a[0] % a[1:]))
+
+    def locked(*a, **kw):                  # an import holds the database: the write times out
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(routes_account, "_hold", locked)
+    typed = "x@evil.test\n2026-09-28 12:00:00 ERROR phishawareness: forged line"
+    assert _forgot(client, typed).status_code == 202
+    assert _forgot(client, "op@northwind.test").status_code == 202
+    assert logged == [
+        "forgot password: a reset link for an address that is not valid could not be prepared",
+        "forgot password: a reset link for o***@northwind.test could not be prepared"]

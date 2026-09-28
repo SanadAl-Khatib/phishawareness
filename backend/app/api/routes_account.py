@@ -159,8 +159,18 @@ def forgot_password(body: s.ForgotPassword, db: Session = Depends(get_db)):
     except Exception:   # deliberate: the answer must not depend on it - but the log says
         db.rollback()
         log.exception("forgot password: a reset link for %s could not be prepared",
-                      mailer.mask(body.email.strip().lower()))
+                      _for_the_log(body.email))
     return {"message": FORGOT_ANSWER}
+
+
+def _for_the_log(typed: str) -> str:
+    """What a stranger typed, safe for the log: masked, and only if it IS a
+    plain address - anything else (line breaks, a forged log line) is not
+    written at all (focused review L2)."""
+    try:
+        return mailer.mask(mailer.check_address(typed.strip().lower()))
+    except mailer.InvalidMail:
+        return "an address that is not valid"
 
 
 def _hold(db: Session, email: str) -> None:
