@@ -95,7 +95,11 @@ def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
     _setup_still_open(db, found)
     user_id, email, org = user.id, user.email, _organisation(db, user)
     db.rollback()                        # no transaction while the policy may call out
-    problems = policy.problems(body.password, email=email, org_name=org)
+    try:
+        problems = policy.problems(body.password, email=email, org_name=org)
+    except policy.ListUnavailable:       # logged at startup; never set a password unchecked
+        raise HTTPException(503, "The password check is unavailable right now, so no password "
+                                 "can be set - the server log says why.") from None
     if problems:
         raise HTTPException(422, {"password": problems})
     now = datetime.now(timezone.utc)

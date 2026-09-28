@@ -108,7 +108,7 @@ def test_the_bundled_file_is_the_one_its_readme_describes():
                              readme).groups()
     data = pw.LIST_FILE.read_bytes()
     assert len(data) == int(size.replace(",", ""))
-    assert hashlib.sha256(data).hexdigest() == digest
+    assert hashlib.sha256(data).hexdigest() == digest == pw.LIST_SHA256    # the pin
     assert "702,091 entries" in readme
     assert (pw.LIST_FILE.parent / "SECLISTS_LICENSE").read_text(encoding="utf-8").startswith(
         "MIT License")
@@ -325,10 +325,11 @@ def test_a_list_that_cannot_be_loaded_is_reported_and_passwords_fail(monkeypatch
     errors = []
     monkeypatch.setattr(pw, "LIST_FILE", tmp_path / "missing.txt.gz")
     monkeypatch.setattr(pw, "_hashes", None)
+    monkeypatch.setattr(pw, "_failure", None)
     monkeypatch.setattr(pw.log, "error", lambda *a, **kw: errors.append(a[0] % a[1:]))
     pw.preload()
     assert len(errors) == 1 and "missing.txt.gz" in errors[0]
-    with pytest.raises(OSError):                    # never a silently skipped check
+    with pytest.raises(pw.ListUnavailable):         # never a silently skipped check
         check(GOOD)
 
 
@@ -342,3 +343,52 @@ def test_startup_says_which_breach_check_runs(monkeypatch):
     assert [level for level, _ in said] == ["info", "info", "warn", "info"]
     assert "Have I Been Pwned" in said[0][1] and "bundled list only" in said[1][1]
     assert "'hibq'" in said[2][1]
+
+
+# --- a list that cannot be used (review SF-M1, FA-L4) --------------------------
+def _use_list(monkeypatch, target):
+    monkeypatch.setattr(pw, "LIST_FILE", target)
+    monkeypatch.setattr(pw, "_hashes", None)
+    monkeypatch.setattr(pw, "_failure", None, raising=False)
+
+
+@pytest.mark.parametrize("data", [
+    b"",                                           # an empty file
+    gzip.compress(b""),                            # a gzip holding nothing
+    gzip.compress(b"password12345" + bytes([10])), # a list, but not the bundled one
+], ids=["empty-file", "empty-gzip", "other-list"])
+def test_a_list_that_is_not_the_bundled_one_is_refused_not_used(monkeypatch, tmp_path, data):
+    """An empty list used to load as one entry ("") - every leaked password
+    then passed, silently, whenever Have I Been Pwned was not asked."""
+    target = tmp_path / "common_passwords.txt.gz"
+    target.write_bytes(data)
+    _use_list(monkeypatch, target)
+    with pytest.raises(pw.ListUnavailable):
+        pw.problems("correct-horse-battery-staple-9", email="ann@acme.test")
+    assert pw.status() == "unavailable"
+
+
+def test_a_list_that_failed_to_load_is_not_read_again_for_every_request(monkeypatch):
+    class Missing:
+        reads = 0
+
+        def read_bytes(self):
+            Missing.reads += 1
+            raise FileNotFoundError("common_passwords.txt.gz is missing")
+
+        def __str__(self):
+            return "app/data/common_passwords.txt.gz"
+    _use_list(monkeypatch, Missing())
+    logged = []
+    monkeypatch.setattr(pw.log, "error", lambda *a, **k: logged.append(a))
+    pw.preload()                                   # startup: logged, not raised
+    assert logged and "restart" in str(logged[0])
+    for _ in range(3):
+        with pytest.raises(pw.ListUnavailable, match="restore it"):
+            pw.is_common("correct-horse-battery-staple-9")
+    assert Missing.reads == 1
+
+
+def test_the_list_status_is_ok_once_loaded():
+    pw.list_size()
+    assert pw.status() == "ok"

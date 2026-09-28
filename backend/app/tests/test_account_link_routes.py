@@ -256,3 +256,20 @@ def test_no_database_lock_is_held_while_the_breach_service_is_asked(client, monk
         other.dispose()
     assert [held for _url, held in asked] == [0]
     assert _user(uid).status == m.UserStatus.active
+
+
+def test_no_password_is_set_while_the_password_list_is_unavailable(client, monkeypatch, tmp_path):
+    """Review FA-L4: a clear 503, never a bare 500 - and never a password
+    accepted without the list."""
+    token, uid = _account("ann@acme.test")
+    target = tmp_path / "common_passwords.txt.gz"
+    target.write_bytes(b"")
+    monkeypatch.setattr(pw, "LIST_FILE", target)
+    monkeypatch.setattr(pw, "_hashes", None)
+    monkeypatch.setattr(pw, "_failure", None, raising=False)
+    r = TestClient(app, raise_server_exceptions=False).post(
+        COMPLETE, json={"token": token, "password": GOOD})
+    assert r.status_code == 503 and "password check" in r.json()["detail"]
+    assert _user(uid).status == m.UserStatus.invited
+    health = client.get("/health").json()
+    assert (health["status"], health["password_check"]) == ("degraded", "unavailable")

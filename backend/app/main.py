@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.accounts import passwords
 from app.accounts.passwords import log_configuration as log_password_configuration
 from app.accounts.passwords import preload as preload_password_list
 from app.api.manage import router as manage_router
@@ -110,7 +111,11 @@ app.add_middleware(RateLimitMiddleware)
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": settings.APP_NAME, "version": app.version}
+    # password_check: "unavailable" = the bundled list cannot be used (no password
+    # can be set - the log says why); "loading" only just after a start
+    check = passwords.status()
+    return {"status": "degraded" if check == "unavailable" else "ok",
+            "service": settings.APP_NAME, "version": app.version, "password_check": check}
 
 
 app.include_router(auth_router)

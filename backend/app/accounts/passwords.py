@@ -47,6 +47,9 @@ VARIETY = "Use at least 5 different characters."
 
 PRODUCT_WORDS = ("phishawareness", "phish")
 LIST_FILE = Path(__file__).resolve().parents[1] / "data" / "common_passwords.txt.gz"
+# the file app/data/README.md describes (scripts/build_password_list.py prints it):
+# any other file - empty, cut short, replaced - is refused, never used
+LIST_SHA256 = "42dfa9b9a3cb49c630cecb3d9069add70eb689b87df94519f0755782ea701b6d"
 
 # look-alike swaps, undone before looking for names ("1" can stand for i or l)
 _SWAPS_I = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t",
@@ -73,6 +76,12 @@ def fold(password: str) -> str:
 # --- the bundled list: loaded once, kept as sorted 64-bit hashes (~6 MB) ------
 _lock = threading.Lock()
 _hashes: array | None = None
+_failure: str | None = None          # why the list cannot be used (remembered)
+
+
+class ListUnavailable(RuntimeError):
+    """The bundled list cannot be used: setting a password fails (review SF-M1:
+    an empty list used to load as one entry and pass every leaked password)."""
 
 
 def _key(entry: str) -> int:
@@ -80,10 +89,21 @@ def _key(entry: str) -> int:
 
 
 def _load() -> array:
-    global _hashes
+    global _hashes, _failure
     with _lock:
         if _hashes is None:
-            text = gzip.decompress(LIST_FILE.read_bytes()).decode("utf-8")
+            if _failure is not None:     # not read again for every request
+                raise ListUnavailable(_failure)
+            try:
+                data = LIST_FILE.read_bytes()
+                if hashlib.sha256(data).hexdigest() != LIST_SHA256:
+                    raise ValueError("it is not the bundled file - its SHA-256 differs from "
+                                     "app/data/README.md")
+                text = gzip.decompress(data).decode("utf-8")
+            except Exception as exc:
+                _failure = (f"the bundled password list {LIST_FILE} cannot be used ({exc}) - "
+                            "restore it from the repository and restart the server")
+                raise ListUnavailable(_failure) from exc
             # "\n" only: a few leaked passwords contain characters that
             # str.splitlines() would also break on
             entries = text[:-1].split("\n") if text.endswith("\n") else text.split("\n")
@@ -99,8 +119,15 @@ def preload() -> None:
     try:
         _load()
     except Exception as exc:
-        log.error("the bundled password list %s could not be loaded (%s) - setting a "
-                  "password will fail until it is restored", LIST_FILE, exc)
+        log.error("%s; until then no password can be set", exc)
+
+
+def status() -> str:
+    """For /health: "ok", "loading" (the startup preload is still running) or
+    "unavailable" (no password can be set)."""
+    if _hashes is not None:
+        return "ok"
+    return "unavailable" if _failure is not None else "loading"
 
 
 def list_size() -> int:

@@ -55,6 +55,7 @@ def _auth(token):
 def test_health(client):
     r = client.get("/health")
     assert r.status_code == 200 and r.json()["status"] == "ok"
+    assert r.json()["password_check"] in ("ok", "loading")
 
 
 def test_seed_creates_sample_data_but_no_logins(client):
