@@ -12,10 +12,12 @@ const FORGOT = "POST /api/v1/account/forgot";
 const FORGOT_ANSWER = "If that address has an account, an email with a reset link is on its way. "
   + "The link works for 1 hour.";
 
-function signInScreen(routes = {}) {
-  const server = fakeServer(routes);
+// A server that is set up: the entrance checks, then shows sign-in.
+async function signInScreen(routes = {}) {
+  const server = fakeServer({ "GET /api/v1/setup/status": { body: { needed: false } }, ...routes });
   const onSession = vi.fn();
   render(<Entrance onSession={onSession} />);
+  await screen.findByRole("heading", { name: "Sign in" });
   return { server, onSession, user: userEvent.setup() };
 }
 
@@ -25,8 +27,8 @@ async function fillIn(user, email, password) {
 }
 
 describe("sign-in", () => {
-  test("offers no demo organisation and no demo logins (audit L8)", () => {
-    signInScreen();
+  test("offers no demo organisation and no demo logins (audit L8)", async () => {
+    await signInScreen();
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/demo/i);
     expect(screen.getByLabelText("Email").getAttribute("placeholder") || "").not.toMatch(/demo/i);
@@ -35,7 +37,7 @@ describe("sign-in", () => {
   });
 
   test("a correct password opens the console with the profile", async () => {
-    const { server, onSession, user } = signInScreen({
+    const { server, onSession, user } = await signInScreen({
       [LOGIN]: { body: { access_token: "jwt", token_type: "bearer", ...PROFILE } } });
     await fillIn(user, "  op@example.test ", "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
@@ -46,7 +48,7 @@ describe("sign-in", () => {
   });
 
   test("a refused sign-in says why and lets the person try again", async () => {
-    const { onSession, user } = signInScreen({
+    const { onSession, user } = await signInScreen({
       [LOGIN]: { status: 401, body: { detail: "incorrect email or password" } } });
     await fillIn(user, "op@example.test", "wrong one");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
@@ -56,7 +58,7 @@ describe("sign-in", () => {
   });
 
   test("too many attempts is not called a wrong password", async () => {
-    const { user } = signInScreen({
+    const { user } = await signInScreen({
       [LOGIN]: { status: 429, body: { detail: "rate limit exceeded - try again shortly" } } });
     await fillIn(user, "op@example.test", "whatever it is");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
@@ -65,7 +67,7 @@ describe("sign-in", () => {
 
   test("while signing in, more clicks, Enter or a script submit send nothing more", async () => {
     const held = deferred();
-    const { server, onSession, user } = signInScreen({ [LOGIN]: () => held.promise });
+    const { server, onSession, user } = await signInScreen({ [LOGIN]: () => held.promise });
     await fillIn(user, "op@example.test", "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     const button = await screen.findByRole("button", { name: /Signing in/ });
@@ -82,7 +84,7 @@ describe("sign-in", () => {
 
 describe("forgot password", () => {
   test("takes the typed address along and shows the server's answer", async () => {
-    const { server, user } = signInScreen({ [FORGOT]: { status: 202, body: { message: FORGOT_ANSWER } } });
+    const { server, user } = await signInScreen({ [FORGOT]: { status: 202, body: { message: FORGOT_ANSWER } } });
     await user.type(screen.getByLabelText("Email"), "op@example.test");
     await user.click(screen.getByRole("button", { name: "Forgot password?" }));
     expect(screen.getByRole("heading", { name: "Forgot your password?" })).toBeInTheDocument();
@@ -97,7 +99,7 @@ describe("forgot password", () => {
   });
 
   test("too many requests shows the server's sentence", async () => {
-    const { user } = signInScreen({
+    const { user } = await signInScreen({
       [FORGOT]: { status: 429, body: { detail: "rate limit exceeded - try again shortly" } } });
     await user.click(screen.getByRole("button", { name: "Forgot password?" }));
     await user.type(screen.getByLabelText("Email"), "op@example.test");
@@ -108,7 +110,7 @@ describe("forgot password", () => {
 
   test("while sending, more clicks, Enter or a script submit send nothing more", async () => {
     const held = deferred();
-    const { server, user } = signInScreen({ [FORGOT]: () => held.promise });
+    const { server, user } = await signInScreen({ [FORGOT]: () => held.promise });
     await user.click(screen.getByRole("button", { name: "Forgot password?" }));
     await user.type(screen.getByLabelText("Email"), "op@example.test");
     await user.click(screen.getByRole("button", { name: "Send reset link" }));
@@ -123,7 +125,7 @@ describe("forgot password", () => {
   });
 
   test("back to sign-in keeps the address", async () => {
-    const { user } = signInScreen();
+    const { user } = await signInScreen();
     await user.click(screen.getByRole("button", { name: "Forgot password?" }));
     await user.type(screen.getByLabelText("Email"), "op@example.test");
     await user.click(screen.getByRole("button", { name: "Back to sign in" }));

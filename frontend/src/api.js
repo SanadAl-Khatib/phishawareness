@@ -11,6 +11,11 @@
 
 const BASE = import.meta.env.VITE_API_BASE || "";
 
+// Development servers save account email in a dev outbox instead of sending
+// it (backend `outbox: true`); its viewer lives on the backend itself (the
+// Vite proxy deliberately does not forward it - it is for a local browser).
+export const DEV_OUTBOX_URL = `${BASE || "http://localhost:8000"}/dev/outbox`;
+
 function readCookie(name) {
   const m = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
   return m ? decodeURIComponent(m[1]) : null;
