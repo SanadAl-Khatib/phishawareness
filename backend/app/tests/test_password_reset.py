@@ -245,6 +245,27 @@ def test_forgot_leaves_a_reset_link_an_admin_sent_working(client, org):
     assert _complete(client, admin_link).status_code == 200
 
 
+def test_forgot_skips_an_address_that_was_never_confirmed(client, org):
+    """Review SEC-L4: an account made before invitations (confirmed_at NULL)
+    kept an address nobody ever checked - a typo or a placeholder at a domain
+    someone else controls. Self-service would mail THAT mailbox a working
+    reset link; an administrator, who can see the address, still can."""
+    with _db() as db:
+        db.get(m.User, org.op["id"]).confirmed_at = None
+        db.commit()
+    r = _forgot(client, "op@northwind.test")
+    assert (r.status_code, r.json()) == (202, {"message": routes_account.FORGOT_ANSWER})
+    assert sent_mail() == []
+    with _db() as db:
+        assert db.query(m.AccountLink).count() == 0
+    assert client.post(f"{org.url}/{org.op['id']}/reset-password",
+                       headers=org.admin).status_code == 200
+    assert len(sent_mail("op@northwind.test")) == 1
+    assert _complete(client, link_token(sent_mail("op@northwind.test")[0])).status_code == 200
+    with _db() as db:
+        assert db.get(m.User, org.op["id"]).confirmed_at is not None   # the link confirmed it
+
+
 def test_forgot_answers_the_same_when_mail_cannot_be_sent(client, org, monkeypatch):
     _closed_smtp(monkeypatch)
     r = _forgot(client, "op@northwind.test")

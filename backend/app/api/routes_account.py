@@ -13,10 +13,12 @@ link is the proof, and each works once (app/accounts/links.py).
 Every unusable link, whatever the reason, gets the same 400.
 
 * forgot: "Forgot password?" - ALWAYS the same answer. Only a real, active
-  account is emailed a reset link (at most FORGOT_PER_HOUR an hour), in the
-  background, so neither the text, the status nor the wait says whether the
-  address has an account (the residual: a real account does a little more
-  database work). A failure here is logged, never shown.
+  account whose address a link has confirmed is emailed a reset link (an
+  account from before invitations has an address nobody checked - an
+  administrator sends its reset; review SEC-L4), at most FORGOT_PER_HOUR an
+  hour, in the background, so neither the text, the status nor the wait says
+  whether the address has an account (the residual: a real account does a
+  little more database work). A failure here is logged, never shown.
 """
 from __future__ import annotations
 
@@ -149,6 +151,10 @@ def _send_reset_link(db: Session, email: str) -> None:
     user = db.query(m.User).filter(func.lower(m.User.email) == email).first()
     if (user is None or user.status != m.UserStatus.active
             or not is_password_hash(user.password_hash)):
+        return
+    if user.confirmed_at is None:        # never confirmed: an administrator sends its reset
+        log.info("forgot password: account %s has an unconfirmed address - no self-service "
+                 "reset (an administrator can send one)", user.id)
         return
     try:
         mailer.check_address(user.email)
