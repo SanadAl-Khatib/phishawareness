@@ -110,3 +110,25 @@ def test_the_models_describe_the_same_schema():
     names = {i.name for i in m.PortalUser.__table__.indexes}
     assert "uq_portal_users_email_lower" in names
     assert m.LINK_PURPOSES == ("activation", "confirm", "reset")
+
+
+
+def _link_indexes(engine) -> set:
+    return {i["name"] for i in inspect(engine).get_indexes("portal_account_links")}
+
+
+def test_links_are_found_by_account_through_an_index(tmp_path, monkeypatch):
+    """Review RF21 (database DB-2): the account's links (ON DELETE CASCADE,
+    and the lookups by account) had no index on user_id - a full scan of the
+    links table each time. A portal.db made before the index gains it."""
+    assert m.AccountLink.__table__.c.user_id.index
+    url = f"sqlite:///{tmp_path / 'portal.db'}"
+    db_engine = create_engine(url, future=True)
+    monkeypatch.setattr(dbm, "engine", db_engine)
+    monkeypatch.setattr(cfg, "DATABASE_URL", url)
+    dbm.init_db()
+    assert "ix_portal_account_links_user_id" in _link_indexes(db_engine)
+    with db_engine.begin() as conn:                 # as the 5c build made it
+        conn.exec_driver_sql("DROP INDEX ix_portal_account_links_user_id")
+    dbm.init_db()
+    assert "ix_portal_account_links_user_id" in _link_indexes(db_engine)

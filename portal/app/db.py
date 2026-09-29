@@ -121,6 +121,14 @@ def _patch_schema() -> None:
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_portal_users_email_lower "
                 "ON portal_users (lower(email))")
 
+        # review RF21: links looked up by account (and the ON DELETE CASCADE) -
+        # a portal.db made at the 5c build has the table without this index
+        lcols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_account_links)")}
+        if lcols:
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_portal_account_links_user_id "
+                "ON portal_account_links (user_id)")
+
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN pa_service_token TEXT")

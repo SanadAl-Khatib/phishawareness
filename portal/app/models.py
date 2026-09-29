@@ -121,7 +121,8 @@ class AccountLink(Base):
     email: Mapped[str] = mapped_column(String(200), nullable=False)    # where it was sent
     # the account a confirm/reset link is for; none for an activation link
     user_id: Mapped[str | None] = mapped_column(
-        ForeignKey("portal_users.id", ondelete="CASCADE"), nullable=True)
+        ForeignKey("portal_users.id", ondelete="CASCADE"), nullable=True,
+        index=True)                     # the cascade and lookups by account (RF21)
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
     expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
