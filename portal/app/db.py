@@ -95,7 +95,13 @@ def _patch_schema() -> None:
     dwell-clock and failed-attempt columns), so an existing portal.db doesn't
     need to be deleted when the schema grows. SQLite-only (its ALTER TABLE ADD
     COLUMN needs no batch/rebuild dance); a non-SQLite deployment needs a real
-    migration tool, which is out of scope for this self-contained service."""
+    migration tool, which is out of scope for this self-contained service.
+
+    Not atomic (review RF22): pysqlite commits each DDL statement as it runs,
+    so the engine.begin() below does not undo an ALTER TABLE if a later step
+    fails. That is why every step is guarded (a column added only if missing,
+    IF NOT EXISTS, blanking only what is set): a start after a failed one
+    simply finishes the job."""
     if not settings.DATABASE_URL.startswith("sqlite"):
         return
     with engine.begin() as conn:
