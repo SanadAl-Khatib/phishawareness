@@ -64,6 +64,7 @@ export default function App({ initialLink = null }) {
 
   function moveOn() {
     scope.current += 1;
+    setChoice(null);                  // a choice not opened belongs to the last account / view
     setRecomputing(false);
     setExporting(false);
   }
@@ -99,7 +100,6 @@ export default function App({ initialLink = null }) {
 
   function pick(id) {
     moveOn();
-    setChoice(null);
     setOrgId(id);
     rememberOrg(id);
     setSelected(null);
@@ -244,8 +244,10 @@ export default function App({ initialLink = null }) {
               <option value="">{orgs ? "Choose..." : orgsErr ? "Could not load" : "Loading..."}</option>
               {(orgs || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
             </select>
+            {/* aria-disabled, not disabled: it is disabled right after use, while focused */}
             <button className="btn btn-xs" aria-label="Open organisation"
-                    disabled={!choice || choice === (org ? org.id : "")} onClick={() => pick(choice)}>
+                    aria-disabled={!choice || choice === (org ? org.id : "") || undefined}
+                    onClick={() => { if (choice && choice !== (org ? org.id : "")) pick(choice); }}>
               Open</button>
             <span className="sr-only" aria-live="polite">{org ? `Showing ${org.name}` : ""}</span>
           </div>

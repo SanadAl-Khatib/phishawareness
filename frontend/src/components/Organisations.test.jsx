@@ -57,12 +57,37 @@ describe("the super admin's organisations", () => {
     const { server, user } = asSuperAdmin({ ...dashboard("o1"), ...dashboard("o2") });
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(1));
     const open = screen.getByRole("button", { name: "Open organisation" });
-    expect(open).toBeDisabled();                                         // o1 is open already
+    expect(open).toHaveAttribute("aria-disabled", "true");               // o1 is open already
+    await user.click(open);                                              // ...and it refuses
+    expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Overview" })).toBeInTheDocument();   // o1 still open
     await user.selectOptions(screen.getByLabelText("Organisation"), "o2");   // arrowing through
     expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(0);
     await user.click(open);
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(1));
     expect(document.querySelector('[aria-live="polite"]')).toHaveTextContent("Showing Northwind");
+    expect(open).not.toBeDisabled();                     // re-review RM2: a disabled button drops the focus
+    expect(open).toHaveAttribute("aria-disabled", "true");
+
+  });
+
+  test("a choice not opened does not carry over to the next account (re-review RL1)", async () => {
+    localStorage.setItem("phish_org", "o1");
+    const { user } = asSuperAdmin({ ...dashboard("o1"),
+      "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
+      "GET /api/v1/setup/status": { body: { needed: false } },
+      "POST /api/v1/auth/login": { body: { access_token: "jwt", token_type: "bearer", role: "super_admin",
+                                           tenant_id: null, email: "root@example.test", department_scope: null } } });
+    const picker = await screen.findByLabelText("Organisation");
+    await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(3));
+    await user.selectOptions(picker, "o2");                              // chosen, not opened
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await user.type(await screen.findByLabelText("Email"), "root@example.test");
+    await user.type(screen.getByLabelText("Password"), "a long passphrase here");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    const again = await screen.findByLabelText("Organisation");
+    await waitFor(() => expect(again).toHaveValue("o1"));                // the open one, not o2
+    expect(screen.getByRole("button", { name: "Open organisation" })).toHaveAttribute("aria-disabled", "true");
   });
 
   test("Open in the list does the same", async () => {
