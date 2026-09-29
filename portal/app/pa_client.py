@@ -164,8 +164,12 @@ def _conn(db) -> PAConn:
 
 
 def _record(answer, what: str) -> dict:
-    """One employee record, or PAError - callers read it with .get()."""
-    if not isinstance(answer, dict):
+    """One employee record, or PAError - callers read it with .get(). A record
+    names its employee and says plainly whether they are active: an empty 2xx
+    body (a proxy, a wrong base URL) came back as {} and was read as an active
+    person at 0 / Low (re-review RR1)."""
+    if not (isinstance(answer, dict) and isinstance(answer.get("employee_id"), str)
+            and answer["employee_id"] and isinstance(answer.get("active"), bool)):
         raise PAError(f"{what}: PhishAwareness did not answer with one record", status=200,
                       detail=f"{what}: not one record", kind="answer")
     return answer

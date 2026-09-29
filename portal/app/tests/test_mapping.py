@@ -265,6 +265,26 @@ def test_an_activation_always_names_its_roster_record():
     assert "if person" not in body and "_apply_snapshot(user, person)" in body
 
 
+def test_an_empty_answer_leaves_the_account_as_it_was(client, fake_pa, monkeypatch):
+    """Re-review RR1: the reviewer's scenario through the real client - a
+    flagged High account met an empty 200 from a proxy and came out 0 / Low,
+    unflagged, with "inperson_cleared". Now it is "pa_unreachable" and
+    nothing changes."""
+    import httpx
+
+    from app.tests.conftest import set_setting
+    make_employee(fake_pa, "ann@acme.test")
+    _set("ann@acme.test", last_hrs=80.0, last_band="Critical", last_campaigns_scored=5,
+         inperson_escalated=True, status=m.STATUS_FLAGGED)
+    set_setting(pa_base_url="https://pa.example", pa_tenant_id="T-1", pa_service_token="tok")
+    monkeypatch.setattr(pa, "get_by_email", _REAL_GET_BY_EMAIL)
+    monkeypatch.setattr(httpx, "request", lambda *a, **k: httpx.Response(200))
+    res, user = _sync_one("ann@acme.test")
+    assert res["actions"] == ["pa_unreachable"] and "unusable answer" in res["why"]
+    assert (user.last_hrs, user.last_band, user.last_campaigns_scored) == (80.0, "Critical", 5)
+    assert user.inperson_escalated and user.status == m.STATUS_FLAGGED
+
+
 def test_the_profile_follows_the_roster(client, fake_pa):
     """The roster is the source of truth for who someone is (H3)."""
     make_employee(fake_pa, "ann@acme.test", full_name="Ann Archer", department="Finance")

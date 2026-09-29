@@ -147,6 +147,32 @@ def test_an_answer_that_is_not_one_record_is_a_paerror(monkeypatch, helper, args
         getattr(pa, helper)(conn, *args)
 
 
+@pytest.mark.parametrize("answer", [
+    _FakeResponse(200), _FakeResponse(204), _FakeResponse(200, {}),
+    _FakeResponse(200, {"employee_id": "", "active": True}),
+    _FakeResponse(200, {"employee_id": "pa-1"}),
+    _FakeResponse(200, {"employee_id": "pa-1", "active": "yes"}),
+], ids=["200 empty", "204", "{}", "no id", "no active", "active not a bool"])
+@pytest.mark.parametrize("helper,args", [
+    ("get_by_email", ("a@acme.test",)), ("set_risk_floor", ("pid", 35)),
+    ("set_inperson_flag", ("pid", True))])
+def test_an_empty_or_incomplete_answer_is_not_a_record(monkeypatch, helper, args, answer):
+    """Re-review RR1 (security MEDIUM): an empty 2xx body (a proxy, a wrong
+    base URL) came back as {} and was read as an active person at 0 / Low -
+    the sync cleared the in-person flag and later re-assigned remediation."""
+    monkeypatch.setattr(httpx, "request", lambda *a, **k: answer)
+    conn = pa.PAConn("https://pa.example", "T-1", "tok")
+    with pytest.raises(pa.PAError) as caught:
+        getattr(pa, helper)(conn, *args)
+    assert caught.value.kind == "answer"
+
+
+def test_a_complete_record_is_accepted(monkeypatch):
+    record = {"employee_id": "pa-1", "active": False, "hrs": 12.0}
+    monkeypatch.setattr(httpx, "request", lambda *a, **k: _FakeResponse(200, record))
+    assert pa.get_by_email(pa.PAConn("https://pa.example", "T-1", "tok"), "a@acme.test") == record
+
+
 class _NotJson(_FakeResponse):
     def json(self):
         raise ValueError("not JSON")
