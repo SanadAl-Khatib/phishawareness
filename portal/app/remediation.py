@@ -162,7 +162,7 @@ def _complete_onboarding(db, user) -> None:
             _apply_snapshot(user, sig)
         except pa.PAError as e:
             log.warning("onboarding floor of %s not pushed yet (%s) - the next sync "
-                        "pushes it", mask(user.email), e.status or "unreachable")
+                        "pushes it", mask(user.email), pa.describe(e))
     db.commit()
 
 
@@ -254,12 +254,12 @@ def _escalate_inperson(db, user, days: int, pa_flagged: bool = False) -> bool:
             pa.set_inperson_flag(db, user.pa_employee_id, True, reason)
         except pa.PAError as e:
             log.warning("in-person escalation of %s postponed: PhishAwareness "
-                        "did not take the flag (%s)", user.email, e)
+                        "did not take the flag (%s)", mask(user.email), pa.describe(e))
             return False
     sent = ticket.raise_inperson_ticket(db, user, days, reason)
     if not sent.get("ok") and not sent.get("disabled"):
         log.warning("in-person escalation of %s postponed: the ticket failed (%s)",
-                    user.email, sent.get("response") or sent.get("reason"))
+                    mask(user.email), sent.get("response") or sent.get("reason"))
         return False
     user.inperson_escalated = True
     user.status = m.STATUS_FLAGGED
@@ -272,7 +272,8 @@ def _deescalate_inperson(db, user) -> bool:
         try:
             pa.set_inperson_flag(db, user.pa_employee_id, False, None)
         except pa.PAError as e:
-            log.warning("clearing the in-person flag of %s postponed (%s)", user.email, e)
+            log.warning("clearing the in-person flag of %s postponed (%s)",
+                        mask(user.email), pa.describe(e))
             return False
     user.inperson_escalated = False
     if user.status == m.STATUS_FLAGGED:
@@ -303,6 +304,7 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
             res["actions"].append("not_on_roster")
         else:
             res["actions"].append("pa_unreachable")
+            res["why"] = pa.describe(e)      # one summary line per sync (_sync_all)
         res["error"] = str(e)
         return res
 
@@ -398,7 +400,7 @@ def _push_missing_floor(db, user, sig: dict, res: dict) -> None:
         res["actions"].append("floor_pushed")
     except pa.PAError as e:
         log.warning("onboarding floor of %s still not pushed (%s)", mask(user.email),
-                    e.status or "unreachable")
+                    pa.describe(e))
         res["actions"].append("floor_pending")
 
 
@@ -431,6 +433,10 @@ def _sync_all(db, now: datetime | None = None) -> dict:
     now = now or _now()
     users = db.query(m.PortalUser).all()
     results = [sync_user(db, u, now) for u in users]
+    down = [r for r in results if "pa_unreachable" in r["actions"]]
+    if down:      # review SF-2: a manual sync used to say nothing at all
+        log.warning("sync: PhishAwareness could not be asked about %d of %d accounts (%s)",
+                    len(down), len(results), "; ".join(sorted({r["why"] for r in down})))
     changed = [r for r in results if r.get("actions") and
                r["actions"] not in (["pa_unreachable"], ["not_on_roster"])]
     return {"synced": len(results), "changed": len(changed), "results": results}

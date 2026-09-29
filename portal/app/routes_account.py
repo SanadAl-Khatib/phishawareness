@@ -103,7 +103,7 @@ def _roster_person(conn: pa.PAConn, email: str) -> dict:
         if pa.not_on_roster(exc):
             raise HTTPException(403, LEFT) from None
         log.warning("account link: PhishAwareness could not be asked about %s (%s) - the "
-                    "link was left for later", mask(email), exc.status or "unreachable")
+                    "link was left for later", mask(email), pa.describe(exc))
         raise HTTPException(503, ROSTER_DOWN) from None
     if person.get("active") is not True:     # only a clear yes (review CR L1)
         raise HTTPException(403, LEFT)

@@ -74,9 +74,7 @@ async def run_auto_sync() -> None:
         return
     unreachable = sum(1 for r in out.get("results", [])
                       if "pa_unreachable" in (r.get("actions") or []))
-    if unreachable:
-        log.warning("automatic sync: PhishAwareness unreachable for %d of %d users",
-                    unreachable, out.get("synced", 0))
+    # (the sync itself logs how many and why - review SF-2)
     _last_sync.update(ok=not unreachable, synced=out.get("synced", 0))
 
 

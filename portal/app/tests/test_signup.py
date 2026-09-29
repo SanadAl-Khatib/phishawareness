@@ -264,6 +264,7 @@ def test_a_missing_tenant_is_an_operator_problem_not_an_unknown_person(client, f
     monkeypatch.setattr(pa, "get_by_email", no_tenant)
     _sign_up(client, "ann@acme.test")
     assert said["warning"] and "could not be asked" in said["warning"][0]
+    assert "HTTP 404: tenant not found" in said["warning"][0]           # RF8
     assert not any("no roster" in line for line in said["info"])
 
 

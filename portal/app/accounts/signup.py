@@ -218,7 +218,7 @@ def _link_for_roster_person(address: str, user_id: str | None, conn, now: dateti
         else:
             log.warning("%s: PhishAwareness could not be asked about %s (%s) - "
                         "nothing sent; the person can ask again",
-                        what, mask(address), exc.status or "unreachable")
+                        what, mask(address), pa.describe(exc))
         return
     if person.get("active") is not True:     # only a clear yes (review CR L1)
         log.info("%s: %s is not an active roster record - nothing sent", what, mask(address))

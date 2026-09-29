@@ -145,3 +145,50 @@ def test_an_answer_that_is_not_one_record_is_a_paerror(monkeypatch, helper, args
     conn = pa.PAConn("https://pa.example", "T-1", "tok")
     with pytest.raises(pa.PAError):
         getattr(pa, helper)(conn, *args)
+
+
+class _NotJson(_FakeResponse):
+    def json(self):
+        raise ValueError("not JSON")
+
+
+@pytest.mark.parametrize("case,kind,says", [
+    ("no token", "not_configured", "not configured: no service token or tenant id"),
+    ("no answer", "network", "no answer: ConnectError: connection refused"),
+    ("bad token", "http", "HTTP 401: invalid or missing portal service token"),
+    ("no tenant", "http", "HTTP 404: tenant not found"),
+    ("no detail", "http", "HTTP 502"),
+    ("not json", "answer", "unusable answer: the answer is not JSON"),
+    ("not a record", "answer", "unusable answer: by-email: not one record"),
+])
+def test_a_failure_says_what_kind_it_is(monkeypatch, case, kind, says):
+    """RF8 (review SF-2): a missing token, a wrong tenant and a bad token were
+    all logged as "unreachable" - an operator went looking for an outage."""
+    def answer(method, url, headers=None, **kw):
+        if case == "no answer":
+            raise httpx.ConnectError("connection refused")
+        return {"bad token": _FakeResponse(401, {"detail": "invalid or missing portal service token"}),
+                "no tenant": _FakeResponse(404, {"detail": "tenant not found"}),
+                "no detail": _FakeResponse(502, text="<html>bad gateway"),
+                "not json": _NotJson(200, {"x": 1}),
+                "not a record": _FakeResponse(200, [{"a": 1}])}[case]
+    monkeypatch.setattr(httpx, "request", answer)
+    conn = pa.PAConn("https://pa.example", "T-1", "" if case == "no token" else "tok")
+    with pytest.raises(pa.PAError) as caught:
+        pa.get_by_email(conn, "ann@acme.test")
+    assert caught.value.kind == kind
+    assert pa.describe(caught.value) == says
+    assert "ann@" not in pa.describe(caught.value)       # never the address asked about
+
+
+def test_a_description_is_one_printable_line():
+    """The detail is PhishAwareness's text: it must not forge log lines."""
+    exc = pa.PAError("x", status=500, detail="boom\r\n2026-09-29 WARNING forged" + "y" * 300)
+    text = pa.describe(exc)
+    assert text.startswith("HTTP 500: boom??2026") and len(text) <= 200
+    assert all(c.isprintable() for c in text)
+
+
+def test_an_unknown_kind_is_a_bug():
+    with pytest.raises(ValueError):
+        pa.PAError("x", kind="other")

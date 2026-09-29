@@ -19,13 +19,39 @@ log = logging.getLogger(__name__)
 
 
 class PAError(Exception):
-    """PhishAwareness refused or could not be asked. `status` and `detail`
-    are the HTTP status and the server's "detail" when it answered."""
+    """PhishAwareness refused or could not be asked. `kind` says which (review
+    SF-2 - a missing token, a wrong tenant and a bad token were all logged as
+    "unreachable"): "not_configured" (no service token or tenant id),
+    "network" (no answer), "http" (an error status: `status` and the
+    server's "detail") or "answer" (a 2xx answer that is not what was asked
+    for). Without a kind: "http" when there is a status, else "network"."""
 
-    def __init__(self, message: str, *, status: int | None = None, detail=None):
+    KINDS = ("not_configured", "network", "http", "answer")
+
+    def __init__(self, message: str, *, status: int | None = None, detail=None,
+                 kind: str | None = None):
         super().__init__(message)
         self.status = status
         self.detail = detail
+        self.kind = kind or ("http" if status is not None else "network")
+        if self.kind not in self.KINDS:
+            raise ValueError(f"unknown PAError kind {kind!r}")
+
+
+def describe(exc: PAError) -> str:
+    """One line for a log: the kind of failure, with PhishAwareness's status
+    and "detail" when it answered - printable characters only, at most 200
+    (the detail is the server's text). Never the address that was asked about:
+    it travels as a query parameter, which no message contains."""
+    if exc.kind == "not_configured":
+        text = "not configured: no service token or tenant id"
+    elif exc.kind == "network":
+        text = f"no answer: {exc.detail or exc}"
+    elif exc.kind == "answer":
+        text = f"unusable answer: {exc.detail or exc}"
+    else:
+        text = f"HTTP {exc.status}" + (f": {exc.detail}" if exc.detail else "")
+    return "".join(c if c.isprintable() else "?" for c in text)[:200]
 
 
 def not_on_roster(exc: PAError) -> bool:
@@ -104,7 +130,7 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> d
 def _req(conn: PAConn, method: str, path: str, **kw):
     if not (conn.token and conn.tenant_id):
         raise PAError("PhishAwareness connection is not configured "
-                      "(missing service token or tenant id)")
+                      "(missing service token or tenant id)", kind="not_configured")
     url = f"{conn.base_url}{path}"
     headers = kw.pop("headers", {})
     headers["X-Portal-Token"] = conn.token
@@ -112,21 +138,23 @@ def _req(conn: PAConn, method: str, path: str, **kw):
         r = httpx.request(method, url, headers=headers,
                           timeout=15.0, verify=conn.verify_tls, **kw)
     except Exception as e:
-        raise PAError(f"{method} {path}: {e}") from e
+        raise PAError(f"{method} {path}: {e}", kind="network",
+                      detail=f"{type(e).__name__}: {e}") from e
     if r.status_code >= 400:
         try:
             detail = r.json().get("detail")
         except Exception:        # not JSON / not an object: no detail to report
             detail = None
         raise PAError(f"{method} {path} -> {r.status_code}: {r.text[:200]}",
-                      status=r.status_code, detail=detail)
+                      status=r.status_code, detail=detail, kind="http")
     if not r.content:
         return {}
     try:
         return r.json()
     except ValueError:   # a proxy / captive-portal page answering 200 (review SF-1)
         raise PAError(f"{method} {path} -> {r.status_code}: the answer is not JSON",
-                      status=r.status_code) from None
+                      status=r.status_code, detail="the answer is not JSON",
+                      kind="answer") from None
 
 
 def _conn(db) -> PAConn:
@@ -138,7 +166,8 @@ def _conn(db) -> PAConn:
 def _record(answer, what: str) -> dict:
     """One employee record, or PAError - callers read it with .get()."""
     if not isinstance(answer, dict):
-        raise PAError(f"{what}: PhishAwareness did not answer with one record", status=200)
+        raise PAError(f"{what}: PhishAwareness did not answer with one record", status=200,
+                      detail=f"{what}: not one record", kind="answer")
     return answer
 
 

@@ -171,10 +171,16 @@ def test_an_unreachable_roster_leaves_the_link_for_later(client, fake_pa, monkey
     token = _issue("ann@acme.test")
 
     def unreachable(conn, email):
-        raise pa.PAError("GET -> 503", status=503)
+        raise pa.PAError("GET -> 503", status=503, detail="busy")
     monkeypatch.setattr(pa, "get_by_email", unreachable)
+    from app import routes_account
+    warned = []
+    monkeypatch.setattr(routes_account.log, "warning",
+                        lambda *a, **k: warned.append(a[0] % a[1:]))
     r = client.post(COMPLETE, json={"token": token, "password": NEW})
     assert r.status_code == 503 and "try again" in r.json()["detail"]
+    assert len(warned) == 1 and "HTTP 503: busy" in warned[0]            # RF8
+    assert "ann@acme" not in warned[0]
     assert client.post(INSPECT, json={"token": token}).status_code == 200
 
 

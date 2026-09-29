@@ -6,14 +6,18 @@ pushed is pushed by the next sync; every PhishAwareness failure is logged."""
 import ast
 from pathlib import Path
 
+import pytest
+
 import app.db as dbm
 from app import models as m
 from app import pa_client as pa
 from app import remediation as rem
+from app.config import settings
 from app.tests.accounts import employee, make_employee
 from app.tests.conftest import auth, complete_assignment
 
 APP = Path(__file__).resolve().parents[1]
+_REAL_GET_BY_EMAIL = pa.get_by_email       # before the fake_pa fixture replaces it
 
 
 def _sync_one(email):
@@ -84,6 +88,12 @@ def test_a_floor_that_could_not_be_pushed_is_pushed_by_the_next_sync(client, fak
     assert r.json()["user"]["status"] == "active"            # onboarding still completes
     assert fake_pa.emps["ann@acme.test"]["risk_floor"] is None
     assert warned and "floor" in warned[0]                    # never a silent `pass`
+    assert "HTTP 503" in warned[0] and "ann@acme" not in warned[0]      # RF8
+    warned.clear()
+    res, _ = _sync_one("ann@acme.test")                       # still down
+    assert "floor_pending" in res["actions"]
+    assert len(warned) == 1 and "still not pushed (HTTP 503)" in warned[0]
+    assert "ann@acme" not in warned[0]
 
     monkeypatch.setattr(pa, "set_risk_floor", real)
     res, user = _sync_one("ann@acme.test")
@@ -114,6 +124,68 @@ def test_an_unconfirmed_account_never_pushes_a_floor(client, fake_pa):
     _set("old@acme.test", confirmed_at=datetime.now(timezone.utc))
     res, _ = _sync_one("old@acme.test")
     assert "floor_pushed" in res["actions"]                  # confirmed: pushed
+
+
+def test_a_sync_says_once_why_phishawareness_could_not_be_asked(client, fake_pa,
+                                                                 monkeypatch):
+    """RF8 (review SF-2): a manual sync with PhishAwareness not configured
+    logged nothing at all; now one summary line says how many and why."""
+    make_employee(fake_pa, "ann@acme.test")
+    make_employee(fake_pa, "bob@acme.test")
+    monkeypatch.setattr(pa, "get_by_email", _REAL_GET_BY_EMAIL)   # the real client:
+    monkeypatch.setattr(settings, "PA_SERVICE_TOKEN", "")         # no token anywhere
+    warned = []
+    monkeypatch.setattr(rem.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
+    db = dbm.SessionLocal()
+    try:
+        out = rem.sync_all(db)
+    finally:
+        db.close()
+    assert [r["actions"] for r in out["results"]] == [["pa_unreachable"]] * 2
+    assert warned == ["sync: PhishAwareness could not be asked about 2 of 2 accounts "
+                      "(not configured: no service token or tenant id)"]
+
+
+@pytest.mark.parametrize("step", ["escalate", "clear"])
+def test_a_postponed_in_person_step_says_why_without_the_address(client, fake_pa,
+                                                                 monkeypatch, step):
+    """RF8: the in-person flag lines named the person unmasked and gave the
+    exception's text; now masked, with what kind of failure it was."""
+    make_employee(fake_pa, "ann@acme.test")
+
+    def refuse(db, pid, on, reason=None):
+        raise pa.PAError("POST -> 401", status=401,
+                         detail="invalid or missing portal service token")
+    monkeypatch.setattr(pa, "set_inperson_flag", refuse)
+    warned = []
+    monkeypatch.setattr(rem.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
+    db = dbm.SessionLocal()
+    try:
+        user = db.query(m.PortalUser).filter_by(email="ann@acme.test").one()
+        if step == "escalate":
+            assert rem._escalate_inperson(db, user, 40) is False
+        else:
+            assert rem._deescalate_inperson(db, user) is False
+    finally:
+        db.close()
+    assert len(warned) == 1
+    assert "HTTP 401: invalid or missing portal service token" in warned[0]
+    assert "ann@acme" not in warned[0]
+
+
+def test_a_failed_ticket_line_does_not_name_the_person(client, fake_pa, monkeypatch):
+    make_employee(fake_pa, "ann@acme.test")
+    monkeypatch.setattr(rem.ticket, "raise_inperson_ticket",
+                        lambda db, user, days, reason: {"ok": False, "response": "500"})
+    warned = []
+    monkeypatch.setattr(rem.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
+    db = dbm.SessionLocal()
+    try:
+        user = db.query(m.PortalUser).filter_by(email="ann@acme.test").one()
+        assert rem._escalate_inperson(db, user, 40, pa_flagged=True) is False
+    finally:
+        db.close()
+    assert len(warned) == 1 and "ticket" in warned[0] and "ann@acme" not in warned[0]
 
 
 def test_the_profile_follows_the_roster(client, fake_pa):
