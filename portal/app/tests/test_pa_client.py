@@ -218,3 +218,43 @@ def test_a_description_is_one_printable_line():
 def test_an_unknown_kind_is_a_bug():
     with pytest.raises(ValueError):
         pa.PAError("x", kind="other")
+
+
+
+def test_a_network_error_never_carries_the_service_token(monkeypatch):
+    """Re-review RR2 (security LOW): h11 refuses a header value with a line
+    break and names it - "Illegal header value b'<token>" + a newline - and
+    RF8 wrote that text into every PhishAwareness failure line."""
+    newline = chr(10)
+
+    def refuse(method, url, headers=None, **kw):
+        raise httpx.LocalProtocolError(
+            "Illegal header value " + repr(headers["X-Portal-Token"].encode()))
+    monkeypatch.setattr(httpx, "request", refuse)
+    conn = pa.PAConn("https://pa.example", "T-1", "secret-tok-123" + newline)
+    with pytest.raises(pa.PAError) as caught:
+        pa.get_by_email(conn, "a@acme.test")
+    exc = caught.value
+    for text in (str(exc), str(exc.detail), pa.describe(exc)):
+        assert "secret-tok" not in text, text
+    assert exc.__cause__ is None and exc.__suppress_context__        # no chained original
+    assert "[service token]" in pa.describe(exc)
+
+
+def test_the_connection_settings_are_stripped(client, monkeypatch):
+    """A secret mounted from a file usually ends with a newline."""
+    from app.config import settings
+    newline = chr(10)
+    monkeypatch.setattr(settings, "PA_SERVICE_TOKEN", " env-tok" + newline)
+    monkeypatch.setattr(settings, "PA_TENANT_ID", "T-9" + newline)
+    db = dbm.SessionLocal()
+    try:
+        conn = pa.resolve_conn(db)
+        assert (conn.token, conn.tenant_id) == ("env-tok", "T-9")
+        s = db.query(m.Setting).filter_by(id="singleton").first()
+        s.pa_service_token, s.pa_tenant_id = "db-tok  ", " T-2"
+        db.commit()
+        conn = pa.resolve_conn(db)
+        assert (conn.token, conn.tenant_id) == ("db-tok", "T-2")
+    finally:
+        db.close()

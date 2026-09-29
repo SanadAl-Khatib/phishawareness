@@ -88,7 +88,8 @@ def resolve_conn(db) -> PAConn:
     base = (s.pa_base_url if s and s.pa_base_url else settings.PA_BASE_URL)
     tid = (s.pa_tenant_id if s and s.pa_tenant_id else settings.PA_TENANT_ID)
     token = (s.pa_service_token if s and s.pa_service_token else settings.PA_SERVICE_TOKEN)
-    return PAConn(base, tid, token, settings.PA_VERIFY_TLS)
+    # a secret mounted from a file usually ends with a newline (re-review RR2)
+    return PAConn(base, (tid or "").strip(), (token or "").strip(), settings.PA_VERIFY_TLS)
 
 
 def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> dict:
@@ -138,8 +139,12 @@ def _req(conn: PAConn, method: str, path: str, **kw):
         r = httpx.request(method, url, headers=headers,
                           timeout=15.0, verify=conn.verify_tls, **kw)
     except Exception as e:
-        raise PAError(f"{method} {path}: {e}", kind="network",
-                      detail=f"{type(e).__name__}: {e}") from e
+        # the service token never reaches a message, a log line or a chained
+        # traceback: h11 names an invalid header value (re-review RR2)
+        text = f"{type(e).__name__}: {e}"
+        for secret in {conn.token, conn.token.strip()} - {""}:
+            text = text.replace(secret, "[service token]")
+        raise PAError(f"{method} {path}: {text}", kind="network", detail=text) from None
     if r.status_code >= 400:
         try:
             detail = r.json().get("detail")
