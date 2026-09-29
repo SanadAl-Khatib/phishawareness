@@ -173,6 +173,24 @@ def test_a_complete_record_is_accepted(monkeypatch):
     assert pa.get_by_email(pa.PAConn("https://pa.example", "T-1", "tok"), "a@acme.test") == record
 
 
+@pytest.mark.parametrize("answer,ok,count", [
+    (_FakeResponse(200), False, None), (_FakeResponse(200, {"a": 1, "b": 2}), False, None),
+    (_FakeResponse(200, [{"employee_id": "x"}] * 3), True, 3),
+], ids=["empty body", "an object", "a list"])
+def test_the_connection_test_needs_a_list_of_employees(client, monkeypatch, answer, ok, count):
+    """Final review #3 (as RR1): an empty 2xx body (a proxy, a wrong base
+    URL) came back as {} and the admin saw "Connected (0 employees)"; an
+    object was counted by its keys."""
+    set_setting(pa_base_url="https://pa.example", pa_tenant_id="T-1", pa_service_token="tok")
+    monkeypatch.setattr(httpx, "request", lambda *a, **k: answer)
+    db = dbm.SessionLocal()
+    try:
+        out = pa.test_connection(db)
+    finally:
+        db.close()
+    assert out["ok"] is ok and out.get("employees") == count
+
+
 class _NotJson(_FakeResponse):
     def json(self):
         raise ValueError("not JSON")

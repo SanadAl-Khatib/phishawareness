@@ -213,6 +213,9 @@ def test_connection(db) -> dict:
            "token_set": bool(conn.token)}
     try:
         data = _req(conn, "GET", f"{conn.portal_base}/employees")
+        if not isinstance(data, list):   # an empty or odd 2xx is no roster (final review #3)
+            raise PAError("GET employees: PhishAwareness did not answer with a list",
+                          status=200, detail="employees: not a list", kind="answer")
         out.update(ok=True, employees=len(data))
     except PAError as e:
         out.update(ok=False, error=str(e))
