@@ -55,7 +55,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 # signed in, so they are counted per person (the token) - employees behind
 # one office NAT address would otherwise share a single budget (audit M14).
 _LOGIN = {"/api/portal/auth/login", "/api/portal/auth/register",
-          "/api/portal/admin/auth/login"}
+          "/api/portal/admin/auth/login",
+          # the account link page shares the sign-in budget (as in the backend)
+          "/api/portal/account/link/inspect", "/api/portal/account/link/complete"}
 _TRAINING = re.compile(r"^/api/portal/assignments/[^/]+/(heartbeat|exam)$")
 _PRUNE_AT = 10_000
 _PRUNE_EVERY = 5.0

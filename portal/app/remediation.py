@@ -116,20 +116,26 @@ def _onboarding_modules(db):
 
 
 # --- lifecycle: sign-up + onboarding ------------------------------------
-def on_register(db, user) -> None:
-    """First sign-up: map to PhishAwareness and assign mandatory onboarding.
-    The user cannot become 'active' until onboarding is complete."""
-    try:
-        sig = pa.ensure_employee(
-            db, user.email, user.full_name, user.department,
-            user.job_title, user.seniority_level)
-        _apply_snapshot(user, sig)
-    except pa.PAError:
-        pass  # portal still works offline; mapping retried on next sync
+def on_activated(db, user, person: dict | None = None) -> None:
+    """A new account (its activation link was just used): link it to the
+    roster record the activation was checked against (`person`, the
+    PhishAwareness by-email signal - audit M1: never left unmapped) and
+    assign the mandatory onboarding. The account cannot become 'active'
+    until onboarding is complete. The roster is never written to (H3: the
+    old sign-up called PhishAwareness's `ensure`). The caller commits."""
+    if person:
+        _apply_snapshot(user, person)
     for mod in _onboarding_modules(db):
         assign(db, user, mod, m.REASON_ONBOARDING)
     user.status = m.STATUS_ONBOARDING
-    db.commit()
+
+
+def on_confirmed(user, person: dict) -> None:
+    """An account made before Phase 5c confirmed its address (Gate 1 Q1):
+    link it to the roster record the confirmation was checked against - its
+    training history stays as it is (audit M1: such accounts were often never
+    mapped)."""
+    _apply_snapshot(user, person)
 
 
 def _all_onboarding_done(db, user) -> bool:

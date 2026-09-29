@@ -41,8 +41,9 @@ def make_employee(fake_pa, email: str = "alice@acme.test", *, password: str = PA
             job_title=person["job_title"], password_hash=hash_password(password),
             status=m.STATUS_ONBOARDING, confirmed_at=datetime.now(timezone.utc))
         db.add(user)
+        db.flush()
+        rem.on_activated(db, user, person)
         db.commit()
-        rem.on_register(db, user)
         return user.id
     finally:
         db.close()
