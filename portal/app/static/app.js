@@ -104,14 +104,14 @@ const App = (() => {
     state.mode=null; setChrome(); say(''); title('');
     view().innerHTML = `
       <div class="choose">
-        <div class="card" data-n="${NONCE}" data-act="App.enter" data-args='["employee"]'>
-          <h2>I'm an employee</h2>
-          <p class="muted">Do your training, take exams, and acknowledge policies.</p>
-        </div>
-        <div class="card" data-n="${NONCE}" data-act="App.enter" data-args='["admin"]'>
-          <h2>I'm an administrator</h2>
-          <p class="muted">Manage training, policies, results and escalations.</p>
-        </div>
+        <button type="button" class="card" aria-labelledby="choose-emp-t" aria-describedby="choose-emp-d" data-n="${NONCE}" data-act="App.enter" data-args='["employee"]'>
+          <span class="choose-title" id="choose-emp-t">I'm an employee</span>
+          <span class="muted" id="choose-emp-d">Do your training, take exams, and acknowledge policies.</span>
+        </button>
+        <button type="button" class="card" aria-labelledby="choose-adm-t" aria-describedby="choose-adm-d" data-n="${NONCE}" data-act="App.enter" data-args='["admin"]'>
+          <span class="choose-title" id="choose-adm-t">I'm an administrator</span>
+          <span class="muted" id="choose-adm-d">Manage training, policies, results and escalations.</span>
+        </button>
       </div>`;
   }
 
@@ -150,10 +150,11 @@ const Emp = (() => {
     const typed=document.querySelector('#le,#re,#fe');
     if(typed) prefill=typed.value.trim();
     App.say(''); App.title(TITLES[tab]);
+    // real buttons: the roster sign-up must be reachable by keyboard (re-review A1)
     const tabs = tab==='forgot' ? '' : `
-        <div class="tabs">
-          <div class="tab ${tab==='login'?'active':''}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Sign in</div>
-          <div class="tab ${tab==='register'?'active':''}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["register"]'>Create account</div>
+        <div class="tabs" role="group" aria-label="Sign in or create an account">
+          <button type="button" class="tab ${tab==='login'?'active':''}" aria-pressed="${tab==='login'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Sign in</button>
+          <button type="button" class="tab ${tab==='register'?'active':''}" aria-pressed="${tab==='register'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["register"]'>Create account</button>
         </div>`;
     App.view().innerHTML = `
       <div class="card" style="max-width:440px;margin:6vh auto">

@@ -232,6 +232,31 @@ def test_the_link_page_titles_say_what_the_link_is_for():
     assert "document.title" in helper and "Awareness & Remediation Portal" in helper
 
 
+@pytest.mark.parametrize("screen", ["landing", "authScreen", "linkPage"])
+def test_every_action_on_the_account_screens_is_a_button(screen):
+    """Re-review A1 (a11y HIGH): the start page's two cards and the Sign in /
+    Create account tabs were <div data-act> - no Tab stop, no role, no key:
+    a keyboard user could not reach the roster sign-up at all."""
+    body = (_function(screen) if screen == "linkPage" else _plain_function(screen))
+    tags = re.findall(r"<(\w+)[^>]*data-act=", body)
+    assert tags and set(tags) == {"button"}, tags
+
+
+def test_the_choices_and_tabs_say_what_they_are():
+    landing = _plain_function("landing")
+    assert landing.count('<button type="button" class="card"') == 2
+    for who in ("emp", "adm"):
+        assert f'aria-labelledby="choose-{who}-t" aria-describedby="choose-{who}-d"' in landing
+        assert f'id="choose-{who}-t"' in landing and f'id="choose-{who}-d"' in landing
+    screen = _plain_function("authScreen")
+    assert '<div class="tabs" role="group" aria-label="Sign in or create an account">' in screen
+    assert screen.count('<button type="button" class="tab') == 2
+    assert "aria-pressed=\"${tab==='login'}\"" in screen
+    assert "aria-pressed=\"${tab==='register'}\"" in screen
+    button_tab = dict(_rules_for("button.tab"))["button.tab"]
+    assert "background:none" in button_tab and "border:0" in button_tab
+
+
 def test_a_busy_button_refuses_more_clicks():
     assert "el.getAttribute('aria-disabled') === 'true'" in APP_JS
     assert "el.setAttribute('aria-disabled', 'true')" in APP_JS
