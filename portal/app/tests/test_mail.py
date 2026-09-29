@@ -900,3 +900,16 @@ def test_a_masked_address_is_one_plain_word(address):
 
 def test_a_real_address_is_masked_as_before():
     assert mailer.mask("ann.archer@acme.test") == "a***@acme.test"
+
+
+
+def test_the_startup_line_names_the_viewer_where_the_portal_runs(monkeypatch):
+    """Review RF25 (browser check F1): the line said localhost:<PORT> (8100)
+    while the preview portal ran on 8110 - the address comes from PORTAL_URL."""
+    monkeypatch.setattr(settings, "PORT", 8100)
+    monkeypatch.setattr(settings, "PORTAL_URL", "http://localhost:8110/")
+    said = []
+    monkeypatch.setattr(mailer.log, "info", lambda *a, **k: said.append(a[0] % a[1:]))
+    mailer.log_configuration()
+    assert len(said) == 1 and "http://localhost:8110/dev/outbox" in said[0]
+    assert "8100" not in said[0]

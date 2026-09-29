@@ -334,7 +334,7 @@ def log_configuration() -> None:
         if _transport() == "outbox":
             log.info("mail: no PORTAL_SMTP_HOST - account email is saved in the dev outbox "
                      "%s (%s)", settings.MAIL_OUTBOX_DIR,
-                     f"read it at http://localhost:{settings.PORT}/dev/outbox on this machine"
+                     f"read it at {settings.PORTAL_URL.rstrip('/')}/dev/outbox on this machine"
                      if settings.DEV_OUTBOX_VIEWER else
                      "set PORTAL_DEV_OUTBOX_VIEWER=1 to read it in a browser on this machine")
             return
