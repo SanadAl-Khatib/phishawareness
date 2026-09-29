@@ -145,3 +145,47 @@ def test_a_closed_account_is_still_closed(client, fake_pa):
         db.close()
     r = _login(client, "gone@acme.test", PASSWORD)
     assert r.status_code == 403 and "closed" in r.json()["detail"]
+
+
+def test_a_token_from_before_the_confirmation_never_works_again(client, fake_pa, monkeypatch):
+    """Review S1: an impersonator's token from before 5c came back to life
+    once the real owner confirmed the account "to take it over"."""
+    from datetime import datetime, timedelta
+
+    uid = make_employee(fake_pa, "old@acme.test")
+
+    class _FiveMinutesAgo(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) - timedelta(minutes=5)
+    db = dbm.SessionLocal()
+    try:
+        user = db.get(m.PortalUser, uid)
+        monkeypatch.setattr(security, "datetime", _FiveMinutesAgo)
+        old = security.make_employee_token(user)          # issued before the upgrade
+        monkeypatch.setattr(security, "datetime", datetime)
+    finally:
+        db.close()
+    _unconfirm(uid)
+    assert client.get("/api/portal/me", headers=auth(old)).status_code == 401
+    _login(client, "old@acme.test", PASSWORD)             # 403 + the confirmation link
+    token = _mail()[0]["body"].split("#link=")[1].split()[0]
+    new = "Lantern-Orchid-Quarry-58"
+    assert client.post("/api/portal/account/link/complete",
+                       json={"token": token, "password": new}).status_code == 200
+    assert client.get("/api/portal/me", headers=auth(old)).status_code == 401
+    fresh = sign_in(client, "old@acme.test", new)["access_token"]
+    assert client.get("/api/portal/me", headers=auth(fresh)).status_code == 200
+
+
+def test_a_token_without_an_issue_time_is_refused(client, fake_pa):
+    """Every portal token carries `iat`; one without it cannot prove it was
+    issued after the address was confirmed."""
+    from datetime import datetime, timedelta, timezone
+
+    import jwt
+    uid = make_employee(fake_pa, "ann@acme.test")
+    bare = jwt.encode({"sub": uid, "kind": "employee",
+                       "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+                      settings.SECRET_KEY, algorithm="HS256")
+    assert client.get("/api/portal/me", headers=auth(bare)).status_code == 401

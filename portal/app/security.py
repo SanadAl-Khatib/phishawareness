@@ -86,6 +86,12 @@ def current_employee(token: str = Depends(bearer),
         raise HTTPException(401, "user not found")
     if user.confirmed_at is None:        # made before 5c, never confirmed (Q1)
         raise HTTPException(401, "this account must confirm its address - sign in again")
+    # A token from before the address was proven belongs to whoever held the
+    # account then - maybe the person who registered a colleague's address
+    # (H3): it never works again (review S1). Whole seconds, like the token.
+    if int(data.get("iat") or 0) < int(user.confirmed_at.timestamp()):
+        raise HTTPException(401, "this session ended when the account was confirmed - "
+                                 "sign in again")
     if user.status == "departed":        # left the organisation (M6)
         raise HTTPException(403, "this account is closed")
     return user
