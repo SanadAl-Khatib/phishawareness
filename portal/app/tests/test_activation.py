@@ -231,7 +231,9 @@ def test_a_link_whose_account_is_gone_is_refused_and_logged(client, fake_pa, mon
             conn.exec_driver_sql("DELETE FROM portal_users WHERE id = ?", (uid,))
             conn.commit()
         finally:
+            conn.rollback()      # SQLite ignores the pragma inside an open transaction (RR5)
             conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+            assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
     errors = []
     monkeypatch.setattr(routes_account.log, "error", lambda *a, **k: errors.append(a[0] % a[1:]))
     r = client.post(COMPLETE, json={"token": token, "password": NEW})
