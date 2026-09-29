@@ -281,3 +281,16 @@ def test_confirming_leaves_the_score_to_the_sync(client, fake_pa):
     finally:
         db.close()
     assert any(a.startswith("remediation:") for a in res["actions"]), res
+
+
+@pytest.mark.parametrize("value", ["missing", None, "yes"])
+def test_only_a_clear_yes_counts_as_on_the_staff_list(client, fake_pa, value):
+    """Review CR L1: a missing or unclear `active` counted as active."""
+    person = on_roster(fake_pa, "ann@acme.test")
+    if value == "missing":
+        person.pop("active", None)
+    else:
+        person["active"] = value
+    token = _issue("ann@acme.test")
+    assert client.post(COMPLETE, json={"token": token, "password": NEW}).status_code == 403
+    assert _user("ann@acme.test") is None

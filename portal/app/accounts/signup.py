@@ -190,8 +190,8 @@ def _link_for_roster_person(address: str, user_id: str | None, conn, now: dateti
                         "nothing sent; the person can ask again",
                         mask(address), exc.status or "unreachable")
         return
-    if person.get("active") is False:
-        log.info("sign-up: %s has left the organisation - nothing sent", mask(address))
+    if person.get("active") is not True:     # only a clear yes (review CR L1)
+        log.info("sign-up: %s is not an active roster record - nothing sent", mask(address))
         return
     purpose = m.LINK_CONFIRM if user_id else m.LINK_ACTIVATION
     with SessionLocal() as db:

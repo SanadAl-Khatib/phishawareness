@@ -117,3 +117,25 @@ def test_no_phishawareness_failure_is_swallowed_silently():
             if isinstance(node, ast.ExceptHandler) and "PAError" in ast.unparse(node.type or ""):
                 assert not all(isinstance(s, ast.Pass) for s in node.body), (
                     f"{path.name}:{node.lineno}")
+
+
+def test_onboarding_is_saved_before_phishawareness_is_asked_for_the_floor(client, fake_pa,
+                                                                          monkeypatch):
+    """Review SF-1: an unexpected failure of the floor push lost the finished
+    onboarding for good (nothing retries a floor for someone not onboarded)."""
+    import pytest
+    tok = employee(client, fake_pa, "ann@acme.test")["access_token"]
+
+    def broken(db, pid, value):
+        raise RuntimeError("an unexpected bug")
+    monkeypatch.setattr(pa, "set_risk_floor", broken)
+    a = next(x for x in client.get("/api/portal/assignments", headers=auth(tok)).json()
+             if x["module"]["kind"] == "onboarding")
+    with pytest.raises(RuntimeError):
+        complete_assignment(client, tok, a["id"], a["module"]["key"], a["module"]["min_seconds"])
+    db = dbm.SessionLocal()
+    try:
+        user = db.query(m.PortalUser).filter_by(email="ann@acme.test").one()
+        assert user.onboarded_at is not None and user.status == m.STATUS_ACTIVE
+    finally:
+        db.close()

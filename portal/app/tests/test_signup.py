@@ -256,3 +256,15 @@ def test_a_missing_tenant_is_an_operator_problem_not_an_unknown_person(client, f
     _sign_up(client, "ann@acme.test")
     assert said["warning"] and "could not be asked" in said["warning"][0]
     assert not any("no roster" in line for line in said["info"])
+
+
+@pytest.mark.parametrize("value", ["missing", None, "yes"])
+def test_only_a_clear_yes_gets_a_link(client, fake_pa, value):
+    """Review CR L1: a missing or unclear `active` counted as active."""
+    person = on_roster(fake_pa, "ann@acme.test")
+    if value == "missing":
+        person.pop("active", None)
+    else:
+        person["active"] = value
+    _sign_up(client, "ann@acme.test")
+    assert _links() == [] and _mail() == []

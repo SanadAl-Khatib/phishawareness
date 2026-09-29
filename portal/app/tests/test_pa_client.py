@@ -120,3 +120,28 @@ def test_an_error_carries_the_status_and_detail(monkeypatch, status, body, on_ro
     assert caught.value.status == status
     assert caught.value.detail == (body or {}).get("detail")
     assert pa.not_on_roster(caught.value) is not on_roster
+
+
+def test_a_success_that_is_not_json_is_a_paerror(monkeypatch):
+    """Review SF-1: a proxy / captive-portal page answering 200 with HTML
+    escaped every `except PAError` as a JSONDecodeError."""
+    monkeypatch.setattr(httpx, "request",
+                        lambda *a, **k: _FakeResponse(200, None, text="<html>login</html>"))
+    resp = _FakeResponse(200, None, text="<html>login</html>")
+    resp.content = b"<html>login</html>"
+    resp.json = lambda: (_ for _ in ()).throw(ValueError("not JSON"))
+    monkeypatch.setattr(httpx, "request", lambda *a, **k: resp)
+    conn = pa.PAConn("https://pa.example", "T-1", "tok")
+    with pytest.raises(pa.PAError) as caught:
+        pa._req(conn, "GET", "/api/v1/tenants/T-1/portal/employees/by-email")
+    assert caught.value.status == 200
+
+
+@pytest.mark.parametrize("helper,args", [
+    ("get_by_email", ("a@acme.test",)), ("set_risk_floor", ("pid", 35)),
+    ("set_inperson_flag", ("pid", True))])
+def test_an_answer_that_is_not_one_record_is_a_paerror(monkeypatch, helper, args):
+    monkeypatch.setattr(httpx, "request", lambda *a, **k: _FakeResponse(200, ["a", "list"]))
+    conn = pa.PAConn("https://pa.example", "T-1", "tok")
+    with pytest.raises(pa.PAError):
+        getattr(pa, helper)(conn, *args)

@@ -49,7 +49,7 @@ class FakePA:
                 "campaigns_scored": 0, "susceptibility_index": 0.0,
                 "org_risk": 0.0, "risk_floor": None,
                 "needs_inperson_awareness": False, "inperson_reason": None,
-                "inperson_since": None}
+                "inperson_since": None, "active": True}
 
     def get_by_email(self, db, email):
         e = self.emps.get(email)

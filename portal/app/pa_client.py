@@ -120,7 +120,26 @@ def _req(conn: PAConn, method: str, path: str, **kw):
             detail = None
         raise PAError(f"{method} {path} -> {r.status_code}: {r.text[:200]}",
                       status=r.status_code, detail=detail)
-    return r.json() if r.content else {}
+    if not r.content:
+        return {}
+    try:
+        return r.json()
+    except ValueError:   # a proxy / captive-portal page answering 200 (review SF-1)
+        raise PAError(f"{method} {path} -> {r.status_code}: the answer is not JSON",
+                      status=r.status_code) from None
+
+
+def _conn(db) -> PAConn:
+    """`db` may also be an already resolved PAConn - so a caller can close
+    its session before the network call (the sign-up worker does)."""
+    return db if isinstance(db, PAConn) else resolve_conn(db)
+
+
+def _record(answer, what: str) -> dict:
+    """One employee record, or PAError - callers read it with .get()."""
+    if not isinstance(answer, dict):
+        raise PAError(f"{what}: PhishAwareness did not answer with one record", status=200)
+    return answer
 
 
 # --- typed helpers over the PhishAwareness /portal endpoints -------------
@@ -130,25 +149,23 @@ def list_signals(db) -> list[dict]:
 
 
 def get_by_email(db, email: str) -> dict:
-    """`db` may also be an already resolved PAConn - so a caller can close
-    its session before the network call (the sign-up worker does)."""
-    conn = db if isinstance(db, PAConn) else resolve_conn(db)
-    return _req(conn, "GET", f"{conn.portal_base}/employees/by-email",
-                params={"email": email})
+    conn = _conn(db)
+    return _record(_req(conn, "GET", f"{conn.portal_base}/employees/by-email",
+                        params={"email": email}), "by-email")
 
 
 def set_risk_floor(db, pa_employee_id: str, value) -> dict:
-    conn = resolve_conn(db)
-    return _req(conn, "POST",
-                f"{conn.portal_base}/employees/{pa_employee_id}/risk-floor",
-                json={"value": value})
+    conn = _conn(db)
+    return _record(_req(conn, "POST",
+                        f"{conn.portal_base}/employees/{pa_employee_id}/risk-floor",
+                        json={"value": value}), "risk-floor")
 
 
 def set_inperson_flag(db, pa_employee_id: str, on: bool, reason=None) -> dict:
-    conn = resolve_conn(db)
-    return _req(conn, "POST",
-                f"{conn.portal_base}/employees/{pa_employee_id}/inperson-flag",
-                json={"on": on, "reason": reason})
+    conn = _conn(db)
+    return _record(_req(conn, "POST",
+                        f"{conn.portal_base}/employees/{pa_employee_id}/inperson-flag",
+                        json={"on": on, "reason": reason}), "inperson-flag")
 
 
 def test_connection(db) -> dict:

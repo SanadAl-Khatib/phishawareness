@@ -151,6 +151,9 @@ def _complete_onboarding(db, user) -> None:
     user.onboarded_at = _now()
     if user.status == m.STATUS_ONBOARDING:
         user.status = m.STATUS_ACTIVE
+    # saved first: whatever PhishAwareness answers next, the finished onboarding
+    # stays (the sync pushes a floor that did not arrive) - review SF-1
+    db.commit()
     # push the MODERATE baseline into PhishAwareness (audit M1: a failure is
     # logged and the sync pushes it later - _push_missing_floor)
     if user.pa_employee_id:
