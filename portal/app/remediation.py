@@ -117,15 +117,14 @@ def _onboarding_modules(db):
 
 
 # --- lifecycle: sign-up + onboarding ------------------------------------
-def on_activated(db, user, person: dict | None = None) -> None:
+def on_activated(db, user, person: dict) -> None:
     """A new account (its activation link was just used): link it to the
     roster record the activation was checked against (`person`, the
     PhishAwareness by-email signal - audit M1: never left unmapped) and
     assign the mandatory onboarding. The account cannot become 'active'
     until onboarding is complete. The roster is never written to (H3: the
     old sign-up called PhishAwareness's `ensure`). The caller commits."""
-    if person:
-        _apply_snapshot(user, person)
+    _apply_snapshot(user, person)
     for mod in _onboarding_modules(db):
         assign(db, user, mod, m.REASON_ONBOARDING)
     user.status = m.STATUS_ONBOARDING

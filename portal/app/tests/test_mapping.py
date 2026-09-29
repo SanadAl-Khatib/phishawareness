@@ -254,6 +254,17 @@ def test_more_than_half_off_the_roster_is_misbound(off, synced, misbound):
     assert rem.looks_misbound({"not_on_roster": off, "synced": synced}) is misbound
 
 
+def test_an_activation_always_names_its_roster_record():
+    """Review RF26 (code L4): on_activated(person=None) skipped the mapping -
+    an activation is always checked against a roster record, so it is
+    required."""
+    import inspect
+    param = inspect.signature(rem.on_activated).parameters["person"]
+    assert param.default is inspect.Parameter.empty
+    body = inspect.getsource(rem.on_activated)
+    assert "if person" not in body and "_apply_snapshot(user, person)" in body
+
+
 def test_the_profile_follows_the_roster(client, fake_pa):
     """The roster is the source of truth for who someone is (H3)."""
     make_employee(fake_pa, "ann@acme.test", full_name="Ann Archer", department="Finance")
