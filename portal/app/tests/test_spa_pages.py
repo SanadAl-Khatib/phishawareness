@@ -188,6 +188,50 @@ def test_a_used_link_updates_the_header_and_sign_out_forgets_the_address():
     assert re.search(r"return \{ authScreen,[^}]*\bforget\b", APP_JS)
 
 
+def test_the_typed_address_survives_a_switch_of_screen():
+    """RF24 (a11y L-1): Sign in -> Create account -> Forgot password lost the
+    address typed so far."""
+    screen = _plain_function("authScreen")
+    keep = screen.index("const typed=document.querySelector('#le,#re,#fe');")
+    assert keep < screen.index("if(typed) prefill=typed.value.trim();") < screen.index("innerHTML")
+
+
+@pytest.mark.parametrize("action,says", [("doLogin", "Signing in..."), ("doRegister", "Sending..."),
+                                         ("doForgot", "Sending..."), ("doLink", "Saving...")])
+def test_a_request_that_runs_is_announced(action, says):
+    """RF24 (a11y L-2): a screen reader heard nothing between the press and
+    the answer."""
+    body = _function(action)
+    assert body.index(f"App.say('{says}');") < body.index("await App.api(")
+
+
+def test_the_link_page_names_the_account_for_password_managers():
+    """RF24 (a11y L-3): a new password is saved under the right account only
+    when the page carries the account's address as a username field."""
+    page = _function("linkPage")
+    assert ('<input id="np-user" type="email" autocomplete="username" readonly '
+            'value="${App.esc(info.email)}">') in page
+    assert '<label for="np-user">' in page
+
+
+@pytest.mark.parametrize("where,title", [
+    ("landing", "title('');"), ("authScreen", "App.title(TITLES[tab]);"),
+    ("render", "App.title('My training');"),
+])
+def test_every_screen_has_its_own_title(where, title):
+    """RF24 (a11y L-4): the tab title never changed, so a screen reader user
+    could not tell the screens apart by it."""
+    assert title in _plain_function(where)
+
+
+def test_the_link_page_titles_say_what_the_link_is_for():
+    page = _function("linkPage")
+    assert "App.title(dead?'Link cannot be used':'Link not checked');" in page
+    assert "App.title(LINK_TITLES[info.purpose]||'Choose a password');" in page
+    helper = _plain_function("title")
+    assert "document.title" in helper and "Awareness & Remediation Portal" in helper
+
+
 def test_a_busy_button_refuses_more_clicks():
     assert "el.getAttribute('aria-disabled') === 'true'" in APP_JS
     assert "el.setAttribute('aria-disabled', 'true')" in APP_JS

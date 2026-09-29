@@ -73,6 +73,11 @@ const App = (() => {
     return false;
   }
 
+  // Each screen names itself in the tab title (review RF24).
+  function title(t){
+    document.title = t ? t+' - Awareness & Remediation Portal' : 'Awareness & Remediation Portal';
+  }
+
   // A new screen: the focus goes to its heading, so a screen reader reads it.
   function focusHeading(){
     const h=view().querySelector('h2');
@@ -96,7 +101,7 @@ const App = (() => {
   }
 
   function landing(){
-    state.mode=null; setChrome(); say('');
+    state.mode=null; setChrome(); say(''); title('');
     view().innerHTML = `
       <div class="choose">
         <div class="card" data-n="${NONCE}" data-act="App.enter" data-args='["employee"]'>
@@ -125,7 +130,7 @@ const App = (() => {
 
   function boot(){ if(Emp.takeLink()){ Emp.linkPage(); } else { landing(); } }
 
-  return { state, api, esc, toast, say, checkFields, focusHeading, view, setChrome, logout, landing,
+  return { state, api, esc, toast, say, checkFields, title, focusHeading, view, setChrome, logout, landing,
            enter, boot, K };
 })();
 
@@ -141,7 +146,10 @@ const Emp = (() => {
   const TITLES={login:'Sign in', register:'Create your account', forgot:'Forgot your password?'};
 
   function authScreen(tab='login'){
-    App.say('');
+    // the address typed so far goes to the next screen (review RF24)
+    const typed=document.querySelector('#le,#re,#fe');
+    if(typed) prefill=typed.value.trim();
+    App.say(''); App.title(TITLES[tab]);
     const tabs = tab==='forgot' ? '' : `
         <div class="tabs">
           <div class="tab ${tab==='login'?'active':''}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Sign in</div>
@@ -176,6 +184,7 @@ const Emp = (() => {
 
   async function doLogin(){
     prefill=$id('le').value.trim();
+    App.say('Signing in...');            // announced while it runs (RF24)
     try{
       const d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
       await finishAuth(d);
@@ -183,6 +192,7 @@ const Emp = (() => {
   }
   async function doRegister(){
     prefill=$id('re').value.trim();
+    App.say('Sending...');
     try{
       const d=await App.api('/api/portal/auth/register',{method:'POST',body:{email:prefill}});
       App.say(d.message);
@@ -190,6 +200,7 @@ const Emp = (() => {
   }
   async function doForgot(){
     prefill=$id('fe').value.trim();
+    App.say('Sending...');
     try{
       const d=await App.api('/api/portal/auth/forgot',{method:'POST',body:{email:prefill}});
       App.say(d.message);
@@ -229,6 +240,7 @@ const Emp = (() => {
       // network, too many tries, a server error) may pass - the same link
       // can be tried again (review RF19)
       const dead=failed.status===400;
+      App.title(dead?'Link cannot be used':'Link not checked');
       App.view().innerHTML = `
         <div class="card" style="max-width:440px;margin:6vh auto">
           <h2>${dead?'This link cannot be used':'The link could not be checked'}</h2>
@@ -241,8 +253,9 @@ const Emp = (() => {
     App.view().innerHTML = `
       <div class="card" style="max-width:440px;margin:6vh auto">
         <h2>${App.esc(LINK_TITLES[info.purpose]||'Choose a password')}</h2>
-        <p class="muted">For <b>${App.esc(info.email)}</b></p>
         <form data-n="${NONCE}" data-submit="Emp.doLink" novalidate>
+        <label for="np-user">Account</label>
+        <input id="np-user" type="email" autocomplete="username" readonly value="${App.esc(info.email)}">
         <label for="np1">New password</label>
         <input id="np1" type="password" autocomplete="new-password" required aria-describedby="np1-error np-problems np-hint">
         <p class="small field-error" id="np1-error"></p>
@@ -256,6 +269,7 @@ const Emp = (() => {
         </form>
       </div>`;
     prefill=info.email;
+    App.title(LINK_TITLES[info.purpose]||'Choose a password');
     App.focusHeading();
   }
   async function doLink(){
@@ -270,6 +284,7 @@ const Emp = (() => {
       p2.setAttribute('aria-invalid','true');
       App.say(mismatch.textContent,'alert'); p2.focus(); return;
     }
+    App.say('Saving...');
     try{
       const d=await App.api('/api/portal/account/link/complete',{method:'POST',body:{token:linkToken,password:pw}});
       linkToken=null; prefill=d.email;
@@ -315,6 +330,7 @@ const Emp = (() => {
   }
 
   function render(tab){
+    App.title('My training');
     stopTimer();   // leaving a lesson: its dwell timer must not keep beating
     const me=cache.me;
     App.view().innerHTML = `
