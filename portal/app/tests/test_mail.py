@@ -812,3 +812,72 @@ def test_startup_logs_the_mail_settings_and_shutdown_waits_for_queued_mail(monke
     with TestClient(app):
         assert said == [1] and waited == []
     assert waited and waited[0] > 0
+
+
+# --- /health: can this portal send account email? (review RF10) -----------------
+_GOOD_SMTP = {"SMTP_HOST": "smtp.corp.test",
+              "SMTP_FROM": "Awareness Portal <no-reply@corp.test>"}
+
+
+@pytest.mark.parametrize("env,changes,mail", [
+    ("development", {}, "outbox"),
+    ("production", {}, "unconfigured"),                               # no PORTAL_SMTP_HOST
+    ("production", _GOOD_SMTP, "ok"),
+    ("production", {**_GOOD_SMTP, "SMTP_FROM": "a@corp.test, b@corp.test"}, "unconfigured"),
+    ("production", {**_GOOD_SMTP, "SMTP_TLS": "none"}, "unconfigured"),  # not this machine
+    ("production", {**_GOOD_SMTP, "SMTP_TLS": "tls"}, "unconfigured"),
+    ("production", {**_GOOD_SMTP, "SMTP_CA_FILE": "no-such-ca.pem"}, "unconfigured"),
+    ("production", {**_GOOD_SMTP, "PORTAL_URL": "http://portal.corp.test"}, "unconfigured"),
+    ("development", {**_GOOD_SMTP, "PORTAL_URL": "http://localhost:8110"}, "ok"),
+])
+def test_health_says_whether_account_email_can_be_sent(monkeypatch, env, changes, mail):
+    """RF10 (review SF-4): /health answered "ok" for a production portal that
+    could not send a single activation or reset email. Only the verdict is
+    public - the startup log says why."""
+    monkeypatch.setattr(settings, "ENV", env)
+    for name, value in changes.items():
+        monkeypatch.setattr(settings, name, value)
+    body = TestClient(app).get("/health").json()
+    assert body["mail"] == mail
+    assert body["status"] == ("degraded" if mail == "unconfigured" else "ok")
+    assert "corp.test" not in str(body) and "PORTAL_" not in str(body)
+
+
+def test_the_mail_check_is_worked_out_once_per_settings(monkeypatch):
+    """/health is public and unthrottled: a TLS context reads the CA store
+    (~35 ms), so it is built once per settings, not on every request."""
+    from types import SimpleNamespace
+    made = []
+    real = ssl.create_default_context
+    monkeypatch.setattr(mailer, "ssl", SimpleNamespace(
+        create_default_context=lambda **k: made.append(k) or real(**k),
+        SSLContext=ssl.SSLContext))
+    monkeypatch.setattr(mailer, "_memo", None)
+    monkeypatch.setattr(settings, "ENV", "production")
+    for name, value in _GOOD_SMTP.items():
+        monkeypatch.setattr(settings, name, value)
+    client = TestClient(app)
+    assert [client.get("/health").json()["mail"] for _ in range(3)] == ["ok"] * 3
+    assert len(made) == 1
+    monkeypatch.setattr(settings, "SMTP_FROM", "not an address")      # new settings
+    assert client.get("/health").json()["mail"] == "unconfigured"
+
+
+@pytest.mark.parametrize("env,url,name,value", [
+    ("development", "http://localhost:8110", "ENV", "production"),
+    ("production", "https://portal.corp.test", "SMTP_HOST", ""),
+    ("production", "https://portal.corp.test", "SMTP_TLS", "tls"),
+    ("production", "https://portal.corp.test", "SMTP_CA_FILE", "no-such-ca.pem"),
+    ("production", "https://portal.corp.test", "SMTP_FROM", "not an address"),
+    ("production", "https://portal.corp.test", "PORTAL_URL", "http://portal.corp.test"),
+])
+def test_a_changed_setting_is_checked_again(monkeypatch, env, url, name, value):
+    """Every setting the mail check reads is part of what it is remembered for."""
+    monkeypatch.setattr(mailer, "_memo", None)
+    monkeypatch.setattr(settings, "ENV", env)
+    monkeypatch.setattr(settings, "PORTAL_URL", url)
+    for setting, good in _GOOD_SMTP.items():
+        monkeypatch.setattr(settings, setting, good)
+    assert mailer.status() == "ok"
+    monkeypatch.setattr(settings, name, value)
+    assert mailer.status() == "unconfigured"

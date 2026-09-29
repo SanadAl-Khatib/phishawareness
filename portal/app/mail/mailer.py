@@ -286,6 +286,37 @@ def wait_until_sent(timeout: float = 30) -> bool:
     return True
 
 
+_memo: tuple | None = None       # (settings it was worked out for, status)
+
+
+def status() -> str:
+    """For /health (review SF-4): "ok" (the SMTP settings can be used),
+    "outbox" (development: the dev outbox) or "unconfigured" (this portal
+    cannot send account email - the startup log says why). Worked out once
+    per settings: a TLS context reads the CA store (~35 ms) and /health is
+    public. A CA file changed on disk is seen after a restart."""
+    global _memo
+    key = (settings.ENV, settings.SMTP_HOST, settings.SMTP_TLS, settings.SMTP_CA_FILE,
+           settings.SMTP_FROM, settings.PORTAL_URL)
+    memo = _memo
+    if memo is None or memo[0] != key:
+        memo = _memo = (key, _status())
+    return memo[1]
+
+
+def _status() -> str:
+    try:
+        if _transport() == "outbox":
+            return "outbox"
+        _smtp_settings()
+        _sender()
+    except MailNotConfigured:
+        return "unconfigured"
+    if not settings.is_development() and not settings.PORTAL_URL.lower().startswith("https://"):
+        return "unconfigured"          # every account link would be refused
+    return "ok"
+
+
 def log_configuration() -> None:
     """One startup line saying where account email goes (never the password)."""
     try:

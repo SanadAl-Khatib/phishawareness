@@ -30,6 +30,7 @@ from app.config import settings
 from app.crypto import ensure_secrets_encrypted
 from app.db import SessionLocal, init_db
 from app.logging_config import configure_logging
+from app.mail import mailer
 from app.mail.mailer import log_configuration as log_mail_configuration
 from app.mail.mailer import wait_until_sent as wait_for_queued_mail
 from app.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
@@ -150,9 +151,11 @@ app.add_middleware(
 def health():
     # password_check: "unavailable" = the bundled list cannot be used (no password
     # can be set - the log says why); "loading" only just after a start
-    check = passwords.status()
-    out = {"status": "degraded" if check == "unavailable" else "ok",
-           "service": settings.APP_NAME, "version": settings.VERSION, "password_check": check}
+    # mail: "unconfigured" = no activation or reset email can be sent (review SF-4)
+    check, mail = passwords.status(), mailer.status()
+    out = {"status": "degraded" if check == "unavailable" or mail == "unconfigured" else "ok",
+           "service": settings.APP_NAME, "version": settings.VERSION, "password_check": check,
+           "mail": mail}
     if settings.AUTO_SYNC_SECONDS > 0 or _last_sync["last_run"]:
         # time and outcome only - no counts on a public endpoint
         out["auto_sync"] = {"last_run": _last_sync["last_run"], "ok": _last_sync["ok"]}
