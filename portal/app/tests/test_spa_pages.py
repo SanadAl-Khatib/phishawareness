@@ -7,12 +7,58 @@ from pathlib import Path
 STATIC = Path(__file__).resolve().parents[1] / "static"
 APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
 INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
+STYLES = (STATIC / "styles.css").read_text(encoding="utf-8")
 
 
 def _function(name):
     m = re.search(r"async function " + name + r"\(\)\{(.*?)\n  \}", APP_JS, re.S)
     assert m, name
     return m.group(1)
+
+
+def _plain_function(name):
+    m = re.search(r"\n  function " + name + r"\([^)]*\)\{(.*?)\n  \}", APP_JS, re.S)
+    assert m, name
+    return m.group(1)
+
+
+def _rules_for(selector_part):
+    """Every CSS rule whose selector mentions `selector_part`: (selector, body)."""
+    css = re.sub(r"/\*.*?\*/", "", STYLES, flags=re.S)
+    return [(s.strip(), b.replace(" ", "")) for s, b in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+            if selector_part in s]
+
+
+def test_live_regions_stay_in_the_accessibility_tree_while_empty():
+    """RF1 (a11y H-1): display:none or visibility:hidden takes a region out of
+    the accessibility tree, and a message put into a region that appears with
+    it is often not announced - empty regions collapse, the toast only fades."""
+    for part in (".notice", ".toast"):
+        rules = _rules_for(part)
+        assert rules, part
+        for selector, body in rules:
+            assert "display:none" not in body and "visibility:hidden" not in body, selector
+    assert "padding:0" in dict(_rules_for(".notice:empty"))[".notice:empty"]
+    off = dict(_rules_for(".toast.off"))[".toast.off"]
+    assert "opacity:0" in off and "pointer-events:none" in off
+    toast_div = re.search(r'<div id="toast"[^>]*>', INDEX).group(0)
+    assert 'class="toast off"' in toast_div and 'role="status"' in toast_div
+    body = _plain_function("toast")
+    assert "'hidden'" not in body and "classList.add('off')" in body
+
+
+def test_a_repeated_message_is_announced_again():
+    """RF1 (a11y M-2): the regions are emptied first and the message is set a
+    moment later, so the same sentence twice is announced twice; a newer
+    message (or a clear) cancels one that is still waiting."""
+    body = _plain_function("say")
+    cancel = body.index("clearTimeout(sayLater)")
+    empty = max(body.index("$('say').textContent=''"), body.index("$('oops').textContent=''"))
+    later = body.index("sayLater=setTimeout(")
+    assert cancel < empty < later
+    assert "$(kind==='alert'?'oops':'say').textContent=text; },100)" in body[later:]
+    toast = _plain_function("toast")
+    assert toast.index("t.textContent=''") < toast.index("t._s=setTimeout(()=>{ t.textContent=msg;")
 
 
 def test_sign_up_sends_only_an_address():

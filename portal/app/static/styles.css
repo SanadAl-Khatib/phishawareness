@@ -116,7 +116,9 @@ tr:hover td{background:rgba(123,139,255,.05)}
 .notice{border-radius:var(--radius);padding:12px 16px;margin:12px auto 0;max-width:440px;
   border:1px solid rgba(123,139,255,.4);background:rgba(123,139,255,.10)}
 .notice.bad{border-color:rgba(255,107,107,.5);background:rgba(255,107,107,.10)}
-.notice:empty{display:none}
+/* empty live regions collapse but stay in the accessibility tree (RF1) */
+.notice:empty{padding:0;margin:0;border:0}
+.toast.off{opacity:0;pointer-events:none}
 .problems{margin:8px 0 0 18px;padding:0}
 [aria-disabled="true"]{opacity:.6;cursor:progress}
 button.linkish{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline}

@@ -13,9 +13,14 @@ const App = (() => {
   function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g,c=>(
     {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
+  // The toast is a persistent live region too: it only fades (display:none would
+  // take it out of the accessibility tree) and, like say(), gets its text a
+  // moment after it was emptied.
   function toast(msg, ms=2600){
-    const t=$('toast'); t.textContent=msg; t.classList.remove('hidden');
-    clearTimeout(t._h); t._h=setTimeout(()=>t.classList.add('hidden'),ms);
+    const t=$('toast'); clearTimeout(t._h); clearTimeout(t._s);
+    t.classList.add('off'); t.textContent='';
+    t._s=setTimeout(()=>{ t.textContent=msg; t.classList.remove('off'); },100);
+    t._h=setTimeout(()=>{ t.classList.add('off'); t.textContent=''; },100+ms);
   }
 
   async function api(path, {method='GET', body=null, token=null, form=null}={}){
@@ -38,10 +43,14 @@ const App = (() => {
   }
 
   // Messages go into the page's persistent live regions (announced because
-  // only their text changes); a new message replaces the old ones.
+  // only their text changes); a new message replaces the old ones. Both are
+  // emptied first and the message is set a moment later, so the same sentence
+  // twice is announced twice; a newer message (or a clear) cancels a waiting one.
+  let sayLater=null;
   function say(text, kind='status'){
-    $('say').textContent = kind==='status' ? (text||'') : '';
-    $('oops').textContent = kind==='alert' ? (text||'') : '';
+    clearTimeout(sayLater);
+    $('say').textContent=''; $('oops').textContent='';
+    if(text){ sayLater=setTimeout(()=>{ $(kind==='alert'?'oops':'say').textContent=text; },100); }
   }
 
   // A new screen: the focus goes to its heading, so a screen reader reads it.
