@@ -35,7 +35,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func
+from sqlalchemy import delete, func
 
 from app import models as m
 from app import pa_client as pa
@@ -192,18 +192,15 @@ def _handle_forgot(email: str) -> None:
         if user is None or user.status == m.STATUS_DEPARTED:
             log.info("forgot password: %s has no open account - nothing sent", mask(address))
             return
-        if user.confirmed_at is None:        # made before 5c: confirm it instead (Q1)
-            user_id, conn = user.id, pa.resolve_conn(db)
-        else:
-            token, _ = links.issue(db, address, m.LINK_RESET, user_id=user.id, now=now)
-            db.commit()
-            user_id = conn = None
-    if conn is not None:
+        user_id, confirmed = user.id, user.confirmed_at is not None
+        conn = None if confirmed else pa.resolve_conn(db)
+    if not confirmed:                        # made before 5c: confirm it instead (Q1)
         _link_for_roster_person(address, user_id, conn, now, what="forgot password",
                                 reason="request")
         return
-    mailer.enqueue(templates.password_reset(address, link=links.url(token),
-                                            expires_hours=links.TTL_HOURS[m.LINK_RESET]))
+    _issue_and_send(address, m.LINK_RESET, user_id=user_id, now=now, what="forgot password",
+                    build=lambda link, hours: templates.password_reset(
+                        address, link=link, expires_hours=hours))
 
 
 def _link_for_roster_person(address: str, user_id: str | None, conn, now: datetime, *,
@@ -224,17 +221,40 @@ def _link_for_roster_person(address: str, user_id: str | None, conn, now: dateti
     if person.get("active") is not True:     # only a clear yes (review CR L1)
         log.info("%s: %s is not an active roster record - nothing sent", what, mask(address))
         return
-    purpose = m.LINK_CONFIRM if user_id else m.LINK_ACTIVATION
-    with SessionLocal() as db:
-        token, _ = links.issue(db, address, purpose, user_id=user_id, now=now)
-        db.commit()
-    link, hours = links.url(token), links.TTL_HOURS[purpose]
     if user_id:
-        mail = templates.address_confirmation(address, link=link, expires_hours=hours,
-                                              reason=reason)
+        _issue_and_send(address, m.LINK_CONFIRM, user_id=user_id, now=now, what=what,
+                        build=lambda link, hours: templates.address_confirmation(
+                            address, link=link, expires_hours=hours, reason=reason))
     else:
-        mail = templates.activation(address, link=link, expires_hours=hours)
-    mailer.enqueue(mail)
+        _issue_and_send(address, m.LINK_ACTIVATION, user_id=None, now=now, what=what,
+                        build=lambda link, hours: templates.activation(
+                            address, link=link, expires_hours=hours))
+
+
+def _issue_and_send(address: str, purpose: str, *, user_id: str | None, now: datetime,
+                    what: str, build) -> None:
+    """Issue a link and hand its email to the mailer (review SF-5). The email
+    is built BEFORE the link is committed: a PORTAL_URL the mailer refuses
+    keeps no link. A link whose email cannot even be queued is taken back -
+    nobody has it, and it would count against the hourly limit."""
+    with SessionLocal() as db:
+        token, link = links.issue(db, address, purpose, user_id=user_id, now=now)
+        try:
+            mail = build(links.url(token), links.TTL_HOURS[purpose])
+        except InvalidMail as exc:
+            db.rollback()
+            log.error("%s: no %s email for %s - %s; check PORTAL_URL", what, purpose,
+                      mask(address), exc)
+            return
+        db.commit()
+        link_id = link.id
+    if mailer.enqueue(mail):
+        return
+    with SessionLocal() as db:
+        db.execute(delete(m.AccountLink).where(m.AccountLink.id == link_id))
+        db.commit()
+    log.error("%s: the %s email for %s could not be queued - its link was taken back; "
+              "the person can ask again", what, purpose, mask(address))
 
 
 def _notice(address: str, now: datetime) -> None:

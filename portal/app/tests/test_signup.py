@@ -8,6 +8,7 @@ the background: an ACTIVE person on the organisation's roster gets an
 activation link by email (the account itself is made when it is used), an
 existing account gets a link-free notice, anyone else gets nothing.
 """
+import queue
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -289,3 +290,36 @@ def test_an_address_no_account_can_have_is_not_written_to_the_log(client, fake_p
     monkeypatch.setattr(signup.log, "info", lambda *a, **k: logged.append(a[0] % a[1:]))
     _sign_up(client, "ann@acme" + chr(13) + chr(10) + "2026-09-29 WARNING forged")
     assert logged == ["sign-up: an address no account can have - ignored"]
+
+
+
+class _FullQueue(queue.Queue):
+    def put_nowait(self, item):
+        raise queue.Full
+
+
+@pytest.mark.parametrize("failure", ["cannot build", "queue full"])
+@pytest.mark.parametrize("job", ["sign-up", "forgot password"])
+def test_a_link_whose_email_cannot_go_is_not_kept(client, fake_pa, monkeypatch, job, failure):
+    """Review RF17 (silent-failure SF-5): the link was committed before its
+    email was built or queued - a PORTAL_URL the mailer refuses (or a full
+    mail queue) left a link nobody received, counted against the hourly
+    limit, and nothing said why."""
+    if job == "sign-up":
+        on_roster(fake_pa, "ann@acme.test")
+    else:
+        make_employee(fake_pa, "ann@acme.test")
+    if failure == "cannot build":        # production refuses a non-https link
+        monkeypatch.setattr(settings, "ENV", "production")
+        monkeypatch.setattr(settings, "PORTAL_URL", "http://portal.example.test")
+    else:
+        monkeypatch.setattr(mailer, "_queue", _FullQueue())
+    errors = []
+    monkeypatch.setattr(signup.log, "error", lambda *a, **k: errors.append(a[0] % a[1:]))
+    path = "/api/portal/auth/register" if job == "sign-up" else "/api/portal/auth/forgot"
+    assert client.post(path, json={"email": "ann@acme.test"}).status_code == 202
+    assert signup.wait_until_done(10)
+    assert _links() == []                                    # nothing kept, nothing counted
+    assert len(errors) == 1 and errors[0].startswith(job + ": ")
+    assert "ann@" not in errors[0]
+    assert ("PORTAL_URL" in errors[0]) == (failure == "cannot build")
