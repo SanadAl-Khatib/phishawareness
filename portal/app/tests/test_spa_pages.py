@@ -263,7 +263,7 @@ def test_a_dashboard_that_did_not_load_says_so():
     failed = body[body.index("}catch(e){"):body.index("render(tab);")]
     assert "App.logout(); return false;" in failed                   # a 401: signed out
     for part in ("App.title('Training not loaded');", "<h2>Your training could not be loaded</h2>",
-                 'data-act="Emp.dashboard">Try again</button>',
+                 """data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>""",
                  "App.focusHeading();",
                  "App.say(e.message,'alert');", "return false;"):
         assert part in failed, part
@@ -325,6 +325,14 @@ def test_old_messages_do_not_follow_the_person_around_the_dashboard():
     assert render.index("App.say('');") < render.index("App.view().innerHTML")
     finish = _function("finishAuth")
     assert finish.index("await dashboard()") < finish.index("App.say('Signed in.');")
+
+
+def test_a_dashboard_retry_lands_on_the_tab_asked_for():
+    """Final review #2: "Try again" on the error card called dashboard() with
+    no tab (a failed Policies load came back as Training) and nothing moved
+    the focus when it worked - the button it was on was gone."""
+    assert "if(await dashboard(tab)) App.focusHeading();" in _function("retry")
+    assert re.search(r"return \{ authScreen,[^}]*\bretry\b", APP_JS)
 
 
 def test_a_busy_button_refuses_more_clicks():

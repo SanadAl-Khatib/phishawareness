@@ -336,7 +336,7 @@ const Emp = (() => {
         <div class="card" style="max-width:440px;margin:6vh auto">
           <h2>Your training could not be loaded</h2>
           <p>${App.esc(e.message)}</p>
-          <button class="primary" data-n="${NONCE}" data-act="Emp.dashboard">Try again</button>
+          <button class="primary" data-n="${NONCE}" data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>
         </div>`;
       App.focusHeading(); App.say(e.message,'alert');
       return false;
@@ -524,8 +524,12 @@ const Emp = (() => {
     }catch(e){ App.toast(e.message); }
   }
 
+  // "Try again" on the error card: the tab it was asked for, and the focus on
+  // the dashboard's heading once it loads (final review #2)
+  async function retry(tab='training'){ if(await dashboard(tab)) App.focusHeading(); }
+
   return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget,
-           dashboard, render, openModule, submitExam, ackPolicy, showHistory };
+           dashboard, retry, render, openModule, submitExam, ackPolicy, showHistory };
 })();
 
 
