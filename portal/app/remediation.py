@@ -22,6 +22,7 @@ from app import models as m
 from app import pa_client as pa
 from app import ticket
 from app.config import settings
+from app.logging_config import one_line
 from app.mail.mailer import mask
 
 log = logging.getLogger(__name__)
@@ -258,7 +259,7 @@ def _escalate_inperson(db, user, days: int, pa_flagged: bool = False) -> bool:
     sent = ticket.raise_inperson_ticket(db, user, days, reason)
     if not sent.get("ok") and not sent.get("disabled"):
         log.warning("in-person escalation of %s postponed: the ticket failed (%s)",
-                    mask(user.email), sent.get("response") or sent.get("reason"))
+                    mask(user.email), one_line(sent.get("response") or sent.get("reason")))
         return False
     user.inperson_escalated = True
     user.status = m.STATUS_FLAGGED

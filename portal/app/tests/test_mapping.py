@@ -285,6 +285,25 @@ def test_an_empty_answer_leaves_the_account_as_it_was(client, fake_pa, monkeypat
     assert user.inperson_escalated and user.status == m.STATUS_FLAGGED
 
 
+def test_a_webhook_answer_cannot_forge_a_log_line(client, fake_pa, monkeypatch):
+    """Re-review RR3 (security LOW): the ticket-failure line printed the
+    webhook's raw response body (line breaks included)."""
+    make_employee(fake_pa, "ann@acme.test")
+    body = "Bad Request" + chr(13) + chr(10) + "2026-09-29 12:00:00 INFO forged line" + "x" * 400
+    monkeypatch.setattr(rem.ticket, "raise_inperson_ticket",
+                        lambda db, user, days, reason: {"ok": False, "response": body})
+    warned = []
+    monkeypatch.setattr(rem.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
+    db = dbm.SessionLocal()
+    try:
+        user = db.query(m.PortalUser).filter_by(email="ann@acme.test").one()
+        assert rem._escalate_inperson(db, user, 40, pa_flagged=True) is False
+    finally:
+        db.close()
+    assert len(warned) == 1 and "Bad Request??2026" in warned[0]
+    assert all(c.isprintable() for c in warned[0]) and len(warned[0]) < 300
+
+
 def test_the_profile_follows_the_roster(client, fake_pa):
     """The roster is the source of truth for who someone is (H3)."""
     make_employee(fake_pa, "ann@acme.test", full_name="Ann Archer", department="Finance")

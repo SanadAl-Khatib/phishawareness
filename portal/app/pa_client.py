@@ -14,6 +14,7 @@ import httpx
 
 from app import models as m
 from app.config import settings
+from app.logging_config import one_line
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ def describe(exc: PAError) -> str:
         text = f"unusable answer: {exc.detail or exc}"
     else:
         text = f"HTTP {exc.status}" + (f": {exc.detail}" if exc.detail else "")
-    return "".join(c if c.isprintable() else "?" for c in text)[:200]
+    return one_line(text)
 
 
 def not_on_roster(exc: PAError) -> bool:

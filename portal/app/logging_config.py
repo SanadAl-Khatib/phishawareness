@@ -14,6 +14,13 @@ LOGGER_NAME = "app"
 _FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
 
 
+def one_line(text, limit: int = 200) -> str:
+    """Text from outside (a server's answer, a webhook's body) made safe for a
+    log line: printable characters only - a line break cannot forge the next
+    line - and at most `limit` of them (re-review RR3)."""
+    return "".join(c if c.isprintable() else "?" for c in str(text))[:limit]
+
+
 def configure_logging() -> logging.Logger:
     """Install the portal's log handler. Idempotent: the test suite imports
     the app repeatedly in one process."""
