@@ -91,6 +91,7 @@ const App = (() => {
   function logout(){
     if(state.mode==='employee'){ localStorage.removeItem(K.emp); state.empToken=null; state.empUser=null; }
     else if(state.mode==='admin'){ localStorage.removeItem(K.adm); localStorage.removeItem(K.admMeta); state.adminToken=null; state.admin=null; }
+    Emp.forget();
     state.mode=null; setChrome(); landing();
   }
 
@@ -220,15 +221,20 @@ const Emp = (() => {
   }
   async function linkPage(){
     App.state.mode='employee'; App.setChrome(); App.say('');
-    let info=null, problem='';
+    let info=null, failed=null;
     try{ info=await App.api('/api/portal/account/link/inspect',{method:'POST',body:{token:linkToken}}); }
-    catch(e){ problem=e.message; }
+    catch(e){ failed=e; }
     if(!info){
+      // only a 400 means the link itself is no good; anything else (no
+      // network, too many tries, a server error) may pass - the same link
+      // can be tried again (review RF19)
+      const dead=failed.status===400;
       App.view().innerHTML = `
         <div class="card" style="max-width:440px;margin:6vh auto">
-          <h2>This link cannot be used</h2>
-          <p>${App.esc(problem)}</p>
-          <button class="primary" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Go to sign in</button>
+          <h2>${dead?'This link cannot be used':'The link could not be checked'}</h2>
+          <p>${App.esc(failed.message)}</p>
+          ${dead?'':`<button class="primary" data-n="${NONCE}" data-act="Emp.linkPage">Try again</button> `}
+          <button class="${dead?'primary':'ghost'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Go to sign in</button>
         </div>`;
       App.focusHeading(); return;
     }
@@ -269,6 +275,7 @@ const Emp = (() => {
       linkToken=null; prefill=d.email;
       // a link wins over an open session: whoever was signed in here is signed out
       localStorage.removeItem(App.K.emp); App.state.empToken=null; App.state.empUser=null;
+      App.setChrome();                 // the header no longer names them (RF19)
       authScreen('login');
       App.say('Your password is set - sign in with it.');
     }catch(e){
@@ -281,6 +288,9 @@ const Emp = (() => {
     }
   }
   const $id=(i)=>document.getElementById(i);
+  // a sign-out leaves nothing typed here for the next person at this
+  // computer: the address and any link not used yet (review RF19)
+  function forget(){ prefill=''; linkToken=null; }
 
 
   let cache={me:null,assignments:[],policies:[]};
@@ -474,7 +484,7 @@ const Emp = (() => {
     }catch(e){ App.toast(e.message); }
   }
 
-  return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink,
+  return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget,
            dashboard, render, openModule, submitExam, ackPolicy, showHistory };
 })();
 

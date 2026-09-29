@@ -163,6 +163,31 @@ def test_the_way_back_is_a_real_button():
     assert "Back to sign in" in screen and "Back to the start page" in screen
 
 
+def test_only_a_refused_link_is_called_unusable():
+    """RF19 (silent-failure SF-7): any failure to check the link - no network,
+    too many tries, a server error - said "This link cannot be used", and the
+    person threw away a link that still works. Only a 400 means that; anything
+    else offers "Try again" with the same link."""
+    page = _function("linkPage")
+    assert "const dead=failed.status===400;" in page
+    assert "${dead?'This link cannot be used':'The link could not be checked'}" in page
+    assert re.search(r"\$\{dead\?'':`<button class=\"primary\" data-n=\"\$\{NONCE\}\" "
+                     r"data-act=\"Emp.linkPage\">Try again</button>", page)
+
+
+def test_a_used_link_updates_the_header_and_sign_out_forgets_the_address():
+    """RF19 (code L2): after a link signed the old session out, the header still
+    named that person; a sign-out left the last address typed in the form for
+    the next person at this computer."""
+    body = _function("doLink")
+    cleared = body.index("App.state.empToken=null; App.state.empUser=null;")
+    assert cleared < body.index("App.setChrome();") < body.index("authScreen('login');")
+    assert "Emp.forget();" in _plain_function("logout")
+    forget = _plain_function("forget")
+    assert "prefill='';" in forget and "linkToken=null;" in forget
+    assert re.search(r"return \{ authScreen,[^}]*\bforget\b", APP_JS)
+
+
 def test_a_busy_button_refuses_more_clicks():
     assert "el.getAttribute('aria-disabled') === 'true'" in APP_JS
     assert "el.setAttribute('aria-disabled', 'true')" in APP_JS
