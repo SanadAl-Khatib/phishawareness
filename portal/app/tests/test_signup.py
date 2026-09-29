@@ -278,3 +278,14 @@ def test_only_a_clear_yes_gets_a_link(client, fake_pa, value):
         person["active"] = value
     _sign_up(client, "ann@acme.test")
     assert _links() == [] and _mail() == []
+
+
+
+def test_an_address_no_account_can_have_is_not_written_to_the_log(client, fake_pa,
+                                                                  monkeypatch):
+    """Review RF16 (security S2): it was logged "masked" - but the mask kept
+    everything after the @, line breaks included."""
+    logged = []
+    monkeypatch.setattr(signup.log, "info", lambda *a, **k: logged.append(a[0] % a[1:]))
+    _sign_up(client, "ann@acme" + chr(13) + chr(10) + "2026-09-29 WARNING forged")
+    assert logged == ["sign-up: an address no account can have - ignored"]

@@ -126,7 +126,8 @@ def _address(email: str, what: str) -> str | None:
         if len(address) > 200:                       # the column
             raise InvalidMail("too long")
     except InvalidMail:
-        log.info("%s: %s is not an address an account can have - ignored", what, mask(address))
+        # not even masked: it is not an address, and it may be built to forge log lines
+        log.info("%s: an address no account can have - ignored", what)
         return None
     return address
 

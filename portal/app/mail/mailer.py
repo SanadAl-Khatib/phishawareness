@@ -104,9 +104,15 @@ def _check_subject(value: str) -> str:
     return value
 
 
+# what an address may contain (RFC 5322 atext, dots, @); anything else is dropped
+_NOT_IN_AN_ADDRESS = re.compile("[^A-Za-z0-9.!#$%&'*+/=?^_`{|}~@-]")
+
+
 def _mask(address: str) -> str:
-    """For logs: n***@corp.test."""
-    local, _, domain = str(address).rpartition("@")
+    """For logs: n***@corp.test. Only characters an address can have, at most
+    200: a crafted "address" cannot break a log line or forge the next one
+    (review S2)."""
+    local, _, domain = _NOT_IN_AN_ADDRESS.sub("", str(address))[:200].rpartition("@")
     return f"{local[:1]}***@{domain}" if local else "***"
 
 

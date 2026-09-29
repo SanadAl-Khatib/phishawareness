@@ -881,3 +881,22 @@ def test_a_changed_setting_is_checked_again(monkeypatch, env, url, name, value):
     assert mailer.status() == "ok"
     monkeypatch.setattr(settings, name, value)
     assert mailer.status() == "unconfigured"
+
+
+@pytest.mark.parametrize("address", [
+    "ann@acme.test" + chr(13) + chr(10) + "2026-09-29 WARNING forged",
+    "a b@c d.test",
+    "ann@acme.test" + chr(27) + "[31m",
+    chr(0x2028) + "@x.test",
+    "a@" + "b" * 500,
+])
+def test_a_masked_address_is_one_plain_word(address):
+    """Review RF16 (security S2): mask() kept everything after the @, so a
+    crafted address could break a log line and forge the next one."""
+    out = mailer.mask(address)
+    assert out.isascii() and all(c.isprintable() and not c.isspace() for c in out)
+    assert len(out) <= 210
+
+
+def test_a_real_address_is_masked_as_before():
+    assert mailer.mask("ann.archer@acme.test") == "a***@acme.test"
