@@ -100,6 +100,22 @@ def test_no_floor_is_pushed_before_onboarding_is_done(client, fake_pa):
     assert fake_pa.emps["ann@acme.test"]["risk_floor"] is None
 
 
+def test_an_unconfirmed_account_never_pushes_a_floor(client, fake_pa):
+    """RF6 (review S3): an account made before 5c may have been made by
+    someone else with this address (audit H3) - until the address is
+    confirmed, its onboarding must not set a floor on the real person's
+    PhishAwareness record."""
+    from datetime import datetime, timezone
+    make_employee(fake_pa, "old@acme.test")
+    _set("old@acme.test", onboarded_at=datetime.now(timezone.utc), confirmed_at=None)
+    res, _ = _sync_one("old@acme.test")
+    assert fake_pa.emps["old@acme.test"]["risk_floor"] is None
+    assert not {"floor_pushed", "floor_pending"} & set(res["actions"])
+    _set("old@acme.test", confirmed_at=datetime.now(timezone.utc))
+    res, _ = _sync_one("old@acme.test")
+    assert "floor_pushed" in res["actions"]                  # confirmed: pushed
+
+
 def test_the_profile_follows_the_roster(client, fake_pa):
     """The roster is the source of truth for who someone is (H3)."""
     make_employee(fake_pa, "ann@acme.test", full_name="Ann Archer", department="Finance")

@@ -374,8 +374,12 @@ def _follow_roster(user, sig: dict) -> None:
 def _push_missing_floor(db, user, sig: dict, res: dict) -> None:
     """Audit M1: the onboarding floor push may have failed (PhishAwareness
     unreachable at that moment). Only the portal sets a floor, so an
-    onboarded person without one in PhishAwareness is one to push again."""
+    onboarded person without one in PhishAwareness is one to push again -
+    but never for an account whose address is not confirmed: it may have been
+    made by someone else with this address (audit H3, review S3)."""
     if not (user.onboarded_at and user.pa_employee_id) or sig.get("risk_floor") is not None:
+        return
+    if user.confirmed_at is None:
         return
     try:
         _apply_snapshot(user, pa.set_risk_floor(db, user.pa_employee_id, onboarding_floor(db)))
