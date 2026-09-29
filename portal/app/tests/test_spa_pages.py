@@ -306,6 +306,13 @@ def test_checking_a_link_is_announced_and_so_is_why_it_failed():
     assert tail.index("App.focusHeading();") < tail.index("App.say(failed.message,'alert'); return;")
 
 
+def test_a_read_only_field_does_not_look_editable():
+    """Re-review A6 (a11y LOW): the link page's Account field looked like one
+    to type in; typing did nothing."""
+    rule = dict(_rules_for("input[readonly]"))["input[readonly]"]
+    assert "background:transparent" in rule and "border-style:dashed" in rule
+
+
 def test_a_busy_button_refuses_more_clicks():
     assert "el.getAttribute('aria-disabled') === 'true'" in APP_JS
     assert "el.setAttribute('aria-disabled', 'true')" in APP_JS
