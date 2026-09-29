@@ -300,3 +300,47 @@ def test_only_a_clear_yes_counts_as_on_the_staff_list(client, fake_pa, value):
     token = _issue("ann@acme.test")
     assert client.post(COMPLETE, json={"token": token, "password": NEW}).status_code == 403
     assert _user("ann@acme.test") is None
+
+
+# --- the organisation's name (review RF15) --------------------------------------
+@pytest.mark.parametrize("purpose", [m.LINK_ACTIVATION, m.LINK_CONFIRM, m.LINK_RESET])
+def test_the_organisation_name_is_not_a_password(client, fake_pa, purpose):
+    """RF15 (security S4): the rule "not your organisation's name" never ran in
+    the portal - it did not know the name. PhishAwareness now says it, and
+    every link asks the roster at use (a reset too)."""
+    if purpose == m.LINK_ACTIVATION:
+        person, uid = on_roster(fake_pa, "ann@acme.test"), None
+    else:
+        uid = make_employee(fake_pa, "ann@acme.test")
+        person = fake_pa.emps["ann@acme.test"]
+        if purpose == m.LINK_CONFIRM:
+            _set(uid, confirmed_at=None)
+    person["organisation"] = "Northwind Trading"
+    token = _issue("ann@acme.test", purpose, user_id=uid)
+    r = client.post(COMPLETE, json={"token": token, "password": "Northwind-Lantern-Quarry-58"})
+    assert r.status_code == 422 and passwords.ORG in r.json()["detail"]["password"]
+    assert client.post(COMPLETE, json={"token": token, "password": NEW}).status_code == 200
+
+
+def test_a_reset_is_refused_to_someone_who_left_the_roster(client, fake_pa):
+    uid = make_employee(fake_pa, "ann@acme.test")
+    token = _issue("ann@acme.test", m.LINK_RESET, user_id=uid)
+    fake_pa.emps["ann@acme.test"]["active"] = False
+    r = client.post(COMPLETE, json={"token": token, "password": NEW})
+    assert r.status_code == 403 and "staff list" in r.json()["detail"]
+
+
+def test_a_reset_waits_for_an_unreachable_roster(client, fake_pa, monkeypatch):
+    uid = make_employee(fake_pa, "ann@acme.test")
+    token = _issue("ann@acme.test", m.LINK_RESET, user_id=uid)
+
+    asked = []
+
+    def down(conn, email):
+        asked.append(conn)
+        raise pa.PAError("GET -> 503", status=503)
+    monkeypatch.setattr(pa, "get_by_email", down)
+    r = client.post(COMPLETE, json={"token": token, "password": NEW})
+    assert r.status_code == 503 and "try again" in r.json()["detail"]
+    assert len(asked) == 1 and isinstance(asked[0], pa.PAConn)     # a real connection
+    assert client.post(INSPECT, json={"token": token}).status_code == 200    # link kept

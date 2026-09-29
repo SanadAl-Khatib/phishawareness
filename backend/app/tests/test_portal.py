@@ -151,6 +151,23 @@ def test_portal_list_and_by_email(client):
                       params={"email": "nobody@nowhere.test"}).status_code == 404
 
 
+def test_the_signal_names_the_organisation(client):
+    """5c review RF15 (security S4): the portal's password rule "not the
+    organisation's name" never ran - the portal did not know the name."""
+    from app.db import models as m
+    body = _seed(client)
+    tid = body["tenant_id"]
+    tok = _portal_token(client, tid, _tok(client, body, "org_admin"))
+    with base.SessionLocal() as db:
+        name = db.get(m.Tenant, tid).name
+    p = f"/api/v1/tenants/{tid}/portal"
+    rows = client.get(f"{p}/employees", headers=_PT(tok)).json()
+    assert name and {row["organisation"] for row in rows} == {name}
+    one = client.get(f"{p}/employees/by-email", headers=_PT(tok),
+                     params={"email": rows[0]["email"]}).json()
+    assert one["organisation"] == name
+
+
 def test_risk_floor_raises_then_shows_in_console(client):
     body = _seed(client)
     tid = body["tenant_id"]

@@ -82,9 +82,12 @@ def _signal(db, tenant_id: str, e) -> dict:
     score row (0 / Low before the first campaign is scored)."""
     row = (db.query(m.EmployeeScoreRow)
            .filter_by(tenant_id=tenant_id, employee_id=e.id).first())
+    tenant = db.get(m.Tenant, tenant_id)      # the session's identity map: one query a list
     return {
         "employee_id": e.id,
         "email": e.email,
+        # the portal's password rule "not the organisation's name" (5c review RF15)
+        "organisation": tenant.name if tenant is not None else None,
         "full_name": e.full_name,
         "department": e.department,
         "job_title": e.job_title,

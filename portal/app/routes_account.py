@@ -41,8 +41,8 @@ SIGNUP_ANSWER = ("If this address belongs to someone on your organisation's staf
                  "email with a link to set up your account is on its way - check your inbox.")
 FORGOT_ANSWER = ("If an account uses this address, an email with a link to choose a new "
                  "password is on its way - check your inbox. The link works for 1 hour.")
-LEFT = ("This address is no longer on your organisation's staff list, so the account cannot "
-        "be set up. Ask your administrator.")
+LEFT = ("This address is no longer on your organisation's staff list, so this link cannot be "
+        "used. Ask your administrator.")
 ROSTER_DOWN = ("The staff list cannot be checked right now - try again in a few minutes. "
                "Your link still works.")
 LIST_DOWN = ("The password check is unavailable right now, so no password can be set - the "
@@ -120,13 +120,15 @@ def complete_link(body: LinkComplete):
         purpose, email, user_id = found.purpose, found.email, found.user_id
         account = db.get(m.PortalUser, user_id) if user_id else None
         names = account.full_name if account is not None else ""
-        conn = pa.resolve_conn(db) if purpose != m.LINK_RESET else None
-    # no session open from here while the roster (and Have I Been Pwned) are asked
-    person = _roster_person(conn, email) if conn is not None else None
-    if person is not None:
-        names = person.get("full_name") or names
+        conn = pa.resolve_conn(db)
+    # no session open from here while the roster (and Have I Been Pwned) are asked.
+    # Every purpose asks - a reset too - so the rules always know the person's
+    # name and their organisation's (review RF15; C6 extended)
+    person = _roster_person(conn, email)
+    names = person.get("full_name") or names
     try:
         problems = policy.problems(body.password, email=email,
+                                   org_name=person.get("organisation"),
                                    extra_words=tuple(names.split()))
     except policy.ListUnavailable:     # logged at startup; never set a password unchecked
         raise HTTPException(503, LIST_DOWN) from None
@@ -162,8 +164,7 @@ def complete_link(body: LinkComplete):
             user.password_hash = password_hash
             if user.confirmed_at is None:
                 user.confirmed_at = now          # the mailbox is proven (Gate 1 Q1)
-            if person is not None:
-                rem.on_confirmed(user, person)   # M1: linked to its roster record
+            rem.on_confirmed(user, person)       # M1: linked to its roster record
         links.revoke(db, email, now=now)         # the address's other unused links
         db.commit()
     log.info("account link: %s used by %s", purpose, mask(email))
