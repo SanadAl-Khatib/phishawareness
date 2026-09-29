@@ -181,7 +181,9 @@ def test_every_attempt_costs_exactly_one_password_hash(client, fake_pa, monkeypa
         calls.clear()
         client.post(LOGIN, json={"email": email, "password": password})
         assert calls == [1], (email, password, len(calls))
-    assert signup.wait_until_done(10)
+    # review RF23: the old account's confirmation email must not land in the
+    # next test's outbox
+    assert signup.wait_until_done(10) and mailer.wait_until_sent(10)
 
 
 def test_a_confirmed_account_signs_in_with_any_spelling_of_its_password(client, fake_pa):
@@ -251,3 +253,22 @@ def test_a_token_without_an_issue_time_is_refused(client, fake_pa):
                        "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
                       settings.SECRET_KEY, algorithm="HS256")
     assert client.get("/api/portal/me", headers=auth(bare)).status_code == 401
+
+
+
+def test_an_account_stored_in_mixed_case_is_still_found(client, fake_pa):
+    """Review RF23: every lookup compares lower(email) with the typed address
+    in lower case - an account row stored in mixed case (before 5c the portal
+    kept the address as typed) is found by sign-in and by the worker."""
+    uid = make_employee(fake_pa, "ann@acme.test")
+    db = dbm.SessionLocal()
+    try:
+        db.get(m.PortalUser, uid).email = "Ann@Acme.Test"
+        db.commit()
+    finally:
+        db.close()
+    assert sign_in(client, "ANN@acme.test", PASSWORD)["access_token"]
+    client.post("/api/portal/auth/register", json={"email": "ann@acme.test"})
+    assert signup.wait_until_done(10) and mailer.wait_until_sent(10)
+    [mail] = _mail()                    # the account was found: a notice, no link
+    assert "security notice" in mail["subject"].lower() and "#link=" not in mail["body"]

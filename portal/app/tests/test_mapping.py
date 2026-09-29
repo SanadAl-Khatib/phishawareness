@@ -277,7 +277,7 @@ def test_the_profile_follows_the_roster(client, fake_pa):
 
 def test_no_phishawareness_failure_is_swallowed_silently():
     """Audit M1 was an `except pa.PAError: pass`: none may come back."""
-    for path in APP.glob("*.py"):
+    for path in APP.rglob("*.py"):           # app/accounts, app/mail too (review RF23)
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ExceptHandler) and "PAError" in ast.unparse(node.type or ""):
                 assert not all(isinstance(s, ast.Pass) for s in node.body), (
