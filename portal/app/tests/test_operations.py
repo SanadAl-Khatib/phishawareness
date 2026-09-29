@@ -18,8 +18,15 @@ from app import remediation as rem
 def test_the_portal_logs_through_its_own_handler():
     from app.logging_config import configure_logging
     logger = configure_logging()
-    assert logger.name == "app" and logger.handlers and logger.propagate is False
-    assert configure_logging() is logger and len(logger.handlers) == 1   # idempotent
+
+    def own():
+        # pytest also attaches its capture handlers to a non-propagating logger
+        # that already exists when a test starts (an earlier test's app
+        # startup made this one): count only the portal's own
+        return [h for h in logger.handlers if not type(h).__module__.startswith("_pytest")]
+
+    assert logger.name == "app" and len(own()) == 1 and logger.propagate is False
+    assert configure_logging() is logger and len(own()) == 1              # idempotent
 
 
 def test_a_failed_automatic_sync_is_logged_and_reported(client, monkeypatch):

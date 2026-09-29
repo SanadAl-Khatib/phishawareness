@@ -23,8 +23,11 @@ from app.config import settings
 from app.crypto import ensure_secrets_encrypted
 from app.db import SessionLocal, init_db
 from app.logging_config import configure_logging
+from app.mail.mailer import log_configuration as log_mail_configuration
+from app.mail.mailer import wait_until_sent as wait_for_queued_mail
 from app.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
 from app.routes_admin import router as admin_router
+from app.routes_dev import router as dev_router
 from app.routes_employee import router as employee_router
 from app.seed import ensure_seed
 
@@ -79,6 +82,7 @@ async def _auto_sync_loop() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
+    log_mail_configuration()
     init_db()
     db = SessionLocal()
     try:
@@ -92,6 +96,9 @@ async def lifespan(app: FastAPI):
     yield
     if task:
         task.cancel()
+    # the mail sender is a daemon thread: a restart must not drop activation
+    # or reset emails still waiting in its queue
+    await asyncio.to_thread(wait_for_queued_mail, 25)
 
 
 # Fail fast: never run in production on the built-in dev secret.
@@ -129,6 +136,7 @@ def health():
 
 app.include_router(employee_router)
 app.include_router(admin_router)
+app.include_router(dev_router)  # dev outbox viewer: 404 outside development / off this machine
 
 # Serve the single-page app last so the API routes above take precedence.
 if os.path.isdir(_STATIC_DIR):
