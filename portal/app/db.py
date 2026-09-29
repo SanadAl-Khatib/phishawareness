@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from sqlalchemy import DateTime, create_engine, event
+from sqlalchemy import DateTime, create_engine, event, inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.types import TypeDecorator
@@ -59,8 +59,30 @@ def get_db():
 
 def init_db() -> None:
     from app import models  # noqa: F401  (register mappers)
+    _refuse_case_duplicates()      # before anything is created or changed
     Base.metadata.create_all(bind=engine)
     _patch_schema()
+
+
+def _refuse_case_duplicates() -> None:
+    """One account per address whatever its case (Phase 5c): an existing
+    portal.db holding two spellings of one address cannot get the unique
+    index, so the start stops - naming them and changing nothing - and the
+    operator decides which account stays. Sign-up has always stored the
+    address lower-cased, so only a hand-made row can trip this."""
+    if not inspect(engine).has_table("portal_users"):
+        return
+    with engine.connect() as conn:
+        rows = conn.exec_driver_sql(
+            "SELECT email FROM portal_users WHERE lower(email) IN ("
+            "SELECT lower(email) FROM portal_users GROUP BY lower(email) "
+            "HAVING count(*) > 1) ORDER BY lower(email), email").fetchall()
+    if rows:
+        raise RuntimeError(
+            "portal_users holds addresses that differ only in case: "
+            + ", ".join(r[0] for r in rows) + " - the portal now allows one account per "
+            "address. Keep one account of each and remove the others, then start the "
+            "portal again. Nothing was changed.")
 
 
 def _patch_schema() -> None:
@@ -87,6 +109,15 @@ def _patch_schema() -> None:
         if ucols and "escalation_attempted_at" not in ucols:
             conn.exec_driver_sql(
                 "ALTER TABLE portal_users ADD COLUMN escalation_attempted_at DATETIME")
+        # Phase 5c: accounts made before it stay unconfirmed (NULL) and
+        # confirm at their next sign-in; one account per address whatever
+        # its case (init_db refused case duplicates before this point)
+        if ucols and "confirmed_at" not in ucols:
+            conn.exec_driver_sql("ALTER TABLE portal_users ADD COLUMN confirmed_at DATETIME")
+        if ucols:
+            conn.exec_driver_sql(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_portal_users_email_lower "
+                "ON portal_users (lower(email))")
 
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:

@@ -15,10 +15,12 @@ from sqlalchemy import (
     Boolean,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -55,6 +57,12 @@ REASON_MANUAL = "manual"
 REASONS = (REASON_ONBOARDING, REASON_FAILURE, REASON_POLICY, REASON_ESCALATION, REASON_MANUAL)
 KINDS = (KIND_ONBOARDING, KIND_REMEDIATION, KIND_POLICY)
 
+# account link purposes (Phase 5c)
+LINK_ACTIVATION = "activation"   # roster-only sign-up: using it creates the account (H3)
+LINK_CONFIRM = "confirm"         # an account made before 5c confirms its address (Q1)
+LINK_RESET = "reset"             # forgot password
+LINK_PURPOSES = (LINK_ACTIVATION, LINK_CONFIRM, LINK_RESET)
+
 
 class PortalUser(Base):
     """An employee who signs in to the portal to do training."""
@@ -81,11 +89,44 @@ class PortalUser(Base):
     onboarded_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
+    # when the address was proven (an activation or confirmation link used);
+    # NULL only for accounts made before Phase 5c, which cannot sign in
+    # until they confirm (Gate 1 Q1)
+    confirmed_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
     assignments: Mapped[list["Assignment"]] = relationship(
         back_populates="user", cascade="all, delete-orphan")
     acks: Mapped[list["PolicyAck"]] = relationship(
         back_populates="user", cascade="all, delete-orphan")
+
+
+# One account per address whatever its case (added to an existing portal.db
+# by db._patch_schema, which refuses case duplicates first).
+Index("uq_portal_users_email_lower", func.lower(PortalUser.email), unique=True)
+
+
+class AccountLink(Base):
+    """A single-use, expiring link emailed to an employee (Phase 5c):
+    activation (roster-only sign-up - there is no account yet, so a link
+    belongs to the ADDRESS it was sent to), address confirmation for an
+    account made before 5c, or a password reset. The raw token exists only in
+    the email; the database keeps its SHA-256 (app/accounts/links.py)."""
+    __tablename__ = "portal_account_links"
+    __table_args__ = (
+        Index("uq_portal_account_links_token_hash", "token_hash", unique=True),
+        Index("ix_portal_account_links_email_purpose", "email", "purpose"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    purpose: Mapped[str] = mapped_column(String(20), nullable=False)   # LINK_PURPOSES
+    email: Mapped[str] = mapped_column(String(200), nullable=False)    # where it was sent
+    # the account a confirm/reset link is for; none for an activation link
+    user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("portal_users.id", ondelete="CASCADE"), nullable=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
 
 class Module(Base):
