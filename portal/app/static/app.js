@@ -280,6 +280,7 @@ const Emp = (() => {
       </div>`;
     prefill=info.email;
     App.title(LINK_TITLES[info.purpose]||'Choose a password');
+    App.say('');                         // the check is over (final review #1)
     App.focusHeading();
   }
   async function doLink(){

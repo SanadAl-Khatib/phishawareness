@@ -263,7 +263,8 @@ def test_a_dashboard_that_did_not_load_says_so():
     failed = body[body.index("}catch(e){"):body.index("render(tab);")]
     assert "App.logout(); return false;" in failed                   # a 401: signed out
     for part in ("App.title('Training not loaded');", "<h2>Your training could not be loaded</h2>",
-                 'data-act="Emp.dashboard">Try again</button>', "App.focusHeading();",
+                 'data-act="Emp.dashboard">Try again</button>',
+                 "App.focusHeading();",
                  "App.say(e.message,'alert');", "return false;"):
         assert part in failed, part
     assert body.rstrip().endswith("render(tab); return true;")
@@ -304,6 +305,10 @@ def test_checking_a_link_is_announced_and_so_is_why_it_failed():
     assert page.index("App.say('Checking your link...');") < page.index("await App.api(")
     tail = page[page.index("if(!info){"):]
     assert tail.index("App.focusHeading();") < tail.index("App.say(failed.message,'alert'); return;")
+    # a good link: the check is over - "Checking your link..." must not stay
+    # above the form (final review #1)
+    good = page[page.index("prefill=info.email;"):]
+    assert good.index("App.say('');") < good.index("App.focusHeading();")
 
 
 def test_a_read_only_field_does_not_look_editable():
