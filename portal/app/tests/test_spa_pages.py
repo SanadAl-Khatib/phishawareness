@@ -152,6 +152,17 @@ def test_signing_in_lands_on_the_dashboard_heading():
     assert render.index("<h2") < render.index('<div class="tabs">')
 
 
+def test_the_way_back_is_a_real_button():
+    """RF14 (a11y M-5): the only way back from "Forgot password?" was an <a>
+    without href - not in the tab order, not a link or a button to a screen
+    reader."""
+    screen = _plain_function("authScreen")
+    assert "<a " not in screen
+    assert re.search(r'<button type="button" class="linkish" data-n="\$\{NONCE\}" '
+                     r'data-act="\$\{tab===.forgot.\?.Emp.authScreen.:.App.landing.\}">', screen)
+    assert "Back to sign in" in screen and "Back to the start page" in screen
+
+
 def test_a_busy_button_refuses_more_clicks():
     assert "el.getAttribute('aria-disabled') === 'true'" in APP_JS
     assert "el.setAttribute('aria-disabled', 'true')" in APP_JS

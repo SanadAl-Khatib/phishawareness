@@ -150,7 +150,7 @@ const Emp = (() => {
       <div class="card" style="max-width:440px;margin:6vh auto">
         <h2>${TITLES[tab]}</h2>${tabs}
         ${tab==='login'?loginForm():tab==='register'?registerForm():forgotForm()}
-        <p class="small muted center" style="margin-top:14px"><a data-n="${NONCE}" data-act="${tab==='forgot'?'Emp.authScreen':'App.landing'}"><- back</a></p>
+        <p class="small center" style="margin-top:14px"><button type="button" class="linkish" data-n="${NONCE}" data-act="${tab==='forgot'?'Emp.authScreen':'App.landing'}">${tab==='forgot'?'Back to sign in':'Back to the start page'}</button></p>
       </div>`;
     App.focusHeading();
   }
