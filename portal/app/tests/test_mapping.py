@@ -1,0 +1,119 @@
+"""Audit M1 (Phase 5c): the portal's link to PhishAwareness is never left
+behind silently. The mapping (pa_employee_id) is made at activation /
+confirmation and by every sync; the sync tells "on no roster record" from
+"PhishAwareness unreachable"; the onboarding risk floor that could not be
+pushed is pushed by the next sync; every PhishAwareness failure is logged."""
+import ast
+from pathlib import Path
+
+import app.db as dbm
+from app import models as m
+from app import pa_client as pa
+from app import remediation as rem
+from app.tests.accounts import employee, make_employee
+from app.tests.conftest import auth, complete_assignment
+
+APP = Path(__file__).resolve().parents[1]
+
+
+def _sync_one(email):
+    db = dbm.SessionLocal()
+    try:
+        user = db.query(m.PortalUser).filter_by(email=email).one()
+        res = rem.sync_user(db, user)
+        db.refresh(user)
+        db.expunge(user)
+        return res, user
+    finally:
+        db.close()
+
+
+def _set(email, **values):
+    db = dbm.SessionLocal()
+    try:
+        u = db.query(m.PortalUser).filter_by(email=email).one()
+        for k, v in values.items():
+            setattr(u, k, v)
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_the_sync_maps_an_account_that_was_never_mapped(client, fake_pa):
+    """Found in the real portal.db (2026-09-29): 3 accounts, none mapped."""
+    make_employee(fake_pa, "ann@acme.test")
+    _set("ann@acme.test", pa_employee_id=None)
+    res, user = _sync_one("ann@acme.test")
+    assert user.pa_employee_id == "pa-ann@acme.test"
+    assert "pa_unreachable" not in res["actions"]
+
+
+def test_on_no_roster_record_is_not_reported_as_unreachable(client, fake_pa, monkeypatch):
+    make_employee(fake_pa, "ann@acme.test")
+    del fake_pa.emps["ann@acme.test"]
+    warned = []
+    monkeypatch.setattr(rem.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
+    res, _ = _sync_one("ann@acme.test")
+    assert res["actions"] == ["not_on_roster"]
+    assert warned and "roster" in warned[0] and "ann@acme.test" not in warned[0]
+
+
+def test_unreachable_is_still_unreachable(client, fake_pa, monkeypatch):
+    make_employee(fake_pa, "ann@acme.test")
+
+    def down(db, email):
+        raise pa.PAError("GET -> 503", status=503)
+    monkeypatch.setattr(pa, "get_by_email", down)
+    res, _ = _sync_one("ann@acme.test")
+    assert res["actions"] == ["pa_unreachable"]
+
+
+def test_a_floor_that_could_not_be_pushed_is_pushed_by_the_next_sync(client, fake_pa,
+                                                                     monkeypatch):
+    tok = employee(client, fake_pa, "ann@acme.test")["access_token"]
+    warned = []
+    monkeypatch.setattr(rem.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
+    real = fake_pa.set_risk_floor
+
+    def down(db, pid, value):
+        raise pa.PAError("POST -> 503", status=503)
+    monkeypatch.setattr(pa, "set_risk_floor", down)
+    a = next(x for x in client.get("/api/portal/assignments", headers=auth(tok)).json()
+             if x["module"]["kind"] == "onboarding")
+    r = complete_assignment(client, tok, a["id"], a["module"]["key"], a["module"]["min_seconds"])
+    assert r.json()["user"]["status"] == "active"            # onboarding still completes
+    assert fake_pa.emps["ann@acme.test"]["risk_floor"] is None
+    assert warned and "floor" in warned[0]                    # never a silent `pass`
+
+    monkeypatch.setattr(pa, "set_risk_floor", real)
+    res, user = _sync_one("ann@acme.test")
+    assert "floor_pushed" in res["actions"]
+    assert fake_pa.emps["ann@acme.test"]["risk_floor"] == 35
+    res, _ = _sync_one("ann@acme.test")
+    assert "floor_pushed" not in res["actions"]               # once is enough
+
+
+def test_no_floor_is_pushed_before_onboarding_is_done(client, fake_pa):
+    make_employee(fake_pa, "ann@acme.test")
+    res, _ = _sync_one("ann@acme.test")
+    assert "floor_pushed" not in res["actions"]
+    assert fake_pa.emps["ann@acme.test"]["risk_floor"] is None
+
+
+def test_the_profile_follows_the_roster(client, fake_pa):
+    """The roster is the source of truth for who someone is (H3)."""
+    make_employee(fake_pa, "ann@acme.test", full_name="Ann Archer", department="Finance")
+    fake_pa.emps["ann@acme.test"].update(full_name="Ann Baker", department="Legal",
+                                         job_title="Counsel", seniority_level="Manager")
+    _, user = _sync_one("ann@acme.test")
+    assert (user.full_name, user.department, user.job_title, user.seniority_level) == (
+        "Ann Baker", "Legal", "Counsel", "Manager")
+
+
+def test_no_phishawareness_failure_is_swallowed_silently():
+    """Audit M1 was an `except pa.PAError: pass`: none may come back."""
+    for path in APP.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ExceptHandler) and "PAError" in ast.unparse(node.type or ""):
+                assert not all(isinstance(s, ast.Pass) for s in node.body), (
+                    f"{path.name}:{node.lineno}")

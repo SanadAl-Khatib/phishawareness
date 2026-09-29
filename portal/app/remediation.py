@@ -22,6 +22,7 @@ from app import models as m
 from app import pa_client as pa
 from app import ticket
 from app.config import settings
+from app.mail.mailer import mask
 
 log = logging.getLogger(__name__)
 
@@ -148,13 +149,15 @@ def _complete_onboarding(db, user) -> None:
     user.onboarded_at = _now()
     if user.status == m.STATUS_ONBOARDING:
         user.status = m.STATUS_ACTIVE
-    # push the MODERATE baseline into PhishAwareness
+    # push the MODERATE baseline into PhishAwareness (audit M1: a failure is
+    # logged and the sync pushes it later - _push_missing_floor)
     if user.pa_employee_id:
         try:
             sig = pa.set_risk_floor(db, user.pa_employee_id, onboarding_floor(db))
             _apply_snapshot(user, sig)
-        except pa.PAError:
-            pass
+        except pa.PAError as e:
+            log.warning("onboarding floor of %s not pushed yet (%s) - the next sync "
+                        "pushes it", mask(user.email), e.status or "unreachable")
     db.commit()
 
 
@@ -279,7 +282,12 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     except pa.PAError as e:
         user.last_synced_at = now
         db.commit()
-        res["actions"].append("pa_unreachable")
+        if pa.not_on_roster(e):          # audit M1: not an outage - tell the operator
+            log.warning("sync: %s has a portal account but is on no roster record",
+                        mask(user.email))
+            res["actions"].append("not_on_roster")
+        else:
+            res["actions"].append("pa_unreachable")
         res["error"] = str(e)
         return res
 
@@ -301,7 +309,8 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
 
     prev_camps = user.last_campaigns_scored
     prev_band = user.last_band
-    _apply_snapshot(user, sig)
+    _apply_snapshot(user, sig)           # also (re)maps pa_employee_id (audit M1)
+    _follow_roster(user, sig)
     band = user.last_band
     elevated = band in ("High", "Critical")
     new_activity = user.last_campaigns_scored > prev_camps
@@ -342,10 +351,34 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
             done = _deescalate_inperson(db, user)
             res["actions"].append("inperson_cleared" if done else "inperson_clear_pending")
 
+    _push_missing_floor(db, user, sig, res)
     user.last_synced_at = now
     db.commit()
     res.update(hrs=user.last_hrs, band=band, status=user.status)
     return res
+
+
+def _follow_roster(user, sig: dict) -> None:
+    """Who someone is comes from the roster (H3): the sync keeps the name,
+    department, job title and seniority as PhishAwareness has them."""
+    for field in ("full_name", "department", "job_title", "seniority_level"):
+        if sig.get(field):
+            setattr(user, field, sig[field])
+
+
+def _push_missing_floor(db, user, sig: dict, res: dict) -> None:
+    """Audit M1: the onboarding floor push may have failed (PhishAwareness
+    unreachable at that moment). Only the portal sets a floor, so an
+    onboarded person without one in PhishAwareness is one to push again."""
+    if not (user.onboarded_at and user.pa_employee_id) or sig.get("risk_floor") is not None:
+        return
+    try:
+        _apply_snapshot(user, pa.set_risk_floor(db, user.pa_employee_id, onboarding_floor(db)))
+        res["actions"].append("floor_pushed")
+    except pa.PAError as e:
+        log.warning("onboarding floor of %s still not pushed (%s)", mask(user.email),
+                    e.status or "unreachable")
+        res["actions"].append("floor_pending")
 
 
 def _return(db, user) -> None:
@@ -378,5 +411,5 @@ def _sync_all(db, now: datetime | None = None) -> dict:
     users = db.query(m.PortalUser).all()
     results = [sync_user(db, u, now) for u in users]
     changed = [r for r in results if r.get("actions") and
-               r["actions"] != ["pa_unreachable"]]
+               r["actions"] not in (["pa_unreachable"], ["not_on_roster"])]
     return {"synced": len(results), "changed": len(changed), "results": results}
