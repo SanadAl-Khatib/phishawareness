@@ -97,12 +97,13 @@ const App = (() => {
     if(state.mode==='employee'){ localStorage.removeItem(K.emp); state.empToken=null; state.empUser=null; }
     else if(state.mode==='admin'){ localStorage.removeItem(K.adm); localStorage.removeItem(K.admMeta); state.adminToken=null; state.admin=null; }
     Emp.forget();
-    state.mode=null; setChrome(); landing();
+    state.mode=null; setChrome(); landing(); say('Signed out.');
   }
 
   function landing(){
     state.mode=null; setChrome(); say(''); title('');
     view().innerHTML = `
+      <h2 class="center choose-heading">How would you like to continue?</h2>
       <div class="choose">
         <button type="button" class="card" aria-labelledby="choose-emp-t" aria-describedby="choose-emp-d" data-n="${NONCE}" data-act="App.enter" data-args='["employee"]'>
           <span class="choose-title" id="choose-emp-t">I'm an employee</span>
@@ -113,13 +114,16 @@ const App = (() => {
           <span class="muted" id="choose-adm-d">Manage training, policies, results and escalations.</span>
         </button>
       </div>`;
+    // the focus never falls to the page body: after Sign out, "Back to the
+    // start page" or at load it is on this heading (re-review A2)
+    focusHeading();
   }
 
   function enter(mode){
     state.mode=mode; setChrome();
     if(mode==='employee'){
       state.empToken=localStorage.getItem(K.emp);
-      if(state.empToken){ Emp.dashboard(); } else { Emp.authScreen(); }
+      if(state.empToken){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); } else { Emp.authScreen(); }
     } else {
       state.adminToken=localStorage.getItem(K.adm);
       const meta=localStorage.getItem(K.admMeta);

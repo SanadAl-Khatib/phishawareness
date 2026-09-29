@@ -269,6 +269,18 @@ def test_a_dashboard_that_did_not_load_says_so():
     assert body.rstrip().endswith("render(tab); return true;")
 
 
+def test_the_focus_lands_somewhere_after_sign_out_and_back():
+    """Re-review A2 (a11y MEDIUM): Sign out and "Back to the start page" hid or
+    replaced the focused button - the focus fell to the page body and nothing
+    was said; a saved sign-in opened the dashboard without moving the focus."""
+    landing = _plain_function("landing")
+    assert landing.index('<h2 class="center choose-heading">How would you like to continue?</h2>')         < landing.index('<div class="choose">')
+    assert landing.rstrip().endswith("focusHeading();")
+    logout = _plain_function("logout")
+    assert logout.index("landing();") < logout.index("say('Signed out.');")
+    assert "Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); });" in _plain_function("enter")
+
+
 def test_a_busy_button_refuses_more_clicks():
     assert "el.getAttribute('aria-disabled') === 'true'" in APP_JS
     assert "el.setAttribute('aria-disabled', 'true')" in APP_JS
