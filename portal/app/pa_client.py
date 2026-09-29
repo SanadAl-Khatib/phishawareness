@@ -19,7 +19,19 @@ log = logging.getLogger(__name__)
 
 
 class PAError(Exception):
-    pass
+    """PhishAwareness refused or could not be asked. `status` and `detail`
+    are the HTTP status and the server's "detail" when it answered."""
+
+    def __init__(self, message: str, *, status: int | None = None, detail=None):
+        super().__init__(message)
+        self.status = status
+        self.detail = detail
+
+
+def not_on_roster(exc: PAError) -> bool:
+    """PhishAwareness answered that the address is on no roster record - not
+    a missing tenant or token (also 404s), not an outage."""
+    return exc.status == 404 and exc.detail == "employee not found"
 
 
 class PAUnavailable(PAError):
@@ -102,7 +114,12 @@ def _req(conn: PAConn, method: str, path: str, **kw):
     except Exception as e:
         raise PAError(f"{method} {path}: {e}") from e
     if r.status_code >= 400:
-        raise PAError(f"{method} {path} -> {r.status_code}: {r.text[:200]}")
+        try:
+            detail = r.json().get("detail")
+        except Exception:        # not JSON / not an object: no detail to report
+            detail = None
+        raise PAError(f"{method} {path} -> {r.status_code}: {r.text[:200]}",
+                      status=r.status_code, detail=detail)
     return r.json() if r.content else {}
 
 
@@ -113,7 +130,9 @@ def list_signals(db) -> list[dict]:
 
 
 def get_by_email(db, email: str) -> dict:
-    conn = resolve_conn(db)
+    """`db` may also be an already resolved PAConn - so a caller can close
+    its session before the network call (the sign-up worker does)."""
+    conn = db if isinstance(db, PAConn) else resolve_conn(db)
     return _req(conn, "GET", f"{conn.portal_base}/employees/by-email",
                 params={"email": email})
 

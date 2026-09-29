@@ -59,15 +59,6 @@ def _choice_order(assignment_id: str, question_id: str, n: int) -> list[int]:
     return order
 
 
-class RegisterIn(BaseModel):
-    email: str
-    full_name: str
-    password: str = Field(min_length=6)
-    department: str = "Unassigned"
-    job_title: str = "Employee"
-    seniority_level: str | None = None
-
-
 class LoginIn(BaseModel):
     email: str
     password: str
@@ -96,26 +87,7 @@ def _assignment_view(db, a: m.Assignment) -> dict:
 _UNKNOWN_USER_HASH = hash_password(secrets.token_urlsafe(16))
 
 
-@router.post("/auth/register")
-def register(body: RegisterIn, db: Session = Depends(get_db)):
-    email = body.email.strip().lower()
-    if db.query(m.PortalUser).filter_by(email=email).first():
-        raise HTTPException(409, "an account with this email already exists")
-    user = m.PortalUser(
-        email=email, full_name=body.full_name.strip(),
-        department=(body.department or "Unassigned").strip(),
-        job_title=(body.job_title or "Employee").strip(),
-        seniority_level=body.seniority_level,
-        password_hash=hash_password(body.password),
-        status=m.STATUS_ONBOARDING,
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    # map to PhishAwareness + assign mandatory onboarding
-    rem.on_register(db, user)
-    return {"access_token": make_employee_token(user), "token_type": "bearer",
-            "user": _me(db, user)}
+# Sign-up is roster-only since Phase 5c (audit H3): app/routes_account.py.
 
 
 @router.post("/auth/login")

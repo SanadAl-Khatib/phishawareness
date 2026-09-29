@@ -16,6 +16,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import FastAPI
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -23,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from app.accounts import passwords
 from app.accounts.passwords import log_configuration as log_password_configuration
 from app.accounts.passwords import preload as preload_password_list
+from app.accounts.signup import wait_until_done as wait_for_sign_ups
 from app.config import settings
 from app.crypto import ensure_secrets_encrypted
 from app.db import SessionLocal, init_db
@@ -30,6 +33,7 @@ from app.logging_config import configure_logging
 from app.mail.mailer import log_configuration as log_mail_configuration
 from app.mail.mailer import wait_until_sent as wait_for_queued_mail
 from app.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
+from app.routes_account import router as account_router
 from app.routes_admin import router as admin_router
 from app.routes_dev import router as dev_router
 from app.routes_employee import router as employee_router
@@ -104,8 +108,9 @@ async def lifespan(app: FastAPI):
     yield
     if task:
         task.cancel()
-    # the mail sender is a daemon thread: a restart must not drop activation
-    # or reset emails still waiting in its queue
+    # the sign-up worker and the mail sender are daemon threads: a restart
+    # must not drop sign-ups or activation / reset emails still queued
+    await asyncio.to_thread(wait_for_sign_ups, 25)
     await asyncio.to_thread(wait_for_queued_mail, 25)
 
 
@@ -124,6 +129,14 @@ _redoc = None if settings.is_production() else "/redoc"
 _openapi = None if settings.is_production() else "/openapi.json"
 app = FastAPI(title=settings.APP_NAME, version=settings.VERSION, lifespan=lifespan,
               docs_url=_docs, redoc_url=_redoc, openapi_url=_openapi)
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request, exc):
+    """FastAPI's 422 echoes the refused value (`input`, `ctx`) - a password,
+    an address. Drop them, as the backend does (its review a5eeb0e)."""
+    errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
 
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RateLimitMiddleware)
@@ -146,6 +159,7 @@ def health():
     return out
 
 
+app.include_router(account_router)
 app.include_router(employee_router)
 app.include_router(admin_router)
 app.include_router(dev_router)  # dev outbox viewer: 404 outside development / off this machine

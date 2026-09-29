@@ -101,3 +101,22 @@ def test_login_verify_unaffected_by_service_token_change(monkeypatch):
     assert out["role"] == "operator"
     assert captured["url"] == "https://pa.example/api/v1/auth/login"
     assert captured["data"] == {"username": "admin@acme.test", "password": "hunter2"}
+
+
+@pytest.mark.parametrize("status,body,on_roster", [
+    (404, {"detail": "employee not found"}, False),
+    (404, {"detail": "tenant not found"}, True),
+    (401, {"detail": "invalid or missing portal service token"}, True),
+    (502, None, True),
+])
+def test_an_error_carries_the_status_and_detail(monkeypatch, status, body, on_roster):
+    """Phase 5c: sign-up and the sync tell "this address is on no roster
+    record" from a misconfigured or unreachable PhishAwareness."""
+    monkeypatch.setattr(httpx, "request",
+                        lambda *a, **k: _FakeResponse(status, body, text="<html>oops"))
+    conn = pa.PAConn("https://pa.example", "T-1", "tok")
+    with pytest.raises(pa.PAError) as caught:
+        pa._req(conn, "GET", "/api/v1/tenants/T-1/portal/employees/by-email")
+    assert caught.value.status == status
+    assert caught.value.detail == (body or {}).get("detail")
+    assert pa.not_on_roster(caught.value) is not on_roster

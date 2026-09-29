@@ -9,6 +9,8 @@ the lifecycle does, and sign in through the real login route.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import app.db as dbm
 from app import models as m
 from app import remediation as rem
@@ -37,7 +39,7 @@ def make_employee(fake_pa, email: str = "alice@acme.test", *, password: str = PA
         user = m.PortalUser(
             email=email, full_name=person["full_name"], department=person["department"],
             job_title=person["job_title"], password_hash=hash_password(password),
-            status=m.STATUS_ONBOARDING)
+            status=m.STATUS_ONBOARDING, confirmed_at=datetime.now(timezone.utc))
         db.add(user)
         db.commit()
         rem.on_register(db, user)

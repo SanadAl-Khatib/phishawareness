@@ -61,8 +61,8 @@ class FakePA:
 
     def get_by_email(self, db, email):
         e = self.emps.get(email)
-        if not e:
-            raise pa.PAError("employee not found")
+        if not e:       # what PhishAwareness answers for an address on no roster record
+            raise pa.PAError("GET by-email -> 404", status=404, detail="employee not found")
         return dict(e)
 
     def _by_id(self, pid):
