@@ -240,7 +240,8 @@ const Emp = (() => {
     return true;
   }
   async function linkPage(){
-    App.state.mode='employee'; App.setChrome(); App.say('');
+    App.state.mode='employee'; App.setChrome();
+    App.say('Checking your link...');    // "Try again" too (re-review A5)
     let info=null, failed=null;
     try{ info=await App.api('/api/portal/account/link/inspect',{method:'POST',body:{token:linkToken}}); }
     catch(e){ failed=e; }
@@ -257,7 +258,7 @@ const Emp = (() => {
           ${dead?'':`<button class="primary" data-n="${NONCE}" data-act="Emp.linkPage">Try again</button> `}
           <button class="${dead?'primary':'ghost'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Go to sign in</button>
         </div>`;
-      App.focusHeading(); return;
+      App.focusHeading(); App.say(failed.message,'alert'); return;
     }
     App.view().innerHTML = `
       <div class="card" style="max-width:440px;margin:6vh auto">

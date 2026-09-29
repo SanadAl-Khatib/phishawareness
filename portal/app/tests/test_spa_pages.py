@@ -297,6 +297,15 @@ def test_field_problems_are_our_own_english_sentences():
                          + re.escape(text) + '"', APP_JS), field
 
 
+def test_checking_a_link_is_announced_and_so_is_why_it_failed():
+    """Re-review A5 (a11y LOW): "Try again" gave no sign that it ran, and the
+    reason for a failure was never read."""
+    page = _function("linkPage")
+    assert page.index("App.say('Checking your link...');") < page.index("await App.api(")
+    tail = page[page.index("if(!info){"):]
+    assert tail.index("App.focusHeading();") < tail.index("App.say(failed.message,'alert'); return;")
+
+
 def test_a_busy_button_refuses_more_clicks():
     assert "el.getAttribute('aria-disabled') === 'true'" in APP_JS
     assert "el.setAttribute('aria-disabled', 'true')" in APP_JS
