@@ -18,6 +18,11 @@ roster record for any unknown address. Now:
 * At most PER_HOUR links per address an hour (links.recent), QUEUE_MAX
   addresses waiting (a full queue drops the request, logged).
 * No database session is open during the PhishAwareness call.
+
+"Forgot password?" (forgot()) runs on the same worker with the same rules:
+one answer, a 1 h reset link for a confirmed open account, the confirmation
+link instead for an account made before 5c, nothing for anyone else, the
+same per-address limit, and never ending a link already sent.
 """
 from __future__ import annotations
 
@@ -55,10 +60,19 @@ def _now() -> datetime:
 def request(email: str) -> bool:
     """Queue a sign-up and return at once; False (logged) when QUEUE_MAX are
     already waiting. Nothing about the address is decided here."""
+    return _put("_handle", email)
+
+
+def forgot(email: str) -> bool:
+    """Queue a "forgot password" request - like request()."""
+    return _put("_handle_forgot", email)
+
+
+def _put(job: str, email: str) -> bool:
     try:
-        _queue.put_nowait(email)
+        _queue.put_nowait((job, email))
     except queue.Full:
-        log.error("sign-up: %s requests already waiting - the one for %s was dropped",
+        log.error("account email: %s requests already waiting - the one for %s was dropped",
                   QUEUE_MAX, mask(str(email).strip().lower()))
         return False
     _start_worker()
@@ -75,11 +89,11 @@ def _start_worker() -> None:
 
 def _work() -> None:
     while True:
-        email = _queue.get()
+        job, email = _queue.get()
         try:
-            _handle(email)
+            globals()[job](email)    # looked up now: a test may replace a job
         except Exception:            # the worker must outlive any one request
-            log.exception("sign-up for %s failed", mask(str(email).strip().lower()))
+            log.exception("%s for %s failed", job, mask(str(email).strip().lower()))
         finally:
             _queue.task_done()
 
@@ -94,29 +108,78 @@ def wait_until_done(timeout: float = 30) -> bool:
     return True
 
 
-def _handle(email: str) -> None:
+def _address(email: str, what: str) -> str | None:
+    """The address as accounts store it, or None (logged) when no account
+    could ever have it."""
     address = str(email).strip().lower()
     try:
         mailer.check_address(address)
         if len(address) > 200:                       # the column
             raise InvalidMail("too long")
     except InvalidMail:
-        log.info("sign-up: %s is not an address an account can have - ignored", mask(address))
+        log.info("%s: %s is not an address an account can have - ignored", what, mask(address))
+        return None
+    return address
+
+
+def _over_limit(db, address: str, now: datetime, what: str) -> bool:
+    if links.recent(db, address, since=now - timedelta(hours=1)) < PER_HOUR:
+        return False
+    log.info("%s: %s was sent %d links in the last hour - ignored", what, mask(address),
+             PER_HOUR)
+    return True
+
+
+def _account(db, address: str) -> m.PortalUser | None:
+    return (db.query(m.PortalUser)
+            .filter(func.lower(m.PortalUser.email) == address).one_or_none())
+
+
+def _handle(email: str) -> None:
+    address = _address(email, "sign-up")
+    if address is None:
         return
     now = _now()
     with SessionLocal() as db:
-        if links.recent(db, address, since=now - timedelta(hours=1)) >= PER_HOUR:
-            log.info("sign-up: %s was sent %d links in the last hour - ignored",
-                     mask(address), PER_HOUR)
+        if _over_limit(db, address, now, "sign-up"):
             return
-        user = (db.query(m.PortalUser)
-                .filter(func.lower(m.PortalUser.email) == address).one_or_none())
+        user = _account(db, address)
         if user is not None and user.confirmed_at is not None:
             _notice(address, now)
             return
         user_id = user.id if user is not None else None
         conn = pa.resolve_conn(db)
-    # no session open from here while PhishAwareness is asked
+    _link_for_roster_person(address, user_id, conn, now)
+
+
+def _handle_forgot(email: str) -> None:
+    address = _address(email, "forgot password")
+    if address is None:
+        return
+    now = _now()
+    with SessionLocal() as db:
+        if _over_limit(db, address, now, "forgot password"):
+            return
+        user = _account(db, address)
+        if user is None or user.status == m.STATUS_DEPARTED:
+            log.info("forgot password: %s has no open account - nothing sent", mask(address))
+            return
+        if user.confirmed_at is None:        # made before 5c: confirm it instead (Q1)
+            user_id, conn = user.id, pa.resolve_conn(db)
+        else:
+            token, _ = links.issue(db, address, m.LINK_RESET, user_id=user.id, now=now)
+            db.commit()
+            user_id = conn = None
+    if conn is not None:
+        _link_for_roster_person(address, user_id, conn, now)
+        return
+    mailer.enqueue(templates.password_reset(address, link=links.url(token),
+                                            expires_hours=links.TTL_HOURS[m.LINK_RESET]))
+
+
+def _link_for_roster_person(address: str, user_id: str | None, conn, now: datetime) -> None:
+    """Ask the roster (no session open) and, for an ACTIVE person, send the
+    activation link - or, for an account made before 5c, its confirmation."""
     try:
         person = pa.get_by_email(conn, address)
     except pa.PAError as exc:

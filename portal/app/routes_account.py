@@ -3,6 +3,7 @@ account link page (activation, address confirmation, reset) - the backend's
 link design and answers (backend app/api/routes_account.py):
 
   POST /api/portal/auth/register            {email} -> 202, always one answer
+  POST /api/portal/auth/forgot              {email} -> 202, always one answer
   POST /api/portal/account/link/inspect     {token} -> {purpose, email, expires_at}
   POST /api/portal/account/link/complete    {token, password} -> {email, purpose}
 
@@ -37,6 +38,8 @@ router = APIRouter(prefix="/api/portal", tags=["account"])
 SIGNUP_ANSWER = ("If this address belongs to someone on your organisation's staff list, an "
                  "email with a link to set up your account is on its way - check your inbox. "
                  "The link works for 72 hours.")
+FORGOT_ANSWER = ("If an account uses this address, an email with a link to choose a new "
+                 "password is on its way - check your inbox. The link works for 1 hour.")
 LEFT = ("This address is no longer on your organisation's staff list, so the account cannot "
         "be set up. Ask your administrator.")
 ROSTER_DOWN = ("The staff list cannot be checked right now - try again in a few minutes. "
@@ -65,6 +68,14 @@ def register(body: SignUpIn):
     answer, known address or not (app/accounts/signup.py does the rest)."""
     signup.request(body.email)
     return {"message": SIGNUP_ANSWER}
+
+
+@router.post("/auth/forgot", status_code=202)
+def forgot_password(body: SignUpIn):
+    """"Forgot password?": queue the address and answer at once - the same
+    answer whether or not an account uses it (app/accounts/signup.py)."""
+    signup.forgot(body.email)
+    return {"message": FORGOT_ANSWER}
 
 
 def _invalid() -> HTTPException:
