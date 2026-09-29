@@ -98,7 +98,8 @@ def test_password_problems_are_tied_to_their_fields():
     body = _function("doLink")
     start = body.index("p1.removeAttribute('aria-invalid'); p2.removeAttribute('aria-invalid');")
     mismatch = body.index("mismatch.textContent='The two passwords are not the same.';")
-    assert start < mismatch < body.index("p2.setAttribute('aria-invalid','true');") < body.index("e.detail.password")
+    np2_invalid = body.index("p2.setAttribute('aria-invalid','true');")
+    assert start < mismatch < np2_invalid < body.index("e.detail.password")
     assert "p1.setAttribute('aria-invalid','true');" in body[body.index("e.detail.password"):]
     assert "display:none" in dict(_rules_for(".problems:empty"))[".problems:empty"]
 
