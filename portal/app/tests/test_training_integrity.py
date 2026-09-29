@@ -14,6 +14,7 @@ elapsed between heartbeats.
 """
 import app.db as dbm
 from app import models as m
+from app.tests.accounts import employee
 from app.tests.conftest import (
     CLOCK,
     auth,
@@ -23,12 +24,8 @@ from app.tests.conftest import (
 )
 
 
-def _start(client, email="bob@acme.test"):
-    r = client.post("/api/portal/auth/register", json={
-        "email": email, "full_name": "Bob B", "password": "secret1",
-        "department": "Finance", "job_title": "Analyst"})
-    assert r.status_code == 200, r.text
-    tok = r.json()["access_token"]
+def _start(client, fake_pa, email="bob@acme.test"):
+    tok = employee(client, fake_pa, email, full_name="Bob B")["access_token"]
     rows = client.get("/api/portal/assignments", headers=auth(tok)).json()
     return tok, next(a for a in rows if a["module"]["kind"] == "onboarding")
 
@@ -53,22 +50,22 @@ def _wrong(a):
     return wrong_answers_for(a["module"]["key"], a["id"])
 
 
-def _ready(client):
-    tok, a = _start(client)
+def _ready(client, fake_pa):
+    tok, a = _start(client, fake_pa)
     dwell(client, tok, a["id"], a["module"]["min_seconds"])
     return tok, a
 
 
 # --- H5: lesson time is real elapsed time --------------------------------
 def test_rapid_heartbeats_earn_no_lesson_time(client, fake_pa):
-    tok, a = _start(client)
+    tok, a = _start(client, fake_pa)
     for _ in range(100):
         watched = _beat(client, tok, a, 30)
     assert watched == 0
 
 
 def test_paced_heartbeats_earn_real_elapsed_time(client, fake_pa):
-    tok, a = _start(client)
+    tok, a = _start(client, fake_pa)
     _beat(client, tok, a, 0)                 # opening the lesson starts the clock
     for _ in range(5):
         CLOCK.advance(3)
@@ -77,7 +74,7 @@ def test_paced_heartbeats_earn_real_elapsed_time(client, fake_pa):
 
 
 def test_credit_never_exceeds_the_claim_or_banks_idle_time(client, fake_pa):
-    tok, a = _start(client)
+    tok, a = _start(client, fake_pa)
     _beat(client, tok, a, 0)
     CLOCK.advance(20)
     assert _beat(client, tok, a, 3) == 3     # 20 s passed, only 3 claimed
@@ -87,7 +84,7 @@ def test_credit_never_exceeds_the_claim_or_banks_idle_time(client, fake_pa):
 def test_slightly_early_heartbeats_keep_honest_time(client, fake_pa):
     # Real browsers jitter: a beat that lands a few ms early must not cost the
     # employee a whole second each time (the sub-second remainder carries).
-    tok, a = _start(client)
+    tok, a = _start(client, fake_pa)
     _beat(client, tok, a, 0)
     for _ in range(10):
         CLOCK.advance(2.95)
@@ -96,7 +93,7 @@ def test_slightly_early_heartbeats_keep_honest_time(client, fake_pa):
 
 
 def test_long_silence_restarts_the_clock(client, fake_pa):
-    tok, a = _start(client)
+    tok, a = _start(client, fake_pa)
     _beat(client, tok, a, 0)
     CLOCK.advance(3)
     assert _beat(client, tok, a, 3) == 3
@@ -110,7 +107,7 @@ def test_interleaved_beats_from_two_tabs_cannot_double_count(client, fake_pa):
     # Two tabs beating out of phase share one anchor, so together they earn
     # no more than wall time. (Truly simultaneous requests can at worst lose
     # an update - each credit is capped by time since the committed anchor.)
-    tok, a = _start(client)
+    tok, a = _start(client, fake_pa)
     _beat(client, tok, a, 0)
     for _ in range(10):                      # two tabs, each every 3 s, 1.5 s apart
         CLOCK.advance(1.5)
@@ -122,7 +119,7 @@ def test_interleaved_beats_from_two_tabs_cannot_double_count(client, fake_pa):
 
 # --- H4: the answer key is earned by passing -----------------------------
 def test_failed_exam_reveals_no_answer_key(client, fake_pa):
-    tok, a = _ready(client)
+    tok, a = _ready(client, fake_pa)
     r = _exam(client, tok, a, _wrong(a))
     assert r.status_code == 200, r.text
     body = r.json()
@@ -134,7 +131,7 @@ def test_failed_exam_reveals_no_answer_key(client, fake_pa):
 
 
 def test_passed_exam_returns_the_answer_review(client, fake_pa):
-    tok, a = _ready(client)
+    tok, a = _ready(client, fake_pa)
     body = _exam(client, tok, a, _right(a)).json()
     assert body["passed"] is True
     assert body["results"]
@@ -144,7 +141,7 @@ def test_passed_exam_returns_the_answer_review(client, fake_pa):
 
 
 def test_three_failures_require_restudying_the_lesson(client, fake_pa):
-    tok, a = _ready(client)
+    tok, a = _ready(client, fake_pa)
     fails = [_exam(client, tok, a, _wrong(a)).json() for _ in range(3)]
     assert [f["attempts_left"] for f in fails[:2]] == [2, 1]
     assert fails[2]["restudy_required"] is True
@@ -188,7 +185,7 @@ def test_choice_order_is_keyed_with_the_server_secret(monkeypatch):
 def test_lesson_shows_choices_in_the_assignments_own_order(client, fake_pa):
     from app.routes_employee import _choice_order
 
-    tok, a = _start(client)
+    tok, a = _start(client, fake_pa)
     detail = client.get(f"/api/portal/assignments/{a['id']}", headers=auth(tok)).json()
     db = dbm.SessionLocal()
     try:
@@ -214,7 +211,7 @@ def test_module_with_out_of_range_answer_is_rejected(client, fake_pa):
 def test_bad_stored_answer_index_does_not_break_grading(client, fake_pa):
     # A question saved before that validation existed must not turn every
     # attempt at the module into a 500 - it simply can't be answered right.
-    tok, a = _ready(client)
+    tok, a = _ready(client, fake_pa)
     db = dbm.SessionLocal()
     try:
         mod = db.query(m.Module).filter_by(key=a["module"]["key"]).first()

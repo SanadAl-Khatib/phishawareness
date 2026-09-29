@@ -101,11 +101,9 @@ def test_videos_embed_only_from_known_video_hosts(client, fake_pa):
 def test_a_stored_foreign_embed_is_not_served(client, fake_pa):
     import app.db as dbm
     from app import models as m
+    from app.tests.accounts import employee
     from app.tests.conftest import auth
-    r = client.post("/api/portal/auth/register", json={
-        "email": "v@acme.test", "password": "secret1", "full_name": "V",
-        "department": "D", "job_title": "J"})
-    tok = r.json()["access_token"]
+    tok = employee(client, fake_pa, "v@acme.test")["access_token"]
     a = client.get("/api/portal/assignments", headers=auth(tok)).json()[0]
     db = dbm.SessionLocal()
     try:                                   # saved before the rule existed
@@ -149,11 +147,10 @@ def _admin_tok(client):
                        json={"email": "a@acme.test", "password": "x"}).json()["access_token"]
 
 
-def _employee_id(client, atok, email="h@acme.test"):
+def _employee_id(client, fake_pa, atok, email="h@acme.test"):
+    from app.tests.accounts import make_employee
     from app.tests.conftest import auth
-    client.post("/api/portal/auth/register", json={
-        "email": email, "password": "secret1", "full_name": "H", "department": "D",
-        "job_title": "J"})
+    make_employee(fake_pa, email)
     rows = client.get("/api/portal/admin/employees", headers=auth(atok)).json()
     return next(r["id"] for r in rows if r["email"] == email)
 
@@ -163,7 +160,7 @@ def test_assignment_reasons_are_a_fixed_list(client, fake_pa):
     # the delegated click listener, a hidden overlay that re-saved the settings
     from app.tests.conftest import auth
     atok = _admin_tok(client)
-    uid = _employee_id(client, atok)
+    uid = _employee_id(client, fake_pa, atok)
     key = client.get("/api/portal/admin/modules", headers=auth(atok)).json()[0]["key"]
     bad = '<div data-act="Adm.saveSettings" style="position:fixed;inset:0"></div>'
     r = client.post(f"/api/portal/admin/employees/{uid}/assign", headers=auth(atok),
@@ -217,7 +214,7 @@ def test_video_urls_are_parsed_like_a_browser_would():
 def test_training_cannot_be_assigned_to_someone_who_left(client, fake_pa):
     from app.tests.conftest import auth
     atok = _admin_tok(client)
-    uid = _employee_id(client, atok, "gone@acme.test")
+    uid = _employee_id(client, fake_pa, atok, "gone@acme.test")
     fake_pa.emps["gone@acme.test"]["active"] = False
     client.post("/api/portal/admin/sync", headers=auth(atok))
     key = client.get("/api/portal/admin/modules", headers=auth(atok)).json()[0]["key"]

@@ -9,6 +9,7 @@ import pytest
 
 from app import middleware
 from app.config import settings
+from app.tests.accounts import PASSWORD, employee
 from app.tests.conftest import auth
 
 
@@ -29,20 +30,16 @@ def test_rate_limiting_is_on_by_default_in_production(monkeypatch):
     assert settings.rate_limit() == 5
 
 
-def _employee(client, email):
-    r = client.post("/api/portal/auth/register", json={
-        "email": email, "password": "secret1", "full_name": "E", "department": "D",
-        "job_title": "J"})
-    assert r.status_code == 200, r.text
-    tok = r.json()["access_token"]
+def _employee(client, fake_pa, email):
+    tok = employee(client, fake_pa, email)["access_token"]
     aid = client.get("/api/portal/assignments", headers=auth(tok)).json()[0]["id"]
     return tok, aid
 
 
 def test_heartbeats_are_limited_per_person_not_per_address(client, fake_pa, monkeypatch):
     # an office behind one NAT address shares an IP; each person gets a budget
-    a_tok, a_aid = _employee(client, "a@acme.test")
-    b_tok, b_aid = _employee(client, "b@acme.test")
+    a_tok, a_aid = _employee(client, fake_pa, "a@acme.test")
+    b_tok, b_aid = _employee(client, fake_pa, "b@acme.test")
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 3)
     hb = "/api/portal/assignments/{}/heartbeat"
     a = [client.post(hb.format(a_aid), headers=auth(a_tok)).status_code for _ in range(4)]
@@ -67,9 +64,9 @@ def test_idle_entries_are_forgotten():
 
 
 def test_the_training_budget_follows_the_person_not_the_token_string(client, fake_pa, monkeypatch):
-    tok, aid = _employee(client, "c@acme.test")
+    tok, aid = _employee(client, fake_pa, "c@acme.test")
     again = client.post("/api/portal/auth/login", json={"email": "c@acme.test",
-                                                        "password": "secret1"}).json()["access_token"]
+                                                        "password": PASSWORD}).json()["access_token"]
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 3)
     hb = f"/api/portal/assignments/{aid}/heartbeat"
     codes = [client.post(hb, headers={"Authorization": h}).status_code for h in (
