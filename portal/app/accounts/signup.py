@@ -107,6 +107,11 @@ def _work() -> None:
             _queue.task_done()
 
 
+def pending() -> int:
+    """Sign-up requests queued or running (the shutdown log)."""
+    return _queue.unfinished_tasks
+
+
 def wait_until_done(timeout: float = 30) -> bool:
     """True once every sign-up queued so far has been handled (tests, shutdown)."""
     deadline = time.monotonic() + timeout

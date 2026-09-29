@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.accounts import passwords
+from app.accounts import passwords, signup
 from app.accounts.passwords import log_configuration as log_password_configuration
 from app.accounts.passwords import preload as preload_password_list
 from app.accounts.signup import wait_until_done as wait_for_sign_ups
@@ -111,8 +111,13 @@ async def lifespan(app: FastAPI):
         task.cancel()
     # the sign-up worker and the mail sender are daemon threads: a restart
     # must not drop sign-ups or activation / reset emails still queued
-    await asyncio.to_thread(wait_for_sign_ups, 25)
-    await asyncio.to_thread(wait_for_queued_mail, 25)
+    # - and a wait that runs out says what it left behind (review SF-6)
+    if not await asyncio.to_thread(wait_for_sign_ups, 25):
+        log.error("shutdown: sign-up requests not handled after 25 s - %d dropped "
+                  "(the people can ask again)", signup.pending())
+    if not await asyncio.to_thread(wait_for_queued_mail, 25):
+        log.error("shutdown: account emails not handled after 25 s - %d dropped "
+                  "(their links stay valid; the people can ask again)", mailer.pending())
 
 
 # Fail fast: never run in production on the built-in dev secret.

@@ -282,6 +282,11 @@ def _send_queued() -> None:
             _queue.task_done()
 
 
+def pending() -> int:
+    """Emails queued or being sent (the shutdown log)."""
+    return _queue.unfinished_tasks
+
+
 def wait_until_sent(timeout: float = 30) -> bool:
     """True once every message queued so far has been handled (tests, shutdown)."""
     deadline = time.monotonic() + timeout

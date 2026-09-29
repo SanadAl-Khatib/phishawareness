@@ -234,6 +234,22 @@ def test_shutdown_waits_for_queued_sign_ups(monkeypatch):
     assert waited and waited[0] > 0
 
 
+@pytest.mark.parametrize("which", ["sign-up requests", "account emails"])
+def test_a_shutdown_that_gives_up_waiting_says_so(monkeypatch, which):
+    """Review RF18 (silent-failure SF-6): when the 25 s wait ran out, the
+    sign-ups or emails still queued were dropped without a word."""
+    from fastapi.testclient import TestClient
+
+    import app.main as main_module
+    monkeypatch.setattr(main_module, "wait_for_sign_ups", lambda t: which != "sign-up requests")
+    monkeypatch.setattr(main_module, "wait_for_queued_mail", lambda t: which != "account emails")
+    errors = []
+    monkeypatch.setattr(main_module.log, "error", lambda *a, **k: errors.append(a[0] % a[1:]))
+    with TestClient(main_module.app):
+        pass
+    assert len(errors) == 1 and which in errors[0] and "not handled" in errors[0]
+
+
 def test_a_refused_body_does_not_echo_what_was_sent(client):
     """As in the backend: a 422 never echoes the value it refused."""
     r = client.post("/api/portal/auth/register", json={"email": "a" * 400 + "@acme.test"})
