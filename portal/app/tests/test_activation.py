@@ -259,3 +259,25 @@ def test_the_link_routes_share_the_sign_in_budget(client, monkeypatch):
 def test_a_huge_password_is_refused_without_echoing_it(client):
     r = client.post(COMPLETE, json={"token": "x" * 43, "password": "p" * 5000})
     assert r.status_code == 422 and "pppp" not in r.text
+
+
+def test_confirming_leaves_the_score_to_the_sync(client, fake_pa):
+    """Review CR M1: confirmation copied the whole roster snapshot, so the
+    next sync saw no new campaign and assigned no remediation for a failure
+    scored in between."""
+    from app import remediation as rem
+    uid = make_employee(fake_pa, "old@acme.test")
+    _set(uid, confirmed_at=None, pa_employee_id=None, last_campaigns_scored=3,
+         last_band="High", onboarded_at=datetime.now(timezone.utc), status=m.STATUS_ACTIVE)
+    fake_pa.set_state("old@acme.test", hrs=70, band="High", campaigns=4)   # a fresh failure
+    token = _issue("old@acme.test", m.LINK_CONFIRM, user_id=uid)
+    assert client.post(COMPLETE, json={"token": token, "password": NEW}).status_code == 200
+    user = _user("old@acme.test")
+    assert user.pa_employee_id == "pa-old@acme.test"          # M1: linked
+    assert user.last_campaigns_scored == 3                     # the sync's to compare
+    db = dbm.SessionLocal()
+    try:
+        res = rem.sync_user(db, db.get(m.PortalUser, uid))
+    finally:
+        db.close()
+    assert any(a.startswith("remediation:") for a in res["actions"]), res

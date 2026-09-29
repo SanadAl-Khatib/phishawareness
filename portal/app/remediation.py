@@ -135,8 +135,10 @@ def on_confirmed(user, person: dict) -> None:
     """An account made before Phase 5c confirmed its address (Gate 1 Q1):
     link it to the roster record the confirmation was checked against - its
     training history stays as it is (audit M1: such accounts were often never
-    mapped)."""
-    _apply_snapshot(user, person)
+    mapped). Only the link: the score fields stay for the sync to compare, or a
+    failure scored meanwhile would never be remediated (review CR M1)."""
+    if person.get("employee_id"):
+        user.pa_employee_id = person["employee_id"]
 
 
 def _all_onboarding_done(db, user) -> bool:
