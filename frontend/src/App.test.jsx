@@ -148,7 +148,7 @@ describe("signing out (review FX3)", () => {
     await user.type(await screen.findByLabelText("New password"), "violet-harbor-ceramic-47");
     await user.type(screen.getByLabelText("Repeat the password"), "violet-harbor-ceramic-47");
     await user.click(screen.getByRole("button", { name: "Set password" }));
-    expect(await screen.findByRole("button", { name: /Saving/ })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Signing out" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
     held.resolve({ body: { status: "logged_out" } });
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();

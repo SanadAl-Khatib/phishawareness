@@ -45,6 +45,8 @@ export default function App({ initialLink = null }) {
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState("");
   const latestOrgs = useLatest();
+  const shownLink = useRef(link);     // the link page on screen now (read after an await)
+  shownLink.current = link;
   // Moves on with every change of account or organisation: a Recompute or
   // Export still running for the last one then lands nowhere (review FX5).
   const scope = useRef(0);
@@ -82,11 +84,15 @@ export default function App({ initialLink = null }) {
   // first, so the new account never inherits their session - and sign-in is
   // offered only once that sign-out has finished (its answer clears cookies).
   async function linkDone(email) {
+    const finished = link;
     if (session) {
+      setLeaving(true);             // "Signing out": no Cancel, no sign-in until it has ended
       setSess(null);
       setSelected(null);
       await logout();
+      setLeaving(false);
     }
+    if (shownLink.current !== finished) return;    // another link came meanwhile: its page stays
     setArrival({ email, notice: "Your password is set - sign in with it." });
     setLink(null);
   }

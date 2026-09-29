@@ -156,7 +156,9 @@ export default function AccountLink({ token, onDone, onCancel }) {
           )}
         </div>
       </form>
-      <button type="button" className="link-btn" onClick={onCancel}>Cancel</button>
+      {/* not while saving: the link may already be used and its account moving on */}
+      <button type="button" className="link-btn" aria-disabled={busy || undefined}
+              onClick={() => { if (!busy) onCancel(); }}>Cancel</button>
       {info.expires_at && (
         <div className="note">This link works until {new Date(info.expires_at).toLocaleString()}.</div>
       )}

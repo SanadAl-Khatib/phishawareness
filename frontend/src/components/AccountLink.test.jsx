@@ -230,6 +230,41 @@ describe("another link pasted while a link page is open (review FX1)", () => {
 });
 
 describe("a link opened while someone is signed in", () => {
+  test("while saving, Cancel does nothing - the used link still ends the earlier session (re-review RM3)", async () => {
+    signIn({ email: "someone.else@example.test" });
+    const held = deferred();
+    const { server, user } = openLink({ [COMPLETE]: () => held.promise,
+                                        [LOGOUT]: { body: { status: "logged_out" } } });
+    await choose(user, GOOD);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toHaveAttribute("aria-disabled", "true");
+    await user.click(cancel);
+    expect(screen.getByRole("heading", { name: "Accept your invitation" })).toBeInTheDocument();
+    held.resolve(DONE);
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(server.sent(LOGOUT)).toHaveLength(1);
+    expect(getSession()).toBeNull();
+  });
+
+  test("a second link pasted while the earlier session signs out keeps its own page (re-review RM3)", async () => {
+    const TOKEN_B = "Bbb_bbb-0123456789abcdefghijklmnopqrstuvwxy";
+    const BOB = { ...INVITE, purpose: "reset", email: "bob@example.test" };
+    signIn({ email: "someone.else@example.test" });
+    const out = deferred();
+    fakeServer({ [INSPECT]: (r) => (r.json().token === TOKEN_B ? { body: BOB } : { body: INVITE }),
+                 [COMPLETE]: DONE, [LOGOUT]: () => out.promise });
+    render(<App initialLink={TOKEN} />);
+    const user = userEvent.setup();
+    await choose(user, GOOD);
+    expect(await screen.findByRole("heading", { name: "Signing out" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();     // nothing to cancel now
+    act(() => { window.location.hash = `#link=${TOKEN_B}`; });
+    await waitFor(() => expect(window.location.hash).toBe(""));        // the new link is taken...
+    out.resolve({ body: { status: "logged_out" } });                    // ...before the sign-out ends
+    expect(await screen.findByRole("heading", { name: "Choose a new password" })).toBeInTheDocument();
+    expect(screen.queryByText("Your password is set - sign in with it.")).toBeNull();
+  });
+
   const DASHBOARD = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
     (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));
 
