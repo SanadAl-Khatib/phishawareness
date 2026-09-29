@@ -125,3 +125,40 @@ def test_the_portal_waits_30_seconds_for_a_busy_database():
     """RF7: SQLite's default wait is 5 s; a sync's short writes must not make
     a sign-up's link write give up."""
     assert dbm._connect_args == {"check_same_thread": False, "timeout": 30}
+
+
+
+def test_a_database_error_does_not_print_the_values(tmp_path):
+    """Re-review RR4 (security LOW): a failed statement's traceback printed
+    SQLAlchemy's [parameters: ...] - the full address, a token hash, a new
+    password hash - past every masked log line. The portal's engine options
+    hide them."""
+    from sqlalchemy.exc import IntegrityError
+    engine = create_engine(f"sqlite:///{tmp_path / 'p.db'}", **dbm.ENGINE_OPTIONS)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("CREATE TABLE t (email TEXT UNIQUE)")
+            conn.exec_driver_sql("INSERT INTO t VALUES (?)", ("ann.archer@acme.test",))
+        with pytest.raises(IntegrityError) as caught:
+            with engine.begin() as conn:
+                conn.exec_driver_sql("INSERT INTO t VALUES (?)", ("ann.archer@acme.test",))
+        assert "ann.archer" not in str(caught.value)
+        assert "hidden due to hide_parameters" in str(caught.value)
+    finally:
+        engine.dispose()
+    assert dbm.ENGINE_OPTIONS["connect_args"] is dbm._connect_args
+
+
+
+def test_the_app_engine_is_built_with_those_options(tmp_path):
+    """The tests run on conftest's own engine - so look at the real one, made
+    by a fresh import of app.db."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    code = "import app.db as d; print(d.engine.hide_parameters, d.engine.dialect.name)"
+    env = {**os.environ, "PORTAL_DATABASE_URL": f"sqlite:///{tmp_path / 'fresh.db'}"}
+    out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[2],
+                         env=env, capture_output=True, text=True, timeout=60)
+    assert out.stdout.split() == ["True", "sqlite"], out.stderr[-500:]

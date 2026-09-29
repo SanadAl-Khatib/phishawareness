@@ -44,8 +44,12 @@ _connect_args = (
     if settings.DATABASE_URL.startswith("sqlite") else {}
 )
 
-engine = create_engine(
-    settings.DATABASE_URL, connect_args=_connect_args, future=True)
+# hide_parameters: a failed statement's message (and so any traceback) must
+# not print the bound values - addresses, token hashes, password hashes -
+# past every masked log line (re-review RR4)
+ENGINE_OPTIONS = {"connect_args": _connect_args, "future": True, "hide_parameters": True}
+
+engine = create_engine(settings.DATABASE_URL, **ENGINE_OPTIONS)
 SessionLocal = sessionmaker(
     bind=engine, autoflush=False, autocommit=False, future=True)
 Base = declarative_base()
