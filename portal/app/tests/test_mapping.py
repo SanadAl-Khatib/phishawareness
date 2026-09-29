@@ -188,6 +188,72 @@ def test_a_failed_ticket_line_does_not_name_the_person(client, fake_pa, monkeypa
     assert len(warned) == 1 and "ticket" in warned[0] and "ann@acme" not in warned[0]
 
 
+def test_the_sync_counts_who_it_could_not_sync(client, fake_pa, monkeypatch):
+    """RF9 (review SF-3): a portal whose accounts are on no roster record (or
+    whose PhishAwareness cannot be asked) looked like a healthy sync."""
+    for who in ("ann", "bob", "cat"):
+        make_employee(fake_pa, f"{who}@acme.test")
+    del fake_pa.emps["bob@acme.test"]                             # left the roster
+    real = pa.get_by_email
+
+    def cat_down(db, email):
+        if email == "cat@acme.test":
+            raise pa.PAError("GET -> 503", status=503)
+        return real(db, email)
+    monkeypatch.setattr(pa, "get_by_email", cat_down)
+    db = dbm.SessionLocal()
+    try:
+        out = rem.sync_all(db)
+    finally:
+        db.close()
+    assert (out["synced"], out["not_on_roster"], out["unreachable"]) == (3, 1, 1)
+
+
+@pytest.mark.parametrize("failure", ["not_on_roster", "unreachable"])
+def test_a_failed_lookup_is_not_a_sync(client, fake_pa, monkeypatch, failure):
+    """RF9: last_synced_at (the admin overview's "last sync") said the account
+    was synced when PhishAwareness had not answered for it."""
+    make_employee(fake_pa, "ann@acme.test")
+    if failure == "not_on_roster":
+        del fake_pa.emps["ann@acme.test"]
+    else:
+        def down(db, email):
+            raise pa.PAError("GET -> 503", status=503)
+        monkeypatch.setattr(pa, "get_by_email", down)
+    res, user = _sync_one("ann@acme.test")
+    assert res["actions"] == ["pa_unreachable" if failure == "unreachable" else failure]
+    assert user.last_synced_at is None
+
+
+@pytest.mark.parametrize("off,warned_expected", [(2, True), (1, False)])
+def test_most_accounts_off_the_roster_is_a_misconfiguration(client, fake_pa, monkeypatch,
+                                                           off, warned_expected):
+    """RF9: when most accounts are on no roster record, the portal is likely
+    bound to the wrong organisation - one warning says so."""
+    for who in ("ann", "bob", "cat"):
+        make_employee(fake_pa, f"{who}@acme.test")
+    for who in ("ann", "bob")[:off]:
+        del fake_pa.emps[f"{who}@acme.test"]
+    warned = []
+    monkeypatch.setattr(rem.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
+    db = dbm.SessionLocal()
+    try:
+        out = rem.sync_all(db)
+    finally:
+        db.close()
+    assert rem.looks_misbound(out) is warned_expected
+    said = [w for w in warned if "right PhishAwareness organisation" in w]
+    assert said == ([f"sync: {off} of 3 accounts are on no roster record - is the portal "
+                     "bound to the right PhishAwareness organisation (its tenant id)?"]
+                    if warned_expected else [])
+
+
+@pytest.mark.parametrize("off,synced,misbound", [(0, 0, False), (1, 2, False), (2, 3, True),
+                                                (1, 1, True)])
+def test_more_than_half_off_the_roster_is_misbound(off, synced, misbound):
+    assert rem.looks_misbound({"not_on_roster": off, "synced": synced}) is misbound
+
+
 def test_the_profile_follows_the_roster(client, fake_pa):
     """The roster is the source of truth for who someone is (H3)."""
     make_employee(fake_pa, "ann@acme.test", full_name="Ann Archer", department="Finance")

@@ -91,5 +91,14 @@ def test_a_busy_button_refuses_more_clicks():
     assert "el.setAttribute('aria-disabled', 'true')" in APP_JS
 
 
+def test_the_sync_toast_says_who_could_not_be_synced():
+    """RF9 (review SF-3): "Synced 3 employees" hid that none was on the roster."""
+    body = re.search(r"async function sync\(\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
+    assert "r.not_on_roster" in body and "r.unreachable" in body
+    assert "not on the staff list" in body and "could not be asked" in body
+    toast = body[body.index("App.toast(`Synced"):]
+    assert "${also}" in toast[:toast.index("overview()")]         # the toast says them
+
+
 def test_a_used_link_signs_out_whoever_was_signed_in_here():
     assert "localStorage.removeItem(App.K.emp)" in _function("doLink")

@@ -296,8 +296,8 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     try:
         sig = pa.get_by_email(db, user.email)
     except pa.PAError as e:
-        user.last_synced_at = now
-        db.commit()
+        # no last_synced_at: PhishAwareness did not answer for this account
+        # (the admin overview's "last sync" said it had - review SF-3)
         if pa.not_on_roster(e):          # audit M1: not an outage - tell the operator
             log.warning("sync: %s has a portal account but is on no roster record",
                         mask(user.email))
@@ -420,6 +420,12 @@ def _return(db, user) -> None:
         user.status = m.STATUS_REMEDIATION if open_rem else m.STATUS_ACTIVE
 
 
+def looks_misbound(out: dict) -> bool:
+    """More than half the accounts on no roster record: the portal is most
+    likely bound to the wrong PhishAwareness organisation (review SF-3)."""
+    return out["not_on_roster"] * 2 > out["synced"]
+
+
 def sync_all(db, now: datetime | None = None) -> dict:
     if not _SYNC_LOCK.acquire(blocking=False):
         raise SyncBusy()
@@ -439,4 +445,11 @@ def _sync_all(db, now: datetime | None = None) -> dict:
                     len(down), len(results), "; ".join(sorted({r["why"] for r in down})))
     changed = [r for r in results if r.get("actions") and
                r["actions"] not in (["pa_unreachable"], ["not_on_roster"])]
-    return {"synced": len(results), "changed": len(changed), "results": results}
+    out = {"synced": len(results), "changed": len(changed),
+           "not_on_roster": sum(1 for r in results if "not_on_roster" in r["actions"]),
+           "unreachable": len(down), "results": results}
+    if looks_misbound(out):
+        log.warning("sync: %d of %d accounts are on no roster record - is the portal bound "
+                    "to the right PhishAwareness organisation (its tenant id)?",
+                    out["not_on_roster"], out["synced"])
+    return out

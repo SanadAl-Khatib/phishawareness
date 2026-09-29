@@ -524,7 +524,12 @@ const Adm = (() => {
     if(btn) btn.disabled=true;
     App.toast('Syncing with PhishAwareness...');
     try{ const r=await api('/api/portal/admin/sync',{method:'POST'});
-      App.toast(`Synced ${r.synced} employees, ${r.changed} change(s).`); overview();
+      // who could not be synced, so "Synced 3" never hides a wrong organisation
+      const also=[r.not_on_roster?`${r.not_on_roster} not on the staff list`:'',
+                  r.unreachable?`PhishAwareness could not be asked about ${r.unreachable}`:'']
+        .filter(Boolean).join('; ');
+      App.toast(`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.'),
+                also?8000:2600); overview();
     }catch(e){ App.toast(e.message); }
     finally{ if(btn) btn.disabled=false; }
   }

@@ -72,10 +72,12 @@ async def run_auto_sync() -> None:
         log.exception("automatic sync failed")
         _last_sync.update(ok=False, synced=0)
         return
-    unreachable = sum(1 for r in out.get("results", [])
-                      if "pa_unreachable" in (r.get("actions") or []))
-    # (the sync itself logs how many and why - review SF-2)
-    _last_sync.update(ok=not unreachable, synced=out.get("synced", 0))
+    # not ok when PhishAwareness could not be asked about someone, or when most
+    # accounts are on no roster record (the wrong organisation - review SF-3);
+    # the sync itself logs how many and why (review SF-2)
+    ok = not out.get("unreachable") and not rem.looks_misbound(
+        {"not_on_roster": out.get("not_on_roster", 0), "synced": out.get("synced", 0)})
+    _last_sync.update(ok=ok, synced=out.get("synced", 0))
 
 
 async def _auto_sync_loop() -> None:

@@ -11,6 +11,8 @@ import asyncio
 import logging
 import threading
 
+import pytest
+
 from app import main
 from app import remediation as rem
 
@@ -62,11 +64,24 @@ def test_the_sync_runs_off_the_event_loop(client, monkeypatch):
 
 def test_unreachable_phishawareness_is_not_reported_as_healthy(client, monkeypatch):
     monkeypatch.setattr(rem, "sync_all", lambda db, now=None: {
-        "synced": 2, "changed": 0,
+        "synced": 2, "changed": 0, "not_on_roster": 0, "unreachable": 2,
         "results": [{"actions": ["pa_unreachable"]}, {"actions": ["pa_unreachable"]}]})
     monkeypatch.setattr(main.log, "warning", lambda *a: None)
     asyncio.run(main.run_auto_sync())
     assert client.get("/health").json()["auto_sync"]["ok"] is False
+
+
+@pytest.mark.parametrize("off,ok", [(2, False), (1, True)])
+def test_a_portal_bound_to_the_wrong_organisation_is_not_healthy(client, fake_pa,
+                                                                  monkeypatch, off, ok):
+    """RF9 (review SF-3): every account "on no roster record" answered ok."""
+    from app.tests.accounts import make_employee
+    for who in ("ann", "bob", "cat"):
+        make_employee(fake_pa, f"{who}@acme.test")
+    for who in ("ann", "bob")[:off]:
+        del fake_pa.emps[f"{who}@acme.test"]
+    asyncio.run(main.run_auto_sync())
+    assert client.get("/health").json()["auto_sync"]["ok"] is ok
 
 
 def test_logging_level_names_are_respected(monkeypatch):
