@@ -90,7 +90,7 @@ export default function AccountLink({ token, onDone, onCancel }) {
   }
   if (!info) {
     return (
-      <AuthCard title="Checking your link">
+      <AuthCard title={loadErr ? "Could not check your link" : "Checking your link"}>
         {loadErr ? (
           <>
             <div className="banner banner-error flush" role="alert">{loadErr}</div>

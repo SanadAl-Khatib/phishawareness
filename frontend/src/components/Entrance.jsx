@@ -40,16 +40,17 @@ export default function Entrance({ onSession, arrival = null }) {
     setMode(next);
   }
 
+  // distinct titles: each change takes the focus to the new heading (AuthCard)
   if (mode === "checking") {
     return (
-      <AuthCard title="Phishing Risk Console">
+      <AuthCard title="Checking the server">
         <div className="center-msg" role="status"><span className="spinner" />Loading...</div>
       </AuthCard>
     );
   }
   if (mode === "unchecked") {
     return (
-      <AuthCard title="Phishing Risk Console">
+      <AuthCard title="Could not check the server">
         <div className="banner banner-error flush" role="alert">
           Could not ask the server whether it needs setting up: {checkErr}
         </div>

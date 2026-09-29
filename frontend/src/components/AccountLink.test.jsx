@@ -169,6 +169,16 @@ test("a damaged link pasted the same way is refused too", async () => {
   expect(window.location.hash).toBe("");
 });
 
+test("Try again keeps the focus on the link page (re-review RL3)", async () => {
+  const held = deferred();
+  const { user } = openLink({ [INSPECT]: [() => { throw new TypeError("Failed to fetch"); }, () => held.promise] });
+  expect(await screen.findByRole("heading", { name: "Could not check your link" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(screen.getByRole("heading", { name: "Checking your link" })).toHaveFocus();
+  held.resolve({ body: INVITE });
+  expect(await screen.findByRole("heading", { name: "Accept your invitation" })).toHaveFocus();
+});
+
 describe("another link pasted while a link page is open (review FX1)", () => {
   const TOKEN_B = "Bbb_bbb-0123456789abcdefghijklmnopqrstuvwxy";
   const BOB = { ...INVITE, purpose: "reset", email: "bob@example.test" };

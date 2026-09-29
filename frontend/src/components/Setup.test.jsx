@@ -48,6 +48,16 @@ describe("first visit", () => {
     expect(server.sent(STATUS)).toHaveLength(2);
   });
 
+  test("Try again keeps the focus on the screen while it asks (re-review RL3)", async () => {
+    const held = deferred();
+    arrive({ [STATUS]: [{ status: 429, body: { detail: "rate limit exceeded - try again shortly" } },
+                        () => held.promise] });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("heading", { name: "Checking the server" })).toHaveFocus();
+    held.resolve({ body: { needed: true } });
+    expect(await screen.findByRole("heading", { name: "Set up PhishAwareness" })).toHaveFocus();
+  });
+
   test("...or the visitor can go on to sign in", async () => {
     arrive({ [STATUS]: { status: 502, body: "Bad Gateway" } });
     await userEvent.setup().click(await screen.findByRole("button", { name: "Sign in" }));

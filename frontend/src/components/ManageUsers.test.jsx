@@ -148,6 +148,30 @@ describe("row buttons for keyboard and screen-reader users (review FX9 / FX11)",
   });
 });
 
+test("a slow save does not pull the focus out of a field being typed in (re-review RL2)", async () => {
+  const held = deferred();
+  const { user } = usersScreen({ [`PATCH ${USERS}/u3`]: () => held.promise });
+  await user.click(within(await rowOf("op@example.test")).getByRole("button", { name: "Edit" }));
+  await user.click(within(await rowOf("op@example.test")).getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "+ Invite user" }));
+  await user.type(screen.getByLabelText("Email"), "x@example.test");
+  held.resolve({ body: row("u3", "op@example.test", "operator") });
+  await waitFor(() => expect(within(screen.getByText("op@example.test").closest("tr"))
+    .getByRole("button", { name: "Edit" })).toBeInTheDocument());
+  expect(screen.getByLabelText("Email")).toHaveFocus();
+});
+
+test("Try again keeps the focus on the panel (re-review RL3)", async () => {
+  const held = deferred();
+  fakeServer({ [`GET ${USERS}`]: [{ status: 500, body: { detail: "The database is not reachable." } },
+                                  () => held.promise] });
+  render(<ManageUsers tenantId="t1" currentEmail={ME} role="org_admin" />);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Try again" }));
+  expect(screen.getByRole("heading", { name: "Console users" })).toHaveFocus();
+  held.resolve({ body: ROWS });
+  expect(await screen.findByText("op@example.test")).toBeInTheDocument();
+});
+
 describe("from the Manage tab", () => {
   test("the Users screen knows who is asking (the super admin may invite organisation admins)", async () => {
     fakeServer({ "GET /api/v1/tenants/t1/manage/campaigns": { body: [] }, [`GET ${USERS}`]: { body: ROWS } });

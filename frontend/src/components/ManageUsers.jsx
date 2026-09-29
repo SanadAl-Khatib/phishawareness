@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   DEV_OUTBOX_URL, deleteUser, inviteUser, listUsers, resendInvite, sendResetLink, updateUser,
 } from "../api.js";
-import { useLatest } from "../hooks.js";
+import { focusIsStill, useLatest } from "../hooks.js";
 
 // The console accounts of one organisation. People are INVITED: the emailed
 // link lets them choose their own password - nobody is ever given one
@@ -23,6 +23,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
   const [rowBusy, setRowBusy] = useState("");       // "<action>:<user id>" in progress
   const [editing, setEditing] = useState(null);     // {id, role, department_scope}
   const latest = useLatest();
+  const heading = useRef(null);       // "Try again": the focus stays on the panel
   const toggle = useRef(null);         // "+ Invite user": the focus comes back here
   const firstField = useRef(null);
   const message = useRef(null);        // the status region: focus lands here when the
@@ -55,6 +56,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
   async function invite(e) {
     e.preventDefault();
     if (busy) return;
+    const from = document.activeElement;
     setBusy(true); setErr(""); setSent(null);
     try {
       const body = { email: form.email, role: form.role };
@@ -62,7 +64,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
       const res = await inviteUser(tenantId, body);
       setSent({ text: `Invitation sent to ${res.email}.`, outbox: res.outbox });
       setForm(blank); setShowForm(false);
-      toggle.current?.focus();
+      if (focusIsStill(from)) toggle.current?.focus();
       load();
     } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
   }
@@ -100,17 +102,19 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
     if (rowBusy) return;
     if (!window.confirm(`Remove ${u.email}? The account and any unused links go.`)) return;
     act(`delete:${u.id}`, async () => {
+      const from = document.activeElement;
       await deleteUser(tenantId, u.id);
       await load();
       setSent({ text: `Removed ${u.email}.` });
-      message.current?.focus();
+      if (focusIsStill(from)) message.current?.focus();
     });
   }
   const save = () => act(`edit:${editing.id}`, async () => {
+    const from = document.activeElement;
     // a department only for a viewer; any other role clears it (never a stale one)
     const department_scope = editing.role === "dept_viewer" ? editing.department_scope : "";
     await updateUser(tenantId, editing.id, { role: editing.role, department_scope });
-    focusNext.current = `edit:${editing.id}`;
+    if (focusIsStill(from)) focusNext.current = `edit:${editing.id}`;
     setEditing(null);
     await load();
   });
@@ -119,7 +123,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2>Console users</h2>
+        <h2 ref={heading} tabIndex={-1}>Console users</h2>
         <div className="section-actions">
           <button className="btn btn-xs" ref={toggle} aria-expanded={showForm} aria-controls="invite-form"
                   onClick={() => setShowForm((v) => !v)}>
@@ -170,7 +174,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
 
       <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
         {!rows && err ? (
-          <div className="center-msg"><button className="btn" onClick={load}>Try again</button></div>
+          <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); load(); }}>Try again</button></div>
         ) : !rows ? (
           <div className="center-msg"><span className="spinner" />Loading...</div>
         ) : (

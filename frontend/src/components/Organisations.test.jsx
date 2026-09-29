@@ -201,6 +201,16 @@ describe("switching organisation while an action runs (review FX5)", () => {
   });
 });
 
+test("Try again keeps the focus on the panel (re-review RL3)", async () => {
+  const held = deferred();
+  const { user } = asSuperAdmin({ [`GET ${ORGS}`]: [
+    { status: 503, body: { detail: "The server is busy - try again in a moment." } }, () => held.promise] });
+  await user.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(screen.getByRole("heading", { name: "Organisations" })).toHaveFocus();
+  held.resolve({ body: LIST });
+  expect(await rowOf("Contoso")).toBeInTheDocument();
+});
+
 describe("creating an organisation", () => {
   async function openForm(user) {
     await rowOf("Contoso");

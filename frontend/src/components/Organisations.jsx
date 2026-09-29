@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { DEV_OUTBOX_URL, createOrganisation, recompute, seedSample } from "../api.js";
+import { focusIsStill } from "../hooks.js";
 
 // The super administrator's organisations (audit N6, decision G): the list,
 // a new organisation together with its first administrator's invitation,
@@ -14,6 +15,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
   const [busy, setBusy] = useState("");            // "create" | "sample"
   const [err, setErr] = useState("");
   const [done, setDone] = useState(null);          // {text, outbox}
+  const heading = useRef(null);                    // "Try again": the focus stays on the panel
   const toggle = useRef(null);                     // "+ New organisation": focus comes back here
   const firstField = useRef(null);
   const message = useRef(null);                    // the status region
@@ -22,12 +24,13 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
   async function create(e) {
     e.preventDefault();
     if (busy) return;
+    const from = document.activeElement;
     setBusy("create"); setErr(""); setDone(null);
     try {
       const o = await createOrganisation(form.name.trim(), form.admin_email);
       setDone({ text: `${o.name} created - invitation sent to ${form.admin_email}.`, outbox: o.outbox });
       setForm(blank); setShowForm(false);
-      toggle.current?.focus();
+      if (focusIsStill(from)) toggle.current?.focus();
       onReload();
     } catch (ex) { setErr(ex.message); } finally { setBusy(""); }
   }
@@ -36,6 +39,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
   // dashboards have something to show. Anywhere but development: a plain 404.
   async function sample() {
     if (busy) return;
+    const from = document.activeElement;
     setBusy("sample"); setErr(""); setDone(null);
     try {
       const s = await seedSample();
@@ -50,7 +54,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
     } catch (ex) {
       if (ex.status === 404) {
         onSampleOff();                             // the button goes: the focus goes to why
-        message.current?.focus();
+        if (focusIsStill(from)) message.current?.focus();
       } else setErr(ex.message);
     } finally { setBusy(""); }
   }
@@ -58,7 +62,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2>Organisations</h2>
+        <h2 ref={heading} tabIndex={-1}>Organisations</h2>
         <div className="section-actions">
           {!sampleOff && (
             <button className="btn btn-xs" onClick={sample} aria-disabled={!!busy || undefined}>
@@ -107,7 +111,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
 
       <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
         {error ? (
-          <div className="center-msg"><button className="btn" onClick={onReload}>Try again</button></div>
+          <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); onReload(); }}>Try again</button></div>
         ) : !orgs ? (
           <div className="center-msg"><span className="spinner" />Loading...</div>
         ) : orgs.length === 0 ? (

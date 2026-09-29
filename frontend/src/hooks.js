@@ -17,3 +17,11 @@ export function useLatest() {
     return () => alive.current && mine === seq.current;
   }, []);
 }
+
+// After a request, move the focus only if the person has not moved it
+// elsewhere meanwhile: it is still on the control that started the request,
+// or that control is gone and the focus fell to the page body (re-review RL2).
+export function focusIsStill(from) {
+  const now = document.activeElement;
+  return !now || now === document.body || now === from;
+}
