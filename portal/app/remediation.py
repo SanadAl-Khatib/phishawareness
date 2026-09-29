@@ -248,6 +248,7 @@ def _next_remediation_module(db, user):
 def _escalate_inperson(db, user, days: int, pa_flagged: bool = False) -> bool:
     reason = (f"Stuck {user.last_band} for {days} days despite automated "
               f"remediation (HRS {user.last_hrs}).")
+    _save_before_calling_out(db)
     if user.pa_employee_id and not pa_flagged:
         try:
             pa.set_inperson_flag(db, user.pa_employee_id, True, reason)
@@ -266,6 +267,7 @@ def _escalate_inperson(db, user, days: int, pa_flagged: bool = False) -> bool:
 
 
 def _deescalate_inperson(db, user) -> bool:
+    _save_before_calling_out(db)
     if user.pa_employee_id:
         try:
             pa.set_inperson_flag(db, user.pa_employee_id, False, None)
@@ -276,6 +278,14 @@ def _deescalate_inperson(db, user) -> bool:
     if user.status == m.STATUS_FLAGGED:
         user.status = m.STATUS_ACTIVE
     return True
+
+
+def _save_before_calling_out(db) -> None:
+    """Commit what the sync has decided so far before it waits on
+    PhishAwareness or the ticket webhook: a pending write holds SQLite's write
+    lock, and a sign-up's link write behind it gave up with "database is
+    locked" - the activation email was lost (review DB-1)."""
+    db.commit()
 
 
 # --- the sync: pull PA signal, apply the whole policy --------------------
@@ -381,8 +391,10 @@ def _push_missing_floor(db, user, sig: dict, res: dict) -> None:
         return
     if user.confirmed_at is None:
         return
+    floor = onboarding_floor(db)
+    _save_before_calling_out(db)
     try:
-        _apply_snapshot(user, pa.set_risk_floor(db, user.pa_employee_id, onboarding_floor(db)))
+        _apply_snapshot(user, pa.set_risk_floor(db, user.pa_employee_id, floor))
         res["actions"].append("floor_pushed")
     except pa.PAError as e:
         log.warning("onboarding floor of %s still not pushed (%s)", mask(user.email),

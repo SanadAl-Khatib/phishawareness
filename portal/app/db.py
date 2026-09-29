@@ -37,8 +37,10 @@ class TZDateTime(TypeDecorator):
         return as_utc(value)
 
 
+# SQLite: wait up to 30 s for another writer (the default is 5 s) - a sign-up's
+# link write must outlast the sync's short writes (review DB-1)
 _connect_args = (
-    {"check_same_thread": False}
+    {"check_same_thread": False, "timeout": 30}
     if settings.DATABASE_URL.startswith("sqlite") else {}
 )
 
