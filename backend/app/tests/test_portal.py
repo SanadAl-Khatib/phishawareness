@@ -64,30 +64,30 @@ def _PT(token):
     return {"X-Portal-Token": token}
 
 
-def test_ensure_employee_survives_a_concurrent_create(client, monkeypatch):
-    """Two portal sign-ups for the same new address at once: the one that
-    loses hits UNIQUE(tenant_id, email) on insert, and must get the winner's
-    record back - not a 500."""
-    from app.api import routes_portal
-    body = _seed(client, seed=31)
+def _add_employee(client, tid, admin, tok, email, full_name):
+    """A roster person added the console's way; their id through the portal
+    surface (the portal can no longer add anyone - 5c, audit H3)."""
+    r = client.post(f"/api/v1/tenants/{tid}/manage/employees", headers=_A(admin),
+                    json={"email": email, "full_name": full_name, "department": "Ops",
+                          "job_title": "Analyst"})
+    assert r.status_code in (200, 201), r.text
+    return client.get(f"/api/v1/tenants/{tid}/portal/employees/by-email", headers=_PT(tok),
+                      params={"email": email}).json()["employee_id"]
+
+
+def test_the_portal_cannot_add_anyone_to_the_roster(client):
+    """Audit H3: POST .../portal/employees/ensure created a roster record for
+    any address the portal's sign-up was given. It is gone."""
+    body = _seed(client)
     tid = body["tenant_id"]
     tok = _portal_token(client, tid, _tok(client, body, "org_admin"))
-    url = f"/api/v1/tenants/{tid}/portal/employees/ensure"
-    payload = {"email": "race@acme.test", "full_name": "Race Winner"}
-    winner = client.post(url, headers=_PT(tok), json=payload).json()
-
-    real = routes_portal._employee_by_email
-    calls = {"n": 0}
-
-    def looked_before_the_winner_committed(db, tenant_id, email):
-        calls["n"] += 1
-        return None if calls["n"] == 1 else real(db, tenant_id, email)
-
-    monkeypatch.setattr(routes_portal, "_employee_by_email", looked_before_the_winner_committed)
-    r = client.post(url, headers=_PT(tok), json=payload)
-    assert r.status_code == 200, r.text
-    assert r.json()["created"] is False
-    assert r.json()["employee_id"] == winner["employee_id"]
+    p = f"/api/v1/tenants/{tid}/portal"
+    r = client.post(f"{p}/employees/ensure", headers=_PT(tok),
+                    json={"email": "stranger@acme.test", "full_name": "Stranger"})
+    assert r.status_code in (404, 405)
+    assert client.get(f"{p}/employees/by-email", headers=_PT(tok),
+                      params={"email": "stranger@acme.test"}).status_code == 404
+    assert not any(path.endswith("/ensure") for path in app.openapi()["paths"])
 
 
 def test_portal_requires_service_token(client):
@@ -151,31 +151,6 @@ def test_portal_list_and_by_email(client):
                       params={"email": "nobody@nowhere.test"}).status_code == 404
 
 
-def test_portal_ensure_is_idempotent(client):
-    body = _seed(client)
-    tid = body["tenant_id"]
-    admin = _tok(client, body, "org_admin")
-    tok = _portal_token(client, tid, admin)
-    p = f"/api/v1/tenants/{tid}/portal"
-
-    payload = {"email": "newhire@acme.test", "full_name": "New Hire",
-               "department": "Sales", "job_title": "Rep",
-               "seniority_level": "Staff"}
-    r = client.post(f"{p}/employees/ensure", headers=_PT(tok), json=payload)
-    assert r.status_code == 200, r.text
-    assert r.json()["created"] is True
-    eid = r.json()["employee_id"]
-    # fresh record: no events yet
-    assert r.json()["hrs"] == 0.0
-    assert r.json()["hrs_band"] == "Low"
-
-    # second call finds the same record
-    r2 = client.post(f"{p}/employees/ensure", headers=_PT(tok), json=payload)
-    assert r2.status_code == 200
-    assert r2.json()["created"] is False
-    assert r2.json()["employee_id"] == eid
-
-
 def test_risk_floor_raises_then_shows_in_console(client):
     body = _seed(client)
     tid = body["tenant_id"]
@@ -184,10 +159,8 @@ def test_risk_floor_raises_then_shows_in_console(client):
     p = f"/api/v1/tenants/{tid}/portal"
     d = f"/api/v1/tenants/{tid}/dashboard"
 
-    # a fresh (zero-score) employee via ensure
-    eid = client.post(f"{p}/employees/ensure", headers=_PT(tok),
-                      json={"email": "floor@acme.test", "full_name": "Floor Test",
-                            "department": "Ops", "job_title": "Analyst"}).json()["employee_id"]
+    # a fresh (zero-score) employee
+    eid = _add_employee(client, tid, admin, tok, "floor@acme.test", "Floor Test")
 
     # push a Moderate baseline (35)
     r = client.post(f"{p}/employees/{eid}/risk-floor", headers=_PT(tok),
@@ -282,9 +255,7 @@ def test_portal_writes_audited_as_service_actor(client):
     tok = _portal_token(client, tid, admin)
     p = f"/api/v1/tenants/{tid}/portal"
 
-    eid = client.post(f"{p}/employees/ensure", headers=_PT(tok),
-                      json={"email": "svc-actor@acme.test", "full_name": "Svc Actor",
-                            "department": "Ops", "job_title": "Analyst"}).json()["employee_id"]
+    eid = _add_employee(client, tid, admin, tok, "svc-actor@acme.test", "Svc Actor")
     client.post(f"{p}/employees/{eid}/risk-floor", headers=_PT(tok), json={"value": 20})
 
     s = base.SessionLocal()

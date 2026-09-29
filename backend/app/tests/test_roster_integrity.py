@@ -346,11 +346,6 @@ def test_every_roster_writer_takes_the_tenant_lock_first(client, monkeypatch):
              "timeline": []}])
         with base.SessionLocal() as s:
             run(lambda: gophish_sync.sync_tenant(s, tid), locks=2)
-        tok = client.post(f"{url}/integration/rotate", headers=h,
-                          json={"field": "portal_service_token"}).json()["value"]
-        run(lambda: client.post(f"/api/v1/tenants/{tid}/portal/employees/ensure",
-                                headers={"X-Portal-Token": tok},
-                                json={"email": "lock7@roster.test", "full_name": "Lock Seven"}))
         run(lambda: client.delete(f"{url}/employees/{emp['id']}", headers=h))
     finally:
         stop()

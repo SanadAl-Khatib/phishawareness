@@ -114,15 +114,14 @@ def test_anyone_else_gets_nothing(client, fake_pa, monkeypatch, case):
     assert logged and all("ann@" not in line for line in logged)       # masked
 
 
-def test_the_roster_is_never_written_at_sign_up(client, fake_pa, monkeypatch):
+def test_the_roster_is_never_written_at_sign_up(client, fake_pa):
     """The old sign-up called PhishAwareness's `ensure`, adding any address
-    to the roster (roster pollution)."""
-    calls = []
-    monkeypatch.setattr(pa, "ensure_employee", lambda *a, **k: calls.append(a))
+    to the roster (roster pollution) - the portal has no such call any more."""
+    assert not hasattr(pa, "ensure_employee")
     _sign_up(client, "stranger@acme.test")
     on_roster(fake_pa, "ann@acme.test")
     _sign_up(client, "ann@acme.test")
-    assert calls == [] and "stranger@acme.test" not in fake_pa.emps
+    assert "stranger@acme.test" not in fake_pa.emps
 
 
 def test_the_work_is_done_in_the_background_without_a_database_session(client, fake_pa,

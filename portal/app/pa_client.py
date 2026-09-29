@@ -137,15 +137,6 @@ def get_by_email(db, email: str) -> dict:
                 params={"email": email})
 
 
-def ensure_employee(db, email, full_name, department, job_title,
-                    seniority_level=None) -> dict:
-    conn = resolve_conn(db)
-    return _req(conn, "POST", f"{conn.portal_base}/employees/ensure",
-                json={"email": email, "full_name": full_name,
-                      "department": department, "job_title": job_title,
-                      "seniority_level": seniority_level})
-
-
 def set_risk_floor(db, pa_employee_id: str, value) -> dict:
     conn = resolve_conn(db)
     return _req(conn, "POST",

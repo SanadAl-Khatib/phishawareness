@@ -51,14 +51,6 @@ class FakePA:
                 "needs_inperson_awareness": False, "inperson_reason": None,
                 "inperson_since": None}
 
-    def ensure_employee(self, db, email, full_name, department, job_title,
-                        seniority_level=None):
-        e = self.emps.get(email)
-        if not e:
-            e = self._new(email, full_name, department, job_title)
-            self.emps[email] = e
-        return dict(e)
-
     def get_by_email(self, db, email):
         e = self.emps.get(email)
         if not e:       # what PhishAwareness answers for an address on no roster record
@@ -137,7 +129,7 @@ def _no_dns(monkeypatch):
 @pytest.fixture
 def fake_pa(monkeypatch):
     fp = FakePA()
-    for name in ("ensure_employee", "get_by_email", "set_risk_floor",
+    for name in ("get_by_email", "set_risk_floor",
                  "set_inperson_flag", "list_signals", "test_connection",
                  "login_verify"):
         monkeypatch.setattr(pa, name, getattr(fp, name))
