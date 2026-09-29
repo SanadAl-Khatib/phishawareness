@@ -1,0 +1,147 @@
+"""Employee sign-in by account state (Phase 5c, Gate 1 Q1).
+
+An account made before 5c never proved its address - whoever signed up
+chose it (audit H3). At its next CORRECT sign-in it gets no session: a
+confirmation link goes to the address (only for an active roster person),
+and the link sets a new password. Its old tokens stop working at once.
+"""
+import hashlib
+
+import pytest
+
+import app.db as dbm
+from app import models as m
+from app import security
+from app.accounts import signup
+from app.config import settings
+from app.mail import mailer, outbox
+from app.tests.accounts import PASSWORD, make_employee, sign_in
+from app.tests.conftest import auth
+
+LOGIN = "/api/portal/auth/login"
+PORTAL = "https://portal.example.test"
+
+
+@pytest.fixture(autouse=True)
+def mail_env(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "ENV", "development")
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+    monkeypatch.setattr(settings, "MAIL_OUTBOX_DIR", str(tmp_path / "outbox"))
+    monkeypatch.setattr(settings, "PORTAL_URL", PORTAL)
+    monkeypatch.setattr(signup, "_noticed", {})
+
+
+def _unconfirm(uid):
+    db = dbm.SessionLocal()
+    try:
+        db.get(m.PortalUser, uid).confirmed_at = None
+        db.commit()
+    finally:
+        db.close()
+
+
+def _login(client, email, password):
+    r = client.post(LOGIN, json={"email": email, "password": password})
+    assert signup.wait_until_done(10) and mailer.wait_until_sent(10)
+    return r
+
+
+def _mail():
+    return [outbox.read(x["id"]) for x in outbox.list_messages()]
+
+
+def test_a_confirmed_account_signs_in(client, fake_pa):
+    make_employee(fake_pa, "ann@acme.test")
+    r = _login(client, "ann@acme.test", PASSWORD)
+    assert r.status_code == 200 and r.json()["access_token"]
+
+
+def test_an_old_account_with_the_right_password_is_sent_its_confirmation(client, fake_pa):
+    uid = make_employee(fake_pa, "old@acme.test")
+    _unconfirm(uid)
+    r = _login(client, "old@acme.test", PASSWORD)
+    assert r.status_code == 403 and "access_token" not in r.text
+    assert "confirm" in r.json()["detail"].lower() and "email" in r.json()["detail"].lower()
+    [mail] = _mail()
+    assert mail["to"] == "old@acme.test" and f"{PORTAL}/#link=" in mail["body"]
+    token = mail["body"].split("#link=")[1].split()[0]
+    new = "Lantern-Orchid-Quarry-58"
+    done = client.post("/api/portal/account/link/complete", json={"token": token, "password": new})
+    assert done.status_code == 200 and done.json()["purpose"] == "confirm"
+    assert sign_in(client, "old@acme.test", new)
+
+
+def test_a_wrong_password_on_an_old_account_is_the_usual_answer_and_sends_nothing(client,
+                                                                                 fake_pa):
+    uid = make_employee(fake_pa, "old@acme.test")
+    _unconfirm(uid)
+    wrong = _login(client, "old@acme.test", "Not-The-Password-42")
+    unknown = _login(client, "nobody@acme.test", "Not-The-Password-42")
+    assert wrong.status_code == unknown.status_code == 401 and wrong.text == unknown.text
+    assert _mail() == []
+
+
+def test_an_old_account_off_the_roster_gets_the_same_answer_and_no_link(client, fake_pa):
+    uid = make_employee(fake_pa, "old@acme.test")
+    _unconfirm(uid)
+    fake_pa.emps["old@acme.test"]["active"] = False
+    left = _login(client, "old@acme.test", PASSWORD)
+    del fake_pa.emps["old@acme.test"]
+    gone = _login(client, "old@acme.test", PASSWORD)
+    assert left.status_code == gone.status_code == 403 and left.text == gone.text
+    assert _mail() == []
+
+
+def test_an_old_accounts_tokens_stop_working(client, fake_pa):
+    make_employee(fake_pa, "old@acme.test")
+    tok = sign_in(client, "old@acme.test")["access_token"]
+    assert client.get("/api/portal/me", headers=auth(tok)).status_code == 200
+    db = dbm.SessionLocal()
+    try:
+        db.query(m.PortalUser).filter_by(email="old@acme.test").one().confirmed_at = None
+        db.commit()
+    finally:
+        db.close()
+    assert client.get("/api/portal/me", headers=auth(tok)).status_code == 401
+    assert client.get("/api/portal/assignments", headers=auth(tok)).status_code == 401
+
+
+def test_every_attempt_costs_exactly_one_password_hash(client, fake_pa, monkeypatch):
+    """Timing must not tell unknown / wrong / old / confirmed apart."""
+    make_employee(fake_pa, "ann@acme.test")
+    _unconfirm(make_employee(fake_pa, "old@acme.test"))
+    calls = []
+    real = hashlib.pbkdf2_hmac
+    monkeypatch.setattr(security.hashlib, "pbkdf2_hmac",
+                        lambda *a, **k: calls.append(1) or real(*a, **k))
+    for email, password in (("nobody@acme.test", PASSWORD), ("ann@acme.test", "Wrong-Pass-1234"),
+                            ("ann@acme.test", PASSWORD), ("old@acme.test", PASSWORD)):
+        calls.clear()
+        client.post(LOGIN, json={"email": email, "password": password})
+        assert calls == [1], (email, password, len(calls))
+    assert signup.wait_until_done(10)
+
+
+def test_a_confirmed_account_signs_in_with_any_spelling_of_its_password(client, fake_pa):
+    """Passwords are set in one normal form (NFKC): a full-width spelling of
+    the same password is the same password, as in the backend."""
+    make_employee(fake_pa, "ann@acme.test")
+    wide = "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in PASSWORD)
+    assert _login(client, "ann@acme.test", wide).status_code == 200
+
+
+def test_the_address_is_matched_whatever_its_case(client, fake_pa):
+    make_employee(fake_pa, "ann@acme.test")
+    assert _login(client, "  ANN@Acme.test ", PASSWORD).status_code == 200
+
+
+def test_a_closed_account_is_still_closed(client, fake_pa):
+    uid = make_employee(fake_pa, "gone@acme.test")
+    db = dbm.SessionLocal()
+    try:
+        db.get(m.PortalUser, uid).status = m.STATUS_DEPARTED
+        db.commit()
+    finally:
+        db.close()
+    r = _login(client, "gone@acme.test", PASSWORD)
+    assert r.status_code == 403 and "closed" in r.json()["detail"]

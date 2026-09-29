@@ -1,6 +1,6 @@
 """
-Employee-facing portal API (prefix /api/portal). Native sign-up/sign-in,
-'my training' dashboard, non-skippable lessons (server-tracked dwell),
+Employee-facing portal API (prefix /api/portal). Native sign-in (sign-up and
+account links: app/routes_account.py), 'my training' dashboard, non-skippable lessons (server-tracked dwell),
 exams, and policy acknowledgement.
 """
 from __future__ import annotations
@@ -13,10 +13,13 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models as m
 from app import remediation as rem
+from app.accounts import signup
+from app.accounts.passwords import normalise
 from app.config import settings
 from app.db import get_db
 from app.sanitize import safe_video_embed
@@ -90,17 +93,35 @@ _UNKNOWN_USER_HASH = hash_password(secrets.token_urlsafe(16))
 # Sign-up is roster-only since Phase 5c (audit H3): app/routes_account.py.
 
 
+# The answer to a correct password on an account made before Phase 5c.
+CONFIRM_FIRST = ("Check your email: this account must confirm its address before it can be "
+                 "used. If the address is on your organisation's staff list, a link to confirm "
+                 "it and choose a new password is on its way.")
+
+
 @router.post("/auth/login")
 def login(body: LoginIn, db: Session = Depends(get_db)):
     email = body.email.strip().lower()
-    user = db.query(m.PortalUser).filter_by(email=email).first()
+    user = (db.query(m.PortalUser)
+            .filter(func.lower(m.PortalUser.email) == email).one_or_none())
     # an unknown email costs a password hash too, so timing doesn't reveal
-    # who has an account (audit M14)
+    # who has an account (audit M14). Passwords set since Phase 5c are kept
+    # in NFKC form (as in the backend); an account made before it still has
+    # the password its creator typed.
+    old = user is not None and user.confirmed_at is None
     stored = user.password_hash if user else _UNKNOWN_USER_HASH
-    if not verify_password(body.password, stored) or not user:
+    given = body.password if old else normalise(body.password)
+    if not verify_password(given, stored) or not user:
         raise HTTPException(401, "incorrect email or password")
     if user.status == m.STATUS_DEPARTED:
         raise HTTPException(403, "this account is closed")
+    if old:
+        # Gate 1 Q1: its address was never proven - whoever signed up chose
+        # it (audit H3). No session: the confirmation link goes to the
+        # address (the sign-up worker: only an active roster person, at most
+        # 3 links an hour), and it sets a new password.
+        signup.request(email)
+        raise HTTPException(403, CONFIRM_FIRST)
     return {"access_token": make_employee_token(user), "token_type": "bearer",
             "user": _me(db, user)}
 

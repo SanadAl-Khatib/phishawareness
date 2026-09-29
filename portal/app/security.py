@@ -84,6 +84,8 @@ def current_employee(token: str = Depends(bearer),
     user = db.query(m.PortalUser).filter_by(id=data.get("sub")).first()
     if not user:
         raise HTTPException(401, "user not found")
+    if user.confirmed_at is None:        # made before 5c, never confirmed (Q1)
+        raise HTTPException(401, "this account must confirm its address - sign in again")
     if user.status == "departed":        # left the organisation (M6)
         raise HTTPException(403, "this account is closed")
     return user
