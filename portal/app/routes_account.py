@@ -154,12 +154,16 @@ def complete_link(body: LinkComplete):
                 db.flush()
             except IntegrityError:     # an account for this address appeared meanwhile
                 db.rollback()
+                log.warning("account link: %s already has an account - the activation link "
+                            "was refused", mask(email))
                 raise _invalid() from None
             rem.on_activated(db, user, person)
         else:
             user = db.get(m.PortalUser, user_id)
             if user is None:           # cannot happen: its links go with the account
                 db.rollback()
+                log.error("account link: the %s link of %s names an account that no longer "
+                          "exists - refused", purpose, mask(email))
                 raise _invalid()
             user.password_hash = password_hash
             if user.confirmed_at is None:

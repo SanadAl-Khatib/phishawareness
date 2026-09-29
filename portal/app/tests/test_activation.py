@@ -194,7 +194,11 @@ def test_the_roster_is_asked_without_a_database_session(client, fake_pa, monkeyp
     assert seen and all(isinstance(c, pa.PAConn) for c in seen)
 
 
-def test_two_activations_of_one_address_make_one_account(client, fake_pa):
+def test_two_activations_of_one_address_make_one_account(client, fake_pa, monkeypatch):
+    from app import routes_account
+    warned = []
+    monkeypatch.setattr(routes_account.log, "warning",
+                        lambda *a, **k: warned.append(a[0] % a[1:]))
     on_roster(fake_pa, "ann@acme.test")
     first, second = _issue("ann@acme.test"), _issue("ann@acme.test")
     assert client.post(COMPLETE, json={"token": first, "password": NEW}).status_code == 200
@@ -207,6 +211,29 @@ def test_two_activations_of_one_address_make_one_account(client, fake_pa):
     r = client.post(COMPLETE, json={"token": second, "password": "Other-Quarry-Lantern-61"})
     assert r.status_code == 400
     assert sign_in(client, "ann@acme.test", NEW)            # the first password stands
+    # review RF20 (SF-8): the refusal is logged, not silent
+    assert len(warned) == 1 and "already has an account" in warned[0]
+    assert "ann@acme" not in warned[0]
+
+
+def test_a_link_whose_account_is_gone_is_refused_and_logged(client, fake_pa, monkeypatch):
+    """Review RF20: "cannot happen" (a confirm/reset link's account deleted
+    under it) was refused silently; an error line says it happened."""
+    from app import routes_account
+    uid = make_employee(fake_pa, "ann@acme.test")
+    token = _issue("ann@acme.test", m.LINK_RESET, user_id=uid)
+    db = dbm.SessionLocal()
+    try:
+        db.query(m.Assignment).filter_by(user_id=uid).delete()
+        db.query(m.PortalUser).filter_by(id=uid).delete()
+        db.commit()
+    finally:
+        db.close()
+    errors = []
+    monkeypatch.setattr(routes_account.log, "error", lambda *a, **k: errors.append(a[0] % a[1:]))
+    r = client.post(COMPLETE, json={"token": token, "password": NEW})
+    assert r.status_code == 400
+    assert len(errors) == 1 and "no longer exists" in errors[0] and "ann@acme" not in errors[0]
 
 
 def test_an_expired_link_cannot_be_completed(client, fake_pa):
