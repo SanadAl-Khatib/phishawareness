@@ -86,6 +86,21 @@ def test_password_problems_are_listed_one_by_one():
     assert "pw!==again" in body                                 # the repeat field
 
 
+def test_password_problems_are_tied_to_their_fields():
+    """RF11 (a11y M-1): the problems and the mismatch are read with the field
+    they are about, and that field is marked invalid until the next try."""
+    page = _function("linkPage")
+    assert re.search(r'<input id="np1"[^>]*aria-describedby="np-problems np-hint"', page)
+    assert re.search(r'<input id="np2"[^>]*aria-describedby="np2-error"', page)
+    assert 'id="np2-error"' in page and 'id="np-problems"' in page
+    body = _function("doLink")
+    start = body.index("p1.removeAttribute('aria-invalid'); p2.removeAttribute('aria-invalid');")
+    mismatch = body.index("mismatch.textContent='The two passwords are not the same.';")
+    assert start < mismatch < body.index("p2.setAttribute('aria-invalid','true');") < body.index("e.detail.password")
+    assert "p1.setAttribute('aria-invalid','true');" in body[body.index("e.detail.password"):]
+    assert "display:none" in dict(_rules_for(".problems:empty"))[".problems:empty"]
+
+
 def test_a_busy_button_refuses_more_clicks():
     assert "el.getAttribute('aria-disabled') === 'true'" in APP_JS
     assert "el.setAttribute('aria-disabled', 'true')" in APP_JS

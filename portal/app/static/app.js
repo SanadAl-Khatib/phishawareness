@@ -209,11 +209,12 @@ const Emp = (() => {
         <h2>${App.esc(LINK_TITLES[info.purpose]||'Choose a password')}</h2>
         <p class="muted">For <b>${App.esc(info.email)}</b></p>
         <label for="np1">New password</label>
-        <input id="np1" type="password" autocomplete="new-password" required aria-describedby="np-hint">
+        <input id="np1" type="password" autocomplete="new-password" required aria-describedby="np-problems np-hint">
+        <ul class="problems" id="np-problems"></ul>
         <p class="small muted" id="np-hint">At least 12 characters - a few unrelated words work well. Not your name, your organisation's name, or a password that has leaked.</p>
         <label for="np2">Repeat the password</label>
-        <input id="np2" type="password" autocomplete="new-password" required>
-        <ul class="problems" id="np-problems"></ul>
+        <input id="np2" type="password" autocomplete="new-password" required aria-describedby="np2-error">
+        <p class="small field-error" id="np2-error"></p>
         <div class="spacer"></div>
         <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Emp.doLink">Save my password</button>
       </div>`;
@@ -221,9 +222,17 @@ const Emp = (() => {
     App.focusHeading();
   }
   async function doLink(){
-    const pw=$id('np1').value, again=$id('np2').value, list=$id('np-problems');
-    list.textContent='';
-    if(pw!==again){ App.say('The two passwords are not the same.','alert'); $id('np2').focus(); return; }
+    // each problem is tied to its field (aria-describedby) and marks it
+    // invalid until the next try (review RF11)
+    const p1=$id('np1'), p2=$id('np2'), pw=p1.value, again=p2.value;
+    const list=$id('np-problems'), mismatch=$id('np2-error');
+    list.textContent=''; mismatch.textContent='';
+    p1.removeAttribute('aria-invalid'); p2.removeAttribute('aria-invalid');
+    if(pw!==again){
+      mismatch.textContent='The two passwords are not the same.';
+      p2.setAttribute('aria-invalid','true');
+      App.say(mismatch.textContent,'alert'); p2.focus(); return;
+    }
     try{
       const d=await App.api('/api/portal/account/link/complete',{method:'POST',body:{token:linkToken,password:pw}});
       linkToken=null; prefill=d.email;
@@ -234,8 +243,9 @@ const Emp = (() => {
     }catch(e){
       if(e.status===422 && e.detail && Array.isArray(e.detail.password)){
         for(const text of e.detail.password){ const li=document.createElement('li'); li.textContent=text; list.appendChild(li); }
+        p1.setAttribute('aria-invalid','true');
         App.say('Choose another password: '+e.detail.password.join(' '),'alert');
-        $id('np1').focus();
+        p1.focus();
       } else { App.say(e.message,'alert'); }
     }
   }
