@@ -213,8 +213,7 @@ const Emp = (() => {
     App.say('');
     App.state.empToken=d.access_token; App.state.empUser=d.user;
     localStorage.setItem(App.K.emp,d.access_token); App.setChrome();
-    await dashboard();
-    if(App.state.empToken){ App.focusHeading(); App.say('Signed in.'); }
+    if(await dashboard() && App.state.empToken){ App.focusHeading(); App.say('Signed in.'); }
   }
 
   // --- the account link page (activation, confirmation, reset) -------------
@@ -317,8 +316,21 @@ const Emp = (() => {
         api('/api/portal/me'), api('/api/portal/assignments'), api('/api/portal/policies')]);
       App.state.empUser=me; App.setChrome();
       cache={me,assignments,policies};
-    }catch(e){ App.toast(e.message); if(e.status===401||String(e.message).includes('token')) App.logout(); return; }
-    render(tab);
+    }catch(e){
+      if(e.status===401||String(e.message).includes('token')){ App.toast(e.message); App.logout(); return false; }
+      // not a passing toast over the old screen: say it, and offer the way on
+      // (re-review A3 - "Signed in." was announced over a failed load)
+      App.title('Training not loaded');
+      App.view().innerHTML = `
+        <div class="card" style="max-width:440px;margin:6vh auto">
+          <h2>Your training could not be loaded</h2>
+          <p>${App.esc(e.message)}</p>
+          <button class="primary" data-n="${NONCE}" data-act="Emp.dashboard">Try again</button>
+        </div>`;
+      App.focusHeading(); App.say(e.message,'alert');
+      return false;
+    }
+    render(tab); return true;
   }
 
   function statusBanner(me){

@@ -13,7 +13,7 @@ STYLES = (STATIC / "styles.css").read_text(encoding="utf-8")
 
 
 def _function(name):
-    m = re.search(r"async function " + name + r"\(\)\{(.*?)\n  \}", APP_JS, re.S)
+    m = re.search(r"async function " + name + r"\([^)]*\)\{(.*?)\n  \}", APP_JS, re.S)
     assert m, name
     return m.group(1)
 
@@ -145,9 +145,8 @@ def test_signing_in_lands_on_the_dashboard_heading():
     the button stopped being busy before the dashboard had loaded."""
     assert "await finishAuth(d);" in _function("doLogin")
     body = re.search(r"async function finishAuth\(d\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
-    loaded = body.index("await dashboard();")
+    loaded = body.index("if(await dashboard() && App.state.empToken){")   # A3: only if it loaded
     assert loaded < body.index("App.focusHeading();") and loaded < body.index("App.say('Signed in.');")
-    assert "if(App.state.empToken)" in body[loaded:]                # not after a 401 sign-out
     render = _plain_function("render")
     assert render.index("<h2") < render.index('<div class="tabs">')
 
@@ -255,6 +254,19 @@ def test_the_choices_and_tabs_say_what_they_are():
     assert "aria-pressed=\"${tab==='register'}\"" in screen
     button_tab = dict(_rules_for("button.tab"))["button.tab"]
     assert "background:none" in button_tab and "border:0" in button_tab
+
+
+def test_a_dashboard_that_did_not_load_says_so():
+    """Re-review A3 (a11y MEDIUM): a non-401 failure left the Sign in form on
+    screen with only a passing toast - and then "Signed in." was announced."""
+    body = _function("dashboard")
+    failed = body[body.index("}catch(e){"):body.index("render(tab);")]
+    assert "App.logout(); return false;" in failed                   # a 401: signed out
+    for part in ("App.title('Training not loaded');", "<h2>Your training could not be loaded</h2>",
+                 'data-act="Emp.dashboard">Try again</button>', "App.focusHeading();",
+                 "App.say(e.message,'alert');", "return false;"):
+        assert part in failed, part
+    assert body.rstrip().endswith("render(tab); return true;")
 
 
 def test_a_busy_button_refuses_more_clicks():
