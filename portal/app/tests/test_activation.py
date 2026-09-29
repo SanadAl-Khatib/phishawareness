@@ -217,18 +217,21 @@ def test_two_activations_of_one_address_make_one_account(client, fake_pa, monkey
 
 
 def test_a_link_whose_account_is_gone_is_refused_and_logged(client, fake_pa, monkeypatch):
-    """Review RF20: "cannot happen" (a confirm/reset link's account deleted
-    under it) was refused silently; an error line says it happened."""
+    """Review RF20: "cannot happen" (a confirm/reset link whose account is
+    gone - the links are deleted with it, ON DELETE CASCADE) was refused
+    silently; an error line says it happened. The state is made with foreign
+    keys off for one step, as a copy restored without them could hold it."""
     from app import routes_account
     uid = make_employee(fake_pa, "ann@acme.test")
     token = _issue("ann@acme.test", m.LINK_RESET, user_id=uid)
-    db = dbm.SessionLocal()
-    try:
-        db.query(m.Assignment).filter_by(user_id=uid).delete()
-        db.query(m.PortalUser).filter_by(id=uid).delete()
-        db.commit()
-    finally:
-        db.close()
+    with dbm.engine.connect() as conn:          # the tests' one shared connection
+        conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        try:
+            conn.exec_driver_sql("DELETE FROM assignments WHERE user_id = ?", (uid,))
+            conn.exec_driver_sql("DELETE FROM portal_users WHERE id = ?", (uid,))
+            conn.commit()
+        finally:
+            conn.exec_driver_sql("PRAGMA foreign_keys=ON")
     errors = []
     monkeypatch.setattr(routes_account.log, "error", lambda *a, **k: errors.append(a[0] % a[1:]))
     r = client.post(COMPLETE, json={"token": token, "password": NEW})
