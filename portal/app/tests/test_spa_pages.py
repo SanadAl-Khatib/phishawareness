@@ -274,7 +274,8 @@ def test_the_focus_lands_somewhere_after_sign_out_and_back():
     replaced the focused button - the focus fell to the page body and nothing
     was said; a saved sign-in opened the dashboard without moving the focus."""
     landing = _plain_function("landing")
-    assert landing.index('<h2 class="center choose-heading">How would you like to continue?</h2>')         < landing.index('<div class="choose">')
+    heading = landing.index('<h2 class="center choose-heading">How would you like to continue?</h2>')
+    assert heading < landing.index('<div class="choose">')
     assert landing.rstrip().endswith("focusHeading();")
     logout = _plain_function("logout")
     assert logout.index("landing();") < logout.index("say('Signed out.');")
