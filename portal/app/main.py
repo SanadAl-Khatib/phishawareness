@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -19,6 +20,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.accounts import passwords
+from app.accounts.passwords import log_configuration as log_password_configuration
+from app.accounts.passwords import preload as preload_password_list
 from app.config import settings
 from app.crypto import ensure_secrets_encrypted
 from app.db import SessionLocal, init_db
@@ -82,7 +86,11 @@ async def _auto_sync_loop() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
-    log_mail_configuration()
+    log_mail_configuration()      # where account email goes; warns if production can't send
+    log_password_configuration()  # which breach checks run; warns about a typo
+    # the leaked-password list (~1 s to load) off the event loop, so the
+    # first employee who sets a password does not wait for it
+    threading.Thread(target=preload_password_list, name="password-list", daemon=True).start()
     init_db()
     db = SessionLocal()
     try:
@@ -127,7 +135,11 @@ app.add_middleware(
 
 @app.get("/health")
 def health():
-    out = {"status": "ok", "service": settings.APP_NAME, "version": settings.VERSION}
+    # password_check: "unavailable" = the bundled list cannot be used (no password
+    # can be set - the log says why); "loading" only just after a start
+    check = passwords.status()
+    out = {"status": "degraded" if check == "unavailable" else "ok",
+           "service": settings.APP_NAME, "version": settings.VERSION, "password_check": check}
     if settings.AUTO_SYNC_SECONDS > 0 or _last_sync["last_run"]:
         # time and outcome only - no counts on a public endpoint
         out["auto_sync"] = {"last_run": _last_sync["last_run"], "ok": _last_sync["ok"]}

@@ -10,6 +10,8 @@ os.environ["PORTAL_DATABASE_URL"] = "sqlite://"
 # tokens signed with a 32+ byte key, as RFC 7518 recommends for HS256 (the
 # development default is shorter and PyJWT warns on every token)
 os.environ.setdefault("PORTAL_SECRET_KEY", "test-only-portal-jwt-key-0123456789abcdef")
+# tests never call Have I Been Pwned; the tests of that check fake its opener
+os.environ["PORTAL_PASSWORD_BREACH_CHECK"] = "local"
 
 import pytest
 from fastapi.testclient import TestClient
