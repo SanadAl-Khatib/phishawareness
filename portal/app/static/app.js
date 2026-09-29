@@ -53,6 +53,26 @@ const App = (() => {
     if(text){ sayLater=setTimeout(()=>{ $(kind==='alert'?'oops':'say').textContent=text; },100); }
   }
 
+  // A form's fields, checked before it is sent (the forms are novalidate: the
+  // browser's own bubbles are not read reliably). Each problem goes into its
+  // field's #<id>-error and marks it invalid; the first one is announced and
+  // focused (review RF12).
+  function checkFields(form){
+    let first=null;
+    for(const f of form.querySelectorAll('input')){
+      const bad=f.willValidate && !f.checkValidity();
+      const box=document.getElementById(f.id+'-error');
+      if(box) box.textContent = bad ? f.validationMessage : '';
+      if(bad) f.setAttribute('aria-invalid','true'); else f.removeAttribute('aria-invalid');
+      if(bad && !first) first=f;
+    }
+    if(!first) return true;
+    const label=form.querySelector('label[for="'+first.id+'"]');
+    say((label ? label.textContent+': ' : '')+first.validationMessage, 'alert');
+    first.focus();
+    return false;
+  }
+
   // A new screen: the focus goes to its heading, so a screen reader reads it.
   function focusHeading(){
     const h=view().querySelector('h2');
@@ -104,7 +124,7 @@ const App = (() => {
 
   function boot(){ if(Emp.takeLink()){ Emp.linkPage(); } else { landing(); } }
 
-  return { state, api, esc, toast, say, focusHeading, view, setChrome, logout, landing,
+  return { state, api, esc, toast, say, checkFields, focusHeading, view, setChrome, logout, landing,
            enter, boot, K };
 })();
 
@@ -134,20 +154,24 @@ const Emp = (() => {
       </div>`;
     App.focusHeading();
   }
-  const emailField=(id)=>`<label for="${id}">Work email</label><input id="${id}" type="email" autocomplete="email" required value="${App.esc(prefill)}" placeholder="you@company.com">`;
-  const loginForm=()=>`
+  // Each form is sent by the one submit listener: Enter works, the fields are
+  // checked first and a problem goes into the field's #<id>-error (RF12).
+  const emailField=(id)=>`<label for="${id}">Work email</label><input id="${id}" type="email" autocomplete="email" required aria-describedby="${id}-error" value="${App.esc(prefill)}" placeholder="you@company.com">
+    <p class="small field-error" id="${id}-error"></p>`;
+  const loginForm=()=>`<form data-n="${NONCE}" data-submit="Emp.doLogin" novalidate>
     ${emailField('le')}
-    <label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required>
+    <label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required aria-describedby="lp-error">
+    <p class="small field-error" id="lp-error"></p>
     <p class="small"><button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button></p>
-    <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Emp.doLogin">Sign in</button>`;
-  const registerForm=()=>`
+    <button type="submit" class="primary" style="width:100%">Sign in</button></form>`;
+  const registerForm=()=>`<form data-n="${NONCE}" data-submit="Emp.doRegister" novalidate>
     ${emailField('re')}
     <p class="small muted" id="re-hint">If this address is on your organisation's staff list, we email you a link to set your password. Your name and department come from that list.</p>
-    <button class="primary" style="width:100%" aria-describedby="re-hint" data-n="${NONCE}" data-act="Emp.doRegister">Email me a link</button>`;
-  const forgotForm=()=>`
+    <button type="submit" class="primary" style="width:100%" aria-describedby="re-hint">Email me a link</button></form>`;
+  const forgotForm=()=>`<form data-n="${NONCE}" data-submit="Emp.doForgot" novalidate>
     ${emailField('fe')}
     <p class="small muted" id="fe-hint">We email a link to choose a new password if an account uses this address.</p>
-    <button class="primary" style="width:100%" aria-describedby="fe-hint" data-n="${NONCE}" data-act="Emp.doForgot">Email me a link</button>`;
+    <button type="submit" class="primary" style="width:100%" aria-describedby="fe-hint">Email me a link</button></form>`;
 
   async function doLogin(){
     prefill=$id('le').value.trim();
@@ -208,15 +232,18 @@ const Emp = (() => {
       <div class="card" style="max-width:440px;margin:6vh auto">
         <h2>${App.esc(LINK_TITLES[info.purpose]||'Choose a password')}</h2>
         <p class="muted">For <b>${App.esc(info.email)}</b></p>
+        <form data-n="${NONCE}" data-submit="Emp.doLink" novalidate>
         <label for="np1">New password</label>
-        <input id="np1" type="password" autocomplete="new-password" required aria-describedby="np-problems np-hint">
+        <input id="np1" type="password" autocomplete="new-password" required aria-describedby="np1-error np-problems np-hint">
+        <p class="small field-error" id="np1-error"></p>
         <ul class="problems" id="np-problems"></ul>
         <p class="small muted" id="np-hint">At least 12 characters - a few unrelated words work well. Not your name, your organisation's name, or a password that has leaked.</p>
         <label for="np2">Repeat the password</label>
         <input id="np2" type="password" autocomplete="new-password" required aria-describedby="np2-error">
         <p class="small field-error" id="np2-error"></p>
         <div class="spacer"></div>
-        <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Emp.doLink">Save my password</button>
+        <button type="submit" class="primary" style="width:100%">Save my password</button>
+        </form>
       </div>`;
     prefill=info.email;
     App.focusHeading();
@@ -834,6 +861,25 @@ document.addEventListener('click', (ev) => {
   if (out && typeof out.then === 'function' && el.tagName === 'BUTTON') {
     el.setAttribute('aria-disabled', 'true');
     out.finally(() => el.removeAttribute('aria-disabled'));
+  }
+});
+// Forms (the account screens) are sent here - Enter in a field submits, like
+// its button. Never a real form post; the same NONCE and busy rules as clicks;
+// the fields are checked before anything is sent (review RF12).
+document.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const form = ev.target;
+  if (form.dataset.n !== NONCE || !form.dataset.submit) return;
+  const [obj, fn] = form.dataset.submit.split('.');
+  const target = ACTIONS[obj];
+  if (!target || typeof target[fn] !== 'function') return;
+  const btn = form.querySelector('button[type="submit"]');
+  if (btn && btn.getAttribute('aria-disabled') === 'true') return;      // busy
+  if (!App.checkFields(form)) return;
+  const out = target[fn]();
+  if (out && typeof out.then === 'function' && btn) {
+    btn.setAttribute('aria-disabled', 'true');
+    out.finally(() => btn.removeAttribute('aria-disabled'));
   }
 });
 // a link pasted into a tab that is already open changes only the fragment

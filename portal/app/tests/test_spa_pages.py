@@ -4,6 +4,8 @@ without a browser - the real-click checks are in the phase's browser run
 import re
 from pathlib import Path
 
+import pytest
+
 STATIC = Path(__file__).resolve().parents[1] / "static"
 APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
 INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
@@ -90,7 +92,7 @@ def test_password_problems_are_tied_to_their_fields():
     """RF11 (a11y M-1): the problems and the mismatch are read with the field
     they are about, and that field is marked invalid until the next try."""
     page = _function("linkPage")
-    assert re.search(r'<input id="np1"[^>]*aria-describedby="np-problems np-hint"', page)
+    assert re.search(r'<input id="np1"[^>]*aria-describedby="np1-error np-problems np-hint"', page)
     assert re.search(r'<input id="np2"[^>]*aria-describedby="np2-error"', page)
     assert 'id="np2-error"' in page and 'id="np-problems"' in page
     body = _function("doLink")
@@ -99,6 +101,42 @@ def test_password_problems_are_tied_to_their_fields():
     assert start < mismatch < body.index("p2.setAttribute('aria-invalid','true');") < body.index("e.detail.password")
     assert "p1.setAttribute('aria-invalid','true');" in body[body.index("e.detail.password"):]
     assert "display:none" in dict(_rules_for(".problems:empty"))[".problems:empty"]
+
+
+@pytest.mark.parametrize("action", ["doLogin", "doRegister", "doForgot", "doLink"])
+def test_every_account_form_submits_with_enter_and_is_checked_first(action):
+    """RF12 (a11y M-3): `required` and type=email were never enforced (the
+    buttons were not in a form) and Enter did nothing. Each form now submits
+    through one CSP-safe listener that checks the fields first."""
+    form = re.search(r'<form data-n="\$\{NONCE\}" data-submit="Emp.' + action
+                     + r'" novalidate>(.*?)</form>', APP_JS, re.S)
+    assert form, action
+    assert re.search(r'<button type="submit" class="primary"', form.group(1))
+    assert f'data-act="Emp.{action}"' not in APP_JS         # no second way in
+
+
+def test_the_submit_listener_checks_before_it_sends():
+    listener = APP_JS[APP_JS.index("document.addEventListener('submit'"):]
+    listener = listener[:listener.index("\n});") + 4]
+    order = ["ev.preventDefault();", "form.dataset.n !== NONCE",
+             "btn.getAttribute('aria-disabled') === 'true'", "App.checkFields(form)",
+             "target[fn]()", "btn.setAttribute('aria-disabled', 'true')"]
+    places = [listener.index(part) for part in order]
+    assert places == sorted(places)
+    check = _plain_function("checkFields")
+    for part in ("f.checkValidity()", "f.id+'-error'", "box.textContent = bad ? f.validationMessage : ''",
+                 "setAttribute('aria-invalid','true')",
+                 "removeAttribute('aria-invalid')", "say(", "'alert'", "first.focus()"):
+        assert part in check, part
+
+
+def test_every_checked_field_has_its_error_element():
+    for field in ("le", "lp", "re", "fe", "np1", "np2"):
+        assert re.search(r'id="' + field + r'"[^>]*aria-describedby="[^"]*' + field + r'-error',
+                         APP_JS.replace("${id}", field)), field
+    assert '<p class="small field-error" id="${id}-error"></p>' in APP_JS
+    for field in ("lp", "np1", "np2"):
+        assert f'id="{field}-error"' in APP_JS, field
 
 
 def test_a_busy_button_refuses_more_clicks():
