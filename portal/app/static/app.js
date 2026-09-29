@@ -26,8 +26,28 @@ const App = (() => {
     const r=await fetch(path,opt);
     const txt=await r.text();
     let data; try{ data=txt?JSON.parse(txt):{}; }catch(e){ data={detail:txt}; }
-    if(!r.ok){ const msg=(data&&data.detail)?(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail)):('HTTP '+r.status); throw new Error(msg); }
+    if(!r.ok){
+      const d=data&&data.detail;
+      const msg = typeof d==='string' ? d
+        : (d && Array.isArray(d.password)) ? d.password.join(' ')
+        : Array.isArray(d) ? d.map((x)=>((x.loc||[]).slice(-1)[0]||'')+': '+x.msg).join('; ')
+        : ('HTTP '+r.status);
+      const err=new Error(msg); err.status=r.status; err.detail=d; throw err;
+    }
     return data;
+  }
+
+  // Messages go into the page's persistent live regions (announced because
+  // only their text changes); a new message replaces the old ones.
+  function say(text, kind='status'){
+    $('say').textContent = kind==='status' ? (text||'') : '';
+    $('oops').textContent = kind==='alert' ? (text||'') : '';
+  }
+
+  // A new screen: the focus goes to its heading, so a screen reader reads it.
+  function focusHeading(){
+    const h=view().querySelector('h2');
+    if(h){ h.setAttribute('tabindex','-1'); h.focus(); }
   }
 
   function setChrome(){
@@ -46,7 +66,7 @@ const App = (() => {
   }
 
   function landing(){
-    state.mode=null; setChrome();
+    state.mode=null; setChrome(); say('');
     view().innerHTML = `
       <div class="choose">
         <div class="card" data-n="${NONCE}" data-act="App.enter" data-args='["employee"]'>
@@ -73,9 +93,10 @@ const App = (() => {
     }
   }
 
-  function boot(){ landing(); }
+  function boot(){ if(Emp.takeLink()){ Emp.linkPage(); } else { landing(); } }
 
-  return { state, api, esc, toast, view, setChrome, logout, landing, enter, boot, K };
+  return { state, api, esc, toast, say, focusHeading, view, setChrome, logout, landing,
+           enter, boot, K };
 })();
 
 
@@ -83,51 +104,131 @@ const App = (() => {
 const Emp = (() => {
   const api=(p,o={})=>App.api(p,{...o,token:App.state.empToken});
 
+  // Phase 5c: sign-up is roster-only (an email, then a link by email - audit
+  // H3), "Forgot password?" sends a link, and the account link page sets the
+  // password. `prefill` keeps the address between these screens.
+  let prefill='';
+  const TITLES={login:'Sign in', register:'Create your account', forgot:'Forgot your password?'};
+
   function authScreen(tab='login'){
-    App.view().innerHTML = `
-      <div class="card" style="max-width:440px;margin:6vh auto">
+    App.say('');
+    const tabs = tab==='forgot' ? '' : `
         <div class="tabs">
           <div class="tab ${tab==='login'?'active':''}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Sign in</div>
           <div class="tab ${tab==='register'?'active':''}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["register"]'>Create account</div>
-        </div>
-        ${tab==='login'?loginForm():registerForm()}
-        <p class="small muted center" style="margin-top:14px"><a data-n="${NONCE}" data-act="App.landing"><- back</a></p>
+        </div>`;
+    App.view().innerHTML = `
+      <div class="card" style="max-width:440px;margin:6vh auto">
+        <h2>${TITLES[tab]}</h2>${tabs}
+        ${tab==='login'?loginForm():tab==='register'?registerForm():forgotForm()}
+        <p class="small muted center" style="margin-top:14px"><a data-n="${NONCE}" data-act="${tab==='forgot'?'Emp.authScreen':'App.landing'}"><- back</a></p>
       </div>`;
+    App.focusHeading();
   }
+  const emailField=(id)=>`<label for="${id}">Work email</label><input id="${id}" type="email" autocomplete="email" required value="${App.esc(prefill)}" placeholder="you@company.com">`;
   const loginForm=()=>`
-    <label>Work email</label><input id="le" type="email" placeholder="you@company.com">
-    <label>Password</label><input id="lp" type="password">
-    <div class="spacer"></div>
+    ${emailField('le')}
+    <label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required>
+    <p class="small"><button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button></p>
     <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Emp.doLogin">Sign in</button>`;
   const registerForm=()=>`
-    <label>Full name</label><input id="rn" placeholder="Jane Doe">
-    <label>Work email</label><input id="re" type="email" placeholder="you@company.com">
-    <div class="formgrid">
-      <div><label>Department</label><input id="rd" placeholder="Finance"></div>
-      <div><label>Job title</label><input id="rj" placeholder="Analyst"></div>
-    </div>
-    <label>Password (min 6)</label><input id="rp" type="password">
-    <div class="spacer"></div>
-    <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Emp.doRegister">Create account &amp; start training</button>`;
+    ${emailField('re')}
+    <p class="small muted" id="re-hint">If this address is on your organisation's staff list, we email you a link to set your password. Your name and department come from that list.</p>
+    <button class="primary" style="width:100%" aria-describedby="re-hint" data-n="${NONCE}" data-act="Emp.doRegister">Email me a link</button>`;
+  const forgotForm=()=>`
+    ${emailField('fe')}
+    <p class="small muted" id="fe-hint">We email a link to choose a new password if an account uses this address.</p>
+    <button class="primary" style="width:100%" aria-describedby="fe-hint" data-n="${NONCE}" data-act="Emp.doForgot">Email me a link</button>`;
 
   async function doLogin(){
+    prefill=$id('le').value.trim();
     try{
-      const d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:$id('le').value.trim(),password:$id('lp').value}});
+      const d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
       finishAuth(d);
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.say(e.message,'alert'); }
   }
   async function doRegister(){
+    prefill=$id('re').value.trim();
     try{
-      const d=await App.api('/api/portal/auth/register',{method:'POST',body:{
-        full_name:$id('rn').value.trim(), email:$id('re').value.trim(),
-        department:$id('rd').value.trim()||'Unassigned', job_title:$id('rj').value.trim()||'Employee',
-        password:$id('rp').value}});
-      finishAuth(d); App.toast('Welcome! Start with your onboarding training.');
-    }catch(e){ App.toast(e.message); }
+      const d=await App.api('/api/portal/auth/register',{method:'POST',body:{email:prefill}});
+      App.say(d.message);
+    }catch(e){ App.say(e.message,'alert'); }
+  }
+  async function doForgot(){
+    prefill=$id('fe').value.trim();
+    try{
+      const d=await App.api('/api/portal/auth/forgot',{method:'POST',body:{email:prefill}});
+      App.say(d.message);
+    }catch(e){ App.say(e.message,'alert'); }
   }
   function finishAuth(d){
+    App.say('');
     App.state.empToken=d.access_token; App.state.empUser=d.user;
     localStorage.setItem(App.K.emp,d.access_token); App.setChrome(); dashboard();
+  }
+
+  // --- the account link page (activation, confirmation, reset) -------------
+  // The token arrives in the URL fragment (#link=...), which the browser never
+  // sends to a server; it is taken and removed from the address bar at once.
+  let linkToken=null;
+  const LINK_TITLES={activation:'Set up your account',
+                     confirm:'Confirm your address and choose a new password',
+                     reset:'Choose a new password'};
+  function takeLink(){
+    const h=location.hash||'';
+    if(!h.startsWith('#link=')) return false;
+    linkToken=h.slice(6);
+    history.replaceState(null,'',location.pathname+location.search);
+    return true;
+  }
+  async function linkPage(){
+    App.state.mode='employee'; App.setChrome(); App.say('');
+    let info=null, problem='';
+    try{ info=await App.api('/api/portal/account/link/inspect',{method:'POST',body:{token:linkToken}}); }
+    catch(e){ problem=e.message; }
+    if(!info){
+      App.view().innerHTML = `
+        <div class="card" style="max-width:440px;margin:6vh auto">
+          <h2>This link cannot be used</h2>
+          <p>${App.esc(problem)}</p>
+          <button class="primary" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Go to sign in</button>
+        </div>`;
+      App.focusHeading(); return;
+    }
+    App.view().innerHTML = `
+      <div class="card" style="max-width:440px;margin:6vh auto">
+        <h2>${App.esc(LINK_TITLES[info.purpose]||'Choose a password')}</h2>
+        <p class="muted">For <b>${App.esc(info.email)}</b></p>
+        <label for="np1">New password</label>
+        <input id="np1" type="password" autocomplete="new-password" required aria-describedby="np-hint">
+        <p class="small muted" id="np-hint">At least 12 characters - a few unrelated words work well. Not your name, your organisation's name, or a password that has leaked.</p>
+        <label for="np2">Repeat the password</label>
+        <input id="np2" type="password" autocomplete="new-password" required>
+        <ul class="problems" id="np-problems"></ul>
+        <div class="spacer"></div>
+        <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Emp.doLink">Save my password</button>
+      </div>`;
+    prefill=info.email;
+    App.focusHeading();
+  }
+  async function doLink(){
+    const pw=$id('np1').value, again=$id('np2').value, list=$id('np-problems');
+    list.textContent='';
+    if(pw!==again){ App.say('The two passwords are not the same.','alert'); $id('np2').focus(); return; }
+    try{
+      const d=await App.api('/api/portal/account/link/complete',{method:'POST',body:{token:linkToken,password:pw}});
+      linkToken=null; prefill=d.email;
+      // a link wins over an open session: whoever was signed in here is signed out
+      localStorage.removeItem(App.K.emp); App.state.empToken=null; App.state.empUser=null;
+      authScreen('login');
+      App.say('Your password is set - sign in with it.');
+    }catch(e){
+      if(e.status===422 && e.detail && Array.isArray(e.detail.password)){
+        for(const text of e.detail.password){ const li=document.createElement('li'); li.textContent=text; list.appendChild(li); }
+        App.say('Choose another password: '+e.detail.password.join(' '),'alert');
+        $id('np1').focus();
+      } else { App.say(e.message,'alert'); }
+    }
   }
   const $id=(i)=>document.getElementById(i);
 
@@ -140,7 +241,7 @@ const Emp = (() => {
         api('/api/portal/me'), api('/api/portal/assignments'), api('/api/portal/policies')]);
       App.state.empUser=me; App.setChrome();
       cache={me,assignments,policies};
-    }catch(e){ App.toast(e.message); if(String(e.message).includes('token')) App.logout(); return; }
+    }catch(e){ App.toast(e.message); if(e.status===401||String(e.message).includes('token')) App.logout(); return; }
     render(tab);
   }
 
@@ -322,8 +423,8 @@ const Emp = (() => {
     }catch(e){ App.toast(e.message); }
   }
 
-  return { authScreen, doLogin, doRegister, dashboard, render, openModule,
-           submitExam, ackPolicy, showHistory };
+  return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink,
+           dashboard, render, openModule, submitExam, ackPolicy, showHistory };
 })();
 
 
@@ -704,5 +805,12 @@ document.addEventListener('click', (ev) => {
   const [obj, fn] = el.dataset.act.split('.');
   const target = ACTIONS[obj];
   if (!target || typeof target[fn] !== 'function') return;
-  target[fn](...(el.dataset.args ? JSON.parse(el.dataset.args) : []));
+  if (el.getAttribute('aria-disabled') === 'true') return;       // busy (Phase 5c)
+  const out = target[fn](...(el.dataset.args ? JSON.parse(el.dataset.args) : []));
+  if (out && typeof out.then === 'function' && el.tagName === 'BUTTON') {
+    el.setAttribute('aria-disabled', 'true');
+    out.finally(() => el.removeAttribute('aria-disabled'));
+  }
 });
+// a link pasted into a tab that is already open changes only the fragment
+window.addEventListener('hashchange', () => { if (Emp.takeLink()) Emp.linkPage(); });

@@ -18,8 +18,13 @@
       <button id="logoutBtn" class="ghost hidden">Sign out</button>
     </div>
   </div>
+  <!-- persistent live regions: only their text changes, so it is announced -->
+  <div class="wrap notices">
+    <div id="say" class="notice" role="status" aria-live="polite"></div>
+    <div id="oops" class="notice bad" role="alert"></div>
+  </div>
   <div id="view" class="wrap"></div>
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
   <script src="/app.js"></script>
 </body>
 </html>
