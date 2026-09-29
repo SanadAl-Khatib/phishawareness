@@ -1,0 +1,72 @@
+"""Shared test setup, loaded before the test modules (so before the settings
+object is built).
+
+Tokens in tests are signed with a key of at least 32 bytes: the development
+default is shorter than RFC 7518 recommends for HS256 and PyJWT warns about
+it on every token. Production refuses the default key outright (main.py).
+"""
+import os
+
+os.environ.setdefault("SECRET_KEY", "test-only-jwt-signing-key-0123456789abcdef")
+# Tests never reach the internet: the password policy checks the bundled
+# list only; test_passwords.py fakes Have I Been Pwned at the network call.
+os.environ.setdefault("PASSWORD_BREACH_CHECK", "local")
+
+
+# --- fixtures for the account flows (Phase 5b-1) ----------------------------
+# The app modules are imported inside the fixtures: importing them here would
+# build the settings before a test module has set DATABASE_URL.
+import shutil  # noqa: E402
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def _migrated_template(tmp_path_factory):
+    """One migrated SQLite file, copied for every fresh_db (migrating is slow)."""
+    from sqlalchemy import create_engine
+
+    from app.db.migrate import migrate_to_head
+    path = tmp_path_factory.mktemp("template") / "template.db"
+    eng = create_engine(f"sqlite:///{path.as_posix()}")
+    migrate_to_head(eng)
+    eng.dispose()
+    return path
+
+
+@pytest.fixture
+def fresh_db(tmp_path, _migrated_template):
+    """The application on a new, migrated SQLite FILE of its own for this test,
+    then put back. The other test modules share one in-memory database, where
+    accounts made by other tests would change the answer (is there an active
+    super admin yet?); a file also lets a test hold a second connection."""
+    from sqlalchemy import create_engine
+
+    import app.db.base as base
+    path = tmp_path / "fresh.db"
+    shutil.copyfile(_migrated_template, path)
+    url = f"sqlite:///{path.as_posix()}"
+    eng = create_engine(url, **base.engine_options(url))
+    old_engine, old_bind = base.engine, base.SessionLocal.kw.get("bind")
+    base.engine = eng
+    base.SessionLocal.configure(bind=eng)
+    try:
+        yield eng
+    finally:
+        base.SessionLocal.configure(bind=old_bind)
+        base.engine = old_engine
+        eng.dispose()
+
+
+@pytest.fixture
+def dev_mail(monkeypatch, tmp_path):
+    """Development, no SMTP: account email lands in a private dev outbox;
+    links point at https://console.example.test."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "ENV", "development")
+    for name, value in (("SMTP_HOST", ""), ("SMTP_PORT", None), ("SMTP_TLS", "starttls"),
+                        ("SMTP_USER", ""), ("SMTP_PASSWORD", ""), ("SMTP_FROM", "")):
+        monkeypatch.setattr(settings, name, value)
+    monkeypatch.setattr(settings, "MAIL_OUTBOX_DIR", str(tmp_path / "outbox"))
+    monkeypatch.setattr(settings, "CONSOLE_URL", "https://console.example.test")
+    return tmp_path / "outbox"

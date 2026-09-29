@@ -1,0 +1,353 @@
+"""The portal SPA's Phase 5c pages (app/static): what pytest can pin down
+without a browser - the real-click checks are in the phase's browser run
+(Gate 1 Q2; a JS test harness comes with the app.js split in Phase 8b)."""
+import re
+from pathlib import Path
+
+import pytest
+
+STATIC = Path(__file__).resolve().parents[1] / "static"
+APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
+INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
+STYLES = (STATIC / "styles.css").read_text(encoding="utf-8")
+
+
+def _function(name):
+    m = re.search(r"async function " + name + r"\([^)]*\)\{(.*?)\n  \}", APP_JS, re.S)
+    assert m, name
+    return m.group(1)
+
+
+def _plain_function(name):
+    m = re.search(r"\n  function " + name + r"\([^)]*\)\{(.*?)\n  \}", APP_JS, re.S)
+    assert m, name
+    return m.group(1)
+
+
+def _rules_for(selector_part):
+    """Every CSS rule whose selector mentions `selector_part`: (selector, body)."""
+    css = re.sub(r"/\*.*?\*/", "", STYLES, flags=re.S)
+    return [(s.strip(), b.replace(" ", "")) for s, b in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+            if selector_part in s]
+
+
+def test_live_regions_stay_in_the_accessibility_tree_while_empty():
+    """RF1 (a11y H-1): display:none or visibility:hidden takes a region out of
+    the accessibility tree, and a message put into a region that appears with
+    it is often not announced - empty regions collapse, the toast only fades."""
+    for part in (".notice", ".toast"):
+        rules = _rules_for(part)
+        assert rules, part
+        for selector, body in rules:
+            assert "display:none" not in body and "visibility:hidden" not in body, selector
+    assert "padding:0" in dict(_rules_for(".notice:empty"))[".notice:empty"]
+    off = dict(_rules_for(".toast.off"))[".toast.off"]
+    assert "opacity:0" in off and "pointer-events:none" in off
+    toast_div = re.search(r'<div id="toast"[^>]*>', INDEX).group(0)
+    assert 'class="toast off"' in toast_div and 'role="status"' in toast_div
+    body = _plain_function("toast")
+    assert "'hidden'" not in body and "classList.add('off')" in body
+
+
+def test_a_repeated_message_is_announced_again():
+    """RF1 (a11y M-2): the regions are emptied first and the message is set a
+    moment later, so the same sentence twice is announced twice; a newer
+    message (or a clear) cancels one that is still waiting."""
+    body = _plain_function("say")
+    cancel = body.index("clearTimeout(sayLater)")
+    empty = max(body.index("$('say').textContent=''"), body.index("$('oops').textContent=''"))
+    later = body.index("sayLater=setTimeout(")
+    assert cancel < empty < later
+    assert "$(kind==='alert'?'oops':'say').textContent=text; },100)" in body[later:]
+    toast = _plain_function("toast")
+    assert toast.index("t.textContent=''") < toast.index("t._s=setTimeout(()=>{ t.textContent=msg;")
+
+
+def test_sign_up_sends_only_an_address():
+    """H3: no name, department or password is typed at sign-up any more."""
+    body = _function("doRegister")
+    assert "body:{email:prefill}" in body and "password" not in body
+    assert 'id="rp"' not in APP_JS and 'id="rn"' not in APP_JS
+
+
+def test_the_link_token_leaves_the_address_bar_at_once():
+    take = re.search(r"function takeLink\(\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
+    assert "#link=" in take and "history.replaceState" in take
+    assert "addEventListener('hashchange'" in APP_JS            # pasted into an open tab
+    assert "if(Emp.takeLink())" in APP_JS                       # and at page load
+
+
+def test_the_page_keeps_persistent_live_regions():
+    assert re.search(r'<div id="say"[^>]*role="status"', INDEX)
+    assert re.search(r'<div id="oops"[^>]*role="alert"', INDEX)
+
+
+def test_password_problems_are_listed_one_by_one():
+    body = _function("doLink")
+    assert "e.detail.password" in body and "createElement('li')" in body
+    assert "pw!==again" in body                                 # the repeat field
+
+
+def test_password_problems_are_tied_to_their_fields():
+    """RF11 (a11y M-1): the problems and the mismatch are read with the field
+    they are about, and that field is marked invalid until the next try."""
+    page = _function("linkPage")
+    assert re.search(r'<input id="np1"[^>]*aria-describedby="np1-error np-problems np-hint"', page)
+    assert re.search(r'<input id="np2"[^>]*aria-describedby="np2-error"', page)
+    assert 'id="np2-error"' in page and 'id="np-problems"' in page
+    body = _function("doLink")
+    start = body.index("p1.removeAttribute('aria-invalid'); p2.removeAttribute('aria-invalid');")
+    mismatch = body.index("mismatch.textContent='The two passwords are not the same.';")
+    np2_invalid = body.index("p2.setAttribute('aria-invalid','true');")
+    assert start < mismatch < np2_invalid < body.index("e.detail.password")
+    assert "p1.setAttribute('aria-invalid','true');" in body[body.index("e.detail.password"):]
+    assert "display:none" in dict(_rules_for(".problems:empty"))[".problems:empty"]
+
+
+@pytest.mark.parametrize("action", ["doLogin", "doRegister", "doForgot", "doLink"])
+def test_every_account_form_submits_with_enter_and_is_checked_first(action):
+    """RF12 (a11y M-3): `required` and type=email were never enforced (the
+    buttons were not in a form) and Enter did nothing. Each form now submits
+    through one CSP-safe listener that checks the fields first."""
+    form = re.search(r'<form data-n="\$\{NONCE\}" data-submit="Emp.' + action
+                     + r'" novalidate>(.*?)</form>', APP_JS, re.S)
+    assert form, action
+    assert re.search(r'<button type="submit" class="primary"', form.group(1))
+    assert f'data-act="Emp.{action}"' not in APP_JS         # no second way in
+
+
+def test_the_submit_listener_checks_before_it_sends():
+    listener = APP_JS[APP_JS.index("document.addEventListener('submit'"):]
+    listener = listener[:listener.index("\n});") + 4]
+    order = ["ev.preventDefault();", "form.dataset.n !== NONCE",
+             "btn.getAttribute('aria-disabled') === 'true'", "App.checkFields(form)",
+             "target[fn]()", "btn.setAttribute('aria-disabled', 'true')"]
+    places = [listener.index(part) for part in order]
+    assert places == sorted(places)
+    check = _plain_function("checkFields")
+    for part in ("f.checkValidity()", "f.id+'-error'", "box.textContent = bad ? problemWith(f) : ''",
+                 "setAttribute('aria-invalid','true')",
+                 "removeAttribute('aria-invalid')", "say(", "'alert'", "first.focus()"):
+        assert part in check, part
+
+
+def test_every_checked_field_has_its_error_element():
+    for field in ("le", "lp", "re", "fe", "np1", "np2"):
+        assert re.search(r'id="' + field + r'"[^>]*aria-describedby="[^"]*' + field + r'-error',
+                         APP_JS.replace("${id}", field)), field
+    assert '<p class="small field-error" id="${id}-error"></p>' in APP_JS
+    for field in ("lp", "np1", "np2"):
+        assert f'id="{field}-error"' in APP_JS, field
+
+
+def test_signing_in_lands_on_the_dashboard_heading():
+    """RF13 (a11y M-4): after signing in the focus fell to the page body and
+    the button stopped being busy before the dashboard had loaded."""
+    assert "await finishAuth(d);" in _function("doLogin")
+    body = re.search(r"async function finishAuth\(d\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
+    loaded = body.index("if(await dashboard() && App.state.empToken){")   # A3: only if it loaded
+    assert loaded < body.index("App.focusHeading();") and loaded < body.index("App.say('Signed in.');")
+    render = _plain_function("render")
+    assert render.index("<h2") < render.index('<div class="tabs">')
+
+
+def test_the_way_back_is_a_real_button():
+    """RF14 (a11y M-5): the only way back from "Forgot password?" was an <a>
+    without href - not in the tab order, not a link or a button to a screen
+    reader."""
+    screen = _plain_function("authScreen")
+    assert "<a " not in screen
+    assert re.search(r'<button type="button" class="linkish" data-n="\$\{NONCE\}" '
+                     r'data-act="\$\{tab===.forgot.\?.Emp.authScreen.:.App.landing.\}">', screen)
+    assert "Back to sign in" in screen and "Back to the start page" in screen
+
+
+def test_only_a_refused_link_is_called_unusable():
+    """RF19 (silent-failure SF-7): any failure to check the link - no network,
+    too many tries, a server error - said "This link cannot be used", and the
+    person threw away a link that still works. Only a 400 means that; anything
+    else offers "Try again" with the same link."""
+    page = _function("linkPage")
+    assert "const dead=failed.status===400;" in page
+    assert "${dead?'This link cannot be used':'The link could not be checked'}" in page
+    assert re.search(r"\$\{dead\?'':`<button class=\"primary\" data-n=\"\$\{NONCE\}\" "
+                     r"data-act=\"Emp.linkPage\">Try again</button>", page)
+
+
+def test_a_used_link_updates_the_header_and_sign_out_forgets_the_address():
+    """RF19 (code L2): after a link signed the old session out, the header still
+    named that person; a sign-out left the last address typed in the form for
+    the next person at this computer."""
+    body = _function("doLink")
+    cleared = body.index("App.state.empToken=null; App.state.empUser=null;")
+    assert cleared < body.index("App.setChrome();") < body.index("authScreen('login');")
+    assert "Emp.forget();" in _plain_function("logout")
+    forget = _plain_function("forget")
+    assert "prefill='';" in forget and "linkToken=null;" in forget
+    assert re.search(r"return \{ authScreen,[^}]*\bforget\b", APP_JS)
+
+
+def test_the_typed_address_survives_a_switch_of_screen():
+    """RF24 (a11y L-1): Sign in -> Create account -> Forgot password lost the
+    address typed so far."""
+    screen = _plain_function("authScreen")
+    keep = screen.index("const typed=document.querySelector('#le,#re,#fe');")
+    assert keep < screen.index("if(typed) prefill=typed.value.trim();") < screen.index("innerHTML")
+
+
+@pytest.mark.parametrize("action,says", [("doLogin", "Signing in..."), ("doRegister", "Sending..."),
+                                         ("doForgot", "Sending..."), ("doLink", "Saving...")])
+def test_a_request_that_runs_is_announced(action, says):
+    """RF24 (a11y L-2): a screen reader heard nothing between the press and
+    the answer."""
+    body = _function(action)
+    assert body.index(f"App.say('{says}');") < body.index("await App.api(")
+
+
+def test_the_link_page_names_the_account_for_password_managers():
+    """RF24 (a11y L-3): a new password is saved under the right account only
+    when the page carries the account's address as a username field."""
+    page = _function("linkPage")
+    assert ('<input id="np-user" type="email" autocomplete="username" readonly '
+            'value="${App.esc(info.email)}">') in page
+    assert '<label for="np-user">' in page
+
+
+@pytest.mark.parametrize("where,title", [
+    ("landing", "title('');"), ("authScreen", "App.title(TITLES[tab]);"),
+    ("render", "App.title('My training');"),
+])
+def test_every_screen_has_its_own_title(where, title):
+    """RF24 (a11y L-4): the tab title never changed, so a screen reader user
+    could not tell the screens apart by it."""
+    assert title in _plain_function(where)
+
+
+def test_the_link_page_titles_say_what_the_link_is_for():
+    page = _function("linkPage")
+    assert "App.title(dead?'Link cannot be used':'Link not checked');" in page
+    assert "App.title(LINK_TITLES[info.purpose]||'Choose a password');" in page
+    helper = _plain_function("title")
+    assert "document.title" in helper and "Awareness & Remediation Portal" in helper
+
+
+@pytest.mark.parametrize("screen", ["landing", "authScreen", "linkPage"])
+def test_every_action_on_the_account_screens_is_a_button(screen):
+    """Re-review A1 (a11y HIGH): the start page's two cards and the Sign in /
+    Create account tabs were <div data-act> - no Tab stop, no role, no key:
+    a keyboard user could not reach the roster sign-up at all."""
+    body = (_function(screen) if screen == "linkPage" else _plain_function(screen))
+    tags = re.findall(r"<(\w+)[^>]*data-act=", body)
+    assert tags and set(tags) == {"button"}, tags
+
+
+def test_the_choices_and_tabs_say_what_they_are():
+    landing = _plain_function("landing")
+    assert landing.count('<button type="button" class="card"') == 2
+    for who in ("emp", "adm"):
+        assert f'aria-labelledby="choose-{who}-t" aria-describedby="choose-{who}-d"' in landing
+        assert f'id="choose-{who}-t"' in landing and f'id="choose-{who}-d"' in landing
+    screen = _plain_function("authScreen")
+    assert '<div class="tabs" role="group" aria-label="Sign in or create an account">' in screen
+    assert screen.count('<button type="button" class="tab') == 2
+    assert "aria-pressed=\"${tab==='login'}\"" in screen
+    assert "aria-pressed=\"${tab==='register'}\"" in screen
+    button_tab = dict(_rules_for("button.tab"))["button.tab"]
+    assert "background:none" in button_tab and "border:0" in button_tab
+
+
+def test_a_dashboard_that_did_not_load_says_so():
+    """Re-review A3 (a11y MEDIUM): a non-401 failure left the Sign in form on
+    screen with only a passing toast - and then "Signed in." was announced."""
+    body = _function("dashboard")
+    failed = body[body.index("}catch(e){"):body.index("render(tab);")]
+    assert "App.logout(); return false;" in failed                   # a 401: signed out
+    for part in ("App.title('Training not loaded');", "<h2>Your training could not be loaded</h2>",
+                 """data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>""",
+                 "App.focusHeading();",
+                 "App.say(e.message,'alert');", "return false;"):
+        assert part in failed, part
+    assert body.rstrip().endswith("render(tab); return true;")
+
+
+def test_the_focus_lands_somewhere_after_sign_out_and_back():
+    """Re-review A2 (a11y MEDIUM): Sign out and "Back to the start page" hid or
+    replaced the focused button - the focus fell to the page body and nothing
+    was said; a saved sign-in opened the dashboard without moving the focus."""
+    landing = _plain_function("landing")
+    heading = landing.index('<h2 class="center choose-heading">How would you like to continue?</h2>')
+    assert heading < landing.index('<div class="choose">')
+    assert landing.rstrip().endswith("focusHeading();")
+    logout = _plain_function("logout")
+    assert logout.index("landing();") < logout.index("say('Signed out.');")
+    assert "Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); });" in _plain_function("enter")
+
+
+def test_field_problems_are_our_own_english_sentences():
+    """Re-review A4 (a11y MEDIUM): the browser's validationMessage is in the
+    browser's language inside a lang=en page (read with the wrong voice) and
+    says little ("Please fill out this field.")."""
+    assert "validationMessage" not in APP_JS
+    helper = _plain_function("problemWith")
+    assert "if(f.validity.valueMissing) return f.dataset.missing || 'Fill in this field.';" in helper
+    assert "'Enter an address like name@company.com.'" in helper
+    assert "say(problemWith(first), 'alert');" in _plain_function("checkFields")
+    for field, text in (("${id}", "Enter your work email."), ("lp", "Enter your password."),
+                        ("np1", "Choose a new password."), ("np2", "Type the new password again.")):
+        assert re.search(r'<input id="' + re.escape(field) + r'"[^>]*data-missing="'
+                         + re.escape(text) + '"', APP_JS), field
+
+
+def test_checking_a_link_is_announced_and_so_is_why_it_failed():
+    """Re-review A5 (a11y LOW): "Try again" gave no sign that it ran, and the
+    reason for a failure was never read."""
+    page = _function("linkPage")
+    assert page.index("App.say('Checking your link...');") < page.index("await App.api(")
+    tail = page[page.index("if(!info){"):]
+    assert tail.index("App.focusHeading();") < tail.index("App.say(failed.message,'alert'); return;")
+    # a good link: the check is over - "Checking your link..." must not stay
+    # above the form (final review #1)
+    good = page[page.index("prefill=info.email;"):]
+    assert good.index("App.say('');") < good.index("App.focusHeading();")
+
+
+def test_a_read_only_field_does_not_look_editable():
+    """Re-review A6 (a11y LOW): the link page's Account field looked like one
+    to type in; typing did nothing."""
+    rule = dict(_rules_for("input[readonly]"))["input[readonly]"]
+    assert "background:transparent" in rule and "border-style:dashed" in rule
+
+
+def test_old_messages_do_not_follow_the_person_around_the_dashboard():
+    """Re-review A7 (a11y LOW): "Signed in." / "Your password is set" stayed
+    above every later dashboard tab - the first thing the reading cursor met."""
+    render = _plain_function("render")
+    assert render.index("App.say('');") < render.index("App.view().innerHTML")
+    finish = _function("finishAuth")
+    assert finish.index("await dashboard()") < finish.index("App.say('Signed in.');")
+
+
+def test_a_dashboard_retry_lands_on_the_tab_asked_for():
+    """Final review #2: "Try again" on the error card called dashboard() with
+    no tab (a failed Policies load came back as Training) and nothing moved
+    the focus when it worked - the button it was on was gone."""
+    assert "if(await dashboard(tab)) App.focusHeading();" in _function("retry")
+    assert re.search(r"return \{ authScreen,[^}]*\bretry\b", APP_JS)
+
+
+def test_a_busy_button_refuses_more_clicks():
+    assert "el.getAttribute('aria-disabled') === 'true'" in APP_JS
+    assert "el.setAttribute('aria-disabled', 'true')" in APP_JS
+
+
+def test_the_sync_toast_says_who_could_not_be_synced():
+    """RF9 (review SF-3): "Synced 3 employees" hid that none was on the roster."""
+    body = re.search(r"async function sync\(\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
+    assert "r.not_on_roster" in body and "r.unreachable" in body
+    assert "not on the staff list" in body and "could not be asked" in body
+    toast = body[body.index("App.toast(`Synced"):]
+    assert "${also}" in toast[:toast.index("overview()")]         # the toast says them
+
+
+def test_a_used_link_signs_out_whoever_was_signed_in_here():
+    assert "localStorage.removeItem(App.K.emp)" in _function("doLink")

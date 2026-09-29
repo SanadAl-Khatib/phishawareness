@@ -16,13 +16,22 @@ PRIVACY - the whole reason this is safe to run:
   * Nothing here can store a keystroke or a form value, by construction - it
     never reads one. The client beacon is built the same way.
 
-This mirrors the GoPhish webhook: public (landing pages can't carry admin
-auth), tenant-scoped by query param, guarded by a shared token, resolving
-campaign by external_ref and employee by email.
+INTEGRITY (audit C2): the beacon's token sits in a public landing page, so
+anyone who receives a simulation can read it. It used to identify the person
+by a plain `email` field and accept `submitted` - so anyone could put a
+"submitted credentials" event on any colleague's record. Now:
+  * the recipient is identified ONLY by GoPhish's random per-recipient id
+    (`rid`, in the landing-page URL), which a colleague cannot guess;
+  * `submitted` is refused - the HMAC-signed GoPhish webhook is its only
+    source;
+  * the answer is the same whether or not the rid is known (no oracle), and
+    events for a rid GoPhish hasn't reported yet wait - a day at most,
+    capped per tenant - until the webhook, sync or launch records it.
 """
 
 from __future__ import annotations
 
+import hmac
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -32,17 +41,28 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
+from app.integrations.recipients import PENDING_TTL, record_landing_events
 from app.logging_config import get_logger
+from app.tenancy import shared_credential_allowed
 
 log = get_logger(__name__)
+
+_BAD_TOKEN = "invalid beacon token"
 
 router = APIRouter(prefix="/api/v1/integrations/beacon", tags=["integrations"])
 
 # Only the rich, content-free signals the landing page can observe. Note the
-# absence of `opened` (that's the tracking pixel's job) and anything chatbot/
-# download - those arrive through their own adapters. `clicked` is accepted
-# because loading the landing page *is* the click-through.
-ALLOWED_EVENTS = {"clicked", "dwell", "field_focus", "typed_no_submit", "submitted"}
+# absence of `opened` (the tracking pixel's job), `submitted` (the signed
+# webhook's job - never a public endpoint's) and anything chatbot/download
+# (their own adapters). `clicked` is accepted because loading the landing
+# page *is* the click-through.
+ALLOWED_EVENTS = {"clicked", "dwell", "field_focus", "typed_no_submit"}
+
+# Beacon batches waiting for their rid, per tenant. The token is public, so
+# this bounds what junk rids can make the database hold.
+PENDING_CAP_PER_TENANT = 5000
+
+_ACCEPTED = {"status": "accepted"}
 
 # Substrings that must never appear as an event field. If we see one, the
 # sender is trying to push content we refuse to store - reject the batch.
@@ -75,13 +95,13 @@ class BeaconEvent(BaseModel):
 class BeaconBatch(BaseModel):
     model_config = {"extra": "forbid"}
     token: str | None = None
-    campaign_ref: str = Field(..., min_length=1)
-    email: str = Field(..., min_length=3)
+    # GoPhish's per-recipient id ({{.RId}}, ?rid= in the landing-page URL)
+    rid: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     events: list[BeaconEvent] = Field(..., min_length=1, max_length=50)
 
 
 # The endpoint's own legitimate keys - never flag these as credential-shaped.
-_ALLOWED_KEYS = {"token", "campaign_ref", "email", "events", "type", "seconds"}
+_ALLOWED_KEYS = {"token", "rid", "events", "type", "seconds"}
 
 
 def _reject_credential_shapes(raw: dict) -> None:
@@ -103,8 +123,44 @@ def _reject_credential_shapes(raw: dict) -> None:
     walk(raw)
 
 
-@router.post("/events")
-async def ingest_beacon(
+def _compact_events(events: list[dict]) -> list[dict]:
+    """One entry per event type - dwell keeps the longest - so however many
+    batches arrive for a rid, what waits for it stays a handful of entries."""
+    kept: dict[str, dict] = {}
+    for ev in events:
+        kind = ev["type"]
+        if kind not in kept or (kind == "dwell" and
+                                (ev.get("seconds") or 0) > (kept[kind].get("seconds") or 0)):
+            kept[kind] = ev
+    return list(kept.values())
+
+
+def _queue_pending(db, tenant_id: str, rid: str, events: list[dict],
+                   now: datetime) -> None:
+    """Hold events for a rid GoPhish hasn't reported yet (the landing page
+    often loads before GoPhish's own webhook arrives). One row per rid, merged
+    - repeat batches can't multiply rows. Expired rows are purged first; past
+    the per-tenant cap, new rids are dropped (rate limiting bounds how fast
+    anyone holding the public token can reach it)."""
+    db.query(m.BeaconPending).filter(
+        m.BeaconPending.tenant_id == tenant_id,
+        m.BeaconPending.received_at < now - PENDING_TTL,
+    ).delete(synchronize_session=False)
+    row = db.query(m.BeaconPending).filter_by(tenant_id=tenant_id, gophish_rid=rid).first()
+    if row is not None:
+        row.events = _compact_events(list(row.events) + events)
+        return
+    if db.query(m.BeaconPending).filter_by(tenant_id=tenant_id).count() >= PENDING_CAP_PER_TENANT:
+        log.warning("beacon pending queue full for tenant %s; batch dropped", tenant_id)
+        return
+    db.add(m.BeaconPending(tenant_id=tenant_id, gophish_rid=rid,
+                           events=_compact_events(events), received_at=now))
+
+
+# A plain `def`: FastAPI runs it in its threadpool, so the blocking database
+# work never stalls the event loop for every other request.
+@router.post("/events", status_code=202)
+def ingest_beacon(
     batch: BeaconBatch,
     tenant_id: str = Query(..., description="target tenant for these events"),
     db: Session = Depends(get_db),
@@ -112,68 +168,44 @@ async def ingest_beacon(
     # 1) resolve tenant, then token-gate. Prefer the per-tenant beacon token set
     #    from Manage -> Integration; fall back to the server-wide env token; if
     #    neither is set, accept unsigned (development only).
+    #    Every refusal gets the same answer, so the endpoint doesn't reveal
+    #    which tenant ids exist (audit M14); the reason goes to the log.
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
-        raise HTTPException(404, "tenant not found")
-    token = tenant.ingest_token or settings.BEACON_INGEST_TOKEN
+        log.info("beacon refused: unknown tenant %s", tenant_id)
+        raise HTTPException(401, _BAD_TOKEN)
+    token = tenant.ingest_token
+    if not token and shared_credential_allowed(tenant):
+        token = settings.BEACON_INGEST_TOKEN
     if token:
-        if batch.token != token:
-            raise HTTPException(401, "invalid beacon token")
+        if not hmac.compare_digest((batch.token or "").encode(), token.encode()):
+            raise HTTPException(401, _BAD_TOKEN)
     elif settings.is_production():
-        # Fail closed in production: never accept unsigned beacon posts there.
-        raise HTTPException(401, "beacon ingest token is not configured")
+        # Fail closed in production: never accept unsigned beacon posts there,
+        # nor the shared token on an install hosting several organisations.
+        log.warning("beacon refused: tenant %s has no beacon token of its own", tenant_id)
+        raise HTTPException(401, _BAD_TOKEN)
 
     # 2) defence in depth against credential-shaped payloads
     _reject_credential_shapes(batch.model_dump())
 
-    email = batch.email.strip().lower()
-    campaign = db.query(m.Campaign).filter_by(
-        tenant_id=tenant_id, external_ref=batch.campaign_ref).first()
-    employee = db.query(m.Employee).filter_by(
-        tenant_id=tenant_id, email=email).first()
-
-    if campaign is None or employee is None:
-        # Same reasoning as the GoPhish webhook: accept (so a misconfigured
-        # page doesn't error out) but don't echo the looked-up campaign_ref
-        # or email back - this public, only token-gated endpoint shouldn't
-        # double as a roster-enumeration oracle.
-        #
-        # The identifiers go to the server log ONLY - deliberately no AuditLog
-        # row here, unlike the webhook. The beacon token is embedded in a
-        # public landing page (a spam-guard, not a secret), so anyone who
-        # views the page can post here; an audit write would let them append
-        # unbounded rows to the tenant's audit trail. A rotated server log
-        # absorbs that abuse, the audit table would not.
-        reasons = []
-        if campaign is None:
-            reasons.append("campaign_not_linked")
-        if employee is None:
-            reasons.append("employee_not_found")
-        log.warning(
-            "beacon unmapped: tenant=%s campaign_ref=%s email=%s reasons=%s",
-            tenant_id, batch.campaign_ref, email or "<none>", ",".join(reasons))
-        return {"status": "unmapped", "reasons": reasons}
-
+    # 3) the recipient this rid belongs to - or wait for GoPhish to report it.
+    #    Either way the caller gets the same answer, so the endpoint can't be
+    #    used to test which rids exist.
     now = datetime.now(timezone.utc)
-    stored = 0
-    for ev in batch.events:
-        db.add(m.InteractionEvent(
-            tenant_id=tenant_id, campaign_id=campaign.id,
-            employee_id=employee.id,
-            event_type=ev.type,
-            value=ev.seconds if ev.type == "dwell" else None,
-            breached=None,
-            occurred_at=now,
-            event_metadata={"source": "beacon"},   # provenance only
-        ))
-        stored += 1
-
-    db.add(m.AuditLog(
-        tenant_id=tenant_id, actor="landing-beacon",
-        action="ingest_beacon_events",
-        detail={"campaign": campaign.id, "employee": employee.id,
-                "count": stored},
-    ))
+    events = [ev.model_dump(exclude_none=True) for ev in batch.events]
+    target = db.query(m.CampaignTarget).filter_by(
+        tenant_id=tenant_id, gophish_rid=batch.rid).first()
+    if target is None:
+        _queue_pending(db, tenant_id, batch.rid, events, now)
+    else:
+        stored = record_landing_events(db, target, events, now)
+        if stored:
+            db.add(m.AuditLog(
+                tenant_id=tenant_id, actor="landing-beacon",
+                action="ingest_beacon_events",
+                detail={"campaign": target.campaign_id,
+                        "employee": target.employee_id, "count": stored},
+            ))
     db.commit()
-    return {"status": "recorded", "stored": stored,
-            "campaign_id": campaign.id, "employee_id": employee.id}
+    return _ACCEPTED

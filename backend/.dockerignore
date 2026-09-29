@@ -1,0 +1,27 @@
+# Keep local data, environments and dev-only files out of the image
+# (`COPY . .` in the Dockerfile copies everything else in this folder).
+
+# Local databases, their journals and the pre-migration backups
+**/*.db
+**/*.db-*
+**/*.db.*
+**/*.sqlite
+**/*.sqlite3
+**/*.bak
+
+# The dev outbox (account email saved on this machine; holds live links)
+mail_outbox/
+
+# Virtualenvs, caches, bytecode
+.venv/
+venv/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Secrets live in the compose environment, never in the image
+.env
+
+# Tests are not needed at runtime
+app/tests/

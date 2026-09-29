@@ -8,14 +8,63 @@ separate, unrelated concern (see its own docstring).
 """
 from __future__ import annotations
 
+import logging
+
 import httpx
 
-from app.config import settings
 from app import models as m
+from app.config import settings
+from app.logging_config import one_line
+
+log = logging.getLogger(__name__)
 
 
 class PAError(Exception):
-    pass
+    """PhishAwareness refused or could not be asked. `kind` says which (review
+    SF-2 - a missing token, a wrong tenant and a bad token were all logged as
+    "unreachable"): "not_configured" (no service token or tenant id),
+    "network" (no answer), "http" (an error status: `status` and the
+    server's "detail") or "answer" (a 2xx answer that is not what was asked
+    for). Without a kind: "http" when there is a status, else "network"."""
+
+    KINDS = ("not_configured", "network", "http", "answer")
+
+    def __init__(self, message: str, *, status: int | None = None, detail=None,
+                 kind: str | None = None):
+        super().__init__(message)
+        self.status = status
+        self.detail = detail
+        self.kind = kind or ("http" if status is not None else "network")
+        if self.kind not in self.KINDS:
+            raise ValueError(f"unknown PAError kind {kind!r}")
+
+
+def describe(exc: PAError) -> str:
+    """One line for a log: the kind of failure, with PhishAwareness's status
+    and "detail" when it answered - printable characters only, at most 200
+    (the detail is the server's text). Never the address that was asked about:
+    it travels as a query parameter, which no message contains."""
+    if exc.kind == "not_configured":
+        text = "not configured: no service token or tenant id"
+    elif exc.kind == "network":
+        text = f"no answer: {exc.detail or exc}"
+    elif exc.kind == "answer":
+        text = f"unusable answer: {exc.detail or exc}"
+    else:
+        text = f"HTTP {exc.status}" + (f": {exc.detail}" if exc.detail else "")
+    return one_line(text)
+
+
+def not_on_roster(exc: PAError) -> bool:
+    """PhishAwareness answered that the address is on no roster record - not
+    a missing tenant or token (also 404s), not an outage."""
+    return exc.status == 404 and exc.detail == "employee not found"
+
+
+class PAUnavailable(PAError):
+    """PhishAwareness could not be reached, or answered with something
+    unusable. The message is deliberately generic: login_verify()'s caller is
+    the unauthenticated admin login, which must not echo internal detail."""
 
 
 class PAConn:
@@ -40,7 +89,8 @@ def resolve_conn(db) -> PAConn:
     base = (s.pa_base_url if s and s.pa_base_url else settings.PA_BASE_URL)
     tid = (s.pa_tenant_id if s and s.pa_tenant_id else settings.PA_TENANT_ID)
     token = (s.pa_service_token if s and s.pa_service_token else settings.PA_SERVICE_TOKEN)
-    return PAConn(base, tid, token, settings.PA_VERIFY_TLS)
+    # a secret mounted from a file usually ends with a newline (re-review RR2)
+    return PAConn(base, (tid or "").strip(), (token or "").strip(), settings.PA_VERIFY_TLS)
 
 
 def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> dict:
@@ -48,23 +98,41 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> d
     This is unrelated to the service token above: it's a one-off check
     against PhishAwareness's own /auth/login, used only to authenticate an
     admin into the PORTAL's admin UI for their interactive session. Neither
-    the password nor a resulting PhishAwareness token is ever persisted."""
+    the password nor a resulting PhishAwareness token is ever persisted.
+
+    `base_url` must come from server-side configuration, never from the
+    request (audit C1). Failures are logged here in full and raised with
+    generic messages (audit M10): the caller is anonymous, and echoing the
+    address or the connection error would turn the login into a network
+    probe. Raises PAError for rejected credentials, PAUnavailable otherwise."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/login"
     try:
-        r = httpx.post(
-            f"{base_url.rstrip('/')}/api/v1/auth/login",
-            data={"username": email, "password": password},
-            timeout=10.0, verify=verify_tls)
-    except Exception as e:
-        raise PAError(f"cannot reach PhishAwareness at {base_url}: {e}")
-    if r.status_code != 200:
+        r = httpx.post(url, data={"username": email, "password": password},
+                       timeout=10.0, verify=verify_tls)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        log.warning("admin login: PhishAwareness unreachable at %s: %s", url, e)
+        raise PAUnavailable("PhishAwareness is unavailable") from e
+    if r.status_code in (400, 401, 403, 422):
         raise PAError("incorrect email or password")
-    return r.json()
+    if r.status_code != 200:
+        log.warning("admin login: PhishAwareness at %s answered HTTP %s",
+                    url, r.status_code)
+        raise PAUnavailable("PhishAwareness is unavailable")
+    try:
+        info = r.json()
+    except ValueError as e:
+        log.warning("admin login: non-JSON reply from %s", url)
+        raise PAUnavailable("PhishAwareness is unavailable") from e
+    if not isinstance(info, dict) or not isinstance(info.get("role"), str):
+        log.warning("admin login: unexpected reply shape from %s", url)
+        raise PAUnavailable("PhishAwareness is unavailable")
+    return info
 
 
 def _req(conn: PAConn, method: str, path: str, **kw):
     if not (conn.token and conn.tenant_id):
         raise PAError("PhishAwareness connection is not configured "
-                      "(missing service token or tenant id)")
+                      "(missing service token or tenant id)", kind="not_configured")
     url = f"{conn.base_url}{path}"
     headers = kw.pop("headers", {})
     headers["X-Portal-Token"] = conn.token
@@ -72,10 +140,45 @@ def _req(conn: PAConn, method: str, path: str, **kw):
         r = httpx.request(method, url, headers=headers,
                           timeout=15.0, verify=conn.verify_tls, **kw)
     except Exception as e:
-        raise PAError(f"{method} {path}: {e}")
+        # the service token never reaches a message, a log line or a chained
+        # traceback: h11 names an invalid header value (re-review RR2)
+        text = f"{type(e).__name__}: {e}"
+        for secret in {conn.token, conn.token.strip()} - {""}:
+            text = text.replace(secret, "[service token]")
+        raise PAError(f"{method} {path}: {text}", kind="network", detail=text) from None
     if r.status_code >= 400:
-        raise PAError(f"{method} {path} -> {r.status_code}: {r.text[:200]}")
-    return r.json() if r.content else {}
+        try:
+            detail = r.json().get("detail")
+        except Exception:        # not JSON / not an object: no detail to report
+            detail = None
+        raise PAError(f"{method} {path} -> {r.status_code}: {r.text[:200]}",
+                      status=r.status_code, detail=detail, kind="http")
+    if not r.content:
+        return {}
+    try:
+        return r.json()
+    except ValueError:   # a proxy / captive-portal page answering 200 (review SF-1)
+        raise PAError(f"{method} {path} -> {r.status_code}: the answer is not JSON",
+                      status=r.status_code, detail="the answer is not JSON",
+                      kind="answer") from None
+
+
+def _conn(db) -> PAConn:
+    """`db` may also be an already resolved PAConn - so a caller can close
+    its session before the network call (the sign-up worker does)."""
+    return db if isinstance(db, PAConn) else resolve_conn(db)
+
+
+def _record(answer, what: str) -> dict:
+    """One employee record, or PAError - callers read it with .get(). A record
+    names its employee and says plainly whether they are active: an empty 2xx
+    body (a proxy, a wrong base URL) came back as {} and was read as an active
+    person at 0 / Low (re-review RR1)."""
+    if not (isinstance(answer, dict) and isinstance(answer.get("employee_id"), str)
+            and answer["employee_id"] and isinstance(answer.get("active"), bool)):
+        raise PAError(f"{what}: PhishAwareness did not answer with one record", status=200,
+                      detail=f"{what}: not one record", kind="answer")
+    return answer
 
 
 # --- typed helpers over the PhishAwareness /portal endpoints -------------
@@ -85,32 +188,23 @@ def list_signals(db) -> list[dict]:
 
 
 def get_by_email(db, email: str) -> dict:
-    conn = resolve_conn(db)
-    return _req(conn, "GET", f"{conn.portal_base}/employees/by-email",
-                params={"email": email})
-
-
-def ensure_employee(db, email, full_name, department, job_title,
-                    seniority_level=None) -> dict:
-    conn = resolve_conn(db)
-    return _req(conn, "POST", f"{conn.portal_base}/employees/ensure",
-                json={"email": email, "full_name": full_name,
-                      "department": department, "job_title": job_title,
-                      "seniority_level": seniority_level})
+    conn = _conn(db)
+    return _record(_req(conn, "GET", f"{conn.portal_base}/employees/by-email",
+                        params={"email": email}), "by-email")
 
 
 def set_risk_floor(db, pa_employee_id: str, value) -> dict:
-    conn = resolve_conn(db)
-    return _req(conn, "POST",
-                f"{conn.portal_base}/employees/{pa_employee_id}/risk-floor",
-                json={"value": value})
+    conn = _conn(db)
+    return _record(_req(conn, "POST",
+                        f"{conn.portal_base}/employees/{pa_employee_id}/risk-floor",
+                        json={"value": value}), "risk-floor")
 
 
 def set_inperson_flag(db, pa_employee_id: str, on: bool, reason=None) -> dict:
-    conn = resolve_conn(db)
-    return _req(conn, "POST",
-                f"{conn.portal_base}/employees/{pa_employee_id}/inperson-flag",
-                json={"on": on, "reason": reason})
+    conn = _conn(db)
+    return _record(_req(conn, "POST",
+                        f"{conn.portal_base}/employees/{pa_employee_id}/inperson-flag",
+                        json={"on": on, "reason": reason}), "inperson-flag")
 
 
 def test_connection(db) -> dict:
@@ -119,6 +213,9 @@ def test_connection(db) -> dict:
            "token_set": bool(conn.token)}
     try:
         data = _req(conn, "GET", f"{conn.portal_base}/employees")
+        if not isinstance(data, list):   # an empty or odd 2xx is no roster (final review #3)
+            raise PAError("GET employees: PhishAwareness did not answer with a list",
+                          status=200, detail="employees: not a list", kind="answer")
         out.update(ok=True, employees=len(data))
     except PAError as e:
         out.update(ok=False, error=str(e))

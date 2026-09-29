@@ -8,10 +8,14 @@ export const BAND_COLOR = {
   Critical: "var(--critical)",
 };
 
+// Mirrors backend scoring.engine.band_for: judged on the score as shown (one
+// decimal), each band running up to the next one's lower bound - so 24.5
+// stays Low, 24.96 (shown 25.0) is Moderate, and nothing falls between bands.
 export function bandOf(hrs) {
-  if (hrs <= 24) return "Low";
-  if (hrs <= 49) return "Moderate";
-  if (hrs <= 74) return "High";
+  const shown = Math.round(hrs * 10) / 10;
+  if (shown < 25) return "Low";
+  if (shown < 50) return "Moderate";
+  if (shown < 75) return "High";
   return "Critical";
 }
 
@@ -62,7 +66,7 @@ function severityClass(depth) {
   return "sev-crit";
 }
 
-export function DepthLadder({ vector, reasons = [], depth = 0, reported = false }) {
+export function DepthLadder({ vector, reasons = [], depth = 0 }) {
   const keys = VECTOR_RUNGS[vector] || VECTOR_RUNGS.mixed;
   const text = reasons.join(" ").toLowerCase();
   const sev = severityClass(depth);

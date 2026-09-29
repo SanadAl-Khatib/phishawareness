@@ -1,0 +1,540 @@
+"""
+Postgres-only checks (audit M11): run by CI's Postgres job against a
+database Alembic has upgraded to head, with TEST_POSTGRES_URL pointing at
+it. The main suite runs on in-memory SQLite; this covers what only Postgres
+shows - timestamptz, the JSON GROUP BY behind integration status, the
+recompute lock (FOR NO KEY UPDATE) and the dashboards' grouped queries.
+
+    TEST_POSTGRES_URL=postgresql+psycopg2://... pytest app/tests/test_postgres.py
+"""
+import os
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+PG = os.environ.get("TEST_POSTGRES_URL")
+if not PG:
+    pytest.skip("TEST_POSTGRES_URL is not set (CI's Postgres job)", allow_module_level=True)
+
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy.engine import make_url  # noqa: E402
+
+import app.db.base as base  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.db import models as m  # noqa: E402
+from app.main import app  # noqa: E402
+from app.tests import link_cases  # noqa: E402
+from app.tests import migration_cases as cases  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _postgres():
+    """Point the application at Postgres for this module only, then put back
+    the engine the other test modules share (each rebinds it at import, so
+    a swap at import time leaked into them). Only a throwaway database is
+    accepted - these tests create tenants and demo logins."""
+    name = make_url(PG).database or ""
+    if not name.endswith(("_ci", "_test")) or settings.is_production():
+        pytest.fail(f"refusing to run against database {name!r}: TEST_POSTGRES_URL must "
+                    "name a throwaway database ending in _ci or _test, outside production")
+    old_engine, old_bind = base.engine, base.SessionLocal.kw.get("bind")
+    base.engine = create_engine(PG, **base.engine_options(PG))
+    base.SessionLocal.configure(bind=base.engine)
+    try:
+        yield
+    finally:
+        base.engine.dispose()
+        base.engine = old_engine
+        base.SessionLocal.configure(bind=old_bind)
+
+
+@pytest.fixture(scope="module")
+def client():
+    return TestClient(app)
+
+
+def _org(client, **kw):
+    body = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
+                       json={"n_employees": 20, "n_campaigns": 3, "seed": 71, **kw}).json()
+    u = make_user(body["tenant_id"], "org_admin")
+    tok = login(client, u)
+    return body["tenant_id"], {"Authorization": f"Bearer {tok}"}
+
+
+def test_the_database_is_postgres():
+    assert base.engine.dialect.name == "postgresql"
+
+
+def test_timestamps_round_trip_as_the_same_instant_in_utc():
+    """M8 on timestamptz: an offset time comes back as the same instant, UTC."""
+    with base.SessionLocal() as s:
+        t = m.Tenant(name="pg tz", created_at=datetime(2027, 3, 1, 7, 0,
+                                                       tzinfo=timezone(timedelta(hours=-5))))
+        s.add(t)
+        s.commit()
+        tid = t.id
+    with base.SessionLocal() as s:
+        got = s.get(m.Tenant, tid).created_at
+    assert got == datetime(2027, 3, 1, 12, 0, tzinfo=timezone.utc)
+    assert got.utcoffset() == timedelta(0)
+
+
+def test_recompute_dashboards_and_trends(client):
+    """The recompute lock and every grouped dashboard query run on Postgres."""
+    tid, h = _org(client)
+    r = client.post(f"/api/v1/tenants/{tid}/recompute", headers=h)
+    assert r.status_code == 200, r.text
+    base_url = f"/api/v1/tenants/{tid}/dashboard"
+    summary = client.get(f"{base_url}/summary", headers=h).json()
+    assert summary["employees"] == 20 and summary["scored"] == 20
+    camps = client.get(f"{base_url}/campaigns", headers=h).json()
+    assert len(camps) == 3 and sum(c["targets"] for c in camps) > 0
+    assert client.get(f"{base_url}/departments", headers=h).status_code == 200
+    trend = client.get(f"{base_url}/trend?weeks=6", headers=h).json()
+    assert len(trend["points"]) == 6
+    emp = client.get(f"{base_url}/employees", headers=h).json()[0]
+    et = client.get(f"{base_url}/employees/{emp['employee_id']}/trend?weeks=4", headers=h).json()
+    assert len(et["points"]) == 4 and abs(et["points"][-1]["hrs"] - emp["hrs"]) < 0.05
+    manage = client.get(f"/api/v1/tenants/{tid}/manage/campaigns", headers=h).json()
+    assert len(manage) == 3
+
+
+def test_integration_status_groups_by_json_source(client):
+    """M7: the JSON-path GROUP BY behind the integration health panel."""
+    tid, h = _org(client, n_campaigns=1)
+    now = datetime.now(timezone.utc)
+    with base.SessionLocal() as s:
+        seeded = s.query(m.InteractionEvent).filter_by(tenant_id=tid).count()
+        camp = s.query(m.Campaign).filter_by(tenant_id=tid).first()
+        emp = s.query(m.Employee).filter_by(tenant_id=tid).first()
+        for etype, ago, meta in (("clicked", timedelta(hours=1), {"source": "gophish"}),
+                                 ("opened", timedelta(days=3), {"source": "gophish"}),
+                                 ("dwell", timedelta(minutes=5), {"source": "beacon"}),
+                                 ("opened", timedelta(days=9), {"source": ""}),
+                                 ("opened", timedelta(days=9), None)):
+            s.add(m.InteractionEvent(tenant_id=tid, campaign_id=camp.id, employee_id=emp.id,
+                                     event_type=m.EventType(etype), occurred_at=now - ago,
+                                     event_metadata=meta))
+        s.commit()
+    j = client.get(f"/api/v1/tenants/{tid}/manage/integration/status", headers=h).json()
+    src = {x["source"]: x for x in j["sources"]}
+    assert (src["gophish"]["total_events"], src["gophish"]["events_24h"]) == (2, 1)
+    assert src["gophish"]["event_types"] == {"clicked": 1, "opened": 1}
+    assert (src["beacon"]["total_events"], src["beacon"]["events_24h"]) == (1, 1)
+    assert j["other_events"] == seeded + 2
+
+
+def test_startup_migration_is_a_no_op_on_an_upgraded_database():
+    """app.db.migrate on Postgres (advisory lock included): the CI database
+    is already at head, so startup finds nothing to do."""
+    from sqlalchemy import text
+
+    from app.db.migrate import migrate_to_head
+    assert migrate_to_head(base.engine) == "upgraded"
+    with base.engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM alembic_version")).scalar() == 1
+
+
+def test_a_database_built_by_main_is_converted_on_postgres():
+    """The legacy conversion's Postgres branches (NOT VALID foreign key, DDL
+    limits, advisory lock) on a database exactly as main's (cb5707f)
+    create_all built it - frozen DDL - in a scratch schema of the CI
+    database. Converted, stamped, then upgraded like any other."""
+    from pathlib import Path
+
+    from alembic import command
+    from sqlalchemy import inspect, text
+
+    from app.db.migrate import alembic_config, migrate_to_head
+    sql = (Path(__file__).parent / "fixtures" / "legacy_main_postgresql.sql").read_text(
+        encoding="utf-8")
+    sql = "\n".join(ln for ln in sql.splitlines() if not ln.startswith("--"))
+    schema = "legacy_conversion_ci"
+    opts = base.engine_options(PG)
+    options = (opts["connect_args"].get("options", "") + f" -c search_path={schema}").strip()
+    opts["connect_args"] = {**opts["connect_args"], "options": options}
+    eng = create_engine(PG, **opts)
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    try:
+        with eng.begin() as c:
+            for stmt in (s.strip() for s in sql.split(";")):
+                if stmt:
+                    c.exec_driver_sql(stmt)
+            c.execute(text("INSERT INTO tenants (id, name, created_at) VALUES ('t1', 'L', now())"))
+            for eid, email, created in (("e-old", "Ann@Acme.test", "2026-01-01"),
+                                        ("e-new", "ann@acme.test", "2026-02-01")):
+                c.execute(text(
+                    "INSERT INTO employees (id, tenant_id, full_name, email, department, "
+                    "job_title, created_at, needs_inperson_awareness) VALUES (:id, 't1', 'Ann', "
+                    ":email, 'IT', 'Dev', :created, false)"),
+                    {"id": eid, "email": email, "created": created})
+            c.execute(text("INSERT INTO audit_log (id, tenant_id, action, created_at) "
+                           "VALUES ('a1', 't-gone', 'x', now())"))
+        assert "alembic_version" not in inspect(eng).get_table_names()
+        assert migrate_to_head(eng) == "converted"
+        with eng.connect() as c:
+            # converted to the baseline, then every later migration applied:
+            # the models' schema exactly (the baseline itself is checked by
+            # test_the_frozen_baseline_is_what_the_migrations_build_on_postgres)
+            command.check(alembic_config(c))
+            assert c.execute(text("SELECT count(*) FROM alembic_version")).scalar() == 1
+            assert c.execute(text("SELECT id FROM employees")).scalars().all() == ["e-old"]
+            assert c.execute(text("SELECT tenant_id FROM audit_log WHERE id = 'a1'")).scalar() is None
+        assert migrate_to_head(eng) == "upgraded"
+    finally:
+        eng.dispose()
+        with base.engine.begin() as c:
+            c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+
+
+def test_a_waiting_instance_is_not_cancelled_by_the_statement_limit():
+    """Database review: startup migrated on a pool connection carrying the
+    app's statement_timeout (30 s), so a second instance waiting on the
+    migration lock was cancelled - and so was any longer migration step.
+    Here the limit is 300 ms and another instance holds the lock 1.5 s.
+    Afterwards the pooled connection has the app's limit back."""
+    import threading
+    import time
+
+    from sqlalchemy import text
+
+    from app.db.migrate import MIGRATION_LOCK_KEY, migrate_to_head
+    opts = base.engine_options(PG)
+    opts["connect_args"] = {"options": "-c statement_timeout=300"}
+    eng = create_engine(PG, **{**opts, "pool_size": 1, "max_overflow": 0})
+    holder = base.engine.connect()
+    holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": MIGRATION_LOCK_KEY})
+    holder.commit()
+
+    def the_other_instance_finishes():
+        time.sleep(1.5)
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": MIGRATION_LOCK_KEY})
+        holder.commit()
+        holder.close()
+
+    other = threading.Thread(target=the_other_instance_finishes)
+    other.start()
+    try:
+        assert migrate_to_head(eng) == "upgraded"
+        with eng.connect() as c:                       # the same pooled connection
+            assert c.execute(text("SHOW statement_timeout")).scalar() == "300ms"
+    finally:
+        other.join()
+        eng.dispose()
+
+
+def test_migrations_run_under_the_ddl_limits(monkeypatch):
+    """Inside the migration transaction: no statement limit, lock waits
+    bounded (env.py applies app.db.maintenance.ddl_limits)."""
+    from app.db import maintenance
+    from app.db.migrate import migrate_to_head
+    seen = []
+    real = maintenance.ddl_limits
+
+    def spy(conn):
+        real(conn)
+        seen.append((conn.in_transaction(), conn.exec_driver_sql("SHOW statement_timeout").scalar(),
+                     conn.exec_driver_sql("SHOW lock_timeout").scalar()))
+
+    monkeypatch.setattr(maintenance, "ddl_limits", spy)
+    migrate_to_head(base.engine)
+    assert seen == [(True, "0", "10s")]
+
+
+def test_a_failed_migration_reports_its_own_error_and_frees_the_lock(monkeypatch):
+    """Database review: a failed migration leaves the transaction aborted;
+    the unlock that followed failed with "current transaction is aborted",
+    hiding the real error - and the lock stayed with the pooled connection."""
+    from sqlalchemy import text
+    from sqlalchemy.pool import NullPool
+
+    import app.db.migrate as migrate
+
+    def a_migration_fails(cfg, revision):
+        cfg.attributes["connection"].execute(text("SELECT 1/0"))
+
+    monkeypatch.setattr(migrate.command, "upgrade", a_migration_fails)
+    with pytest.raises(Exception, match="division by zero"):
+        migrate.migrate_to_head(base.engine)
+    other = create_engine(PG, poolclass=NullPool)            # another instance
+    try:
+        with other.connect() as c:
+            k = {"k": migrate.MIGRATION_LOCK_KEY}
+            assert c.execute(text("SELECT pg_try_advisory_lock(:k)"), k).scalar() is True
+            c.execute(text("SELECT pg_advisory_unlock(:k)"), k)
+    finally:
+        other.dispose()
+
+
+def test_the_command_line_waits_for_the_migration_lock():
+    """Database review: `alembic upgrade head` (USE_ALEMBIC=1, an operator)
+    did not take the lock startup takes, so it could migrate alongside a
+    starting instance. It must wait for the lock like a second instance."""
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    from sqlalchemy import text
+
+    from app.db.migrate import MIGRATION_LOCK_KEY
+    k = {"k": MIGRATION_LOCK_KEY}
+    holder = base.engine.connect()
+    holder.execute(text("SELECT pg_advisory_lock(:k)"), k)
+    holder.commit()
+    cli = subprocess.Popen([sys.executable, "-m", "alembic", "upgrade", "head"],
+                           cwd=Path(__file__).resolve().parents[2],
+                           env={**os.environ, "DATABASE_URL": PG, "USE_ALEMBIC": "1"},
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        waiting = False
+        deadline = time.monotonic() + 60
+        while not waiting and cli.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.2)
+            with base.engine.connect() as c:
+                waiting = c.execute(text("SELECT count(*) FROM pg_locks WHERE "
+                                         "locktype = 'advisory' AND NOT granted")).scalar() > 0
+        assert waiting, "the command line did not wait for the migration lock"
+    finally:
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), k)
+        holder.commit()
+        holder.close()
+        out, _ = cli.communicate(timeout=120)
+    assert cli.returncode == 0, out[-2000:]
+
+
+@pytest.mark.parametrize("filename", ["b4c5d6e7f8a9_drop_redundant_indexes.py",
+                                      "c5d6e7f8a9b0_accounts.py",
+                                      "d6e7f8a9b0c1_one_account_per_address.py"])
+def test_the_migration_puts_the_lock_limit_back(filename):
+    """Database review: migration b4c5d6e7f8a9 sets a 5 s lock limit (SET
+    LOCAL) for its own DDL, and it stayed in force for every later
+    migration in the same transaction. Both directions restore the limit
+    that was set before (env.py's 10 s) - in every migration that sets one."""
+    import importlib.util
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    path = Path(__file__).resolve().parents[2] / "migrations" / "versions" / filename
+    spec = importlib.util.spec_from_file_location("migration_under_test", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    with base.engine.connect() as c:
+        c.exec_driver_sql("SET LOCAL lock_timeout = '10s'")     # as env.py leaves it
+        try:
+            with Operations.context(MigrationContext.configure(c)):
+                migration.downgrade()                            # rolled back below
+                assert c.exec_driver_sql("SHOW lock_timeout").scalar() == "10s"
+                migration.upgrade()
+                assert c.exec_driver_sql("SHOW lock_timeout").scalar() == "10s"
+        finally:
+            c.rollback()
+
+
+def _main_shaped_schema(schema):
+    """An engine on a fresh scratch schema holding main's (cb5707f) frozen
+    create_all DDL, with a tenant, two spellings of one address and an
+    orphan audit row. Drop the schema with _drop_schema."""
+    from pathlib import Path
+
+    from sqlalchemy import text
+    sql = (Path(__file__).parent / "fixtures" / "legacy_main_postgresql.sql").read_text(
+        encoding="utf-8")
+    sql = "\n".join(ln for ln in sql.splitlines() if not ln.startswith("--"))
+    opts = base.engine_options(PG)
+    options = (opts["connect_args"].get("options", "") + f" -c search_path={schema}").strip()
+    opts["connect_args"] = {**opts["connect_args"], "options": options}
+    eng = create_engine(PG, **opts)
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    with eng.begin() as c:
+        for stmt in (s.strip() for s in sql.split(";")):
+            if stmt:
+                c.exec_driver_sql(stmt)
+        c.execute(text("INSERT INTO tenants (id, name, created_at) VALUES ('t1', 'L', now())"))
+        for eid, email, created in (("e-old", "Ann@Acme.test", "2026-01-01"),
+                                    ("e-new", "ann@acme.test", "2026-02-01")):
+            c.execute(text(
+                "INSERT INTO employees (id, tenant_id, full_name, email, department, "
+                "job_title, created_at, needs_inperson_awareness) VALUES (:id, 't1', 'Ann', "
+                ":email, 'IT', 'Dev', :created, false)"),
+                {"id": eid, "email": email, "created": created})
+        c.execute(text("INSERT INTO audit_log (id, tenant_id, action, created_at) "
+                       "VALUES ('a1', 't-gone', 'x', now())"))
+    return eng
+
+
+def _drop_schema(eng, schema):
+    from sqlalchemy import text
+    eng.dispose()
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+
+
+def test_a_refused_conversion_changes_nothing_on_postgres():
+    """DB re-review: the create step and each ensure_* step committed on
+    their own, so a conversion refused at the final check had already
+    merged people, written audit rows and created tables - with no copy to
+    go back to on Postgres. The whole conversion now runs in the locked
+    connection's one transaction."""
+    import pytest
+    from sqlalchemy import inspect, text
+
+    from app.db.migrate import migrate_to_head
+    schema = "legacy_refused_ci"
+    eng = _main_shaped_schema(schema)
+    try:
+        with eng.begin() as c:
+            c.exec_driver_sql("ALTER TABLE users DROP COLUMN department_scope")
+        with pytest.raises(RuntimeError, match="department_scope"):
+            migrate_to_head(eng)
+        tables = set(inspect(eng).get_table_names())
+        assert "alembic_version" not in tables and "beacon_pending" not in tables
+        with eng.connect() as c:
+            assert sorted(c.execute(text("SELECT id FROM employees")).scalars()) == [
+                "e-new", "e-old"]
+            assert c.execute(text("SELECT count(*) FROM audit_log")).scalar() == 1
+    finally:
+        _drop_schema(eng, schema)
+
+
+def test_the_frozen_baseline_is_what_the_migrations_build_on_postgres():
+    """legacy_schema against `alembic upgrade b4c5d6e7f8a9`, on Postgres too
+    (test_migrate.py checks SQLite)."""
+    from alembic import command
+    from sqlalchemy import text
+
+    from app.db import legacy_schema
+    from app.db.migrate import alembic_config
+    schema = "legacy_frozen_ci"
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    eng = create_engine(PG, connect_args={"options": f"-c search_path={schema}"})
+    try:
+        with eng.connect() as c:
+            command.upgrade(alembic_config(c), legacy_schema.LEGACY_BASELINE)
+            c.commit()
+            assert legacy_schema.differences(c) == []
+    finally:
+        _drop_schema(eng, schema)
+
+
+def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
+    """Focused re-review: in the one-transaction conversion the CREATE TABLE
+    step ran before any ddl_limits - no statement limit (migration_lock) and
+    no lock limit - so it could queue behind a long transaction on tenants
+    forever, holding up every write to tenants meanwhile."""
+    from app.db import legacy_schema
+    from app.db.migrate import migrate_to_head
+    seen = []
+    real = legacy_schema.metadata.create_all
+
+    def spy(bind, **kw):
+        seen.append(bind.exec_driver_sql("SHOW lock_timeout").scalar())
+        return real(bind=bind, **kw)
+
+    monkeypatch.setattr(legacy_schema.metadata, "create_all", spy)
+    schema = "legacy_bounded_ci"
+    eng = _main_shaped_schema(schema)
+    try:
+        assert migrate_to_head(eng) == "converted"
+        assert seen == ["10s"]
+    finally:
+        _drop_schema(eng, schema)
+
+
+@pytest.mark.parametrize("case", [
+    cases.demo_logins_are_removed_and_real_accounts_stay_usable,
+    cases.a_database_without_demo_logins_gets_no_audit_row,
+    cases.downgrade_keeps_only_what_the_old_schema_can_hold,
+    cases.a_downgraded_disabled_account_stays_disabled_after_upgrade,
+    cases.addresses_that_differ_only_in_case_are_refused_and_nothing_changes,
+    cases.one_account_per_address_whatever_its_case,
+], ids=lambda case: case.__name__)
+def test_the_accounts_migration_on_postgres(case):
+    """The accounts migration's data steps and downgrade (Phase 5b-1), on a
+    fresh scratch schema - test_accounts_schema.py runs the same on SQLite."""
+    from sqlalchemy import text
+    schema = "accounts_migration_ci"
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    eng = create_engine(PG, connect_args={"options": f"-c search_path={schema}"})
+    try:
+        case(eng)
+    finally:
+        _drop_schema(eng, schema)
+
+
+def test_a_link_is_used_once_even_when_two_requests_race_on_postgres():
+    """READ COMMITTED: the second UPDATE waits for the first, then re-checks
+    "unused" - a read-then-write implementation would let both through."""
+    import uuid
+    link_cases.a_link_is_used_once_even_when_two_requests_race(
+        base.engine, email=f"race-{uuid.uuid4().hex[:8]}@acme.test")
+
+
+def test_the_setup_code_is_issued_by_one_starting_server_at_a_time():
+    """Review DB-L10: two instances starting together both inserted the one
+    setup-code row - the second start crashed on the primary key. Issuing
+    waits for a transaction-scoped advisory lock."""
+    import threading
+    import time
+
+    from sqlalchemy import text
+
+    from app.accounts import setup
+    from app.db import models as m
+    holder = base.engine.connect()
+    holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": setup.SETUP_LOCK_KEY})
+    holder.commit()
+    done = []
+
+    def the_other_start():
+        with base.SessionLocal() as db:
+            setup.issue(db, m.SetupPurpose.first_run)
+            db.commit()
+        done.append(True)
+    other = threading.Thread(target=the_other_start)
+    other.start()
+    try:
+        waiting, deadline = False, time.monotonic() + 30
+        while not waiting and time.monotonic() < deadline:
+            time.sleep(0.2)
+            with base.engine.connect() as c:
+                waiting = c.execute(text("SELECT count(*) FROM pg_locks WHERE locktype = "
+                                         "'advisory' AND NOT granted")).scalar() > 0
+        assert waiting and not done, "issuing the setup code did not wait for the lock"
+    finally:
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": setup.SETUP_LOCK_KEY})
+        holder.commit()
+        holder.close()
+        other.join(30)
+    assert done
+    with base.engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM setup_codes")).scalar() == 1
+
+
+def test_simultaneous_forgot_requests_are_counted_one_after_another(dev_mail, monkeypatch):
+    """Review DB-L9 on Postgres: the account row is locked FOR UPDATE first."""
+    from app.api import routes_account
+    from app.db import models as m
+    from app.tests.accounts import forgot_at_once, make_user, slow_link_issue
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Forgot at once")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    person = make_user(tid, "operator")
+    slow_link_issue(monkeypatch)
+    assert forgot_at_once(person["email"]) == [202] * 6
+    with base.SessionLocal() as db:
+        assert db.query(m.AccountLink).filter_by(
+            user_id=person["id"], created_by="self-service").count() == routes_account.FORGOT_PER_HOUR

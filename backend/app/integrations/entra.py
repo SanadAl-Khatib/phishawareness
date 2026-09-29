@@ -16,10 +16,11 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import NamedTuple
 
-from app.config import settings
 from app.db import models as m
 from app.integrations.directory_sync import upsert_roster_from_directory
+from app.tenancy import own_or_server
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 LOGIN = "https://login.microsoftonline.com"
@@ -44,12 +45,25 @@ def _ensure_allowed_url(url: str) -> None:
             f"refusing to follow untrusted URL for Microsoft Entra sync: {parsed.hostname!r}")
 
 
-def resolve_conn(tenant):
-    """(tenant_id, client_id, client_secret) - per-tenant overrides then env."""
-    tid = getattr(tenant, "entra_tenant_id", None) or settings.ENTRA_TENANT_ID or ""
-    cid = getattr(tenant, "entra_client_id", None) or settings.ENTRA_CLIENT_ID or ""
-    sec = getattr(tenant, "entra_client_secret", None) or settings.ENTRA_CLIENT_SECRET or ""
-    return tid, cid, sec
+_FIELDS = (("tenant_id", "entra_tenant_id", "ENTRA_TENANT_ID", "directory (tenant) id"),
+           ("client_id", "entra_client_id", "ENTRA_CLIENT_ID", "client id"),
+           ("client_secret", "entra_client_secret", "ENTRA_CLIENT_SECRET", "client secret"))
+
+
+class EntraConn(NamedTuple):
+    tenant_id: str
+    client_id: str
+    client_secret: str
+    source: str | None      # "tenant", "server" or None (no usable connection)
+    problem: str | None
+
+
+def connection(tenant) -> EntraConn:
+    """The Entra app registration this tenant may use: its own, complete, or
+    - on a single-tenant install only - the server's (N3, see app.tenancy).
+    Never raises."""
+    values, source, problem = own_or_server(tenant, _FIELDS, "Entra")
+    return EntraConn(**values, source=source, problem=problem)
 
 
 def _http(req: urllib.request.Request, what: str):
@@ -67,11 +81,11 @@ def _http(req: urllib.request.Request, what: str):
             detail = e.read().decode()[:300]
         except Exception:
             pass
-        raise EntraError(f"{what} error {e.code}: {detail or e.reason}")
+        raise EntraError(f"{what} error {e.code}: {detail or e.reason}") from e
     except urllib.error.URLError as e:
-        raise EntraError(f"cannot reach {what} ({e.reason})")
+        raise EntraError(f"cannot reach {what} ({e.reason})") from e
     except (ValueError, TimeoutError) as e:
-        raise EntraError(str(e))
+        raise EntraError(str(e)) from e
 
 
 def _token(tid, cid, sec):
@@ -89,8 +103,10 @@ def _token(tid, cid, sec):
 
 
 def fetch_users(tenant, limit=None):
-    tid, cid, sec = resolve_conn(tenant)
-    token = _token(tid, cid, sec)
+    c = connection(tenant)
+    if c.problem:
+        raise EntraError(c.problem)
+    token = _token(c.tenant_id, c.client_id, c.client_secret)
     url = f"{GRAPH}/users?$select={_SELECT}&$top=100"
     out = []
     while url:
@@ -128,6 +144,8 @@ def _map(u: dict) -> dict:
         "job_title": u.get("jobTitle") or "Employee",
         "office_location": u.get("officeLocation"),
         "seniority_level": _seniority(u.get("jobTitle")),
+        "directory_id": u.get("id"),
+        "enabled": u.get("accountEnabled") is not False,
     }
 
 
@@ -139,11 +157,11 @@ def preview(tenant, limit=15):
 
 
 def test_connection(tenant):
-    tid, cid, sec = resolve_conn(tenant)
-    out = {"configured": bool(tid and cid and sec), "tenant_id": tid}
-    if not out["configured"]:
+    c = connection(tenant)
+    out = {"configured": c.problem is None, "tenant_id": c.tenant_id, "source": c.source}
+    if c.problem:
         out["ok"] = False
-        out["error"] = "Azure AD connection is not set"
+        out["error"] = c.problem
         return out
     try:
         users = fetch_users(tenant, limit=1)
@@ -162,5 +180,7 @@ def sync_users(db, tenant_id):
     if tenant is None:
         raise EntraError("tenant not found")
     users = fetch_users(tenant)
+    from app.integrations import ldap_dir  # (ldap_dir imports this module)
     return upsert_roster_from_directory(
-        db, tenant_id, users, _map, "entra-sync", "sync_entra")
+        db, tenant_id, users, _map, "entra-sync", "sync_entra", "entra",
+        takeover=ldap_dir.connection(tenant).problem is not None)

@@ -8,10 +8,13 @@ or raw credential - this endpoint must never become a capture sink.
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
+
+from app.db.maintenance import normalise_email
 
 _FORBIDDEN_KEYS = {
     "password", "passwd", "pwd", "secret", "otp", "mfa_code", "token",
@@ -92,10 +95,12 @@ class EmployeeScoreOut(BaseModel):
 
 
 class SeedRequest(BaseModel):
-    n_employees: int = 60
-    n_campaigns: int = 8
+    # Bounded (audit H13): one request could otherwise generate an
+    # arbitrarily large tenant (development only, super administrator only).
+    n_employees: int = Field(60, ge=1, le=1000)
+    n_campaigns: int = Field(8, ge=1, le=50)
     seed: Optional[int] = 42
-    tenant_name: str = "Northwind Trading Co."
+    tenant_name: str = Field("Northwind Trading Co.", min_length=1, max_length=200)
 
 
 class LinkGoPhishRequest(BaseModel):
@@ -108,7 +113,6 @@ class SeedResult(BaseModel):
     employees: int
     campaigns: int
     events: int
-    demo_users: list[dict] = Field(default_factory=list)
 
 
 # ============================================================
@@ -193,6 +197,7 @@ class CampaignOut(BaseModel):
     created_at: Optional[datetime] = None
     targets: int = 0
     events: int = 0
+    notice: Optional[str] = None      # something an admin should correct
 
 
 # ---- employees / roster ----
@@ -213,6 +218,19 @@ class EmployeeCreate(BaseModel):
             raise ValueError(f"seniority_level must be one of {sorted(VALID_SENIORITY)}")
         return v or None
 
+    # One spelling per address (audit H10): trimmed and lower-cased before the
+    # length checks run, so Jane@Corp.com and jane@corp.com can never become
+    # two employees. A blank manager_email (e.g. an empty CSV cell) is None.
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email(cls, v):
+        return normalise_email(v)
+
+    @field_validator("manager_email", mode="before")
+    @classmethod
+    def _manager_email(cls, v):
+        return normalise_email(v) or None
+
 
 class EmployeeUpdate(BaseModel):
     full_name: Optional[str] = Field(default=None, max_length=200)
@@ -223,6 +241,7 @@ class EmployeeUpdate(BaseModel):
     seniority_level: Optional[str] = None
     office_location: Optional[str] = None
     primary_tools: Optional[str] = None
+    active: Optional[bool] = None       # False = departed (audit M6)
 
     @field_validator("seniority_level")
     @classmethod
@@ -230,6 +249,16 @@ class EmployeeUpdate(BaseModel):
         if v not in (None, "") and v not in VALID_SENIORITY:
             raise ValueError(f"seniority_level must be one of {sorted(VALID_SENIORITY)}")
         return v
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email(cls, v):
+        return normalise_email(v)
+
+    @field_validator("manager_email", mode="before")
+    @classmethod
+    def _manager_email(cls, v):
+        return normalise_email(v) or None
 
 
 class EmployeeOut(BaseModel):
@@ -242,6 +271,7 @@ class EmployeeOut(BaseModel):
     seniority_level: Optional[str] = None
     office_location: Optional[str] = None
     primary_tools: Optional[str] = None
+    active: bool = True
 
 
 class ImportResult(BaseModel):
@@ -252,11 +282,12 @@ class ImportResult(BaseModel):
 
 
 # ---- users ----
-class UserCreate(BaseModel):
-    email: str = Field(min_length=3, max_length=200)
+class UserInvite(BaseModel):
+    """An invitation: the person chooses their own password through the
+    emailed link (Phase 5b-1) - no password is ever set or shown here."""
+    email: str = Field(max_length=320)
     role: str
-    password: Optional[str] = None       # if omitted, a temp one is generated & returned
-    department_scope: Optional[str] = None
+    department_scope: Optional[str] = Field(default=None, max_length=120)
 
     @field_validator("role")
     @classmethod
@@ -268,7 +299,7 @@ class UserCreate(BaseModel):
 
 class UserUpdate(BaseModel):
     role: Optional[str] = None
-    department_scope: Optional[str] = None
+    department_scope: Optional[str] = Field(default=None, max_length=120)
 
     @field_validator("role")
     @classmethod
@@ -284,17 +315,18 @@ class UserOut(BaseModel):
     role: str
     department_scope: Optional[str] = None
     created_at: Optional[datetime] = None
+    status: str = "active"           # invited | active | disabled
+    confirmed: bool = False          # a link has proved the address
 
 
-class UserCreated(UserOut):
-    # returned ONCE on create / reset so the admin can share the initial password
-    initial_password: Optional[str] = None
+class UserInvited(UserOut):
+    outbox: bool                     # development: the invitation is in the dev outbox
 
 
-class PasswordResetResult(BaseModel):
-    id: str
-    email: str
-    initial_password: str
+class LinkSent(BaseModel):
+    """An invitation or a reset link went out (no password is ever returned)."""
+    sent_to: str
+    outbox: bool
 
 
 # --- Self-service integration (Integration tab) --------------------------
@@ -388,38 +420,6 @@ class IntegrationStatusOut(BaseModel):
     last_event_at: Optional[datetime] = None
 
 
-class BeaconEventIn(BaseModel):
-    """A single landing-page beacon event. The beacon posts interaction
-    *metadata* only. `campaign_ref` is the GoPhish campaign id (matched to a
-    linked campaign); `email` identifies the target. NO credential field is
-    accepted - the same forbidden-key guard as manual ingestion applies."""
-    campaign_ref: str
-    email: str
-    event_type: str
-    value: Optional[float] = None             # dwell seconds only
-    occurred_at: Optional[datetime] = None
-
-    @field_validator("event_type")
-    @classmethod
-    def _beacon_allowed(cls, v: str) -> str:
-        # The beacon may only emit landing-page signals - never submitted/
-        # breached (those are decided server-side / by the webhook) and never
-        # email-client events.
-        allowed = {"opened", "clicked", "dwell", "field_focus",
-                   "typed_no_submit", "download"}
-        if v not in allowed:
-            raise ValueError(
-                f"event_type '{v}' not permitted from the beacon; allowed: "
-                f"{sorted(allowed)}")
-        return v
-
-
-class BeaconAck(BaseModel):
-    status: str
-    stored: int = 0
-    reason: Optional[str] = None
-
-
 # ---- GoPhish sync (single-console integration) ----
 class GoPhishConfigIn(BaseModel):
     """Set the tenant's GoPhish REST API connection. api_key is write-only
@@ -439,9 +439,11 @@ class GoPhishStatusOut(BaseModel):
     reachable: bool
     campaign_count: int
     error: Optional[str] = None
-    api_key_set: bool = False
+    api_key_set: bool = False        # this tenant's own key (the server-wide one is not)
+    source: Optional[str] = None     # "tenant" own key, "server" server-wide, None unusable
     verify_tls: bool = True          # effective (resolved) value actually in use
-    verify_tls_override: Optional[bool] = None  # this tenant's raw setting; None = inherits the server default
+    # this tenant's raw setting; None = inherits the server default
+    verify_tls_override: Optional[bool] = None
 
 
 class GoPhishCampaignView(BaseModel):
@@ -459,3 +461,118 @@ class GoPhishSyncResult(BaseModel):
     events_ingested: int
     skipped_existing: int
     details: list = []
+
+
+# --- first-run setup and recovery (Phase 5b-1) -----------------------------
+class SetupStatus(BaseModel):
+    needed: bool           # show the setup screen (no super admin yet, or a recovery)
+
+
+class SetupStart(BaseModel):
+    code: str = Field(max_length=64)
+    email: str = Field(max_length=320)
+
+
+class SetupStarted(BaseModel):
+    sent_to: str
+    expires_hours: int
+    outbox: bool           # development: the email is in the dev outbox, not sent
+
+
+# --- account links: the "set your password" page (Phase 5b-1) ---------------
+class LinkToken(BaseModel):
+    token: str = Field(max_length=256)
+
+
+class LinkInfo(BaseModel):
+    purpose: str                     # setup | invite | reset
+    email: str
+    organisation: Optional[str] = None
+    expires_at: datetime
+
+
+class LinkComplete(BaseModel):
+    token: str = Field(max_length=256)
+    password: str = Field(max_length=1024)
+
+
+class LinkCompleted(BaseModel):
+    email: str
+    purpose: str
+
+
+class ForgotPassword(BaseModel):
+    email: str = Field(max_length=320)
+
+
+class ForgotAnswer(BaseModel):
+    message: str
+
+
+# --- organisations (Phase 5b-1, super administrator) -------------------------
+class OrganisationCreate(BaseModel):
+    name: str
+    admin_email: str = Field(max_length=320)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        v = v.strip()
+        if not v:
+            raise ValueError("an organisation needs a name")
+        if len(v) > 200:
+            raise ValueError("an organisation name has at most 200 characters")
+        if any(unicodedata.category(c) in ("Cc", "Cf") for c in v):
+            raise ValueError("an organisation name cannot contain control characters")
+        return v
+
+
+class OrganisationOut(BaseModel):
+    id: str
+    name: str
+    created_at: Optional[datetime] = None
+    users: int                       # active console accounts
+    invited: int                     # invitations not accepted yet
+    employees: int                   # active people on the roster
+
+
+class OrganisationCreated(OrganisationOut):
+    outbox: bool                     # development: the invitation is in the dev outbox
+
+
+# --- the account routes' refusals, as the API description shows them (5b-1 review FA-M2)
+class ErrorOut(BaseModel):
+    """Every refusal of the account routes: one sentence, to show as it is."""
+    detail: str
+
+
+class PasswordRules(BaseModel):
+    password: list[str]
+
+
+class PasswordProblems(BaseModel):
+    """422 from /account/link/complete: every rule the new password breaks, as
+    the messages to show, in a fixed order."""
+    detail: PasswordRules
+
+
+_REFUSALS = {
+    400: "The request cannot be done as asked - the message says why (for a link: one "
+         "message whatever the reason).",
+    401: "Not signed in, or the account can no longer sign in.",
+    403: "Not allowed - the message says why (for setup: the code is not right).",
+    404: "Not found, or not open (setup is closed; an id that does not exist).",
+    409: "Conflict - the message says what (an address or name already taken, an account "
+         "not in a state that allows it, no setup code open).",
+    429: "Too many attempts from this address - try again shortly.",
+    500: "It could not be done - the message says what was taken back; the server log has "
+         "the rest.",
+    502: "The mail server did not accept the email - nothing half-made was kept.",
+    503: "Not possible right now - no email configured, the password check unavailable, "
+         "or a busy database; try again later.",
+}
+
+
+def refusals(*codes: int) -> dict:
+    """A route's `responses=`: each refusal code with its ErrorOut body."""
+    return {code: {"model": ErrorOut, "description": _REFUSALS[code]} for code in codes}

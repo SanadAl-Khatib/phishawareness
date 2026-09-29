@@ -1,5 +1,6 @@
 """Production-hardening tests: CORS lockdown, SECRET_KEY guard, rate limiting."""
 import os
+
 os.environ["DATABASE_URL"] = "sqlite://"
 
 import pytest
@@ -8,15 +9,16 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
-from app.db.base import init_db  # noqa: E402
-from app.config import settings  # noqa: E402
 from app.api import ratelimit  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.db.base import init_db  # noqa: E402
+from app.main import app  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -31,9 +33,12 @@ def test_cors_not_wildcard():
     assert "http://localhost:5173" in origins
 
 
-def test_secret_guard_helpers():
+def test_secret_guard_helpers(monkeypatch):
     # production + default secret must be flagged (main.py fails fast on this)
-    assert settings.secret_is_default() is True  # dev default in the test env
+    monkeypatch.setattr(settings, "SECRET_KEY", settings._DEV_SECRET)
+    assert settings.secret_is_default() is True
+    monkeypatch.setattr(settings, "SECRET_KEY", "a-real-deployment-key-0123456789abcdef")
+    assert settings.secret_is_default() is False
     assert isinstance(settings.is_production(), bool)
 
 
@@ -68,3 +73,49 @@ def test_rate_limit_disabled_by_default(client):
                          data={"username": "x@y.z", "password": "nope"}).status_code
              for _ in range(8)]
     assert 429 not in codes  # disabled (limit 0) -> never throttles
+
+
+def _import_main(**env):
+    """Import app.main in a fresh interpreter with the given environment."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    run_env = {k: v for k, v in os.environ.items() if k not in ("SECRET_KEY", "ENCRYPTION_KEY")}
+    run_env.update({"DATABASE_URL": "sqlite://", **env})
+    return subprocess.run([sys.executable, "-c", "import app.main"], env=run_env,
+                          cwd=Path(__file__).parents[2], capture_output=True, text=True,
+                          timeout=120)
+
+
+def test_production_refuses_to_start_on_the_development_keys():
+    """Security review: the fail-fast in main.py itself, not only the helper."""
+    from cryptography.fernet import Fernet
+    r = _import_main(ENV="production", SECRET_KEY=settings._DEV_SECRET)
+    assert r.returncode != 0 and "SECRET_KEY is still the development default" in r.stderr
+    r = _import_main(ENV="production", SECRET_KEY="a-real-deployment-key-0123456789abcdef",
+                     ENCRYPTION_KEY=settings._DEV_ENCRYPTION_KEY)
+    assert r.returncode != 0 and "ENCRYPTION_KEY is still the development default" in r.stderr
+    r = _import_main(ENV="production", SECRET_KEY="a-real-deployment-key-0123456789abcdef",
+                     ENCRYPTION_KEY=Fernet.generate_key().decode())
+    assert "development default" not in r.stderr
+
+
+@pytest.mark.parametrize(("env", "hidden"), [("production", True), ("staging", True),
+                                            ("development", False)])
+def test_database_errors_show_no_values_outside_development(monkeypatch, env, hidden):
+    """Review SF-L6: SQLAlchemy puts the bound values of a failed statement
+    (email addresses among them) into the error and so into the log."""
+    from sqlalchemy import create_engine, text
+
+    from app.db import base
+    monkeypatch.setattr(settings, "ENV", env)
+    opts = base.engine_options("sqlite://")
+    assert opts["hide_parameters"] is hidden
+    eng = create_engine("sqlite://", **opts)
+    try:
+        with eng.connect() as c, pytest.raises(Exception) as caught:
+            c.execute(text("SELECT email FROM nowhere WHERE email = :e"), {"e": "ann@acme.test"})
+    finally:
+        eng.dispose()
+    assert ("ann@acme.test" in str(caught.value)) is not hidden

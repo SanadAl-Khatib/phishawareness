@@ -4,8 +4,8 @@ Run it, point the portal's ticket webhook at http://127.0.0.1:8199/hook, and
 GET http://127.0.0.1:8199/ to see how many tickets arrived (and the last one).
 Returns 200 + a fake ticket id to any POST, mimicking a ticketing inbound hook.
 """
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HITS = []
 

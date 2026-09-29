@@ -1,64 +1,217 @@
-import React, { useState, useEffect } from "react";
-import { getSession, setSession, recompute, downloadEmployeesCsv, logout } from "./api.js";
-import Login from "./components/Login.jsx";
-import Overview from "./components/Overview.jsx";
-import People from "./components/People.jsx";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { downloadEmployeesCsv, getSession, listOrganisations, logout, recompute, setSession } from "./api.js";
+import { useLatest } from "./hooks.js";
+import { takeLinkToken } from "./link.js";
+import AccountLink from "./components/AccountLink.jsx";
+import AuthCard from "./components/AuthCard.jsx";
+import Entrance from "./components/Entrance.jsx";
 import EmployeeDrawer from "./components/EmployeeDrawer.jsx";
 import Manage from "./components/Manage.jsx";
+import Organisations from "./components/Organisations.jsx";
+import Overview from "./components/Overview.jsx";
+import People from "./components/People.jsx";
 import Trends from "./components/Trends.jsx";
 
-export default function App() {
+// The super administrator belongs to no organisation: they choose one (the
+// header's picker or the Organisations tab - Gate 1 Q1). Its id - not a
+// secret - is remembered in this browser for the next visit.
+const ORG_KEY = "phish_org";
+function rememberedOrg() {
+  try { return localStorage.getItem(ORG_KEY); } catch { return null; }
+}
+function rememberOrg(id) {
+  try {
+    if (id) localStorage.setItem(ORG_KEY, id);
+    else localStorage.removeItem(ORG_KEY);
+  } catch { /* storage unavailable: just not remembered */ }
+}
+
+// `initialLink`: the token of an emailed account link this page was opened
+// with (main.jsx takes it out of the address first - link.js).
+export default function App({ initialLink = null }) {
   const [session, setSess] = useState(getSession());
+  const [link, setLink] = useState(initialLink);
+  const [arrival, setArrival] = useState(null);   // {email, notice} after a link was used
+  const [orgId, setOrgId] = useState(rememberedOrg);
+  const [orgs, setOrgs] = useState(null);         // the super admin's organisations
+  const [orgsErr, setOrgsErr] = useState("");
+  const [sampleOff, setSampleOff] = useState(false);   // "Load sample data" answered 404
+  const [leaving, setLeaving] = useState(false);       // the server is ending the session
   const [tab, setTab] = useState("overview");
+  const [choice, setChoice] = useState(null);     // picked in the header, not opened yet
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [recomputing, setRecomputing] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [notice, setNotice] = useState("");
+  const latestOrgs = useLatest();
+  const shownLink = useRef(link);     // the link page on screen now (read after an await)
+  shownLink.current = link;
+  // Moves on with every change of account or organisation: a Recompute or
+  // Export still running for the last one then lands nowhere (review FX5).
+  const scope = useRef(0);
+  const isSuper = session?.role === "super_admin";
+
+  const loadOrgs = useCallback(() => {
+    const current = latestOrgs();
+    setOrgsErr("");
+    return listOrganisations()
+      .then((list) => current() && setOrgs(list))
+      .catch((e) => current() && setOrgsErr(e.message));
+  }, [latestOrgs]);
+  // not while an account link page shows: that page may be someone else's
+  useEffect(() => { if (isSuper && link === null) loadOrgs(); }, [isSuper, link, loadOrgs]);
+
+  function moveOn() {
+    scope.current += 1;
+    setChoice(null);                  // a choice not opened belongs to the last account / view
+    setRecomputing(false);
+    setExporting(false);
+  }
 
   function handleSession(s) {
+    moveOn();
     setSession(s);
     setSess(s);
+    setArrival(null);
+    setOrgs(null);
+    setSampleOff(false);
+    setTab("overview");
+    setNotice("");     // never show the previous session's error
+  }
+
+  // A link was used: its account signs in next (Gate 1 Q2 - Phase 6 puts
+  // 2FA enrolment here). Whoever was signed in at this browser is signed out
+  // first, so the new account never inherits their session - and sign-in is
+  // offered only once that sign-out has finished (its answer clears cookies).
+  async function linkDone(email) {
+    const finished = link;
+    if (session) {
+      setLeaving(true);             // "Signing out": no Cancel, no sign-in until it has ended
+      setSess(null);
+      setSelected(null);
+      await logout();
+      setLeaving(false);
+    }
+    if (shownLink.current !== finished) return;    // another link came meanwhile: its page stays
+    setArrival({ email, notice: "Your password is set - sign in with it." });
+    setLink(null);
+  }
+
+  function pick(id) {
+    moveOn();
+    setOrgId(id);
+    rememberOrg(id);
+    setSelected(null);
+    setNotice("");
     setTab("overview");
   }
 
+  // Sign-in is offered again only once the server has answered: a late answer
+  // would clear the NEXT account's cookies (review FX3).
   async function signOut() {
+    moveOn();
+    setLeaving(true);
     setSess(null);
     setSelected(null);
+    setNotice("");
     await logout(); // clears the httpOnly session cookie server-side
+    setLeaving(false);
   }
+
+  // A link pasted into a tab where the console is already open changes only
+  // the #fragment - no reload, so main.jsx does not see it: take it here too.
+  useEffect(() => {
+    const onHash = () => {
+      const token = takeLinkToken();
+      if (token !== null) {
+        setArrival(null);          // the previous link's "password is set" note is over
+        setLink(token);
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   // If any API call reports the token expired, return to the login screen.
   useEffect(() => {
     const onExpire = () => {
       setSess(null);
       setSelected(null);
+      setNotice("");
     };
     window.addEventListener("phish-unauthorized", onExpire);
     return () => window.removeEventListener("phish-unauthorized", onExpire);
   }, []);
 
-  if (!session) return <Login onSession={handleSession} />;
+  if (leaving) {
+    return (
+      <AuthCard title="Signing out">
+        <div className="center-msg" role="status"><span className="spinner" />Signing out...</div>
+      </AuthCard>
+    );
+  }
+  if (link !== null) {
+    // keyed by the token: another link pasted meanwhile gets a fresh page -
+    // nothing checked, typed or on its way for the previous one carries over
+    return <AccountLink key={link} token={link} onDone={linkDone} onCancel={() => setLink(null)} />;
+  }
+  if (!session) return <Entrance onSession={handleSession} arrival={arrival} />;
+  // The server refuses every request of a department viewer without a
+  // department (fail closed, 5b-1) - say why instead of a screen of refusals.
+  if (session.role === "dept_viewer" && !session.department_scope) {
+    return (
+      <AuthCard title="No department yet">
+        <div className="banner banner-info flush" role="status">
+          This account has no department yet - ask your administrator to set one, then sign in again.
+        </div>
+        <button className="primary-btn" onClick={signOut}>Sign out</button>
+      </AuthCard>
+    );
+  }
 
-  const tid = session.tenant_id;
+  // The organisation on show: the account's own - or the super admin's pick,
+  // once the list confirms it still exists (a stale id opens nothing).
+  const org = isSuper ? (orgs || []).find((o) => o.id === orgId) || null : null;
+  const tid = isSuper ? (org ? org.id : null) : session.tenant_id;
+  const view = tid ? tab : "organisations";
   const canRecompute = ["super_admin", "org_admin", "operator"].includes(session.role);
   const canManage = ["super_admin", "org_admin", "operator"].includes(session.role);
 
+  // A 401 signs the user out (api.js); anything else is shown here - these
+  // two actions have no view of their own to report into (audit H18).
   async function doRecompute() {
+    const mine = scope.current;
     setRecomputing(true);
+    setNotice("");
     try {
       await recompute(tid);
+      if (scope.current !== mine) return;
       setSelected(null);
       setRefreshKey((k) => k + 1); // re-fetch the active view
-    } catch {
-      /* 401 handled globally; other errors surface in the views */
+    } catch (e) {
+      if (scope.current === mine && e.status !== 401) setNotice(`Recompute failed: ${e.message}`);
     } finally {
-      setRecomputing(false);
+      if (scope.current === mine) setRecomputing(false);
     }
   }
 
   async function doExport() {
-    try { await downloadEmployeesCsv(tid); } catch { /* surfaced via alert below */ }
+    const mine = scope.current;
+    setExporting(true);
+    setNotice("");
+    try {
+      await downloadEmployeesCsv(tid);
+    } catch (e) {
+      if (scope.current === mine) setNotice(`Export failed: ${e.message}`);
+    } finally {
+      if (scope.current === mine) setExporting(false);
+    }
   }
 
+  const tabButton = (id, label) => (
+    <button className={`tab ${view === id ? "active" : ""}`} onClick={() => setTab(id)}>{label}</button>
+  );
   return (
     <div className="shell">
       <header className="topbar">
@@ -70,16 +223,41 @@ export default function App() {
           </div>
         </div>
         <nav className="tabs">
-          <button className={`tab ${tab === "overview" ? "active" : ""}`} onClick={() => setTab("overview")}>Overview</button>
-          <button className={`tab ${tab === "people" ? "active" : ""}`} onClick={() => setTab("people")}>People</button>
-          <button className={`tab ${tab === "trends" ? "active" : ""}`} onClick={() => setTab("trends")}>Trends</button>
-          {canManage && (
-            <button className={`tab ${tab === "manage" ? "active" : ""}`} onClick={() => setTab("manage")}>Manage</button>
+          {tid && (
+            <>
+              {tabButton("overview", "Overview")}
+              {tabButton("people", "People")}
+              {tabButton("trends", "Trends")}
+              {canManage && tabButton("manage", "Manage")}
+            </>
           )}
+          {isSuper && tabButton("organisations", "Organisations")}
         </nav>
         <div className="spacer" />
-        <button className="ghost-btn" onClick={doExport} title="Export risk scores as CSV">⬇ Export</button>
-        {canRecompute && (
+        {isSuper && (
+          <div className="org-pick">
+            {/* choosing does not switch - arrowing through the list would open each one
+                (WCAG 3.2.2): Open does, and the switch is announced */}
+            <label htmlFor="org-picker">Organisation</label>
+            <select id="org-picker" className="select" value={choice ?? (org ? org.id : "")}
+                    disabled={!orgs?.length} onChange={(e) => setChoice(e.target.value)}>
+              <option value="">{orgs ? "Choose..." : orgsErr ? "Could not load" : "Loading..."}</option>
+              {(orgs || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </select>
+            {/* aria-disabled, not disabled: it is disabled right after use, while focused */}
+            <button className="btn btn-xs" aria-label="Open organisation"
+                    aria-disabled={!choice || choice === (org ? org.id : "") || undefined}
+                    onClick={() => { if (choice && choice !== (org ? org.id : "")) pick(choice); }}>
+              Open</button>
+            <span className="sr-only" aria-live="polite">{org ? `Showing ${org.name}` : ""}</span>
+          </div>
+        )}
+        {tid && (
+          <button className="ghost-btn" onClick={doExport} disabled={exporting} title="Export risk scores as CSV">
+            {exporting ? <><span className="spinner" />Exporting...</> : "⬇ Export"}
+          </button>
+        )}
+        {tid && canRecompute && (
           <button className="ghost-btn" onClick={doRecompute} disabled={recomputing} title="Recompute scores from the latest events">
             {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute"}
           </button>
@@ -95,13 +273,23 @@ export default function App() {
       </header>
 
       <main className="main">
-        {tab === "overview" && <Overview tenantId={tid} refreshKey={refreshKey} />}
-        {tab === "people" && <People tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
-        {tab === "trends" && <Trends tenantId={tid} refreshKey={refreshKey} />}
-        {tab === "manage" && canManage && <Manage tenantId={tid} role={session.role} email={session.email} />}
+        {notice && (
+          <div className="banner banner-error" role="alert">
+            {notice}{" "}
+            <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
+          </div>
+        )}
+        {view === "organisations" && isSuper && (
+          <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
+                         sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
+        )}
+        {view === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} />}
+        {view === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
+        {view === "trends" && <Trends key={tid} tenantId={tid} refreshKey={refreshKey} />}
+        {view === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
       </main>
 
-      {selected && (
+      {selected && tid && (
         <EmployeeDrawer
           tenantId={tid}
           employeeId={selected}

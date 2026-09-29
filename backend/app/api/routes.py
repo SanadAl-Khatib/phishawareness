@@ -2,7 +2,7 @@
 
 Endpoints
 ---------
-POST /api/v1/seed/synthetic                     seed a demo tenant (dev/test)
+POST /api/v1/seed/synthetic                     sample data (development, super admin)
 POST /api/v1/tenants/{tid}/events               ingest a batch of events (JSON)
 POST /api/v1/tenants/{tid}/events/csv           ingest events from a CSV upload
 POST /api/v1/tenants/{tid}/recompute            recompute + cache all scores
@@ -16,43 +16,44 @@ import csv
 import io
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
-from app.db.base import get_db
-from app.db import models as m
 from app.api import schemas as s
-from app.api.schemas import EVENT_TYPES, _FORBIDDEN_KEYS
-from app.api.security import require_roles, enforce_tenant, hash_password, CurrentUser
-from app.scoring.service import score_tenant_from_db
+from app.api.schemas import _FORBIDDEN_KEYS, EVENT_TYPES
+from app.api.security import CurrentUser, enforce_tenant, require_roles
+from app.config import settings
+from app.db import models as m
+from app.db.base import get_db
+from app.integrations.recipients import MIXED_GOPHISH_ERROR, forget_rids, is_mixed
 from app.scoring.persist import persist_scores
+from app.scoring.service import score_tenant_from_db
 from app.synthetic import generate_dataset
 
 router = APIRouter(prefix="/api/v1")
-
-# Demo-only console users created alongside a synthetic tenant so the
-# console is immediately usable. NOT for production. Emails are namespaced
-# per tenant (email is globally unique) and returned by /seed.
-DEMO_USERS = [
-    ("admin", m.UserRole.org_admin, None, "admin-demo-pass"),
-    ("operator", m.UserRole.operator, None, "operator-demo-pass"),
-    ("viewer", m.UserRole.dept_viewer, "Finance", "viewer-demo-pass"),
-]
-
 
 def _audit(db: Session, tenant_id, actor, action, detail=None):
     db.add(m.AuditLog(tenant_id=tenant_id, actor=actor, action=action, detail=detail))
 
 
 # --- seeding -------------------------------------------------------------
+def _development_only() -> None:
+    """Checked BEFORE authentication: outside development (an ALLOW-list:
+    staging and anything else count as production) the route does not exist."""
+    if not settings.is_development():
+        raise HTTPException(404, "Not Found")
+
+
 @router.post("/seed/synthetic", response_model=s.SeedResult)
-def seed_synthetic(req: s.SeedRequest, db: Session = Depends(get_db)):
-    """Create a full synthetic tenant (employees, campaigns, targets, events)
-    plus demo console users. Generates event metadata only - nothing is
-    sent, cloned, or captured. Dev/demo convenience; disabled in production."""
-    from app.config import settings
-    if settings.is_production():
-        raise HTTPException(403, "synthetic seeding is disabled in production")
+def seed_synthetic(req: s.SeedRequest, _dev: None = Depends(_development_only),
+                   user: CurrentUser = Depends(require_roles()),
+                   db: Session = Depends(get_db)):
+    """"Load sample data": a synthetic organisation (employees, campaigns,
+    targets, events) - event metadata only, nothing is sent, cloned or
+    captured - and NO logins (audit L8, decision F; the console's accounts
+    come from setup and invitations). Development only, super administrator
+    only (Gate 1 Q2)."""
     ds = generate_dataset(n_employees=req.n_employees,
                           n_campaigns=req.n_campaigns, seed=req.seed,
                           tenant_name=req.tenant_name)
@@ -96,25 +97,12 @@ def seed_synthetic(req: s.SeedRequest, db: Session = Depends(get_db)):
             employee_id=id_map[ev.employee_id], event_type=ev.event_type,
             value=ev.value, breached=ev.breached, occurred_at=ev.occurred_at))
 
-    # demo console users (one per role) so the dashboard is usable immediately
-    demo = []
-    suffix = tenant.id[:8]
-    for localpart, role, dept, pw in DEMO_USERS:
-        email = f"{localpart}+{suffix}@demo.local"
-        db.add(m.User(tenant_id=tenant.id, email=email,
-                      password_hash=hash_password(pw), role=role,
-                      department_scope=dept))
-        demo.append({"email": email,
-                     "role": role.value if hasattr(role, "value") else role,
-                     "password": pw, "department_scope": dept})
-
-    _audit(db, tenant.id, "seed-synthetic", "seed_synthetic",
+    _audit(db, tenant.id, user.email, "seed_synthetic",
            {"employees": len(ds.employees), "campaigns": len(ds.campaigns)})
     db.commit()
     return s.SeedResult(tenant_id=tenant.id, tenant_name=ds.tenant_name,
                         employees=len(ds.employees),
-                        campaigns=len(ds.campaigns), events=len(ds.events),
-                        demo_users=demo)
+                        campaigns=len(ds.campaigns), events=len(ds.events))
 
 
 # --- ingestion -----------------------------------------------------------
@@ -153,11 +141,16 @@ async def ingest_events_csv(tenant_id: str, file: UploadFile = File(...),
     `value`, `breached`, `occurred_at` are optional. Credential-like columns
     are rejected."""
     enforce_tenant(user, tenant_id)
-    if not db.query(m.Tenant).filter_by(id=tenant_id).first():
-        raise HTTPException(404, "tenant not found")
-
     from app.api.uploads import read_upload_capped
     raw = (await read_upload_capped(file)).decode("utf-8-sig", errors="replace")
+    # the database work runs in a worker thread: on SQLite it can wait for a
+    # roster writer's lock, which must never block the event loop
+    return await run_in_threadpool(_ingest_csv_rows, db, tenant_id, raw, user)
+
+
+def _ingest_csv_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.IngestResult:
+    if not db.query(m.Tenant).filter_by(id=tenant_id).first():
+        raise HTTPException(404, "tenant not found")
     reader = csv.DictReader(io.StringIO(raw))
     header_lower = {h.strip().lower() for h in (reader.fieldnames or [])}
     bad = header_lower & _FORBIDDEN_KEYS
@@ -222,6 +215,12 @@ def link_gophish_campaign(tenant_id: str, campaign_id: str,
     camp = db.query(m.Campaign).filter_by(tenant_id=tenant_id, id=campaign_id).first()
     if not camp:
         raise HTTPException(404, "campaign not found")
+    if is_mixed(camp.attack_vector):
+        raise HTTPException(422, MIXED_GOPHISH_ERROR)
+    if req.external_ref != camp.external_ref:
+        from app.api.manage import check_gophish_link
+        check_gophish_link(db, tenant_id, req.external_ref)
+        forget_rids(db, camp.id)  # they belonged to the previously linked campaign
     camp.external_ref = req.external_ref
     _audit(db, tenant_id, user.email, "link_gophish",
            {"campaign": campaign_id, "external_ref": req.external_ref})

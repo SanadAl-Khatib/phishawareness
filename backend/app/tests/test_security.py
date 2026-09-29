@@ -13,14 +13,16 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app          # noqa: E402
-from app.db.base import init_db   # noqa: E402
-from app.config import settings   # noqa: E402
+from app.config import settings  # noqa: E402
+from app.db.base import init_db  # noqa: E402
+from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -30,14 +32,12 @@ def client():
 
 
 def _seed(client):
-    return client.post("/api/v1/seed/synthetic",
+    return client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 4, "n_campaigns": 1, "seed": 5}).json()
 
 
 def _tok(client, body, role):
-    u = next(u for u in body["demo_users"] if u["role"] == role)
-    return client.post("/api/v1/auth/login",
-                       data={"username": u["email"], "password": u["password"]}).json()["access_token"]
+    return login(client, make_user(body["tenant_id"], role))
 
 
 def test_security_headers_present(client):
@@ -60,7 +60,7 @@ def test_jwt_without_exp_is_rejected(client):
 
 def test_jwt_wrong_key_is_rejected(client):
     forged = jwt.encode({"sub": "x", "role": "org_admin", "exp": 9999999999},
-                        "not-the-real-key", algorithm="HS256")
+                        "not-the-real-key-but-just-as-long-0123456789", algorithm="HS256")
     r = client.get("/api/v1/tenants/t/manage/employees",
                    headers={"Authorization": f"Bearer {forged}"})
     assert r.status_code == 401
@@ -69,8 +69,8 @@ def test_jwt_wrong_key_is_rejected(client):
 def test_login_sets_session_and_csrf_cookies(client):
     client.cookies.clear()
     body = _seed(client)
-    email, pw = next((u["email"], u["password"]) for u in body["demo_users"]
-                     if u["role"] == "org_admin")
+    u = make_user(body["tenant_id"], "org_admin")
+    email, pw = u["email"], u["password"]
     r = client.post("/api/v1/auth/login", data={"username": email, "password": pw})
     assert r.status_code == 200
     assert "access_token" in r.cookies and "csrf_token" in r.cookies
@@ -110,8 +110,8 @@ def test_cookie_alone_authenticates_a_get(client):
     client.cookies.clear()
     body = _seed(client)
     tid = body["tenant_id"]
-    email, pw = next((u["email"], u["password"]) for u in body["demo_users"]
-                     if u["role"] == "operator")
+    u = make_user(body["tenant_id"], "operator")
+    email, pw = u["email"], u["password"]
     client.post("/api/v1/auth/login", data={"username": email, "password": pw})
     # no Authorization header at all - only the cookie set by login above
     r = client.get(f"/api/v1/tenants/{tid}/dashboard/summary")
@@ -123,8 +123,8 @@ def test_csrf_required_for_cookie_authenticated_mutation(client):
     client.cookies.clear()
     body = _seed(client)
     tid = body["tenant_id"]
-    email, pw = next((u["email"], u["password"]) for u in body["demo_users"]
-                     if u["role"] == "operator")
+    u = make_user(body["tenant_id"], "operator")
+    email, pw = u["email"], u["password"]
     client.post("/api/v1/auth/login", data={"username": email, "password": pw})
 
     # cookie-authenticated POST with no CSRF header -> rejected
@@ -157,8 +157,8 @@ def test_logout_clears_session_cookies(client):
     client.cookies.clear()
     body = _seed(client)
     tid = body["tenant_id"]
-    email, pw = next((u["email"], u["password"]) for u in body["demo_users"]
-                     if u["role"] == "operator")
+    u = make_user(body["tenant_id"], "operator")
+    email, pw = u["email"], u["password"]
     client.post("/api/v1/auth/login", data={"username": email, "password": pw})
     assert client.get(f"/api/v1/tenants/{tid}/dashboard/summary").status_code == 200
 

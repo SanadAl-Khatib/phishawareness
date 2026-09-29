@@ -10,37 +10,108 @@ call, so a change to that logic never needs to be made twice.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
+from datetime import datetime, timezone
 
 from app.db import models as m
+from app.db.maintenance import normalise_email
+from app.tenancy import lock_roster
+
+log = logging.getLogger(__name__)
 
 
 def upsert_roster_from_directory(
     db, tenant_id: str, users: list[dict], map_fn: Callable[[dict], dict],
-    actor: str, action: str,
+    actor: str, action: str, source: str, takeover: bool = False,
 ) -> dict:
-    """Idempotent-by-email upsert of `users` (provider-native rows) into the
-    roster. `map_fn` converts one raw row into the common
-    {email, full_name, department, job_title, office_location,
-    seniority_level} shape. Writes one AuditLog summarising the run."""
-    created = updated = skipped = 0
+    """Upsert `users` (provider-native rows from directory `source`, "entra"
+    or "ldap") into the roster. `map_fn` converts one raw row into the
+    common {email, full_name, department, job_title, office_location,
+    seniority_level, directory_id, enabled} shape. Writes one AuditLog
+    summarising the run.
+
+    People are matched by the directory's own stable id first, then by
+    email, so a changed address updates the same record and keeps its
+    history (audit M6). Ids are stored as "<source>:<id>" and each directory
+    only ever deactivates records it owns: anyone it listed before but no
+    longer does - or whose account is now disabled - is marked inactive,
+    and reactivated if they come back. A record owned by the other
+    directory is left to that one - unless `takeover`: the tenant no longer
+    uses that directory, so this one adopts its records. An account
+    re-created under a new id
+    (rehire, restore) whose old id is gone is the same person. People added
+    by CSV, by hand or from GoPhish are never touched. An empty answer
+    deactivates nobody: that is far likelier a failed or misfiltered query
+    than everyone leaving."""
+    # one sync (or recompute) per tenant at a time; locked first, before any
+    # employee row, so the two can't deadlock on Postgres
+    lock_roster(db, tenant_id)
+    counts = dict.fromkeys(("created", "updated", "skipped", "renamed", "reactivated",
+                            "deactivated", "conflicts"), 0)
+    now = datetime.now(timezone.utc)
+    mine = f"{source}:"
+    # the whole roster, read once and kept current below - not one lookup
+    # per directory row (audit M7)
+    roster = db.query(m.Employee).filter(m.Employee.tenant_id == tenant_id).all()
+    by_dir = {e.directory_id: e for e in roster if e.directory_id is not None}
+    by_email = {e.email: e for e in roster}
+    rows = []
     for raw in users:
         d = map_fn(raw)
-        if not d["email"]:
-            skipped += 1
+        raw_id = (d.get("directory_id") or "").strip()
+        rows.append((d, mine + raw_id if raw_id else None))
+    in_this_run = {did for _, did in rows if did}
+    listed = {did for d, did in rows if did and d.get("enabled", True)}
+
+    for d, did in rows:
+        enabled = d.get("enabled", True)
+        email = normalise_email(d["email"])
+        if not email:
+            counts["skipped"] += 1
             continue
+        emp = by_dir.get(did) if did else None
+        if emp is not None and emp.email != email:
+            if email in by_email:
+                log.warning("directory rename of %s to %s skipped in tenant %s: "
+                            "that address already belongs to another record",
+                            emp.email, email, tenant_id)
+                counts["conflicts"] += 1
+            else:
+                by_email.pop(emp.email, None)
+                emp.email = email
+                by_email[email] = emp
+                counts["renamed"] += 1
+        if emp is None:
+            emp = by_email.get(email)
+            old = emp.directory_id if emp is not None else None
+            if did and old and old != did and takeover and not old.startswith(mine):
+                by_dir.pop(old, None)            # the other directory is no longer used
+                emp.directory_id = None
+            elif did and old and old != did and old.startswith(mine):
+                if old in in_this_run:
+                    log.warning("two %s accounts claim %s in tenant %s; record left as is",
+                                source, email, tenant_id)
+                    counts["conflicts"] += 1
+                    continue
+                by_dir.pop(old, None)            # re-created under a new id
+                emp.directory_id = None
         try:
             sl = m.SeniorityLevel(d["seniority_level"])
         except ValueError:
             sl = None
-        emp = db.query(m.Employee).filter_by(
-            tenant_id=tenant_id, email=d["email"]).first()
         if emp is None:
-            db.add(m.Employee(
-                tenant_id=tenant_id, email=d["email"], full_name=d["full_name"],
+            if not enabled:
+                counts["skipped"] += 1           # never added only to be hidden
+                continue
+            emp = m.Employee(
+                tenant_id=tenant_id, email=email, full_name=d["full_name"],
                 department=d["department"], job_title=d["job_title"],
-                office_location=d["office_location"], seniority_level=sl))
-            created += 1
+                office_location=d["office_location"], seniority_level=sl,
+                directory_id=did, active=True)
+            db.add(emp)
+            by_email[email] = emp
+            counts["created"] += 1
         else:
             emp.full_name = d["full_name"]
             emp.department = d["department"]
@@ -48,10 +119,30 @@ def upsert_roster_from_directory(
             emp.office_location = d["office_location"]
             if sl is not None:
                 emp.seniority_level = sl
-            updated += 1
+            if did and emp.directory_id is None:
+                emp.directory_id = did
+            counts["updated"] += 1
+        owned = emp.directory_id is None or emp.directory_id.startswith(mine)
+        if did and emp.directory_id == did:
+            by_dir[did] = emp
+        if enabled and owned and emp.active is False:
+            emp.active, emp.deactivated_at = True, None
+            counts["reactivated"] += 1
+        # written row by row, so the unique email and directory-id indexes see
+        # the changes in the order they are made (a freed address or id can
+        # be taken by a later row)
+        db.flush()
 
-    result = {"total": len(users), "created": created,
-              "updated": updated, "skipped": skipped}
+    if users:
+        for did, emp in by_dir.items():
+            if did.startswith(mine) and did not in listed and emp.active:
+                emp.active, emp.deactivated_at = False, now
+                counts["deactivated"] += 1
+    else:
+        log.warning("directory sync for tenant %s returned no users; "
+                    "nobody was marked as departed", tenant_id)
+
+    result = {"total": len(users), **counts}
     db.add(m.AuditLog(tenant_id=tenant_id, actor=actor, action=action, detail=result))
     db.commit()
     return result

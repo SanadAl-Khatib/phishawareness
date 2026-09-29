@@ -8,10 +8,15 @@ alternative to the Entra (Azure AD) path for organizations running on-prem AD.
 """
 from __future__ import annotations
 
+import ssl
+from typing import NamedTuple
+
 from app.config import settings
 from app.db import models as m
-from app.integrations.entra import _seniority  # shared title -> seniority rule
+from app.integrations import entra, outbound
 from app.integrations.directory_sync import upsert_roster_from_directory
+from app.integrations.entra import _seniority  # shared title -> seniority rule
+from app.tenancy import own_or_server
 
 
 class LdapError(Exception):
@@ -20,18 +25,39 @@ class LdapError(Exception):
 
 # AD attributes we read (metadata only).
 _ATTRS = ["displayName", "mail", "userPrincipalName", "department", "title",
-          "physicalDeliveryOfficeName", "sAMAccountName"]
+          "physicalDeliveryOfficeName", "sAMAccountName", "objectGUID",
+          "userAccountControl"]
+_ACCOUNT_DISABLED = 0x2       # userAccountControl ACCOUNTDISABLE
 
 
-def resolve_conn(tenant):
-    """(uri, bind_dn, bind_password, base_dn, user_filter) - tenant overrides
-    then env defaults."""
-    uri = getattr(tenant, "ldap_uri", None) or settings.LDAP_URI or ""
-    bind_dn = getattr(tenant, "ldap_bind_dn", None) or settings.LDAP_BIND_DN or ""
-    bind_pw = getattr(tenant, "ldap_bind_password", None) or settings.LDAP_BIND_PASSWORD or ""
-    base_dn = getattr(tenant, "ldap_base_dn", None) or settings.LDAP_BASE_DN or ""
-    ufilter = getattr(tenant, "ldap_user_filter", None) or settings.LDAP_USER_FILTER
-    return uri, bind_dn, bind_pw, base_dn, ufilter
+DEFAULT_USER_FILTER = "(&(objectClass=user)(objectCategory=person))"
+
+_FIELDS = (("uri", "ldap_uri", "LDAP_URI", "URI"),
+           ("bind_dn", "ldap_bind_dn", "LDAP_BIND_DN", "bind DN"),
+           ("bind_password", "ldap_bind_password", "LDAP_BIND_PASSWORD", "bind password"),
+           ("base_dn", "ldap_base_dn", "LDAP_BASE_DN", "base DN"))
+
+
+class LdapConn(NamedTuple):
+    uri: str
+    bind_dn: str
+    bind_password: str
+    base_dn: str
+    user_filter: str
+    source: str | None      # "tenant", "server" or None (no usable connection)
+    problem: str | None
+
+
+def connection(tenant) -> LdapConn:
+    """The LDAP connection this tenant may use: its own settings, all of
+    them, or - on a single-tenant install only - the server's (N3, see
+    app.tenancy). Never raises."""
+    values, source, problem = own_or_server(tenant, _FIELDS, "LDAP")
+    # A filter is not a secret: the tenant's own applies to either connection.
+    flt = (getattr(tenant, "ldap_user_filter", None)
+           or (settings.LDAP_USER_FILTER if source == "server" else None)
+           or DEFAULT_USER_FILTER)
+    return LdapConn(**values, user_filter=flt, source=source, problem=problem)
 
 
 def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
@@ -42,13 +68,20 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
     if not (uri and bind_dn and bind_pw and base_dn):
         raise LdapError("LDAP connection is not configured")
     use_ssl = uri.lower().startswith("ldaps://")
+    # Certificates are checked like GoPhish's (all hosts but loopback), and
+    # referrals are never followed: ldap3 would re-bind with this password
+    # to whatever host a referral names (review of H8).
+    verify = (settings.LDAP_VERIFY_TLS if settings.LDAP_VERIFY_TLS is not None
+              else not outbound.is_loopback(outbound.host_of(uri)))
+    tls = ldap3.Tls(validate=ssl.CERT_REQUIRED if verify else ssl.CERT_NONE,
+                    ca_certs_file=settings.LDAP_CA_FILE or None)
     try:
-        server = ldap3.Server(uri, use_ssl=use_ssl, get_info=ldap3.NONE,
+        server = ldap3.Server(uri, use_ssl=use_ssl, tls=tls, get_info=ldap3.NONE,
                               connect_timeout=10)
         conn = ldap3.Connection(server, user=bind_dn, password=bind_pw,
-                                auto_bind=True)
+                                auto_bind=True, auto_referrals=False)
     except Exception as e:
-        raise LdapError(f"cannot bind to LDAP ({e})")
+        raise LdapError(f"cannot bind to LDAP ({e})") from e
     out = []
     try:
         for entry in conn.extend.standard.paged_search(
@@ -65,10 +98,16 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
                 row[k] = v
             out.append(row)
             if limit and len(out) >= limit:
-                break
+                return out
+        # ldap3 ends the paged search quietly when a later page fails (time
+        # or size limit, busy server); a short list would mark everyone
+        # missing from it as departed (M6), so it is an error instead
+        result = getattr(conn, "result", None) or {}
+        if result.get("result") not in (None, 0):
+            raise LdapError(f"LDAP search ended early ({result.get('description') or result})")
         return out
     except Exception as e:
-        raise LdapError(f"LDAP search failed ({e})")
+        raise LdapError(f"LDAP search failed ({e})") from e
     finally:
         try:
             conn.unbind()
@@ -77,8 +116,14 @@ def _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=None):
 
 
 def fetch_users(tenant, limit=None):
-    uri, bind_dn, bind_pw, base_dn, ufilter = resolve_conn(tenant)
-    return _entries(uri, bind_dn, bind_pw, base_dn, ufilter, limit=limit)
+    c = connection(tenant)
+    if c.problem:
+        raise LdapError(c.problem)
+    try:
+        outbound.check_url(c.uri, tenant)      # saved before the allowlist existed (H8)
+    except outbound.HostNotAllowed as e:
+        raise LdapError(str(e)) from e
+    return _entries(c.uri, c.bind_dn, c.bind_password, c.base_dn, c.user_filter, limit=limit)
 
 
 def _map(e: dict) -> dict:
@@ -90,7 +135,23 @@ def _map(e: dict) -> dict:
         "job_title": e.get("title") or "Employee",
         "office_location": e.get("physicalDeliveryOfficeName"),
         "seniority_level": _seniority(e.get("title")),
+        "directory_id": _guid(e.get("objectGUID")),
+        "enabled": not (_int(e.get("userAccountControl")) & _ACCOUNT_DISABLED),
     }
+
+
+def _guid(v) -> str | None:
+    """objectGUID arrives as raw bytes, or already formatted as text."""
+    if isinstance(v, (bytes, bytearray)):
+        return v.hex() or None
+    return str(v) if v else None
+
+
+def _int(v) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return 0
 
 
 def preview(tenant, limit=15):
@@ -99,11 +160,11 @@ def preview(tenant, limit=15):
 
 
 def test_connection(tenant):
-    uri, bind_dn, bind_pw, base_dn, ufilter = resolve_conn(tenant)
-    out = {"configured": bool(uri and bind_dn and bind_pw and base_dn), "uri": uri}
-    if not out["configured"]:
+    c = connection(tenant)
+    out = {"configured": c.problem is None, "uri": c.uri, "source": c.source}
+    if c.problem:
         out["ok"] = False
-        out["error"] = "LDAP connection is not set"
+        out["error"] = c.problem
         return out
     try:
         users = fetch_users(tenant, limit=1)
@@ -123,4 +184,5 @@ def sync_users(db, tenant_id):
         raise LdapError("tenant not found")
     users = fetch_users(tenant)
     return upsert_roster_from_directory(
-        db, tenant_id, users, _map, "ldap-sync", "sync_ldap")
+        db, tenant_id, users, _map, "ldap-sync", "sync_ldap", "ldap",
+        takeover=entra.connection(tenant).problem is not None)

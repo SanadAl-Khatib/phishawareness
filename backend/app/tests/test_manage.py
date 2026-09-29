@@ -3,7 +3,6 @@ Management-layer tests: campaign/roster/user CRUD, CSV import,
 CSV export, RBAC gating, and the configurable HRS aggregation modes.
 """
 
-import io
 import os
 
 os.environ["DATABASE_URL"] = "sqlite://"
@@ -14,13 +13,15 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
 from app.db.base import init_db  # noqa: E402
+from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -30,14 +31,13 @@ def client():
 
 
 def _seed(client, **kw):
-    return client.post("/api/v1/seed/synthetic",
+    return client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 20, "n_campaigns": 3, "seed": 5, **kw}).json()
 
 
 def _tok(client, body, role):
-    u = next(u for u in body["demo_users"] if u["role"] == role)
-    return client.post("/api/v1/auth/login",
-                       data={"username": u["email"], "password": u["password"]}).json()["access_token"]
+    u = make_user(body["tenant_id"], role)
+    return login(client, u)
 
 
 def _A(t):
@@ -174,7 +174,7 @@ def test_roster_csv_import_enforces_length_caps(client):
 
 
 # ---- users ----
-def test_user_management(client):
+def test_user_management(client, dev_mail):
     body = _seed(client)
     tid = body["tenant_id"]
     admin = _tok(client, body, "org_admin")
@@ -184,17 +184,15 @@ def test_user_management(client):
     # operator cannot manage users
     assert client.get(f"{m}/users", headers=_A(op)).status_code == 403
 
-    # admin creates a user; gets a one-time password back
+    # admin INVITES a user (Phase 5b-1): no password is set or returned; the
+    # person chooses one through the emailed link (test_invites.py)
     r = client.post(f"{m}/users", headers=_A(admin),
                     json={"email": "newop@corp.example", "role": "operator"})
     assert r.status_code == 201, r.text
     uid = r.json()["id"]
-    pw = r.json()["initial_password"]
-    assert pw
-
-    # the new user can actually log in with it
-    assert client.post("/api/v1/auth/login",
-                       data={"username": "newop@corp.example", "password": pw}).status_code == 200
+    assert r.json()["status"] == "invited" and "password" not in r.text
+    assert client.post("/api/v1/auth/login", data={
+        "username": "newop@corp.example", "password": "anything-at-all"}).status_code == 401
 
     # dept_viewer without scope -> 422
     assert client.post(f"{m}/users", headers=_A(admin),
@@ -204,14 +202,9 @@ def test_user_management(client):
     assert client.post(f"{m}/users", headers=_A(admin),
                        json={"email": "sa@corp.example", "role": "super_admin"}).status_code == 403
 
-    # reset password issues a new one that works
-    r = client.post(f"{m}/users/{uid}/reset-password", headers=_A(admin))
-    newpw = r.json()["initial_password"]
-    assert client.post("/api/v1/auth/login",
-                       data={"username": "newop@corp.example", "password": newpw}).status_code == 200
-
     # change role
-    r = client.patch(f"{m}/users/{uid}", headers=_A(admin), json={"role": "dept_viewer", "department_scope": "IT"})
+    r = client.patch(f"{m}/users/{uid}", headers=_A(admin),
+                     json={"role": "dept_viewer", "department_scope": "IT"})
     assert r.status_code == 200 and r.json()["role"] == "dept_viewer"
 
     # delete
@@ -228,10 +221,10 @@ def test_csv_export_scoped(client):
 
     r = client.get(f"/api/v1/tenants/{tid}/manage/export/employees.csv", headers=_A(op))
     assert r.status_code == 200 and "text/csv" in r.headers["content-type"]
-    op_lines = [l for l in r.text.splitlines() if l.strip()]
+    op_lines = [line for line in r.text.splitlines() if line.strip()]
 
     r = client.get(f"/api/v1/tenants/{tid}/manage/export/employees.csv", headers=_A(vt))
-    v_lines = [l for l in r.text.splitlines() if l.strip()]
+    v_lines = [line for line in r.text.splitlines() if line.strip()]
     # departmental viewer's export is scoped (fewer or equal rows), Finance only
     assert len(v_lines) <= len(op_lines)
     for row in v_lines[1:]:
@@ -241,7 +234,8 @@ def test_csv_export_scoped(client):
 # ---- aggregation modes ----
 def test_aggregation_modes_change_hrs():
     from datetime import datetime, timezone
-    from app.scoring import Event, CampaignContext, score_campaign, score_employee
+
+    from app.scoring import CampaignContext, Event, score_campaign, score_employee
     now = datetime(2027, 1, 15, tzinfo=timezone.utc)
 
     def ctx(days, cid):
@@ -364,3 +358,85 @@ def test_integration_status_reports_sources(client):
     assert srcs["gophish"]["total_events"] == 0
     assert "total_campaigns" in j and "linked_campaigns" in j
     assert j["linked_campaigns"] <= j["total_campaigns"]
+
+
+# ---- the route table is the contract (audit L9 split) ----
+_MANAGE_ROUTES = {
+    ("GET", "/campaigns"): ("list_campaigns", "200"),
+    ("POST", "/campaigns"): ("create_campaign", "201"),
+    ("PATCH", "/campaigns/{campaign_id}"): ("update_campaign", "200"),
+    ("DELETE", "/campaigns/{campaign_id}"): ("delete_campaign", "200"),
+    ("GET", "/employees"): ("list_roster", "200"),
+    ("POST", "/employees"): ("create_employee", "201"),
+    ("PATCH", "/employees/{employee_id}"): ("update_employee", "200"),
+    ("DELETE", "/employees/{employee_id}"): ("delete_employee", "200"),
+    ("POST", "/employees/import"): ("import_roster", "200"),
+    ("GET", "/export/employees.csv"): ("export_employee_scores", "200"),
+    ("GET", "/users"): ("list_users", "200"),
+    ("POST", "/users"): ("invite_user", "201"),
+    ("POST", "/users/{user_id}/resend-invite"): ("resend_invite", "200"),
+    ("PATCH", "/users/{user_id}"): ("update_user", "200"),
+    ("DELETE", "/users/{user_id}"): ("delete_user", "200"),
+    ("POST", "/users/{user_id}/reset-password"): ("reset_password", "200"),
+    ("GET", "/integration"): ("get_integration", "200"),
+    ("POST", "/integration/rotate"): ("rotate_integration_secret", "200"),
+    ("GET", "/integration/status"): ("integration_status", "200"),
+    ("GET", "/settings"): ("get_scoring_settings", "200"),
+    ("PATCH", "/settings"): ("update_scoring_settings", "200"),
+    ("POST", "/integration/gophish/config"): ("set_gophish_config", "200"),
+    ("GET", "/integration/gophish/status"): ("gophish_status", "200"),
+    ("GET", "/integration/gophish/campaigns"): ("gophish_campaigns", "200"),
+    ("POST", "/integration/gophish/sync"): ("gophish_sync_now", "200"),
+    ("GET", "/integration/gophish/templates"): ("gophish_templates", "200"),
+    ("GET", "/integration/gophish/pages"): ("gophish_pages", "200"),
+    ("GET", "/integration/gophish/smtp"): ("gophish_smtp", "200"),
+    ("GET", "/integration/gophish/groups"): ("gophish_groups", "200"),
+    ("POST", "/integration/gophish/groups/from-roster"): ("gophish_group_from_roster", "200"),
+    ("POST", "/integration/gophish/campaigns/launch"): ("gophish_launch_campaign", "200"),
+    ("POST", "/integration/gophish/campaigns/{gophish_id}/complete"):
+        ("gophish_complete_campaign", "200"),
+    ("DELETE", "/integration/gophish/campaigns/{gophish_id}"): ("gophish_delete_campaign", "200"),
+    ("POST", "/integration/entra/config"): ("set_entra_config", "200"),
+    ("GET", "/integration/entra/status"): ("entra_status", "200"),
+    ("GET", "/integration/entra/preview"): ("entra_preview", "200"),
+    ("POST", "/integration/entra/sync"): ("entra_sync", "200"),
+    ("POST", "/integration/ldap/config"): ("set_ldap_config", "200"),
+    ("GET", "/integration/ldap/status"): ("ldap_status", "200"),
+    ("GET", "/integration/ldap/preview"): ("ldap_preview", "200"),
+    ("POST", "/integration/ldap/sync"): ("ldap_sync", "200"),
+}
+
+
+def test_manage_route_table_is_unchanged():
+    """Every Manage URL, method, handler name and success status - the
+    console depends on all of them, however the module is laid out."""
+    prefix = "/api/v1/tenants/{tenant_id}/manage"
+    found = {}
+    for path, ops in app.openapi()["paths"].items():
+        if not path.startswith(prefix):
+            continue
+        for method, op in ops.items():
+            ok = next(code for code in op["responses"] if code.startswith("2"))
+            found[(method.upper(), path[len(prefix):])] = (
+                op["operationId"].split("_api_v1_")[0], ok)
+    assert found == _MANAGE_ROUTES
+
+
+def test_no_manage_route_shadows_another():
+    """Code review: the package registers the Manage routes in a different
+    order than the old single module. That is harmless while no route's
+    pattern also matches another route's URL - pinned here, so a later
+    catch-all such as '/integration/{x}' can't silently take over
+    '/integration/gophish/...' depending on which module is included first."""
+    import re
+
+    from starlette.routing import compile_path
+    prefix = "/api/v1/tenants/{tenant_id}/manage"
+    routes = [(method, path) for path, ops in app.openapi()["paths"].items()
+              if path.startswith(prefix) for method in ops]
+    for method, path in routes:
+        regex = compile_path(path)[0]
+        for other_method, other in routes:
+            if other_method == method and other != path:
+                sample = re.sub(r"\{[^}]+\}", "x1", other)
+                assert not regex.match(sample), f"{method} {path} also matches {other}"

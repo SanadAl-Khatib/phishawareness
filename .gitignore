@@ -4,6 +4,11 @@ __pycache__/
 .venv/
 venv/
 *.db
+# SQLite journals and the copies startup takes before migrating (real data)
+*.db-*
+*.db.*
+# dev outbox: account email saved instead of sent (holds live links)
+mail_outbox/
 .pytest_cache/
 .env
 
@@ -19,3 +24,7 @@ dist/
 
 # Local agent/editor session state
 .claude/
+
+# Derived knowledge-graph output (the live graph is built one level up,
+# in the workspace's own graphify-out/, and is never tracked here)
+graphify-out/

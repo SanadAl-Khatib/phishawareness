@@ -28,14 +28,21 @@ import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.db.base import get_db
 from app.db import models as m
+from app.db.base import get_db
+from app.db.maintenance import normalise_email
+from app.integrations.recipients import upsert_recipient
 from app.logging_config import get_logger
+from app.tenancy import shared_credential_allowed
 
 log = get_logger(__name__)
+
+_BAD_SIGNATURE = "invalid GoPhish webhook signature"
+_MAX_BODY = 256 * 1024
 
 router = APIRouter(prefix="/api/v1/integrations/gophish", tags=["integrations"])
 
@@ -86,27 +93,48 @@ async def gophish_webhook(
     x_gophish_signature: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
-    body = await request.body()
+    # The raw body is needed for the HMAC check; everything after reading it
+    # is blocking database work, run in the threadpool so a slow write (e.g.
+    # waiting on SQLite's lock during a sync) never stalls the event loop.
+    # Anyone can post here, so the body is capped before it is read in full
+    # (a GoPhish event is a few hundred bytes).
+    if int(request.headers.get("content-length") or 0) > _MAX_BODY:
+        raise HTTPException(413, "payload too large")
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > _MAX_BODY:
+            raise HTTPException(413, "payload too large")
+    return await run_in_threadpool(_ingest, body, tenant_id, x_gophish_signature, db)
 
+
+def _ingest(body: bytes, tenant_id: str, x_gophish_signature: str | None, db: Session):
     # 1) authenticate the sender. Prefer the per-tenant webhook secret set from
     #    Manage -> Integration; fall back to the server-wide env secret; if
     #    neither is set, accept unsigned (development only).
+    #    Every refusal gets the same answer, so the endpoint doesn't reveal
+    #    which tenant ids exist (audit M14); the reason goes to the log.
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
-        raise HTTPException(404, "tenant not found")
-    secret = tenant.webhook_secret or settings.GOPHISH_WEBHOOK_SECRET
+        log.info("webhook refused: unknown tenant %s", tenant_id)
+        raise HTTPException(401, _BAD_SIGNATURE)
+    secret = tenant.webhook_secret
+    if not secret and shared_credential_allowed(tenant):
+        secret = settings.GOPHISH_WEBHOOK_SECRET
     if secret:
         if not verify_signature(secret, body, x_gophish_signature):
-            raise HTTPException(401, "invalid GoPhish webhook signature")
+            raise HTTPException(401, _BAD_SIGNATURE)
     elif settings.is_production():
-        # Fail closed in production: never accept unsigned webhooks there.
-        raise HTTPException(401, "webhook signing secret is not configured")
+        # Fail closed in production: never accept unsigned webhooks there,
+        # nor the shared secret on an install hosting several organisations.
+        log.warning("webhook refused: tenant %s has no webhook secret of its own", tenant_id)
+        raise HTTPException(401, _BAD_SIGNATURE)
 
     # 2) parse
     try:
         evt = json.loads(body)
     except ValueError:
-        raise HTTPException(400, "invalid JSON body")
+        raise HTTPException(400, "invalid JSON body") from None
 
     message = evt.get("message")
     if message not in EVENT_MAP:
@@ -118,12 +146,24 @@ async def gophish_webhook(
 
     # 3) resolve campaign (by external_ref) and employee (by email)
     gp_campaign = str(evt.get("campaign_id"))
-    email = (evt.get("email") or "").strip()
+    # GoPhish sends the address as typed in its target group; the roster
+    # stores it normalised (audit H9) - an exact-case lookup dropped events.
+    email = normalise_email(evt.get("email") or "")
 
     campaign = db.query(m.Campaign).filter_by(
         tenant_id=tenant_id, external_ref=gp_campaign).first()
-    employee = db.query(m.Employee).filter_by(
-        tenant_id=tenant_id, email=email).first()
+    # The recipient's rid names the person even after their address changed
+    # in the directory (M6); the email is the fallback for a first event.
+    rid = _safe_rid(evt.get("details"))
+    employee = None
+    if campaign is not None and rid:
+        target = db.query(m.CampaignTarget).filter_by(
+            campaign_id=campaign.id, gophish_rid=rid).first()
+        if target is not None:
+            employee = db.get(m.Employee, target.employee_id)
+    if employee is None:
+        employee = db.query(m.Employee).filter_by(
+            tenant_id=tenant_id, email=email).first()
 
     if campaign is None or employee is None:
         # Accept (200/202-style) so GoPhish doesn't retry-storm, but keep the
@@ -135,9 +175,7 @@ async def gophish_webhook(
         # failed, so the raw identifiers are recorded where only someone with
         # real access can read them: the server log, and the tenant's own audit
         # trail. Writing the audit row is safe on this path specifically
-        # because the request is HMAC-verified against the tenant's secret -
-        # the beacon's equivalent path is token-gated only and therefore logs
-        # without writing a row (see integrations/beacon.py).
+        # because the request is HMAC-verified against the tenant's secret.
         reasons = []
         if campaign is None:
             reasons.append("campaign_not_linked")
@@ -156,8 +194,7 @@ async def gophish_webhook(
         db.commit()
         return {"status": "unmapped", "reasons": reasons}
 
-    # 4) parse details ONLY for the recipient id; DROP any submitted payload
-    rid = _safe_rid(evt.get("details"))
+    # 4) details were read ONLY for the recipient id; any submitted payload is dropped
 
     occurred = evt.get("time")
     try:
@@ -165,6 +202,22 @@ async def gophish_webhook(
             if occurred else datetime.now(timezone.utc)
     except (ValueError, AttributeError):
         occurred_at = datetime.now(timezone.utc)
+
+    # 5) record the recipient - with the rid, the only key the public beacon
+    #    may use - and apply any beacon events that were waiting for it (C2)
+    upsert_recipient(db, campaign, employee, rid)
+
+    # 6) GoPhish retries a webhook it thinks failed, and the sync pulls the
+    #    same timeline: one event, one row (audit M4)
+    if db.query(m.InteractionEvent).filter_by(
+            tenant_id=tenant_id, campaign_id=campaign.id, employee_id=employee.id,
+            event_type=m.EventType(event_type), occurred_at=occurred_at).first():
+        log.info("gophish webhook duplicate ignored: tenant=%s campaign=%s employee=%s "
+                 "event=%s at=%s", tenant_id, campaign.id, employee.id, event_type,
+                 occurred_at.isoformat())
+        db.commit()
+        return {"status": "duplicate", "event_type": event_type,
+                "campaign_id": campaign.id, "employee_id": employee.id}
 
     db.add(m.InteractionEvent(
         tenant_id=tenant_id, campaign_id=campaign.id, employee_id=employee.id,

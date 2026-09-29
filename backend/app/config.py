@@ -14,12 +14,26 @@ except ImportError:  # pragma: no cover - dotenv is in requirements
     pass
 
 
+def _optional_bool(name: str) -> bool | None:
+    v = os.getenv(name, "").strip().lower()
+    if v in ("1", "true", "yes"):
+        return True
+    if v in ("0", "false", "no"):
+        return False
+    return None
+
+
 class Settings:
     # SQLite by default; docker-compose.yml overrides with the Postgres URL.
     DATABASE_URL: str = os.getenv(
         "DATABASE_URL",
         "sqlite:///./phishawareness.db",
     )
+    # Postgres connection pool and a per-statement time limit, so one slow
+    # query cannot hold a connection (and its locks) indefinitely. 0 = no limit.
+    DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "5"))
+    DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "10"))
+    DB_STATEMENT_TIMEOUT_MS: int = int(os.getenv("DB_STATEMENT_TIMEOUT_MS", "30000"))
     # JWT / dashboard auth key. Never a hardcoded secret in prod.
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-only-change-me")
     # Encrypts secret columns at rest (webhook_secret, ingest_token,
@@ -29,6 +43,10 @@ class Settings:
     # Never the dev default in production (see encryption_key_is_default()).
     ENCRYPTION_KEY: str = os.getenv(
         "ENCRYPTION_KEY", "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM=")
+    # Previous encryption keys, comma-separated: still accepted for reading
+    # so ENCRYPTION_KEY can be rotated; scripts/rotate_encryption_key.py
+    # re-encrypts everything, after which they can be removed.
+    ENCRYPTION_OLD_KEYS: str = os.getenv("ENCRYPTION_OLD_KEYS", "")
     # HMAC secret for the GoPhish webhook. Empty = signatures not verified (dev).
     GOPHISH_WEBHOOK_SECRET: str = os.getenv("GOPHISH_WEBHOOK_SECRET", "")
     # Spam-guard token for the public beacon endpoint. Empty = accept unsigned (dev).
@@ -36,8 +54,13 @@ class Settings:
     # GoPhish REST API for the read-only results sync (per-tenant overridable in Manage).
     GOPHISH_API_URL: str = os.getenv("GOPHISH_API_URL", "https://127.0.0.1:3333")
     GOPHISH_API_KEY: str = os.getenv("GOPHISH_API_KEY", "")
-    # GoPhish uses a self-signed cert; default off. Set true with a real cert.
-    GOPHISH_VERIFY_TLS: bool = os.getenv("GOPHISH_VERIFY_TLS", "").lower() in ("1", "true", "yes")
+    # Unset: verify GoPhish's certificate on every host but loopback (where
+    # its self-signed admin cert is the norm). 1/0 forces it on/off for all.
+    GOPHISH_VERIFY_TLS: bool | None = _optional_bool("GOPHISH_VERIFY_TLS")
+    # Extra hosts integrations may call (GoPhish, LDAP), comma-separated;
+    # ".example.com" includes subdomains, "*" allows any. Loopback and the
+    # hosts of GOPHISH_API_URL / LDAP_URI are always allowed (audit H8).
+    INTEGRATION_HOST_ALLOWLIST: str = os.getenv("INTEGRATION_HOST_ALLOWLIST", "")
     # Entra ID (Azure AD) sync, client-credentials app. Reads metadata only; per-tenant overridable.
     ENTRA_TENANT_ID: str = os.getenv("ENTRA_TENANT_ID", "")
     ENTRA_CLIENT_ID: str = os.getenv("ENTRA_CLIENT_ID", "")
@@ -47,26 +70,67 @@ class Settings:
     LDAP_BIND_DN: str = os.getenv("LDAP_BIND_DN", "")    # service account DN or UPN
     LDAP_BIND_PASSWORD: str = os.getenv("LDAP_BIND_PASSWORD", "")
     LDAP_BASE_DN: str = os.getenv("LDAP_BASE_DN", "")    # search base, e.g. DC=corp,DC=local
+    # LDAPS certificate checks: unset = on for every host but loopback; an
+    # on-prem AD usually needs its company CA (PEM file) in LDAP_CA_FILE.
+    LDAP_VERIFY_TLS: bool | None = _optional_bool("LDAP_VERIFY_TLS")
+    LDAP_CA_FILE: str = os.getenv("LDAP_CA_FILE", "")
     LDAP_USER_FILTER: str = os.getenv(
         "LDAP_USER_FILTER", "(&(objectClass=user)(objectCategory=person))")
     APP_NAME: str = "AI Phishing Awareness - Risk Scoring Platform"
     ENV: str = os.getenv("ENV", "development")
     # Public URL of THIS backend, for the webhook/beacon links shown in the UI. Override in prod.
     PUBLIC_BASE_URL: str = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000")
+    # Public URL of the operator console. Account links in emails (setup,
+    # invite, reset) always point here - never at an address taken from a
+    # request - and must be https in production.
+    CONSOLE_URL: str = os.getenv("CONSOLE_URL", "http://localhost:5173").strip()
 
     # HRS aggregation: "average" | "peak" | "blend"  (see scoring.engine.score_employee)
     HRS_AGGREGATION: str = os.getenv("HRS_AGGREGATION", "blend")
     HRS_BLEND_ALPHA: float = float(os.getenv("HRS_BLEND_ALPHA", "0.5"))
-    # Skip create_all on startup when using Alembic migrations.
+    # Unset: startup brings the database to the newest migration itself
+    # (app.db.migrate). 1: an operator runs `alembic upgrade head` instead.
     USE_ALEMBIC: bool = os.getenv("USE_ALEMBIC", "").lower() in ("1", "true", "yes")
 
     # --- production hardening ---
     # Allowed browser origins for CORS. Set the deployed frontend origin(s) in prod; never "*".
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-    # Per-IP/minute cap on auth + ingestion. 0 disables (default).
-    RATE_LIMIT_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_PER_MINUTE", "0"))
+    # Per-IP/minute cap on login and the public beacon. Unset: 60 in
+    # production, off elsewhere (audit M14); 0 always disables.
+    RATE_LIMIT_PER_MINUTE: int | None = (
+        int(os.environ["RATE_LIMIT_PER_MINUTE"]) if os.getenv("RATE_LIMIT_PER_MINUTE") else None)
     # Max upload size (MB) for CSV import; guards against memory exhaustion.
     MAX_UPLOAD_MB: int = int(os.getenv("MAX_UPLOAD_MB", "10"))
+
+    # --- account passwords (app/accounts/passwords.py) ---
+    # hibp: also ask Have I Been Pwned (only the first 5 characters of the
+    # password's SHA-1 leave the server; if it cannot be reached, the
+    # bundled list alone decides) | local: the bundled list only, never call
+    # out (offline installs). Anything else means hibp, with a warning.
+    PASSWORD_BREACH_CHECK: str = os.getenv("PASSWORD_BREACH_CHECK", "hibp").strip().lower()
+
+    # --- account email (app/mail) ---
+    # Setup/invite/reset links and security notices to PhishAwareness's own
+    # users - never simulations (GoPhish sends those). Without SMTP_HOST,
+    # development saves each message as an .eml file in MAIL_OUTBOX_DIR
+    # (viewer: /dev/outbox on this machine) and production sends nothing.
+    SMTP_HOST: str = os.getenv("SMTP_HOST", "").strip()
+    # starttls (port 587) | ssl (implicit TLS, 465) | none (25; only for a
+    # relay on this machine - account links must not cross a network in clear)
+    SMTP_TLS: str = os.getenv("SMTP_TLS", "starttls").strip().lower()
+    SMTP_PORT: int | None = int(os.environ["SMTP_PORT"]) if os.getenv("SMTP_PORT") else None
+    # The server's certificate is always verified; an internal relay signed
+    # by a company CA needs that CA (PEM file) here.
+    SMTP_CA_FILE: str = os.getenv("SMTP_CA_FILE", "")
+    SMTP_USER: str = os.getenv("SMTP_USER", "")
+    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
+    # One sender address, optionally with a name: "PhishAwareness <no-reply@corp.com>"
+    SMTP_FROM: str = os.getenv("SMTP_FROM", "").strip()
+    MAIL_OUTBOX_DIR: str = os.getenv(
+        "MAIL_OUTBOX_DIR", str(Path(__file__).resolve().parents[1] / "mail_outbox"))
+    # The outbox viewer (/dev/outbox) is off unless switched on here, and
+    # even then answers only in development, to a browser on this machine.
+    DEV_OUTBOX_VIEWER: bool = os.getenv("DEV_OUTBOX_VIEWER", "").lower() in ("1", "true", "yes")
 
     _DEV_SECRET = "dev-only-change-me"
     _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
@@ -81,7 +145,18 @@ class Settings:
         return self.ENCRYPTION_KEY == self._DEV_ENCRYPTION_KEY
 
     def is_production(self) -> bool:
-        return self.ENV.lower() in ("production", "prod")
+        return self.ENV.strip().lower() in ("production", "prod")
+
+    def is_development(self) -> bool:
+        """An explicitly named development environment. Development-only
+        conveniences that expose data (the mail outbox and its viewer) use
+        this allow-list, so "staging" or a typo never switches them on."""
+        return self.ENV.strip().lower() in ("development", "dev", "local", "test")
+
+    def rate_limit(self) -> int:
+        if self.RATE_LIMIT_PER_MINUTE is not None:
+            return self.RATE_LIMIT_PER_MINUTE
+        return 60 if self.is_production() else 0
 
 
 settings = Settings()

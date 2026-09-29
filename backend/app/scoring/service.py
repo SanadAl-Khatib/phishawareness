@@ -5,33 +5,48 @@ calling the pure engine. Keeps the engine free of I/O concerns.
 
 from __future__ import annotations
 
+import logging
+from bisect import bisect_right
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
+from app.config import settings
 from app.scoring.engine import (
-    Event, CampaignContext, CampaignScore, EmployeeScore,
-    score_campaign, score_employee,
+    CampaignContext,
+    CampaignScore,
+    EmployeeScore,
+    Event,
+    score_campaign,
+    score_employee,
 )
+from app.timeutil import as_utc
+
+log = logging.getLogger(__name__)
+
+VALID_AGGREGATIONS = ("average", "peak", "blend")
 
 
 def _agg() -> str:
-    try:
-        from app.config import settings
-        return settings.HRS_AGGREGATION
-    except Exception:
-        return "average"
+    """The server default HRS_AGGREGATION. A value that isn't one of the
+    three is reported and the documented default used - it used to be
+    passed on unchecked, behind a catch-all that fell back to a different
+    default (audit L4)."""
+    agg = (settings.HRS_AGGREGATION or "").strip().lower()
+    if agg not in VALID_AGGREGATIONS:
+        log.warning("HRS_AGGREGATION=%r is not one of %s; using 'blend'",
+                    settings.HRS_AGGREGATION, ", ".join(VALID_AGGREGATIONS))
+        return "blend"
+    return agg
 
 
 def _alpha() -> float:
-    try:
-        from app.config import settings
-        return settings.HRS_BLEND_ALPHA
-    except Exception:
-        return 0.5
-
-
-VALID_AGGREGATIONS = ("average", "peak", "blend")
+    alpha = float(settings.HRS_BLEND_ALPHA)
+    if not 0.0 <= alpha <= 1.0:
+        log.warning("HRS_BLEND_ALPHA=%s is outside 0..1; clamped", alpha)
+        return min(max(alpha, 0.0), 1.0)
+    return alpha
 
 
 def resolve_scoring_settings(tenant=None) -> tuple[str, float]:
@@ -96,6 +111,86 @@ def score_synthetic(dataset, as_of: Optional[datetime] = None):
     return employee_scores, campaign_scores
 
 
+@dataclass
+class TenantScoringInputs:
+    """Everything scoring reads for one tenant, loaded once. A trend scores
+    the same data at many dates; it used to re-read and re-score the whole
+    tenant for every point (audit H17).
+
+    `groups` maps (employee_id, campaign_id) to the campaign as that person
+    is scored on it and their events, oldest first (UTC); the groups keep
+    the order the rows were read in."""
+    aggregation: str
+    blend_alpha: float
+    employees: list
+    groups: dict[tuple[str, str], tuple[CampaignContext, list[Event]]]
+    _campaign_scores: dict = field(default_factory=dict, repr=False)
+    _times: dict = field(default_factory=dict, repr=False)
+
+    def _campaign_score(self, key: tuple[str, str],
+                        until: Optional[datetime]) -> Optional[CampaignScore]:
+        """The campaign scored on the events that had happened by `until`
+        (all of them when None); None if there were none yet."""
+        ctx, events = self.groups[key]
+        if until is None:
+            n = len(events)
+        else:
+            times = self._times.get(key)
+            if times is None:
+                times = self._times[key] = [e.occurred_at for e in events]
+            n = bisect_right(times, until)
+        if not n:
+            return None
+        # a campaign's score doesn't depend on the date it is looked at from
+        # (only its weight in the HRS does), so each is computed once per
+        # set of events - which, oldest first, is always a prefix
+        cs = self._campaign_scores.get((key, n))
+        if cs is None:
+            cs = self._campaign_scores[(key, n)] = score_campaign(events[:n], ctx)
+        return cs
+
+    def score(self, as_of: Optional[datetime] = None,
+              until: Optional[datetime] = None):
+        """(employee_scores, campaign_scores) as of `as_of` - see
+        score_tenant_from_db. `until` keeps only the events that had
+        happened by then - a trend point must not count a later campaign
+        (N4); the stored scores use every event."""
+        from app.scoring.engine import band_for
+        as_of = as_of or datetime.now(timezone.utc)
+        until = as_utc(until)
+
+        per_employee: dict[str, list[CampaignScore]] = defaultdict(list)
+        campaign_scores: list[tuple[str, CampaignScore]] = []
+        for key in self.groups:
+            cs = self._campaign_score(key, until)
+            if cs is None:
+                continue
+            per_employee[key[0]].append(cs)
+            campaign_scores.append((key[0], cs))
+
+        employee_scores: dict[str, EmployeeScore] = {}
+        for emp in self.employees:
+            sl = emp.seniority_level.value if getattr(emp, "seniority_level", None) \
+                and hasattr(emp.seniority_level, "value") else emp.seniority_level
+            employee_scores[emp.id] = score_employee(
+                per_employee.get(emp.id, []), seniority_level=sl, as_of=as_of,
+                aggregation=self.aggregation, blend_alpha=self.blend_alpha)
+
+        # Apply any per-employee baseline floor written by the remediation
+        # portal (e.g. a new hire held at Moderate after onboarding). The
+        # floor only ever raises a score, never lowers it, and is superseded
+        # once real behaviour produces a higher HRS.
+        for emp in self.employees:
+            es = employee_scores.get(emp.id)
+            floor = getattr(emp, "risk_floor", None)
+            if es is not None and floor and es.hrs < float(floor):
+                es.hrs = round(float(floor), 1)
+                es.hrs_band = band_for(es.hrs)
+                es.org_risk = round(es.hrs * es.role_sensitivity, 1)
+
+        return employee_scores, campaign_scores
+
+
 def score_tenant_from_db(session, tenant_id: str,
                          as_of: Optional[datetime] = None):
     """Score a tenant's employees from persisted InteractionEvent rows.
@@ -103,22 +198,48 @@ def score_tenant_from_db(session, tenant_id: str,
     Uses each target's `assigned_vector` and `effective_tier` so 'mixed'
     campaigns and Tier-3 fallbacks are scored on the concrete vector/tier.
     """
+    return load_tenant_inputs(session, tenant_id).score(as_of)
+
+
+def load_tenant_inputs(session, tenant_id: str, employee_ids=None) -> TenantScoringInputs:
+    """Read what scoring needs for one tenant (five queries, whatever the
+    number of dates it is then scored at).
+
+    `employee_ids` (a list of ids, or a SELECT of them) loads only those
+    people: each person is scored on their own, and a trend shows one
+    person or the caller's department (database review)."""
     from app.db.models import (
-        InteractionEvent, Campaign, CampaignTarget, Employee, Tenant,
+        Campaign,
+        CampaignTarget,
+        Employee,
+        InteractionEvent,
+        Tenant,
     )
-    as_of = as_of or datetime.now(timezone.utc)
+    from app.integrations.recipients import concrete_vector, effective_tier, is_mixed
 
     tenant = session.query(Tenant).filter_by(id=tenant_id).first()
     agg, alpha = resolve_scoring_settings(tenant)
 
     campaigns = {c.id: c for c in
                  session.query(Campaign).filter_by(tenant_id=tenant_id).all()}
+    def only(q, column):
+        return q if employee_ids is None else q.filter(column.in_(employee_ids))
+
     targets = {(t.campaign_id, t.employee_id): t for t in
-               session.query(CampaignTarget).filter_by(tenant_id=tenant_id).all()}
-    employees = session.query(Employee).filter_by(tenant_id=tenant_id).all()
+               only(session.query(CampaignTarget).filter_by(tenant_id=tenant_id),
+                    CampaignTarget.employee_id).all()}
+    # Departed people (audit M6) keep their events but drop out of scoring,
+    # and so out of every dashboard and the portal's feed.
+    employees = only(session.query(Employee).filter_by(tenant_id=tenant_id, active=True),
+                     Employee.id).all()
+    employees_by_id = {e.id: e for e in employees}
 
     grouped: dict[tuple[str, str], list[Event]] = defaultdict(list)
-    rows = session.query(InteractionEvent).filter_by(tenant_id=tenant_id).all()
+    # only the columns scoring reads - not whole rows with their metadata
+    ev = InteractionEvent
+    rows = only(session.query(ev.employee_id, ev.campaign_id, ev.event_type, ev.value,
+                              ev.breached, ev.occurred_at)
+                .filter(ev.tenant_id == tenant_id), ev.employee_id).all()
     for r in rows:
         grouped[(r.employee_id, r.campaign_id)].append(
             Event(event_type=r.event_type.value if hasattr(r.event_type, "value")
@@ -126,45 +247,29 @@ def score_tenant_from_db(session, tenant_id: str,
                   value=r.value, breached=r.breached, occurred_at=r.occurred_at)
         )
 
-    per_employee: dict[str, list[CampaignScore]] = defaultdict(list)
-    campaign_scores: list[tuple[str, CampaignScore]] = []
-
+    groups: dict[tuple[str, str], tuple[CampaignContext, list[Event]]] = {}
     for (emp_id, cid), events in grouped.items():
+        # oldest first; a campaign's score doesn't depend on event order
+        events.sort(key=lambda e: e.occurred_at)
         tgt = targets.get((cid, emp_id))
         camp = campaigns.get(cid)
-        if camp is None:
+        if camp is None or emp_id not in employees_by_id:
             continue
-        if tgt is not None:
-            vector = tgt.assigned_vector.value if hasattr(tgt.assigned_vector, "value") else tgt.assigned_vector
-            eff_tier = tgt.effective_tier
+        # Score the campaign as it is NOW - an edit in Manage (the sync links
+        # campaigns with default tier/vector to refine there) or a manager
+        # added to the roster must reach the score. A target's own vector only
+        # matters for a synthetic "mixed" campaign, where it is the per-person
+        # draw; a real campaign is never scored as "mixed".
+        emp = employees_by_id.get(emp_id)
+        if tgt is not None and is_mixed(camp.attack_vector) and not camp.external_ref:
+            vector = (tgt.assigned_vector.value if hasattr(tgt.assigned_vector, "value")
+                      else tgt.assigned_vector)
         else:
-            vector = camp.attack_vector.value if hasattr(camp.attack_vector, "value") else camp.attack_vector
-            eff_tier = camp.tier
+            vector = concrete_vector(camp.attack_vector).value
+        eff_tier = effective_tier(camp.tier, emp) if emp is not None else camp.tier
         ctx = CampaignContext(campaign_id=cid, tier=eff_tier, vector=vector,
                               campaign_date=camp.created_at)
-        cs = score_campaign(events, ctx)
-        per_employee[emp_id].append(cs)
-        campaign_scores.append((emp_id, cs))
+        groups[(emp_id, cid)] = (ctx, events)
 
-    employee_scores: dict[str, EmployeeScore] = {}
-    for emp in employees:
-        sl = emp.seniority_level.value if getattr(emp, "seniority_level", None) \
-            and hasattr(emp.seniority_level, "value") else emp.seniority_level
-        employee_scores[emp.id] = score_employee(
-            per_employee.get(emp.id, []), seniority_level=sl, as_of=as_of,
-            aggregation=agg, blend_alpha=alpha)
-
-    # Apply any per-employee baseline floor written by the remediation portal
-    # (e.g. a new hire held at Moderate after onboarding). The floor only ever
-    # raises a score, never lowers it, and is superseded once real behaviour
-    # produces a higher HRS.
-    from app.scoring.engine import _band_for
-    for emp in employees:
-        es = employee_scores.get(emp.id)
-        floor = getattr(emp, "risk_floor", None)
-        if es is not None and floor and es.hrs < float(floor):
-            es.hrs = round(float(floor), 1)
-            es.hrs_band = _band_for(es.hrs)
-            es.org_risk = round(es.hrs * es.role_sensitivity, 1)
-
-    return employee_scores, campaign_scores
+    return TenantScoringInputs(aggregation=agg, blend_alpha=alpha,
+                               employees=employees, groups=groups)

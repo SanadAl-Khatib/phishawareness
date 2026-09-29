@@ -1,0 +1,14 @@
+# Keeps the pinned CI actions (commit SHAs) and the console's npm lock
+# current (audit M11). The Python locks are regenerated with uv (command in
+# each requirements.in) and pip-audit in CI flags known vulnerabilities.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: "/frontend"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

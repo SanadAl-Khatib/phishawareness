@@ -10,6 +10,7 @@ trivially bypassed by odd markup.
 """
 from __future__ import annotations
 
+import re
 from html import escape
 from html.parser import HTMLParser
 
@@ -25,7 +26,13 @@ _SELF_CLOSING = {"br", "hr"}
 def _safe_href(v: str | None) -> str | None:
     v = (v or "").strip()
     low = v.lower()
-    if low.startswith(("http://", "https://", "mailto:")) or v.startswith("/"):
+    if low.startswith(("http://", "https://", "mailto:")):
+        return v
+    # A site-relative path only: "//host" and "/\host" - also split by the
+    # tabs and newlines browsers ignore inside a URL - lead to another host
+    # (audit L1).
+    squeezed = re.sub(r"[\x00-\x20]", "", v)
+    if squeezed.startswith("/") and squeezed[1:2] not in ("/", "\\"):
         return v
     return None
 
@@ -77,3 +84,38 @@ def sanitize_html(html: str, max_len: int = 100_000) -> str:
     except Exception:
         return escape(html[:max_len])
     return "".join(p.out)
+
+
+_VIDEO_HOSTS = ("www.youtube.com", "youtube.com", "www.youtube-nocookie.com",
+                "player.vimeo.com")
+_EMBED_PATHS = {"www.youtube.com": "/embed/", "youtube.com": "/embed/",
+                "www.youtube-nocookie.com": "/embed/", "player.vimeo.com": "/video/"}
+
+
+def video_hosts() -> tuple[str, ...]:
+    """Hosts a lesson may embed video from: YouTube, Vimeo and any listed in
+    PORTAL_VIDEO_EMBED_HOSTS. The CSP's frame-src is built from the same list."""
+    from app.config import settings
+    extra = [h.strip().lower() for h in (settings.VIDEO_EMBED_HOSTS or "").split(",")]
+    return _VIDEO_HOSTS + tuple(h for h in extra if h)
+
+
+def safe_video_embed(url: str | None) -> str | None:
+    """The embed URL if it is https on a known video host, else None - any
+    https page used to be embeddable in a lesson (audit L2)."""
+    from urllib.parse import urlsplit
+    url = (url or "").strip()
+    # parsed the way a browser would: a backslash counts as "/", and user
+    # info ("x@host") can hide the real host from a Python parser
+    if "\\" in url or "@" in url:
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    if parts.scheme.lower() != "https" or host not in video_hosts():
+        return None
+    if host in _EMBED_PATHS and not parts.path.startswith(_EMBED_PATHS[host]):
+        return None                       # a player, not an arbitrary page
+    return url

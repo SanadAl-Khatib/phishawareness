@@ -1,0 +1,25 @@
+# Line endings: store LF in the repo and check text files out as LF on every
+# platform, so tools that write LF (editors, generators, CI) never leave
+# phantom "modified" files behind on Windows checkouts.
+* text=auto eol=lf
+
+# Windows scripts must keep CRLF - cmd.exe mis-parses labels/goto in LF .bat files.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary deliverables and assets - never diffed or converted.
+*.pdf  binary
+*.docx binary
+*.pptx binary
+*.xlsx binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.db   binary
+*.gz   binary

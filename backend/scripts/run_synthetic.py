@@ -16,9 +16,9 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, ".")
 
-from app.synthetic import generate_dataset
-from app.scoring.service import score_synthetic
 from app.scoring import constants as C
+from app.scoring.service import score_synthetic
+from app.synthetic import generate_dataset
 
 
 def bar(n: int, width: int = 1) -> str:

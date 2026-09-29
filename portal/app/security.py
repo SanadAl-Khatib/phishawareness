@@ -17,9 +17,9 @@ from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
+from app import models as m
 from app.config import settings
 from app.db import get_db
-from app import models as m
 
 _ALG = "HS256"
 _ROUNDS = 200_000
@@ -68,7 +68,7 @@ def _decode(token: str) -> dict:
         return jwt.decode(token, settings.SECRET_KEY, algorithms=[_ALG],
                           options={"require": ["exp"]})
     except Exception:
-        raise HTTPException(401, "invalid or expired token")
+        raise HTTPException(401, "invalid or expired token") from None
 
 
 bearer = OAuth2PasswordBearer(tokenUrl="/api/portal/auth/login", auto_error=False)
@@ -84,6 +84,16 @@ def current_employee(token: str = Depends(bearer),
     user = db.query(m.PortalUser).filter_by(id=data.get("sub")).first()
     if not user:
         raise HTTPException(401, "user not found")
+    if user.confirmed_at is None:        # made before 5c, never confirmed (Q1)
+        raise HTTPException(401, "this account must confirm its address - sign in again")
+    # A token from before the address was proven belongs to whoever held the
+    # account then - maybe the person who registered a colleague's address
+    # (H3): it never works again (review S1). Whole seconds, like the token.
+    if int(data.get("iat") or 0) < int(user.confirmed_at.timestamp()):
+        raise HTTPException(401, "this session ended when the account was confirmed - "
+                                 "sign in again")
+    if user.status == "departed":        # left the organisation (M6)
+        raise HTTPException(403, "this account is closed")
     return user
 
 
@@ -94,3 +104,16 @@ def current_admin(token: str = Depends(bearer)) -> dict:
     if data.get("kind") != "admin":
         raise HTTPException(403, "admin session required")
     return data
+
+
+_ORG_ADMIN_ROLES = ("super_admin", "org_admin")
+
+
+def current_org_admin(admin: dict = Depends(current_admin)) -> dict:
+    """Portal configuration (the backend connection and its service token,
+    the ticketing webhook) and publishing content are for organisation
+    admins, as in PhishAwareness itself - an operator runs remediation but
+    does not configure the portal (audit H6)."""
+    if admin.get("role") not in _ORG_ADMIN_ROLES:
+        raise HTTPException(403, "organisation administrators only")
+    return admin

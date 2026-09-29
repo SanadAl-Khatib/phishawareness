@@ -7,6 +7,7 @@ Settings screen (stored in the DB) - these are the boot defaults / fallback.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 
 def _b(v: str) -> bool:
@@ -30,6 +31,9 @@ class Settings:
     #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     ENCRYPTION_KEY = os.getenv(
         "PORTAL_ENCRYPTION_KEY", "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM=")
+    # Previous keys, comma-separated: still readable so the key can be
+    # rotated; scripts/rotate_encryption_key.py re-encrypts (audit H16).
+    ENCRYPTION_OLD_KEYS = os.getenv("PORTAL_ENCRYPTION_OLD_KEYS", "")
 
     # PhishAwareness REST connection (boot defaults; overridable in Settings).
     PA_BASE_URL = os.getenv("PA_BASE_URL", "http://127.0.0.1:8000")
@@ -52,19 +56,74 @@ class Settings:
     AUTO_SYNC_SECONDS = int(os.getenv("PORTAL_AUTO_SYNC_SECONDS", "0"))
 
     ENV = os.getenv("PORTAL_ENV", os.getenv("ENV", "development"))
+    # Public URL of THIS portal (its single-page app). Account links in
+    # emails (activation, password reset) always point here - never at an
+    # address taken from a request - and must be https outside development.
+    PORTAL_URL = os.getenv("PORTAL_URL", "http://localhost:8100").strip()
+
+    # --- passwords (app/accounts/passwords.py) ---
+    # hibp: also ask Have I Been Pwned (only the first 5 characters of the
+    # password's SHA-1 leave the server; if it cannot be reached, the bundled
+    # list alone decides) | local: the bundled list only, never call out.
+    # Anything else means hibp, with a warning.
+    PASSWORD_BREACH_CHECK = os.getenv("PORTAL_PASSWORD_BREACH_CHECK", "hibp").strip().lower()
+
+    # --- account email (app/mail) - the portal's OWN settings (decision E),
+    # never the backend's SMTP_*. Activation/reset links and security notices
+    # to employees. Without PORTAL_SMTP_HOST, development saves each message
+    # as an .eml file in MAIL_OUTBOX_DIR (viewer: /dev/outbox on this machine)
+    # and production sends nothing.
+    SMTP_HOST = os.getenv("PORTAL_SMTP_HOST", "").strip()
+    # starttls (port 587) | ssl (implicit TLS, 465) | none (25; only for a
+    # relay on this machine - account links must not cross a network in clear)
+    SMTP_TLS = os.getenv("PORTAL_SMTP_TLS", "starttls").strip().lower()
+    SMTP_PORT = int(os.environ["PORTAL_SMTP_PORT"]) if os.getenv("PORTAL_SMTP_PORT") else None
+    # The server's certificate is always verified; an internal relay signed
+    # by a company CA needs that CA (PEM file) here.
+    SMTP_CA_FILE = os.getenv("PORTAL_SMTP_CA_FILE", "")
+    SMTP_USER = os.getenv("PORTAL_SMTP_USER", "")
+    SMTP_PASSWORD = os.getenv("PORTAL_SMTP_PASSWORD", "")
+    # One sender address, optionally with a name: "Awareness Portal <no-reply@corp.com>"
+    SMTP_FROM = os.getenv("PORTAL_SMTP_FROM", "").strip()
+    MAIL_OUTBOX_DIR = os.getenv(
+        "PORTAL_MAIL_OUTBOX_DIR", str(Path(__file__).resolve().parents[1] / "mail_outbox"))
+    # The outbox viewer (/dev/outbox) is off unless switched on here, and even
+    # then answers only in development, to a browser on this machine.
+    DEV_OUTBOX_VIEWER = _b(os.getenv("PORTAL_DEV_OUTBOX_VIEWER", ""))
+
     # The SPA is served same-origin, so cross-origin access is OFF by default
     # ("" -> no cross-origin allowed). Set an explicit origin list, or "*", to
     # open it up. "*" is refused in production.
     CORS_ORIGINS = os.getenv("PORTAL_CORS_ORIGINS", "")
     # Per-IP request cap per minute on the auth endpoints (0 = disabled;
     # set e.g. 30 in production to blunt credential brute-forcing).
-    RATE_LIMIT_PER_MINUTE = int(os.getenv("PORTAL_RATE_LIMIT_PER_MINUTE", "0"))
+    # Requests/minute: sign-in per address; lesson heartbeats + exam answers
+    # per person. Unset = 60 in production, off elsewhere; 0 disables (M14).
+    RATE_LIMIT_PER_MINUTE = (int(os.environ["PORTAL_RATE_LIMIT_PER_MINUTE"])
+                             if os.getenv("PORTAL_RATE_LIMIT_PER_MINUTE") else None)
+    # Internal hosts the ticketing webhook may reach (public ones always
+    # may): comma-separated names, ".zone" includes subdomains (audit H8).
+    TICKET_HOST_ALLOWLIST = os.getenv("PORTAL_TICKET_HOST_ALLOWLIST", "")
+    # Hosts training videos may be embedded from, besides YouTube and Vimeo
+    # (comma-separated, https only) - audit L2.
+    VIDEO_EMBED_HOSTS = os.getenv("PORTAL_VIDEO_EMBED_HOSTS", "")
 
     _DEV_SECRET = "dev-portal-secret-change-me"
     _DEV_ENCRYPTION_KEY = "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM="
 
     def is_production(self) -> bool:
-        return (self.ENV or "").lower() in ("production", "prod")
+        return (self.ENV or "").strip().lower() in ("production", "prod")
+
+    def is_development(self) -> bool:
+        """An explicitly named development environment. Development-only
+        conveniences that expose data (the mail outbox and its viewer) use
+        this allow-list, so "staging" or a typo never switches them on."""
+        return (self.ENV or "").strip().lower() in ("development", "dev", "local", "test")
+
+    def rate_limit(self) -> int:
+        if self.RATE_LIMIT_PER_MINUTE is not None:
+            return self.RATE_LIMIT_PER_MINUTE
+        return 60 if self.is_production() else 0
 
     def secret_is_default(self) -> bool:
         return self.SECRET_KEY == self._DEV_SECRET

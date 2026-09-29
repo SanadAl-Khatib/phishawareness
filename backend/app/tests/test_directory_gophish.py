@@ -17,17 +17,19 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.integrations import entra as entra_mod  # noqa: E402
 from app.integrations import gophish_admin as gpa_mod  # noqa: E402
 from app.integrations import gophish_sync as gp_sync_mod  # noqa: E402
 from app.integrations import ldap_dir as ldap_mod  # noqa: E402
+from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -36,15 +38,35 @@ def client():
     return TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def any_integration_host(monkeypatch):
+    """These tests are about the integrations, not the host allowlist
+    (test_outbound.py covers that): allow the example hosts they use."""
+    from app.config import settings
+    from app.integrations import outbound
+    monkeypatch.setattr(settings, "INTEGRATION_HOST_ALLOWLIST", "*")
+    monkeypatch.setattr(outbound, "_addresses", lambda host: set())   # no DNS in tests
+
+
 def _seed(client, **kw):
-    return client.post("/api/v1/seed/synthetic",
+    return client.post("/api/v1/seed/synthetic", headers=seed_headers(),
                        json={"n_employees": 12, "n_campaigns": 2, "seed": 3, **kw}).json()
 
 
+def _own_gophish(tid, key="tenant-gp-key"):
+    """Give the tenant its own GoPhish key: every module test seeds another
+    tenant, and the server-wide connection is off once there are two (C4)."""
+    from sqlalchemy.orm import Session
+
+    from app.db import models as m
+    with Session(base.engine) as s:
+        s.get(m.Tenant, tid).gophish_api_key = key
+        s.commit()
+
+
 def _tok(client, body, role):
-    u = next(u for u in body["demo_users"] if u["role"] == role)
-    return client.post("/api/v1/auth/login",
-                       data={"username": u["email"], "password": u["password"]}).json()["access_token"]
+    u = make_user(body["tenant_id"], role)
+    return login(client, u)
 
 
 def _A(t):
@@ -215,6 +237,7 @@ def test_entra_rejects_untrusted_nextlink(monkeypatch):
 def test_gophish_pickers_and_group_from_roster(client, monkeypatch):
     body = _seed(client)
     tid = body["tenant_id"]
+    _own_gophish(tid)
     op = _tok(client, body, "operator")
     m = f"/api/v1/tenants/{tid}/manage"
     fake, calls = make_fake_gp()
@@ -222,8 +245,10 @@ def test_gophish_pickers_and_group_from_roster(client, monkeypatch):
 
     pages = client.get(f"{m}/integration/gophish/pages", headers=_A(op)).json()
     assert any(p["name"] == "Login Clone" and p["capture_passwords"] for p in pages)
-    assert client.get(f"{m}/integration/gophish/templates", headers=_A(op)).json()[0]["name"] == "IT Password Reset"
-    assert client.get(f"{m}/integration/gophish/smtp", headers=_A(op)).json()[0]["from_address"] == "it@acme.io"
+    templates = client.get(f"{m}/integration/gophish/templates", headers=_A(op)).json()
+    assert templates[0]["name"] == "IT Password Reset"
+    smtp = client.get(f"{m}/integration/gophish/smtp", headers=_A(op)).json()
+    assert smtp[0]["from_address"] == "it@acme.io"
 
     r = client.post(f"{m}/integration/gophish/groups/from-roster", headers=_A(op),
                     json={"name": "All Staff"})
@@ -253,6 +278,7 @@ def test_gophish_launch_requires_authorization(client, monkeypatch):
 def test_gophish_launch_links_and_warns(client, monkeypatch):
     body = _seed(client)
     tid = body["tenant_id"]
+    _own_gophish(tid)
     op = _tok(client, body, "operator")
     viewer = _tok(client, body, "dept_viewer")
     m = f"/api/v1/tenants/{tid}/manage"
@@ -290,6 +316,12 @@ def test_gophish_complete_and_delete_rbac(client, monkeypatch):
     m = f"/api/v1/tenants/{tid}/manage"
     fake, calls = make_fake_gp()
     monkeypatch.setattr(gpa_mod, "_request", fake)
+    _own_gophish(tid)
+    # complete/delete act only on a campaign this tenant linked (C4)
+    assert client.post(f"{m}/integration/gophish/campaigns/launch", headers=_A(op), json={
+        "name": "Q4", "template": "IT Password Reset", "page": "Safe Landing",
+        "smtp": "Sim SMTP", "group": "All Staff", "url": "http://sim.acme.io",
+        "authorized": True}).json()["gophish_id"] == "1234"
 
     assert client.post(f"{m}/integration/gophish/campaigns/1234/complete",
                        headers=_A(op)).status_code == 200

@@ -12,7 +12,7 @@ if not exist "%PYEXE%" (
 
 REM ensure the portal's deps are in the shared venv (idempotent + quick)
 echo [i] Checking portal dependencies...
-"%PYEXE%" -m pip install --disable-pip-version-check -q -r requirements.txt
+"%PYEXE%" -m pip install --disable-pip-version-check -q --require-hashes -r requirements.txt
 
 REM connection + automation defaults (all overridable in the app Settings screen)
 if "%PA_BASE_URL%"=="" set "PA_BASE_URL=http://127.0.0.1:8000"

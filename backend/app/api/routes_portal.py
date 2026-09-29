@@ -5,7 +5,7 @@ Remediation Portal uses to sync with PhishAwareness over REST.
 The remediation portal is an independent service (its own database, its own
 employee logins). It authenticates here with a per-tenant SERVICE TOKEN
 (header X-Portal-Token, see require_portal_token below) scoped to exactly
-this router's 5 endpoints - not the full operator/admin JWT the human
+this router's 4 endpoints - not the full operator/admin JWT the human
 console uses. Previously the portal held a real operator/admin login and
 authenticated the same way a human does, which meant a leaked portal
 credential carried the full operator blast radius (campaign launch, roster,
@@ -15,6 +15,11 @@ user management), not just this narrow signal surface. It then:
   * raises / clears the "needs in-person awareness" mark when a user is
     stuck High/Critical for too long (which the org's ticketing system
     then picks up).
+
+It never adds anyone to the roster (Phase 5c, audit H3: the old
+`POST .../employees/ensure` created a record for any address the portal's
+sign-up was given - roster pollution); the roster comes from the console,
+CSV import and the directory syncs only.
 
 Everything here is metadata and scoring signals only - no lure content and
 no credentials ever cross this boundary. Tenant scoping is structural: the
@@ -32,14 +37,13 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.db.base import get_db
 from app.db import models as m
-from app.scoring.service import score_tenant_from_db
+from app.db.base import get_db
+from app.db.maintenance import normalise_email
 from app.scoring.persist import persist_scores
+from app.scoring.service import score_tenant_from_db
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
-
-_SENIORITY = ("Staff", "Manager", "Director", "Exec")
 
 # Audit-log actor for every write this router makes: a fixed, recognisable
 # machine identity, matching the "gophish-webhook" / "landing-beacon"
@@ -78,9 +82,12 @@ def _signal(db, tenant_id: str, e) -> dict:
     score row (0 / Low before the first campaign is scored)."""
     row = (db.query(m.EmployeeScoreRow)
            .filter_by(tenant_id=tenant_id, employee_id=e.id).first())
+    tenant = db.get(m.Tenant, tenant_id)      # the session's identity map: one query a list
     return {
         "employee_id": e.id,
         "email": e.email,
+        # the portal's password rule "not the organisation's name" (5c review RF15)
+        "organisation": tenant.name if tenant is not None else None,
         "full_name": e.full_name,
         "department": e.department,
         "job_title": e.job_title,
@@ -92,6 +99,9 @@ def _signal(db, tenant_id: str, e) -> dict:
         "campaigns_scored": row.campaigns_scored if row else 0,
         "risk_floor": e.risk_floor,
         "needs_inperson_awareness": bool(e.needs_inperson_awareness),
+        # False once the person left (M6): their score is no longer kept, so
+        # the portal must not read the 0 / Low above as "safe"
+        "active": bool(e.active),
         "inperson_reason": e.inperson_reason,
         "inperson_since": e.inperson_since.isoformat() if e.inperson_since else None,
     }
@@ -108,12 +118,9 @@ class InPersonFlagIn(BaseModel):
     reason: str | None = Field(default=None, max_length=300)
 
 
-class EnsureEmployeeIn(BaseModel):
-    email: str
-    full_name: str
-    department: str = "Unassigned"
-    job_title: str = "Employee"
-    seniority_level: str | None = None
+def _employee_by_email(db, tenant_id: str, email: str):
+    """The roster record for a (normalised) email - the portal's join key."""
+    return db.query(m.Employee).filter_by(tenant_id=tenant_id, email=email).first()
 
 
 # --- read: current signals ----------------------------------------------
@@ -122,7 +129,7 @@ def portal_list_employees(tenant_id: str, db: Session = Depends(get_db),
                           tenant: m.Tenant = Depends(require_portal_token)):
     """Every employee's current score + portal marks. The portal's periodic
     pull to decide who needs remediation."""
-    emps = db.query(m.Employee).filter_by(tenant_id=tenant_id).all()
+    emps = db.query(m.Employee).filter_by(tenant_id=tenant_id, active=True).all()   # M6
     return [_signal(db, tenant_id, e) for e in emps]
 
 
@@ -131,42 +138,10 @@ def portal_employee_by_email(tenant_id: str, email: str = Query(...),
                              db: Session = Depends(get_db),
                              tenant: m.Tenant = Depends(require_portal_token)):
     """One employee's signal, looked up by email (the portal's join key)."""
-    e = (db.query(m.Employee)
-         .filter_by(tenant_id=tenant_id, email=email).first())
+    e = _employee_by_email(db, tenant_id, normalise_email(email))
     if not e:
         raise HTTPException(404, "employee not found")
     return _signal(db, tenant_id, e)
-
-
-# --- write: ensure a record exists --------------------------------------
-@router.post("/employees/ensure")
-def portal_ensure_employee(tenant_id: str, body: EnsureEmployeeIn,
-                           db: Session = Depends(get_db),
-                           tenant: m.Tenant = Depends(require_portal_token)):
-    """Find-or-create an employee by email so the portal can push a baseline
-    on first sign-up even if HR hasn't loaded the roster yet. Idempotent:
-    returns the existing record (created=false) when the email is known."""
-    e = (db.query(m.Employee)
-         .filter_by(tenant_id=tenant_id, email=body.email).first())
-    created = False
-    if not e:
-        sl = body.seniority_level if body.seniority_level in _SENIORITY else None
-        e = m.Employee(
-            tenant_id=tenant_id, email=body.email,
-            full_name=body.full_name or body.email,
-            department=body.department or "Unassigned",
-            job_title=body.job_title or "Employee",
-            seniority_level=sl,
-        )
-        db.add(e)
-        _audit(db, tenant_id, "portal_ensure_employee",
-               {"email": body.email, "created": True})
-        db.commit()
-        db.refresh(e)
-        created = True
-    out = _signal(db, tenant_id, e)
-    out["created"] = created
-    return out
 
 
 # --- write: baseline risk floor -----------------------------------------

@@ -6,7 +6,10 @@ We avoid Postgres-only column types so the same models run on both.
 
 from __future__ import annotations
 
-from sqlalchemy import create_engine
+import sqlite3
+
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.config import settings
@@ -16,16 +19,41 @@ class Base(DeclarativeBase):
     pass
 
 
-_connect_args = {}
-if settings.DATABASE_URL.startswith("sqlite"):
-    _connect_args = {"check_same_thread": False}
+@event.listens_for(Engine, "connect")
+def _sqlite_foreign_keys(dbapi_conn, _record):
+    """SQLite ignores FOREIGN KEY clauses unless each connection turns them
+    on (audit H15); Postgres always enforces them. Registered on every
+    Engine so test and migration engines behave the same way."""
+    if isinstance(dbapi_conn, sqlite3.Connection):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        # WAL: readers never wait for a writer (a directory sync or CSV import
+        # holds the write lock for its whole run). Kept by the file; an
+        # in-memory database answers "memory" and is unaffected.
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.close()
 
-engine = create_engine(
-    settings.DATABASE_URL,
-    connect_args=_connect_args,
-    pool_pre_ping=True,
-    future=True,
-)
+
+def engine_options(url: str) -> dict:
+    """create_engine() keyword arguments for this database URL. Postgres gets
+    a bounded pool and a statement time limit (audit L6). Outside development
+    a failed statement's error (and so the log) never shows its bound values -
+    email addresses among them (review SF-L6)."""
+    hide = not settings.is_development()
+    if url.startswith("sqlite"):
+        # timeout: wait up to 30 s for SQLite's write lock (the driver's
+        # default is 5 s) - roster writers hold it for a whole sync or import
+        return {"connect_args": {"check_same_thread": False, "timeout": 30},
+                "pool_pre_ping": True, "future": True, "hide_parameters": hide}
+    connect_args = {}
+    if settings.DB_STATEMENT_TIMEOUT_MS > 0 and url.startswith("postgresql"):
+        connect_args["options"] = f"-c statement_timeout={settings.DB_STATEMENT_TIMEOUT_MS}"
+    return {"connect_args": connect_args, "pool_size": settings.DB_POOL_SIZE,
+            "max_overflow": settings.DB_MAX_OVERFLOW, "pool_pre_ping": True, "future": True,
+            "hide_parameters": hide}
+
+
+engine = create_engine(settings.DATABASE_URL, **engine_options(settings.DATABASE_URL))
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
@@ -39,8 +67,29 @@ def get_db():
         db.close()
 
 
-def init_db():
-    """Create all tables. In production, prefer Alembic migrations; this is
-    used for the SQLite dev/test path and first-run bootstrap."""
+def init_db(bind=None):
+    """Create all tables from today's models, then run the frozen ensure_*
+    steps - for tests only. The application itself migrates at startup
+    (app.db.migrate.migrate_to_head); a schema change is a migration.
+
+    create_all() only ever creates missing TABLES, so a constraint added to a
+    model never reaches a table that already exists; ensure_roster_integrity()
+    applies the one-employee-per-email rule (merging any duplicates into the
+    oldest record first) to such databases, and is a no-op afterwards."""
     from app.db import models  # noqa: F401  (ensure models are imported)
-    Base.metadata.create_all(bind=engine)
+    from app.db.maintenance import (
+        ensure_audit_tenant_fk,
+        ensure_employee_lifecycle,
+        ensure_no_redundant_indexes,
+        ensure_recipient_binding,
+        ensure_roster_integrity,
+        ensure_score_cache_unique,
+    )
+    bind = bind or engine
+    Base.metadata.create_all(bind=bind)
+    ensure_roster_integrity(bind)
+    ensure_recipient_binding(bind)
+    ensure_score_cache_unique(bind)
+    ensure_audit_tenant_fk(bind)
+    ensure_employee_lifecycle(bind)
+    ensure_no_redundant_indexes(bind)

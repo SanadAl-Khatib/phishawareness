@@ -1,0 +1,191 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  getEntraStatus, setEntraConfig, previewEntra, syncEntra, getLdapStatus, setLdapConfig, previewLdap, syncLdap,
+} from "../../api.js";
+import { useLatest } from "../../hooks.js";
+
+export default function DirectoryPanel({ tenantId, role }) {
+  const isAdmin = role === "org_admin" || role === "super_admin";
+  const [source, setSource] = useState("entra");
+  const [st, setSt] = useState(null);
+  const [tenant, setTenant] = useState("");
+  const [clientId, setClientId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [uri, setUri] = useState("");
+  const [bindDn, setBindDn] = useState("");
+  const [bindPw, setBindPw] = useState("");
+  const [baseDn, setBaseDn] = useState("");
+  const [filter, setFilter] = useState("");
+  const [preview, setPreview] = useState(null);
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState("");
+  const latest = useLatest();
+
+  const load = useCallback((src) => {
+    setErr(""); setMsg(""); setPreview(null); setSt(null);
+    const current = latest();
+    const getter = src === "ldap" ? getLdapStatus : getEntraStatus;
+    getter(tenantId).then((s) => {
+      // switching Entra <-> LDAP quickly: only the source now shown counts
+      if (!current()) return;
+      setSt(s);
+      // The server-wide connection's details stay out of the form: saving
+      // them back would make an incomplete copy this organisation "owns".
+      if (s.source === "server") return;
+      if (src === "entra" && s.entra_tenant_id) setTenant(s.entra_tenant_id);
+      if (src === "ldap") {
+        if (s.ldap_uri) setUri(s.ldap_uri);
+        if (s.ldap_base_dn) setBaseDn(s.ldap_base_dn);
+        if (s.ldap_bind_dn) setBindDn(s.ldap_bind_dn);
+        if (s.ldap_user_filter) setFilter(s.ldap_user_filter);
+      }
+    }).catch((e) => current() && setErr(e.message));
+  }, [tenantId, latest]);
+  useEffect(() => load(source), [load, source]);
+  // With the server-wide connection in use, "set" describes the server's
+  // credentials, not this organisation's: saving here creates its own
+  // connection, which must be complete (all or nothing).
+  const usingServer = !!st && st.source === "server";
+  const ownSet = (flag) => !!st && !usingServer && st[flag];
+
+  const save = async () => {
+    setBusy("save"); setErr(""); setMsg("");
+    try {
+      if (source === "entra") {
+        const body = {};
+        if (tenant) body.tenant_id = tenant;
+        if (clientId) body.client_id = clientId;
+        if (secret) body.client_secret = secret;
+        await setEntraConfig(tenantId, body);
+        setSecret(""); setClientId("");
+        const s = await getEntraStatus(tenantId); setSt(s);
+        setMsg(s.ok ? "Connected to Microsoft Graph ✓" : (s.error || "Saved, but not reachable yet."));
+      } else {
+        const body = {};
+        if (uri) body.uri = uri;
+        if (bindDn) body.bind_dn = bindDn;
+        if (bindPw) body.bind_password = bindPw;
+        if (baseDn) body.base_dn = baseDn;
+        if (filter) body.user_filter = filter;
+        await setLdapConfig(tenantId, body);
+        setBindPw("");
+        const s = await getLdapStatus(tenantId); setSt(s);
+        setMsg(s.ok ? "Bound to Active Directory ✓" : (s.error || "Saved, but not reachable yet."));
+      }
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+  };
+
+  const doPreview = async () => {
+    setBusy("prev"); setErr(""); setMsg("");
+    try {
+      const r = source === "ldap" ? await previewLdap(tenantId) : await previewEntra(tenantId);
+      setPreview(r.users);
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+  };
+
+  const doSync = async () => {
+    if (!window.confirm("Import directory users into the employee roster now?")) return;
+    setBusy("sync"); setErr(""); setMsg("");
+    try {
+      const r = source === "ldap" ? await syncLdap(tenantId) : await syncEntra(tenantId);
+      setMsg(`Imported: ${r.created} new, ${r.updated} updated, ${r.skipped} skipped (of ${r.total}). Recompute to score new hires.`);
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
+  };
+
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h2>Directory sync</h2>
+        <div className="section-actions">
+          <button className="btn btn-xs" onClick={doPreview} disabled={!!busy}>{busy === "prev" ? "..." : "Preview"}</button>
+          {isAdmin && <button className="btn btn-xs" onClick={doSync} disabled={!!busy}>{busy === "sync" ? "..." : "↓ Import users"}</button>}
+        </div>
+      </div>
+      <div className="panel-body">
+        <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+          <button className={`btn btn-xs ${source === "entra" ? "btn-primary" : ""}`} disabled={!!busy} onClick={() => setSource("entra")}>Azure AD (Entra)</button>
+          <button className={`btn btn-xs ${source === "ldap" ? "btn-primary" : ""}`} disabled={!!busy} onClick={() => setSource("ldap")}>On-prem AD (LDAP)</button>
+        </div>
+        <p className="faint int-intro">
+          Pulls your people into the employee roster - name, email, department, title, office, and a
+          seniority guess from job title. Reads directory <strong>metadata only</strong>; it never
+          reads anyone's password.
+        </p>
+        {err && <div className="banner banner-error">{err}</div>}
+        {msg && <div className="banner">{msg}</div>}
+        {st && (
+          <div className={`int-status ${st.ok ? "ok" : "off"}`} style={{ marginBottom: 12 }}>
+            {st.ok ? (source === "ldap" ? "● bound - directory reachable" : "● connected - directory reachable")
+              : st.configured ? `○ configured but not reachable${st.error ? ": " + st.error : ""}`
+              : `○ not configured${st.error ? ": " + st.error : ""}`}
+            {st.source === "server" ? " (server-wide connection)" : ""}
+          </div>
+        )}
+        {isAdmin && usingServer && (
+          <div className="faint" style={{ marginBottom: 10 }}>
+            This organisation uses the server-wide connection. Saving below creates its own
+            connection instead - fill in every field.
+          </div>
+        )}
+        {isAdmin && source === "entra" && (
+          <div className="gp-config">
+            <label className="int-label">Directory (tenant) ID or domain</label>
+            <input className="input" value={tenant} onChange={(e) => setTenant(e.target.value)} placeholder="contoso.onmicrosoft.com" />
+            <label className="int-label">Application (client) ID</label>
+            <input className="input" value={clientId} onChange={(e) => setClientId(e.target.value)}
+                   placeholder={ownSet("client_id_set") ? "---- (set - blank keeps)" : "app registration client id"} />
+            <label className="int-label">Client secret {ownSet("client_secret_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
+            <input className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)}
+                   placeholder={ownSet("client_secret_set") ? "-------- (unchanged)" : "client secret value"} />
+            <div style={{ marginTop: 8 }}>
+              <button className="btn-primary btn-sm" onClick={save} disabled={!!busy}>{busy === "save" ? "..." : "Save & test"}</button>
+            </div>
+            <div className="faint" style={{ marginTop: 6 }}>
+              Needs an Entra app registration with the <code>User.Read.All</code> (or{" "}
+              <code>Directory.Read.All</code>) application permission, admin-consented. Stored write-only.
+            </div>
+          </div>
+        )}
+        {isAdmin && source === "ldap" && (
+          <div className="gp-config">
+            <label className="int-label">LDAP server URI</label>
+            <input className="input" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="ldap://dc.corp.local:389  (or ldaps://...:636)" />
+            <label className="int-label">Bind DN (read-only service account)</label>
+            <input className="input" value={bindDn} onChange={(e) => setBindDn(e.target.value)} placeholder="svc-directory@corp.local  or  CN=svc,OU=...,DC=corp,DC=local" />
+            <label className="int-label">Bind password {ownSet("bind_password_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
+            <input className="input" type="password" value={bindPw} onChange={(e) => setBindPw(e.target.value)}
+                   placeholder={ownSet("bind_password_set") ? "-------- (unchanged)" : "service account password"} />
+            <label className="int-label">Search base DN</label>
+            <input className="input" value={baseDn} onChange={(e) => setBaseDn(e.target.value)} placeholder="DC=corp,DC=local" />
+            <label className="int-label">User filter <span className="faint">(optional)</span></label>
+            <input className="input" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="(&(objectClass=user)(objectCategory=person))" />
+            <div style={{ marginTop: 8 }}>
+              <button className="btn-primary btn-sm" onClick={save} disabled={!!busy}>{busy === "save" ? "..." : "Save & test"}</button>
+            </div>
+            <div className="faint" style={{ marginTop: 6 }}>
+              Use a read-only service account, and prefer <code>ldaps://</code> in production. Reads
+              directory metadata only; the bind password is stored write-only.
+            </div>
+          </div>
+        )}
+        {preview && (
+          <div style={{ marginTop: 14, overflowX: "auto" }}>
+            <div className="int-label">Preview (first {preview.length})</div>
+            {preview.length === 0 ? <div className="faint">No users returned.</div> : (
+              <table className="table">
+                <thead><tr><th>Name</th><th>Email</th><th>Dept</th><th>Title</th><th>Seniority</th></tr></thead>
+                <tbody>
+                  {preview.map((u) => (
+                    <tr key={u.email}><td>{u.full_name}</td><td>{u.email}</td><td>{u.department}</td>
+                      <td>{u.job_title}</td><td><span className="chip">{u.seniority_level}</span></td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

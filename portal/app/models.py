@@ -11,13 +11,21 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text,
+    JSON,
+    Boolean,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db import Base
 from app.crypto import EncryptedSecret
+from app.db import Base, TZDateTime
 
 
 def _uuid() -> str:
@@ -33,6 +41,7 @@ STATUS_ONBOARDING = "onboarding"   # must finish mandatory awareness first
 STATUS_ACTIVE = "active"           # baseline pushed, in good standing
 STATUS_REMEDIATION = "remediation" # has outstanding remediation to clear
 STATUS_FLAGGED = "flagged"         # stuck elevated -> in-person + ticket raised
+STATUS_DEPARTED = "departed"       # left the organisation (inactive in PhishAwareness)
 
 # module kinds
 KIND_ONBOARDING = "onboarding"
@@ -45,6 +54,14 @@ REASON_FAILURE = "phishing_failure"
 REASON_POLICY = "new_policy"
 REASON_ESCALATION = "escalation"
 REASON_MANUAL = "manual"
+REASONS = (REASON_ONBOARDING, REASON_FAILURE, REASON_POLICY, REASON_ESCALATION, REASON_MANUAL)
+KINDS = (KIND_ONBOARDING, KIND_REMEDIATION, KIND_POLICY)
+
+# account link purposes (Phase 5c)
+LINK_ACTIVATION = "activation"   # roster-only sign-up: using it creates the account (H3)
+LINK_CONFIRM = "confirm"         # an account made before 5c confirms its address (Q1)
+LINK_RESET = "reset"             # forgot password
+LINK_PURPOSES = (LINK_ACTIVATION, LINK_CONFIRM, LINK_RESET)
 
 
 class PortalUser(Base):
@@ -64,16 +81,53 @@ class PortalUser(Base):
     last_hrs: Mapped[float] = mapped_column(Float, default=0.0)
     last_band: Mapped[str] = mapped_column(String(20), default="Low")
     last_campaigns_scored: Mapped[int] = mapped_column(Integer, default=0)
-    elevated_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    elevated_since: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     inperson_escalated: Mapped[bool] = mapped_column(Boolean, default=False)
-    onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    # set while an in-person escalation is waiting to be retried (M2)
+    escalation_attempted_at: Mapped[datetime | None] = mapped_column(
+        TZDateTime(), nullable=True)
+    onboarded_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
+    # when the address was proven (an activation or confirmation link used);
+    # NULL only for accounts made before Phase 5c, which cannot sign in
+    # until they confirm (Gate 1 Q1)
+    confirmed_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
     assignments: Mapped[list["Assignment"]] = relationship(
         back_populates="user", cascade="all, delete-orphan")
     acks: Mapped[list["PolicyAck"]] = relationship(
         back_populates="user", cascade="all, delete-orphan")
+
+
+# One account per address whatever its case (added to an existing portal.db
+# by db._patch_schema, which refuses case duplicates first).
+Index("uq_portal_users_email_lower", func.lower(PortalUser.email), unique=True)
+
+
+class AccountLink(Base):
+    """A single-use, expiring link emailed to an employee (Phase 5c):
+    activation (roster-only sign-up - there is no account yet, so a link
+    belongs to the ADDRESS it was sent to), address confirmation for an
+    account made before 5c, or a password reset. The raw token exists only in
+    the email; the database keeps its SHA-256 (app/accounts/links.py)."""
+    __tablename__ = "portal_account_links"
+    __table_args__ = (
+        Index("uq_portal_account_links_token_hash", "token_hash", unique=True),
+        Index("ix_portal_account_links_email_purpose", "email", "purpose"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    purpose: Mapped[str] = mapped_column(String(20), nullable=False)   # LINK_PURPOSES
+    email: Mapped[str] = mapped_column(String(200), nullable=False)    # where it was sent
+    # the account a confirm/reset link is for; none for an activation link
+    user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("portal_users.id", ondelete="CASCADE"), nullable=True,
+        index=True)                     # the cascade and lookups by account (RF21)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
 
 class Module(Base):
@@ -92,7 +146,7 @@ class Module(Base):
     min_seconds: Mapped[int] = mapped_column(Integer, default=60)
     pass_threshold: Mapped[float] = mapped_column(Float, default=0.7)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
     questions: Mapped[list["Question"]] = relationship(
         back_populates="module", cascade="all, delete-orphan",
@@ -127,7 +181,7 @@ class Policy(Base):
     remediation_module_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
     acks: Mapped[list["PolicyAck"]] = relationship(
         back_populates="policy", cascade="all, delete-orphan")
@@ -139,7 +193,7 @@ class PolicyAck(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     policy_id: Mapped[str] = mapped_column(ForeignKey("policies.id"), index=True, nullable=False)
     user_id: Mapped[str] = mapped_column(ForeignKey("portal_users.id"), index=True, nullable=False)
-    acknowledged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    acknowledged_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
     policy: Mapped["Policy"] = relationship(back_populates="acks")
     user: Mapped["PortalUser"] = relationship(back_populates="acks")
@@ -155,10 +209,17 @@ class Assignment(Base):
     reason: Mapped[str] = mapped_column(String(30), default=REASON_MANUAL)
     status: Mapped[str] = mapped_column(String(20), default="assigned")  # assigned|in_progress|completed
     watched_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    # Server clock anchor for dwell credit: a heartbeat only earns the time
+    # that really passed since this moment (see routes_employee.heartbeat).
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(
+        TZDateTime(), nullable=True)
     best_score: Mapped[float] = mapped_column(Float, default=0.0)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
-    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Consecutive failed exam attempts since the lesson was last studied;
+    # reaching the limit sends the employee back to re-study the lesson.
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    assigned_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
+    completed_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
     user: Mapped["PortalUser"] = relationship(back_populates="assignments")
     module: Mapped["Module"] = relationship()
@@ -173,7 +234,7 @@ class ExamAttempt(Base):
     score: Mapped[float] = mapped_column(Float, nullable=False)
     passed: Mapped[bool] = mapped_column(Boolean, nullable=False)
     answers: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    attempted_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 class TicketConfig(Base):
@@ -185,7 +246,7 @@ class TicketConfig(Base):
     auth_header_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     auth_header_value: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     system_label: Mapped[str] = mapped_column(String(80), default="Jira")
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 class TicketLog(Base):
@@ -198,7 +259,7 @@ class TicketLog(Base):
     status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     ok: Mapped[bool] = mapped_column(Boolean, default=False)
     response_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 class Setting(Base):
@@ -216,4 +277,4 @@ class Setting(Base):
     pa_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     onboarding_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
     inperson_after_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)

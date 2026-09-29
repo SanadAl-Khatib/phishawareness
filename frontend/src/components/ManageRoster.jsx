@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
-import { listRoster, createEmployee, deleteEmployee, importRoster } from "../api.js";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { listRoster, createEmployee, deleteEmployee, importRoster, updateEmployee } from "../api.js";
+import { useLatest } from "../hooks.js";
 
 const SENIORITY = ["", "Staff", "Manager", "Director", "Exec"];
 const blank = { full_name: "", email: "", department: "", job_title: "", manager_email: "", seniority_level: "" };
@@ -12,13 +13,18 @@ export default function ManageRoster({ tenantId }) {
   const [showImport, setShowImport] = useState(false);
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
+  const [rowBusy, setRowBusy] = useState("");   // id of the row being changed
   const fileRef = useRef();
+  const latest = useLatest();
 
-  const load = () => {
+  const load = useCallback(() => {
     setErr("");
-    listRoster(tenantId).then(setRows).catch((e) => setErr(e.message));
-  };
-  useEffect(load, [tenantId]);
+    const current = latest();
+    return listRoster(tenantId)
+      .then((r) => current() && setRows(r))
+      .catch((e) => current() && setErr(e.message));
+  }, [tenantId, latest]);
+  useEffect(() => { load(); }, [load]);
 
   async function submit() {
     setBusy(true); setErr(""); setOk("");
@@ -43,9 +49,23 @@ export default function ManageRoster({ tenantId }) {
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
 
+  // Departed people (set by directory sync, or here) keep their history but
+  // drop out of scores, dashboards, targeting and the portal.
+  async function changeActive(e, active) {
+    if (!active && !window.confirm(`Mark ${e.full_name} as departed? Their history is kept, but they leave scores, dashboards and targeting.`)) return;
+    setRowBusy(e.id); setErr(""); setOk("");
+    try {
+      await updateEmployee(tenantId, e.id, { active });
+      setOk(active ? `${e.full_name} is active again - recompute to score them.` : `${e.full_name} marked as departed.`);
+      await load();
+    } catch (x) { setErr(x.message); } finally { setRowBusy(""); }
+  }
+
   async function remove(eid, name) {
     if (!window.confirm(`Remove ${name} and all their event history?`)) return;
-    try { await deleteEmployee(tenantId, eid); load(); } catch (e) { setErr(e.message); }
+    setRowBusy(eid); setErr(""); setOk("");
+    try { await deleteEmployee(tenantId, eid); await load(); }
+    catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
 
   return (
@@ -117,13 +137,18 @@ export default function ManageRoster({ tenantId }) {
             <tbody>
               {rows.map((e) => (
                 <tr key={e.id}>
-                  <td className="name">{e.full_name}</td>
+                  <td className="name">{e.full_name}{e.active === false && <>{" "}<span className="chip" style={{ marginLeft: 6 }}>inactive</span></>}</td>
                   <td className="dim mono" style={{ fontSize: 12 }}>{e.email}</td>
                   <td className="dim">{e.department}</td>
                   <td className="dim">{e.job_title}</td>
                   <td className="dim">{e.seniority_level || "-"}</td>
                   <td className="actions">
-                    <button className="btn btn-xs btn-danger" onClick={() => remove(e.id, e.full_name)}>Remove</button>
+                    <button className="btn btn-xs" disabled={!!rowBusy} onClick={() => changeActive(e, e.active === false)}
+                            aria-label={e.active === false ? `Reactivate ${e.full_name}` : `Mark ${e.full_name} as departed`}>
+                      {e.active === false ? "Reactivate" : "Mark departed"}
+                    </button>
+                    <button className="btn btn-xs btn-danger" disabled={!!rowBusy}
+                            onClick={() => remove(e.id, e.full_name)}>{rowBusy === e.id ? "..." : "Remove"}</button>
                   </td>
                 </tr>
               ))}

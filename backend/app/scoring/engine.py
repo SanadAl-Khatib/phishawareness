@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
+from app.timeutil import as_utc
+
 from . import constants as C
 
 
@@ -69,7 +71,7 @@ class CampaignScore:
     campaign_risk_susceptibility: float    # r = CD * T (inverted)
     penetration_ratio: float               # 0..1
     reported: bool
-    reported_before_click: bool
+    reported_without_engagement: bool      # reported, and engaged with nothing
     breached: bool
     campaign_date: datetime
     reasons: list[str] = field(default_factory=list)
@@ -90,17 +92,21 @@ class EmployeeScore:
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
-def _band_for(score: float) -> str:
-    for lo, hi, label in C.BANDS:
-        if lo <= score <= hi:
-            return label
-    return C.BANDS[-1][2] if score > C.BANDS[-1][1] else C.BANDS[0][2]
+def band_for(score: float) -> str:
+    """The band for an HRS as it is displayed (one decimal). Each band runs
+    from its lower bound up to the next band's lower bound, so a fractional
+    score can never fall between bands - 24.5, 49.5 and 74.9 all used to
+    come out as "Low" (audit C3). The single source of truth for bands:
+    dashboards and the evaluation gate call this too."""
+    shown = round(score, 1)
+    label = C.BANDS[0][2]
+    for lo, _hi, name in C.BANDS:      # ascending lower bounds
+        if shown >= lo:
+            label = name
+    return label
 
 
-def _as_utc(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+_as_utc = as_utc    # naive means UTC (audit M8: one rule, app.timeutil)
 
 
 # --------------------------------------------------------------------------
@@ -113,7 +119,11 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
 
     clicked = "clicked" in types
     reported = "reported" in types
-    reported_before_click = reported and not clicked
+    # Protective only if the report stands alone: an attachment or chatbot
+    # lure compromises without any click, and reporting first doesn't
+    # excuse a later submission (audit H2).
+    engaged = any(t in C.ENGAGEMENT_EVENTS for t in types)
+    reported_without_engagement = reported and not engaged
 
     # --- raw compromise depth (each stage counts once, except chatbot turns)
     cd = 0.0
@@ -162,18 +172,18 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
     cd = min(cd, C.CD_CAP)
 
     # --- protective / reporting adjustments
-    if reported_before_click:
+    if reported_without_engagement:
         cd = 0.0
-        reasons = ["reported the simulation before clicking (protective)"]
-    elif reported:  # reported after clicking -> dampen
+        reasons = ["reported the simulation without engaging with it (protective)"]
+    elif reported:  # reported, but also engaged -> dampen
         cd *= C.REPORTED_AFTER_CLICK_MULTIPLIER
-        reasons.append("later reported the simulation (partial credit)")
+        reasons.append("reported the simulation, but had also engaged with it (partial credit)")
 
     # --- Layer 2: tier coefficients
     t_sev = C.TIER_SEVERITY.get(ctx.tier, 1.0)
     t_sus = C.TIER_SUSCEPTIBILITY.get(ctx.tier, 1.0)
 
-    if reported_before_click:
+    if reported_without_engagement:
         r_sev = C.PROTECTIVE_CREDIT_R      # small negative pull on the aggregate
         r_sus = 0.0                        # not susceptible at all
     else:
@@ -198,7 +208,7 @@ def score_campaign(events: list[Event], ctx: CampaignContext) -> CampaignScore:
         campaign_risk_susceptibility=round(r_sus, 2),
         penetration_ratio=round(penetration, 3),
         reported=reported,
-        reported_before_click=reported_before_click,
+        reported_without_engagement=reported_without_engagement,
         breached=breached,
         campaign_date=_as_utc(ctx.campaign_date),
         reasons=reasons,
@@ -243,7 +253,7 @@ def score_employee(
 
     if not campaign_scores:
         return EmployeeScore(
-            hrs=0.0, hrs_band=_band_for(0.0), susceptibility_index=0.0,
+            hrs=0.0, hrs_band=band_for(0.0), susceptibility_index=0.0,
             org_risk=0.0, role_sensitivity=role_sensitivity,
             campaigns_scored=0, campaign_scores=[],
             summary="No campaigns scored yet.",
@@ -285,10 +295,13 @@ def score_employee(
     susceptibility = max(0.0, min(num_sus / den_f, 100.0))
     org_risk = hrs * role_sensitivity
 
-    band = _band_for(hrs)
-    worst = max(campaign_scores, key=lambda c: c.campaign_risk_severity)
+    band = band_for(hrs)
+    # "Most damaging" = the campaign weighing most on the score TODAY (its
+    # decayed residual), not the worst raw severity - an old, faded failure
+    # must not be named over the recent one actually driving the HRS (M5).
+    worst = campaign_scores[residuals.index(max(residuals))]
     summary = (
-        f"HRS {hrs:.0f}/100 ({band}); susceptibility {susceptibility:.0f}/100 "
+        f"HRS {hrs:.1f}/100 ({band}); susceptibility {susceptibility:.0f}/100 "
         f"across {len(campaign_scores)} campaign(s). "
         f"Most damaging: Tier-{worst.tier} {worst.vector} "
         f"(depth {worst.compromise_depth:.0f})."

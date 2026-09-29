@@ -1,121 +1,260 @@
-import React, { useEffect, useState } from "react";
-import { listUsers, createUser, updateUser, deleteUser, resetUserPassword } from "../api.js";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  DEV_OUTBOX_URL, deleteUser, inviteUser, listUsers, resendInvite, sendResetLink, updateUser,
+} from "../api.js";
+import { focusIsStill, useLatest } from "../hooks.js";
 
-const ROLES = ["org_admin", "operator", "dept_viewer"];
+// The console accounts of one organisation. People are INVITED: the emailed
+// link lets them choose their own password - nobody is ever given one
+// (Phase 5b). Organisation administrators are the super administrator's to
+// manage (audit N7); nobody acts on their own account here.
+const ROLE_NAMES = { org_admin: "Organisation admin", operator: "Operator", dept_viewer: "Department viewer" };
+const STATUS_NAMES = { invited: "Invited", active: "Active", disabled: "Disabled" };
 const blank = { email: "", role: "operator", department_scope: "" };
 
-export default function ManageUsers({ tenantId, currentEmail }) {
+export default function ManageUsers({ tenantId, currentEmail, role }) {
+  const roles = role === "super_admin" ? ["org_admin", "operator", "dept_viewer"] : ["operator", "dept_viewer"];
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
+  const [sent, setSent] = useState(null);           // {text, outbox} - the last email that went out
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
-  const [issued, setIssued] = useState(null); // {email, password}
-
-  const load = () => {
-    setErr("");
-    listUsers(tenantId).then(setRows).catch((e) => setErr(e.message));
+  const [rowBusy, setRowBusy] = useState("");       // "<action>:<user id>" in progress
+  const [editing, setEditing] = useState(null);     // {id, role, department_scope}
+  const latest = useLatest();
+  const heading = useRef(null);       // "Try again": the focus stays on the panel
+  const toggle = useRef(null);         // "+ Invite user": the focus comes back here
+  const firstField = useRef(null);
+  const message = useRef(null);        // the status region: focus lands here when the
+                                       // control used disappeared (a removed row)
+  useEffect(() => { if (showForm) firstField.current?.focus(); }, [showForm]);
+  // Row controls by key, and a focus move waiting for the next render: Edit
+  // takes the focus to the role, Save / Cancel bring it back to Edit (FX9).
+  const targets = useRef({});
+  const focusNext = useRef(null);
+  const target = (key) => (el) => {
+    if (el) targets.current[key] = el;
+    else delete targets.current[key];
   };
-  useEffect(load, [tenantId]);
+  useEffect(() => {
+    const el = focusNext.current && targets.current[focusNext.current];
+    if (el) { el.focus(); focusNext.current = null; }
+  });
 
-  async function submit() {
-    setBusy(true); setErr(""); setIssued(null);
+  const load = useCallback(() => {
+    const current = latest();
+    setErr("");
+    return listUsers(tenantId)
+      .then((r) => current() && setRows(r))
+      .catch((e) => current() && setErr(e.message));
+  }, [tenantId, latest]);
+  useEffect(() => { load(); }, [load]);
+
+  const manageable = (u) => u.email !== currentEmail && (role === "super_admin" || u.role !== "org_admin");
+
+  async function invite(e) {
+    e.preventDefault();
+    if (busy) return;
+    const from = document.activeElement;
+    setBusy(true); setErr(""); setSent(null);
     try {
       const body = { email: form.email, role: form.role };
       if (form.role === "dept_viewer") body.department_scope = form.department_scope;
-      const res = await createUser(tenantId, body);
-      if (res.initial_password) setIssued({ email: res.email, password: res.initial_password });
-      setForm(blank); setShowForm(false); load();
-    } catch (e) { setErr(e.message); } finally { setBusy(false); }
-  }
-
-  async function changeRole(uid, role, dept) {
-    try {
-      const body = { role };
-      if (role === "dept_viewer") body.department_scope = dept || "Finance";
-      await updateUser(tenantId, uid, body);
+      const res = await inviteUser(tenantId, body);
+      setSent({ text: `Invitation sent to ${res.email}.`, outbox: res.outbox });
+      setForm(blank); setShowForm(false);
+      if (focusIsStill(from)) toggle.current?.focus();
       load();
-    } catch (e) { setErr(e.message); }
-  }
-  async function reset(uid, email) {
-    if (!window.confirm(`Reset password for ${email}?`)) return;
-    try { const r = await resetUserPassword(tenantId, uid); setIssued({ email: r.email, password: r.initial_password }); }
-    catch (e) { setErr(e.message); }
-  }
-  async function remove(uid, email) {
-    if (!window.confirm(`Delete user ${email}?`)) return;
-    try { await deleteUser(tenantId, uid); load(); } catch (e) { setErr(e.message); }
+    } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
   }
 
+  // One row action at a time; its answer (or refusal) goes to the banners.
+  async function act(key, work) {
+    if (rowBusy) return;
+    setRowBusy(key); setErr(""); setSent(null);
+    try { await work(); } catch (ex) { setErr(ex.message); } finally { setRowBusy(""); }
+  }
+  const resend = (u) => act(`resend:${u.id}`, async () => {
+    const r = await resendInvite(tenantId, u.id);
+    setSent({ text: `Invitation sent again to ${r.sent_to}.`, outbox: r.outbox });
+  });
+  function startEditing(u) {
+    if (rowBusy) return;
+    focusNext.current = `role:${u.id}`;
+    setEditing({ id: u.id, role: u.role, department_scope: u.department_scope || "" });
+  }
+  function stopEditing(id) {
+    if (rowBusy) return;
+    focusNext.current = `edit:${id}`;
+    setEditing(null);
+  }
+  function reset(u) {
+    if (rowBusy) return;
+    if (!window.confirm(`Send a password reset link to ${u.email}? Their current password keeps `
+                        + "working until they use the link.")) return;
+    act(`reset:${u.id}`, async () => {
+      const r = await sendResetLink(tenantId, u.id);
+      setSent({ text: `Reset link sent to ${r.sent_to}.`, outbox: r.outbox });
+    });
+  }
+  function remove(u) {
+    if (rowBusy) return;
+    if (!window.confirm(`Remove ${u.email}? The account and any unused links go.`)) return;
+    act(`delete:${u.id}`, async () => {
+      const from = document.activeElement;
+      await deleteUser(tenantId, u.id);
+      await load();
+      setSent({ text: `Removed ${u.email}.` });
+      if (focusIsStill(from)) message.current?.focus();
+    });
+  }
+  const save = () => act(`edit:${editing.id}`, async () => {
+    const from = document.activeElement;
+    // a department only for a viewer; any other role clears it (never a stale one)
+    const department_scope = editing.role === "dept_viewer" ? editing.department_scope : "";
+    await updateUser(tenantId, editing.id, { role: editing.role, department_scope });
+    if (focusIsStill(from)) focusNext.current = `edit:${editing.id}`;
+    setEditing(null);
+    await load();
+  });
+
+  const needsDept = form.role === "dept_viewer" && !form.department_scope.trim();
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2>Console users</h2>
+        <h2 ref={heading} tabIndex={-1}>Console users</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={() => setShowForm((v) => !v)}>
-            {showForm ? "Cancel" : "+ New user"}
+          <button className="btn btn-xs" ref={toggle} aria-expanded={showForm} aria-controls="invite-form"
+                  onClick={() => setShowForm((v) => !v)}>
+            {showForm ? "Cancel" : "+ Invite user"}
           </button>
         </div>
       </div>
 
       {showForm && (
-        <div className="form-panel">
+        <form className="form-panel" id="invite-form" onSubmit={invite}>
           <div className="form-grid">
-            <div className="form-field"><label>Email</label>
-              <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
-            <div className="form-field"><label>Role</label>
-              <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-                {ROLES.map((r) => <option key={r} value={r}>{r.replace("_", " ")}</option>)}
+            <div className="form-field"><label htmlFor="invite-email">Email</label>
+              <input id="invite-email" ref={firstField} required type="email" value={form.email} autoComplete="off"
+                     onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
+            <div className="form-field"><label htmlFor="invite-role">Role</label>
+              <select id="invite-role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+                {roles.map((r) => <option key={r} value={r}>{ROLE_NAMES[r]}</option>)}
               </select></div>
             {form.role === "dept_viewer" && (
-              <div className="form-field"><label>Department scope</label>
-                <input value={form.department_scope} onChange={(e) => setForm({ ...form, department_scope: e.target.value })}
-                       placeholder="e.g. Finance" /></div>
+              <div className="form-field"><label htmlFor="invite-dept">Department</label>
+                <input id="invite-dept" required aria-describedby="invite-dept-hint"
+                       value={form.department_scope} maxLength={120} placeholder="e.g. Finance"
+                       onChange={(e) => setForm({ ...form, department_scope: e.target.value })} />
+                <span id="invite-dept-hint" className="faint" style={{ fontSize: 11 }}>
+                  A department viewer sees only this department.</span></div>
             )}
           </div>
           <div className="form-actions">
-            <button className="btn btn-primary"
-                    disabled={busy || !form.email || (form.role === "dept_viewer" && !form.department_scope)}
-                    onClick={submit}>
-              {busy ? "Creating..." : "Create user"}
+            <button className="btn btn-primary" disabled={!form.email || needsDept} aria-disabled={busy || undefined}>
+              {busy ? "Sending..." : "Send invitation"}
             </button>
-            <span className="faint" style={{ fontSize: 12 }}>A one-time password is generated and shown once.</span>
+            <span className="faint" style={{ fontSize: 12 }}>
+              They get an email with a link to choose their own password.
+            </span>
           </div>
-        </div>
+        </form>
       )}
 
-      {issued && (
-        <div className="banner banner-ok">
-          Password for <strong>{issued.email}</strong> (copy it now - shown once):
-          <div className="pw-box"><span className="val">{issued.password}</span></div>
-        </div>
-      )}
-      {err && <div className="banner banner-error">{err}</div>}
+      {/* live regions present from the start: what appears in them is announced */}
+      <div role="status" ref={message} tabIndex={-1} className={sent ? "banner banner-ok" : undefined}>
+        {sent?.text}
+        {sent?.outbox && (
+          <> Development server: it is in the{" "}
+            <a href={DEV_OUTBOX_URL} target="_blank" rel="noopener noreferrer">dev outbox</a>, not sent.</>
+        )}
+      </div>
+      <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
 
       <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
-        {!rows ? (
+        {!rows && err ? (
+          <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); load(); }}>Try again</button></div>
+        ) : !rows ? (
           <div className="center-msg"><span className="spinner" />Loading...</div>
         ) : (
           <table className="table">
             <thead>
-              <tr><th>Email</th><th>Role</th><th>Scope</th><th></th></tr>
+              <tr>
+                <th>Email</th><th>Role</th><th>Department</th><th>Status</th><th>Confirmed</th>
+                <th><span className="sr-only">Actions</span></th>
+              </tr>
             </thead>
             <tbody>
               {rows.map((u) => {
                 const self = u.email === currentEmail;
+                const edit = editing?.id === u.id ? editing : null;
+                const who = `user-${u.id}`;              // the row header describes every button in the row
+                const rowBtn = { "aria-describedby": who, "aria-disabled": rowBusy ? true : undefined };
                 return (
                   <tr key={u.id}>
-                    <td className="name">{u.email}{self && <span className="faint" style={{ fontSize: 11 }}> - you</span>}</td>
-                    <td>
-                      <select className="inline" value={u.role} disabled={self}
-                              onChange={(e) => changeRole(u.id, e.target.value, u.department_scope)}>
-                        {ROLES.map((r) => <option key={r} value={r}>{r.replace("_", " ")}</option>)}
-                      </select>
-                    </td>
-                    <td className="dim">{u.department_scope || "-"}</td>
+                    <th scope="row" className="name" id={who}>
+                      {u.email}{self && <span className="faint" style={{ fontSize: 11 }}> - you</span>}
+                    </th>
+                    {edit ? (
+                      <>
+                        <td>
+                          <select className="inline" aria-label={`Role of ${u.email}`} value={edit.role}
+                                  ref={target(`role:${u.id}`)}
+                                  onChange={(e) => setEditing({ ...edit, role: e.target.value })}>
+                            {roles.map((r) => <option key={r} value={r}>{ROLE_NAMES[r]}</option>)}
+                          </select>
+                        </td>
+                        <td>
+                          {edit.role === "dept_viewer" ? (
+                            <>
+                              <input className="inline" aria-label={`Department of ${u.email}`} maxLength={120}
+                                     required aria-describedby={`dept-hint-${u.id}`}
+                                     value={edit.department_scope} placeholder="e.g. Finance"
+                                     onChange={(e) => setEditing({ ...edit, department_scope: e.target.value })} />
+                              {!edit.department_scope.trim() && (
+                                <div id={`dept-hint-${u.id}`} className="faint" style={{ fontSize: 11 }}>
+                                  Enter a department to save.</div>
+                              )}
+                            </>
+                          ) : "-"}
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td>{ROLE_NAMES[u.role] || u.role}</td>
+                        <td className="dim">{u.department_scope || "-"}</td>
+                      </>
+                    )}
+                    <td>{STATUS_NAMES[u.status] || u.status}</td>
+                    <td>{u.confirmed ? "Yes" : "No"}</td>
                     <td className="actions">
-                      <button className="btn btn-xs" onClick={() => reset(u.id, u.email)}>Reset password</button>
-                      {!self && <button className="btn btn-xs btn-danger" onClick={() => remove(u.id, u.email)}>Delete</button>}
+                      {!manageable(u) ? (
+                        !self && <span className="faint" style={{ fontSize: 11 }}>Managed by the super administrator</span>
+                      ) : edit ? (
+                        <>
+                          <button key="save" className="btn btn-xs btn-primary" onClick={save} {...rowBtn}
+                                  disabled={edit.role === "dept_viewer" && !edit.department_scope.trim()}>
+                            {rowBusy === `edit:${u.id}` ? "Saving..." : "Save"}</button>
+                          <button key="cancel" className="btn btn-xs" {...rowBtn} onClick={() => stopEditing(u.id)}>
+                            Cancel</button>
+                        </>
+                      ) : (
+                        <>
+                          <button key="edit" className="btn btn-xs" {...rowBtn} ref={target(`edit:${u.id}`)}
+                                  onClick={() => startEditing(u)}>Edit</button>
+                          {u.status === "invited" && (
+                            <button key="resend" className="btn btn-xs" {...rowBtn} onClick={() => resend(u)}>
+                              {rowBusy === `resend:${u.id}` ? "Resending..." : "Resend invitation"}</button>
+                          )}
+                          {u.status === "active" && (
+                            <button key="reset" className="btn btn-xs" {...rowBtn} onClick={() => reset(u)}>
+                              {rowBusy === `reset:${u.id}` ? "Sending..." : "Send reset link"}</button>
+                          )}
+                          <button key="remove" className="btn btn-xs btn-danger" {...rowBtn} onClick={() => remove(u)}>
+                            {rowBusy === `delete:${u.id}` ? "Removing..." : "Remove"}</button>
+                        </>
+                      )}
                     </td>
                   </tr>
                 );

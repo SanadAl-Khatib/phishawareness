@@ -15,14 +15,16 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
-from app.db.base import init_db  # noqa: E402
 from app.db import models as m  # noqa: E402
+from app.db.base import init_db  # noqa: E402
+from app.main import app  # noqa: E402
+from app.tests.accounts import login_with, make_user, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -32,21 +34,18 @@ def client():
 
 
 def _seed(client, **kw):
-    r = client.post("/api/v1/seed/synthetic", json=kw)
+    r = client.post("/api/v1/seed/synthetic", headers=seed_headers(), json=kw)
     assert r.status_code == 200
     return r.json()
 
 
 def _creds(body, role):
-    u = next(u for u in body["demo_users"] if u["role"] == role)
+    u = make_user(body["tenant_id"], role)
     return u["email"], u["password"]
 
 
 def _token(client, email, password):
-    r = client.post("/api/v1/auth/login",
-                    data={"username": email, "password": password})
-    assert r.status_code == 200, r.text
-    return r.json()["access_token"]
+    return login_with(client, email, password)
 
 
 def _auth(token):
@@ -56,19 +55,25 @@ def _auth(token):
 def test_health(client):
     r = client.get("/health")
     assert r.status_code == 200 and r.json()["status"] == "ok"
+    assert r.json()["password_check"] in ("ok", "loading")
 
 
-def test_seed_creates_demo_users(client):
+def test_seed_creates_sample_data_but_no_logins(client):
+    # no demo logins any more (audit L8, decision F): sample data only
     body = _seed(client, n_employees=40, n_campaigns=6, seed=7)
     assert body["employees"] == 40 and body["events"] > 0
-    roles = {u["role"] for u in body["demo_users"]}
-    assert {"org_admin", "operator", "dept_viewer"} <= roles
+    assert "demo_users" not in body and "password" not in str(body)
+    from app.db import models as m
+    from app.db.base import SessionLocal
+    with SessionLocal() as db:
+        assert db.query(m.User).filter_by(tenant_id=body["tenant_id"]).count() == 0
 
 
 def test_full_flow_with_auth(client):
     body = _seed(client, n_employees=40, n_campaigns=6, seed=11)
     tid = body["tenant_id"]
-    oe, op = _creds(body, "operator"); tok = _token(client, oe, op)
+    oe, op = _creds(body, "operator")
+    tok = _token(client, oe, op)
 
     r = client.post(f"/api/v1/tenants/{tid}/recompute", headers=_auth(tok))
     assert r.status_code == 200 and r.json()["employees_scored"] == 40
@@ -106,7 +111,8 @@ def test_auth_required_and_role_enforced(client):
     tid = body["tenant_id"]
     assert client.post(f"/api/v1/tenants/{tid}/recompute").status_code == 401
     assert client.get(f"/api/v1/tenants/{tid}/dashboard/summary").status_code == 401
-    ve, vp = _creds(body, "dept_viewer"); vtok = _token(client, ve, vp)
+    ve, vp = _creds(body, "dept_viewer")
+    vtok = _token(client, ve, vp)
     assert client.post(f"/api/v1/tenants/{tid}/recompute",
                        headers=_auth(vtok)).status_code == 403
 
@@ -122,7 +128,8 @@ def test_dept_viewer_scoping(client):
                           headers=_auth(otok)).json()
     assert len({x["department"] for x in all_rows}) > 1
 
-    ve, vp = _creds(body, "dept_viewer"); vtok = _token(client, ve, vp)
+    ve, vp = _creds(body, "dept_viewer")
+    vtok = _token(client, ve, vp)
     v_rows = client.get(f"/api/v1/tenants/{tid}/dashboard/employees",
                         headers=_auth(vtok)).json()
     assert v_rows
@@ -137,7 +144,8 @@ def test_dept_viewer_scoping(client):
 def test_credential_fields_rejected(client):
     body = _seed(client, n_employees=3, n_campaigns=1, seed=1)
     tid = body["tenant_id"]
-    oe, op = _creds(body, "operator"); tok = _token(client, oe, op)
+    oe, op = _creds(body, "operator")
+    tok = _token(client, oe, op)
     bad = {"events": [{
         "campaign_id": "c", "employee_id": "e", "event_type": "submitted",
         "event_metadata": {"password": "hunter2"},
@@ -184,7 +192,8 @@ def test_ingest_events_audit_records_caller(client):
 def test_csv_ingest_rejects_credential_columns(client):
     body = _seed(client, n_employees=3, n_campaigns=1, seed=2)
     tid = body["tenant_id"]
-    oe, op = _creds(body, "operator"); tok = _token(client, oe, op)
+    oe, op = _creds(body, "operator")
+    tok = _token(client, oe, op)
     csv_bad = "campaign_id,employee_id,event_type,password\nc,e,clicked,hunter2\n"
     r = client.post(f"/api/v1/tenants/{tid}/events/csv",
                     files={"file": ("e.csv", io.BytesIO(csv_bad.encode()), "text/csv")},
@@ -213,7 +222,8 @@ def test_csv_ingest_rejects_credential_columns(client):
 def test_employees_filters_and_sorting(client):
     body = _seed(client, n_employees=30, n_campaigns=5, seed=21)
     tid = body["tenant_id"]
-    ae, ap = _creds(body, "org_admin"); H = _auth(_token(client, ae, ap))
+    ae, ap = _creds(body, "org_admin")
+    H = _auth(_token(client, ae, ap))
     client.post(f"/api/v1/tenants/{tid}/recompute", headers=H)
 
     # default: sorted by HRS desc (matches the column users read)
@@ -244,3 +254,37 @@ def test_employees_filters_and_sorting(client):
     bad = client.get(f"/api/v1/tenants/{tid}/dashboard/employees",
                      params={"sort": "nope"}, headers=H)
     assert bad.status_code == 422
+
+
+def test_csv_event_import_does_no_database_work_on_the_event_loop(client):
+    """Code review (4b-2): the async events-CSV handler queried and wrote on
+    the event loop; behind a roster writer's SQLite write lock that is up
+    to 30 s of every other request stalled. The roster import already runs
+    its database work in a worker thread; this handler now does too."""
+    import asyncio
+
+    from sqlalchemy import event
+    body = _seed(client, n_employees=3, n_campaigns=1, seed=4)
+    tid = body["tenant_id"]
+    tok = _token(client, *_creds(body, "operator"))
+    cid = client.get(f"/api/v1/tenants/{tid}/manage/campaigns", headers=_auth(tok)).json()[0]["id"]
+    eid = client.get(f"/api/v1/tenants/{tid}/manage/employees", headers=_auth(tok)).json()[0]["id"]
+    on_loop = []
+
+    def note(_conn, _cur, statement, *_a, **_k):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        on_loop.append(" ".join(statement.split())[:60])
+
+    event.listen(base.engine, "before_cursor_execute", note)
+    try:
+        r = client.post(f"/api/v1/tenants/{tid}/events/csv",
+                        files={"file": ("e.csv", io.BytesIO(
+                            f"campaign_id,employee_id,event_type\n{cid},{eid},clicked\n".encode()),
+                            "text/csv")}, headers=_auth(tok))
+    finally:
+        event.remove(base.engine, "before_cursor_execute", note)
+    assert r.status_code == 200 and r.json()["ingested"] == 1
+    assert on_loop == []

@@ -14,24 +14,35 @@ it on a schedule).
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
-from sqlalchemy.orm import Session
+import logging
+import threading
+from datetime import datetime, timedelta, timezone
 
 from app import models as m
 from app import pa_client as pa
 from app import ticket
 from app.config import settings
+from app.logging_config import one_line
+from app.mail.mailer import mask
+
+log = logging.getLogger(__name__)
+
+# One sync at a time: two overlapping ones (a double click, two admins, a
+# manual sync during the automatic one) could both escalate the same person
+# and send duplicate tickets.
+_SYNC_LOCK = threading.Lock()
+# A failed in-person escalation is retried at most this often (M2).
+_ESCALATION_RETRY = timedelta(hours=1)
+
+
+class SyncBusy(Exception):
+    """Another sync is running."""
 
 _BAND_RANK = {"Low": 0, "Moderate": 1, "High": 2, "Critical": 3}
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _aware(dt: datetime) -> datetime:
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 def _band_rank(b: str) -> int:
@@ -107,20 +118,27 @@ def _onboarding_modules(db):
 
 
 # --- lifecycle: sign-up + onboarding ------------------------------------
-def on_register(db, user) -> None:
-    """First sign-up: map to PhishAwareness and assign mandatory onboarding.
-    The user cannot become 'active' until onboarding is complete."""
-    try:
-        sig = pa.ensure_employee(
-            db, user.email, user.full_name, user.department,
-            user.job_title, user.seniority_level)
-        _apply_snapshot(user, sig)
-    except pa.PAError:
-        pass  # portal still works offline; mapping retried on next sync
+def on_activated(db, user, person: dict) -> None:
+    """A new account (its activation link was just used): link it to the
+    roster record the activation was checked against (`person`, the
+    PhishAwareness by-email signal - audit M1: never left unmapped) and
+    assign the mandatory onboarding. The account cannot become 'active'
+    until onboarding is complete. The roster is never written to (H3: the
+    old sign-up called PhishAwareness's `ensure`). The caller commits."""
+    _apply_snapshot(user, person)
     for mod in _onboarding_modules(db):
         assign(db, user, mod, m.REASON_ONBOARDING)
     user.status = m.STATUS_ONBOARDING
-    db.commit()
+
+
+def on_confirmed(user, person: dict) -> None:
+    """An account made before Phase 5c confirmed its address (Gate 1 Q1):
+    link it to the roster record the confirmation was checked against - its
+    training history stays as it is (audit M1: such accounts were often never
+    mapped). Only the link: the score fields stay for the sync to compare, or a
+    failure scored meanwhile would never be remediated (review CR M1)."""
+    if person.get("employee_id"):
+        user.pa_employee_id = person["employee_id"]
 
 
 def _all_onboarding_done(db, user) -> bool:
@@ -133,13 +151,18 @@ def _complete_onboarding(db, user) -> None:
     user.onboarded_at = _now()
     if user.status == m.STATUS_ONBOARDING:
         user.status = m.STATUS_ACTIVE
-    # push the MODERATE baseline into PhishAwareness
+    # saved first: whatever PhishAwareness answers next, the finished onboarding
+    # stays (the sync pushes a floor that did not arrive) - review SF-1
+    db.commit()
+    # push the MODERATE baseline into PhishAwareness (audit M1: a failure is
+    # logged and the sync pushes it later - _push_missing_floor)
     if user.pa_employee_id:
         try:
             sig = pa.set_risk_floor(db, user.pa_employee_id, onboarding_floor(db))
             _apply_snapshot(user, sig)
-        except pa.PAError:
-            pass
+        except pa.PAError as e:
+            log.warning("onboarding floor of %s not pushed yet (%s) - the next sync "
+                        "pushes it", mask(user.email), pa.describe(e))
     db.commit()
 
 
@@ -169,20 +192,25 @@ def _default_policy_module(db):
             .order_by(m.Module.level).first())
 
 
+def _policy_module(db, policy):
+    mod = None
+    if policy.remediation_module_key:
+        mod = (db.query(m.Module)
+               .filter_by(key=policy.remediation_module_key, active=True).first())
+    return mod or _default_policy_module(db)
+
+
 def on_policy_created(db, policy) -> int:
     """A new policy (or version) is uploaded: everyone must acknowledge it, and
     (if configured) everyone is assigned a remediation module to re-train."""
     if not policy.triggers_remediation:
         db.commit()
         return 0
-    mod = None
-    if policy.remediation_module_key:
-        mod = (db.query(m.Module)
-               .filter_by(key=policy.remediation_module_key, active=True).first())
-    mod = mod or _default_policy_module(db)
+    mod = _policy_module(db, policy)
     n = 0
     if mod:
-        for user in db.query(m.PortalUser).all():
+        for user in db.query(m.PortalUser).filter(
+                m.PortalUser.status != m.STATUS_DEPARTED):
             assign(db, user, mod, m.REASON_POLICY)
             if user.status == m.STATUS_ACTIVE:
                 user.status = m.STATUS_REMEDIATION
@@ -213,28 +241,52 @@ def _next_remediation_module(db, user):
 
 
 # --- in-person escalation ------------------------------------------------
-def _escalate_inperson(db, user, days: int) -> None:
+# An escalation is only recorded once PhishAwareness has the flag and the
+# ticket went out (or ticketing is off); otherwise nothing changes locally
+# and the next sync tries again - it used to be recorded regardless, so a
+# failed flag or ticket was never retried (audit M2).
+def _escalate_inperson(db, user, days: int, pa_flagged: bool = False) -> bool:
     reason = (f"Stuck {user.last_band} for {days} days despite automated "
               f"remediation (HRS {user.last_hrs}).")
-    if user.pa_employee_id:
+    _save_before_calling_out(db)
+    if user.pa_employee_id and not pa_flagged:
         try:
             pa.set_inperson_flag(db, user.pa_employee_id, True, reason)
-        except pa.PAError:
-            pass
+        except pa.PAError as e:
+            log.warning("in-person escalation of %s postponed: PhishAwareness "
+                        "did not take the flag (%s)", mask(user.email), pa.describe(e))
+            return False
+    sent = ticket.raise_inperson_ticket(db, user, days, reason)
+    if not sent.get("ok") and not sent.get("disabled"):
+        log.warning("in-person escalation of %s postponed: the ticket failed (%s)",
+                    mask(user.email), one_line(sent.get("response") or sent.get("reason")))
+        return False
     user.inperson_escalated = True
     user.status = m.STATUS_FLAGGED
-    ticket.raise_inperson_ticket(db, user, days, reason)
+    return True
 
 
-def _deescalate_inperson(db, user) -> None:
+def _deescalate_inperson(db, user) -> bool:
+    _save_before_calling_out(db)
     if user.pa_employee_id:
         try:
             pa.set_inperson_flag(db, user.pa_employee_id, False, None)
-        except pa.PAError:
-            pass
+        except pa.PAError as e:
+            log.warning("clearing the in-person flag of %s postponed (%s)",
+                        mask(user.email), pa.describe(e))
+            return False
     user.inperson_escalated = False
     if user.status == m.STATUS_FLAGGED:
         user.status = m.STATUS_ACTIVE
+    return True
+
+
+def _save_before_calling_out(db) -> None:
+    """Commit what the sync has decided so far before it waits on
+    PhishAwareness or the ticket webhook: a pending write holds SQLite's write
+    lock, and a sign-up's link write behind it gave up with "database is
+    locked" - the activation email was lost (review DB-1)."""
+    db.commit()
 
 
 # --- the sync: pull PA signal, apply the whole policy --------------------
@@ -244,15 +296,38 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     try:
         sig = pa.get_by_email(db, user.email)
     except pa.PAError as e:
-        user.last_synced_at = now
-        db.commit()
-        res["actions"].append(f"pa_unreachable")
+        # no last_synced_at: PhishAwareness did not answer for this account
+        # (the admin overview's "last sync" said it had - review SF-3)
+        if pa.not_on_roster(e):          # audit M1: not an outage - tell the operator
+            log.warning("sync: %s has a portal account but is on no roster record",
+                        mask(user.email))
+            res["actions"].append("not_on_roster")
+        else:
+            res["actions"].append("pa_unreachable")
+            res["why"] = pa.describe(e)      # one summary line per sync (_sync_all)
         res["error"] = str(e)
         return res
 
+    # Someone PhishAwareness marks as departed (M6) is closed here too: no
+    # training, no escalation, no sign-in - until they come back.
+    if sig.get("active") is False:
+        if user.status != m.STATUS_DEPARTED:
+            user.status = m.STATUS_DEPARTED
+            user.elevated_since = None
+            user.escalation_attempted_at = None
+            res["actions"].append("departed")
+        user.last_synced_at = now
+        db.commit()
+        res.update(status=user.status)
+        return res
+    if user.status == m.STATUS_DEPARTED:
+        _return(db, user)
+        res["actions"].append("returned")
+
     prev_camps = user.last_campaigns_scored
     prev_band = user.last_band
-    _apply_snapshot(user, sig)
+    _apply_snapshot(user, sig)           # also (re)maps pa_employee_id (audit M1)
+    _follow_roster(user, sig)
     band = user.last_band
     elevated = band in ("High", "Critical")
     new_activity = user.last_campaigns_scored > prev_camps
@@ -271,27 +346,110 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
     if elevated:
         if user.elevated_since is None:
             user.elevated_since = now
-        days = (now - _aware(user.elevated_since)).days
+        days = (now - user.elevated_since).days
         if days >= inperson_days(db) and not user.inperson_escalated:
-            _escalate_inperson(db, user, days)
-            res["actions"].append("inperson_escalated")
+            last = user.escalation_attempted_at
+            if last is not None and now - last < _ESCALATION_RETRY:
+                res["actions"].append("inperson_pending")        # not every sync
+            else:
+                user.escalation_attempted_at = now
+                done = _escalate_inperson(
+                    db, user, days, pa_flagged=bool(sig.get("needs_inperson_awareness")))
+                if done:
+                    user.escalation_attempted_at = None
+                res["actions"].append("inperson_escalated" if done else "inperson_pending")
     else:
         if user.elevated_since is not None:
             user.elevated_since = None
-        if user.inperson_escalated:
-            _deescalate_inperson(db, user)
-            res["actions"].append("inperson_cleared")
+        user.escalation_attempted_at = None
+        # PhishAwareness's own flag counts too: it can be set without a local
+        # escalation (the ticket failed) or survive a departure (review of M2)
+        if user.inperson_escalated or sig.get("needs_inperson_awareness"):
+            done = _deescalate_inperson(db, user)
+            res["actions"].append("inperson_cleared" if done else "inperson_clear_pending")
 
+    _push_missing_floor(db, user, sig, res)
     user.last_synced_at = now
     db.commit()
     res.update(hrs=user.last_hrs, band=band, status=user.status)
     return res
 
 
+def _follow_roster(user, sig: dict) -> None:
+    """Who someone is comes from the roster (H3): the sync keeps the name,
+    department, job title and seniority as PhishAwareness has them."""
+    for field in ("full_name", "department", "job_title", "seniority_level"):
+        if sig.get(field):
+            setattr(user, field, sig[field])
+
+
+def _push_missing_floor(db, user, sig: dict, res: dict) -> None:
+    """Audit M1: the onboarding floor push may have failed (PhishAwareness
+    unreachable at that moment). Only the portal sets a floor, so an
+    onboarded person without one in PhishAwareness is one to push again -
+    but never for an account whose address is not confirmed: it may have been
+    made by someone else with this address (audit H3, review S3)."""
+    if not (user.onboarded_at and user.pa_employee_id) or sig.get("risk_floor") is not None:
+        return
+    if user.confirmed_at is None:
+        return
+    floor = onboarding_floor(db)
+    _save_before_calling_out(db)
+    try:
+        _apply_snapshot(user, pa.set_risk_floor(db, user.pa_employee_id, floor))
+        res["actions"].append("floor_pushed")
+    except pa.PAError as e:
+        log.warning("onboarding floor of %s still not pushed (%s)", mask(user.email),
+                    pa.describe(e))
+        res["actions"].append("floor_pending")
+
+
+def _return(db, user) -> None:
+    """Someone who left is back: catch up on policies that asked for
+    re-training while they were away, and resume any open work."""
+    acked = {a.policy_id for a in db.query(m.PolicyAck).filter_by(user_id=user.id)}
+    for policy in db.query(m.Policy).filter_by(active=True, triggers_remediation=True):
+        mod = _policy_module(db, policy) if policy.id not in acked else None
+        if mod:
+            assign(db, user, mod, m.REASON_POLICY)
+    open_rem = [a for a in outstanding_assignments(db, user)
+                if a.reason in (m.REASON_FAILURE, m.REASON_POLICY, m.REASON_ESCALATION)]
+    if not user.onboarded_at:
+        user.status = m.STATUS_ONBOARDING
+    else:
+        user.status = m.STATUS_REMEDIATION if open_rem else m.STATUS_ACTIVE
+
+
+def looks_misbound(out: dict) -> bool:
+    """More than half the accounts on no roster record: the portal is most
+    likely bound to the wrong PhishAwareness organisation (review SF-3)."""
+    return out["not_on_roster"] * 2 > out["synced"]
+
+
 def sync_all(db, now: datetime | None = None) -> dict:
+    if not _SYNC_LOCK.acquire(blocking=False):
+        raise SyncBusy()
+    try:
+        return _sync_all(db, now)
+    finally:
+        _SYNC_LOCK.release()
+
+
+def _sync_all(db, now: datetime | None = None) -> dict:
     now = now or _now()
     users = db.query(m.PortalUser).all()
     results = [sync_user(db, u, now) for u in users]
+    down = [r for r in results if "pa_unreachable" in r["actions"]]
+    if down:      # review SF-2: a manual sync used to say nothing at all
+        log.warning("sync: PhishAwareness could not be asked about %d of %d accounts (%s)",
+                    len(down), len(results), "; ".join(sorted({r["why"] for r in down})))
     changed = [r for r in results if r.get("actions") and
-               r["actions"] != ["pa_unreachable"]]
-    return {"synced": len(results), "changed": len(changed), "results": results}
+               r["actions"] not in (["pa_unreachable"], ["not_on_roster"])]
+    out = {"synced": len(results), "changed": len(changed),
+           "not_on_roster": sum(1 for r in results if "not_on_roster" in r["actions"]),
+           "unreachable": len(down), "results": results}
+    if looks_misbound(out):
+        log.warning("sync: %d of %d accounts are on no roster record - is the portal bound "
+                    "to the right PhishAwareness organisation (its tenant id)?",
+                    out["not_on_roster"], out["synced"])
+    return out

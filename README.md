@@ -106,7 +106,7 @@ npm install
 npm run dev                              # console on :5173
 ```
 
-Prefer Postgres over SQLite? `docker compose up --build`.
+Prefer Postgres over SQLite? Copy `.env.example` to `.env`, fill in the required secrets, then `docker compose up --build`.
 
 **Packaging a submission.** Zipping the project folder sweeps up `.venv`,
 `node_modules`, `.git` and the local databases (~111 MB). Export the tracked

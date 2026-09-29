@@ -1,4 +1,9 @@
 /* Awareness & Remediation Portal - single-page app (vanilla JS). */
+// A random token per page load: every action attribute the app builds
+// carries it, and the click listener ignores any that doesn't.
+const NONCE = Array.from(crypto.getRandomValues(new Uint8Array(12)),
+                         (b) => b.toString(16).padStart(2, '0')).join('');
+
 const App = (() => {
   const K = { emp: 'portal_emp_token', adm: 'portal_admin_token', admMeta: 'portal_admin_meta' };
   const state = { mode: null, empToken: null, adminToken: null, empUser: null, admin: null };
@@ -8,9 +13,14 @@ const App = (() => {
   function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g,c=>(
     {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
+  // The toast is a persistent live region too: it only fades (display:none would
+  // take it out of the accessibility tree) and, like say(), gets its text a
+  // moment after it was emptied.
   function toast(msg, ms=2600){
-    const t=$('toast'); t.textContent=msg; t.classList.remove('hidden');
-    clearTimeout(t._h); t._h=setTimeout(()=>t.classList.add('hidden'),ms);
+    const t=$('toast'); clearTimeout(t._h); clearTimeout(t._s);
+    t.classList.add('off'); t.textContent='';
+    t._s=setTimeout(()=>{ t.textContent=msg; t.classList.remove('off'); },100);
+    t._h=setTimeout(()=>{ t.classList.add('off'); t.textContent=''; },100+ms);
   }
 
   async function api(path, {method='GET', body=null, token=null, form=null}={}){
@@ -21,8 +31,62 @@ const App = (() => {
     const r=await fetch(path,opt);
     const txt=await r.text();
     let data; try{ data=txt?JSON.parse(txt):{}; }catch(e){ data={detail:txt}; }
-    if(!r.ok){ const msg=(data&&data.detail)?(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail)):('HTTP '+r.status); throw new Error(msg); }
+    if(!r.ok){
+      const d=data&&data.detail;
+      const msg = typeof d==='string' ? d
+        : (d && Array.isArray(d.password)) ? d.password.join(' ')
+        : Array.isArray(d) ? d.map((x)=>((x.loc||[]).slice(-1)[0]||'')+': '+x.msg).join('; ')
+        : ('HTTP '+r.status);
+      const err=new Error(msg); err.status=r.status; err.detail=d; throw err;
+    }
     return data;
+  }
+
+  // Messages go into the page's persistent live regions (announced because
+  // only their text changes); a new message replaces the old ones. Both are
+  // emptied first and the message is set a moment later, so the same sentence
+  // twice is announced twice; a newer message (or a clear) cancels a waiting one.
+  let sayLater=null;
+  function say(text, kind='status'){
+    clearTimeout(sayLater);
+    $('say').textContent=''; $('oops').textContent='';
+    if(text){ sayLater=setTimeout(()=>{ $(kind==='alert'?'oops':'say').textContent=text; },100); }
+  }
+
+  // A form's fields, checked before it is sent (the forms are novalidate: the
+  // browser's own bubbles are not read reliably). Each problem goes into its
+  // field's #<id>-error and marks it invalid; the first one is announced and
+  // focused (review RF12). The words are ours, in English: the browser's own
+  // message is in the browser's language inside a lang=en page (re-review A4).
+  function problemWith(f){
+    if(f.validity.valueMissing) return f.dataset.missing || 'Fill in this field.';
+    if(f.validity.typeMismatch && f.type==='email') return 'Enter an address like name@company.com.';
+    return 'Check this field.';
+  }
+  function checkFields(form){
+    let first=null;
+    for(const f of form.querySelectorAll('input')){
+      const bad=f.willValidate && !f.checkValidity();
+      const box=document.getElementById(f.id+'-error');
+      if(box) box.textContent = bad ? problemWith(f) : '';
+      if(bad) f.setAttribute('aria-invalid','true'); else f.removeAttribute('aria-invalid');
+      if(bad && !first) first=f;
+    }
+    if(!first) return true;
+    say(problemWith(first), 'alert');
+    first.focus();
+    return false;
+  }
+
+  // Each screen names itself in the tab title (review RF24).
+  function title(t){
+    document.title = t ? t+' - Awareness & Remediation Portal' : 'Awareness & Remediation Portal';
+  }
+
+  // A new screen: the focus goes to its heading, so a screen reader reads it.
+  function focusHeading(){
+    const h=view().querySelector('h2');
+    if(h){ h.setAttribute('tabindex','-1'); h.focus(); }
   }
 
   function setChrome(){
@@ -37,29 +101,34 @@ const App = (() => {
   function logout(){
     if(state.mode==='employee'){ localStorage.removeItem(K.emp); state.empToken=null; state.empUser=null; }
     else if(state.mode==='admin'){ localStorage.removeItem(K.adm); localStorage.removeItem(K.admMeta); state.adminToken=null; state.admin=null; }
-    state.mode=null; setChrome(); landing();
+    Emp.forget();
+    state.mode=null; setChrome(); landing(); say('Signed out.');
   }
 
   function landing(){
-    state.mode=null; setChrome();
+    state.mode=null; setChrome(); say(''); title('');
     view().innerHTML = `
+      <h2 class="center choose-heading">How would you like to continue?</h2>
       <div class="choose">
-        <div class="card" onclick="App.enter('employee')">
-          <h2>I'm an employee</h2>
-          <p class="muted">Do your training, take exams, and acknowledge policies.</p>
-        </div>
-        <div class="card" onclick="App.enter('admin')">
-          <h2>I'm an administrator</h2>
-          <p class="muted">Manage training, policies, results and escalations.</p>
-        </div>
+        <button type="button" class="card" aria-labelledby="choose-emp-t" aria-describedby="choose-emp-d" data-n="${NONCE}" data-act="App.enter" data-args='["employee"]'>
+          <span class="choose-title" id="choose-emp-t">I'm an employee</span>
+          <span class="muted" id="choose-emp-d">Do your training, take exams, and acknowledge policies.</span>
+        </button>
+        <button type="button" class="card" aria-labelledby="choose-adm-t" aria-describedby="choose-adm-d" data-n="${NONCE}" data-act="App.enter" data-args='["admin"]'>
+          <span class="choose-title" id="choose-adm-t">I'm an administrator</span>
+          <span class="muted" id="choose-adm-d">Manage training, policies, results and escalations.</span>
+        </button>
       </div>`;
+    // the focus never falls to the page body: after Sign out, "Back to the
+    // start page" or at load it is on this heading (re-review A2)
+    focusHeading();
   }
 
   function enter(mode){
     state.mode=mode; setChrome();
     if(mode==='employee'){
       state.empToken=localStorage.getItem(K.emp);
-      if(state.empToken){ Emp.dashboard(); } else { Emp.authScreen(); }
+      if(state.empToken){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); } else { Emp.authScreen(); }
     } else {
       state.adminToken=localStorage.getItem(K.adm);
       const meta=localStorage.getItem(K.admMeta);
@@ -68,9 +137,10 @@ const App = (() => {
     }
   }
 
-  function boot(){ landing(); }
+  function boot(){ if(Emp.takeLink()){ Emp.linkPage(); } else { landing(); } }
 
-  return { state, api, esc, toast, view, setChrome, logout, landing, enter, boot, K };
+  return { state, api, esc, toast, say, checkFields, title, focusHeading, view, setChrome, logout, landing,
+           enter, boot, K };
 })();
 
 
@@ -78,53 +148,175 @@ const App = (() => {
 const Emp = (() => {
   const api=(p,o={})=>App.api(p,{...o,token:App.state.empToken});
 
+  // Phase 5c: sign-up is roster-only (an email, then a link by email - audit
+  // H3), "Forgot password?" sends a link, and the account link page sets the
+  // password. `prefill` keeps the address between these screens.
+  let prefill='';
+  const TITLES={login:'Sign in', register:'Create your account', forgot:'Forgot your password?'};
+
   function authScreen(tab='login'){
+    // the address typed so far goes to the next screen (review RF24)
+    const typed=document.querySelector('#le,#re,#fe');
+    if(typed) prefill=typed.value.trim();
+    App.say(''); App.title(TITLES[tab]);
+    // real buttons: the roster sign-up must be reachable by keyboard (re-review A1)
+    const tabs = tab==='forgot' ? '' : `
+        <div class="tabs" role="group" aria-label="Sign in or create an account">
+          <button type="button" class="tab ${tab==='login'?'active':''}" aria-pressed="${tab==='login'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Sign in</button>
+          <button type="button" class="tab ${tab==='register'?'active':''}" aria-pressed="${tab==='register'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["register"]'>Create account</button>
+        </div>`;
     App.view().innerHTML = `
       <div class="card" style="max-width:440px;margin:6vh auto">
-        <div class="tabs">
-          <div class="tab ${tab==='login'?'active':''}" onclick="Emp.authScreen('login')">Sign in</div>
-          <div class="tab ${tab==='register'?'active':''}" onclick="Emp.authScreen('register')">Create account</div>
-        </div>
-        ${tab==='login'?loginForm():registerForm()}
-        <p class="small muted center" style="margin-top:14px"><a onclick="App.landing()"><- back</a></p>
+        <h2>${TITLES[tab]}</h2>${tabs}
+        ${tab==='login'?loginForm():tab==='register'?registerForm():forgotForm()}
+        <p class="small center" style="margin-top:14px"><button type="button" class="linkish" data-n="${NONCE}" data-act="${tab==='forgot'?'Emp.authScreen':'App.landing'}">${tab==='forgot'?'Back to sign in':'Back to the start page'}</button></p>
       </div>`;
+    App.focusHeading();
   }
-  const loginForm=()=>`
-    <label>Work email</label><input id="le" type="email" placeholder="you@company.com">
-    <label>Password</label><input id="lp" type="password">
-    <div class="spacer"></div>
-    <button class="primary" style="width:100%" onclick="Emp.doLogin()">Sign in</button>`;
-  const registerForm=()=>`
-    <label>Full name</label><input id="rn" placeholder="Jane Doe">
-    <label>Work email</label><input id="re" type="email" placeholder="you@company.com">
-    <div class="formgrid">
-      <div><label>Department</label><input id="rd" placeholder="Finance"></div>
-      <div><label>Job title</label><input id="rj" placeholder="Analyst"></div>
-    </div>
-    <label>Password (min 6)</label><input id="rp" type="password">
-    <div class="spacer"></div>
-    <button class="primary" style="width:100%" onclick="Emp.doRegister()">Create account &amp; start training</button>`;
+  // Each form is sent by the one submit listener: Enter works, the fields are
+  // checked first and a problem goes into the field's #<id>-error (RF12).
+  const emailField=(id)=>`<label for="${id}">Work email</label><input id="${id}" type="email" autocomplete="email" required data-missing="Enter your work email." aria-describedby="${id}-error" value="${App.esc(prefill)}" placeholder="you@company.com">
+    <p class="small field-error" id="${id}-error"></p>`;
+  const loginForm=()=>`<form data-n="${NONCE}" data-submit="Emp.doLogin" novalidate>
+    ${emailField('le')}
+    <label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required data-missing="Enter your password." aria-describedby="lp-error">
+    <p class="small field-error" id="lp-error"></p>
+    <p class="small"><button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button></p>
+    <button type="submit" class="primary" style="width:100%">Sign in</button></form>`;
+  const registerForm=()=>`<form data-n="${NONCE}" data-submit="Emp.doRegister" novalidate>
+    ${emailField('re')}
+    <p class="small muted" id="re-hint">If this address is on your organisation's staff list, we email you a link to set your password. Your name and department come from that list.</p>
+    <button type="submit" class="primary" style="width:100%" aria-describedby="re-hint">Email me a link</button></form>`;
+  const forgotForm=()=>`<form data-n="${NONCE}" data-submit="Emp.doForgot" novalidate>
+    ${emailField('fe')}
+    <p class="small muted" id="fe-hint">We email a link to choose a new password if an account uses this address.</p>
+    <button type="submit" class="primary" style="width:100%" aria-describedby="fe-hint">Email me a link</button></form>`;
 
   async function doLogin(){
+    prefill=$id('le').value.trim();
+    App.say('Signing in...');            // announced while it runs (RF24)
     try{
-      const d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:$id('le').value.trim(),password:$id('lp').value}});
-      finishAuth(d);
-    }catch(e){ App.toast(e.message); }
+      const d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
+      await finishAuth(d);
+    }catch(e){ App.say(e.message,'alert'); }
   }
   async function doRegister(){
+    prefill=$id('re').value.trim();
+    App.say('Sending...');
     try{
-      const d=await App.api('/api/portal/auth/register',{method:'POST',body:{
-        full_name:$id('rn').value.trim(), email:$id('re').value.trim(),
-        department:$id('rd').value.trim()||'Unassigned', job_title:$id('rj').value.trim()||'Employee',
-        password:$id('rp').value}});
-      finishAuth(d); App.toast('Welcome! Start with your onboarding training.');
-    }catch(e){ App.toast(e.message); }
+      const d=await App.api('/api/portal/auth/register',{method:'POST',body:{email:prefill}});
+      App.say(d.message);
+    }catch(e){ App.say(e.message,'alert'); }
   }
-  function finishAuth(d){
+  async function doForgot(){
+    prefill=$id('fe').value.trim();
+    App.say('Sending...');
+    try{
+      const d=await App.api('/api/portal/auth/forgot',{method:'POST',body:{email:prefill}});
+      App.say(d.message);
+    }catch(e){ App.say(e.message,'alert'); }
+  }
+  // Signed in: the button stays busy until the dashboard is there, then the
+  // focus goes to its heading (it fell to the page body - review RF13).
+  async function finishAuth(d){
+    App.say('');
     App.state.empToken=d.access_token; App.state.empUser=d.user;
-    localStorage.setItem(App.K.emp,d.access_token); App.setChrome(); dashboard();
+    localStorage.setItem(App.K.emp,d.access_token); App.setChrome();
+    if(await dashboard() && App.state.empToken){ App.focusHeading(); App.say('Signed in.'); }
+  }
+
+  // --- the account link page (activation, confirmation, reset) -------------
+  // The token arrives in the URL fragment (#link=...), which the browser never
+  // sends to a server; it is taken and removed from the address bar at once.
+  let linkToken=null;
+  const LINK_TITLES={activation:'Set up your account',
+                     confirm:'Confirm your address and choose a new password',
+                     reset:'Choose a new password'};
+  function takeLink(){
+    const h=location.hash||'';
+    if(!h.startsWith('#link=')) return false;
+    linkToken=h.slice(6);
+    history.replaceState(null,'',location.pathname+location.search);
+    return true;
+  }
+  async function linkPage(){
+    App.state.mode='employee'; App.setChrome();
+    App.say('Checking your link...');    // "Try again" too (re-review A5)
+    let info=null, failed=null;
+    try{ info=await App.api('/api/portal/account/link/inspect',{method:'POST',body:{token:linkToken}}); }
+    catch(e){ failed=e; }
+    if(!info){
+      // only a 400 means the link itself is no good; anything else (no
+      // network, too many tries, a server error) may pass - the same link
+      // can be tried again (review RF19)
+      const dead=failed.status===400;
+      App.title(dead?'Link cannot be used':'Link not checked');
+      App.view().innerHTML = `
+        <div class="card" style="max-width:440px;margin:6vh auto">
+          <h2>${dead?'This link cannot be used':'The link could not be checked'}</h2>
+          <p>${App.esc(failed.message)}</p>
+          ${dead?'':`<button class="primary" data-n="${NONCE}" data-act="Emp.linkPage">Try again</button> `}
+          <button class="${dead?'primary':'ghost'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Go to sign in</button>
+        </div>`;
+      App.focusHeading(); App.say(failed.message,'alert'); return;
+    }
+    App.view().innerHTML = `
+      <div class="card" style="max-width:440px;margin:6vh auto">
+        <h2>${App.esc(LINK_TITLES[info.purpose]||'Choose a password')}</h2>
+        <form data-n="${NONCE}" data-submit="Emp.doLink" novalidate>
+        <label for="np-user">Account</label>
+        <input id="np-user" type="email" autocomplete="username" readonly value="${App.esc(info.email)}">
+        <label for="np1">New password</label>
+        <input id="np1" type="password" autocomplete="new-password" required data-missing="Choose a new password." aria-describedby="np1-error np-problems np-hint">
+        <p class="small field-error" id="np1-error"></p>
+        <ul class="problems" id="np-problems"></ul>
+        <p class="small muted" id="np-hint">At least 12 characters - a few unrelated words work well. Not your name, your organisation's name, or a password that has leaked.</p>
+        <label for="np2">Repeat the password</label>
+        <input id="np2" type="password" autocomplete="new-password" required data-missing="Type the new password again." aria-describedby="np2-error">
+        <p class="small field-error" id="np2-error"></p>
+        <div class="spacer"></div>
+        <button type="submit" class="primary" style="width:100%">Save my password</button>
+        </form>
+      </div>`;
+    prefill=info.email;
+    App.title(LINK_TITLES[info.purpose]||'Choose a password');
+    App.say('');                         // the check is over (final review #1)
+    App.focusHeading();
+  }
+  async function doLink(){
+    // each problem is tied to its field (aria-describedby) and marks it
+    // invalid until the next try (review RF11)
+    const p1=$id('np1'), p2=$id('np2'), pw=p1.value, again=p2.value;
+    const list=$id('np-problems'), mismatch=$id('np2-error');
+    list.textContent=''; mismatch.textContent='';
+    p1.removeAttribute('aria-invalid'); p2.removeAttribute('aria-invalid');
+    if(pw!==again){
+      mismatch.textContent='The two passwords are not the same.';
+      p2.setAttribute('aria-invalid','true');
+      App.say(mismatch.textContent,'alert'); p2.focus(); return;
+    }
+    App.say('Saving...');
+    try{
+      const d=await App.api('/api/portal/account/link/complete',{method:'POST',body:{token:linkToken,password:pw}});
+      linkToken=null; prefill=d.email;
+      // a link wins over an open session: whoever was signed in here is signed out
+      localStorage.removeItem(App.K.emp); App.state.empToken=null; App.state.empUser=null;
+      App.setChrome();                 // the header no longer names them (RF19)
+      authScreen('login');
+      App.say('Your password is set - sign in with it.');
+    }catch(e){
+      if(e.status===422 && e.detail && Array.isArray(e.detail.password)){
+        for(const text of e.detail.password){ const li=document.createElement('li'); li.textContent=text; list.appendChild(li); }
+        p1.setAttribute('aria-invalid','true');
+        App.say('Choose another password: '+e.detail.password.join(' '),'alert');
+        p1.focus();
+      } else { App.say(e.message,'alert'); }
+    }
   }
   const $id=(i)=>document.getElementById(i);
+  // a sign-out leaves nothing typed here for the next person at this
+  // computer: the address and any link not used yet (review RF19)
+  function forget(){ prefill=''; linkToken=null; }
 
 
   let cache={me:null,assignments:[],policies:[]};
@@ -135,8 +327,21 @@ const Emp = (() => {
         api('/api/portal/me'), api('/api/portal/assignments'), api('/api/portal/policies')]);
       App.state.empUser=me; App.setChrome();
       cache={me,assignments,policies};
-    }catch(e){ App.toast(e.message); if(String(e.message).includes('token')) App.logout(); return; }
-    render(tab);
+    }catch(e){
+      if(e.status===401||String(e.message).includes('token')){ App.toast(e.message); App.logout(); return false; }
+      // not a passing toast over the old screen: say it, and offer the way on
+      // (re-review A3 - "Signed in." was announced over a failed load)
+      App.title('Training not loaded');
+      App.view().innerHTML = `
+        <div class="card" style="max-width:440px;margin:6vh auto">
+          <h2>Your training could not be loaded</h2>
+          <p>${App.esc(e.message)}</p>
+          <button class="primary" data-n="${NONCE}" data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>
+        </div>`;
+      App.focusHeading(); App.say(e.message,'alert');
+      return false;
+    }
+    render(tab); return true;
   }
 
   function statusBanner(me){
@@ -149,8 +354,11 @@ const Emp = (() => {
   }
 
   function render(tab){
+    App.title('My training'); App.say('');   // old messages stay behind (re-review A7)
+    stopTimer();   // leaving a lesson: its dwell timer must not keep beating
     const me=cache.me;
     App.view().innerHTML = `
+      <h2>My training dashboard</h2>
       ${statusBanner(me)}
       <div class="row" style="gap:14px;margin-bottom:8px">
         <div class="stat grow"><div class="l">Status</div><div class="n" style="font-size:1.2rem"><span class="badge status ${me.status}">${me.status}</span></div></div>
@@ -158,9 +366,9 @@ const Emp = (() => {
         <div class="stat grow"><div class="l">Outstanding</div><div class="n">${me.outstanding_count}</div></div>
       </div>
       <div class="tabs">
-        <div class="tab ${tab==='training'?'active':''}" onclick="Emp.render('training')">My training</div>
-        <div class="tab ${tab==='policies'?'active':''}" onclick="Emp.render('policies')">Policies ${me.unacked_policies?`<span class="pill">${me.unacked_policies}</span>`:''}</div>
-        <div class="tab ${tab==='history'?'active':''}" onclick="Emp.showHistory()">History</div>
+        <div class="tab ${tab==='training'?'active':''}" data-n="${NONCE}" data-act="Emp.render" data-args='["training"]'>My training</div>
+        <div class="tab ${tab==='policies'?'active':''}" data-n="${NONCE}" data-act="Emp.render" data-args='["policies"]'>Policies ${me.unacked_policies?`<span class="pill">${me.unacked_policies}</span>`:''}</div>
+        <div class="tab ${tab==='history'?'active':''}" data-n="${NONCE}" data-act="Emp.showHistory">History</div>
       </div>
       <div id="empbody"></div>`;
     if(tab==='training') renderTraining();
@@ -175,14 +383,14 @@ const Emp = (() => {
     items.sort((a,b)=>(order[a.status]-order[b.status]));
     body.innerHTML = items.map(a=>{
       const m=a.module||{}; const done=a.status==='completed';
-      const reason={onboarding:'Onboarding',phishing_failure:'After a phishing failure',new_policy:'New policy',escalation:'Escalation',manual:'Assigned'}[a.reason]||a.reason;
+      const reason={onboarding:'Onboarding',phishing_failure:'After a phishing failure',new_policy:'New policy',escalation:'Escalation',manual:'Assigned'}[a.reason]||App.esc(a.reason);
       return `<div class="card tight row between">
         <div>
-          <div><b>${App.esc(m.title)}</b> <span class="pill">${m.kind}${m.level>1?' - L'+m.level:''}</span></div>
+          <div><b>${App.esc(m.title)}</b> <span class="pill">${App.esc(m.kind)}${m.level>1?' - L'+m.level:''}</span></div>
           <div class="small muted">${App.esc(m.description||'')}</div>
           <div class="small muted">Reason: ${reason} - ${done?('Completed - best '+Math.round(a.best_score*100)+'%'):(a.status==='in_progress'?'In progress':'Not started')}</div>
         </div>
-        <div>${done?'<span class="badge Low">Done</span>':`<button class="primary" onclick="Emp.openModule('${a.id}')">${a.status==='in_progress'?'Continue':'Start'}</button>`}</div>
+        <div>${done?'<span class="badge Low">Done</span>':`<button class="primary" data-n="${NONCE}" data-act="Emp.openModule" data-args='["${a.id}"]'>${a.status==='in_progress'?'Continue':'Start'}</button>`}</div>
       </div>`;
     }).join('');
   }
@@ -199,9 +407,9 @@ const Emp = (() => {
     const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" allowfullscreen></iframe></div>` : '';
     const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener">↗ Open the official resource (opens in a new tab)</a></p>` : '';
     App.view().innerHTML = `
-      <p><a onclick="Emp.dashboard('training')"><- Back to my training</a></p>
+      <p><a data-n="${NONCE}" data-act="Emp.dashboard" data-args='["training"]'><- Back to my training</a></p>
       <div class="card">
-        <h2>${App.esc(m.title)} <span class="pill">${m.kind}${m.level>1?' - L'+m.level:''}</span></h2>
+        <h2>${App.esc(m.title)} <span class="pill">${App.esc(m.kind)}${m.level>1?' - L'+m.level:''}</span></h2>
         ${embed}
         <div class="lesson">${m.lesson_html||''}</div>
         ${resource}
@@ -214,7 +422,7 @@ const Emp = (() => {
       <div id="examcard" class="card ${d.unlocked?'':'hidden'}"><h3>Knowledge check</h3>
         <div id="exam">${examHtml(d.questions)}</div>
         <div class="spacer"></div>
-        <button class="primary" onclick="Emp.submitExam('${aid}',${d.questions.length})">Submit answers</button>
+        <button class="primary" data-n="${NONCE}" data-act="Emp.submitExam" data-args='["${aid}",${d.questions.length}]'>Submit answers</button>
         <div id="examresult"></div>
       </div>`;
     runDwell(aid, d.module.min_seconds, d.watched_seconds);
@@ -234,13 +442,23 @@ const Emp = (() => {
       if(w>=min){ document.getElementById('examcard').classList.remove('hidden'); } };
     paint(watched);
     if(watched>=min){ return; }
-    _timer=setInterval(async()=>{
+    // The server credits only real elapsed time between heartbeats, so the
+    // first one (seconds:0) just starts its clock. A hidden tab doesn't beat:
+    // time away from the lesson isn't lesson time.
+    let misses=0;
+    const beat=async(seconds)=>{
+      // the lesson is no longer on screen (navigated away, signed out): stop quietly
+      if(!document.getElementById('dwellbar')){ stopTimer(); return; }
       try{
-        const r=await api('/api/portal/assignments/'+aid+'/heartbeat',{method:'POST',body:{seconds:3}});
-        paint(r.watched_seconds);
+        const r=await api('/api/portal/assignments/'+aid+'/heartbeat',{method:'POST',body:{seconds}});
+        misses=0; paint(r.watched_seconds);
         if(r.unlocked) stopTimer();
-      }catch(e){ stopTimer(); }
-    },3000);
+      }catch(e){
+        if(++misses>=3){ stopTimer(); App.toast('Lesson timer paused - connection lost. Reopen the lesson to continue.'); }
+      }
+    };
+    beat(0);
+    _timer=setInterval(()=>{ if(!document.hidden) beat(3); },3000);
   }
 
   async function submitExam(aid,n){
@@ -249,7 +467,9 @@ const Emp = (() => {
     if(answers.includes(-1)){ App.toast('Please answer every question.'); return; }
     let r; try{ r=await api('/api/portal/assignments/'+aid+'/exam',{method:'POST',body:{answers}}); }
     catch(e){ App.toast(e.message); return; }
-    r.results.forEach((res,i)=>{
+    // The answer review only comes back once the module is passed; a failed
+    // attempt reports the score and how many tries remain.
+    (r.results||[]).forEach((res,i)=>{
       const block=document.querySelector(`[data-q="${i}"]`);
       block.querySelectorAll('.choice').forEach((ch,ci)=>{
         if(ci===res.correct_index) ch.classList.add('correct');
@@ -258,11 +478,15 @@ const Emp = (() => {
       });
       if(res.explanation){ const p=document.createElement('div'); p.className='small muted'; p.style.marginTop='6px'; p.textContent='i '+res.explanation; block.appendChild(p); }
     });
+    const next = r.passed ? 'Nice work - the answers are highlighted above.'
+      : r.restudy_required ? 'That was the last attempt for now - please study the lesson again before retrying.'
+      : `${r.attempts_left} attempt${r.attempts_left===1?'':'s'} left before you'll need to study the lesson again.`;
     const rd=document.getElementById('examresult');
     rd.innerHTML = `<div class="banner ${r.passed?'ok':'bad'}" style="margin-top:14px">
       ${r.passed?'✓ Passed':'✗ Not passed'} - ${r.correct}/${r.total} (${Math.round(r.score*100)}%, need ${Math.round(r.pass_threshold*100)}%).
-      ${r.passed?'Nice work.':'Review the highlights above and try again.'}</div>`;
+      ${next}</div>`;
     if(r.passed){ App.toast('Module completed!'); setTimeout(()=>dashboard('training'),1400); }
+    else if(r.restudy_required){ setTimeout(()=>openModule(aid),2500); }
   }
 
 
@@ -277,7 +501,7 @@ const Emp = (() => {
       </div>
       <div class="lesson">${p.body_html||''}${p.file_name?`<p class="muted small">Document: ${App.esc(p.file_name)}</p>`:''}</div>
       ${p.acknowledged?`<div class="small muted">Acknowledged ${new Date(p.acknowledged_at).toLocaleString()}</div>`
-        :`<button class="primary" onclick="Emp.ackPolicy('${p.id}')">I have read and agree</button>`}
+        :`<button class="primary" data-n="${NONCE}" data-act="Emp.ackPolicy" data-args='["${p.id}"]'>I have read and agree</button>`}
     </div>`).join('');
   }
 
@@ -300,8 +524,12 @@ const Emp = (() => {
     }catch(e){ App.toast(e.message); }
   }
 
-  return { authScreen, doLogin, doRegister, dashboard, render, openModule,
-           submitExam, ackPolicy, showHistory };
+  // "Try again" on the error card: the tab it was asked for, and the focus on
+  // the dashboard's heading once it loads (final review #2)
+  async function retry(tab='training'){ if(await dashboard(tab)) App.focusHeading(); }
+
+  return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget,
+           dashboard, retry, render, openModule, submitExam, ackPolicy, showHistory };
 })();
 
 
@@ -315,19 +543,20 @@ const Adm = (() => {
       <div class="card" style="max-width:460px;margin:6vh auto">
         <h2>Administrator sign in</h2>
         <p class="muted small">Use your <b>PhishAwareness</b> operator/admin credentials - the portal verifies them against PhishAwareness.</p>
-        <label>PhishAwareness URL</label><input id="ab" value="http://127.0.0.1:8000">
         <label>Email</label><input id="ae" type="email" placeholder="operator@company.com">
         <label>Password</label><input id="ap" type="password">
         <div class="spacer"></div>
-        <button class="primary" style="width:100%" onclick="Adm.doLogin()">Sign in</button>
-        <p class="small muted center" style="margin-top:14px"><a onclick="App.landing()"><- back</a></p>
+        <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Adm.doLogin">Sign in</button>
+        <p class="small muted center" style="margin-top:14px"><a data-n="${NONCE}" data-act="App.landing"><- back</a></p>
       </div>`;
   }
 
   async function doLogin(){
     try{
+      // email + password only: which PhishAwareness verifies them is the
+      // portal's own server-side setting, never something the browser picks
       const d=await App.api('/api/portal/admin/auth/login',{method:'POST',body:{
-        email:$id('ae').value.trim(), password:$id('ap').value, base_url:$id('ab').value.trim()}});
+        email:$id('ae').value.trim(), password:$id('ap').value}});
       App.state.adminToken=d.access_token; App.state.admin=d.admin;
       localStorage.setItem(App.K.adm,d.access_token);
       localStorage.setItem(App.K.admMeta,JSON.stringify(d.admin));
@@ -337,11 +566,16 @@ const Adm = (() => {
 
   const TABS=[['overview','Overview'],['employees','Employees'],['policies','Policies'],
               ['modules','Modules'],['ticketing','Ticketing'],['settings','Settings']];
+  // Portal configuration and publishing are for organisation admins (H6);
+  // operators run remediation. The server enforces it; this hides the controls.
+  const canConfigure=()=>['org_admin','super_admin'].includes((App.state.admin||{}).role);
+  const ORG_ADMIN_TABS=['ticketing','settings'];
 
   function home(tab='overview'){
     App.view().innerHTML = `
-      <div class="tabs">${TABS.map(([k,l])=>`<div class="tab ${tab===k?'active':''}" onclick="Adm.home('${k}')">${l}</div>`).join('')}</div>
+      <div class="tabs">${TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<div class="tab ${tab===k?'active':''}" data-n="${NONCE}" data-act="Adm.home" data-args='["${k}"]'>${l}</div>`).join('')}</div>
       <div id="admbody"><div class="card muted">Loading...</div></div>`;
+    if(!canConfigure()&&ORG_ADMIN_TABS.includes(tab)) tab='overview';
     ({overview,employees,policies,modules,ticketing,settings}[tab])();
   }
 
@@ -354,7 +588,7 @@ const Adm = (() => {
     body.innerHTML = `
       <div class="row between">
         <h2>Overview</h2>
-        <button class="primary" onclick="Adm.sync()">↻ Run sync &amp; escalation now</button>
+        <button class="primary" data-n="${NONCE}" data-act="Adm.sync">↻ Run sync &amp; escalation now</button>
       </div>
       <div class="grid">
         <div class="stat"><div class="l">Employees</div><div class="n">${o.employees}</div></div>
@@ -365,9 +599,11 @@ const Adm = (() => {
         <div class="stat"><div class="l">Active modules</div><div class="n">${o.modules}</div></div>
       </div>
       <div class="card">
+        ${(o.pending_escalations||[]).length?`<p class="small"><b>Waiting to be retried</b> (PhishAwareness or the ticket failed - see Recent tickets):
+          ${o.pending_escalations.map(p=>App.esc(p.email)).join(', ')}</p>`:''}
         <h3>Flagged for in-person awareness</h3>
         ${(o.flagged||[]).length? `<table><thead><tr><th>Name</th><th>Email</th><th>Band</th><th>Since</th></tr></thead><tbody>
-          ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${f.band}">${f.band}</span></td><td class="small muted">${f.elevated_since?new Date(f.elevated_since).toLocaleDateString():'-'}</td></tr>`).join('')}
+          ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${App.esc(f.band)}">${App.esc(f.band)}</span></td><td class="small muted">${f.elevated_since?new Date(f.elevated_since).toLocaleDateString():'-'}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">None - no one is stuck elevated. </p>`}
       </div>
       <div class="card">
@@ -380,10 +616,18 @@ const Adm = (() => {
   }
 
   async function sync(){
+    const btn=document.querySelector('[data-act="Adm.sync"]');
+    if(btn) btn.disabled=true;
     App.toast('Syncing with PhishAwareness...');
     try{ const r=await api('/api/portal/admin/sync',{method:'POST'});
-      App.toast(`Synced ${r.synced} employees, ${r.changed} change(s).`); overview();
+      // who could not be synced, so "Synced 3" never hides a wrong organisation
+      const also=[r.not_on_roster?`${r.not_on_roster} not on the staff list`:'',
+                  r.unreachable?`PhishAwareness could not be asked about ${r.unreachable}`:'']
+        .filter(Boolean).join('; ');
+      App.toast(`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.'),
+                also?8000:2600); overview();
     }catch(e){ App.toast(e.message); }
+    finally{ if(btn) btn.disabled=false; }
   }
 
 
@@ -399,7 +643,7 @@ const Adm = (() => {
           <td><span class="badge ${u.band}">${u.band}</span> <span class="small muted">${u.hrs}</span></td>
           <td>${u.outstanding}</td>
           <td>${u.needs_inperson?'<span class="badge Critical">yes</span>':'<span class="muted">-</span>'}</td>
-          <td><button class="ghost" onclick="Adm.employeeDetail('${u.id}')">View</button></td>
+          <td><button class="ghost" data-n="${NONCE}" data-act="Adm.employeeDetail" data-args='["${u.id}"]'>View</button></td>
         </tr>`).join('')}
         </tbody></table>` : `<p class="muted">No employees have signed up yet.</p>`}
     </div>`;
@@ -410,7 +654,7 @@ const Adm = (() => {
     catch(e){ App.toast(e.message); return; }
     const body=$id('admbody');
     body.innerHTML = `
-      <p><a onclick="Adm.employees()"><- All employees</a></p>
+      <p><a data-n="${NONCE}" data-act="Adm.employees"><- All employees</a></p>
       <div class="card">
         <div class="row between"><h2>${App.esc(u.full_name)}</h2><span class="badge status ${u.status}">${u.status}</span></div>
         <p class="muted">${App.esc(u.email)} - ${App.esc(u.job_title)} - ${App.esc(u.department)}</p>
@@ -423,13 +667,13 @@ const Adm = (() => {
       </div>
       <div class="card">
         <h3>Assign a module</h3>
-        <div class="row"><select id="asgMod" class="grow">${mods.filter(m=>m.active).map(m=>`<option value="${m.key}">${App.esc(m.title)} (${m.kind}${m.level>1?' L'+m.level:''})</option>`).join('')}</select>
-        <button class="primary" onclick="Adm.assign('${id}')">Assign</button></div>
+        <div class="row"><select id="asgMod" class="grow">${mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)} (${App.esc(m.kind)}${m.level>1?' L'+m.level:''})</option>`).join('')}</select>
+        <button class="primary" data-n="${NONCE}" data-act="Adm.assign" data-args='["${id}"]'>Assign</button></div>
       </div>
       <div class="card">
         <h3>Training record</h3>
         ${(u.assignments||[]).length? `<table><thead><tr><th>Module</th><th>Reason</th><th>Status</th><th>Best</th></tr></thead><tbody>
-          ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${a.reason}</td><td>${a.status}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
+          ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${App.esc(a.reason)}</td><td>${a.status}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No assignments.</p>`}
       </div>`;
   }
@@ -445,7 +689,7 @@ const Adm = (() => {
   async function policies(){
     let pols, mods; try{ [pols,mods]=await Promise.all([api('/api/portal/admin/policies'),api('/api/portal/admin/modules')]); }
     catch(e){ App.toast(e.message); return; }
-    const modOpts=mods.filter(m=>m.active).map(m=>`<option value="${m.key}">${App.esc(m.title)}</option>`).join('');
+    const modOpts=mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)}</option>`).join('');
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
@@ -454,10 +698,10 @@ const Adm = (() => {
           ${pols.map(p=>`<tr><td>${App.esc(p.title)}${p.file_name?` <span class="pill">file</span>`:''}</td><td>${App.esc(p.version)}</td>
             <td>${p.acks}/${p.of_users}</td><td>${p.triggers_remediation?'yes':'no'}</td>
             <td>${p.active?'yes':'<span class="muted">no</span>'}</td>
-            <td>${p.active?`<button class="danger ghost" onclick="Adm.deactivatePolicy('${p.id}')">Retire</button>`:''}</td></tr>`).join('')}
+            <td>${p.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivatePolicy" data-args='["${p.id}"]'>Retire</button>`:''}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No policies yet.</p>`}
       </div>
-      <div class="row">
+      ${canConfigure()?`<div class="row">
         <div class="card grow">
           <h3>Publish a policy (text)</h3>
           <label>Title</label><input id="pcTitle" placeholder="Acceptable Use Policy">
@@ -466,7 +710,7 @@ const Adm = (() => {
           <label>Body (HTML allowed)</label><textarea id="pcBody" placeholder="<p>Policy text...</p>"></textarea>
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="pcRem" checked style="width:auto"> Assign remediation to everyone on publish</label>
           <div class="spacer"></div>
-          <button class="primary" onclick="Adm.createPolicy()">Publish policy</button>
+          <button class="primary" data-n="${NONCE}" data-act="Adm.createPolicy">Publish policy</button>
         </div>
         <div class="card grow">
           <h3>Upload a policy document</h3>
@@ -476,9 +720,9 @@ const Adm = (() => {
           <label>File (PDF/DOCX/...) </label><input type="file" id="puFile">
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="puRem" checked style="width:auto"> Assign remediation on upload</label>
           <div class="spacer"></div>
-          <button class="primary" onclick="Adm.uploadPolicy()">Upload &amp; publish</button>
+          <button class="primary" data-n="${NONCE}" data-act="Adm.uploadPolicy">Upload &amp; publish</button>
         </div>
-      </div>`;
+      </div>`:''}`;
   }
 
   async function createPolicy(){
@@ -519,12 +763,12 @@ const Adm = (() => {
         <h2>Training modules</h2>
         <table><thead><tr><th>Title</th><th>Kind</th><th>Level</th><th>Q's</th><th>Min&nbsp;s</th><th>Active</th><th></th></tr></thead><tbody>
           ${mods.map(m=>`<tr><td><b>${App.esc(m.title)}</b><div class="small muted">${App.esc(m.key)}</div></td>
-            <td>${m.kind}</td><td>${m.level}</td><td>${m.questions}</td><td>${m.min_seconds}</td>
+            <td>${App.esc(m.kind)}</td><td>${m.level}</td><td>${m.questions}</td><td>${m.min_seconds}</td>
             <td>${m.active?'yes':'<span class="muted">no</span>'}</td>
-            <td>${m.active?`<button class="danger ghost" onclick="Adm.deactivateModule('${m.id}')">Retire</button>`:''}</td></tr>`).join('')}
+            <td>${m.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivateModule" data-args='["${m.id}"]'>Retire</button>`:''}</td></tr>`).join('')}
         </tbody></table>
       </div>
-      <div class="card">
+      ${canConfigure()?`<div class="card">
         <h3>Create a module</h3>
         <div class="formgrid">
           <div><label>Key (unique)</label><input id="mKey" placeholder="remediation-usb-safety"></div>
@@ -540,8 +784,8 @@ const Adm = (() => {
         <label>Lesson (HTML allowed)</label><textarea id="mLesson"></textarea>
         <label>Questions (JSON array)</label><textarea id="mQ" placeholder='${qExample}'></textarea>
         <div class="spacer"></div>
-        <button class="primary" onclick="Adm.createModule()">Create module</button>
-      </div>`;
+        <button class="primary" data-n="${NONCE}" data-act="Adm.createModule">Create module</button>
+      </div>`:''}`;
   }
 
   async function createModule(){
@@ -581,8 +825,8 @@ const Adm = (() => {
         </div>
         <label>System label</label><input id="tLabel" value="${App.esc(cfg.system_label||'Jira')}">
         <div class="spacer"></div>
-        <div class="row"><button class="primary" onclick="Adm.saveTicketConfig()">Save</button>
-        <button onclick="Adm.testTicket()">Send test ticket</button></div>
+        <div class="row"><button class="primary" data-n="${NONCE}" data-act="Adm.saveTicketConfig">Save</button>
+        <button data-n="${NONCE}" data-act="Adm.testTicket">Send test ticket</button></div>
       </div>
       <div class="card">
         <h3>Ticket log</h3>
@@ -622,8 +866,8 @@ const Adm = (() => {
           <div><label>Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
         </div>
         <div class="spacer"></div>
-        <div class="row"><button class="primary" onclick="Adm.saveSettings()">Save connection</button>
-        <button onclick="Adm.testSettings()">Test connection</button></div>
+        <div class="row"><button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save connection</button>
+        <button data-n="${NONCE}" data-act="Adm.testSettings">Test connection</button></div>
       </div>
       <div class="card">
         <h2>Escalation policy</h2>
@@ -632,7 +876,7 @@ const Adm = (() => {
           <div><label>Days elevated before in-person + ticket</label><input id="sDays" type="number" value="${s.inperson_after_days}"></div>
         </div>
         <div class="spacer"></div>
-        <button class="primary" onclick="Adm.saveSettings()">Save policy</button>
+        <button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save policy</button>
       </div>`;
   }
 
@@ -656,3 +900,46 @@ const Adm = (() => {
 })();
 
 document.addEventListener('DOMContentLoaded', App.boot);
+
+
+// One delegated listener instead of inline onclick handlers, so the
+// Content-Security-Policy can forbid inline script (audit M15). Only the
+// portal's own App / Emp / Adm functions can be called this way.
+const ACTIONS = { App, Emp, Adm };
+document.getElementById('logoutBtn').addEventListener('click', () => App.logout());
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-act]');
+  // only elements this page built carry this load's random token, so
+  // injected markup cannot trigger an action (Phase 3b security review)
+  if (!el || el.dataset.n !== NONCE) return;
+  const [obj, fn] = el.dataset.act.split('.');
+  const target = ACTIONS[obj];
+  if (!target || typeof target[fn] !== 'function') return;
+  if (el.getAttribute('aria-disabled') === 'true') return;       // busy (Phase 5c)
+  const out = target[fn](...(el.dataset.args ? JSON.parse(el.dataset.args) : []));
+  if (out && typeof out.then === 'function' && el.tagName === 'BUTTON') {
+    el.setAttribute('aria-disabled', 'true');
+    out.finally(() => el.removeAttribute('aria-disabled'));
+  }
+});
+// Forms (the account screens) are sent here - Enter in a field submits, like
+// its button. Never a real form post; the same NONCE and busy rules as clicks;
+// the fields are checked before anything is sent (review RF12).
+document.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const form = ev.target;
+  if (form.dataset.n !== NONCE || !form.dataset.submit) return;
+  const [obj, fn] = form.dataset.submit.split('.');
+  const target = ACTIONS[obj];
+  if (!target || typeof target[fn] !== 'function') return;
+  const btn = form.querySelector('button[type="submit"]');
+  if (btn && btn.getAttribute('aria-disabled') === 'true') return;      // busy
+  if (!App.checkFields(form)) return;
+  const out = target[fn]();
+  if (out && typeof out.then === 'function' && btn) {
+    btn.setAttribute('aria-disabled', 'true');
+    out.finally(() => btn.removeAttribute('aria-disabled'));
+  }
+});
+// a link pasted into a tab that is already open changes only the fragment
+window.addEventListener('hashchange', () => { if (Emp.takeLink()) Emp.linkPage(); });

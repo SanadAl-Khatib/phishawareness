@@ -17,12 +17,23 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, DateTime, Enum, Float, ForeignKey, Integer, JSON, String, Text,
+    JSON,
+    Boolean,
+    Enum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
 )
+from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base import Base
 from app.crypto import EncryptedSecret
+from app.db.base import Base
+from app.db.types import TZDateTime
 
 
 def _uuid() -> str:
@@ -77,12 +88,29 @@ class UserRole(str, enum.Enum):
     dept_viewer = "dept_viewer"
 
 
+class UserStatus(str, enum.Enum):
+    invited = "invited"      # waiting for its setup/invite link to set a password
+    active = "active"
+    disabled = "disabled"    # kept for the record, can never sign in
+
+
+class LinkPurpose(str, enum.Enum):
+    setup = "setup"          # confirms the super admin's address (24 h)
+    invite = "invite"        # a new account sets its own password (72 h)
+    reset = "reset"          # a password reset (1 h)
+
+
+class SetupPurpose(str, enum.Enum):
+    first_run = "first_run"  # no super admin yet: a new code at every start
+    recovery = "recovery"    # app.admin_recovery: a replacement super admin (1 h)
+
+
 # --- tenancy -------------------------------------------------------------
 class Tenant(Base):
     __tablename__ = "tenants"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
     # Self-service integration credentials (managed from the Integration tab).
     # webhook_secret: per-tenant HMAC secret for the GoPhish webhook
     #                 (falls back to the env secret, then dev-accept, if unset).
@@ -98,8 +126,11 @@ class Tenant(Base):
     hrs_blend_alpha: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Per-tenant GoPhish REST API connection (Manage -> Integration -> GoPhish
     # sync). base_url points at the tenant's GoPhish admin server; api_key is
-    # write-only (status shown as a boolean, value never returned). Both NULL
-    # -> fall back to the server GOPHISH_API_URL / GOPHISH_API_KEY env values.
+    # write-only (status shown as a boolean, value never returned). An own key
+    # is used against base_url, or the server GOPHISH_API_URL when base_url is
+    # NULL. Without one, the server GOPHISH_API_KEY applies only on a
+    # single-tenant install and only against the server URL (audit C4; see
+    # gophish_sync.connection).
     gophish_base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
     gophish_api_key: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     # NULL -> inherit the server-wide GOPHISH_VERIFY_TLS default; an explicit
@@ -114,14 +145,15 @@ class Tenant(Base):
     portal_service_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     # Microsoft Entra ID (Azure AD) directory connection (Manage -> Integration
     # -> Directory). client_secret is write-only (status shown as a boolean).
-    # All NULL -> fall back to the server ENTRA_* env values. Used only to READ
+    # All or nothing; all NULL -> the server ENTRA_* values, on a single-tenant
+    # install only (N3, app.tenancy). Used only to READ
     # directory user metadata into the roster; no user credentials are stored.
     entra_tenant_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     entra_client_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     entra_client_secret: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
     # On-prem Active Directory over LDAP (alternative directory source).
-    # bind_password is write-only. All NULL -> fall back to the server LDAP_*
-    # env values. Reads directory metadata only.
+    # bind_password is write-only. All or nothing; all NULL -> the server LDAP_*
+    # values, on a single-tenant install only (N3). Reads directory metadata only.
     ldap_uri: Mapped[str | None] = mapped_column(String(200), nullable=True)
     ldap_bind_dn: Mapped[str | None] = mapped_column(String(300), nullable=True)
     ldap_bind_password: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
@@ -148,7 +180,7 @@ class CompanyProfile(Base):
     brand_color: Mapped[str | None] = mapped_column(String(20))
     footer_style: Mapped[str | None] = mapped_column(Text)
     key_contacts: Mapped[dict | None] = mapped_column(JSON)  # {role: email}
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 class CompanyEvent(Base):
@@ -158,15 +190,24 @@ class CompanyEvent(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
-    event_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    event_date: Mapped[datetime | None] = mapped_column(TZDateTime())
     tags: Mapped[list | None] = mapped_column(JSON)  # ["O365 migration", ...]
 
 
 # --- people --------------------------------------------------------------
 class Employee(Base):
     __tablename__ = "employees"
+    # One person per email within a tenant (audit H10): every event, score
+    # and campaign target joins on it. Emails are stored lower-cased and
+    # trimmed (see app.db.maintenance.normalise_email). A unique INDEX, not a
+    # constraint: migrations and the create_all startup path must build the
+    # same object, or switching a database to Alembic breaks.
+    __table_args__ = (
+        Index("uq_employees_tenant_email", "tenant_id", "email", unique=True),
+        Index("uq_employees_tenant_directory_id", "tenant_id", "directory_id", unique=True),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
     # hard-required
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
     email: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
@@ -178,11 +219,11 @@ class Employee(Base):
         Enum(SeniorityLevel, native_enum=False, length=20))
     # optional enrichment
     office_location: Mapped[str | None] = mapped_column(String(160))
-    start_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    start_date: Mapped[datetime | None] = mapped_column(TZDateTime())
     primary_tools: Mapped[str | None] = mapped_column(String(300))
     current_projects: Mapped[str | None] = mapped_column(Text)
     phone: Mapped[str | None] = mapped_column(String(50))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
     # --- signals written by the Awareness & Remediation Portal (separate app) ---
     # risk_floor: a baseline HRS the score is held at-or-above (e.g. a new hire
     #   set to Moderate after onboarding, until real behaviour supersedes it).
@@ -190,8 +231,18 @@ class Employee(Base):
     #   surfaced as a badge and used to raise an external ticket.
     risk_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
     needs_inperson_awareness: Mapped[bool] = mapped_column(Boolean, default=False)
+    # --- lifecycle (audit M6) ---
+    # directory_id: the directory's own stable id for this person (Entra
+    #   object id, AD objectGUID) - a changed email updates the same record.
+    # active: False once the directory no longer lists the person (or their
+    #   account is disabled). History stays; they drop out of scores,
+    #   dashboards, targeting and the portal until they are active again.
+    directory_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,
+                                         server_default=sa_true())
+    deactivated_at: Mapped[datetime | None] = mapped_column(TZDateTime())
     inperson_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    inperson_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    inperson_since: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
     tenant: Mapped["Tenant"] = relationship(back_populates="employees")
     events: Mapped[list["InteractionEvent"]] = relationship(
@@ -201,8 +252,12 @@ class Employee(Base):
 # --- campaigns -----------------------------------------------------------
 class Campaign(Base):
     __tablename__ = "campaigns"
+    # every GoPhish webhook/sync/beacon lookup filters on both columns
+    __table_args__ = (
+        Index("ix_campaigns_tenant_external_ref", "tenant_id", "external_ref"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     tier: Mapped[int] = mapped_column(Integer, nullable=False)  # 1,2,3
     attack_vector: Mapped[AttackVector] = mapped_column(
@@ -213,8 +268,8 @@ class Campaign(Base):
     # optional link to an external simulator's campaign (e.g. a GoPhish
     # campaign_id) so inbound webhook events can be mapped to this campaign.
     external_ref: Mapped[str | None] = mapped_column(String(120), index=True)
-    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    scheduled_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
     tenant: Mapped["Tenant"] = relationship(back_populates="campaigns")
     targets: Mapped[list["CampaignTarget"]] = relationship(
@@ -225,17 +280,45 @@ class Campaign(Base):
 
 class CampaignTarget(Base):
     """A specific employee in a campaign. `assigned_vector` resolves the
-    concrete vector for 'mixed' campaigns (per-recipient randomisation)."""
+    concrete vector for 'mixed' campaigns (per-recipient randomisation).
+
+    For a GoPhish campaign `gophish_rid` is GoPhish's own random per-recipient
+    id: the only thing the public landing-page beacon may identify someone by
+    (audit C2). Recorded from the launch result, the sync and the signed
+    webhook - see app.integrations.recipients."""
     __tablename__ = "campaign_targets"
+    __table_args__ = (
+        Index("uq_campaign_targets_campaign_employee", "campaign_id", "employee_id",
+              unique=True),
+        Index("uq_campaign_targets_tenant_rid", "tenant_id", "gophish_rid", unique=True),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
-    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), index=True, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), nullable=False)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"), index=True, nullable=False)
     assigned_vector: Mapped[AttackVector] = mapped_column(
         Enum(AttackVector, native_enum=False, length=30), nullable=False)
     effective_tier: Mapped[int] = mapped_column(Integer, nullable=False)  # after fallback
+    gophish_rid: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     campaign: Mapped["Campaign"] = relationship(back_populates="targets")
+
+
+class BeaconPending(Base):
+    """Landing-page beacon events for a GoPhish rid not known yet - the page
+    often loads before GoPhish's own webhook reports the recipient. Applied
+    when the rid arrives; kept at most a day and capped per tenant, because
+    the beacon's token is public (see app.integrations.beacon)."""
+    __tablename__ = "beacon_pending"
+    __table_args__ = (
+        Index("ix_beacon_pending_tenant_rid", "tenant_id", "gophish_rid"),
+        Index("ix_beacon_pending_tenant_received", "tenant_id", "received_at"),  # TTL purge
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
+    gophish_rid: Mapped[str] = mapped_column(String(64), nullable=False)
+    events: Mapped[list] = mapped_column(JSON, nullable=False)  # [{"type", "seconds"?}]
+    received_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 # --- events (the scoring inputs) ----------------------------------------
@@ -248,15 +331,20 @@ class InteractionEvent(Base):
                 the server.
     """
     __tablename__ = "interaction_events"
+    # the "stored already?" lookup every ingestion path makes (audit M4)
+    __table_args__ = (
+        Index("ix_interaction_events_dedupe",
+              "campaign_id", "employee_id", "event_type", "occurred_at"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
-    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), index=True, nullable=False)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), nullable=False)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"), index=True, nullable=False)
     event_type: Mapped[EventType] = mapped_column(
         Enum(EventType, native_enum=False, length=30), nullable=False)
     value: Mapped[float | None] = mapped_column(Float)
     breached: Mapped[bool | None] = mapped_column(Boolean)
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    occurred_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
     event_metadata: Mapped[dict | None] = mapped_column(JSON)
 
     campaign: Mapped["Campaign"] = relationship(back_populates="events")
@@ -264,11 +352,17 @@ class InteractionEvent(Base):
 
 
 # --- computed scores (cache of engine output) ---------------------------
+# One cached row per (campaign, employee) and per employee (audit H14): a
+# recompute replaces the tenant's rows, and two overlapping recomputes could
+# otherwise both insert. Unique INDEXES, like the other uniqueness rules.
 class CampaignScoreRow(Base):
     __tablename__ = "campaign_scores"
+    __table_args__ = (
+        Index("uq_campaign_scores_campaign_employee", "campaign_id", "employee_id", unique=True),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
-    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), index=True, nullable=False)
+    campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id"), nullable=False)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"), index=True, nullable=False)
     compromise_depth: Mapped[float] = mapped_column(Float, nullable=False)
     campaign_risk_severity: Mapped[float] = mapped_column(Float, nullable=False)
@@ -277,13 +371,16 @@ class CampaignScoreRow(Base):
     reported: Mapped[bool] = mapped_column(Boolean, default=False)
     breached: Mapped[bool] = mapped_column(Boolean, default=False)
     reasons: Mapped[list | None] = mapped_column(JSON)
-    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    computed_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 class EmployeeScoreRow(Base):
     __tablename__ = "employee_scores"
+    __table_args__ = (
+        Index("uq_employee_scores_tenant_employee", "tenant_id", "employee_id", unique=True),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), nullable=False)
     employee_id: Mapped[str] = mapped_column(ForeignKey("employees.id"), index=True, nullable=False)
     hrs: Mapped[float] = mapped_column(Float, nullable=False)
     hrs_band: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -291,7 +388,7 @@ class EmployeeScoreRow(Base):
     org_risk: Mapped[float] = mapped_column(Float, nullable=False)
     campaigns_scored: Mapped[int] = mapped_column(Integer, default=0)
     summary: Mapped[str | None] = mapped_column(Text)
-    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    computed_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
 
 
 # --- dashboard users (our app's own auth; NOT harvested creds) ----------
@@ -300,19 +397,84 @@ class User(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str | None] = mapped_column(ForeignKey("tenants.id"), index=True)  # null = super_admin
     email: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    # NULL until the account's setup/invite link sets one - such an account
+    # can never sign in
+    password_hash: Mapped[str | None] = mapped_column(String(255))
     role: Mapped[UserRole] = mapped_column(
         Enum(UserRole, native_enum=False, length=20), nullable=False)
     department_scope: Mapped[str | None] = mapped_column(String(120))  # for dept_viewer
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
+    # A new account starts invited (fail-safe: a code path that forgets to set
+    # the status creates an account nobody can sign in to). The DATABASE
+    # default is "active": it only ever applied to the accounts that existed
+    # when the column was added.
+    status: Mapped[UserStatus] = mapped_column(
+        Enum(UserStatus, native_enum=False, length=20), nullable=False,
+        default=UserStatus.invited, server_default=UserStatus.active.value)
+    # when a setup/invite link proved the address; NULL for accounts made
+    # before email confirmation existed
+    confirmed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+# one account per address, whatever its case (migration d6e7f8a9b0c1; review
+# DB-M4) - also serves the sign-in / "Forgot password?" lookups by lower(email).
+# A later SQLite batch migration on users drops it silently: re-create it there
+# (see that migration's docstring).
+Index("uq_users_email_lower", func.lower(User.email), unique=True)
+
+
+class AccountLink(Base):
+    """A single-use, expiring link emailed to an account (setup, invite,
+    password reset). The raw token exists only in the email; the database
+    keeps its SHA-256, so a copy of the database cannot be used to sign in."""
+    __tablename__ = "account_links"
+    __table_args__ = (
+        Index("uq_account_links_token_hash", "token_hash", unique=True),
+        Index("ix_account_links_user_purpose", "user_id", "purpose"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    purpose: Mapped[LinkPurpose] = mapped_column(
+        Enum(LinkPurpose, native_enum=False, length=20), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_by: Mapped[str | None] = mapped_column(String(200))    # actor, like AuditLog.actor
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+SETUP_CODE_ROW = "current"
+
+
+class SetupCode(Base):
+    """The one-time code printed on the server console: it creates the first
+    super admin, or (app.admin_recovery) a replacement for a lost one. At
+    most one row, and only the code's SHA-256 is stored."""
+    __tablename__ = "setup_codes"
+    id: Mapped[str] = mapped_column(String(16), primary_key=True, default=SETUP_CODE_ROW)
+    purpose: Mapped[SetupPurpose] = mapped_column(
+        Enum(SetupPurpose, native_enum=False, length=20), nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    expires_at: Mapped[datetime | None] = mapped_column(TZDateTime())   # NULL: first run
+    failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                                 server_default="0")
 
 
 # --- audit log (guardrail) ----------------------------------------------
+AUDIT_TENANT_FK = "fk_audit_log_tenant_id_tenants"
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    tenant_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    # NULL for install-wide actions; otherwise a real tenant (audit L6). No
+    # ON DELETE rule: a tenant's audit history must not silently vanish.
+    tenant_id: Mapped[str | None] = mapped_column(
+        ForeignKey("tenants.id", name=AUDIT_TENANT_FK), index=True)
     actor: Mapped[str | None] = mapped_column(String(200))
     action: Mapped[str] = mapped_column(String(200), nullable=False)
     detail: Mapped[dict | None] = mapped_column(JSON)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)

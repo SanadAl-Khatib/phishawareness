@@ -6,23 +6,27 @@ the ticketing webhook, escalation settings, and view results.
 """
 from __future__ import annotations
 
+import logging
 import os
 from datetime import datetime, timezone
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
-from app.db import get_db
 from app import models as m
-from app import remediation as rem
 from app import pa_client as pa
+from app import remediation as rem
 from app import ticket
 from app.config import settings
-from app.security import make_admin_token, current_admin
-from app.sanitize import sanitize_html
+from app.db import get_db
+from app.outbound import HostNotAllowed, check_webhook_url
+from app.sanitize import safe_video_embed, sanitize_html
+from app.security import current_admin, current_org_admin, make_admin_token
 
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
+log = logging.getLogger(__name__)
 
 _ADMIN_ROLES = ("super_admin", "org_admin", "operator")
 _POLICY_DIR = os.path.join("data", "policies")
@@ -38,47 +42,62 @@ def _http_url_or_none(v):
 
 
 class AdminLoginIn(BaseModel):
+    """Email + password only. Which PhishAwareness vouches for the admin is
+    never taken from the request (audit C1): a caller who could choose it
+    could point it at a server that simply answers "super_admin"."""
     email: str
     password: str
-    base_url: str | None = None
 
 
-def _store_conn(db, base_url, tenant_id) -> None:
-    """Wires which PhishAwareness backend/tenant the portal talks to - NOT a
-    credential. The automation credential (pa_service_token) is configured
-    separately and explicitly via PUT /settings, never derived from an
-    admin's login (previously every delegated login silently overwrote the
-    stored automation password with whoever last signed in)."""
-    s = rem.ensure_setting(db)
-    s.pa_base_url = base_url
-    s.pa_tenant_id = tenant_id
-    s.updated_at = datetime.now(timezone.utc)
-    db.commit()
+def _bound_tenant(s: m.Setting) -> str | None:
+    """The one PhishAwareness tenant this portal serves: the Settings value,
+    else the PA_TENANT_ID boot default, else None (not claimed yet)."""
+    return (s.pa_tenant_id or settings.PA_TENANT_ID or "").strip() or None
 
 
 # --- admin auth (delegated to PhishAwareness) ---------------------------
 @router.post("/auth/login")
 def admin_login(body: AdminLoginIn, db: Session = Depends(get_db)):
-    base = (body.base_url or "").strip() or None
-    if not base:
-        s = db.query(m.Setting).filter_by(id="singleton").first()
-        base = (s.pa_base_url if s and s.pa_base_url else settings.PA_BASE_URL)
+    s = rem.ensure_setting(db)
+    # Server-side configuration only - the Settings screen or PA_BASE_URL.
+    # Signing in never changes it.
+    base = (s.pa_base_url or settings.PA_BASE_URL).rstrip("/")
+    email = body.email.strip()
     try:
-        info = pa.login_verify(base, body.email.strip(), body.password,
-                               settings.PA_VERIFY_TLS)
-    except pa.PAError as e:
-        raise HTTPException(401, str(e))
+        info = pa.login_verify(base, email, body.password, settings.PA_VERIFY_TLS)
+    # `from None`: the internal cause is logged in pa_client, never chained here
+    except pa.PAUnavailable:
+        raise HTTPException(503, "PhishAwareness is unavailable - try again shortly") from None
+    except pa.PAError:
+        raise HTTPException(401, "incorrect email or password") from None
+
     role = info.get("role")
     if role not in _ADMIN_ROLES:
         raise HTTPException(403, "this PhishAwareness account is not an admin/operator")
+
+    # The portal serves exactly one PhishAwareness tenant. A super_admin is
+    # platform-wide and may always sign in; anyone else must belong to the
+    # bound tenant. On a fresh portal the first admin to sign in claims it.
     tenant_id = info.get("tenant_id")
-    # wire which PhishAwareness backend/tenant this portal talks to; the
-    # automation credential itself is configured separately (see _store_conn)
-    _store_conn(db, base.rstrip("/"), tenant_id)
-    token = make_admin_token(body.email.strip(), tenant_id, role)
+    bound = _bound_tenant(s)
+    if role != "super_admin":
+        if not isinstance(tenant_id, str) or not tenant_id:
+            raise HTTPException(403, "this PhishAwareness account has no organisation")
+        if bound is None:
+            s.pa_tenant_id = bound = tenant_id
+            s.updated_at = datetime.now(timezone.utc)
+            db.commit()
+        elif tenant_id != bound:
+            # %r: the email is caller-supplied - never let it forge log lines
+            log.warning("admin login refused: %r belongs to tenant %r, "
+                        "this portal serves %r", email, tenant_id, bound)
+            raise HTTPException(
+                403, "this PhishAwareness account belongs to a different organisation")
+
+    token = make_admin_token(email, bound, role)
     return {"access_token": token, "token_type": "bearer",
-            "admin": {"email": body.email.strip(), "role": role,
-                      "tenant_id": tenant_id, "pa_base_url": base.rstrip("/")}}
+            "admin": {"email": email, "role": role, "tenant_id": bound,
+                      "pa_base_url": base}}
 
 
 # --- overview -----------------------------------------------------------
@@ -92,6 +111,9 @@ def overview(admin=Depends(current_admin), db: Session = Depends(get_db)):
                 "band": u.last_band, "hrs": u.last_hrs,
                 "elevated_since": u.elevated_since.isoformat() if u.elevated_since else None}
                for u in users if u.inperson_escalated]
+    pending = [{"id": u.id, "email": u.email, "full_name": u.full_name,
+                "since": u.escalation_attempted_at.isoformat()}
+               for u in users if u.escalation_attempted_at and not u.inperson_escalated]
     tickets = (db.query(m.TicketLog).order_by(m.TicketLog.created_at.desc())
                .limit(5).all())
     last_sync = max((u.last_synced_at for u in users if u.last_synced_at),
@@ -100,6 +122,7 @@ def overview(admin=Depends(current_admin), db: Session = Depends(get_db)):
         "employees": len(users),
         "by_status": by_status,
         "flagged": flagged,
+        "pending_escalations": pending,
         "modules": db.query(m.Module).filter_by(active=True).count(),
         "policies": db.query(m.Policy).filter_by(active=True).count(),
         "recent_tickets": [{"event": t.event, "user_email": t.user_email,
@@ -155,7 +178,9 @@ def employee_detail(user_id: str, admin=Depends(current_admin),
 
 class AssignIn(BaseModel):
     module_key: str
-    reason: str = m.REASON_MANUAL
+    # a fixed list: the SPA prints it, and free text let an operator store
+    # HTML there (Phase 3b security review)
+    reason: Literal[m.REASONS] = m.REASON_MANUAL
 
 
 @router.post("/employees/{user_id}/assign")
@@ -164,6 +189,8 @@ def assign_module(user_id: str, body: AssignIn, admin=Depends(current_admin),
     u = db.query(m.PortalUser).filter_by(id=user_id).first()
     if not u:
         raise HTTPException(404, "user not found")
+    if u.status == m.STATUS_DEPARTED:
+        raise HTTPException(409, "this person has left the organisation")
     mod = db.query(m.Module).filter_by(key=body.module_key, active=True).first()
     if not mod:
         raise HTTPException(404, "module not found")
@@ -178,7 +205,10 @@ def assign_module(user_id: str, body: AssignIn, admin=Depends(current_admin),
 def run_sync(admin=Depends(current_admin), db: Session = Depends(get_db)):
     """Pull each employee's PhishAwareness signal and apply the escalation
     policy (assign remediation, flag stuck users, raise tickets)."""
-    return rem.sync_all(db)
+    try:
+        return rem.sync_all(db)
+    except rem.SyncBusy:
+        raise HTTPException(409, "a sync is already running - try again shortly") from None
 
 
 # --- policies -----------------------------------------------------------
@@ -210,7 +240,7 @@ class PolicyIn(BaseModel):
 
 
 @router.post("/policies")
-def create_policy(body: PolicyIn, admin=Depends(current_admin),
+def create_policy(body: PolicyIn, admin=Depends(current_org_admin),
                   db: Session = Depends(get_db)):
     p = m.Policy(title=body.title, version=body.version,
                  body_html=sanitize_html(body.body_html),
@@ -231,7 +261,7 @@ def upload_policy(file: UploadFile = File(...), title: str = Form(...),
                   version: str = Form("1.0"),
                   triggers_remediation: bool = Form(True),
                   remediation_module_key: str | None = Form(None),
-                  admin=Depends(current_admin), db: Session = Depends(get_db)):
+                  admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     os.makedirs(_POLICY_DIR, exist_ok=True)
     import re as _re
     import uuid as _uuid
@@ -263,7 +293,7 @@ def upload_policy(file: UploadFile = File(...), title: str = Form(...),
 
 
 @router.delete("/policies/{policy_id}")
-def deactivate_policy(policy_id: str, admin=Depends(current_admin),
+def deactivate_policy(policy_id: str, admin=Depends(current_org_admin),
                       db: Session = Depends(get_db)):
     p = db.query(m.Policy).filter_by(id=policy_id).first()
     if not p:
@@ -295,11 +325,21 @@ class QuestionIn(BaseModel):
     correct_index: int
     explanation: str | None = None
 
+    @model_validator(mode="after")
+    def _answer_is_one_of_the_choices(self):
+        # An out-of-range answer can never be picked, and grading has to map
+        # it through each employee's shuffled choice order - reject it here.
+        if len(self.choices) < 2:
+            raise ValueError("a question needs at least two choices")
+        if not 0 <= self.correct_index < len(self.choices):
+            raise ValueError("correct_index must point at one of the choices")
+        return self
+
 
 class ModuleIn(BaseModel):
-    key: str
+    key: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,79}$")
     title: str
-    kind: str = m.KIND_REMEDIATION
+    kind: Literal[m.KINDS] = m.KIND_REMEDIATION
     level: int = 1
     description: str = ""
     lesson_html: str = ""
@@ -311,15 +351,19 @@ class ModuleIn(BaseModel):
 
 
 @router.post("/modules")
-def create_module(body: ModuleIn, admin=Depends(current_admin),
+def create_module(body: ModuleIn, admin=Depends(current_org_admin),
                   db: Session = Depends(get_db)):
     if db.query(m.Module).filter_by(key=body.key).first():
         raise HTTPException(409, "a module with this key already exists")
+    video = safe_video_embed(body.video_embed_url)
+    if body.video_embed_url and not video:
+        raise HTTPException(422, "video_embed_url must be an https embed on YouTube, Vimeo "
+                                 "or a host listed in PORTAL_VIDEO_EMBED_HOSTS")
     mod = m.Module(key=body.key, title=body.title, kind=body.kind,
                    level=body.level, description=body.description,
                    lesson_html=sanitize_html(body.lesson_html),
                    resource_url=_http_url_or_none(body.resource_url),
-                   video_embed_url=_http_url_or_none(body.video_embed_url),
+                   video_embed_url=video,
                    min_seconds=body.min_seconds,
                    pass_threshold=body.pass_threshold)
     db.add(mod)
@@ -333,7 +377,7 @@ def create_module(body: ModuleIn, admin=Depends(current_admin),
 
 
 @router.delete("/modules/{module_id}")
-def deactivate_module(module_id: str, admin=Depends(current_admin),
+def deactivate_module(module_id: str, admin=Depends(current_org_admin),
                       db: Session = Depends(get_db)):
     mod = db.query(m.Module).filter_by(id=module_id).first()
     if not mod:
@@ -353,7 +397,7 @@ class TicketConfigIn(BaseModel):
 
 
 @router.get("/ticket-config")
-def get_ticket_config(admin=Depends(current_admin), db: Session = Depends(get_db)):
+def get_ticket_config(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     c = db.query(m.TicketConfig).filter_by(id="singleton").first()
     if not c:
         c = m.TicketConfig(id="singleton")
@@ -366,13 +410,18 @@ def get_ticket_config(admin=Depends(current_admin), db: Session = Depends(get_db
 
 
 @router.put("/ticket-config")
-def set_ticket_config(body: TicketConfigIn, admin=Depends(current_admin),
+def set_ticket_config(body: TicketConfigIn, admin=Depends(current_org_admin),
                       db: Session = Depends(get_db)):
     c = db.query(m.TicketConfig).filter_by(id="singleton").first() or m.TicketConfig(id="singleton")
     url = (body.webhook_url or "").strip()
     if url and not url.lower().startswith(("http://", "https://")):
         raise HTTPException(400, "webhook_url must be an http(s) URL")
     c.enabled = body.enabled
+    if url:
+        try:
+            check_webhook_url(url)          # not into the portal's own network (H8)
+        except HostNotAllowed as e:
+            raise HTTPException(400, str(e)) from e
     c.webhook_url = url or None
     c.auth_header_name = (body.auth_header_name or "").strip() or None
     if body.auth_header_value is not None:
@@ -385,7 +434,7 @@ def set_ticket_config(body: TicketConfigIn, admin=Depends(current_admin),
 
 
 @router.post("/ticket-config/test")
-def test_ticket(admin=Depends(current_admin), db: Session = Depends(get_db)):
+def test_ticket(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     return ticket.send_test(db)
 
 
@@ -410,8 +459,8 @@ class SettingsIn(BaseModel):
 
 
 @router.get("/settings")
-def get_settings(admin=Depends(current_admin), db: Session = Depends(get_db)):
-    s = rem.ensure_setting(db)
+def get_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
+    rem.ensure_setting(db)
     conn = pa.resolve_conn(db)
     return {
         "pa_base_url": conn.base_url,
@@ -423,7 +472,7 @@ def get_settings(admin=Depends(current_admin), db: Session = Depends(get_db)):
 
 
 @router.put("/settings")
-def update_settings(body: SettingsIn, admin=Depends(current_admin),
+def update_settings(body: SettingsIn, admin=Depends(current_org_admin),
                     db: Session = Depends(get_db)):
     s = rem.ensure_setting(db)
     if body.pa_base_url is not None:
@@ -445,5 +494,5 @@ def update_settings(body: SettingsIn, admin=Depends(current_admin),
 
 
 @router.post("/settings/test")
-def test_settings(admin=Depends(current_admin), db: Session = Depends(get_db)):
+def test_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     return pa.test_connection(db)

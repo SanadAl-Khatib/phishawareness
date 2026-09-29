@@ -20,15 +20,17 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 import app.db.base as base
+
 base.engine = create_engine(
     "sqlite://", connect_args={"check_same_thread": False},
     poolclass=StaticPool, future=True)
 base.SessionLocal.configure(bind=base.engine)
 
-from app.main import app  # noqa: E402
-from app.db.base import init_db  # noqa: E402
 from app.db import models as m  # noqa: E402
+from app.db.base import init_db  # noqa: E402
 from app.integrations.gophish_webhook import verify_signature  # noqa: E402
+from app.main import app  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -38,15 +40,14 @@ def client():
 
 
 def _seed(client):
-    r = client.post("/api/v1/seed/synthetic", json={"n_employees": 20, "n_campaigns": 3, "seed": 4})
+    r = client.post("/api/v1/seed/synthetic", headers=seed_headers(),
+                    json={"n_employees": 20, "n_campaigns": 3, "seed": 4})
     return r.json()
 
 
 def _op_token(client, body):
-    u = next(u for u in body["demo_users"] if u["role"] == "operator")
-    r = client.post("/api/v1/auth/login",
-                    data={"username": u["email"], "password": u["password"]})
-    return r.json()["access_token"]
+    u = make_user(body["tenant_id"], "operator")
+    return login(client, u)
 
 
 def _first_campaign_and_employee(tenant_id):
@@ -183,21 +184,20 @@ def test_unmapped_webhook_is_diagnosable_server_side(client):
         s.close()
 
 
-def test_unmapped_beacon_is_not_audited(client):
+def test_beacon_for_an_unknown_rid_is_not_audited(client):
     """Deliberate asymmetry: the beacon token is embedded in a public landing
-    page, so an audit row here would let anyone who reads that page append
-    unbounded rows to the tenant's audit trail. Server log only."""
+    page, so an audit row for an unknown rid would let anyone who reads that
+    page append unbounded rows to the tenant's audit trail. Such batches only
+    wait (capped, a day at most) for GoPhish to report the rid."""
     body = _seed(client)
     tid = body["tenant_id"]
 
     before = _audit_count(tid)
     r = client.post(
         f"/api/v1/integrations/beacon/events?tenant_id={tid}",
-        json={"campaign_ref": "4242", "email": "ghost@northwind.example",
-              "events": [{"type": "clicked"}]})
-    assert r.status_code == 200 and r.json()["status"] == "unmapped"
-    assert "ghost@northwind.example" not in json.dumps(r.json())
-    assert _audit_count(tid) == before, "beacon unmapped path must not write audit rows"
+        json={"rid": "ghostRid42", "events": [{"type": "clicked"}]})
+    assert r.status_code == 202 and r.json() == {"status": "accepted"}
+    assert _audit_count(tid) == before, "beacon unknown-rid path must not write audit rows"
 
 
 def _set_tenant_webhook_secret(tenant_id, secret):
@@ -232,14 +232,14 @@ def test_per_tenant_webhook_secret_enforced(client):
     # signed with the tenant's own secret -> accepted
     good = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
     r = client.post(f"/api/v1/integrations/gophish/webhook?tenant_id={tid}",
-                    data=raw, headers={"X-Gophish-Signature": good,
+                    content=raw, headers={"X-Gophish-Signature": good,
                                        "Content-Type": "application/json"})
     assert r.status_code == 200 and r.json()["status"] == "recorded"
 
     # signed with the wrong secret -> rejected (tenant secret now governs)
     bad = "sha256=" + hmac.new(b"not-the-secret", raw, hashlib.sha256).hexdigest()
     r = client.post(f"/api/v1/integrations/gophish/webhook?tenant_id={tid}",
-                    data=raw, headers={"X-Gophish-Signature": bad,
+                    content=raw, headers={"X-Gophish-Signature": bad,
                                        "Content-Type": "application/json"})
     assert r.status_code == 401
 

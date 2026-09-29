@@ -4,40 +4,67 @@ FastAPI application entrypoint.
     uvicorn app.main:app --reload
 
 This is the measurement-layer API: it ingests interaction-event metadata
-and serves risk analytics. It does not generate lures, clone pages,
-capture credentials, or send anything.
+and serves risk analytics. It does not generate lures, clone pages or
+capture credentials, and it sends no simulations - only account and
+security email to its own users (app/mail).
 """
 
 from __future__ import annotations
 
+import threading
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import settings
-from app.logging_config import configure_logging
+from app.accounts import passwords
+from app.accounts.passwords import log_configuration as log_password_configuration
+from app.accounts.passwords import preload as preload_password_list
+from app.api.manage import router as manage_router
 from app.api.ratelimit import RateLimitMiddleware
-from app.api.security_headers import SecurityHeadersMiddleware
 from app.api.routes import router as api_router
+from app.api.routes_account import router as account_router
 from app.api.routes_auth import router as auth_router
 from app.api.routes_dashboard import router as dashboard_router
-from app.api.routes_manage import router as manage_router
+from app.api.routes_dev import router as dev_router
+from app.api.routes_organisations import router as organisations_router
 from app.api.routes_portal import router as portal_router
-from app.integrations.gophish_webhook import router as gophish_router
+from app.api.routes_setup import router as setup_router
+from app.api.security_headers import SecurityHeadersMiddleware
+from app.config import settings
 from app.integrations.beacon import router as beacon_router
+from app.integrations.gophish_webhook import router as gophish_router
+from app.logging_config import configure_logging
+from app.mail.mailer import log_configuration as log_mail_configuration
+from app.mail.mailer import wait_until_sent as wait_for_queued_mail
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
-    # Bootstrap tables (idempotent). Works for both SQLite and Postgres so
-    # `docker compose up` runs with no manual migration step. Set
-    # USE_ALEMBIC=1 to manage the schema with Alembic migrations instead.
+    log_mail_configuration()  # where account email goes; warns if production can't send
+    log_password_configuration()  # which breach checks run; warns about a typo
+    # the leaked-password list (~1 s to load) off the event loop, so the
+    # first account that sets a password does not wait for it
+    threading.Thread(target=preload_password_list, name="password-list", daemon=True).start()
+    # Bring the schema to the newest migration (SQLite and Postgres), so
+    # `docker compose up` needs no manual step; a database from the old
+    # create_all startup is converted once (app/db/migrate.py). Set
+    # USE_ALEMBIC=1 when an operator runs `alembic upgrade head` instead.
     if not settings.USE_ALEMBIC:
-        from app.db.base import init_db
-        init_db()
+        from app.db.migrate import migrate_to_head
+        migrate_to_head()
+    # no super administrator yet: print the one-time setup code on this
+    # console (app/accounts/setup.py); otherwise retire any leftover code
+    from app.accounts.setup import on_startup as setup_on_startup
+    setup_on_startup()
     yield
+    # queued account email (forgot-password notes) would die with the
+    # process: give the background sender a moment to finish
+    await run_in_threadpool(wait_for_queued_mail, 25)
 
 
 # Fail fast: never run in production on the built-in dev secret.
@@ -60,23 +87,32 @@ _openapi = None if settings.is_production() else "/openapi.json"
 app = FastAPI(title=settings.APP_NAME, version="0.7.0", lifespan=lifespan,
               docs_url=_docs, redoc_url=_redoc, openapi_url=_openapi)
 
-# Security response headers (nosniff, frame-deny, strict CSP on the API, HSTS
-# in production). Added first so it wraps everything below.
-app.add_middleware(SecurityHeadersMiddleware)
+# Middleware order: Starlette makes the LAST one added the OUTERMOST. So a
+# request passes security headers -> CORS -> rate limit -> the app, and every
+# answer - a 429 and a CORS preflight included - gets the CORS and security
+# headers on its way out (review FA-L6: the limiter was outermost, its 429 had
+# neither, and preflights used up the login budget).
+
+# Per-IP rate limiting on auth + ingestion (no-op unless RATE_LIMIT_PER_MINUTE > 0).
+app.add_middleware(RateLimitMiddleware)
 
 # CORS locked to configured origins (never '*' in production - the console
 # now relies on a cookie, and allow_credentials forbids a wildcard origin
-# anyway). Defaults to local dev origins; override with CORS_ORIGINS.
+# anyway). Defaults to local dev origins; override with CORS_ORIGINS. It
+# answers preflights itself - they never reach the limiter. Retry-After is
+# exposed so a console on another origin can wait out a busy 503 (5b-2).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list(),
     allow_methods=["*"],
     allow_headers=["*"],
     allow_credentials=True,
+    expose_headers=["Retry-After"],
 )
 
-# Per-IP rate limiting on auth + ingestion (no-op unless RATE_LIMIT_PER_MINUTE > 0).
-app.add_middleware(RateLimitMiddleware)
+# Security response headers (nosniff, frame-deny, strict CSP on the API, HSTS
+# in production) - outermost, on every answer.
+app.add_middleware(SecurityHeadersMiddleware)
 
 # CSRF protection (double-submit pattern) is NOT a blanket middleware here -
 # see app/api/csrf.py's module docstring for why it's checked instead from
@@ -84,15 +120,33 @@ app.add_middleware(RateLimitMiddleware)
 # authenticated via the session cookie.
 
 
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, exc: RequestValidationError):
+    """FastAPI's 422, without echoing what was sent ("input") or the rule's
+    internals ("ctx"): a rejected password must not come back in a response
+    body, where proxies and clients may log it (review FA-L5)."""
+    from fastapi.responses import JSONResponse
+    errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": settings.APP_NAME, "version": app.version}
+    # password_check: "unavailable" = the bundled list cannot be used (no password
+    # can be set - the log says why); "loading" only just after a start
+    check = passwords.status()
+    return {"status": "degraded" if check == "unavailable" else "ok",
+            "service": settings.APP_NAME, "version": app.version, "password_check": check}
 
 
 app.include_router(auth_router)
+app.include_router(setup_router)
+app.include_router(account_router)
+app.include_router(organisations_router)
 app.include_router(api_router)
 app.include_router(dashboard_router)
 app.include_router(manage_router)
 app.include_router(portal_router)
 app.include_router(gophish_router)
 app.include_router(beacon_router)
+app.include_router(dev_router)  # dev outbox viewer: 404 in production / off this machine

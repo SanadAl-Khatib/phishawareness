@@ -86,19 +86,19 @@ if (-not (Test-Path '.\.venv\Scripts\python.exe')) {
     & py -3.12 -m venv .venv
 }
 $vpy = '.\.venv\Scripts\python.exe'
-& $vpy -m pip install --upgrade pip
-& $vpy -m pip install -r requirements-dev.txt
-& $vpy -m pip install -r ..\portal\requirements.txt
+# hash-checked installs from the locks (audit M11); no unpinned pip upgrade
+& $vpy -m pip install --require-hashes -r requirements-dev.txt
+& $vpy -m pip install --require-hashes -r ..\portal\requirements.txt
 Write-Host "Python dependencies installed." -ForegroundColor Green
 
 # ---------------------------------------------------------- Frontend deps
 Step "Frontend dependencies (npm)"
 Set-Location (Join-Path $Root 'frontend')
 if (Test-Cmd npm) {
-    npm install
+    npm ci
     Write-Host "Frontend dependencies installed." -ForegroundColor Green
 } else {
-    Write-Host "npm not on PATH in this window. Open a NEW terminal and run 'npm install' inside frontend\ ." -ForegroundColor DarkYellow
+    Write-Host "npm not on PATH in this window. Open a NEW terminal and run 'npm ci' inside frontend\ ." -ForegroundColor DarkYellow
 }
 
 Set-Location $Root
@@ -107,7 +107,7 @@ Write-Host " Setup complete." -ForegroundColor Green
 Write-Host " Launch everything: double-click  Start-PhishAwareness.bat" -ForegroundColor White
 Write-Host "   API :8000   Console :5173   Portal :8100" -ForegroundColor DarkGray
 Write-Host " Database: SQLite, created automatically - no DB install needed." -ForegroundColor DarkGray
-Write-Host " (Optional) Postgres instead of SQLite:  docker compose up --build" -ForegroundColor DarkGray
+Write-Host " (Optional) Postgres instead of SQLite: copy .env.example to .env, fill in its secrets, then: docker compose up --build" -ForegroundColor DarkGray
 Write-Host "=====================================================" -ForegroundColor Cyan
 
 # The portal's background automation authenticates with a scoped service

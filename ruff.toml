@@ -1,0 +1,28 @@
+# Lint settings for the backend and the portal (audit M11). CI runs
+#   ruff check backend portal
+# from the repository root.
+line-length = 110
+target-version = "py312"
+src = ["backend", "portal"]
+
+[lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "B",        # bugbear
+    "I",        # import order
+]
+ignore = [
+    "B008",     # FastAPI's Depends()/File() argument defaults are the framework's idiom
+]
+
+[lint.isort]
+known-first-party = ["app"]
+
+[lint.per-file-ignores]
+# test modules point DATABASE_URL at SQLite and rebind the engine before
+# importing the application
+"**/tests/*.py" = ["E402"]
+"backend/migrations/env.py" = ["E402"]
+# applied migrations are history: never rewritten for style
+"backend/migrations/versions/*.py" = ["E501", "W291", "B905"]

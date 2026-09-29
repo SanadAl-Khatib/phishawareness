@@ -23,7 +23,7 @@ export default function Manage({ tenantId, role, email }) {
 
       {sub === "campaigns" && <ManageCampaigns tenantId={tenantId} />}
       {sub === "roster" && <ManageRoster tenantId={tenantId} />}
-      {sub === "users" && isAdmin && <ManageUsers tenantId={tenantId} currentEmail={email} />}
+      {sub === "users" && isAdmin && <ManageUsers tenantId={tenantId} currentEmail={email} role={role} />}
       {sub === "integration" && <Integration tenantId={tenantId} role={role} />}
       {sub === "settings" && <ManageSettings tenantId={tenantId} role={role} />}
     </div>

@@ -29,19 +29,20 @@ import hashlib
 import hmac
 import os
 import secrets
-from base64 import urlsafe_b64encode, urlsafe_b64decode
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import jwt
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import settings
-from app.db.base import get_db
-from app.db import models as m
 from app.api.csrf import verify_csrf
+from app.config import settings
+from app.db import models as m
+from app.db.base import get_db
 
 _PBKDF2_ROUNDS = 200_000
 _ALGO = "HS256"
@@ -61,6 +62,12 @@ def hash_password(password: str) -> str:
     return f"pbkdf2${_PBKDF2_ROUNDS}${urlsafe_b64encode(salt).decode()}${urlsafe_b64encode(dk).decode()}"
 
 
+def is_password_hash(stored: str | None) -> bool:
+    """A real password hash (not None, not a lock such as the downgrade's
+    "!locked-by-downgrade")."""
+    return isinstance(stored, str) and stored.startswith("pbkdf2$")
+
+
 def verify_password(password: str, stored: str) -> bool:
     try:
         scheme, rounds, salt_b64, dk_b64 = stored.split("$")
@@ -71,12 +78,6 @@ def verify_password(password: str, stored: str) -> bool:
         return hmac.compare_digest(dk, expected)
     except Exception:
         return False
-
-
-def generate_temp_password(nbytes: int = 9) -> str:
-    """A readable one-time password for newly provisioned / reset accounts."""
-    import secrets
-    return secrets.token_urlsafe(nbytes)
 
 
 # --- tokens --------------------------------------------------------------
@@ -162,14 +163,40 @@ def _extract_token(
     return cookie_token
 
 
-def get_current_user(token: Optional[str] = Depends(_extract_token)) -> CurrentUser:
+def get_current_user(token: Optional[str] = Depends(_extract_token),
+                     db: Session = Depends(get_db), request: Request = None) -> CurrentUser:
+    """The token only says WHO (Phase 5b-1, interim for audit H1 until the
+    Phase 6 sessions): the account must still exist and be active, and its
+    role, organisation and department are read from the database - so
+    disabling, removing or demoting someone takes effect at once, not when
+    their token runs out (and a recovery shuts the replaced super admin out).
+    A super administrator opening an organisation's data is noted in that
+    organisation's audit log (app/accounts/oversight.py, Gate 1 Q1)."""
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
     try:
         claims = _decode(token)
     except jwt.PyJWTError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or expired token")
-    return CurrentUser(claims)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or expired token") from None
+    account = db.get(m.User, claims.get("sub")) if isinstance(claims.get("sub"), str) else None
+    if account is None or account.status != m.UserStatus.active:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
+    if account.role == m.UserRole.dept_viewer and not (account.department_scope or "").strip():
+        # fail closed: a blank department would mean "every department"
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This account has no department yet - "
+                                                       "ask your administrator to set one.")
+    tenant_id = request.path_params.get("tenant_id") if request is not None else None
+    if account.role == m.UserRole.super_admin and isinstance(tenant_id, str):
+        from app.accounts import oversight
+        try:
+            oversight.note_opened(account.id, account.email, tenant_id)
+        except oversight.NoteNotWritten:     # fail closed: no data without the record
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                                "The server is busy - try again in a moment.",
+                                headers={"Retry-After": str(int(
+                                    oversight.RETRY_AFTER.total_seconds()))}) from None
+    return CurrentUser({"sub": account.id, "email": account.email, "role": account.role.value,
+                        "tenant_id": account.tenant_id, "dept": account.department_scope})
 
 
 def require_roles(*roles: str):
@@ -199,3 +226,18 @@ def dept_filter_for(user: CurrentUser) -> Optional[str]:
     if user.role == "dept_viewer":
         return user.department_scope
     return None
+
+
+def visible_employee_filter(tenant_id: str, user: CurrentUser) -> list:
+    """Whom the caller's aggregates cover: the tenant's active people (audit
+    M6), only their own department for a departmental viewer."""
+    conds = [m.Employee.tenant_id == tenant_id, m.Employee.active.is_(True)]
+    dept = dept_filter_for(user)
+    if dept:
+        conds.append(m.Employee.department == dept)
+    return conds
+
+
+def visible_employee_ids(tenant_id: str, user: CurrentUser):
+    """The same people as a subquery, for filtering in the database."""
+    return select(m.Employee.id).where(*visible_employee_filter(tenant_id, user))

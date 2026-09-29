@@ -11,9 +11,10 @@ export default function EmployeeDrawer({ tenantId, employeeId, onClose }) {
     let live = true;
     setEmp(null);
     setTrend(null);
+    setErr("");           // a previous person's error must not stick (audit H18)
     getEmployee(tenantId, employeeId)
       .then((e) => live && setEmp(e))
-      .catch((e) => setErr(e.message));
+      .catch((e) => live && setErr(e.message));
     getEmployeeTrend(tenantId, employeeId, 8)
       .then((t) => live && setTrend(t.points))
       .catch(() => {});
@@ -94,7 +95,6 @@ export default function EmployeeDrawer({ tenantId, employeeId, onClose }) {
                     vector={c.vector}
                     reasons={c.reasons}
                     depth={c.compromise_depth}
-                    reported={c.reported}
                   />
                   <div className="ladder-caption">
                     <span className="faint">{c.vector.replace(/_/g, " ")}</span>

@@ -6,14 +6,19 @@
   is to (a) look real enough to measure a click-through and (b) load the beacon
   so dwell / focus / typed-without-submit are reported as metadata.
 
-  It deliberately does NOT post the form anywhere. On submit it shows the
-  standard "this was a phishing simulation" teaching moment. No credential is
-  ever transmitted or stored - not by this page, not by the beacon, not by the
-  scoring backend.
+  No credential is ever transmitted or stored - not by this page, not by the
+  beacon, not by the scoring backend, not even by GoPhish: the inputs have NO
+  `name` attribute, and a browser only sends named fields, so the form posts
+  an EMPTY body. GoPhish still records "Submitted Data" for the recipient and
+  reports it through its HMAC-signed webhook - the only source the platform
+  accepts for a submission (the public beacon cannot claim one).
 
-  In GoPhish: paste this into the Landing Page editor, tick "Capture Submitted
-  Data" OFF (we never want the data), and let GoPhish substitute {{.Email}} /
-  {{.CampaignId}}. Host beacon.js alongside, or inline it.
+  In GoPhish's Landing Page editor: paste this page, tick "Capture Submitted
+  Data" ON (so the submission itself is recorded) with "Capture Passwords"
+  OFF, and set "Redirect to" your "this was a phishing simulation" teaching
+  page. Host beacon.js alongside, or inline it. The beacon reads the
+  recipient's id from the page URL (?rid=), so this one page works for every
+  campaign that uses it.
 -->
 <html lang="en">
 <head>
@@ -21,13 +26,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Sign in</title>
   <script>
-    // --- Beacon configuration (GoPhish fills the template vars per recipient)
+    // --- Beacon configuration. Who the events belong to comes from the page
+    // URL (?rid=, added by GoPhish) - never an email address.
     window.PHISH_BEACON = {
       endpoint: "https://scoring.example.org/api/v1/integrations/beacon/events",
       tenantId: "REPLACE_WITH_TENANT_UUID",
-      token:    "REPLACE_WITH_BEACON_INGEST_TOKEN",
-      campaignRef: "{{.CampaignId}}",
-      email:       "{{.Email}}"
+      token:    "REPLACE_WITH_BEACON_INGEST_TOKEN"
     };
   </script>
   <style>
@@ -49,13 +53,14 @@
 </head>
 <body>
   <div class="card">
-    <form id="f" class="signin">
+    <form id="f" class="signin" method="post">
       <h1>Sign in to continue</h1>
       <p class="sub">Your session expired. Please re-authenticate.</p>
+      <!-- no name="" on purpose: unnamed fields are never submitted -->
       <label for="email">Work email</label>
-      <input id="email" name="email" type="email" autocomplete="username" />
+      <input id="email" type="email" autocomplete="username" />
       <label for="password">Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" />
+      <input id="password" type="password" autocomplete="current-password" />
       <button type="submit">Sign in</button>
     </form>
 
@@ -69,9 +74,11 @@
   </div>
 
   <script>
-    // Never post the form. Show the teaching moment; the beacon has already
-    // reported the interaction metadata (never the field values).
+    // In a campaign (GoPhish added ?rid=) the empty form posts to GoPhish,
+    // which records the submission and redirects to the teaching page.
+    // Opened directly (a preview, no rid): show the teaching moment here.
     document.getElementById("f").addEventListener("submit", function (e) {
+      if (new URLSearchParams(window.location.search).get("rid")) return;
       e.preventDefault();
       document.querySelector(".signin").style.display = "none";
       document.getElementById("teach").style.display = "block";

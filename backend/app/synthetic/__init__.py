@@ -1,9 +1,9 @@
 from app.synthetic.generator import (
-    generate_dataset,
-    SyntheticDataset,
-    SynEmployee,
     SynCampaign,
+    SynEmployee,
     SynEvent,
+    SyntheticDataset,
+    generate_dataset,
 )
 
 __all__ = [

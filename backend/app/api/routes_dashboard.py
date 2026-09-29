@@ -15,14 +15,21 @@ from __future__ import annotations
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import distinct, func
 from sqlalchemy.orm import Session
 
-from app.db.base import get_db
-from app.db import models as m
-from app.scoring import constants as C
 from app.api.security import (
-    require_roles, enforce_tenant, dept_filter_for, CurrentUser,
+    CurrentUser,
+    dept_filter_for,
+    enforce_tenant,
+    require_roles,
+    visible_employee_filter,
+    visible_employee_ids,
 )
+from app.db import models as m
+from app.db.base import get_db
+from app.scoring import constants as C
+from app.scoring.engine import band_for
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/dashboard", tags=["dashboard"])
 
@@ -30,11 +37,7 @@ _ANY_ROLE = require_roles("org_admin", "operator", "dept_viewer")
 
 
 def _visible_employees(db: Session, tenant_id: str, user: CurrentUser):
-    q = db.query(m.Employee).filter_by(tenant_id=tenant_id)
-    dept = dept_filter_for(user)
-    if dept:
-        q = q.filter(m.Employee.department == dept)
-    return q.all()
+    return db.query(m.Employee).filter(*visible_employee_filter(tenant_id, user)).all()
 
 
 def _sl(e) -> str | None:
@@ -96,18 +99,13 @@ def departments(tenant_id: str, db: Session = Depends(get_db),
         a["sus_sum"] += r.susceptibility_index
         a["worst_hrs"] = max(a["worst_hrs"], r.hrs)
 
-    def band_of(x):
-        for lo, hi, label in C.BANDS:
-            if lo <= x <= hi:
-                return label
-        return "Critical"
 
     out = []
     for dept, a in sorted(agg.items()):
         mean_hrs = a["hrs_sum"] / a["count"] if a["count"] else 0
         out.append({
             "department": dept, "employees": a["count"],
-            "mean_hrs": round(mean_hrs, 1), "band": band_of(mean_hrs),
+            "mean_hrs": round(mean_hrs, 1), "band": band_for(mean_hrs),
             "mean_susceptibility": round(a["sus_sum"] / a["count"], 1) if a["count"] else 0,
             "worst_hrs": round(a["worst_hrs"], 1),
         })
@@ -119,38 +117,44 @@ def departments(tenant_id: str, db: Session = Depends(get_db),
 def campaigns(tenant_id: str, db: Session = Depends(get_db),
               user: CurrentUser = Depends(_ANY_ROLE)):
     enforce_tenant(user, tenant_id)
-    visible_ids = {e.id for e in _visible_employees(db, tenant_id, user)}
+    visible = visible_employee_ids(tenant_id, user)
     camps = db.query(m.Campaign).filter_by(tenant_id=tenant_id).all()
-    events = db.query(m.InteractionEvent).filter_by(tenant_id=tenant_id).all()
-    cscores = db.query(m.CampaignScoreRow).filter_by(tenant_id=tenant_id).all()
 
-    ev_by_camp = defaultdict(lambda: defaultdict(set))  # camp -> etype -> {emp}
-    for e in events:
-        if e.employee_id in visible_ids:
-            et = e.event_type.value if hasattr(e.event_type, "value") else e.event_type
-            ev_by_camp[e.campaign_id][et].add(e.employee_id)
+    # counted in the database, a fixed number of queries however many
+    # campaigns and events there are (audit M7)
+    ev = m.InteractionEvent
+    people = defaultdict(dict)       # camp -> etype -> distinct visible people
+    for cid, etype, n in (db.query(ev.campaign_id, ev.event_type,
+                                   func.count(distinct(ev.employee_id)))
+                          .filter(ev.tenant_id == tenant_id, ev.employee_id.in_(visible))
+                          .group_by(ev.campaign_id, ev.event_type)):
+        people[cid][etype.value if hasattr(etype, "value") else etype] = n
 
+    cs = m.CampaignScoreRow
     depth_by_camp = defaultdict(list)
-    for r in cscores:
-        if r.employee_id in visible_ids:
-            depth_by_camp[r.campaign_id].append(r.compromise_depth)
+    for cid, depth in (db.query(cs.campaign_id, cs.compromise_depth)
+                       .filter(cs.tenant_id == tenant_id, cs.employee_id.in_(visible))):
+        depth_by_camp[cid].append(depth)
+
+    ct = m.CampaignTarget
+    targeted = dict(db.query(ct.campaign_id, func.count())
+                    .filter(ct.tenant_id == tenant_id, ct.employee_id.in_(visible))
+                    .group_by(ct.campaign_id))
 
     out = []
     for c in camps:
-        stats = ev_by_camp.get(c.id, {})
+        stats = people.get(c.id, {})
         depths = depth_by_camp.get(c.id, [])
         vec = c.attack_vector.value if hasattr(c.attack_vector, "value") else c.attack_vector
-        targeted = db.query(m.CampaignTarget).filter_by(
-            tenant_id=tenant_id, campaign_id=c.id).count()
         out.append({
             "campaign_id": c.id, "name": c.name, "tier": c.tier, "vector": vec,
             "created_at": c.created_at.isoformat() if c.created_at else None,
-            "targets": targeted,
-            "opened": len(stats.get("opened", set())),
-            "clicked": len(stats.get("clicked", set())),
-            "submitted": len(stats.get("submitted", set())),
-            "downloaded": len(stats.get("download", set())),
-            "reported": len(stats.get("reported", set())),
+            "targets": targeted.get(c.id, 0),
+            "opened": stats.get("opened", 0),
+            "clicked": stats.get("clicked", 0),
+            "submitted": stats.get("submitted", 0),
+            "downloaded": stats.get("download", 0),
+            "reported": stats.get("reported", 0),
             "mean_depth": round(sum(depths) / len(depths), 1) if depths else 0,
         })
     out.sort(key=lambda x: x["created_at"] or "", reverse=True)
@@ -234,7 +238,8 @@ def employee_detail(tenant_id: str, employee_id: str,
 
     def cv(c):
         camp = campaigns.get(c.campaign_id)
-        vec = camp.attack_vector.value if camp and hasattr(camp.attack_vector, "value") else (camp.attack_vector if camp else "")
+        vec = (camp.attack_vector.value if camp and hasattr(camp.attack_vector, "value")
+               else (camp.attack_vector if camp else ""))
         return {"campaign_id": c.campaign_id, "campaign_name": camp.name if camp else "",
                 "tier": camp.tier if camp else None, "vector": vec,
                 "compromise_depth": c.compromise_depth,
@@ -263,12 +268,15 @@ def employee_detail(tenant_id: str, employee_id: str,
 
 # --- Trends: HRS over time -----------------------------------------------
 # The engine is deterministic and takes an `as_of`, so a trend is just the
-# same scoring evaluated at several past dates. Decay (90-day half-life) means
-# older failures weigh less at each point, which is exactly the "improvement
-# lowers the score" behaviour we want to show - no historical snapshot table
-# required.
-from datetime import datetime, timedelta, timezone   # noqa: E402
-from app.scoring.service import score_tenant_from_db  # noqa: E402
+# same scoring evaluated at several past dates, each counting only the events
+# that had happened by then (N4). Decay (90-day half-life) means older
+# failures weigh less at each point, which is exactly the "improvement lowers
+# the score" behaviour we want to show - no historical snapshot table
+# required. The people are today's active roster, with today's baseline
+# floors.
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from app.scoring.service import load_tenant_inputs  # noqa: E402
 
 
 def _trend_dates(weeks: int, step_days: int) -> list[datetime]:
@@ -292,8 +300,10 @@ def org_trend(tenant_id: str, weeks: int = Query(8, ge=2, le=52),
     if not visible:
         return {"points": []}
     points = []
+    # once, not once per point (H17), and only the people shown
+    inputs = load_tenant_inputs(db, tenant_id, visible_employee_ids(tenant_id, user))
     for as_of in _trend_dates(weeks, step_days):
-        emp_scores, _ = score_tenant_from_db(db, tenant_id, as_of=as_of)
+        emp_scores, _ = inputs.score(as_of, until=as_of)
         vals = [s.hrs for eid, s in emp_scores.items() if eid in visible]
         if not vals:
             points.append({"date": as_of.date().isoformat(), "mean_hrs": 0,
@@ -320,8 +330,10 @@ def employee_trend(tenant_id: str, employee_id: str,
     if employee_id not in visible:
         raise HTTPException(404, "employee not found in your scope")
     points = []
+    # once, not once per point (H17), and only this person
+    inputs = load_tenant_inputs(db, tenant_id, [employee_id])
     for as_of in _trend_dates(weeks, step_days):
-        emp_scores, _ = score_tenant_from_db(db, tenant_id, as_of=as_of)
+        emp_scores, _ = inputs.score(as_of, until=as_of)
         s = emp_scores.get(employee_id)
         points.append({
             "date": as_of.date().isoformat(),

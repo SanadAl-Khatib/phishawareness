@@ -1,18 +1,55 @@
 """SQLAlchemy engine/session for the portal's own database."""
 from __future__ import annotations
 
-from sqlalchemy import create_engine
+import sqlite3
+
+from sqlalchemy import DateTime, create_engine, event, inspect
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.types import TypeDecorator
 
 from app.config import settings
+from app.timeutil import as_utc
 
+
+@event.listens_for(Engine, "connect")
+def _sqlite_foreign_keys(dbapi_conn, _record):
+    """SQLite ignores FOREIGN KEY clauses unless each connection turns them
+    on (audit H15). Registered on every Engine so tests behave the same."""
+    if isinstance(dbapi_conn, sqlite3.Connection):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
+
+class TZDateTime(TypeDecorator):
+    """A timestamp written as UTC and always read back aware UTC (audit M8).
+    SQLite has no time-zone type: it returned naive values and stored an
+    aware one by dropping its offset. The column is still
+    DateTime(timezone=True), so the schema is unchanged."""
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return as_utc(value)
+
+    def process_result_value(self, value, dialect):
+        return as_utc(value)
+
+
+# SQLite: wait up to 30 s for another writer (the default is 5 s) - a sign-up's
+# link write must outlast the sync's short writes (review DB-1)
 _connect_args = (
-    {"check_same_thread": False}
+    {"check_same_thread": False, "timeout": 30}
     if settings.DATABASE_URL.startswith("sqlite") else {}
 )
 
-engine = create_engine(
-    settings.DATABASE_URL, connect_args=_connect_args, future=True)
+# hide_parameters: a failed statement's message (and so any traceback) must
+# not print the bound values - addresses, token hashes, password hashes -
+# past every masked log line (re-review RR4)
+ENGINE_OPTIONS = {"connect_args": _connect_args, "future": True, "hide_parameters": True}
+
+engine = create_engine(settings.DATABASE_URL, **ENGINE_OPTIONS)
 SessionLocal = sessionmaker(
     bind=engine, autoflush=False, autocommit=False, future=True)
 Base = declarative_base()
@@ -28,22 +65,80 @@ def get_db():
 
 def init_db() -> None:
     from app import models  # noqa: F401  (register mappers)
+    _refuse_case_duplicates()      # before anything is created or changed
     Base.metadata.create_all(bind=engine)
     _patch_schema()
+
+
+def _refuse_case_duplicates() -> None:
+    """One account per address whatever its case (Phase 5c): an existing
+    portal.db holding two spellings of one address cannot get the unique
+    index, so the start stops - naming them and changing nothing - and the
+    operator decides which account stays. Sign-up has always stored the
+    address lower-cased, so only a hand-made row can trip this."""
+    if not inspect(engine).has_table("portal_users"):
+        return
+    with engine.connect() as conn:
+        rows = conn.exec_driver_sql(
+            "SELECT email FROM portal_users WHERE lower(email) IN ("
+            "SELECT lower(email) FROM portal_users GROUP BY lower(email) "
+            "HAVING count(*) > 1) ORDER BY lower(email), email").fetchall()
+    if rows:
+        raise RuntimeError(
+            "portal_users holds addresses that differ only in case: "
+            + ", ".join(r[0] for r in rows) + " - the portal now allows one account per "
+            "address. Keep one account of each and remove the others, then start the "
+            "portal again. Nothing was changed.")
 
 
 def _patch_schema() -> None:
     """create_all() only creates TABLES that don't exist yet - it never adds
     a column to a table that's already on disk. This patches in columns
-    added to the model after a table already existed (currently just
-    Setting.pa_service_token, replacing the old pa_service_email/
-    pa_service_password), so an existing portal.db doesn't need to be
-    deleted when the schema grows. SQLite-only (its ALTER TABLE ADD COLUMN
-    needs no batch/rebuild dance); a non-SQLite deployment needs a real
-    migration tool, which is out of scope for this self-contained service."""
+    added to the model after a table already existed (Setting.pa_service_token,
+    replacing the old pa_service_email/pa_service_password; the Assignment
+    dwell-clock and failed-attempt columns), so an existing portal.db doesn't
+    need to be deleted when the schema grows. SQLite-only (its ALTER TABLE ADD
+    COLUMN needs no batch/rebuild dance); a non-SQLite deployment needs a real
+    migration tool, which is out of scope for this self-contained service.
+
+    Not atomic (review RF22): pysqlite commits each DDL statement as it runs,
+    so the engine.begin() below does not undo an ALTER TABLE if a later step
+    fails. That is why every step is guarded (a column added only if missing,
+    IF NOT EXISTS, blanking only what is set): a start after a failed one
+    simply finishes the job."""
     if not settings.DATABASE_URL.startswith("sqlite"):
         return
     with engine.begin() as conn:
+        # an empty result means the table isn't there at all (nothing to patch)
+        acols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(assignments)")}
+        if acols and "last_heartbeat_at" not in acols:
+            conn.exec_driver_sql("ALTER TABLE assignments ADD COLUMN last_heartbeat_at DATETIME")
+        if acols and "failed_attempts" not in acols:
+            conn.exec_driver_sql(
+                "ALTER TABLE assignments ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0")
+
+        ucols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_users)")}
+        if ucols and "escalation_attempted_at" not in ucols:
+            conn.exec_driver_sql(
+                "ALTER TABLE portal_users ADD COLUMN escalation_attempted_at DATETIME")
+        # Phase 5c: accounts made before it stay unconfirmed (NULL) and
+        # confirm at their next sign-in; one account per address whatever
+        # its case (init_db refused case duplicates before this point)
+        if ucols and "confirmed_at" not in ucols:
+            conn.exec_driver_sql("ALTER TABLE portal_users ADD COLUMN confirmed_at DATETIME")
+        if ucols:
+            conn.exec_driver_sql(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_portal_users_email_lower "
+                "ON portal_users (lower(email))")
+
+        # review RF21: links looked up by account (and the ON DELETE CASCADE) -
+        # a portal.db made at the 5c build has the table without this index
+        lcols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_account_links)")}
+        if lcols:
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_portal_account_links_user_id "
+                "ON portal_account_links (user_id)")
+
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN pa_service_token TEXT")

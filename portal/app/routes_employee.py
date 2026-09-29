@@ -1,31 +1,65 @@
 """
-Employee-facing portal API (prefix /api/portal). Native sign-up/sign-in,
-'my training' dashboard, non-skippable lessons (server-tracked dwell),
+Employee-facing portal API (prefix /api/portal). Native sign-in (sign-up and
+account links: app/routes_account.py), 'my training' dashboard, non-skippable lessons (server-tracked dwell),
 exams, and policy acknowledgement.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
+import random
+import secrets
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.db import get_db
 from app import models as m
 from app import remediation as rem
+from app.accounts import signup
+from app.accounts.passwords import normalise
+from app.config import settings
+from app.db import get_db
+from app.sanitize import safe_video_embed
 from app.security import (
-    hash_password, verify_password, make_employee_token, current_employee,
+    current_employee,
+    hash_password,
+    make_employee_token,
+    verify_password,
 )
 
 router = APIRouter(prefix="/api/portal", tags=["employee"])
 
+# Lesson dwell is credited from the server's own clock (audit H5): a heartbeat
+# earns at most the time that really passed since the previous one, never more
+# than it claims, never more than HEARTBEAT_MAX_CREDIT, and a silence longer
+# than HEARTBEAT_MAX_GAP (tab closed, laptop asleep) restarts the clock unpaid.
+HEARTBEAT_MAX_CREDIT = 30
+HEARTBEAT_MAX_GAP = 45
+# Failed exam attempts allowed before the lesson must be studied again (H4).
+MAX_FAILED_ATTEMPTS = 3
 
-class RegisterIn(BaseModel):
-    email: str
-    full_name: str
-    password: str = Field(min_length=6)
-    department: str = "Unassigned"
-    job_title: str = "Employee"
-    seniority_level: str | None = None
+
+def _now() -> datetime:
+    """The dwell clock. A module-level seam so tests can drive elapsed time."""
+    return datetime.now(timezone.utc)
+
+
+def _choice_order(assignment_id: str, question_id: str, n: int) -> list[int]:
+    """How one assignment displays a question's choices: position i shows
+    original choice order[i]. Seeded per assignment, so it is stable across
+    reloads and attempts but differs between employees - "the answer is
+    always B" and a colleague's answer list both stop working (audit H4).
+    Keyed with the server secret, so the order can't be computed offline.
+    (Colleagues sharing the *wording* of a right answer is out of reach of
+    any shuffle - that residual risk is accepted.)"""
+    seed = hmac.new(settings.SECRET_KEY.encode(),
+                    f"{assignment_id}:{question_id}".encode(), hashlib.sha256).digest()
+    order = list(range(n))
+    random.Random(seed).shuffle(order)
+    return order
 
 
 class LoginIn(BaseModel):
@@ -53,34 +87,41 @@ def _assignment_view(db, a: m.Assignment) -> dict:
 
 
 # --- auth ---------------------------------------------------------------
-@router.post("/auth/register")
-def register(body: RegisterIn, db: Session = Depends(get_db)):
-    email = body.email.strip().lower()
-    if db.query(m.PortalUser).filter_by(email=email).first():
-        raise HTTPException(409, "an account with this email already exists")
-    user = m.PortalUser(
-        email=email, full_name=body.full_name.strip(),
-        department=(body.department or "Unassigned").strip(),
-        job_title=(body.job_title or "Employee").strip(),
-        seniority_level=body.seniority_level,
-        password_hash=hash_password(body.password),
-        status=m.STATUS_ONBOARDING,
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    # map to PhishAwareness + assign mandatory onboarding
-    rem.on_register(db, user)
-    return {"access_token": make_employee_token(user), "token_type": "bearer",
-            "user": _me(db, user)}
+_UNKNOWN_USER_HASH = hash_password(secrets.token_urlsafe(16))
+
+
+# Sign-up is roster-only since Phase 5c (audit H3): app/routes_account.py.
+
+
+# The answer to a correct password on an account made before Phase 5c.
+CONFIRM_FIRST = ("Check your email: this account must confirm its address before it can be "
+                 "used. If the address is on your organisation's staff list, a link to confirm "
+                 "it and choose a new password is on its way.")
 
 
 @router.post("/auth/login")
 def login(body: LoginIn, db: Session = Depends(get_db)):
     email = body.email.strip().lower()
-    user = db.query(m.PortalUser).filter_by(email=email).first()
-    if not user or not verify_password(body.password, user.password_hash):
+    user = (db.query(m.PortalUser)
+            .filter(func.lower(m.PortalUser.email) == email).one_or_none())
+    # an unknown email costs a password hash too, so timing doesn't reveal
+    # who has an account (audit M14). Passwords set since Phase 5c are kept
+    # in NFKC form (as in the backend); an account made before it still has
+    # the password its creator typed.
+    old = user is not None and user.confirmed_at is None
+    stored = user.password_hash if user else _UNKNOWN_USER_HASH
+    given = body.password if old else normalise(body.password)
+    if not verify_password(given, stored) or not user:
         raise HTTPException(401, "incorrect email or password")
+    if user.status == m.STATUS_DEPARTED:
+        raise HTTPException(403, "this account is closed")
+    if old:
+        # Gate 1 Q1: its address was never proven - whoever signed up chose
+        # it (audit H3). No session: the confirmation link goes to the
+        # address (the sign-up worker: only an active roster person, at most
+        # 3 links an hour), and it sets a new password.
+        signup.confirm_after_sign_in(email)
+        raise HTTPException(403, CONFIRM_FIRST)
     return {"access_token": make_employee_token(user), "token_type": "bearer",
             "user": _me(db, user)}
 
@@ -123,13 +164,15 @@ def assignment_detail(assignment_id: str, user=Depends(current_employee),
     view = _assignment_view(db, a)
     view["module"].update({
         "lesson_html": mod.lesson_html, "resource_url": mod.resource_url,
-        "video_embed_url": mod.video_embed_url,
+        "video_embed_url": safe_video_embed(mod.video_embed_url),   # L2
         "pass_threshold": mod.pass_threshold,
     })
-    # questions WITHOUT the correct answer
-    view["questions"] = [
-        {"id": q.id, "order": q.order, "text": q.text, "choices": q.choices}
-        for q in mod.questions]
+    # questions WITHOUT the correct answer, choices in this assignment's order
+    view["questions"] = []
+    for q in mod.questions:
+        order = _choice_order(a.id, q.id, len(q.choices))
+        view["questions"].append({"id": q.id, "order": q.order, "text": q.text,
+                                  "choices": [q.choices[i] for i in order]})
     return view
 
 
@@ -146,8 +189,26 @@ def heartbeat(assignment_id: str, body: HeartbeatIn,
     mod = db.query(m.Module).filter_by(id=a.module_id).first()
     if a.status == "assigned":
         a.status = "in_progress"
-    # add capped dwell, never beyond what's required
-    a.watched_seconds = min(mod.min_seconds, a.watched_seconds + min(body.seconds, 30))
+
+    now = _now()
+    last = a.last_heartbeat_at
+    elapsed = (now - last).total_seconds() if last else None
+    if elapsed is None or elapsed < 0 or elapsed > HEARTBEAT_MAX_GAP:
+        # first beat, or back after a break: start the clock, pay nothing
+        credit = 0
+        a.last_heartbeat_at = now
+    else:
+        whole = int(elapsed)
+        credit = min(body.seconds, HEARTBEAT_MAX_CREDIT, whole)
+        # Advance the anchor only as far as was paid, so sub-second spam never
+        # moves it. Whole seconds the client didn't claim are dropped (nothing
+        # is banked for later), but the sub-second remainder carries over, so
+        # a heartbeat that lands a few ms early doesn't cost honest time.
+        # Either way the anchor never passes `now`: total credit <= wall time.
+        advance = whole if elapsed >= body.seconds else credit
+        a.last_heartbeat_at = last + timedelta(seconds=advance)
+    # never beyond what the lesson requires
+    a.watched_seconds = min(mod.min_seconds, a.watched_seconds + credit)
     db.commit()
     return {"watched_seconds": a.watched_seconds, "min_seconds": mod.min_seconds,
             "unlocked": a.watched_seconds >= mod.min_seconds}
@@ -170,37 +231,65 @@ def submit_exam(assignment_id: str, body: ExamIn,
     if len(body.answers) != len(questions):
         raise HTTPException(422, f"expected {len(questions)} answers")
 
+    # Answers arrive as positions in this assignment's shuffled display order;
+    # map each back to the original choice before grading. Stored attempts
+    # keep the original indices, so they read the same for every employee.
     correct = 0
-    per_q = []
-    for q, ans in zip(questions, body.answers):
-        ok = (ans == q.correct_index)
+    review = []
+    picked = []
+    for q, ans in zip(questions, body.answers, strict=True):   # lengths checked above
+        order = _choice_order(a.id, q.id, len(q.choices))
+        choice = order[ans] if 0 <= ans < len(order) else None
+        ok = (choice == q.correct_index)
         correct += 1 if ok else 0
-        per_q.append({"id": q.id, "correct": ok,
-                      "correct_index": q.correct_index,
-                      "explanation": q.explanation})
+        picked.append(choice)
+        # A question stored before answers were validated may point outside
+        # its choices: it simply can't be answered right, rather than 500ing.
+        shown = order.index(q.correct_index) if q.correct_index in order else None
+        review.append({"id": q.id, "correct": ok, "correct_index": shown,
+                       "explanation": q.explanation})
     score = correct / len(questions) if questions else 1.0
     passed = score >= mod.pass_threshold
 
     a.attempts += 1
     a.best_score = max(a.best_score, score)
     db.add(m.ExamAttempt(assignment_id=a.id, user_id=user.id, module_id=mod.id,
-                         score=score, passed=passed, answers=body.answers))
+                         score=score, passed=passed, answers=picked))
     newly_completed = False
-    if passed and a.status != "completed":
-        a.status = "completed"
-        from datetime import datetime, timezone
-        a.completed_at = datetime.now(timezone.utc)
-        newly_completed = True
+    restudy = False
+    if passed:
+        a.failed_attempts = 0
+        if a.status != "completed":
+            a.status = "completed"
+            a.completed_at = datetime.now(timezone.utc)
+            newly_completed = True
+    elif a.status != "completed":
+        a.failed_attempts += 1
+        if a.failed_attempts >= MAX_FAILED_ATTEMPTS:
+            # Out of attempts: back to the lesson. Clearing the dwell makes the
+            # 409 above apply until it has been studied again in real time.
+            a.watched_seconds = 0
+            a.last_heartbeat_at = None
+            a.failed_attempts = 0
+            restudy = True
     db.commit()
 
     if newly_completed:
         rem.on_module_completed(db, user, a)
 
-    return {"passed": passed, "score": round(score, 2),
-            "pass_threshold": mod.pass_threshold,
-            "correct": correct, "total": len(questions),
-            "results": per_q, "status": a.status,
-            "user": _me(db, user)}
+    out = {"passed": passed, "score": round(score, 2),
+           "pass_threshold": mod.pass_threshold,
+           "correct": correct, "total": len(questions),
+           "status": a.status, "user": _me(db, user)}
+    if a.status == "completed":
+        # The answer review is earned by passing (audit H4). Handing it out
+        # on a failed attempt turned "fail once, copy the key" into a pass.
+        out["results"] = review
+    else:
+        out["attempts_left"] = (0 if restudy
+                                else MAX_FAILED_ATTEMPTS - a.failed_attempts)
+        out["restudy_required"] = restudy
+    return out
 
 
 # --- policies -----------------------------------------------------------

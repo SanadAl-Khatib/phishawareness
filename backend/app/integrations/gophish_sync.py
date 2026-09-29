@@ -10,13 +10,18 @@ is recorded (credentials are never stored), exactly like the webhook adapter.
 from __future__ import annotations
 
 import json
-import ssl
-import urllib.request
 import urllib.error
+import urllib.request
 from datetime import datetime, timezone
+from typing import NamedTuple
 
 from app.config import settings
 from app.db import models as m
+from app.db.maintenance import normalise_email
+from app.integrations import outbound
+from app.integrations.recipients import record_recipients
+from app.tenancy import is_only_tenant, lock_roster
+from app.timeutil import as_utc
 
 # GoPhish timeline/webhook message -> our EventType value
 _EVENT_MAP = {
@@ -28,30 +33,94 @@ _EVENT_MAP = {
 
 
 class GoPhishError(Exception):
-    pass
+    def __init__(self, message: str = "", status: int | None = None):
+        super().__init__(message)
+        self.status = status            # GoPhish's HTTP status, when it answered
+
+
+class GoPhishNotConfigured(GoPhishError):
+    """This tenant has no GoPhish connection it may use."""
+
+
+SHARED_REFUSED = ("This installation hosts more than one organisation, so the server-wide "
+                  "GoPhish connection is switched off. Enter your own GoPhish API key under "
+                  "Integration -> GoPhish.")
+URL_WITHOUT_KEY = ("Enter the API key for this GoPhish server: the server-wide key is only "
+                   "ever sent to the server-wide GoPhish URL.")
+NO_KEY = "GoPhish API key not set"
+
+
+class GoPhishConn(NamedTuple):
+    base_url: str
+    api_key: str
+    verify_tls: bool
+    source: str | None      # "tenant" (its own key), "server" (the env key), None (unusable)
+    problem: str | None     # why there is no usable connection
+
+
+def connection(tenant) -> GoPhishConn:
+    """The GoPhish connection this tenant may use; never raises.
+
+    A tenant's own API key is always used - against its own URL, or the
+    server-wide URL when it set none (one GoPhish can host several
+    organisations, one GoPhish user each; GoPhish keeps their campaigns
+    apart). The server-wide key (GOPHISH_API_KEY) is only ever sent to the
+    server-wide URL, and only while the install has exactly one tenant: with
+    several it gave every tenant without a key of its own the same GoPhish
+    account - list, sync, complete and delete each other's campaigns
+    (audit C4).
+
+    What stays secret is the server-wide KEY; the server URL is not treated
+    as one (a tenant with its own key on the shared GoPhish needs it, and a
+    failed connection's error text can name the host).
+
+    verify_tls resolves per tenant: one tenant's server having a self-signed
+    cert (verify off) must not force every other tenant sharing this
+    deployment to also skip verification. Over the operator's key a tenant
+    may only make verification stricter."""
+    own_url = (getattr(tenant, "gophish_base_url", None) or "").rstrip("/")
+    own_key = getattr(tenant, "gophish_api_key", None) or ""
+    server_url = (settings.GOPHISH_API_URL or "").rstrip("/")
+    tenant_verify = getattr(tenant, "gophish_verify_tls", None)
+
+    if own_key:
+        url = own_url or server_url
+        verify = tenant_verify if tenant_verify is not None else outbound.verify_tls_default(url)
+        problem = None if url else "GoPhish base URL not configured"
+        if url:
+            try:
+                outbound.check_url(url, tenant)   # saved before the allowlist existed (H8)
+            except outbound.HostNotAllowed as e:
+                problem = str(e)
+        return GoPhishConn(url, own_key, verify, None if problem else "tenant", problem)
+    verify = (tenant_verify if tenant_verify is not None
+              else outbound.verify_tls_default(own_url or server_url))
+    # Without a key of its own, a tenant on a multi-tenant install gets one
+    # answer whatever URL it typed - so a refusal can't confirm a guess at
+    # the server URL.
+    if not is_only_tenant(tenant):
+        problem = SHARED_REFUSED
+    elif not settings.GOPHISH_API_KEY:
+        problem = NO_KEY
+    elif own_url and own_url != server_url:
+        problem = URL_WITHOUT_KEY
+    elif not server_url:
+        problem = "GoPhish base URL not configured"
+    else:
+        return GoPhishConn(server_url, settings.GOPHISH_API_KEY,
+                           outbound.verify_tls_default(server_url) or tenant_verify is True,
+                           "server", None)
+    # a refusal shows the tenant only the URL it typed itself
+    return GoPhishConn(own_url, "", verify, None, problem)
 
 
 def resolve_conn(tenant):
-    """(base_url, api_key, verify_tls) - per-tenant overrides then env defaults.
-
-    verify_tls in particular must resolve per-tenant, not just base_url/
-    api_key: each tenant points at its own GoPhish server, so one tenant's
-    server having a self-signed cert (verify off) must not force every other
-    tenant sharing this deployment to also skip verification."""
-    base = (getattr(tenant, "gophish_base_url", None) or settings.GOPHISH_API_URL or "").rstrip("/")
-    key = getattr(tenant, "gophish_api_key", None) or settings.GOPHISH_API_KEY or ""
-    tenant_verify = getattr(tenant, "gophish_verify_tls", None)
-    verify = tenant_verify if tenant_verify is not None else settings.GOPHISH_VERIFY_TLS
-    return base, key, verify
-
-
-def _ctx(verify):
-    if verify:
-        return None
-    c = ssl.create_default_context()
-    c.check_hostname = False
-    c.verify_mode = ssl.CERT_NONE
-    return c
+    """(base_url, api_key, verify_tls) for this tenant; GoPhishNotConfigured
+    when it has no connection it may use (see `connection`)."""
+    c = connection(tenant)
+    if c.problem:
+        raise GoPhishNotConfigured(c.problem)
+    return c.base_url, c.api_key, c.verify_tls
 
 
 def _get(base, key, path, verify):
@@ -59,14 +128,14 @@ def _get(base, key, path, verify):
         raise GoPhishError("GoPhish base URL or API key not configured")
     req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + key})
     try:
-        with urllib.request.urlopen(req, timeout=20, context=_ctx(verify)) as r:
+        with outbound.open_url(req, timeout=20, verify=verify) as r:
             return json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
-        raise GoPhishError(f"GoPhish API error {e.code}: {e.reason}")
+        raise GoPhishError(f"GoPhish API error {e.code}: {e.reason}") from e
     except urllib.error.URLError as e:
-        raise GoPhishError(f"cannot reach GoPhish ({e.reason})")
+        raise GoPhishError(f"cannot reach GoPhish ({e.reason})") from e
     except (ValueError, TimeoutError) as e:
-        raise GoPhishError(str(e))
+        raise GoPhishError(str(e)) from e
 
 
 def list_campaigns(tenant):
@@ -75,11 +144,11 @@ def list_campaigns(tenant):
 
 
 def test_connection(tenant):
-    base, key, verify = resolve_conn(tenant)
-    out = {"configured": bool(base and key), "base_url": base,
-           "reachable": False, "campaign_count": 0, "error": None}
+    conn = connection(tenant)
+    out = {"configured": conn.problem is None, "base_url": conn.base_url,
+           "source": conn.source, "verify_tls": conn.verify_tls,
+           "reachable": False, "campaign_count": 0, "error": conn.problem}
     if not out["configured"]:
-        out["error"] = "GoPhish API key not set"
         return out
     try:
         camps = list_campaigns(tenant)
@@ -128,10 +197,46 @@ def list_campaigns_view(tenant):
     return view
 
 
+def _new_employee(tenant_id, email, details):
+    """A roster record for a GoPhish recipient address HR hasn't loaded yet,
+    built from GoPhish's own recipient details."""
+    fn = ((details.get("first_name") or "") + " "
+          + (details.get("last_name") or "")).strip() or email
+    return m.Employee(tenant_id=tenant_id, full_name=fn, email=email,
+                      department=details.get("department") or "Imported",
+                      job_title=details.get("position") or "Unknown")
+
+
+_IN_CHUNK = 500     # values per IN (...) - well inside SQLite's variable limit
+
+
+def _campaign_people(db, tenant_id, emails, ids):
+    """The roster records one campaign concerns, read as they are now (under
+    the roster lock): its recipient addresses and the people its rids are
+    already bound to - not the whole roster (database review). Returns
+    ({email: employee}, {id: employee}); populate_existing gives objects
+    the session already holds their current values."""
+    found = {}
+    for column, values in ((m.Employee.email, list(emails)), (m.Employee.id, list(ids))):
+        for i in range(0, len(values), _IN_CHUNK):
+            for e in db.query(m.Employee).populate_existing().filter(
+                    m.Employee.tenant_id == tenant_id, column.in_(values[i:i + _IN_CHUNK])):
+                found[e.id] = e
+    return {e.email: e for e in found.values()}, found
+
+
 def sync_tenant(db, tenant_id):
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise GoPhishError("tenant not found")
+    # end the read transaction before calling GoPhish: on Postgres it would
+    # sit "idle in transaction" (a connection and its snapshot) for as long as
+    # GoPhish takes to answer. Detached first - so its loaded columns survive
+    # the commit whatever the session's expire_on_commit - the tenant no
+    # longer leads connection() -> is_only_tenant() back into this session to
+    # reopen one: those reads use a short session of their own.
+    db.expunge(tenant)
+    db.commit()
     campaigns = list_campaigns(tenant)
     if not isinstance(campaigns, list):
         raise GoPhishError("unexpected GoPhish response")
@@ -139,8 +244,31 @@ def sync_tenant(db, tenant_id):
     out = {"campaigns_synced": 0, "employees_created": 0,
            "events_ingested": 0, "skipped_existing": 0, "details": []}
 
+    # Bulk, and committed per campaign: row-by-row work held SQLite's single
+    # write lock for the whole sync, so webhooks arriving meanwhile failed
+    # with "database is locked".
     for gc in campaigns:
         ext = str(gc.get("id"))
+        names = {}
+        for res in gc.get("results", []) or []:
+            em = normalise_email(res.get("email") or "")
+            if em:
+                names[em] = res
+        timeline = []
+        for ev in gc.get("timeline", []) or []:
+            et = _EVENT_MAP.get(ev.get("message"))
+            em = normalise_email(ev.get("email") or "")
+            if et is not None and em:
+                timeline.append((m.EventType(et), em, ev))
+
+        rids = {em: (str(res["id"]) if res.get("id") else None) for em, res in names.items()}
+        for _, em, _ in timeline:
+            rids.setdefault(em, None)
+
+        # each campaign is its own transaction (committed below): take the
+        # roster lock again - someone may have been added, renamed or deleted
+        # since the last campaign committed
+        lock_roster(db, tenant_id)
         camp = db.query(m.Campaign).filter_by(tenant_id=tenant_id, external_ref=ext).first()
         if camp is None:
             # New link: default tier/vector; the operator can refine in Manage.
@@ -150,42 +278,51 @@ def sync_tenant(db, tenant_id):
             db.add(camp)
             db.flush()
 
-        names = {}
-        for res in gc.get("results", []) or []:
-            em = (res.get("email") or "").strip().lower()
-            if em:
-                names[em] = res
+        # 0) a recipient whose rid is already bound is that person, even if
+        #    their address has since changed in the directory (M6)
+        bound = {t.gophish_rid: t.employee_id for t in db.query(
+            m.CampaignTarget.gophish_rid, m.CampaignTarget.employee_id).filter(
+            m.CampaignTarget.campaign_id == camp.id, m.CampaignTarget.gophish_rid.isnot(None))}
+        roster, by_id = _campaign_people(db, tenant_id, rids, set(bound.values()))
+        person = {}
+        for em, rid in rids.items():
+            if rid in bound and bound[rid] in by_id:
+                person[em] = by_id[bound[rid]]
 
+        # 1) a roster record for every other address GoPhish mentions - one flush
+        for em in rids:
+            if em not in person:
+                if em not in roster:
+                    roster[em] = _new_employee(tenant_id, em, names.get(em, {}))
+                    db.add(roster[em])
+                    out["employees_created"] += 1
+                person[em] = roster[em]
+        db.flush()
+        for e in person.values():
+            by_id[e.id] = e
+
+        # 2) every recipient, with GoPhish's rid (results[].id) - including the
+        #    ones who never opened anything: the rid is the only key the public
+        #    beacon may use (C2), the target row records the send (H11)
+        record_recipients(db, camp, [(person[em], rid) for em, rid in rids.items()])
+
+        # 3) timeline events not stored yet - by the webhook, a previous sync or
+        #    earlier in this one: one query for what exists (audit M4)
+        stored = {(r.employee_id, r.event_type, r.occurred_at) for r in
+                  db.query(m.InteractionEvent.employee_id, m.InteractionEvent.event_type,
+                           m.InteractionEvent.occurred_at).filter_by(campaign_id=camp.id)}
         ingested = 0
-        for ev in gc.get("timeline", []) or []:
-            et = _EVENT_MAP.get(ev.get("message"))
-            if et is None:
-                continue
-            em = (ev.get("email") or "").strip().lower()
-            if not em:
-                continue
-            emp = db.query(m.Employee).filter_by(tenant_id=tenant_id, email=em).first()
-            if emp is None:
-                r = names.get(em, {})
-                fn = ((r.get("first_name") or "") + " " + (r.get("last_name") or "")).strip() or em
-                emp = m.Employee(tenant_id=tenant_id, full_name=fn, email=em,
-                                 department=r.get("department") or "Imported",
-                                 job_title=r.get("position") or "Unknown")
-                db.add(emp)
-                db.flush()
-                out["employees_created"] += 1
+        for et, em, ev in timeline:
             occurred = _parse_time(ev.get("time"))
-            dup = db.query(m.InteractionEvent).filter_by(
-                tenant_id=tenant_id, campaign_id=camp.id, employee_id=emp.id,
-                event_type=m.EventType(et), occurred_at=occurred).first()
-            if dup:
+            key = (person[em].id, et, as_utc(occurred))     # stored times are UTC (M8)
+            if key in stored:
                 out["skipped_existing"] += 1
                 continue
+            stored.add(key)
             # metadata only - provenance, never the submitted form payload
             db.add(m.InteractionEvent(
-                tenant_id=tenant_id, campaign_id=camp.id, employee_id=emp.id,
-                event_type=m.EventType(et), value=None, breached=None,
-                occurred_at=occurred,
+                tenant_id=tenant_id, campaign_id=camp.id, employee_id=person[em].id,
+                event_type=et, value=None, breached=None, occurred_at=occurred,
                 event_metadata={"source": "gophish", "ingest": "sync",
                                 "gophish_campaign": ext, "gophish_event": ev.get("message")}))
             ingested += 1
@@ -193,6 +330,7 @@ def sync_tenant(db, tenant_id):
         out["campaigns_synced"] += 1
         out["details"].append({"gophish_id": ext, "name": gc.get("name"),
                                "events_ingested": ingested, "stats": _stats(gc)})
+        db.commit()      # release the write lock between campaigns
 
     db.add(m.AuditLog(tenant_id=tenant_id, actor="gophish-sync", action="sync_gophish",
                       detail={"campaigns": out["campaigns_synced"],
