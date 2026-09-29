@@ -99,21 +99,37 @@ def activation(to: str, *, link: str, expires_hours: int) -> Mail:
                 body=body, kind="activation")
 
 
-def address_confirmation(to: str, *, link: str, expires_hours: int) -> Mail:
+# What led to a confirmation email (review RF5): its opening line and advice.
+_CONFIRM_REASONS = {
+    "sign_in": (
+        "Someone just signed in to an Awareness Portal account that uses this address.",
+        "If you did not just try to sign in, someone else knows the password of an account "
+        "in your name"),
+    "request": (
+        "Someone asked for an Awareness Portal email for this address - to create an "
+        "account or to choose a new password - and an account already uses it.",
+        "If you did not ask for this, the account may have been created in your name by "
+        "someone else"),
+}
+
+
+def address_confirmation(to: str, *, link: str, expires_hours: int, reason: str) -> Mail:
     """An account made before the portal confirmed addresses (Phase 5c Gate 1,
     Q1). Whoever made it chose its password, so the link also sets a new one:
     confirming must never hand the account to someone else who knows the old
-    password."""
+    password. `reason` is "sign_in" (a correct sign-in) or "request" (a sign-up
+    or "forgot password") - only a sign-in means someone knows the password."""
+    if reason not in _CONFIRM_REASONS:
+        raise ValueError(f"unknown confirmation reason {reason!r}")
+    happened, advice = _CONFIRM_REASONS[reason]
     body = (
         "Hello,\n\n"
-        "Someone just signed in to an Awareness Portal account that uses this address. The "
-        "account was created before the portal confirmed email addresses, so the address "
-        "needs confirming once.\n\n"
+        f"{happened} The account was created before the portal confirmed email addresses, so "
+        "the address needs confirming once.\n\n"
         f"To confirm it and choose a new password, open this link within "
         f"{_hours(expires_hours)}:\n\n{_check_link(link)}\n\n"
-        "The link works once. Until it is used, nobody can sign in to the account. If you did "
-        "not just try to sign in, someone else knows the password of an account in your "
-        "name: open the link to take it over with a password of your own, and tell your "
+        f"The link works once. Until it is used, nobody can sign in to the account. {advice}: "
+        "open the link to take it over with a password of your own, and tell your "
         "administrator.\n\n" + FOOTER)
     return Mail(to=to, subject="Confirm your email to keep using the Awareness Portal",
                 body=body, kind="confirm")

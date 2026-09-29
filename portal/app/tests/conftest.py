@@ -110,6 +110,32 @@ def _reset_db():
 
 
 @pytest.fixture
+def file_db(tmp_path):
+    """The app on its own SQLite FILE for one test - one connection per
+    session, as in production. The in-memory test DB is ONE connection shared
+    by every thread, so a request's session cleanup (a rollback) can undo the
+    sign-up worker's unfinished write, and no lock contention can show: use
+    this where a request and a background thread use the DB at once."""
+    memory = dbm.engine
+    engine = create_engine(f"sqlite:///{tmp_path / 'portal.db'}", future=True,
+                           connect_args={"check_same_thread": False, "timeout": 30})
+    Base.metadata.create_all(bind=engine)
+    dbm.engine = engine
+    dbm.SessionLocal.configure(bind=engine)
+    try:
+        db = dbm.SessionLocal()
+        try:
+            ensure_seed(db)
+        finally:
+            db.close()
+        yield engine
+    finally:
+        dbm.engine = memory
+        dbm.SessionLocal.configure(bind=memory)
+        engine.dispose()
+
+
+@pytest.fixture
 def client():
     # no `with` -> lifespan skipped; schema/seed handled by _reset_db
     return TestClient(app)

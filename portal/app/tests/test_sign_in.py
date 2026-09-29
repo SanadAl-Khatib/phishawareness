@@ -19,6 +19,9 @@ from app.tests.accounts import PASSWORD, make_employee, sign_in
 from app.tests.conftest import auth
 
 LOGIN = "/api/portal/auth/login"
+# a sign-in and the sign-up worker use the DB at once: one connection per
+# session, as in production (the in-memory DB can lose the worker's link)
+pytestmark = pytest.mark.usefixtures("file_db")
 PORTAL = "https://portal.example.test"
 
 
@@ -69,6 +72,65 @@ def test_an_old_account_with_the_right_password_is_sent_its_confirmation(client,
     done = client.post("/api/portal/account/link/complete", json={"token": token, "password": new})
     assert done.status_code == 200 and done.json()["purpose"] == "confirm"
     assert sign_in(client, "old@acme.test", new)
+
+
+def test_the_confirmation_says_it_was_a_sign_in(client, fake_pa):
+    """RF5: only this path may say "someone just signed in"."""
+    _unconfirm(make_employee(fake_pa, "old@acme.test"))
+    _login(client, "old@acme.test", PASSWORD)
+    [mail] = _mail()
+    assert "just signed in" in mail["body"] and "24 hours" in mail["body"]
+
+
+def test_the_log_names_the_sign_in(client, fake_pa, monkeypatch):
+    """RF5: the worker's log lines say which request they are about."""
+    _unconfirm(make_employee(fake_pa, "old@acme.test"))
+    fake_pa.emps["old@acme.test"]["active"] = False
+    logged = []
+    monkeypatch.setattr(signup.log, "info", lambda *a, **k: logged.append(a[0] % a[1:]))
+    _login(client, "old@acme.test", PASSWORD)
+    assert logged and all(line.startswith("sign-in: ") for line in logged)
+
+
+@pytest.mark.parametrize("state", ["confirmed", "closed", "gone"])
+def test_the_worker_sends_nothing_once_the_account_needs_no_confirmation(client, fake_pa,
+                                                                        monkeypatch, state):
+    """RF5: the sign-in job re-reads the account - confirmed, closed or deleted
+    since the sign-in, it needs no confirmation link."""
+    uid = make_employee(fake_pa, "old@acme.test")
+    db = dbm.SessionLocal()
+    try:
+        u = db.get(m.PortalUser, uid)
+        if state == "closed":
+            u.confirmed_at, u.status = None, m.STATUS_DEPARTED
+        if state == "gone":
+            db.delete(u)
+        db.commit()
+    finally:
+        db.close()
+    logged = []
+    monkeypatch.setattr(signup.log, "info", lambda *a, **k: logged.append(a[0] % a[1:]))
+    assert signup.confirm_after_sign_in("old@acme.test")
+    assert signup.wait_until_done(10) and mailer.wait_until_sent(10)
+    assert _mail() == []
+    assert len(logged) == 1 and "no account waiting for confirmation" in logged[0]
+
+
+def test_a_malformed_address_is_logged_as_a_sign_in(client, monkeypatch):
+    """RF5: the job names itself even for an address no account can have."""
+    logged = []
+    monkeypatch.setattr(signup.log, "info", lambda *a, **k: logged.append(a[0] % a[1:]))
+    assert signup.confirm_after_sign_in("old@acme")
+    assert signup.wait_until_done(10)
+    assert len(logged) == 1 and logged[0].startswith("sign-in: ")
+
+
+def test_three_confirmation_links_an_hour_per_address(client, fake_pa):
+    """RF5: the sign-in job keeps the per-address limit of the other jobs."""
+    _unconfirm(make_employee(fake_pa, "old@acme.test"))
+    for _ in range(4):
+        assert _login(client, "old@acme.test", PASSWORD).status_code == 403
+    assert len(_mail()) == 3
 
 
 def test_a_wrong_password_on_an_old_account_is_the_usual_answer_and_sends_nothing(client,

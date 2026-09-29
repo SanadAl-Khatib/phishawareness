@@ -385,8 +385,10 @@ def test_the_delivery_error_does_not_carry_the_refused_address(mail_env, smtp_se
 # --- templates ------------------------------------------------------------
 @pytest.mark.parametrize("make,hours", [
     (lambda: templates.activation("e@corp.test", link=LINK, expires_hours=72), "72 hours"),
-    (lambda: templates.address_confirmation("e@corp.test", link=LINK, expires_hours=24),
-     "24 hours"),
+    (lambda: templates.address_confirmation("e@corp.test", link=LINK, expires_hours=24,
+                                            reason="sign_in"), "24 hours"),
+    (lambda: templates.address_confirmation("e@corp.test", link=LINK, expires_hours=24,
+                                            reason="request"), "24 hours"),
     (lambda: templates.password_reset("e@corp.test", link=LINK, expires_hours=1), "1 hour"),
 ])
 def test_link_emails_carry_exactly_one_link(make, hours):
@@ -467,9 +469,29 @@ def test_startup_warns_when_production_links_would_not_be_https(monkeypatch):
 def test_the_address_confirmation_sets_a_new_password():
     """Gate 1 Q1: whoever made an unconfirmed account chose its password -
     confirming must not hand the account to them."""
-    mail = templates.address_confirmation("e@corp.test", link=LINK, expires_hours=24)
-    assert "new password" in mail.body and "nobody can sign in" in mail.body
-    assert mail.kind == "confirm"
+    for reason in ("sign_in", "request"):
+        mail = templates.address_confirmation("e@corp.test", link=LINK, expires_hours=24,
+                                              reason=reason)
+        assert "new password" in mail.body and "nobody can sign in" in mail.body
+        assert mail.kind == "confirm"
+
+
+@pytest.mark.parametrize("reason,says,never", [
+    ("sign_in", "just signed in", "asked for"),
+    ("request", "asked for", "signed in"),
+])
+def test_the_address_confirmation_says_what_happened(reason, says, never):
+    """RF5: a sign-up or "forgot password" is not a sign-in - the email must
+    not tell its reader that someone knows their password when nobody used it."""
+    mail = templates.address_confirmation("e@corp.test", link=LINK, expires_hours=24,
+                                          reason=reason)
+    assert says in mail.body and never not in mail.body
+
+
+def test_the_address_confirmation_needs_a_known_reason():
+    with pytest.raises(ValueError):
+        templates.address_confirmation("e@corp.test", link=LINK, expires_hours=24,
+                                       reason="other")
 
 
 def test_security_notices_contain_no_link():

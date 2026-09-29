@@ -120,7 +120,7 @@ def login(body: LoginIn, db: Session = Depends(get_db)):
         # it (audit H3). No session: the confirmation link goes to the
         # address (the sign-up worker: only an active roster person, at most
         # 3 links an hour), and it sets a new password.
-        signup.request(email)
+        signup.confirm_after_sign_in(email)
         raise HTTPException(403, CONFIRM_FIRST)
     return {"access_token": make_employee_token(user), "token_type": "bearer",
             "user": _me(db, user)}

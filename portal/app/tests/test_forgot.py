@@ -95,9 +95,10 @@ def test_no_account_no_email(client, fake_pa, monkeypatch, case):
     _forgot(client, "ann@acme" if case == "malformed" else "ann@acme.test")
     assert _mail() == [] and _links() == []
     assert logged and all("ann@" not in line for line in logged)          # masked
+    assert all(line.startswith("forgot password: ") for line in logged)   # RF5
 
 
-def test_an_old_account_is_sent_its_confirmation_instead(client, fake_pa):
+def test_an_old_account_is_sent_its_confirmation_instead(client, fake_pa, monkeypatch):
     """Gate 1 Q1: the confirmation link also sets a new password - a reset
     would confirm nothing about the address's owner being on the roster."""
     uid = make_employee(fake_pa, "old@acme.test")
@@ -105,9 +106,14 @@ def test_an_old_account_is_sent_its_confirmation_instead(client, fake_pa):
     _forgot(client, "old@acme.test")
     [link] = _links()
     assert link.purpose == m.LINK_CONFIRM and link.user_id == uid
+    [mail] = _mail()
+    assert "asked for" in mail["body"] and "signed in" not in mail["body"]   # RF5
     fake_pa.emps["old@acme.test"]["active"] = False
+    logged = []
+    monkeypatch.setattr(signup.log, "info", lambda *a, **k: logged.append(a[0] % a[1:]))
     _forgot(client, "old@acme.test")
     assert len(_links()) == 1                    # off the roster: nothing more
+    assert logged and all(line.startswith("forgot password: ") for line in logged)
 
 
 def test_asking_again_never_ends_the_link_already_sent(client, fake_pa):

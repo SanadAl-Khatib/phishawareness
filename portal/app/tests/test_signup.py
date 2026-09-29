@@ -112,6 +112,7 @@ def test_anyone_else_gets_nothing(client, fake_pa, monkeypatch, case):
     assert _sign_up(client, email).status_code == 202
     assert _mail() == [] and _links() == [] and _users() == []
     assert logged and all("ann@" not in line for line in logged)       # masked
+    assert all(line.startswith("sign-up: ") for line in logged)        # RF5
 
 
 def test_the_roster_is_never_written_at_sign_up(client, fake_pa):
@@ -171,8 +172,16 @@ def test_an_account_made_before_5c_gets_its_confirmation_link(client, fake_pa):
     _sign_up(client, "old@acme.test")
     [mail] = _mail()
     assert "keep using" in mail["subject"] and f"{PORTAL}/#link=" in mail["body"]
+    assert "asked for" in mail["body"] and "signed in" not in mail["body"]      # RF5
     [link] = _links()
     assert link.purpose == m.LINK_CONFIRM and link.user_id == uid
+
+
+def test_the_answer_promises_no_link_lifetime():
+    """RF5: a sign-up sends an activation link (72 h) or, to an account made
+    before 5c, a confirmation link (24 h) - the one answer cannot say which."""
+    from app.routes_account import SIGNUP_ANSWER
+    assert "hour" not in SIGNUP_ANSWER
 
 
 def test_three_links_an_hour_per_address(client, fake_pa, monkeypatch):

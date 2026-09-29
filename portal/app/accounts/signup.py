@@ -22,7 +22,10 @@ roster record for any unknown address. Now:
 "Forgot password?" (forgot()) runs on the same worker with the same rules:
 one answer, a 1 h reset link for a confirmed open account, the confirmation
 link instead for an account made before 5c, nothing for anyone else, the
-same per-address limit, and never ending a link already sent.
+same per-address limit, and never ending a link already sent. So does the
+confirmation after a correct sign-in to such an account
+(confirm_after_sign_in()). Each job's email and log lines say which of the
+three it was (review RF5).
 """
 from __future__ import annotations
 
@@ -66,6 +69,12 @@ def request(email: str) -> bool:
 def forgot(email: str) -> bool:
     """Queue a "forgot password" request - like request()."""
     return _put("_handle_forgot", email)
+
+
+def confirm_after_sign_in(email: str) -> bool:
+    """Queue the confirmation link after a correct sign-in to an account made
+    before 5c (Gate 1 Q1) - like request()."""
+    return _put("_handle_sign_in", email)
 
 
 def _put(job: str, email: str) -> bool:
@@ -149,7 +158,25 @@ def _handle(email: str) -> None:
             return
         user_id = user.id if user is not None else None
         conn = pa.resolve_conn(db)
-    _link_for_roster_person(address, user_id, conn, now)
+    _link_for_roster_person(address, user_id, conn, now, what="sign-up", reason="request")
+
+
+def _handle_sign_in(email: str) -> None:
+    address = _address(email, "sign-in")
+    if address is None:
+        return
+    now = _now()
+    with SessionLocal() as db:
+        if _over_limit(db, address, now, "sign-in"):
+            return
+        user = _account(db, address)
+        # re-read: confirmed, closed or deleted since the sign-in -> nothing to confirm
+        if user is None or user.confirmed_at is not None or user.status == m.STATUS_DEPARTED:
+            log.info("sign-in: %s has no account waiting for confirmation - nothing sent",
+                     mask(address))
+            return
+        user_id, conn = user.id, pa.resolve_conn(db)
+    _link_for_roster_person(address, user_id, conn, now, what="sign-in", reason="sign_in")
 
 
 def _handle_forgot(email: str) -> None:
@@ -171,35 +198,42 @@ def _handle_forgot(email: str) -> None:
             db.commit()
             user_id = conn = None
     if conn is not None:
-        _link_for_roster_person(address, user_id, conn, now)
+        _link_for_roster_person(address, user_id, conn, now, what="forgot password",
+                                reason="request")
         return
     mailer.enqueue(templates.password_reset(address, link=links.url(token),
                                             expires_hours=links.TTL_HOURS[m.LINK_RESET]))
 
 
-def _link_for_roster_person(address: str, user_id: str | None, conn, now: datetime) -> None:
+def _link_for_roster_person(address: str, user_id: str | None, conn, now: datetime, *,
+                            what: str, reason: str) -> None:
     """Ask the roster (no session open) and, for an ACTIVE person, send the
-    activation link - or, for an account made before 5c, its confirmation."""
+    activation link - or, for an account made before 5c, its confirmation
+    (`reason` for its wording). `what` names the job in the log."""
     try:
         person = pa.get_by_email(conn, address)
     except pa.PAError as exc:
         if pa.not_on_roster(exc):
-            log.info("sign-up: %s is on no roster record - nothing sent", mask(address))
+            log.info("%s: %s is on no roster record - nothing sent", what, mask(address))
         else:
-            log.warning("sign-up: PhishAwareness could not be asked about %s (%s) - "
+            log.warning("%s: PhishAwareness could not be asked about %s (%s) - "
                         "nothing sent; the person can ask again",
-                        mask(address), exc.status or "unreachable")
+                        what, mask(address), exc.status or "unreachable")
         return
     if person.get("active") is not True:     # only a clear yes (review CR L1)
-        log.info("sign-up: %s is not an active roster record - nothing sent", mask(address))
+        log.info("%s: %s is not an active roster record - nothing sent", what, mask(address))
         return
     purpose = m.LINK_CONFIRM if user_id else m.LINK_ACTIVATION
     with SessionLocal() as db:
         token, _ = links.issue(db, address, purpose, user_id=user_id, now=now)
         db.commit()
-    make = templates.address_confirmation if user_id else templates.activation
-    mailer.enqueue(make(address, link=links.url(token),
-                        expires_hours=links.TTL_HOURS[purpose]))
+    link, hours = links.url(token), links.TTL_HOURS[purpose]
+    if user_id:
+        mail = templates.address_confirmation(address, link=link, expires_hours=hours,
+                                              reason=reason)
+    else:
+        mail = templates.activation(address, link=link, expires_hours=hours)
+    mailer.enqueue(mail)
 
 
 def _notice(address: str, now: datetime) -> None:

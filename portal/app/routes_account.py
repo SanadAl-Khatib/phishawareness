@@ -35,9 +35,10 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/portal", tags=["account"])
 
 # The one answer to every sign-up, whoever the address belongs to (H3).
+# It names no link lifetime: a sign-up may send an activation link (72 h) or,
+# to an account made before 5c, a confirmation link (24 h) - review RF5.
 SIGNUP_ANSWER = ("If this address belongs to someone on your organisation's staff list, an "
-                 "email with a link to set up your account is on its way - check your inbox. "
-                 "The link works for 72 hours.")
+                 "email with a link to set up your account is on its way - check your inbox.")
 FORGOT_ANSWER = ("If an account uses this address, an email with a link to choose a new "
                  "password is on its way - check your inbox. The link works for 1 hour.")
 LEFT = ("This address is no longer on your organisation's staff list, so the account cannot "
