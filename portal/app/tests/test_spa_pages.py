@@ -313,6 +313,15 @@ def test_a_read_only_field_does_not_look_editable():
     assert "background:transparent" in rule and "border-style:dashed" in rule
 
 
+def test_old_messages_do_not_follow_the_person_around_the_dashboard():
+    """Re-review A7 (a11y LOW): "Signed in." / "Your password is set" stayed
+    above every later dashboard tab - the first thing the reading cursor met."""
+    render = _plain_function("render")
+    assert render.index("App.say('');") < render.index("App.view().innerHTML")
+    finish = _function("finishAuth")
+    assert finish.index("await dashboard()") < finish.index("App.say('Signed in.');")
+
+
 def test_a_busy_button_refuses_more_clicks():
     assert "el.getAttribute('aria-disabled') === 'true'" in APP_JS
     assert "el.setAttribute('aria-disabled', 'true')" in APP_JS

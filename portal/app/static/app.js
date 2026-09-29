@@ -353,7 +353,7 @@ const Emp = (() => {
   }
 
   function render(tab){
-    App.title('My training');
+    App.title('My training'); App.say('');   // old messages stay behind (re-review A7)
     stopTimer();   // leaving a lesson: its dwell timer must not keep beating
     const me=cache.me;
     App.view().innerHTML = `
