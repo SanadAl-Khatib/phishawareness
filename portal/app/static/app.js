@@ -56,19 +56,24 @@ const App = (() => {
   // A form's fields, checked before it is sent (the forms are novalidate: the
   // browser's own bubbles are not read reliably). Each problem goes into its
   // field's #<id>-error and marks it invalid; the first one is announced and
-  // focused (review RF12).
+  // focused (review RF12). The words are ours, in English: the browser's own
+  // message is in the browser's language inside a lang=en page (re-review A4).
+  function problemWith(f){
+    if(f.validity.valueMissing) return f.dataset.missing || 'Fill in this field.';
+    if(f.validity.typeMismatch && f.type==='email') return 'Enter an address like name@company.com.';
+    return 'Check this field.';
+  }
   function checkFields(form){
     let first=null;
     for(const f of form.querySelectorAll('input')){
       const bad=f.willValidate && !f.checkValidity();
       const box=document.getElementById(f.id+'-error');
-      if(box) box.textContent = bad ? f.validationMessage : '';
+      if(box) box.textContent = bad ? problemWith(f) : '';
       if(bad) f.setAttribute('aria-invalid','true'); else f.removeAttribute('aria-invalid');
       if(bad && !first) first=f;
     }
     if(!first) return true;
-    const label=form.querySelector('label[for="'+first.id+'"]');
-    say((label ? label.textContent+': ' : '')+first.validationMessage, 'alert');
+    say(problemWith(first), 'alert');
     first.focus();
     return false;
   }
@@ -170,11 +175,11 @@ const Emp = (() => {
   }
   // Each form is sent by the one submit listener: Enter works, the fields are
   // checked first and a problem goes into the field's #<id>-error (RF12).
-  const emailField=(id)=>`<label for="${id}">Work email</label><input id="${id}" type="email" autocomplete="email" required aria-describedby="${id}-error" value="${App.esc(prefill)}" placeholder="you@company.com">
+  const emailField=(id)=>`<label for="${id}">Work email</label><input id="${id}" type="email" autocomplete="email" required data-missing="Enter your work email." aria-describedby="${id}-error" value="${App.esc(prefill)}" placeholder="you@company.com">
     <p class="small field-error" id="${id}-error"></p>`;
   const loginForm=()=>`<form data-n="${NONCE}" data-submit="Emp.doLogin" novalidate>
     ${emailField('le')}
-    <label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required aria-describedby="lp-error">
+    <label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required data-missing="Enter your password." aria-describedby="lp-error">
     <p class="small field-error" id="lp-error"></p>
     <p class="small"><button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button></p>
     <button type="submit" class="primary" style="width:100%">Sign in</button></form>`;
@@ -261,12 +266,12 @@ const Emp = (() => {
         <label for="np-user">Account</label>
         <input id="np-user" type="email" autocomplete="username" readonly value="${App.esc(info.email)}">
         <label for="np1">New password</label>
-        <input id="np1" type="password" autocomplete="new-password" required aria-describedby="np1-error np-problems np-hint">
+        <input id="np1" type="password" autocomplete="new-password" required data-missing="Choose a new password." aria-describedby="np1-error np-problems np-hint">
         <p class="small field-error" id="np1-error"></p>
         <ul class="problems" id="np-problems"></ul>
         <p class="small muted" id="np-hint">At least 12 characters - a few unrelated words work well. Not your name, your organisation's name, or a password that has leaked.</p>
         <label for="np2">Repeat the password</label>
-        <input id="np2" type="password" autocomplete="new-password" required aria-describedby="np2-error">
+        <input id="np2" type="password" autocomplete="new-password" required data-missing="Type the new password again." aria-describedby="np2-error">
         <p class="small field-error" id="np2-error"></p>
         <div class="spacer"></div>
         <button type="submit" class="primary" style="width:100%">Save my password</button>

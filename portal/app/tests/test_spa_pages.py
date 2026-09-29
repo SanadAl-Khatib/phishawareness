@@ -125,7 +125,7 @@ def test_the_submit_listener_checks_before_it_sends():
     places = [listener.index(part) for part in order]
     assert places == sorted(places)
     check = _plain_function("checkFields")
-    for part in ("f.checkValidity()", "f.id+'-error'", "box.textContent = bad ? f.validationMessage : ''",
+    for part in ("f.checkValidity()", "f.id+'-error'", "box.textContent = bad ? problemWith(f) : ''",
                  "setAttribute('aria-invalid','true')",
                  "removeAttribute('aria-invalid')", "say(", "'alert'", "first.focus()"):
         assert part in check, part
@@ -280,6 +280,21 @@ def test_the_focus_lands_somewhere_after_sign_out_and_back():
     logout = _plain_function("logout")
     assert logout.index("landing();") < logout.index("say('Signed out.');")
     assert "Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); });" in _plain_function("enter")
+
+
+def test_field_problems_are_our_own_english_sentences():
+    """Re-review A4 (a11y MEDIUM): the browser's validationMessage is in the
+    browser's language inside a lang=en page (read with the wrong voice) and
+    says little ("Please fill out this field.")."""
+    assert "validationMessage" not in APP_JS
+    helper = _plain_function("problemWith")
+    assert "if(f.validity.valueMissing) return f.dataset.missing || 'Fill in this field.';" in helper
+    assert "'Enter an address like name@company.com.'" in helper
+    assert "say(problemWith(first), 'alert');" in _plain_function("checkFields")
+    for field, text in (("${id}", "Enter your work email."), ("lp", "Enter your password."),
+                        ("np1", "Choose a new password."), ("np2", "Type the new password again.")):
+        assert re.search(r'<input id="' + re.escape(field) + r'"[^>]*data-missing="'
+                         + re.escape(text) + '"', APP_JS), field
 
 
 def test_a_busy_button_refuses_more_clicks():
