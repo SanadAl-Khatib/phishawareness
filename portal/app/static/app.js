@@ -177,7 +177,7 @@ const Emp = (() => {
     prefill=$id('le').value.trim();
     try{
       const d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
-      finishAuth(d);
+      await finishAuth(d);
     }catch(e){ App.say(e.message,'alert'); }
   }
   async function doRegister(){
@@ -194,10 +194,14 @@ const Emp = (() => {
       App.say(d.message);
     }catch(e){ App.say(e.message,'alert'); }
   }
-  function finishAuth(d){
+  // Signed in: the button stays busy until the dashboard is there, then the
+  // focus goes to its heading (it fell to the page body - review RF13).
+  async function finishAuth(d){
     App.say('');
     App.state.empToken=d.access_token; App.state.empUser=d.user;
-    localStorage.setItem(App.K.emp,d.access_token); App.setChrome(); dashboard();
+    localStorage.setItem(App.K.emp,d.access_token); App.setChrome();
+    await dashboard();
+    if(App.state.empToken){ App.focusHeading(); App.say('Signed in.'); }
   }
 
   // --- the account link page (activation, confirmation, reset) -------------
@@ -304,6 +308,7 @@ const Emp = (() => {
     stopTimer();   // leaving a lesson: its dwell timer must not keep beating
     const me=cache.me;
     App.view().innerHTML = `
+      <h2>My training dashboard</h2>
       ${statusBanner(me)}
       <div class="row" style="gap:14px;margin-bottom:8px">
         <div class="stat grow"><div class="l">Status</div><div class="n" style="font-size:1.2rem"><span class="badge status ${me.status}">${me.status}</span></div></div>

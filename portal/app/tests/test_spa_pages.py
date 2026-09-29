@@ -140,6 +140,18 @@ def test_every_checked_field_has_its_error_element():
         assert f'id="{field}-error"' in APP_JS, field
 
 
+def test_signing_in_lands_on_the_dashboard_heading():
+    """RF13 (a11y M-4): after signing in the focus fell to the page body and
+    the button stopped being busy before the dashboard had loaded."""
+    assert "await finishAuth(d);" in _function("doLogin")
+    body = re.search(r"async function finishAuth\(d\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
+    loaded = body.index("await dashboard();")
+    assert loaded < body.index("App.focusHeading();") and loaded < body.index("App.say('Signed in.');")
+    assert "if(App.state.empToken)" in body[loaded:]                # not after a 401 sign-out
+    render = _plain_function("render")
+    assert render.index("<h2") < render.index('<div class="tabs">')
+
+
 def test_a_busy_button_refuses_more_clicks():
     assert "el.getAttribute('aria-disabled') === 'true'" in APP_JS
     assert "el.setAttribute('aria-disabled', 'true')" in APP_JS
