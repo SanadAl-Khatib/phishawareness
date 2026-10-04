@@ -70,6 +70,40 @@ def test_production_refuses_every_published_key(keys, named):
     _refused(_start(ENV="production", **keys), *named)
 
 
+PORTAL_DEV_FERNET = "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM="
+SAME_KEY_SPELT_OTHERWISE = [DEV_FERNET[:20] + "." + DEV_FERNET[20:],          # a stray character
+                            PORTAL_DEV_FERNET.replace("-", "+")]             # standard base64
+
+
+def test_the_other_spellings_are_the_same_keys():
+    for spelt, original in zip(SAME_KEY_SPELT_OTHERWISE, (DEV_FERNET, PORTAL_DEV_FERNET), strict=True):
+        assert spelt != original
+        token = Fernet(original.encode()).encrypt(b"x")
+        assert Fernet(spelt.encode()).decrypt(token) == b"x"
+
+
+@pytest.mark.parametrize(("keys", "named"), [
+    # published with PhishAwareness for the other app or in an older example file (review SEC-F3)
+    ({"SECRET_KEY": "change-me-to-a-long-random-string", "ENCRYPTION_KEY": OWN}, ["SECRET_KEY"]),
+    ({"SECRET_KEY": "dev-portal-secret-change-me" + "-padded-to-32-chars", "ENCRYPTION_KEY": OWN}, []),
+    ({"SECRET_KEY": STRONG, "ENCRYPTION_KEY": PORTAL_DEV_FERNET}, ["ENCRYPTION_KEY"]),
+    ({"SECRET_KEY": STRONG, "ENCRYPTION_KEY": SAME_KEY_SPELT_OTHERWISE[0]}, ["ENCRYPTION_KEY"]),
+    ({"SECRET_KEY": STRONG, "ENCRYPTION_KEY": OWN,
+      "ENCRYPTION_OLD_KEYS": SAME_KEY_SPELT_OTHERWISE[1]}, ["ENCRYPTION_OLD_KEYS"]),
+])
+def test_every_value_published_with_phishawareness_is_refused(keys, named):
+    run = _start(ENV="production", **keys)
+    if not named:
+        assert run.returncode == 0, run.stderr                # not published: only similar
+        return
+    _refused(run, *named)
+
+
+def test_the_portals_published_signing_value_is_refused_by_the_backend():
+    _refused(_start(ENV="production", SECRET_KEY="dev-portal-secret-change-me",
+                    ENCRYPTION_KEY=OWN), "SECRET_KEY")
+
+
 def test_the_built_in_encryption_key_is_refused_when_none_is_set():
     _refused(_start(ENV="production", SECRET_KEY=STRONG), "ENCRYPTION_KEY")
 

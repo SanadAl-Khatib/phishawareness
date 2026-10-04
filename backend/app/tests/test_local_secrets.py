@@ -183,6 +183,15 @@ def test_a_key_already_set_is_never_changed_and_every_other_line_is_kept(install
     ("portal", "PORTAL_SECRET_KEY", "change-me-to-a-long-random-string"),
     ("portal", "PORTAL_ENCRYPTION_KEY", PORTAL_DEV),
     ("portal", "PORTAL_ENCRYPTION_KEY", "replace-with-a-generated-fernet-key"),
+    # published for the other app or in an older example file (review SEC-F3)
+    ("backend", "SECRET_KEY", "change-me-to-a-long-random-string"),
+    ("backend", "SECRET_KEY", "dev-portal-secret-change-me"),
+    ("backend", "ENCRYPTION_KEY", PORTAL_DEV),
+    ("portal", "PORTAL_SECRET_KEY", "dev-only-change-me"),
+    ("portal", "PORTAL_ENCRYPTION_KEY", BACKEND_DEV),
+    # the same key spelt otherwise (Fernet decodes both to the same bytes)
+    ("backend", "ENCRYPTION_KEY", BACKEND_DEV[:20] + "." + BACKEND_DEV[20:]),
+    ("portal", "PORTAL_ENCRYPTION_KEY", PORTAL_DEV.replace("-", "+")),
 ])
 def test_a_published_or_empty_value_counts_as_missing(install, app, key, published):
     """The development defaults and the .env.example placeholders are public."""
@@ -448,3 +457,17 @@ def test_the_published_values_are_those_of_the_apps():
                                 (app.encryption_var, app.published_encryption_keys)):
             for m in re.finditer(rf"^#?\s*{name}=(.*)$", text, re.M):
                 assert m.group(1).strip() in published, (example.name, name)
+
+
+def test_an_old_key_list_holding_the_development_key_spelt_otherwise_is_finished(install):
+    """The development key in another spelling still opens what it encrypted:
+    the run moves those secrets and takes it out of the list (review SEC-F3)."""
+    own = Fernet.generate_key().decode()
+    spelt = BACKEND_DEV[:20] + "." + BACKEND_DEV[20:]
+    install.backend.env_file.write_text(
+        f"SECRET_KEY={'k' * 64}\nENCRYPTION_KEY={own}\nENCRYPTION_OLD_KEYS={spelt}\n", encoding="utf-8")
+    eng = _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp")))
+    assert gen.main([]) == 0
+    b = _env(install.backend.env_file)
+    assert b["ENCRYPTION_KEY"] == own and "ENCRYPTION_OLD_KEYS" not in b
+    assert _opens(own, _one(eng, "SELECT gophish_api_key FROM tenants")) == "gp"

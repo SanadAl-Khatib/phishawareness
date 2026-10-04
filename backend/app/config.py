@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 from pathlib import Path
 
@@ -15,6 +17,17 @@ def _optional_bool(name: str) -> bool | None:
     if v in ("0", "false", "no"):
         return False
     return None
+
+
+def fernet_key_bytes(value: str) -> bytes | None:
+    """The 32 bytes a Fernet key decodes to, as Fernet decodes it: another
+    spelling of a key (standard base64, a stray character, extra padding) is
+    the same key (review SEC-F3)."""
+    try:
+        raw = base64.urlsafe_b64decode(value.strip())
+    except (ValueError, binascii.Error):
+        return None
+    return raw if len(raw) == 32 else None
 
 
 # Load backend/.env if present (scripts/make_local_secrets.py writes this
@@ -136,26 +149,36 @@ class Settings:
 
     _DEV_SECRET = "dev-only-change-me"
     _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
-    # Every key value published with PhishAwareness - the defaults above and
-    # the .env.example placeholders. None is ever an install's own (anyone could
-    # forge a sign-in or open a copied database with it - audit N8);
-    # scripts/make_local_secrets.py makes those and keeps a copy of this list.
-    PUBLISHED_SECRETS = frozenset({_DEV_SECRET, "replace-with-64-random-hex-chars"})
-    PUBLISHED_ENCRYPTION_KEYS = frozenset({_DEV_ENCRYPTION_KEY, "replace-with-a-generated-fernet-key"})
+    # Every key value published with PhishAwareness - both apps' defaults and
+    # every .env.example placeholder, past ones too (an older root .env.example
+    # set SECRET_KEY=change-me-to-a-long-random-string; it is still on GitHub).
+    # None is ever an install's own (audit N8 / review SEC-F3); the other app
+    # and scripts/make_local_secrets.py keep the same lists (tests compare them).
+    PUBLISHED_SECRETS = frozenset({"dev-only-change-me", "replace-with-64-random-hex-chars",
+                                   "dev-portal-secret-change-me", "change-me-to-a-long-random-string"})
+    PUBLISHED_ENCRYPTION_KEYS = frozenset({"FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM=",
+                                           "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM=",
+                                           "replace-with-a-generated-fernet-key"})
     MIN_SECRET_LENGTH = 32          # characters (RFC 7518: 32 bytes for an HS256 key)
 
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    def _published_fernet(self, value: str) -> bool:
+        value = (value or "").strip()
+        raw = fernet_key_bytes(value)
+        return value in self.PUBLISHED_ENCRYPTION_KEYS or (raw is not None and raw in {
+            fernet_key_bytes(k) for k in self.PUBLISHED_ENCRYPTION_KEYS})
 
     def published_keys(self) -> list[str]:
         """The key settings that hold a value published with PhishAwareness."""
         named = []
         if self.SECRET_KEY.strip() in self.PUBLISHED_SECRETS:
             named.append("SECRET_KEY")
-        if self.ENCRYPTION_KEY.strip() in self.PUBLISHED_ENCRYPTION_KEYS:
+        if self._published_fernet(self.ENCRYPTION_KEY):
             named.append("ENCRYPTION_KEY")
-        if any(k.strip() in self.PUBLISHED_ENCRYPTION_KEYS
-               for k in (self.ENCRYPTION_OLD_KEYS or "").split(",")):
+        if any(self._published_fernet(k) for k in (self.ENCRYPTION_OLD_KEYS or "").split(",")
+               if k.strip()):
             named.append("ENCRYPTION_OLD_KEYS")
         return named
 

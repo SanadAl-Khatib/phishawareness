@@ -6,6 +6,8 @@ Settings screen (stored in the DB) - these are the boot defaults / fallback.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 from pathlib import Path
 
@@ -14,6 +16,17 @@ from dotenv import load_dotenv
 
 def _b(v: str) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def fernet_key_bytes(value: str) -> bytes | None:
+    """The 32 bytes a Fernet key decodes to, as Fernet decodes it: another
+    spelling of a key (standard base64, a stray character, extra padding) is
+    the same key (review SEC-F3)."""
+    try:
+        raw = base64.urlsafe_b64decode(value.strip())
+    except (ValueError, binascii.Error):
+        return None
+    return raw if len(raw) == 32 else None
 
 
 # Load portal/.env if present (scripts/make_local_secrets.py writes this
@@ -120,12 +133,16 @@ class Settings:
 
     _DEV_SECRET = "dev-portal-secret-change-me"
     _DEV_ENCRYPTION_KEY = "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM="
-    # Every key value published with PhishAwareness - the defaults above and
-    # the .env.example placeholders. None is ever an install's own (anyone who
-    # can reach the portal could forge an admin sign-in with it - audit N8);
-    # backend/scripts/make_local_secrets.py makes those and keeps a copy.
-    PUBLISHED_SECRETS = frozenset({_DEV_SECRET, "change-me-to-a-long-random-string"})
-    PUBLISHED_ENCRYPTION_KEYS = frozenset({_DEV_ENCRYPTION_KEY, "replace-with-a-generated-fernet-key"})
+    # Every key value published with PhishAwareness - both apps' defaults and
+    # every .env.example placeholder, past ones too (an older root .env.example
+    # set SECRET_KEY=change-me-to-a-long-random-string; it is still on GitHub).
+    # None is ever an install's own (audit N8 / review SEC-F3); the other app
+    # and backend/scripts/make_local_secrets.py keep the same lists (tests compare them).
+    PUBLISHED_SECRETS = frozenset({"dev-only-change-me", "replace-with-64-random-hex-chars",
+                                   "dev-portal-secret-change-me", "change-me-to-a-long-random-string"})
+    PUBLISHED_ENCRYPTION_KEYS = frozenset({"FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM=",
+                                           "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM=",
+                                           "replace-with-a-generated-fernet-key"})
     MIN_SECRET_LENGTH = 32          # characters (RFC 7518: 32 bytes for an HS256 key)
 
     def is_production(self) -> bool:
@@ -142,15 +159,21 @@ class Settings:
             return self.RATE_LIMIT_PER_MINUTE
         return 60 if self.is_production() else 0
 
+    def _published_fernet(self, value: str) -> bool:
+        value = (value or "").strip()
+        raw = fernet_key_bytes(value)
+        return value in self.PUBLISHED_ENCRYPTION_KEYS or (raw is not None and raw in {
+            fernet_key_bytes(k) for k in self.PUBLISHED_ENCRYPTION_KEYS})
+
     def published_keys(self) -> list[str]:
         """The key settings that hold a value published with PhishAwareness."""
         named = []
         if (self.SECRET_KEY or "").strip() in self.PUBLISHED_SECRETS:
             named.append("PORTAL_SECRET_KEY")
-        if (self.ENCRYPTION_KEY or "").strip() in self.PUBLISHED_ENCRYPTION_KEYS:
+        if self._published_fernet(self.ENCRYPTION_KEY):
             named.append("PORTAL_ENCRYPTION_KEY")
-        if any(k.strip() in self.PUBLISHED_ENCRYPTION_KEYS
-               for k in (self.ENCRYPTION_OLD_KEYS or "").split(",")):
+        if any(self._published_fernet(k) for k in (self.ENCRYPTION_OLD_KEYS or "").split(",")
+               if k.strip()):
             named.append("PORTAL_ENCRYPTION_OLD_KEYS")
         return named
 

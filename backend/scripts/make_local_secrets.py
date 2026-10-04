@@ -37,6 +37,8 @@ you - the message says what. Running it again is always safe.
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import os
 import re
 import secrets
@@ -83,19 +85,23 @@ class App:
             return str(self.env_file)
 
 
-# The apps' own published values (each app's config + .env.example; a test
-# keeps these equal - this script imports neither app).
+# Every key value published with PhishAwareness - both apps' defaults and every
+# .env.example placeholder, past ones too: the same lists as both apps' configs
+# (PUBLISHED_SECRETS / PUBLISHED_ENCRYPTION_KEYS - tests compare them; this
+# script imports neither app).
 _BACKEND_DEV_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
 _PORTAL_DEV_KEY = "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM="
+PUBLISHED_SECRETS = frozenset({"dev-only-change-me", "replace-with-64-random-hex-chars",
+                               "dev-portal-secret-change-me", "change-me-to-a-long-random-string"})
+PUBLISHED_ENCRYPTION_KEYS = frozenset({_BACKEND_DEV_KEY, _PORTAL_DEV_KEY,
+                                       "replace-with-a-generated-fernet-key"})
 APPS = (
     App("backend", ROOT / "backend", ROOT / "backend" / ".env", 8000,
         "SECRET_KEY", "ENCRYPTION_KEY", "ENCRYPTION_OLD_KEYS",
-        frozenset({"dev-only-change-me", "replace-with-64-random-hex-chars"}),
-        frozenset({_BACKEND_DEV_KEY, "replace-with-a-generated-fernet-key"}), _BACKEND_DEV_KEY),
+        PUBLISHED_SECRETS, PUBLISHED_ENCRYPTION_KEYS, _BACKEND_DEV_KEY),
     App("portal", ROOT / "portal", ROOT / "portal" / ".env", 8100,
         "PORTAL_SECRET_KEY", "PORTAL_ENCRYPTION_KEY", "PORTAL_ENCRYPTION_OLD_KEYS",
-        frozenset({"dev-portal-secret-change-me", "change-me-to-a-long-random-string"}),
-        frozenset({_PORTAL_DEV_KEY, "replace-with-a-generated-fernet-key"}), _PORTAL_DEV_KEY),
+        PUBLISHED_SECRETS, PUBLISHED_ENCRYPTION_KEYS, _PORTAL_DEV_KEY),
 )
 
 
@@ -215,6 +221,21 @@ def _missing(value: str | None, published: frozenset[str]) -> bool:
     return value is None or not value.strip() or value.strip() in published
 
 
+def _fernet_bytes(value: str) -> bytes | None:
+    """What Fernet decodes a key to - another spelling is the same key."""
+    try:
+        raw = base64.urlsafe_b64decode(value.strip())
+    except (ValueError, binascii.Error):
+        return None
+    return raw if len(raw) == 32 else None
+
+
+def _published_key(app: App, value: str | None) -> bool:
+    raw = _fernet_bytes(value or "")
+    return _missing(value, app.published_encryption_keys) or (raw is not None and raw in {
+        _fernet_bytes(k) for k in app.published_encryption_keys})
+
+
 def _keys(value: str | None) -> list[str]:
     return [k.strip() for k in (value or "").split(",") if k.strip()]
 
@@ -252,9 +273,9 @@ def ensure(app: App) -> bool:
         return True
     values = _read(app.env_file)
     new_secret = _missing(values.get(app.secret_var), app.published_secrets)
-    new_key = _missing(values.get(app.encryption_var), app.published_encryption_keys)
+    new_key = _published_key(app, values.get(app.encryption_var))
     olds = _keys(values.get(app.old_keys_var))
-    unfinished = app.dev_encryption_key in olds
+    unfinished = any(_published_key(app, k) for k in olds)     # secrets may still be under one
     if not (new_secret or new_key or unfinished):
         _limit(app, app.env_file)       # one restored from a backup, say (review SEC-F2)
         print(f"{app.shown}: this install's own keys are in place")
@@ -270,7 +291,7 @@ def ensure(app: App) -> bool:
     if new_key:
         lines = _with(lines, app.encryption_var, Fernet.generate_key().decode())
         made.append(app.encryption_var)
-        if app.dev_encryption_key not in olds:
+        if not any(_fernet_bytes(k) == _fernet_bytes(app.dev_encryption_key) for k in olds):
             olds.append(app.dev_encryption_key)
         lines = _with(lines, app.old_keys_var, ",".join(olds))
     if made:
@@ -285,7 +306,7 @@ def ensure(app: App) -> bool:
     values = _read(app.env_file)
     if not _reencrypt(app, values):
         return False
-    keep = [k for k in _keys(values.get(app.old_keys_var)) if k != app.dev_encryption_key]
+    keep = [k for k in _keys(values.get(app.old_keys_var)) if not _published_key(app, k)]
     lines = _lines(app.env_file)
     lines = _with(lines, app.old_keys_var, ",".join(keep)) if keep else _without(lines, app.old_keys_var)
     try:

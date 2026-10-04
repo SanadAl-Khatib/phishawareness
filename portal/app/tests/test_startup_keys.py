@@ -78,6 +78,24 @@ def test_production_refuses_every_published_key(keys, named):
     _refused(_start(PORTAL_ENV="production", **keys), *named)
 
 
+BACKEND_DEV_FERNET = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
+
+
+@pytest.mark.parametrize(("keys", "named"), [
+    # published with PhishAwareness for the other app (review SEC-F3)
+    ({"PORTAL_SECRET_KEY": "replace-with-64-random-hex-chars", "PORTAL_ENCRYPTION_KEY": OWN},
+     ["PORTAL_SECRET_KEY"]),
+    ({"PORTAL_SECRET_KEY": "dev-only-change-me", "PORTAL_ENCRYPTION_KEY": OWN}, ["PORTAL_SECRET_KEY"]),
+    ({"PORTAL_SECRET_KEY": STRONG, "PORTAL_ENCRYPTION_KEY": BACKEND_DEV_FERNET},
+     ["PORTAL_ENCRYPTION_KEY"]),
+    ({"PORTAL_SECRET_KEY": STRONG, "PORTAL_ENCRYPTION_KEY": DEV_FERNET.replace("-", "+")},
+     ["PORTAL_ENCRYPTION_KEY"]),
+])
+def test_every_value_published_with_phishawareness_is_refused(keys, named):
+    said = _refused(_start(PORTAL_ENV="production", **keys), *named)
+    assert "published" in said
+
+
 def test_the_built_in_encryption_key_is_refused_when_none_is_set():
     _refused(_start(PORTAL_ENV="production", PORTAL_SECRET_KEY=STRONG), "PORTAL_ENCRYPTION_KEY")
 
