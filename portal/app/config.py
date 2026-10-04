@@ -120,6 +120,13 @@ class Settings:
 
     _DEV_SECRET = "dev-portal-secret-change-me"
     _DEV_ENCRYPTION_KEY = "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM="
+    # Every key value published with PhishAwareness - the defaults above and
+    # the .env.example placeholders. None is ever an install's own (anyone who
+    # can reach the portal could forge an admin sign-in with it - audit N8);
+    # backend/scripts/make_local_secrets.py makes those and keeps a copy.
+    PUBLISHED_SECRETS = frozenset({_DEV_SECRET, "change-me-to-a-long-random-string"})
+    PUBLISHED_ENCRYPTION_KEYS = frozenset({_DEV_ENCRYPTION_KEY, "replace-with-a-generated-fernet-key"})
+    MIN_SECRET_LENGTH = 32          # characters (RFC 7518: 32 bytes for an HS256 key)
 
     def is_production(self) -> bool:
         return (self.ENV or "").strip().lower() in ("production", "prod")
@@ -135,11 +142,28 @@ class Settings:
             return self.RATE_LIMIT_PER_MINUTE
         return 60 if self.is_production() else 0
 
-    def secret_is_default(self) -> bool:
-        return self.SECRET_KEY == self._DEV_SECRET
+    def published_keys(self) -> list[str]:
+        """The key settings that hold a value published with PhishAwareness."""
+        named = []
+        if (self.SECRET_KEY or "").strip() in self.PUBLISHED_SECRETS:
+            named.append("PORTAL_SECRET_KEY")
+        if (self.ENCRYPTION_KEY or "").strip() in self.PUBLISHED_ENCRYPTION_KEYS:
+            named.append("PORTAL_ENCRYPTION_KEY")
+        if any(k.strip() in self.PUBLISHED_ENCRYPTION_KEYS
+               for k in (self.ENCRYPTION_OLD_KEYS or "").split(",")):
+            named.append("PORTAL_ENCRYPTION_OLD_KEYS")
+        return named
 
-    def encryption_key_is_default(self) -> bool:
-        return self.ENCRYPTION_KEY == self._DEV_ENCRYPTION_KEY
+    def key_problems(self) -> list[str]:
+        """Why these keys may not be used outside development (none = fine).
+        Names the settings, never their values."""
+        named = self.published_keys()
+        problems = [f"{', '.join(named)} {'holds' if len(named) == 1 else 'hold'} a value "
+                    "published with PhishAwareness"] if named else []
+        if ("PORTAL_SECRET_KEY" not in named
+                and len((self.SECRET_KEY or "").strip()) < self.MIN_SECRET_LENGTH):
+            problems.append(f"PORTAL_SECRET_KEY is shorter than {self.MIN_SECRET_LENGTH} characters")
+        return problems
 
     def cors_list(self) -> list[str]:
         v = (self.CORS_ORIGINS or "").strip()

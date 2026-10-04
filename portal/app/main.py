@@ -88,9 +88,22 @@ async def _auto_sync_loop() -> None:
         await run_auto_sync()
 
 
+def log_key_configuration() -> None:
+    """In development the published keys are allowed - and said loudly at
+    every start, naming the settings (never their values)."""
+    problems = settings.key_problems()
+    if problems:
+        log.warning("%s: anyone who can reach the portal can forge an admin sign-in, and the "
+                    "secrets in a copied database can be read. Allowed only because PORTAL_ENV is "
+                    "development - any other value refuses to start. Give this install its own "
+                    "keys: run backend/scripts/make_local_secrets.py (Start-PhishAwareness.bat "
+                    "runs it).", "; ".join(problems))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
+    log_key_configuration()   # published keys: refused outside development (below), loud here
     log_mail_configuration()      # where account email goes; warns if production can't send
     log_password_configuration()  # which breach checks run; warns about a typo
     # the leaked-password list (~1 s to load) off the event loop, so the
@@ -120,15 +133,17 @@ async def lifespan(app: FastAPI):
                   "(their links stay valid; the people can ask again)", mailer.pending())
 
 
-# Fail fast: never run in production on the built-in dev secret.
-if settings.is_production() and settings.secret_is_default():
+# Fail fast: outside development (any PORTAL_ENV - or ENV - not on its
+# allow-list, staging and typos too, not only production) never start on a
+# key published with PhishAwareness or a short PORTAL_SECRET_KEY (audit N8).
+# The values are never shown.
+if not settings.is_development() and settings.key_problems():
     raise RuntimeError(
-        "PORTAL_SECRET_KEY is still the development default. Set a strong "
-        "PORTAL_SECRET_KEY before running with PORTAL_ENV=production.")
-if settings.is_production() and settings.encryption_key_is_default():
-    raise RuntimeError(
-        "PORTAL_ENCRYPTION_KEY is still the development default. Generate a "
-        "real Fernet key before running with PORTAL_ENV=production.")
+        f"PORTAL_ENV={(settings.ENV or '').strip()!r} is not development, and "
+        + "; ".join(settings.key_problems())
+        + ". Give this install its own keys: run backend/scripts/make_local_secrets.py, or set "
+        "PORTAL_SECRET_KEY and PORTAL_ENCRYPTION_KEY in portal/.env or the environment "
+        "(see .env.example).")
 
 _docs = None if settings.is_production() else "/docs"
 _redoc = None if settings.is_production() else "/redoc"

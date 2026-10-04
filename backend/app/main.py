@@ -37,14 +37,28 @@ from app.api.security_headers import SecurityHeadersMiddleware
 from app.config import settings
 from app.integrations.beacon import router as beacon_router
 from app.integrations.gophish_webhook import router as gophish_router
-from app.logging_config import configure_logging
+from app.logging_config import configure_logging, get_logger
 from app.mail.mailer import log_configuration as log_mail_configuration
 from app.mail.mailer import wait_until_sent as wait_for_queued_mail
+
+log = get_logger(__name__)
+
+
+def log_key_configuration() -> None:
+    """In development the published keys are allowed - and said loudly at
+    every start, naming the settings (never their values)."""
+    problems = settings.key_problems()
+    if problems:
+        log.warning("%s: anyone can forge a sign-in or read the secrets in a copied database. "
+                    "Allowed only because ENV is development - any other ENV refuses to start. "
+                    "Give this install its own keys: run backend/scripts/make_local_secrets.py "
+                    "(Start-PhishAwareness.bat runs it).", "; ".join(problems))
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
+    log_key_configuration()   # published keys: refused outside development (below), loud here
     log_mail_configuration()  # where account email goes; warns if production can't send
     log_password_configuration()  # which breach checks run; warns about a typo
     # the leaked-password list (~1 s to load) off the event loop, so the
@@ -67,17 +81,15 @@ async def lifespan(app: FastAPI):
     await run_in_threadpool(wait_for_queued_mail, 25)
 
 
-# Fail fast: never run in production on the built-in dev secret.
-if settings.is_production() and settings.secret_is_default():
+# Fail fast: outside development (any ENV not on its allow-list - staging and
+# typos too, not only production) never start on a key published with
+# PhishAwareness or a short SECRET_KEY (audit N8). The values are never shown.
+if not settings.is_development() and settings.key_problems():
     raise RuntimeError(
-        "SECRET_KEY is still the development default. Set a strong SECRET_KEY "
-        "before running with ENV=production."
-    )
-if settings.is_production() and settings.encryption_key_is_default():
-    raise RuntimeError(
-        "ENCRYPTION_KEY is still the development default. Generate a real "
-        "Fernet key before running with ENV=production (see .env.example)."
-    )
+        f"ENV={settings.ENV.strip()!r} is not development, and "
+        + "; ".join(settings.key_problems())
+        + ". Give this install its own keys: run backend/scripts/make_local_secrets.py, or set "
+        "SECRET_KEY and ENCRYPTION_KEY in backend/.env or the environment (see .env.example).")
 
 # Interactive API docs are handy in dev but expose the full schema; disable
 # them in production.

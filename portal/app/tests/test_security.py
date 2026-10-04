@@ -233,10 +233,11 @@ def test_production_refuses_to_start_on_the_development_secret():
 
     from app.config import settings
     env = {k: v for k, v in os.environ.items() if not k.startswith("PORTAL_")}
-    env.update({"PORTAL_DATABASE_URL": "sqlite://", "PORTAL_ENV": "production",
+    env.update({"PORTAL_USE_DOTENV": "0", "PORTAL_DATABASE_URL": "sqlite://",
+                "PORTAL_ENV": "production",
                 "PORTAL_SECRET_KEY": settings._DEV_SECRET})
     r = subprocess.run([sys.executable, "-c", "import app.main"], env=env,
                        cwd=Path(__file__).parents[2], capture_output=True, text=True,
                        timeout=120)
     assert r.returncode != 0
-    assert "PORTAL_SECRET_KEY is still the development default" in r.stderr
+    assert "PORTAL_SECRET_KEY, PORTAL_ENCRYPTION_KEY hold a value published" in r.stderr

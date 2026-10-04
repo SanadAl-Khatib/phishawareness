@@ -34,11 +34,11 @@ def test_cors_not_wildcard():
 
 
 def test_secret_guard_helpers(monkeypatch):
-    # production + default secret must be flagged (main.py fails fast on this)
+    # a published secret must be flagged (main.py refuses it outside development)
     monkeypatch.setattr(settings, "SECRET_KEY", settings._DEV_SECRET)
-    assert settings.secret_is_default() is True
+    assert "SECRET_KEY" in settings.published_keys()
     monkeypatch.setattr(settings, "SECRET_KEY", "a-real-deployment-key-0123456789abcdef")
-    assert settings.secret_is_default() is False
+    assert "SECRET_KEY" not in settings.published_keys()
     assert isinstance(settings.is_production(), bool)
 
 
@@ -92,13 +92,13 @@ def test_production_refuses_to_start_on_the_development_keys():
     """Security review: the fail-fast in main.py itself, not only the helper."""
     from cryptography.fernet import Fernet
     r = _import_main(ENV="production", SECRET_KEY=settings._DEV_SECRET)
-    assert r.returncode != 0 and "SECRET_KEY is still the development default" in r.stderr
+    assert r.returncode != 0 and "SECRET_KEY, ENCRYPTION_KEY hold a value published" in r.stderr
     r = _import_main(ENV="production", SECRET_KEY="a-real-deployment-key-0123456789abcdef",
                      ENCRYPTION_KEY=settings._DEV_ENCRYPTION_KEY)
-    assert r.returncode != 0 and "ENCRYPTION_KEY is still the development default" in r.stderr
+    assert r.returncode != 0 and "ENCRYPTION_KEY holds a value published" in r.stderr
     r = _import_main(ENV="production", SECRET_KEY="a-real-deployment-key-0123456789abcdef",
                      ENCRYPTION_KEY=Fernet.generate_key().decode())
-    assert "development default" not in r.stderr
+    assert "published" not in r.stderr
 
 
 @pytest.mark.parametrize(("env", "hidden"), [("production", True), ("staging", True),

@@ -42,7 +42,7 @@ class Settings:
     # gophish_api_key, entra_client_secret, ldap_bind_password) - a Fernet
     # key, i.e. 32 url-safe base64 bytes. Generate one with:
     #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-    # Never the dev default in production (see encryption_key_is_default()).
+    # Never a published value outside development (PUBLISHED_ENCRYPTION_KEYS).
     ENCRYPTION_KEY: str = os.getenv(
         "ENCRYPTION_KEY", "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM=")
     # Previous encryption keys, comma-separated: still accepted for reading
@@ -136,15 +136,38 @@ class Settings:
 
     _DEV_SECRET = "dev-only-change-me"
     _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
+    # Every key value published with PhishAwareness - the defaults above and
+    # the .env.example placeholders. None is ever an install's own (anyone could
+    # forge a sign-in or open a copied database with it - audit N8);
+    # scripts/make_local_secrets.py makes those and keeps a copy of this list.
+    PUBLISHED_SECRETS = frozenset({_DEV_SECRET, "replace-with-64-random-hex-chars"})
+    PUBLISHED_ENCRYPTION_KEYS = frozenset({_DEV_ENCRYPTION_KEY, "replace-with-a-generated-fernet-key"})
+    MIN_SECRET_LENGTH = 32          # characters (RFC 7518: 32 bytes for an HS256 key)
 
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
-    def secret_is_default(self) -> bool:
-        return self.SECRET_KEY == self._DEV_SECRET
+    def published_keys(self) -> list[str]:
+        """The key settings that hold a value published with PhishAwareness."""
+        named = []
+        if self.SECRET_KEY.strip() in self.PUBLISHED_SECRETS:
+            named.append("SECRET_KEY")
+        if self.ENCRYPTION_KEY.strip() in self.PUBLISHED_ENCRYPTION_KEYS:
+            named.append("ENCRYPTION_KEY")
+        if any(k.strip() in self.PUBLISHED_ENCRYPTION_KEYS
+               for k in (self.ENCRYPTION_OLD_KEYS or "").split(",")):
+            named.append("ENCRYPTION_OLD_KEYS")
+        return named
 
-    def encryption_key_is_default(self) -> bool:
-        return self.ENCRYPTION_KEY == self._DEV_ENCRYPTION_KEY
+    def key_problems(self) -> list[str]:
+        """Why these keys may not be used outside development (none = fine).
+        Names the settings, never their values."""
+        named = self.published_keys()
+        problems = [f"{', '.join(named)} {'holds' if len(named) == 1 else 'hold'} a value "
+                    "published with PhishAwareness"] if named else []
+        if "SECRET_KEY" not in named and len(self.SECRET_KEY.strip()) < self.MIN_SECRET_LENGTH:
+            problems.append(f"SECRET_KEY is shorter than {self.MIN_SECRET_LENGTH} characters")
+        return problems
 
     def is_production(self) -> bool:
         return self.ENV.strip().lower() in ("production", "prod")
