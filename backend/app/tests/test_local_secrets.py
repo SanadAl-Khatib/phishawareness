@@ -1,0 +1,373 @@
+"""scripts/make_local_secrets.py gives the one-click install its own keys
+(Phase 5d, audit N8): backend/.env and portal/.env with a new signing key and
+a new encryption key each; a key already set is never changed unless it is a
+published development value; secrets stored under the development key are
+moved to the new one (crash-safe: the old key stays listed until every
+secret opens with the new key alone); a running app is never re-keyed; the
+files are readable by this account only; no key is ever printed.
+
+Every test works on .env files and databases in tmp_path - the fixture
+points the generator there and a guard checks the real ones are untouched."""
+import os
+
+os.environ["DATABASE_URL"] = "sqlite://"
+
+import csv  # noqa: E402
+import importlib.util  # noqa: E402
+import re  # noqa: E402
+import socket  # noqa: E402
+import stat  # noqa: E402
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+from dataclasses import replace  # noqa: E402
+from pathlib import Path  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+import pytest  # noqa: E402
+import sqlalchemy as sa  # noqa: E402
+from cryptography.fernet import Fernet, InvalidToken  # noqa: E402
+from dotenv import dotenv_values  # noqa: E402
+
+from app.db import models  # noqa: E402,F401  (registers every table)
+from app.db.base import Base  # noqa: E402
+
+BACKEND = Path(__file__).resolve().parents[2]
+ROOT = BACKEND.parent
+GENERATOR = BACKEND / "scripts" / "make_local_secrets.py"
+BACKEND_DEV = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
+PORTAL_DEV = "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM="
+KEY_VARS = ("SECRET_KEY", "ENCRYPTION_KEY", "ENCRYPTION_OLD_KEYS",
+            "PORTAL_SECRET_KEY", "PORTAL_ENCRYPTION_KEY", "PORTAL_ENCRYPTION_OLD_KEYS")
+REAL = [ROOT / "backend" / ".env", ROOT / "portal" / ".env",
+        ROOT / "backend" / "phishawareness.db", ROOT / "portal" / "portal.db"]
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("make_local_secrets_under_test", GENERATOR)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod                 # a dataclass looks its module up
+    spec.loader.exec_module(mod)
+    return mod
+
+
+gen = _load()
+
+
+def _state(path):
+    return (path.stat().st_size, path.stat().st_mtime_ns) if path.exists() else None
+
+
+@pytest.fixture(autouse=True)
+def _real_files_untouched():
+    before = [_state(p) for p in REAL]
+    yield
+    assert [_state(p) for p in REAL] == before
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture
+def install(tmp_path, monkeypatch):
+    """Both apps' .env files and databases in tmp_path."""
+    for var in KEY_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("USE_DOTENV", "0")
+    monkeypatch.setenv("PORTAL_USE_DOTENV", "0")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'backend.db').as_posix()}")
+    monkeypatch.setenv("PORTAL_DATABASE_URL", f"sqlite:///{(tmp_path / 'portal.db').as_posix()}")
+    apps = (replace(gen.APPS[0], env_file=tmp_path / "backend.env", port=_free_port()),
+            replace(gen.APPS[1], env_file=tmp_path / "portal.env", port=_free_port()))
+    monkeypatch.setattr(gen, "APPS", apps)
+    return SimpleNamespace(path=tmp_path, backend=apps[0], portal=apps[1])
+
+
+def _env(path):
+    return dotenv_values(path) if path.exists() else {}
+
+
+def _under(key, value):
+    return Fernet(key.encode()).encrypt(value.encode()).decode()
+
+
+def _opens(key, token):
+    return Fernet(key.encode()).decrypt(token.encode()).decode()
+
+
+def _backend_db(*rows):
+    eng = sa.create_engine(os.environ["DATABASE_URL"], future=True)
+    Base.metadata.create_all(eng)
+    with eng.begin() as c:
+        for tid, col, value in rows:
+            c.execute(sa.text(f"INSERT INTO tenants (id, name, created_at, {col}) "
+                              "VALUES (:id, :id, '2026-01-01 00:00:00', :v)"), {"id": tid, "v": value})
+    return eng
+
+
+def _portal_db(value):
+    """A portal.db before its next start brings it up to date."""
+    eng = sa.create_engine(os.environ["PORTAL_DATABASE_URL"], future=True)
+    with eng.begin() as c:
+        c.execute(sa.text("CREATE TABLE settings (id VARCHAR(20) PRIMARY KEY, pa_service_token TEXT)"))
+        c.execute(sa.text("INSERT INTO settings VALUES ('singleton', :v)"), {"v": value})
+    return eng
+
+
+def _one(eng, sql):
+    with eng.connect() as c:
+        return c.execute(sa.text(sql)).scalar()
+
+
+def _copies(folder):
+    return sorted(p.name for p in folder.iterdir() if ".bak" in p.name or ".tmp" in p.name)
+
+
+# --- making the keys ---------------------------------------------------------
+def test_a_fresh_install_gets_strong_keys_of_its_own(install, capsys):
+    assert gen.main([]) == 0
+    b, p = _env(install.backend.env_file), _env(install.portal.env_file)
+    for secret in (b["SECRET_KEY"], p["PORTAL_SECRET_KEY"]):
+        assert len(secret) >= 64 and re.fullmatch(r"[A-Za-z0-9_-]+", secret)
+    for key in (b["ENCRYPTION_KEY"], p["PORTAL_ENCRYPTION_KEY"]):
+        Fernet(key.encode())                                  # a real Fernet key
+    keys = [b["SECRET_KEY"], b["ENCRYPTION_KEY"], p["PORTAL_SECRET_KEY"], p["PORTAL_ENCRYPTION_KEY"]]
+    assert len(set(keys)) == 4
+    assert "ENCRYPTION_OLD_KEYS" not in b and "PORTAL_ENCRYPTION_OLD_KEYS" not in p
+    said = capsys.readouterr()
+    assert not any(k in said.out + said.err for k in keys)    # never printed
+    assert sorted(x.name for x in install.path.iterdir()) == ["backend.env", "portal.env"]  # no database made
+
+
+def test_two_installs_never_share_a_key(install, tmp_path_factory, monkeypatch):
+    assert gen.main([]) == 0
+    first = {**_env(install.backend.env_file), **_env(install.portal.env_file)}
+    other = tmp_path_factory.mktemp("other")
+    monkeypatch.setattr(gen, "APPS", (replace(install.backend, env_file=other / "b.env"),
+                                      replace(install.portal, env_file=other / "p.env")))
+    assert gen.main([]) == 0
+    second = {**_env(other / "b.env"), **_env(other / "p.env")}
+    assert all(first[k] != second[k] for k in first)
+
+
+def test_a_second_run_changes_nothing(install):
+    assert gen.main([]) == 0
+    files = (install.backend.env_file, install.portal.env_file)
+    before = [(f.read_bytes(), f.stat().st_mtime_ns) for f in files]
+    assert gen.main([]) == 0
+    assert [(f.read_bytes(), f.stat().st_mtime_ns) for f in files] == before
+
+
+def test_a_key_already_set_is_never_changed_and_every_other_line_is_kept(install):
+    own = "my-own-signing-key-0123456789abcdef0123456789abcdef"
+    install.backend.env_file.write_text(
+        f"# my settings\nDATABASE_URL=sqlite:///./mine.db\nexport SECRET_KEY='{own}'\n",
+        encoding="utf-8")
+    assert gen.main([]) == 0
+    text = install.backend.env_file.read_text(encoding="utf-8")
+    v = _env(install.backend.env_file)
+    assert v["SECRET_KEY"] == own and v["DATABASE_URL"] == "sqlite:///./mine.db"
+    assert text.startswith(f"# my settings\nDATABASE_URL=sqlite:///./mine.db\nexport SECRET_KEY='{own}'\n")
+    Fernet(v["ENCRYPTION_KEY"].encode())                      # only the missing key was added
+
+
+@pytest.mark.parametrize(("app", "key", "published"), [
+    ("backend", "SECRET_KEY", "dev-only-change-me"),
+    ("backend", "SECRET_KEY", ""),
+    ("backend", "SECRET_KEY", "replace-with-64-random-hex-chars"),
+    ("backend", "ENCRYPTION_KEY", BACKEND_DEV),
+    ("backend", "ENCRYPTION_KEY", "replace-with-a-generated-fernet-key"),
+    ("portal", "PORTAL_SECRET_KEY", "dev-portal-secret-change-me"),
+    ("portal", "PORTAL_SECRET_KEY", "change-me-to-a-long-random-string"),
+    ("portal", "PORTAL_ENCRYPTION_KEY", PORTAL_DEV),
+    ("portal", "PORTAL_ENCRYPTION_KEY", "replace-with-a-generated-fernet-key"),
+])
+def test_a_published_or_empty_value_counts_as_missing(install, app, key, published):
+    """The development defaults and the .env.example placeholders are public."""
+    f = getattr(install, app).env_file
+    f.write_text(f'# kept\n{key}="{published}"\nexport {key}={published}\n', encoding="utf-8")
+    assert gen.main([]) == 0
+    text = f.read_text(encoding="utf-8")
+    assert _env(f)[key] not in (published, "")
+    assert text.startswith("# kept\n") and len(re.findall(rf"^(?:export )?{key}=", text, re.M)) == 1
+
+
+def test_a_key_set_in_the_environment_leaves_that_app_alone(install, monkeypatch, capsys):
+    """It would win over the file anyway - writing one would only mislead."""
+    monkeypatch.setenv("PORTAL_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    assert gen.main([]) == 0
+    assert not install.portal.env_file.exists() and install.backend.env_file.exists()
+    assert "PORTAL_ENCRYPTION_KEY" in capsys.readouterr().out
+
+
+# --- the stored secrets --------------------------------------------------------
+def test_secrets_under_the_development_keys_are_moved_to_the_new_ones(install):
+    beng = _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp")))
+    peng = _portal_db(_under(PORTAL_DEV, "svc"))
+    assert gen.main([]) == 0
+    b, p = _env(install.backend.env_file), _env(install.portal.env_file)
+    stored_b = _one(beng, "SELECT gophish_api_key FROM tenants")
+    stored_p = _one(peng, "SELECT pa_service_token FROM settings")
+    assert _opens(b["ENCRYPTION_KEY"], stored_b) == "gp"
+    assert _opens(p["PORTAL_ENCRYPTION_KEY"], stored_p) == "svc"
+    with pytest.raises(InvalidToken):
+        _opens(BACKEND_DEV, stored_b)
+    with pytest.raises(InvalidToken):
+        _opens(PORTAL_DEV, stored_p)
+    assert "ENCRYPTION_OLD_KEYS" not in b and "PORTAL_ENCRYPTION_OLD_KEYS" not in p
+    assert _copies(install.path) == []
+
+
+def test_an_operators_own_old_keys_are_kept(install):
+    """Only the development key the generator listed is taken out again."""
+    theirs = Fernet.generate_key().decode()
+    install.backend.env_file.write_text(f"ENCRYPTION_OLD_KEYS={theirs}\n", encoding="utf-8")
+    eng = _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp")),
+                      ("t2", "webhook_secret", _under(theirs, "wh")))
+    assert gen.main([]) == 0
+    b = _env(install.backend.env_file)
+    assert b["ENCRYPTION_OLD_KEYS"] == theirs
+    assert _opens(b["ENCRYPTION_KEY"], _one(eng, "SELECT webhook_secret FROM tenants WHERE id='t2'")) == "wh"
+
+
+def test_a_failed_reencryption_keeps_the_app_working_and_the_next_run_finishes_it(install, capsys):
+    stranger = Fernet.generate_key().decode()                 # a key nobody has any more
+    eng = _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp")),
+                      ("t2", "webhook_secret", _under(stranger, "x")))
+    assert gen.main([]) == 1
+    b = _env(install.backend.env_file)
+    key = b["ENCRYPTION_KEY"]
+    Fernet(key.encode())
+    assert b["ENCRYPTION_OLD_KEYS"] == BACKEND_DEV           # what was readable stays readable
+    assert _opens(BACKEND_DEV, _one(eng, "SELECT gophish_api_key FROM tenants WHERE id='t1'")) == "gp"
+    said = capsys.readouterr()
+    assert "tenants.webhook_secret (id t2)" in said.out + said.err
+    assert len(_copies(install.path)) == 1                    # the copy, kept and named
+    assert _copies(install.path)[0] in said.out + said.err
+    assert install.portal.env_file.exists()                   # the other app still got its keys
+    with eng.begin() as c:                                    # the operator removes the dead secret
+        c.execute(sa.text("DELETE FROM tenants WHERE id = 't2'"))
+    assert gen.main([]) == 0
+    b = _env(install.backend.env_file)
+    assert b["ENCRYPTION_KEY"] == key and "ENCRYPTION_OLD_KEYS" not in b
+    assert _opens(key, _one(eng, "SELECT gophish_api_key FROM tenants WHERE id='t1'")) == "gp"
+
+
+def test_a_running_app_is_never_rekeyed(install, capsys):
+    """Its process would keep writing under the old key after the move."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", install.backend.port))
+        s.listen()
+        assert gen.main([]) == 1
+    assert not install.backend.env_file.exists()
+    assert str(install.backend.port) in capsys.readouterr().out
+    assert install.portal.env_file.exists()
+
+
+def test_keys_reach_the_reencryption_only_through_its_environment(install, monkeypatch):
+    _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp")))
+    real, calls = subprocess.run, []
+
+    def recording(args, *a, **k):
+        calls.append((args, k.get("env") or {}))
+        return real(args, *a, **k)
+    monkeypatch.setattr(gen.subprocess, "run", recording)
+    assert gen.main([]) == 0
+    b = _env(install.backend.env_file)
+    rekey = [(args, env) for args, env in calls if "rotate_encryption_key.py" in " ".join(map(str, args))]
+    assert rekey
+    for args, _env_vars in rekey:
+        assert not any(b["ENCRYPTION_KEY"] in str(a) or BACKEND_DEV in str(a) for a in args)
+    backend_env = [env for args, env in rekey if str(BACKEND) in " ".join(map(str, args))][0]
+    assert backend_env["ENCRYPTION_KEY"] == b["ENCRYPTION_KEY"]
+    assert backend_env["ENCRYPTION_OLD_KEYS"] == BACKEND_DEV
+
+
+# --- the files -------------------------------------------------------------------
+def _sddl(path):
+    out = path.with_name(path.name + ".acl")
+    subprocess.run([gen.ICACLS, str(path), "/save", str(out), "/q"], check=True, capture_output=True)
+    try:
+        return out.read_bytes().decode("utf-16").split("\n")[1].strip()
+    finally:
+        out.unlink()
+
+
+def _my_sid():
+    row = subprocess.run([gen.WHOAMI, "/user", "/fo", "csv", "/nh"], capture_output=True,
+                         text=True, check=True).stdout
+    return next(csv.reader([row.strip()]))[1]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access control lists")
+def test_only_this_account_system_and_administrators_can_open_the_files(install):
+    assert gen.main([]) == 0
+    for f in (install.backend.env_file, install.portal.env_file):
+        dacl = _sddl(f).split("D:", 1)[1]
+        assert dacl.startswith("P")                           # nothing inherited from the folder
+        aces = re.findall(r"\(([^)]*)\)", dacl)
+        assert all(a.startswith("A;;FA;;;") for a in aces)
+        assert sorted(a.rsplit(";", 1)[1] for a in aces) == sorted(["SY", "BA", _my_sid()])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_only_the_owner_can_open_the_files(install):
+    assert gen.main([]) == 0
+    for f in (install.backend.env_file, install.portal.env_file):
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
+
+
+def test_access_is_limited_before_any_key_is_in_the_file(install, monkeypatch):
+    real, sizes = gen._owner_only, []
+
+    def watching(path):
+        sizes.append(path.stat().st_size)
+        return real(path)
+    monkeypatch.setattr(gen, "_owner_only", watching)
+    assert gen.main([]) == 0
+    assert sizes and set(sizes) == {0}
+
+
+def test_a_permission_change_that_fails_is_a_warning_not_a_stop(install, monkeypatch, capsys):
+    monkeypatch.setattr(gen, "ICACLS", str(install.path / "no-such-icacls.exe"))
+    real_chmod = os.chmod
+
+    def refused(path, mode, *a, **k):
+        if str(path).endswith(".tmp"):
+            raise PermissionError("not allowed")
+        return real_chmod(path, mode, *a, **k)
+    monkeypatch.setattr(gen.os, "chmod", refused)
+    assert gen.main([]) == 0
+    assert install.backend.env_file.exists() and install.portal.env_file.exists()
+    assert "could not limit who can read" in capsys.readouterr().out
+
+
+def test_a_write_that_fails_leaves_the_old_file_and_no_temporary_file(install, monkeypatch, capsys):
+    install.backend.env_file.write_text("SECRET_KEY=dev-only-change-me\n", encoding="utf-8")
+
+    def full(src, dst):
+        raise OSError("disk full")
+    monkeypatch.setattr(gen.os, "replace", full)
+    assert gen.main([]) == 1
+    assert install.backend.env_file.read_text(encoding="utf-8") == "SECRET_KEY=dev-only-change-me\n"
+    assert _copies(install.path) == []
+    assert "could not write" in capsys.readouterr().out
+
+
+def test_the_published_values_are_those_of_the_apps():
+    """The generator keeps its own copy (it imports neither app); these are
+    the values each app's config and .env.example publish."""
+    backend, portal = gen.APPS
+    assert backend.dev_encryption_key == BACKEND_DEV and portal.dev_encryption_key == PORTAL_DEV
+    from app.config import settings
+    assert settings._DEV_SECRET in backend.published_secrets
+    assert settings._DEV_ENCRYPTION_KEY in backend.published_encryption_keys
+    for example, app in ((ROOT / "backend" / ".env.example", backend),
+                         (ROOT / "portal" / ".env.example", portal)):
+        text = example.read_text(encoding="utf-8")
+        for name, published in ((app.secret_var, app.published_secrets),
+                                (app.encryption_var, app.published_encryption_keys)):
+            for m in re.finditer(rf"^#?\s*{name}=(.*)$", text, re.M):
+                assert m.group(1).strip() in published, (example.name, name)

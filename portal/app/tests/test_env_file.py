@@ -51,3 +51,22 @@ def test_the_portal_declares_python_dotenv_itself():
     backend = (PORTAL.parent / "backend" / "requirements.txt").read_text(encoding="utf-8")
     pin = [ln for ln in backend.split("\n") if ln.startswith("python-dotenv==")]
     assert len(pin) == 1 and pin[0] in lock.split("\n")
+
+
+def test_the_key_generator_knows_the_portals_published_values():
+    """backend/scripts/make_local_secrets.py keeps its own copy (it imports
+    neither app): a published value must count as missing there."""
+    import importlib.util
+
+    from app.config import settings
+    path = PORTAL.parent / "backend" / "scripts" / "make_local_secrets.py"
+    spec = importlib.util.spec_from_file_location("make_local_secrets_for_portal", path)
+    gen = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = gen
+    spec.loader.exec_module(gen)
+    portal = [a for a in gen.APPS if a.name == "portal"][0]
+    assert settings._DEV_SECRET in portal.published_secrets
+    assert settings._DEV_ENCRYPTION_KEY in portal.published_encryption_keys
+    assert portal.dev_encryption_key == settings._DEV_ENCRYPTION_KEY
+    assert (portal.secret_var, portal.encryption_var, portal.old_keys_var) == (
+        "PORTAL_SECRET_KEY", "PORTAL_ENCRYPTION_KEY", "PORTAL_ENCRYPTION_OLD_KEYS")
