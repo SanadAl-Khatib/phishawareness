@@ -5,37 +5,121 @@ Re-encrypt the portal's stored secrets under the current PORTAL_ENCRYPTION_KEY
     1. Generate a new key:
          python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     2. Set PORTAL_ENCRYPTION_KEY=<new key> and PORTAL_ENCRYPTION_OLD_KEYS=<previous
-       key> and restart: secrets stay readable.
-    3. From portal/:  python scripts/rotate_encryption_key.py
+       key> (portal/.env or the environment) and restart: secrets stay readable.
+    3. From portal/:  python scripts/rotate_encryption_key.py --backup
     4. Remove PORTAL_ENCRYPTION_OLD_KEYS and restart.
 
-All or nothing: if a secret opens with none of the configured keys, the run
-stops and nothing is changed.
+All or nothing: the secrets are re-encrypted and then every one is checked
+with PORTAL_ENCRYPTION_KEY ALONE, in one transaction - if any does not open
+(or opens with none of the configured keys), nothing is changed.
+
+--backup first copies a SQLite database file beside it (SQLite's online
+backup API), removes the copy after a checked success and keeps - and
+names - it after any failure. backend/scripts/make_local_secrets.py runs it
+that way when it gives an install its own key (Phase 5d). Copies taken
+earlier still hold the secrets under the previous key: they are named at
+the end so they can be deleted.
 """
 
 from __future__ import annotations
 
+import argparse
+import os
+import sqlite3
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+
+from sqlalchemy.orm import Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.crypto import CryptoError, reencrypt_all  # noqa: E402
-from app.db import SessionLocal  # noqa: E402
+from app.crypto import CryptoError, reencrypt_all, unreadable  # noqa: E402
+from app.db import engine  # noqa: E402
 
 
-def main() -> int:
-    db = SessionLocal()
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip())
+    p.add_argument("--backup", action="store_true",
+                   help="copy a SQLite database file first; the copy is removed after a "
+                        "checked success and kept after a failure")
+    return p
+
+
+def _sqlite_file(eng) -> Path | None:
+    if eng.dialect.name != "sqlite":
+        return None
+    name = eng.url.database
+    if not name or name == ":memory:" or name.startswith("file:"):
+        return None
+    return Path(name)
+
+
+def _copy_sqlite(path: Path, dest: Path) -> None:
+    """A consistent copy (the online backup API), written to a temporary
+    file and moved into place only when complete."""
+    tmp = dest.with_name(dest.name + ".tmp")
+    for leftover in (tmp, tmp.with_name(tmp.name + "-journal")):
+        leftover.unlink(missing_ok=True)
+    src, dst = sqlite3.connect(path), sqlite3.connect(tmp)
     try:
-        n = reencrypt_all(db)
-        db.commit()
-    except CryptoError as e:
-        db.rollback()
-        print(f"error: {e}", file=sys.stderr)
-        return 1
+        src.backup(dst)
     finally:
-        db.close()
+        dst.close()
+        src.close()
+    with open(tmp, "rb+") as fh:
+        os.fsync(fh.fileno())
+    os.replace(tmp, dest)
+
+
+def _rekey() -> int:
+    """Re-encrypt, then check every secret with the new key alone - one
+    transaction, undone by the CryptoError if anything is left behind."""
+    with Session(engine) as db, db.begin():
+        n = reencrypt_all(db)
+        left = unreadable(db)
+        if left:
+            raise CryptoError("these stored secrets would not open with PORTAL_ENCRYPTION_KEY "
+                              "alone: " + ", ".join(left) + "; nothing was changed")
+    return n
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    path = _sqlite_file(engine)
+    if path is not None and not path.exists():
+        print(f"no database yet at {path} - nothing to re-encrypt")
+        return 0
+    backup = None
+    if args.backup:
+        if path is None:
+            print("no copy taken: the database is not a SQLite file - back it up yourself first")
+        else:
+            backup = path.with_name(
+                f"{path.name}.pre-rotation-{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}.bak")
+            _copy_sqlite(path, backup)
+    try:
+        n = _rekey()
+    except Exception as e:
+        if backup is not None:
+            print(f"the copy taken before is kept: {backup}", file=sys.stderr)
+        if isinstance(e, CryptoError):
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        raise
     print(f"re-encrypted {n} stored secret(s) under the current PORTAL_ENCRYPTION_KEY")
+    if backup is not None:
+        try:
+            backup.unlink()
+            print("every stored secret opens with the new key; removed the copy taken before")
+        except OSError as e:
+            print(f"every stored secret opens with the new key, but the copy {backup.name} could "
+                  f"not be removed ({e}) - delete it by hand: it holds them under the old key")
+    if path is not None:
+        older = sorted(p.name for p in path.parent.glob(f"{path.name}.*bak") if p != backup)
+        if older:
+            print("older copies beside the database may still hold its secrets under a previous "
+                  "key - delete them once you no longer need them: " + ", ".join(older))
     return 0
 
 

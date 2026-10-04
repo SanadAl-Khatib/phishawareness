@@ -19,7 +19,7 @@ before these columns used EncryptedSecret.
 from __future__ import annotations
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
-from sqlalchemy import String, Text, column, select, table, update
+from sqlalchemy import String, Text, column, inspect, select, table, update
 from sqlalchemy.types import TypeDecorator
 
 from app.config import settings
@@ -118,6 +118,36 @@ def ensure_secrets_encrypted(db) -> None:
         db.commit()
 
 
+def _present_fields(db):
+    """The _SECRET_FIELDS THIS database has: a portal.db is brought up to
+    date (_patch_schema) only at its next start, and the one-click install
+    re-keys it before that (Phase 5d) - or it may have no tables yet."""
+    found = inspect(db.connection())
+    tables = set(found.get_table_names())
+    for table_name, row_id, col_name in _SECRET_FIELDS:
+        if table_name in tables and col_name in {
+                c["name"] for c in found.get_columns(table_name)}:
+            yield table_name, row_id, col_name
+
+
+def unreadable(db) -> list[str]:
+    """Every stored secret that PORTAL_ENCRYPTION_KEY ALONE does not open
+    (the old keys ignored), and any still in plaintext, as "table.column" -
+    after a re-encryption this must be empty before the old key goes."""
+    current = Fernet(settings.ENCRYPTION_KEY.encode())
+    left = []
+    for table_name, row_id, col_name in _present_fields(db):
+        tbl = table(table_name, column("id", String), column(col_name, Text))
+        raw = db.execute(select(tbl.c[col_name]).where(tbl.c.id == row_id)).scalar()
+        if not raw:
+            continue
+        try:
+            current.decrypt(raw.encode())                   # plaintext fails here too
+        except InvalidToken:
+            left.append(f"{table_name}.{col_name}")
+    return left
+
+
 def reencrypt_all(db) -> int:
     """Re-encrypt every stored secret under the current key (encrypting any
     legacy plaintext), from the raw stored values; the caller commits. A
@@ -126,7 +156,7 @@ def reencrypt_all(db) -> int:
     f = _fernet()
     current = Fernet(settings.ENCRYPTION_KEY.encode())
     changed = 0
-    for table_name, row_id, col_name in _SECRET_FIELDS:
+    for table_name, row_id, col_name in _present_fields(db):
         tbl = table(table_name, column("id", String), column(col_name, Text))
         raw = db.execute(select(tbl.c[col_name]).where(tbl.c.id == row_id)).scalar()
         if not raw:
