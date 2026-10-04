@@ -91,6 +91,19 @@ $vpy = '.\.venv\Scripts\python.exe'
 & $vpy -m pip install --require-hashes -r ..\portal\requirements.txt
 Write-Host "Python dependencies installed." -ForegroundColor Green
 
+# ---------------------------------------------------------- This install's own keys
+# Both apps run in development mode here: without keys of their own they would
+# use the ones published in the source code (audit N8). backend\.env and
+# portal\.env are written once; running this again is safe and never prints a key.
+Step "This install's own keys (backend\.env, portal\.env)"
+& $vpy scripts\make_local_secrets.py
+$KeysOk = ($LASTEXITCODE -eq 0)
+if ($KeysOk) {
+    Write-Host "Back up backend\.env and portal\.env WITH the databases - without them the secrets stored there cannot be read." -ForegroundColor DarkGray
+} else {
+    Write-Host "The keys are not all in place - read the lines above, then run setup again." -ForegroundColor Red
+}
+
 # ---------------------------------------------------------- Frontend deps
 Step "Frontend dependencies (npm)"
 Set-Location (Join-Path $Root 'frontend')
@@ -104,6 +117,9 @@ if (Test-Cmd npm) {
 Set-Location $Root
 Write-Host "`n=====================================================" -ForegroundColor Cyan
 Write-Host " Setup complete." -ForegroundColor Green
+if (-not $KeysOk) {
+    Write-Host " BUT this install's own keys are not all in place (see above) - Start-PhishAwareness.bat will retry and stop until they are." -ForegroundColor Red
+}
 Write-Host " Launch everything: double-click  Start-PhishAwareness.bat" -ForegroundColor White
 Write-Host "   API :8000   Console :5173   Portal :8100" -ForegroundColor DarkGray
 Write-Host " Database: SQLite, created automatically - no DB install needed." -ForegroundColor DarkGray

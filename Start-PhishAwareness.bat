@@ -27,6 +27,13 @@ if errorlevel 1 goto VENVFAIL
 echo [i] Installing/refreshing backend dependencies...
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q --require-hashes -r requirements.txt
 if errorlevel 1 goto PIPFAIL
+
+REM --- 2b. this install's own keys: backend\.env + portal\.env (audit N8) ---
+REM Without them both apps would run on keys published in the source code.
+REM Quick when they are already in place; never prints a key.
+echo [i] Checking this install's own keys...
+".venv\Scripts\python.exe" scripts\make_local_secrets.py
+if errorlevel 1 goto KEYFAIL
 cd ..
 
 REM --- 3. start GoPhish (delivery tool) if it sits beside the project ---
@@ -54,7 +61,9 @@ echo    - PhishAwareness Web      http://localhost:5173   ^<-- THE MAIN APP
 echo    - Remediation Portal      http://localhost:8100   ^<-- TRAINING PORTAL
 echo    - GoPhish (if present)     https://127.0.0.1:3333  (admin)
 echo.
-echo  Main app: click "Create demo organization", then sign in.
+echo  Main app: on the very first start the API window prints a one-time
+echo           SETUP CODE - enter it in the main app to create the
+echo           administrator account, then sign in with it.
 echo  Portal:  Administrator -^> sign in with your PhishAwareness operator
 echo           login; employees use "Create account" to start training.
 echo           For the portal's background sync, generate the service token
@@ -77,4 +86,9 @@ pause & exit /b 1
 
 :PIPFAIL
 echo [ERROR] Backend dependency install failed (check your internet connection).
+pause & exit /b 1
+
+:KEYFAIL
+echo [ERROR] This install's keys are not all in place - read the lines above.
+echo         Nothing was started. Fix what they name, then run this file again.
 pause & exit /b 1
