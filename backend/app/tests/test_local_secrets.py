@@ -302,6 +302,35 @@ def _my_sid():
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows access control lists")
+def test_an_account_name_the_console_code_page_cannot_decode_still_gets_its_files(
+        install, monkeypatch):
+    """whoami writes the console (OEM) code page: "Jurgen" with a u-umlaut is
+    byte 0x81 there - not text in the ANSI page Python would decode with. On
+    Windows a failed decode happens in subprocess's reader thread and leaves
+    stdout None (review PY-H1). Only whoami's output is faked; the SID is real."""
+    real, sid, decoded = subprocess.run, _my_sid(), []
+
+    def whoami_on_a_german_account(args, *a, **k):
+        if args and str(args[0]) == gen.ICACLS and (k.get("text") or k.get("encoding")):
+            decoded.append(args)                   # a path outside the code page: same failure
+        if args and str(args[0]) == gen.WHOAMI:
+            out = b'"desktop\\j' + bytes([0x81]) + b'rgen","' + sid.encode() + b'"' + bytes([13, 10])
+            if k.get("text") or k.get("encoding") or k.get("universal_newlines"):
+                try:
+                    out = out.decode("cp1252")
+                except UnicodeDecodeError:
+                    out = None                     # what the reader thread leaves behind
+            return subprocess.CompletedProcess(args, 0, stdout=out, stderr=b"")
+        return real(args, *a, **k)
+    monkeypatch.setattr(gen.subprocess, "run", whoami_on_a_german_account)
+    assert gen.main([]) == 0
+    for f in (install.backend.env_file, install.portal.env_file):
+        aces = re.findall(r"\(([^)]*)\)", _sddl(f).split("D:", 1)[1])
+        assert sorted(a.rsplit(";", 1)[1] for a in aces) == sorted(["SY", "BA", sid])
+    assert decoded == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access control lists")
 def test_only_this_account_system_and_administrators_can_open_the_files(install):
     assert gen.main([]) == 0
     for f in (install.backend.env_file, install.portal.env_file):

@@ -37,7 +37,6 @@ you - the message says what. Running it again is always safe.
 from __future__ import annotations
 
 import argparse
-import csv
 import os
 import re
 import secrets
@@ -139,13 +138,19 @@ def _without(lines: list[str], key: str) -> list[str]:
     return [line for line in lines if not sets.match(line)]
 
 
+_SID = re.compile(rb'"(S-1-[0-9]+(?:-[0-9]+)+)"\s*$')
+
+
 def _my_sid() -> str:
-    row = subprocess.run([WHOAMI, "/user", "/fo", "csv", "/nh"], capture_output=True,
-                         text=True, check=True).stdout
-    sid = next(csv.reader([row.strip()]))[1]
-    if not re.fullmatch(r"S-1-[0-9-]+", sid):
+    """This account's SID from whoami's raw bytes: whoami writes the console
+    code page, which Python cannot always decode (an account name with a
+    letter outside it) - the SID itself is plain ASCII (review PY-H1)."""
+    out = subprocess.run([WHOAMI, "/user", "/fo", "csv", "/nh"], capture_output=True,
+                         check=True, timeout=30).stdout
+    found = _SID.search(out)
+    if not found:
         raise ValueError("whoami gave no SID")
-    return sid
+    return found.group(1).decode("ascii")
 
 
 def _owner_only(path: Path) -> bool:
@@ -157,7 +162,7 @@ def _owner_only(path: Path) -> bool:
             return True
         run = subprocess.run([ICACLS, str(path), "/inheritance:r", "/grant:r", f"*{_my_sid()}:F",
                               f"*{_SYSTEM}:F", f"*{_ADMINISTRATORS}:F"],
-                             capture_output=True, text=True)
+                             capture_output=True, timeout=30)     # output unused: never decoded
         return run.returncode == 0
     except (OSError, subprocess.SubprocessError, ValueError, IndexError, StopIteration):
         return False
