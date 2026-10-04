@@ -5,13 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-# Load backend/.env if present; real env vars (Docker/CI) take precedence.
-try:
-    from dotenv import load_dotenv
-
-    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-except ImportError:  # pragma: no cover - dotenv is in requirements
-    pass
+from dotenv import load_dotenv
 
 
 def _optional_bool(name: str) -> bool | None:
@@ -21,6 +15,14 @@ def _optional_bool(name: str) -> bool | None:
     if v in ("0", "false", "no"):
         return False
     return None
+
+
+# Load backend/.env if present (scripts/make_local_secrets.py writes this
+# install's keys there); a variable already set (Docker, CI, the shell) wins.
+# USE_DOTENV=0 skips the file - the test suites set it, so a developer's .env
+# never reaches a test.
+if _optional_bool("USE_DOTENV") is not False:
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 
 class Settings:

@@ -7,6 +7,9 @@ it on every token. Production refuses the default key outright (main.py).
 """
 import os
 
+# A developer's backend/.env (generated keys, a real DATABASE_URL) never
+# reaches a test - nor any subprocess a test starts (test_env_file.py).
+os.environ["USE_DOTENV"] = "0"
 os.environ.setdefault("SECRET_KEY", "test-only-jwt-signing-key-0123456789abcdef")
 # Tests never reach the internet: the password policy checks the bundled
 # list only; test_passwords.py fakes Have I Been Pwned at the network call.
