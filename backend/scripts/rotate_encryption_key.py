@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"every stored secret opens with the new key, but the copy {backup.name} could "
                   f"not be removed ({e}) - delete it by hand: it holds them under the old key")
     if path is not None:
-        older = sorted(p.name for p in path.parent.glob(f"{path.name}.*bak") if p != backup)
+        older = sorted(p.name for p in path.parent.glob(f"{path.name}.*bak*") if p != backup)
         if older:
             print("older copies beside the database may still hold its secrets under a previous "
                   "key - delete them once you no longer need them: " + ", ".join(older))

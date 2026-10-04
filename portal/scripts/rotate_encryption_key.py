@@ -59,17 +59,25 @@ def _copy_sqlite(path: Path, dest: Path) -> None:
     """A consistent copy (the online backup API), written to a temporary
     file and moved into place only when complete."""
     tmp = dest.with_name(dest.name + ".tmp")
-    for leftover in (tmp, tmp.with_name(tmp.name + "-journal")):
+    leftovers = (tmp, tmp.with_name(tmp.name + "-journal"))
+    for leftover in leftovers:
         leftover.unlink(missing_ok=True)
-    src, dst = sqlite3.connect(path), sqlite3.connect(tmp)
+    src = sqlite3.connect(path)
     try:
-        src.backup(dst)
+        dst = sqlite3.connect(tmp)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+        with open(tmp, "rb+") as fh:
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
+    except BaseException:
+        for leftover in leftovers:          # a half-written copy holds the secrets too (SEC-F5)
+            leftover.unlink(missing_ok=True)
+        raise
     finally:
-        dst.close()
         src.close()
-    with open(tmp, "rb+") as fh:
-        os.fsync(fh.fileno())
-    os.replace(tmp, dest)
 
 
 def _rekey() -> int:
@@ -137,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"every stored secret opens with the new key, but the copy {backup.name} could "
                   f"not be removed ({e}) - delete it by hand: it holds them under the old key")
     if path is not None:
-        older = sorted(p.name for p in path.parent.glob(f"{path.name}.*bak") if p != backup)
+        older = sorted(p.name for p in path.parent.glob(f"{path.name}.*bak*") if p != backup)
         if older:
             print("older copies beside the database may still hold its secrets under a previous "
                   "key - delete them once you no longer need them: " + ", ".join(older))

@@ -275,3 +275,26 @@ def test_a_database_that_cannot_be_compacted_fails_the_run_and_keeps_the_copy(
     assert "could not be compacted" in err
     copies = list(tmp_path.glob("rekey.db.pre-rotation-*.bak"))
     assert len(copies) == 1 and str(copies[0]) in err
+
+
+def test_a_failed_copy_leaves_no_half_written_file(tmp_path, monkeypatch):
+    """A copy that fails half-way must not leave <copy>.tmp behind: it would
+    hold the secrets under the old key and nothing names it (review SEC-F5)."""
+    import sqlite3
+    broken = tmp_path / "broken.db"
+    broken.write_bytes(b"this is not a database " * 400)
+    with pytest.raises(sqlite3.DatabaseError):
+        _script(monkeypatch, None)._copy_sqlite(broken, tmp_path / "broken.db.pre-rotation-1.bak")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["broken.db"]
+
+
+def test_a_copy_left_half_written_by_a_killed_run_is_named(tmp_path, keys, monkeypatch, capsys):
+    """A run killed during its copy leaves <db>.pre-rotation-<time>.bak.tmp:
+    it holds the secrets under the old key, so it is named too."""
+    path, eng = _db(tmp_path)
+    _store(eng, token=_under(OLD, "svc"))
+    leftover = tmp_path / "rekey.db.pre-rotation-20260101T000000000000Z.bak.tmp"
+    leftover.write_bytes(b"a half-written copy")
+    script = _script(monkeypatch, eng)
+    assert script.main(["--backup"]) == 0
+    assert leftover.name in capsys.readouterr().out

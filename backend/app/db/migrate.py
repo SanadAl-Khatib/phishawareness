@@ -135,17 +135,25 @@ def copy_sqlite(path: Path, dest: Path) -> None:
     under the final name."""
     import sqlite3
     tmp = dest.with_name(dest.name + ".tmp")
-    for leftover in (tmp, tmp.with_name(tmp.name + "-journal")):
+    leftovers = (tmp, tmp.with_name(tmp.name + "-journal"))
+    for leftover in leftovers:
         leftover.unlink(missing_ok=True)
-    src, dst = sqlite3.connect(path), sqlite3.connect(tmp)
+    src = sqlite3.connect(path)
     try:
-        src.backup(dst)
+        dst = sqlite3.connect(tmp)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+        with open(tmp, "rb+") as fh:
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
+    except BaseException:
+        for leftover in leftovers:          # a half-written copy holds the secrets too (SEC-F5)
+            leftover.unlink(missing_ok=True)
+        raise
     finally:
-        dst.close()
         src.close()
-    with open(tmp, "rb+") as fh:
-        os.fsync(fh.fileno())
-    os.replace(tmp, dest)
 
 
 def _backup_sqlite(path: Path, head: str) -> Path:

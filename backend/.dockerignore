@@ -20,8 +20,11 @@ venv/
 .pytest_cache/
 .ruff_cache/
 
-# Secrets live in the compose environment, never in the image
+# Secrets live in the compose environment, never in the image - nor a .env left
+# in make_local_secrets.py's private temporary folder (Docker anchors ".env" at
+# the root of the build context)
 .env
+**/.env
 
 # Tests are not needed at runtime
 app/tests/

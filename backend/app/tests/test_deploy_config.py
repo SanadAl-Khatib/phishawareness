@@ -100,7 +100,8 @@ def test_backend_image_never_contains_local_data_or_environments():
                  "phishawareness.db-wal", "phishawareness.db.pre-b4c5d6e7f8a9.bak",
                  ".venv/Scripts/python.exe", ".env", ".pytest_cache/v/x",
                  ".ruff_cache/x", "app/__pycache__/main.cpython-312.pyc",
-                 "app/tests/test_api.py"]
+                 "app/tests/test_api.py",
+                 "..env.0123abcd.tmp/.env"]          # make_local_secrets.py's private folder (5d)
     for rel in must_skip:
         assert _docker_ignored(rel, patterns), rel
     must_keep = ["app/main.py", "app/db/migrate.py", "migrations/env.py",
@@ -133,6 +134,7 @@ def test_database_copies_and_journals_are_never_committed():
                 "backend/phishawareness.db.pre-b4c5d6e7f8a9.bak.tmp",
                 "backend/phishawareness.db.pre-b4c5d6e7f8a9.bak.tmp-journal",
                 "backend/phishawareness.db-wal", "backend/phishawareness.db-shm",
-                "portal/portal.db-journal"):
+                "portal/portal.db-journal",
+                "backend/..env.0123abcd.tmp/.env", "portal/..env.0123abcd.tmp/.env"):
         run = subprocess.run(["git", "check-ignore", "-q", "--no-index", rel], cwd=repo)
         assert run.returncode == 0, f"{rel} is not git-ignored"

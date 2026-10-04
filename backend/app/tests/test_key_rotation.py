@@ -323,3 +323,28 @@ def test_a_failing_update_never_prints_the_stored_secrets(tmp_path):
     said = run.stdout + run.stderr
     assert run.returncode != 0 and "disk I/O error" in said
     assert token not in said and "the-gophish-api-key" not in said
+
+
+def test_a_failed_copy_leaves_no_half_written_file(tmp_path, monkeypatch):
+    """A copy that fails half-way must not leave <copy>.tmp behind: it would
+    hold the secrets under the old key and nothing names it (review SEC-F5)."""
+    import sqlite3
+
+    from app.db.migrate import copy_sqlite
+    broken = tmp_path / "broken.db"
+    broken.write_bytes(b"this is not a database " * 400)
+    with pytest.raises(sqlite3.DatabaseError):
+        copy_sqlite(broken, tmp_path / "broken.db.pre-rotation-1.bak")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["broken.db"]
+
+
+def test_a_copy_left_half_written_by_a_killed_run_is_named(tmp_path, keys, monkeypatch, capsys):
+    """A run killed during its copy leaves <db>.pre-rotation-<time>.bak.tmp:
+    it holds the secrets under the old key, so it is named too."""
+    path, eng = _db(tmp_path)
+    _tenant(eng, gophish_api_key=_under(OLD, "gp"))
+    leftover = tmp_path / "rekey.db.pre-rotation-20260101T000000000000Z.bak.tmp"
+    leftover.write_bytes(b"a half-written copy")
+    script = _script(monkeypatch, eng)
+    assert script.main(["--backup"]) == 0
+    assert leftover.name in capsys.readouterr().out
