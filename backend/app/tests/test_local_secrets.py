@@ -271,16 +271,20 @@ def test_keys_reach_the_reencryption_only_through_its_environment(install, monke
     real, calls = subprocess.run, []
 
     def recording(args, *a, **k):
-        calls.append((args, k.get("env") or {}))
+        calls.append((args, k.get("env") or {}, k.get("cwd")))
         return real(args, *a, **k)
     monkeypatch.setattr(gen.subprocess, "run", recording)
     assert gen.main([]) == 0
     b = _env(install.backend.env_file)
-    rekey = [(args, env) for args, env in calls if "rotate_encryption_key.py" in " ".join(map(str, args))]
-    assert rekey
-    for args, _env_vars in rekey:
+    rekey = [c for c in calls if "rotate_encryption_key.py" in " ".join(map(str, c[0]))]
+    assert len(rekey) == 2
+    for args, _env_vars, cwd in rekey:
         assert not any(b["ENCRYPTION_KEY"] in str(a) or BACKEND_DEV in str(a) for a in args)
-    backend_env = [env for args, env in rekey if str(BACKEND) in " ".join(map(str, args))][0]
+        # the real databases are relative to the app's folder (sqlite:///./x.db): from
+        # anywhere else the script finds "no database yet" and the old key would go (CR-M3)
+        assert Path(cwd) == Path(args[1]).parents[1]
+    assert {Path(c[2]) for c in rekey} == {BACKEND, ROOT / "portal"}
+    backend_env = [env for args, env, _ in rekey if str(BACKEND) in " ".join(map(str, args))][0]
     assert backend_env["ENCRYPTION_KEY"] == b["ENCRYPTION_KEY"]
     assert backend_env["ENCRYPTION_OLD_KEYS"] == BACKEND_DEV
 
