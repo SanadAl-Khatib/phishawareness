@@ -5,7 +5,10 @@ and the launcher starts nothing when it fails. The scripts are checked as
 text - they are not run here (they install software and open windows)."""
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
+import pytest
+from dotenv import dotenv_values
+
+ROOT =Path(__file__).resolve().parents[3]
 GENERATOR = r"scripts\make_local_secrets.py"
 
 
@@ -47,6 +50,24 @@ def test_setup_makes_the_keys_after_the_python_dependencies():
     assert "$LASTEXITCODE" in lines[run + 1]
     summary = _index(lines, "Setup complete.")
     assert any("$KeysOk" in line for line in lines[summary:summary + 3])
+
+
+@pytest.mark.parametrize(("example", "keys"), [
+    ("backend/.env.example", ("SECRET_KEY", "ENCRYPTION_KEY", "ENCRYPTION_OLD_KEYS")),
+    ("portal/.env.example", ("PORTAL_SECRET_KEY", "PORTAL_ENCRYPTION_KEY",
+                             "PORTAL_ENCRYPTION_OLD_KEYS")),
+])
+def test_a_copied_example_file_sets_no_key(example, keys):
+    """Copying .env.example to .env must not give an install a published key
+    (backend L12 used to set SECRET_KEY=dev-only-change-me, portal L7 a
+    placeholder): the key lines are comments, pointing to the generator."""
+    path = ROOT / example
+    values = dotenv_values(path)
+    assert [k for k in keys if values.get(k)] == []
+    lines = path.read_text(encoding="utf-8").split("\n")
+    pointer = [i for i, line in enumerate(lines) if "backend/scripts/make_local_secrets.py writes" in line]
+    first_key = min(i for i, line in enumerate(lines) if line.startswith(f"# {keys[0]}="))
+    assert pointer and pointer[0] < first_key <= pointer[0] + 5    # said right above the key
 
 
 def test_windows_scripts_keep_crlf_line_endings():
