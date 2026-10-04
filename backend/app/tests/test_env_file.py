@@ -30,7 +30,7 @@ def test_the_backend_reads_its_own_env_file_without_overriding_set_variables():
     assert _files_read() == str([(str(BACKEND / ".env"), False)])
 
 
-@pytest.mark.parametrize("off", ["0", "false", "no", " FALSE "])
+@pytest.mark.parametrize("off", ["0", "false", "no", "off", " FALSE "])
 def test_use_dotenv_off_reads_no_file(off):
     assert _files_read(USE_DOTENV=off) == "[]"
 

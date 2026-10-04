@@ -34,7 +34,7 @@ def fernet_key_bytes(value: str) -> bytes | None:
 # install's keys there); a variable already set (Docker, CI, the shell) wins.
 # USE_DOTENV=0 skips the file - the test suites set it, so a developer's .env
 # never reaches a test.
-if _optional_bool("USE_DOTENV") is not False:
+if os.getenv("USE_DOTENV", "").strip().lower() not in ("0", "false", "no", "off"):
     load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 

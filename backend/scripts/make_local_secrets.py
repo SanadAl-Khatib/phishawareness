@@ -76,6 +76,7 @@ class App:
     published_secrets: frozenset[str]         # the config default + the .env.example value
     published_encryption_keys: frozenset[str]
     dev_encryption_key: str                   # what an install without its own key used
+    dotenv_switch: str                        # USE_DOTENV / PORTAL_USE_DOTENV: "0" = no .env read
 
     @property
     def shown(self) -> str:
@@ -98,10 +99,10 @@ PUBLISHED_ENCRYPTION_KEYS = frozenset({_BACKEND_DEV_KEY, _PORTAL_DEV_KEY,
 APPS = (
     App("backend", ROOT / "backend", ROOT / "backend" / ".env", 8000,
         "SECRET_KEY", "ENCRYPTION_KEY", "ENCRYPTION_OLD_KEYS",
-        PUBLISHED_SECRETS, PUBLISHED_ENCRYPTION_KEYS, _BACKEND_DEV_KEY),
+        PUBLISHED_SECRETS, PUBLISHED_ENCRYPTION_KEYS, _BACKEND_DEV_KEY, "USE_DOTENV"),
     App("portal", ROOT / "portal", ROOT / "portal" / ".env", 8100,
         "PORTAL_SECRET_KEY", "PORTAL_ENCRYPTION_KEY", "PORTAL_ENCRYPTION_OLD_KEYS",
-        PUBLISHED_SECRETS, PUBLISHED_ENCRYPTION_KEYS, _PORTAL_DEV_KEY),
+        PUBLISHED_SECRETS, PUBLISHED_ENCRYPTION_KEYS, _PORTAL_DEV_KEY, "PORTAL_USE_DOTENV"),
 )
 
 
@@ -283,6 +284,10 @@ def ensure(app: App) -> bool:
     if in_env:
         print(f"{app.name}: {', '.join(in_env)} set in the environment wins over {app.shown} - "
               "nothing changed")
+        return True
+    if os.environ.get(app.dotenv_switch, "").strip().lower() in ("0", "false", "no", "off"):
+        print(f"{app.name}: {app.dotenv_switch} tells the app not to read {app.shown} - keys "
+              "written there would not be used; nothing changed")
         return True
     values = _read(app.env_file)
     new_secret = _missing(values.get(app.secret_var), app.published_secrets)

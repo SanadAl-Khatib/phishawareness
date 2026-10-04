@@ -75,8 +75,11 @@ def install(tmp_path, monkeypatch):
     """Both apps' .env files and databases in tmp_path."""
     for var in KEY_VARS:
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("USE_DOTENV", "0")
-    monkeypatch.setenv("PORTAL_USE_DOTENV", "0")
+    # the generator leaves an app alone when its .env switch is off (review SEC-F6);
+    # its rotate children get the database and every key explicitly, which win
+    # over any .env
+    monkeypatch.delenv("USE_DOTENV", raising=False)
+    monkeypatch.delenv("PORTAL_USE_DOTENV", raising=False)
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'backend.db').as_posix()}")
     monkeypatch.setenv("PORTAL_DATABASE_URL", f"sqlite:///{(tmp_path / 'portal.db').as_posix()}")
     apps = (replace(gen.APPS[0], env_file=tmp_path / "backend.env", port=_free_port()),
@@ -507,3 +510,15 @@ def test_output_outside_the_ansi_code_page_does_not_break_the_reencryption(
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(folder / 'none.db').as_posix()}")
     assert gen.main([]) == 0
     assert folder.name in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("off", ["0", "off", " FALSE "])
+def test_an_app_told_to_skip_its_env_file_is_left_alone(install, monkeypatch, capsys, off):
+    """With USE_DOTENV=0 the backend would not read backend/.env: writing keys
+    there and moving the secrets to them would leave it on the published keys
+    and unable to read its own secrets (review SEC-F6)."""
+    monkeypatch.setenv("USE_DOTENV", off)
+    _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp")))
+    assert gen.main([]) == 0
+    assert not install.backend.env_file.exists() and install.portal.env_file.exists()
+    assert "USE_DOTENV" in capsys.readouterr().out
