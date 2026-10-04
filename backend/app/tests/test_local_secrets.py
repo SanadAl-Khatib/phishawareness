@@ -195,6 +195,9 @@ def test_a_key_already_set_is_never_changed_and_every_other_line_is_kept(install
     # the same key spelt otherwise (Fernet decodes both to the same bytes)
     ("backend", "ENCRYPTION_KEY", BACKEND_DEV[:20] + "." + BACKEND_DEV[20:]),
     ("portal", "PORTAL_ENCRYPTION_KEY", PORTAL_DEV.replace("-", "+")),
+    # too short to sign with: the apps warn about it and point here (review CR-L2)
+    ("backend", "SECRET_KEY", "k" * 31),
+    ("portal", "PORTAL_SECRET_KEY", "a-short-key"),
 ])
 def test_a_published_or_empty_value_counts_as_missing(install, app, key, published):
     """The development defaults and the .env.example placeholders are public."""
@@ -451,6 +454,7 @@ def test_the_published_values_are_those_of_the_apps():
     backend, portal = gen.APPS
     assert backend.dev_encryption_key == BACKEND_DEV and portal.dev_encryption_key == PORTAL_DEV
     from app.config import settings
+    assert gen.MIN_SECRET_LENGTH == settings.MIN_SECRET_LENGTH
     for app in (backend, portal):             # one list: equal, not merely overlapping (CR-L1)
         assert app.published_secrets == settings.PUBLISHED_SECRETS
         assert app.published_encryption_keys == settings.PUBLISHED_ENCRYPTION_KEYS
@@ -522,3 +526,9 @@ def test_an_app_told_to_skip_its_env_file_is_left_alone(install, monkeypatch, ca
     assert gen.main([]) == 0
     assert not install.backend.env_file.exists() and install.portal.env_file.exists()
     assert "USE_DOTENV" in capsys.readouterr().out
+
+
+def test_a_signing_key_of_32_characters_is_kept(install):
+    install.backend.env_file.write_text("SECRET_KEY=" + "k" * 32 + "\n", encoding="utf-8")
+    assert gen.main([]) == 0
+    assert _env(install.backend.env_file)["SECRET_KEY"] == "k" * 32

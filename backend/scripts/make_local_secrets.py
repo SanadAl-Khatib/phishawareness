@@ -249,6 +249,7 @@ def _answering(port: int) -> bool:
         return False
 
 
+MIN_SECRET_LENGTH = 32     # as both apps' configs (RFC 7518: 32 bytes for an HS256 key)
 ROTATE_TIMEOUT_S = 600     # a database another program holds would make SQLite wait for ever
 
 
@@ -290,7 +291,10 @@ def ensure(app: App) -> bool:
               "written there would not be used; nothing changed")
         return True
     values = _read(app.env_file)
-    new_secret = _missing(values.get(app.secret_var), app.published_secrets)
+    secret = values.get(app.secret_var)
+    # too short to sign with is as good as missing - the apps warn and point here (review CR-L2)
+    new_secret = (_missing(secret, app.published_secrets)
+                  or len((secret or "").strip()) < MIN_SECRET_LENGTH)
     new_key = _published_key(app, values.get(app.encryption_var))
     olds = _keys(values.get(app.old_keys_var))
     unfinished = any(_published_key(app, k) for k in olds)     # secrets may still be under one
