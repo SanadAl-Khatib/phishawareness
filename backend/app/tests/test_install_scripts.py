@@ -70,6 +70,18 @@ def test_a_copied_example_file_sets_no_key(example, keys):
     assert pointer and pointer[0] < first_key <= pointer[0] + 5    # said right above the key
 
 
+def test_setup_elevated_as_another_account_leaves_the_keys_to_the_launcher():
+    """setup.bat elevates: a standard user typing an administrator's password
+    runs setup.ps1 as THAT administrator - keys made then would be readable
+    by the administrator only and the user's launcher could not start (review
+    CR-M2). The launcher makes them as the signed-in user instead."""
+    lines = _lines("setup.ps1")
+    run = _index(lines, GENERATOR)
+    block = "\n".join(lines[run - 8:run])
+    assert "WindowsIdentity]::GetCurrent().Name" in block and "Win32_ComputerSystem" in block
+    assert "-ne" in block and lines[run - 1].strip() == "} else {"
+
+
 def test_windows_scripts_keep_crlf_line_endings():
     """cmd.exe mis-parses goto labels in a .bat with LF endings
     (.gitattributes asks for CRLF on checkout)."""

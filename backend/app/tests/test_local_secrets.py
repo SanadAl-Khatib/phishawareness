@@ -400,6 +400,23 @@ def test_a_permission_change_that_fails_is_a_warning_not_a_stop(install, monkeyp
     assert "could not limit who can read" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("unreadable", ["utf-16", "folder"])
+def test_an_env_file_that_cannot_be_read_is_named_and_the_other_app_still_done(
+        install, capsys, unreadable):
+    """A .env saved as UTF-16 (Windows PowerShell 5.1's `>`), a folder of that
+    name, one this account may not open: a clear line, exit 1 - never a
+    traceback that leaves the other app without keys (reviews PY-L2, CR-M2)."""
+    f = install.backend.env_file
+    if unreadable == "folder":
+        f.mkdir()
+    else:
+        f.write_bytes("SECRET_KEY=dev-only-change-me".encode("utf-16"))
+    assert gen.main([]) == 1
+    said = capsys.readouterr().out
+    assert f"could not read {install.backend.shown}" in said
+    assert install.portal.env_file.exists()
+
+
 def test_a_write_that_fails_leaves_the_old_file_and_no_temporary_file(install, monkeypatch, capsys):
     install.backend.env_file.write_text("SECRET_KEY=dev-only-change-me\n", encoding="utf-8")
 

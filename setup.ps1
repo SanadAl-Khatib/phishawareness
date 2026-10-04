@@ -96,8 +96,18 @@ Write-Host "Python dependencies installed." -ForegroundColor Green
 # use the ones published in the source code (audit N8). backend\.env and
 # portal\.env are written once; running this again is safe and never prints a key.
 Step "This install's own keys (backend\.env, portal\.env)"
-& $vpy scripts\make_local_secrets.py
-$KeysOk = ($LASTEXITCODE -eq 0)
+# Elevated as ANOTHER account (a standard user typing an administrator's password at
+# the UAC prompt)? Keys made now would be readable by that administrator only - the
+# launcher makes them instead, as the signed-in user.
+$RunAs = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$SignedIn = (Get-CimInstance Win32_ComputerSystem).UserName
+if ($SignedIn -and $SignedIn -ne $RunAs) {
+    Write-Host "Running as $RunAs, not $SignedIn - Start-PhishAwareness.bat makes the keys on its first run." -ForegroundColor Yellow
+    $KeysOk = $true
+} else {
+    & $vpy scripts\make_local_secrets.py
+    $KeysOk = ($LASTEXITCODE -eq 0)
+}
 if ($KeysOk) {
     Write-Host "Back up backend\.env and portal\.env WITH the databases - without them the secrets stored there cannot be read." -ForegroundColor DarkGray
 } else {

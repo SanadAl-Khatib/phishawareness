@@ -100,16 +100,28 @@ APPS = (
 
 
 # --- the file ------------------------------------------------------------------
-def _read(path: Path) -> dict:
+class _Unreadable(Exception):
+    """A .env this account cannot read as text: saved as UTF-16 (Windows
+    PowerShell 5.1's `>`), a folder of that name, another account's file."""
+
+
+def _read(path: Path) -> dict[str, str | None]:
     if not path.exists():
         return {}
-    return dotenv_values(path, interpolate=False, encoding="utf-8-sig")
+    try:
+        return dotenv_values(path, interpolate=False, encoding="utf-8-sig")
+    except (OSError, UnicodeError) as e:
+        raise _Unreadable(type(e).__name__) from None
 
 
 def _lines(path: Path) -> list[str]:
     if not path.exists():
         return list(HEADER)
-    lines = [ln.rstrip("\r") for ln in path.read_text(encoding="utf-8-sig").split("\n")]
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError) as e:
+        raise _Unreadable(type(e).__name__) from None
+    lines = [ln.rstrip("\r") for ln in text.split("\n")]
     return lines[:-1] if lines and lines[-1] == "" else lines
 
 
@@ -291,7 +303,13 @@ def main(argv: list[str] | None = None) -> int:
     argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip()).parse_args(argv)
     ok = True
     for app in APPS:
-        ok = ensure(app) and ok
+        try:
+            done = ensure(app)
+        except _Unreadable as e:            # never a traceback that skips the other app
+            print(f"{app.name}: could not read {app.shown} ({e}) - run this as the Windows account "
+                  "that runs PhishAwareness, and keep the file plain UTF-8 text")
+            done = False
+        ok = done and ok
     if not ok:
         print("Not every key is in place - see above. Running this again is safe.")
     return 0 if ok else 1
