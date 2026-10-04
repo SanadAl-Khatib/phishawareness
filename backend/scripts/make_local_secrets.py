@@ -153,37 +153,49 @@ def _my_sid() -> str:
     return found.group(1).decode("ascii")
 
 
-def _owner_only(path: Path) -> bool:
+def _owner_only(path: Path, *, folder: bool = False) -> bool:
     """Only this account (+ SYSTEM and the Administrators on Windows) may
-    open the file - set while it is still empty."""
+    open the file - or the folder and whatever is created in it later."""
     try:
         if os.name != "nt":
-            os.chmod(path, 0o600)
+            os.chmod(path, 0o700 if folder else 0o600)
             return True
-        run = subprocess.run([ICACLS, str(path), "/inheritance:r", "/grant:r", f"*{_my_sid()}:F",
-                              f"*{_SYSTEM}:F", f"*{_ADMINISTRATORS}:F"],
+        rights = "(OI)(CI)F" if folder else "F"
+        run = subprocess.run([ICACLS, str(path), "/inheritance:r", "/grant:r",
+                              f"*{_my_sid()}:{rights}", f"*{_SYSTEM}:{rights}",
+                              f"*{_ADMINISTRATORS}:{rights}"],
                              capture_output=True, timeout=30)     # output unused: never decoded
         return run.returncode == 0
     except (OSError, subprocess.SubprocessError, ValueError, IndexError, StopIteration):
         return False
 
 
+def _limit(app: App, path: Path, *, folder: bool = False) -> None:
+    if not _owner_only(path, folder=folder):
+        print(f"warning: could not limit who can read {app.shown} - other accounts on this "
+              "computer may be able to; protect the folder yourself")
+
+
 def _write(app: App, lines: list[str]) -> None:
-    """All or nothing: a new file beside the old one, limited to this account
-    before a key is in it, then moved over the old one."""
-    tmp = app.env_file.with_name(f"{app.env_file.name}.{secrets.token_hex(4)}.tmp")
+    """All or nothing, and never readable by others: the file is created in a
+    private folder already limited to this account (a file limited after it
+    was created could be opened in between, and such a handle keeps reading -
+    review SEC-F2), moved over the old one, then limited on its own."""
+    private = app.env_file.with_name(f".{app.env_file.name}.{secrets.token_hex(4)}.tmp")
+    tmp = private / app.env_file.name
+    os.mkdir(private, 0o700)
     try:
-        os.close(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        if not _owner_only(tmp):
-            print(f"warning: could not limit who can read {app.shown} - other accounts on this "
-                  "computer may be able to; protect the folder yourself")
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        _limit(app, private, folder=True)
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w",
+                       encoding="utf-8", newline="\n") as fh:
             fh.write("\n".join(lines) + "\n")
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, app.env_file)
+        _limit(app, app.env_file)
     finally:
         tmp.unlink(missing_ok=True)
+        private.rmdir()
 
 
 # --- one app -------------------------------------------------------------------
@@ -232,6 +244,7 @@ def ensure(app: App) -> bool:
     olds = _keys(values.get(app.old_keys_var))
     unfinished = app.dev_encryption_key in olds
     if not (new_secret or new_key or unfinished):
+        _limit(app, app.env_file)       # one restored from a backup, say (review SEC-F2)
         print(f"{app.shown}: this install's own keys are in place")
         return True
     if (new_key or unfinished) and _answering(app.port):

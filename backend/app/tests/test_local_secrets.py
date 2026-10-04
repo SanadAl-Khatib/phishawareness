@@ -348,15 +348,42 @@ def test_only_the_owner_can_open_the_files(install):
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
 
 
-def test_access_is_limited_before_any_key_is_in_the_file(install, monkeypatch):
-    real, sizes = gen._owner_only, []
+@pytest.mark.skipif(os.name != "nt", reason="Windows access control lists")
+def test_the_key_file_is_born_in_a_folder_only_this_account_can_open(install, monkeypatch):
+    """Review SEC-F2: a file created with the folder's inherited access list
+    and limited afterwards could be opened in between - and such a handle
+    keeps reading after the limit. The file is now created inside a private
+    folder already limited to this account, SYSTEM and the Administrators."""
+    real_open, born_in = os.open, []
 
-    def watching(path):
-        sizes.append(path.stat().st_size)
-        return real(path)
-    monkeypatch.setattr(gen, "_owner_only", watching)
+    def watching(path, flags, *a, **k):
+        if flags & os.O_CREAT and Path(path).name.endswith(".env"):
+            born_in.append(_sddl(Path(path).parent))
+        return real_open(path, flags, *a, **k)
+    monkeypatch.setattr(gen.os, "open", watching)
     assert gen.main([]) == 0
-    assert sizes and set(sizes) == {0}
+    assert len(born_in) >= 2
+    sid = _my_sid()
+    for sddl in born_in:
+        dacl = sddl.split("D:", 1)[1]
+        assert dacl.startswith("P")                           # nothing inherited from above
+        aces = re.findall(r"\(([^)]*)\)", dacl)
+        # OW = OWNER RIGHTS (this account): Python's os.mkdir(..., 0o700) adds it on Windows
+        principals = {a.rsplit(";", 1)[1] for a in aces}
+        assert sid in principals and principals <= {"SY", "BA", sid, "OW"}
+        assert all(a.split(";")[:3] == ["A", "OICI", "FA"] for a in aces)   # inherited by the file
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access control lists")
+def test_an_existing_env_file_is_limited_too(install):
+    """A .env with this install's keys already in it - restored from a backup
+    with a wide access list, say - is limited at every run (review SEC-F2)."""
+    assert gen.main([]) == 0
+    f = install.backend.env_file
+    subprocess.run([gen.ICACLS, str(f), "/reset"], check=True, capture_output=True)   # inherit again
+    assert not _sddl(f).split("D:", 1)[1].startswith("P")
+    assert gen.main([]) == 0
+    assert _sddl(f).split("D:", 1)[1].startswith("P")
 
 
 def test_a_permission_change_that_fails_is_a_warning_not_a_stop(install, monkeypatch, capsys):
