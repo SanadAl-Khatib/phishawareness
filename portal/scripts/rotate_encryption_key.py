@@ -37,9 +37,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.crypto import CryptoError, reencrypt_all, unreadable  # noqa: E402
 from app.db import engine  # noqa: E402
 
+# not __doc__: python -OO strips docstrings
+_DESCRIPTION = (
+    "Re-encrypt the portal's stored secrets under the current "
+    'PORTAL_ENCRYPTION_KEY (audit H16).'
+)
+
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip())
+    p = argparse.ArgumentParser(description=_DESCRIPTION)
     p.add_argument("--backup", action="store_true",
                    help="copy a SQLite database file first; the copy is removed after a "
                         "checked success and kept after a failure")

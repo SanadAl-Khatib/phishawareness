@@ -88,3 +88,18 @@ def test_windows_scripts_keep_crlf_line_endings():
     for path in sorted([*ROOT.glob("*.bat"), *ROOT.glob("*.ps1")]):
         data = path.read_bytes()
         assert data.count(b"\n") == data.count(b"\r\n") > 0, path.name
+
+
+@pytest.mark.parametrize(("folder", "script"), [
+    ("backend", "make_local_secrets.py"), ("backend", "rotate_encryption_key.py"),
+    ("portal", "rotate_encryption_key.py")])
+def test_the_scripts_run_with_docstrings_stripped(folder, script):
+    """python -OO drops docstrings: a description taken from __doc__ broke
+    --help (review PY nit)."""
+    import os
+    import subprocess
+    import sys
+    env = {**os.environ, "USE_DOTENV": "0", "PORTAL_USE_DOTENV": "0"}
+    run = subprocess.run([sys.executable, "-OO", f"scripts/{script}", "--help"], cwd=ROOT / folder,
+                         env=env, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr

@@ -58,8 +58,9 @@ def test_outside_development_the_published_signing_key_is_refused(env):
 
 def test_the_shared_env_setting_counts_too():
     """PORTAL_ENV falls back to ENV (one setting for both apps)."""
-    _refused(_start(ENV="production", PORTAL_SECRET_KEY=DEV_SECRET, PORTAL_ENCRYPTION_KEY=OWN),
-             "PORTAL_SECRET_KEY")
+    said = _refused(_start(ENV="production", PORTAL_SECRET_KEY=DEV_SECRET,
+                           PORTAL_ENCRYPTION_KEY=OWN), "PORTAL_SECRET_KEY")
+    assert said.startswith("RuntimeError: ENV='production'")     # the variable that was set
 
 
 @pytest.mark.parametrize(("keys", "named"), [
@@ -160,3 +161,14 @@ def test_the_warning_is_given_at_every_start(monkeypatch):
     with TestClient(main.app):
         pass
     assert [s for s in said if "PORTAL_ENCRYPTION_OLD_KEYS" in s]
+
+
+def test_the_warning_names_only_the_risk_the_keys_carry(monkeypatch):
+    """An old-key list still holding the development key exposes copied
+    databases - not sign-ins (review CR-L2)."""
+    said = _warnings(monkeypatch)
+    monkeypatch.setattr(settings, "SECRET_KEY", STRONG)
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", OWN)
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", DEV_FERNET)
+    main.log_key_configuration()
+    assert len(said) == 1 and "copied database" in said[0] and "sign-in" not in said[0]

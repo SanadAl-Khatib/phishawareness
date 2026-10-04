@@ -173,3 +173,19 @@ def test_the_warning_is_given_at_every_start(tmp_path, monkeypatch):
         pass
     eng.dispose()
     assert [s for s in said if "ENCRYPTION_OLD_KEYS" in s]
+
+
+def test_the_warning_names_only_the_risk_the_keys_carry(monkeypatch):
+    """An old-key list still holding the development key (a re-keying that
+    stopped half-way) exposes copied databases - not sign-ins (review CR-L2)."""
+    main, said = _warnings(monkeypatch)
+    monkeypatch.setattr(settings, "SECRET_KEY", STRONG)
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", OWN)
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", DEV_FERNET)
+    main.log_key_configuration()
+    assert len(said) == 1 and "copied database" in said[0] and "sign-in" not in said[0]
+    said.clear()
+    monkeypatch.setattr(settings, "SECRET_KEY", DEV_SECRET)
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", "")
+    main.log_key_configuration()
+    assert len(said) == 1 and "sign-in" in said[0] and "copied database" not in said[0]

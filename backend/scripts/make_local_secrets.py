@@ -106,6 +106,12 @@ APPS = (
 )
 
 
+# not __doc__: python -OO strips docstrings
+_DESCRIPTION = (
+    'Give this install its own keys (Phase 5d, audit N8).'
+)
+
+
 # --- the file ------------------------------------------------------------------
 class _Unreadable(Exception):
     """A .env this account cannot read as text: saved as UTF-16 (Windows
@@ -343,7 +349,7 @@ def ensure(app: App) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip()).parse_args(argv)
+    argparse.ArgumentParser(description=_DESCRIPTION).parse_args(argv)
     ok = True
     for app in APPS:
         try:

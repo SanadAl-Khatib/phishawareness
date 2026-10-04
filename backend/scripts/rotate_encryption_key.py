@@ -43,8 +43,15 @@ engine = create_engine(settings.DATABASE_URL,
                        **{**engine_options(settings.DATABASE_URL), "hide_parameters": True})
 
 
+# not __doc__: python -OO strips docstrings
+_DESCRIPTION = (
+    'Re-encrypt every stored secret under the current ENCRYPTION_KEY (audit '
+    'H16).'
+)
+
+
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0].strip())
+    p = argparse.ArgumentParser(description=_DESCRIPTION)
     p.add_argument("--backup", action="store_true",
                    help="copy a SQLite database file first; the copy is removed after a "
                         "checked success and kept after a failure")

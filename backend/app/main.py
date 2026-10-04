@@ -49,10 +49,13 @@ def log_key_configuration() -> None:
     every start, naming the settings (never their values)."""
     problems = settings.key_problems()
     if problems:
-        log.warning("%s: anyone can forge a sign-in or read the secrets in a copied database. "
-                    "Allowed only because ENV is development - any other ENV refuses to start. "
-                    "Give this install its own keys: run backend/scripts/make_local_secrets.py "
-                    "(Start-PhishAwareness.bat runs it).", "; ".join(problems))
+        named = " ".join(problems)
+        risks = [risk for risk, by in (("anyone can forge a sign-in", "SECRET_KEY"),
+                                       ("the secrets in a copied database can be read", "ENCRYPTION_"))
+                 if by in named]
+        log.warning("%s: %s. Allowed only because ENV is development - any other ENV refuses to "
+                    "start. Give this install its own keys: run backend/scripts/make_local_secrets.py "
+                    "(Start-PhishAwareness.bat runs it).", "; ".join(problems), " and ".join(risks))
 
 
 @asynccontextmanager

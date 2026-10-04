@@ -93,11 +93,14 @@ def log_key_configuration() -> None:
     every start, naming the settings (never their values)."""
     problems = settings.key_problems()
     if problems:
-        log.warning("%s: anyone who can reach the portal can forge an admin sign-in, and the "
-                    "secrets in a copied database can be read. Allowed only because PORTAL_ENV is "
-                    "development - any other value refuses to start. Give this install its own "
-                    "keys: run backend/scripts/make_local_secrets.py (Start-PhishAwareness.bat "
-                    "runs it).", "; ".join(problems))
+        named = " ".join(problems)
+        risks = [risk for risk, by in (
+            ("anyone who can reach the portal can forge an admin sign-in", "PORTAL_SECRET_KEY"),
+            ("the secrets in a copied database can be read", "PORTAL_ENCRYPTION_")) if by in named]
+        log.warning("%s: %s. Allowed only because PORTAL_ENV is development - any other value "
+                    "refuses to start. Give this install its own keys: run "
+                    "backend/scripts/make_local_secrets.py (Start-PhishAwareness.bat runs it).",
+                    "; ".join(problems), " and ".join(risks))
 
 
 @asynccontextmanager
@@ -139,7 +142,8 @@ async def lifespan(app: FastAPI):
 # The values are never shown.
 if not settings.is_development() and settings.key_problems():
     raise RuntimeError(
-        f"PORTAL_ENV={(settings.ENV or '').strip()!r} is not development, and "
+        f"{'PORTAL_ENV' if os.getenv('PORTAL_ENV') is not None else 'ENV'}="
+        f"{(settings.ENV or '').strip()!r} is not development, and "
         + "; ".join(settings.key_problems())
         + ". Give this install its own keys: run backend/scripts/make_local_secrets.py, or set "
         "PORTAL_SECRET_KEY and PORTAL_ENCRYPTION_KEY in portal/.env or the environment "
