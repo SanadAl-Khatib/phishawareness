@@ -448,6 +448,9 @@ def test_the_published_values_are_those_of_the_apps():
     backend, portal = gen.APPS
     assert backend.dev_encryption_key == BACKEND_DEV and portal.dev_encryption_key == PORTAL_DEV
     from app.config import settings
+    for app in (backend, portal):             # one list: equal, not merely overlapping (CR-L1)
+        assert app.published_secrets == settings.PUBLISHED_SECRETS
+        assert app.published_encryption_keys == settings.PUBLISHED_ENCRYPTION_KEYS
     assert settings._DEV_SECRET in backend.published_secrets
     assert settings._DEV_ENCRYPTION_KEY in backend.published_encryption_keys
     for example, app in ((ROOT / "backend" / ".env.example", backend),

@@ -65,6 +65,8 @@ def test_the_key_generator_knows_the_portals_published_values():
     sys.modules[spec.name] = gen
     spec.loader.exec_module(gen)
     portal = [a for a in gen.APPS if a.name == "portal"][0]
+    assert portal.published_secrets == settings.PUBLISHED_SECRETS          # equal (CR-L1)
+    assert portal.published_encryption_keys == settings.PUBLISHED_ENCRYPTION_KEYS
     assert settings._DEV_SECRET in portal.published_secrets
     assert settings._DEV_ENCRYPTION_KEY in portal.published_encryption_keys
     assert portal.dev_encryption_key == settings._DEV_ENCRYPTION_KEY
