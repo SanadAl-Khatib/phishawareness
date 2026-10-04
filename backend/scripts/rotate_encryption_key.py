@@ -29,9 +29,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from sqlalchemy import create_engine  # noqa: E402
+
+from app.config import settings  # noqa: E402
 from app.crypto import CryptoError, reencrypt_all, unreadable  # noqa: E402
-from app.db.base import engine  # noqa: E402
+from app.db.base import engine_options  # noqa: E402
 from app.db.migrate import copy_sqlite, sqlite_file  # noqa: E402
+
+# Its own engine, never showing SQL parameters: in development the app's does,
+# and a failed UPDATE here would print the stored secrets - readable with the
+# old (published) key (review CR-M1 / SEC-F4).
+engine = create_engine(settings.DATABASE_URL,
+                       **{**engine_options(settings.DATABASE_URL), "hide_parameters": True})
 
 
 def _parser() -> argparse.ArgumentParser:

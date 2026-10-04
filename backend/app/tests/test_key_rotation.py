@@ -304,3 +304,22 @@ def test_the_old_ciphertext_is_gone_even_with_another_connection_open(tmp_path, 
         wal = path.with_name(path.name + "-wal")
         blob = path.read_bytes() + (wal.read_bytes() if wal.exists() else b"")
         assert [t for t in old_tokens if t.encode() in blob] == []
+
+
+def test_a_failing_update_never_prints_the_stored_secrets(tmp_path):
+    """Development shows SQL parameters in errors (the app's engine): the
+    script's own engine never does - a failed UPDATE would print the stored
+    value, readable with the published key (review CR-M1 / PY-L4 / SEC-F4)."""
+    path, eng = _db(tmp_path)
+    token = _under(OLD, "the-gophish-api-key")
+    _tenant(eng, gophish_api_key=token)
+    with eng.begin() as c:
+        c.execute(sa.text("CREATE TRIGGER refuse BEFORE UPDATE ON tenants "
+                          "BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END"))
+    env = {**os.environ, "ENV": "development", "DATABASE_URL": f"sqlite:///{path.as_posix()}",
+           "ENCRYPTION_KEY": NEW, "ENCRYPTION_OLD_KEYS": OLD}
+    run = subprocess.run([sys.executable, str(SCRIPT)], cwd=BACKEND, env=env,
+                         capture_output=True, text=True, timeout=60)
+    said = run.stdout + run.stderr
+    assert run.returncode != 0 and "disk I/O error" in said
+    assert token not in said and "the-gophish-api-key" not in said
