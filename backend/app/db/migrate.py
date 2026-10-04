@@ -118,7 +118,8 @@ def migration_lock(conn):
         conn.commit()
 
 
-def _sqlite_file(engine) -> Path | None:
+def sqlite_file(engine) -> Path | None:
+    """The database file of a SQLite engine (None for anything else)."""
     if engine.dialect.name != "sqlite":
         return None
     name = engine.url.database
@@ -127,20 +128,13 @@ def _sqlite_file(engine) -> Path | None:
     return Path(name)
 
 
-def _backup_sqlite(path: Path, head: str) -> Path:
-    """A consistent copy of the file (SQLite's online backup API) before
-    anything changes it, as <db>.pre-<head>.bak. That name exists only
-    while an attempt has not succeeded (_keep_backup renames it after
-    success), so an existing one is from an earlier FAILED attempt - taken
-    before the file was half-migrated - and is kept. The copy is written to
-    a temporary file and moved into place only when complete: a start
-    killed mid-copy never leaves a partial copy under the final name."""
+def copy_sqlite(path: Path, dest: Path) -> None:
+    """A consistent copy of a SQLite file (the online backup API - safe with
+    a WAL and with readers), written to a temporary file and moved into place
+    only when complete: a run killed mid-copy never leaves a partial copy
+    under the final name."""
     import sqlite3
-    bak = path.with_name(f"{path.name}.pre-{head}.bak")
-    if bak.exists():
-        log.warning("keeping the existing copy %s from an earlier attempt", bak)
-        return bak
-    tmp = bak.with_name(bak.name + ".tmp")
+    tmp = dest.with_name(dest.name + ".tmp")
     for leftover in (tmp, tmp.with_name(tmp.name + "-journal")):
         leftover.unlink(missing_ok=True)
     src, dst = sqlite3.connect(path), sqlite3.connect(tmp)
@@ -151,7 +145,21 @@ def _backup_sqlite(path: Path, head: str) -> Path:
         src.close()
     with open(tmp, "rb+") as fh:
         os.fsync(fh.fileno())
-    os.replace(tmp, bak)
+    os.replace(tmp, dest)
+
+
+def _backup_sqlite(path: Path, head: str) -> Path:
+    """A consistent copy of the file (SQLite's online backup API) before
+    anything changes it, as <db>.pre-<head>.bak. That name exists only
+    while an attempt has not succeeded (_keep_backup renames it after
+    success), so an existing one is from an earlier FAILED attempt - taken
+    before the file was half-migrated - and is kept. copy_sqlite makes the
+    copy complete or not at all."""
+    bak = path.with_name(f"{path.name}.pre-{head}.bak")
+    if bak.exists():
+        log.warning("keeping the existing copy %s from an earlier attempt", bak)
+        return bak
+    copy_sqlite(path, bak)
     log.warning("copied the database to %s before migrating it", bak)
     return bak
 
@@ -218,7 +226,7 @@ def migrate_to_head(engine=None) -> str:
                              and MigrationContext.configure(conn).get_current_revision() != head)
         conn.commit()                  # end the read: the conversion writes elsewhere
         # SQLite cannot roll back schema changes: copy the file first
-        path = _sqlite_file(engine)
+        path = sqlite_file(engine)
         backup = _backup_sqlite(path, head) if path and changes else None
         try:
             if legacy:
