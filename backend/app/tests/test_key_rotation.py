@@ -241,3 +241,66 @@ def test_the_script_as_the_installer_runs_it(tmp_path):
     assert run.returncode == 0, run.stderr
     assert _opens(NEW, _raw(eng, "gophish_api_key")) == "gp"
     assert _copies_left(tmp_path) == []
+
+
+def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypatch):
+    """Review SEC-F1: SQLite keeps replaced and deleted values in free pages
+    and in the -wal until it rewrites the file - a copy of the .db would still
+    give them up to the published key. A checked rotation compacts the file."""
+    path, eng = _db(tmp_path)
+    old_tokens = []
+    for i in range(20):
+        secrets = {c: _under(OLD, f"{c}-{i}") for c in ("gophish_api_key", "webhook_secret", "ingest_token")}
+        old_tokens += secrets.values()
+        _tenant(eng, f"t{i}", **secrets)
+    with eng.begin() as c:
+        c.execute(sa.text("DELETE FROM tenants WHERE id = 't3'"))   # a deleted tenant's too
+    script = _script(monkeypatch, eng)
+    assert script.main(["--backup"]) == 0
+    eng.dispose()
+    blob = b"".join(p.read_bytes() for p in tmp_path.iterdir() if p.name.startswith("rekey.db"))
+    assert [t for t in old_tokens if t.encode() in blob] == []
+
+
+def test_a_database_that_cannot_be_compacted_fails_the_run_and_keeps_the_copy(
+        tmp_path, keys, monkeypatch, capsys):
+    """The generator then keeps the old key listed and the next run compacts
+    again (review SEC-F1)."""
+    import sqlite3 as driver
+    path, eng = _db(tmp_path)
+    _tenant(eng, gophish_api_key=_under(OLD, "gp"))
+    script = _script(monkeypatch, eng)
+
+    @sa.event.listens_for(eng, "before_cursor_execute")
+    def _no_room(conn, cursor, statement, *a):
+        if statement.strip().upper() == "VACUUM":
+            raise driver.OperationalError("database or disk is full")
+    assert script.main(["--backup"]) == 1
+    err = capsys.readouterr().err
+    assert "could not be compacted" in err
+    copies = list(tmp_path.glob("rekey.db.pre-rotation-*.bak"))
+    assert len(copies) == 1 and str(copies[0]) in err
+
+
+def test_the_old_ciphertext_is_gone_even_with_another_connection_open(tmp_path, keys, monkeypatch):
+    """With a second connection open (a database viewer, say) closing the
+    script's own does not checkpoint the -wal: the rewritten pages would stay
+    there and the file keep the old ones - unless the script checkpoints."""
+    import contextlib
+    import sqlite3 as driver
+    path, eng = _db(tmp_path)
+    with contextlib.closing(driver.connect(path)) as c:
+        assert c.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"   # as the app's engine sets it
+    old_tokens = []
+    for i in range(10):
+        token = _under(OLD, f"gp-{i}")
+        old_tokens.append(token)
+        _tenant(eng, f"t{i}", gophish_api_key=token)
+    with contextlib.closing(driver.connect(path)) as viewer:
+        viewer.execute("SELECT count(*) FROM tenants").fetchone()     # open, idle
+        script = _script(monkeypatch, eng)
+        assert script.main([]) == 0
+        eng.dispose()
+        wal = path.with_name(path.name + "-wal")
+        blob = path.read_bytes() + (wal.read_bytes() if wal.exists() else b"")
+        assert [t for t in old_tokens if t.encode() in blob] == []

@@ -235,3 +235,43 @@ def test_the_script_as_the_installer_runs_it(tmp_path):
     assert run.returncode == 0, run.stderr
     assert _opens(NEW, _raw(eng)) == "svc"
     assert _copies_left(tmp_path) == []
+
+
+def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypatch):
+    """Review SEC-F1: an earlier ticketing auth header too long for one page
+    (a long API token) leaves its overflow pages on SQLite's free list when a
+    shorter one replaces it - a copy of the .db would still give it up to the
+    published key. A checked rotation compacts the file."""
+    _, eng = _db(tmp_path)
+    earlier = _under(OLD, "Bearer " + "x" * 6000)
+    _store(eng, token=_under(OLD, "svc"), header=earlier)
+    with eng.begin() as c:
+        c.execute(sa.text("UPDATE ticket_config SET auth_header_value = :v"), {"v": _under(OLD, "hdr")})
+    pieces = [earlier[i:i + 80].encode() for i in range(0, len(earlier) - 80, 400)]
+    blob = (tmp_path / "rekey.db").read_bytes()
+    assert any(p in blob for p in pieces)                        # the remnant is really there
+    script = _script(monkeypatch, eng)
+    assert script.main(["--backup"]) == 0
+    eng.dispose()
+    blob = b"".join(p.read_bytes() for p in tmp_path.iterdir() if p.name.startswith("rekey.db"))
+    assert [p for p in pieces if p in blob] == []
+
+
+def test_a_database_that_cannot_be_compacted_fails_the_run_and_keeps_the_copy(
+        tmp_path, keys, monkeypatch, capsys):
+    """The generator then keeps the old key listed and the next run compacts
+    again (review SEC-F1)."""
+    import sqlite3 as driver
+    path, eng = _db(tmp_path)
+    _store(eng, token=_under(OLD, "svc"))
+    script = _script(monkeypatch, eng)
+
+    @sa.event.listens_for(eng, "before_cursor_execute")
+    def _no_room(conn, cursor, statement, *a):
+        if statement.strip().upper() == "VACUUM":
+            raise driver.OperationalError("database or disk is full")
+    assert script.main(["--backup"]) == 1
+    err = capsys.readouterr().err
+    assert "could not be compacted" in err
+    copies = list(tmp_path.glob("rekey.db.pre-rotation-*.bak"))
+    assert len(copies) == 1 and str(copies[0]) in err
