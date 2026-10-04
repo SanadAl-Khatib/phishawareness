@@ -474,3 +474,36 @@ def test_an_old_key_list_holding_the_development_key_spelt_otherwise_is_finished
     b = _env(install.backend.env_file)
     assert b["ENCRYPTION_KEY"] == own and "ENCRYPTION_OLD_KEYS" not in b
     assert _opens(own, _one(eng, "SELECT gophish_api_key FROM tenants")) == "gp"
+
+
+def test_a_reencryption_that_hangs_is_stopped_and_can_be_finished_later(install, monkeypatch, capsys):
+    """A database another program holds exclusively makes SQLite's backup wait
+    for ever, and the output is captured - the launcher window would just sit
+    there (review PY-L1). The run gives up after ROTATE_TIMEOUT_S: the app
+    keeps working (the old key stays listed) and the next run finishes it."""
+    import contextlib
+    import sqlite3 as driver
+    _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp"))).dispose()
+    path = Path(os.environ["DATABASE_URL"].removeprefix("sqlite:///"))
+    monkeypatch.setattr(gen, "ROTATE_TIMEOUT_S", 3)
+    with contextlib.closing(driver.connect(path, isolation_level=None)) as holder:
+        holder.execute("BEGIN EXCLUSIVE")
+        assert gen.main([]) == 1
+        holder.execute("ROLLBACK")
+    said = capsys.readouterr().out
+    assert "did not finish" in said
+    assert _env(install.backend.env_file)["ENCRYPTION_OLD_KEYS"] == BACKEND_DEV
+    assert gen.main([]) == 0                                     # nothing holds it now
+    assert "ENCRYPTION_OLD_KEYS" not in _env(install.backend.env_file)
+
+
+def test_output_outside_the_ansi_code_page_does_not_break_the_reencryption(
+        install, tmp_path, monkeypatch, capsys):
+    """A database folder with an Arabic name: the rotation script prints its
+    path, and a child writing to a pipe in the ANSI code page crashed on it -
+    exit 1 on every launch (review PY-L3)."""
+    folder = tmp_path / ("".join(chr(c) for c in (0x642, 0x627, 0x639, 0x62F, 0x629)))
+    folder.mkdir()
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(folder / 'none.db').as_posix()}")
+    assert gen.main([]) == 0
+    assert folder.name in capsys.readouterr().out

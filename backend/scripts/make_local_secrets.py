@@ -248,14 +248,27 @@ def _answering(port: int) -> bool:
         return False
 
 
-def _reencrypt(app: App, values: dict) -> bool:
-    """The app's own rotation script, keys through its environment only."""
-    env = {**os.environ, app.encryption_var: values[app.encryption_var],
+ROTATE_TIMEOUT_S = 600     # a database another program holds would make SQLite wait for ever
+
+
+def _reencrypt(app: App, values: dict[str, str | None]) -> bool:
+    """The app's own rotation script, keys through its environment only; its
+    output in UTF-8 (a path outside the ANSI code page broke it - review
+    PY-L3) and never waited on for ever (review PY-L1)."""
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", app.encryption_var: values[app.encryption_var],
            app.old_keys_var: values.get(app.old_keys_var) or ""}
     print(f"{app.name}: moving the stored secrets to the new key ...")
-    run = subprocess.run([sys.executable, str(app.folder / "scripts" / "rotate_encryption_key.py"),
-                          "--backup"], cwd=app.folder, env=env, capture_output=True, text=True)
-    for line in (run.stdout + run.stderr).splitlines():
+    try:
+        run = subprocess.run([sys.executable, str(app.folder / "scripts" / "rotate_encryption_key.py"),
+                              "--backup"], cwd=app.folder, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+                             timeout=ROTATE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        print(f"{app.name}: moving the stored secrets did not finish within {ROTATE_TIMEOUT_S} s - is "
+              "another program using the database? The app still works - "
+              f"{app.shown} keeps the development key listed as an old key. Run this again.")
+        return False
+    for line in run.stdout.splitlines():
         print(f"    {line}")
     if run.returncode != 0:
         print(f"{app.name}: the stored secrets were NOT moved. The app still works - {app.shown} "
