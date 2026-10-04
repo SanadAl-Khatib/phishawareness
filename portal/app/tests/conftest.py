@@ -6,6 +6,9 @@ through its non-skippable dwell + exam.
 import os
 from datetime import datetime, timedelta, timezone
 
+# A developer's portal/.env (generated keys, a real database) never reaches
+# a test - nor any subprocess a test starts (test_env_file.py).
+os.environ["PORTAL_USE_DOTENV"] = "0"
 os.environ["PORTAL_DATABASE_URL"] = "sqlite://"
 # tokens signed with a 32+ byte key, as RFC 7518 recommends for HS256 (the
 # development default is shorter and PyJWT warns on every token)

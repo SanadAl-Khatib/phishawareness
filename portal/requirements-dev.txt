@@ -966,6 +966,7 @@ python-dotenv==1.2.3 \
     #   -c ../backend/requirements-dev.txt
     #   -c ../backend/requirements.txt
     #   -c requirements.txt
+    #   -r requirements.in
     #   uvicorn
 python-multipart==0.0.32 \
     --hash=sha256:be54b7f3fa167bb83e4fcd936b887b708f4e57fe75911c02aebf53efaf8d938e \

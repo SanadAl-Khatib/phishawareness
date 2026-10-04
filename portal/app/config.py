@@ -9,9 +9,19 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 
 def _b(v: str) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+# Load portal/.env if present (scripts/make_local_secrets.py writes this
+# install's keys there); a variable already set (the launcher, the shell)
+# wins. PORTAL_USE_DOTENV=0 skips the file - the test suite sets it, so a
+# developer's .env never reaches a test.
+if os.getenv("PORTAL_USE_DOTENV", "").strip().lower() not in ("0", "false", "no", "off"):
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 
 class Settings:
