@@ -538,3 +538,80 @@ def test_simultaneous_forgot_requests_are_counted_one_after_another(dev_mail, mo
     with base.SessionLocal() as db:
         assert db.query(m.AccountLink).filter_by(
             user_id=person["id"], created_by="self-service").count() == routes_account.FORGOT_PER_HOUR
+
+
+# --- Phase 5d: re-keying stored secrets on Postgres ---------------------------
+def test_reencrypting_reads_the_secret_columns_through_the_inspector_on_postgres(monkeypatch):
+    """The columns come from the database itself (sa.inspect), so an older
+    database is re-keyed too; checked with the new key alone. Rolled back."""
+    import uuid
+
+    from cryptography.fernet import Fernet
+    from sqlalchemy import text
+
+    from app import crypto
+    old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", f"{old},{settings.ENCRYPTION_KEY}")
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", new)
+    tid = str(uuid.uuid4())
+    with base.engine.connect() as c:
+        tx = c.begin()
+        try:
+            c.execute(text("INSERT INTO tenants (id, name, created_at, gophish_api_key) "
+                           "VALUES (:id, :id, now(), :k)"),
+                      {"id": tid, "k": Fernet(old.encode()).encrypt(b"gp").decode()})
+            assert f"tenants.gophish_api_key (id {tid})" in crypto.unreadable(c)   # old key: not alone
+            assert crypto.reencrypt_all(c) >= 1
+            assert crypto.unreadable(c) == []
+            stored = c.execute(text("SELECT gophish_api_key FROM tenants WHERE id = :id"),
+                               {"id": tid}).scalar()
+            assert Fernet(new.encode()).decrypt(stored.encode()) == b"gp"
+        finally:
+            tx.rollback()
+
+
+def test_the_rotation_script_takes_no_copy_of_postgres_and_changes_nothing_on_failure(
+        monkeypatch, capsys):
+    """--backup copies only a SQLite file - on Postgres it says so; a secret
+    the re-encryption left under the old key is caught by the check with the
+    new key alone, inside the same transaction - nothing changes."""
+    import importlib.util
+    import uuid
+    from pathlib import Path
+
+    from cryptography.fernet import Fernet
+    from sqlalchemy import text
+    script_path = Path(__file__).resolve().parents[2] / "scripts" / "rotate_encryption_key.py"
+    spec = importlib.util.spec_from_file_location("rotate_on_postgres", script_path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    monkeypatch.setattr(script, "engine", base.engine)
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", settings.ENCRYPTION_KEY)
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", Fernet.generate_key().decode())
+    tid, old = str(uuid.uuid4()), settings.ENCRYPTION_OLD_KEYS
+    left_behind = Fernet(old.encode()).encrypt(b"wh").decode()
+    with base.engine.begin() as c:
+        c.execute(text("INSERT INTO tenants (id, name, created_at, webhook_secret) "
+                       "VALUES (:id, :id, now(), :k)"), {"id": tid, "k": left_behind})
+    real = script.reencrypt_all
+
+    def misses_one(conn):
+        n = real(conn)
+        conn.execute(text("UPDATE tenants SET webhook_secret = :k WHERE id = :id"),
+                     {"k": left_behind, "id": tid})
+        return n
+    monkeypatch.setattr(script, "reencrypt_all", misses_one)
+    try:
+        with base.engine.connect() as c:
+            before = c.execute(text("SELECT id, webhook_secret, gophish_api_key FROM tenants "
+                                    "ORDER BY id")).all()
+        assert script.main(["--backup"]) == 1
+        said = capsys.readouterr()
+        assert "no copy taken" in said.out and "would not open with ENCRYPTION_KEY alone" in said.err
+        assert f"tenants.webhook_secret (id {tid})" in said.err
+        with base.engine.connect() as c:
+            assert c.execute(text("SELECT id, webhook_secret, gophish_api_key FROM tenants "
+                                  "ORDER BY id")).all() == before
+    finally:
+        with base.engine.begin() as c:
+            c.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": tid})
