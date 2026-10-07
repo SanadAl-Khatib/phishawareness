@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import contextlib
 import os
 import re
 import secrets
@@ -201,11 +202,35 @@ def _limit(app: App, path: Path, *, folder: bool = False) -> None:
               "computer may be able to; protect the folder yourself")
 
 
+def _private_folders(app: App) -> re.Pattern[str]:
+    """The names _write gives its private folders: .<env name>.<8 hex>.tmp"""
+    return re.compile(rf"\.{re.escape(app.env_file.name)}\.[0-9a-f]{{8}}\.tmp")
+
+
+def _clear_leftovers(app: App) -> None:
+    """Private folders an earlier run could not remove (_write) - one may
+    still hold a copy of the keys. Only this script's own folders and its own
+    file in them are touched (re-review RR4)."""
+    ours = _private_folders(app)
+    for folder in sorted(app.env_file.parent.glob(f".{app.env_file.name}.*.tmp")):
+        if not (ours.fullmatch(folder.name) and folder.is_dir()):
+            continue
+        try:
+            (folder / app.env_file.name).unlink(missing_ok=True)
+            folder.rmdir()
+        except OSError:
+            print(f"warning: could not remove {folder} - it may hold a copy of this install's keys; "
+                  "delete it yourself")
+
+
 def _write(app: App, lines: list[str]) -> None:
     """All or nothing, and never readable by others: the file is created in a
     private folder already limited to this account (a file limited after it
     was created could be opened in between, and such a handle keeps reading -
-    review SEC-F2), moved over the old one, then limited on its own."""
+    review SEC-F2), moved over the old one, then limited on its own. A virus
+    scanner or a sync client holding the folder never turns a written file
+    into a failure, nor hides why a write failed; what is left goes at the
+    next run (re-review RR4)."""
     private = app.env_file.with_name(f".{app.env_file.name}.{secrets.token_hex(4)}.tmp")
     tmp = private / app.env_file.name
     os.mkdir(private, 0o700)
@@ -219,8 +244,10 @@ def _write(app: App, lines: list[str]) -> None:
         os.replace(tmp, app.env_file)
         _limit(app, app.env_file)
     finally:
-        tmp.unlink(missing_ok=True)
-        private.rmdir()
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            private.rmdir()
 
 
 # --- one app -------------------------------------------------------------------
@@ -297,6 +324,7 @@ def _reencrypt(app: App, values: dict[str, str | None]) -> str:
 
 
 def ensure(app: App) -> bool:
+    _clear_leftovers(app)
     in_env = [v for v in (app.secret_var, app.encryption_var, app.old_keys_var) if v in os.environ]
     if in_env:
         print(f"{app.name}: {', '.join(in_env)} set in the environment wins over {app.shown} - "

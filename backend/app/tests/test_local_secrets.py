@@ -495,6 +495,63 @@ def test_a_write_that_fails_leaves_the_old_file_and_no_temporary_file(install, m
     assert "could not write" in capsys.readouterr().out
 
 
+def _held(real, held, in_use):
+    """Path.rmdir / Path.unlink refused for what a virus scanner or a sync
+    client holds open - the private folders and what is in them."""
+    def refused(self, *a, **k):
+        if held[0] and in_use(self):
+            raise PermissionError("in use by another process")
+        return real(self, *a, **k)
+    return refused
+
+
+def test_a_private_folder_held_open_does_not_fail_a_written_file(install, monkeypatch, capsys):
+    """The .env is in place when removing the emptied private folder fails -
+    that is no failure (re-review RR4); the next run clears the folder."""
+    held = [True]
+    monkeypatch.setattr(Path, "rmdir", _held(Path.rmdir, held, lambda p: p.name.endswith(".tmp")))
+    assert gen.main([]) == 0
+    assert "could not write" not in capsys.readouterr().out
+    for app in (install.backend, install.portal):
+        Fernet(_env(app.env_file)[app.encryption_var].encode())
+    assert [p for p in install.path.iterdir() if p.name.endswith(".tmp")] != []
+    held[0] = False
+    assert gen.main([]) == 0
+    assert _copies(install.path) == []
+
+
+def test_a_cleanup_that_fails_too_never_hides_the_real_error(install, monkeypatch, capsys):
+    """The write fails AND the temporary file cannot be removed: the message
+    names the write's error, not the cleanup's (re-review RR4)."""
+    def full(src, dst):
+        raise OSError("disk full")
+    monkeypatch.setattr(gen.os, "replace", full)
+    monkeypatch.setattr(Path, "unlink", _held(Path.unlink, [True], lambda p: p.parent.name.endswith(".tmp")))
+    assert gen.main([]) == 1
+    said = capsys.readouterr().out
+    assert "could not write" in said and "disk full" in said and "in use" not in said
+
+
+def test_private_folders_left_by_an_earlier_run_are_cleared(install, capsys):
+    """One may hold a copy of the keys. Only this script's own folders
+    (.<env name>.<8 hex>.tmp) and its own file in them are touched; one that
+    still holds something else is named (re-review RR4)."""
+    name = install.backend.env_file.name
+    stale, empty, crowded = (install.path / f".{name}.{h}.tmp" for h in ("0123abcd", "4567cdef", "fedcba98"))
+    not_ours, a_file = install.path / f".{name}.notours1.tmp", install.path / f".{name}.89abcdef.tmp"
+    for folder in (stale, empty, crowded, not_ours):
+        folder.mkdir()
+    for f in (stale / name, crowded / name, not_ours / name):
+        f.write_text(f"SECRET_KEY={'k' * 64}\n", encoding="utf-8")
+    (crowded / "someone-elses.txt").write_text("x", encoding="utf-8")
+    a_file.write_text("x", encoding="utf-8")
+    assert gen.main([]) == 0
+    assert not stale.exists() and not empty.exists() and not (crowded / name).exists()
+    assert (crowded / "someone-elses.txt").exists() and (not_ours / name).exists() and a_file.exists()
+    said = capsys.readouterr().out
+    assert str(crowded) in said and str(not_ours) not in said and str(a_file) not in said
+
+
 def test_the_published_values_are_those_of_the_apps():
     """The generator keeps its own copy (it imports neither app); these are
     the values each app's config and .env.example publish."""
