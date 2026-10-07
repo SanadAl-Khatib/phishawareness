@@ -375,6 +375,7 @@ def test_an_account_name_the_console_code_page_cannot_decode_still_gets_its_file
     Windows a failed decode happens in subprocess's reader thread and leaves
     stdout None (review PY-H1). Only whoami's output is faked; the SID is real."""
     real, sid, decoded = subprocess.run, _my_sid(), []
+    gen._my_sid.cache_clear()                      # an answer kept from an earlier test is not asked
 
     def whoami_on_a_german_account(args, *a, **k):
         if args and str(args[0]) == gen.ICACLS and (k.get("text") or k.get("encoding")):
@@ -394,6 +395,22 @@ def test_an_account_name_the_console_code_page_cannot_decode_still_gets_its_file
         aces = re.findall(r"\(([^)]*)\)", _sddl(f).split("D:", 1)[1])
         assert sorted(a.rsplit(";", 1)[1] for a in aces) == sorted(["SY", "BA", sid])
     assert decoded == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access control lists")
+def test_whoami_is_asked_once(install, monkeypatch):
+    """Every file and private folder is limited to this account: one answer
+    from whoami serves them all - it used to run for each one (review nit)."""
+    gen._my_sid.cache_clear()
+    real, asked = subprocess.run, []
+
+    def counting(args, *a, **k):
+        if args and str(args[0]) == gen.WHOAMI:
+            asked.append(args)
+        return real(args, *a, **k)
+    monkeypatch.setattr(gen.subprocess, "run", counting)
+    assert gen.main([]) == 0
+    assert len(asked) == 1
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows access control lists")

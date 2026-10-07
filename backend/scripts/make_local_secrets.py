@@ -40,6 +40,7 @@ import argparse
 import base64
 import binascii
 import contextlib
+import functools
 import os
 import re
 import secrets
@@ -139,7 +140,7 @@ def _lines(path: Path) -> list[str]:
     return lines[:-1] if lines and lines[-1] == "" else lines
 
 
-def _sets(key: str):
+def _sets(key: str) -> re.Pattern[str]:
     return re.compile(rf"^\s*(?:export\s+)?{re.escape(key)}\s*=")
 
 
@@ -167,10 +168,12 @@ def _without(lines: list[str], key: str) -> list[str]:
 _SID = re.compile(rb'"(S-1-[0-9]+(?:-[0-9]+)+)"\s*$')
 
 
+@functools.cache
 def _my_sid() -> str:
     """This account's SID from whoami's raw bytes: whoami writes the console
     code page, which Python cannot always decode (an account name with a
-    letter outside it) - the SID itself is plain ASCII (review PY-H1)."""
+    letter outside it) - the SID itself is plain ASCII (review PY-H1). Asked
+    once: every file and folder is limited to the same account."""
     out = subprocess.run([WHOAMI, "/user", "/fo", "csv", "/nh"], capture_output=True,
                          check=True, timeout=30).stdout
     found = _SID.search(out)
