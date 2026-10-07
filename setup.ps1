@@ -99,9 +99,15 @@ Step "This install's own keys (backend\.env, portal\.env)"
 # Elevated as ANOTHER account (a standard user typing an administrator's password at
 # the UAC prompt)? Keys made now would be readable by that administrator only - the
 # launcher makes them instead, as the signed-in user.
+# Nobody at the console (a Remote Desktop session) or Windows cannot say who is: the
+# launcher makes them too - an elevated run could limit an existing .env to the administrator.
 $RunAs = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-$SignedIn = (Get-CimInstance Win32_ComputerSystem).UserName
-if ($SignedIn -and $SignedIn -ne $RunAs) {
+$SignedIn = $null
+try { $SignedIn = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).UserName } catch { }
+if (-not $SignedIn) {
+    Write-Host "Windows did not say who is signed in - Start-PhishAwareness.bat makes the keys on its first run." -ForegroundColor Yellow
+    $KeysOk = $true
+} elseif ($SignedIn -ne $RunAs) {
     Write-Host "Running as $RunAs, not $SignedIn - Start-PhishAwareness.bat makes the keys on its first run." -ForegroundColor Yellow
     $KeysOk = $true
 } else {

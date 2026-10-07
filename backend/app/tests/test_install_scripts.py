@@ -3,13 +3,18 @@ starts (Phase 5d, audit N8): setup.ps1 and Start-PhishAwareness.bat run
 backend/scripts/make_local_secrets.py right after the Python dependencies,
 and the launcher starts nothing when it fails. The scripts are checked as
 text - they are not run here (they install software and open windows)."""
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from dotenv import dotenv_values
 
-ROOT =Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[3]
 GENERATOR = r"scripts\make_local_secrets.py"
+POWERSHELL = str(Path(os.environ.get("SystemRoot", "C:/Windows"))
+                 / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
 
 
 def _lines(name):
@@ -77,9 +82,64 @@ def test_setup_elevated_as_another_account_leaves_the_keys_to_the_launcher():
     CR-M2). The launcher makes them as the signed-in user instead."""
     lines = _lines("setup.ps1")
     run = _index(lines, GENERATOR)
-    block = "\n".join(lines[run - 8:run])
+    block = "\n".join(lines[_index(lines, "$RunAs = "):run])
     assert "WindowsIdentity]::GetCurrent().Name" in block and "Win32_ComputerSystem" in block
     assert "-ne" in block and lines[run - 1].strip() == "} else {"
+
+
+def _identity_block():
+    """setup.ps1 from who runs it to the generator call and its result."""
+    lines = _lines("setup.ps1")
+    start = _index(lines, "$RunAs = ")
+    return "\n".join(lines[start:_index(lines, "if ($KeysOk) {", start)])
+
+
+_BROKEN_WMI = "Write-Error 'the WMI repository is broken'"     # how the cmdlet reports it
+_UNKNOWN = "did not say who is signed in"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
+@pytest.mark.parametrize(("preference", "signed_in", "runs", "says"), [
+    # Windows Management Instrumentation broken: setup runs under $ErrorActionPreference
+    # 'Stop' - the whole setup stopped there (re-review RR5)
+    ("Stop", _BROKEN_WMI, False, _UNKNOWN),
+    ("Continue", _BROKEN_WMI, False, _UNKNOWN),               # caught whatever the preference
+    # nobody at the console - a Remote Desktop session: the generator, elevated, would
+    # re-limit an existing .env to the administrator (re-review RR5)
+    ("Stop", "[pscustomobject]@{UserName = $null}", False, _UNKNOWN),
+    ("Stop", "[pscustomobject]@{UserName = 'SOMEPC-someone-else'}", False, "not SOMEPC-someone-else"),
+    ("Stop", "[pscustomobject]@{UserName = [Security.Principal.WindowsIdentity]::GetCurrent().Name"
+             ".ToUpper()}", True, "ran=True"),
+])
+def test_setup_makes_the_keys_only_as_the_signed_in_user(tmp_path, preference, signed_in, runs, says):
+    """The real lines of setup.ps1, run by Windows PowerShell; only the
+    question to Windows (who is signed in - a stand-in that takes -ErrorAction
+    like the cmdlet) and the Python call are stand-ins."""
+    script = tmp_path / "identity.ps1"
+    script.write_text("\r\n".join([
+        f"$ErrorActionPreference = '{preference}'",
+        "function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)] $ClassName)",
+        f"    {signed_in} }}",
+        "function Fake-Python { $global:Ran = $true; $global:LASTEXITCODE = 0 }",
+        "$vpy = 'Fake-Python'; $global:Ran = $false",
+        _identity_block(),
+        'Write-Output "ran=$global:Ran keys=$KeysOk"',
+    ]) + "\r\n", encoding="ascii")
+    run = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                          "-File", str(script)], capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0 and run.stderr == "", run.stdout + run.stderr
+    assert f"ran={runs} keys=True" in run.stdout and says in run.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
+def test_setup_parses_as_powershell():
+    """A syntax error would only show when a user runs setup."""
+    check = ("$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("
+             f"'{ROOT / 'setup.ps1'}', [ref]$null, [ref]$e); "
+             "if ($e) { $e | ForEach-Object { $_.ToString() }; exit 1 }")
+    run = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", check],
+                         capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, run.stdout + run.stderr
 
 
 def test_windows_scripts_keep_crlf_line_endings():
@@ -96,10 +156,7 @@ def test_windows_scripts_keep_crlf_line_endings():
 def test_the_scripts_run_with_docstrings_stripped(folder, script):
     """python -OO drops docstrings: a description taken from __doc__ broke
     --help (review PY nit)."""
-    import os
-    import subprocess
-    import sys
-    env = {**os.environ, "USE_DOTENV": "0", "PORTAL_USE_DOTENV": "0"}
+    env ={**os.environ, "USE_DOTENV": "0", "PORTAL_USE_DOTENV": "0"}
     run = subprocess.run([sys.executable, "-OO", f"scripts/{script}", "--help"], cwd=ROOT / folder,
                          env=env, capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr
