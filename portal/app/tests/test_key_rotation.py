@@ -257,10 +257,12 @@ def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypa
     assert [p for p in pieces if p in blob] == []
 
 
-def test_a_database_that_cannot_be_compacted_fails_the_run_and_keeps_the_copy(
+def test_a_database_that_cannot_be_compacted_is_reported_and_the_copy_removed(
         tmp_path, keys, monkeypatch, capsys):
-    """The generator then keeps the old key listed and the next run compacts
-    again (review SEC-F1)."""
+    """The secrets ARE moved and checked: a distinct exit status (the generator
+    then keeps the old key listed and the next run compacts again - review
+    SEC-F1), and the copy goes - it holds every secret under the old,
+    published key, worse than the free pages (re-review RR2)."""
     import sqlite3 as driver
     path, eng = _db(tmp_path)
     _store(eng, token=_under(OLD, "svc"))
@@ -270,11 +272,34 @@ def test_a_database_that_cannot_be_compacted_fails_the_run_and_keeps_the_copy(
     def _no_room(conn, cursor, statement, *a):
         if statement.strip().upper() == "VACUUM":
             raise driver.OperationalError("database or disk is full")
-    assert script.main(["--backup"]) == 1
-    err = capsys.readouterr().err
-    assert "could not be compacted" in err
-    copies = list(tmp_path.glob("rekey.db.pre-rotation-*.bak"))
-    assert len(copies) == 1 and str(copies[0]) in err
+    assert script.main(["--backup"]) == script.NOT_COMPACTED == 3
+    said = capsys.readouterr()
+    assert "could not be compacted" in said.err and "removed the copy" in said.out
+    assert _copies_left(tmp_path) == []
+    assert _opens(NEW, _raw(eng)) == "svc"
+
+
+def test_a_reader_that_keeps_the_wal_from_being_emptied_is_reported(tmp_path, keys, monkeypatch, capsys):
+    """The portal keeps a rollback journal today (a held reader blocks the
+    re-key itself); a database switched to WAL - by hand, or by a later
+    version - gets the backend's check: a viewer's open read transaction keeps
+    the -wal from being emptied, which SQLite reports in the checkpoint's
+    result row instead of raising (re-review RR3). A real held read transaction."""
+    path, eng = _db(tmp_path)
+    eng.dispose()
+    with contextlib.closing(sqlite3.connect(path)) as c:
+        assert c.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    _store(eng, token=_under(OLD, "svc"))
+    script = _script(monkeypatch, eng)
+    with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as viewer:
+        viewer.execute("BEGIN")
+        viewer.execute("SELECT count(*) FROM settings").fetchone()
+        assert script.main(["--backup"]) == script.NOT_COMPACTED
+        viewer.execute("ROLLBACK")
+    said = capsys.readouterr()
+    assert "could not be compacted (another program is reading the database)" in said.err
+    assert _copies_left(tmp_path) == []
+    assert _opens(NEW, _raw(eng)) == "svc"
 
 
 def test_a_failed_copy_leaves_no_half_written_file(tmp_path, monkeypatch):

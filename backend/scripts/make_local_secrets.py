@@ -257,13 +257,18 @@ def _answering(port: int) -> bool:
 
 MIN_SECRET_LENGTH = 32     # as both apps' configs (RFC 7518: 32 bytes for an HS256 key)
 ROTATE_TIMEOUT_S = 600     # a database another program holds would make SQLite wait for ever
+NOT_COMPACTED = 3          # the rotation scripts' exit status: moved and checked, not compacted
 
 
-def _reencrypt(app: App, values: dict[str, str | None]) -> bool:
+def _reencrypt(app: App, values: dict[str, str | None]) -> str:
     """The app's own rotation script, keys through its environment only; its
     output in UTF-8 (a path outside the ANSI code page broke it - review
-    PY-L3) and never waited on for ever (review PY-L1)."""
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8", app.encryption_var: values[app.encryption_var],
+    PY-L3), unbuffered (its stdout and stderr lines stay in order) and never
+    waited on for ever (review PY-L1). "moved", "not compacted" (moved and
+    checked; the file still holds old values in its free space) or "failed"
+    (nothing moved)."""
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
+           app.encryption_var: values[app.encryption_var],
            app.old_keys_var: values.get(app.old_keys_var) or ""}
     print(f"{app.name}: moving the stored secrets to the new key ...")
     try:
@@ -275,15 +280,20 @@ def _reencrypt(app: App, values: dict[str, str | None]) -> bool:
         print(f"{app.name}: moving the stored secrets did not finish within {ROTATE_TIMEOUT_S} s - is "
               "another program using the database? The app still works - "
               f"{app.shown} keeps the development key listed as an old key. Run this again.")
-        return False
+        return "failed"
     for line in run.stdout.splitlines():
         print(f"    {line}")
+    if run.returncode == NOT_COMPACTED:
+        print(f"{app.name}: every stored secret opens with the new key, but old copies of them may "
+              f"remain in the database file's free space - {app.shown} keeps the development key "
+              "listed, so the next run compacts the file (close any program that has it open)")
+        return "not compacted"
     if run.returncode != 0:
         print(f"{app.name}: the stored secrets were NOT moved. The app still works - {app.shown} "
               "keeps the development key listed as an old key. Fix what is named above, then "
               "run this again.")
-        return False
-    return True
+        return "failed"
+    return "moved"
 
 
 def ensure(app: App) -> bool:
@@ -337,9 +347,11 @@ def ensure(app: App) -> bool:
     if not (new_key or unfinished):
         return True
     values = _read(app.env_file)
-    if not _reencrypt(app, values):
-        return False
-    keep = [k for k in _keys(values.get(app.old_keys_var)) if not _published_key(app, k)]
+    outcome = _reencrypt(app, values)
+    if outcome != "moved":
+        # moved but not compacted: the apps may start; the listed key marks the work left (RR2)
+        return outcome == "not compacted"
+    keep =[k for k in _keys(values.get(app.old_keys_var)) if not _published_key(app, k)]
     lines = _lines(app.env_file)
     lines = _with(lines, app.old_keys_var, ",".join(keep)) if keep else _without(lines, app.old_keys_var)
     try:

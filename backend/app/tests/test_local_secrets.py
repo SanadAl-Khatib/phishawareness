@@ -551,6 +551,36 @@ def test_a_reencryption_that_hangs_is_stopped_and_can_be_finished_later(install,
     assert "ENCRYPTION_OLD_KEYS" not in _env(install.backend.env_file)
 
 
+def test_secrets_moved_into_a_file_that_cannot_be_compacted_yet_let_the_apps_start(install, capsys):
+    """A database viewer with a query open keeps SQLite from emptying the -wal
+    (the old pages stay in the file). The secrets ARE moved and checked: the
+    apps may start (exit 0, not the launcher's stop), no copy is kept, the
+    development key stays listed and the next run compacts (re-review RR2,
+    RR3). A real held read transaction in the real rotation script - no fake."""
+    import contextlib
+    import sqlite3 as driver
+    eng = _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp")))
+    eng.dispose()
+    path = Path(os.environ["DATABASE_URL"].removeprefix("sqlite:///"))
+    with contextlib.closing(driver.connect(path, isolation_level=None)) as viewer:
+        viewer.execute("BEGIN")
+        viewer.execute("SELECT count(*) FROM tenants").fetchone()
+        assert gen.main([]) == 0
+        viewer.execute("ROLLBACK")
+    said = capsys.readouterr().out
+    b = _env(install.backend.env_file)
+    assert b["ENCRYPTION_OLD_KEYS"] == BACKEND_DEV
+    assert _opens(b["ENCRYPTION_KEY"], _one(eng, "SELECT gophish_api_key FROM tenants")) == "gp"
+    assert "could not be compacted" in said and "NOT moved" not in said
+    # the script's lines in the order it wrote them (its stdout and stderr share one pipe)
+    assert said.index("re-encrypted 1 stored secret") < said.index("could not be compacted")
+    assert _copies(install.path) == []
+    assert gen.main([]) == 0                                     # nobody reads it now
+    after = _env(install.backend.env_file)
+    assert after["ENCRYPTION_KEY"] == b["ENCRYPTION_KEY"] and "ENCRYPTION_OLD_KEYS" not in after
+    assert "could not be compacted" not in capsys.readouterr().out
+
+
 def test_output_outside_the_ansi_code_page_does_not_break_the_reencryption(
         install, tmp_path, monkeypatch, capsys):
     """A database folder with an Arabic name: the rotation script prints its

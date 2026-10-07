@@ -18,6 +18,10 @@ names - it after any failure. scripts/make_local_secrets.py runs it that way
 when it gives an install its own key (Phase 5d). Copies taken earlier (by a
 migration, say) still hold the secrets under the previous key: they are
 named at the end so they can be deleted.
+
+Exit status: 0 = done; 1 = nothing was changed (the message says why);
+3 = every secret moved and checked, but the file could not be compacted -
+the old encrypted values may still be in its free space until a run does.
 """
 
 from __future__ import annotations
@@ -41,6 +45,8 @@ from app.db.migrate import copy_sqlite, sqlite_file  # noqa: E402
 # old (published) key (review CR-M1 / SEC-F4).
 engine = create_engine(settings.DATABASE_URL,
                        **{**engine_options(settings.DATABASE_URL), "hide_parameters": True})
+
+NOT_COMPACTED = 3       # exit status: moved and checked, the file not compacted (re-review RR2)
 
 
 # not __doc__: python -OO strips docstrings
@@ -70,16 +76,24 @@ def _rekey() -> int:
     return n
 
 
+class _StillRead(Exception):
+    """Another connection's open read transaction kept the -wal from being emptied."""
+
+
 def _compact() -> None:
     """SQLite keeps replaced and deleted values in free pages and in the -wal
     until the file is rewritten - a copy of the .db would still give them up
     to the old key (review SEC-F1). VACUUM rewrites the file; the TRUNCATE
-    checkpoint empties the -wal."""
+    checkpoint empties the -wal - or, when another connection's open read
+    transaction (a database viewer) prevents that, says so in its result row
+    instead of raising (re-review RR3)."""
     engine.dispose()
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         conn.exec_driver_sql("VACUUM")
-        conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+        busy, _, _ = conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").one()
     engine.dispose()
+    if busy:
+        raise _StillRead("another program is reading the database")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -106,15 +120,17 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         raise
     print(f"re-encrypted {n} stored secret(s) under the current ENCRYPTION_KEY")
+    compacted = True
     if path is not None:
         try:
             _compact()
-        except Exception as e:  # noqa: BLE001 - reported; the next run compacts again
-            print(f"the database could not be compacted ({type(e).__name__}): the old encrypted "
-                  "values may still be in its free space - run this again", file=sys.stderr)
-            if backup is not None:
-                print(f"the copy taken before is kept: {backup}", file=sys.stderr)
-            return 1
+        except Exception as e:  # noqa: BLE001 - reported (exit 3); the next run compacts again
+            compacted = False
+            why = str(e) if isinstance(e, _StillRead) else type(e).__name__
+            print(f"the database could not be compacted ({why}): the old encrypted values may "
+                  "still be in its free space - run this again", file=sys.stderr)
+    # the secrets are moved and checked: the copy goes even then - it holds every one
+    # of them under the old key, worse than what free pages may keep (re-review RR2)
     if backup is not None:
         try:
             backup.unlink()
@@ -127,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
         if older:
             print("older copies beside the database may still hold its secrets under a previous "
                   "key - delete them once you no longer need them: " + ", ".join(older))
-    return 0
+    return 0 if compacted else NOT_COMPACTED
 
 
 if __name__ == "__main__":

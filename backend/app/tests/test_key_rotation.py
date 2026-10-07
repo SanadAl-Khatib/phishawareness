@@ -262,10 +262,12 @@ def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypa
     assert [t for t in old_tokens if t.encode() in blob] == []
 
 
-def test_a_database_that_cannot_be_compacted_fails_the_run_and_keeps_the_copy(
+def test_a_database_that_cannot_be_compacted_is_reported_and_the_copy_removed(
         tmp_path, keys, monkeypatch, capsys):
-    """The generator then keeps the old key listed and the next run compacts
-    again (review SEC-F1)."""
+    """The secrets ARE moved and checked: a distinct exit status (the generator
+    then keeps the old key listed and the next run compacts again - review
+    SEC-F1), and the copy goes - it holds every secret under the old,
+    published key, worse than the free pages (re-review RR2)."""
     import sqlite3 as driver
     path, eng = _db(tmp_path)
     _tenant(eng, gophish_api_key=_under(OLD, "gp"))
@@ -275,11 +277,33 @@ def test_a_database_that_cannot_be_compacted_fails_the_run_and_keeps_the_copy(
     def _no_room(conn, cursor, statement, *a):
         if statement.strip().upper() == "VACUUM":
             raise driver.OperationalError("database or disk is full")
-    assert script.main(["--backup"]) == 1
-    err = capsys.readouterr().err
-    assert "could not be compacted" in err
-    copies = list(tmp_path.glob("rekey.db.pre-rotation-*.bak"))
-    assert len(copies) == 1 and str(copies[0]) in err
+    assert script.main(["--backup"]) == script.NOT_COMPACTED == 3
+    said = capsys.readouterr()
+    assert "could not be compacted" in said.err and "removed the copy" in said.out
+    assert _copies_left(tmp_path) == []
+    assert _opens(NEW, _raw(eng, "gophish_api_key")) == "gp"
+
+
+def test_a_reader_that_keeps_the_wal_from_being_emptied_is_reported(tmp_path, keys, monkeypatch, capsys):
+    """A database viewer with a query open: in WAL mode VACUUM still runs, but
+    the TRUNCATE checkpoint cannot empty the -wal - and SQLite says so in the
+    pragma's result row instead of raising. The old pages stay in the file, so
+    this is no success (re-review RR3). A real held read transaction, no fake."""
+    path, eng = _db(tmp_path)
+    old = _under(OLD, "gp")
+    _tenant(eng, gophish_api_key=old)
+    script = _script(monkeypatch, eng)
+    with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as viewer:
+        viewer.execute("BEGIN")
+        viewer.execute("SELECT count(*) FROM tenants").fetchone()
+        assert script.main(["--backup"]) == script.NOT_COMPACTED
+        wal = path.with_name(path.name + "-wal")
+        assert old.encode() in path.read_bytes() + wal.read_bytes()   # the old pages are still there
+        viewer.execute("ROLLBACK")
+    said = capsys.readouterr()
+    assert "could not be compacted (another program is reading the database)" in said.err
+    assert _copies_left(tmp_path) == []
+    assert _opens(NEW, _raw(eng, "gophish_api_key")) == "gp"
 
 
 def test_the_old_ciphertext_is_gone_even_with_another_connection_open(tmp_path, keys, monkeypatch):
