@@ -319,8 +319,13 @@ def ensure(app: App) -> bool:
     if new_key:
         lines = _with(lines, app.encryption_var, Fernet.generate_key().decode())
         made.append(app.encryption_var)
-        if not any(_fernet_bytes(k) == _fernet_bytes(app.dev_encryption_key) for k in olds):
-            olds.append(app.dev_encryption_key)
+        # the secrets are under the key in .env when that is a real (published) Fernet key -
+        # another app's, say - and under the built-in one the app used without it: list both,
+        # each once and in its plain spelling (re-review RR1)
+        for used in (values.get(app.encryption_var), app.dev_encryption_key):
+            raw = _fernet_bytes(used or "")
+            if raw is not None and raw not in {_fernet_bytes(k) for k in olds}:
+                olds.append(base64.urlsafe_b64encode(raw).decode())
         lines = _with(lines, app.old_keys_var, ",".join(olds))
     if made:
         try:

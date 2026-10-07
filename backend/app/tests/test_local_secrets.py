@@ -270,6 +270,53 @@ def test_a_failed_reencryption_keeps_the_app_working_and_the_next_run_finishes_i
     assert _opens(key, _one(eng, "SELECT gophish_api_key FROM tenants WHERE id='t1'")) == "gp"
 
 
+def test_secrets_under_a_published_key_set_in_the_env_file_are_moved(install):
+    """backend/.env holding the PORTAL's development key (copied across, say):
+    the app stored its secrets under that key, not under its own default. The
+    run must list THAT key as the old one - else the move fails at every
+    launch and no key in .env opens the secrets any more (re-review RR1)."""
+    install.backend.env_file.write_text(f"SECRET_KEY={'k' * 64}\nENCRYPTION_KEY={PORTAL_DEV}\n",
+                                        encoding="utf-8")
+    eng = _backend_db(("t1", "gophish_api_key", _under(PORTAL_DEV, "gp")))
+    assert gen.main([]) == 0
+    b = _env(install.backend.env_file)
+    assert b["ENCRYPTION_KEY"] not in (PORTAL_DEV, BACKEND_DEV) and "ENCRYPTION_OLD_KEYS" not in b
+    assert _opens(b["ENCRYPTION_KEY"], _one(eng, "SELECT gophish_api_key FROM tenants")) == "gp"
+    assert _copies(install.path) == []
+
+
+def test_secrets_stored_before_a_published_key_was_set_are_moved_too(install):
+    """Some secrets stored under the built-in key before someone put the other
+    app's development key into .env, some after: every key the app may have
+    stored a secret under is listed, so all of them move (re-review RR1)."""
+    install.backend.env_file.write_text(f"ENCRYPTION_KEY={PORTAL_DEV}\n", encoding="utf-8")
+    eng = _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "before")),
+                      ("t2", "webhook_secret", _under(PORTAL_DEV, "after")))
+    assert gen.main([]) == 0
+    b = _env(install.backend.env_file)
+    assert "ENCRYPTION_OLD_KEYS" not in b
+    new = b["ENCRYPTION_KEY"]
+    assert _opens(new, _one(eng, "SELECT gophish_api_key FROM tenants WHERE id='t1'")) == "before"
+    assert _opens(new, _one(eng, "SELECT webhook_secret FROM tenants WHERE id='t2'")) == "after"
+
+
+@pytest.mark.parametrize(("env_text", "listed"), [
+    ("", [BACKEND_DEV]),
+    ("ENCRYPTION_KEY=replace-with-a-generated-fernet-key\n", [BACKEND_DEV]),
+    # one key, written in its plain spelling (a stray comma would split the list)
+    (f"ENCRYPTION_KEY={BACKEND_DEV[:20]}.{BACKEND_DEV[20:]}\n", [BACKEND_DEV]),
+    (f"ENCRYPTION_KEY={PORTAL_DEV}\n", [PORTAL_DEV, BACKEND_DEV]),
+    (f"ENCRYPTION_KEY={PORTAL_DEV}\nENCRYPTION_OLD_KEYS={PORTAL_DEV}\n", [PORTAL_DEV, BACKEND_DEV]),
+])
+def test_a_move_that_fails_lists_each_key_the_secrets_may_be_under_once(install, env_text, listed):
+    """The key in .env when it is a real Fernet key, and the built-in one the
+    app used without a .env - each once, so the app opens all it could before."""
+    install.backend.env_file.write_text(env_text, encoding="utf-8")
+    _backend_db(("t1", "webhook_secret", _under(Fernet.generate_key().decode(), "x")))   # a lost key
+    assert gen.main([]) == 1
+    assert _env(install.backend.env_file)["ENCRYPTION_OLD_KEYS"].split(",") == listed
+
+
 def test_a_running_app_is_never_rekeyed(install, capsys):
     """Its process would keep writing under the old key after the move."""
     with socket.socket() as s:
