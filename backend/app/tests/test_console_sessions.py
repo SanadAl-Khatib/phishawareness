@@ -211,7 +211,8 @@ def test_checking_the_session_does_not_keep_it_alive(client, tid, clock):
     assert r.json() == {"role": "operator", "tenant_id": tid, "email": user["email"],
                         "department_scope": None,
                         "signed_in_until": (start + timedelta(hours=8)).isoformat(),
-                        "idle_until": (start + timedelta(minutes=30)).isoformat()}
+                        "idle_until": (start + timedelta(minutes=30)).isoformat(),
+                        "now": (start + timedelta(minutes=5)).isoformat()}
     clock[0] = start + timedelta(minutes=30, seconds=1)
     _ended(client.get(SESSION), "idle")
 
@@ -223,6 +224,8 @@ def test_keepalive_keeps_the_session(client, tid, clock):
     kept = client.post(KEEPALIVE, headers={"X-CSRF-Token": r.cookies["pa_csrf"]})
     assert kept.status_code == 200
     assert kept.json()["idle_until"] == (start + timedelta(minutes=58)).isoformat()
+    # the server's own clock: the console times "Still there?" on it, not on the browser's
+    assert kept.json()["now"] == (start + timedelta(minutes=28)).isoformat()
     clock[0] = start + timedelta(minutes=57)
     assert client.get(_summary(tid)).status_code == 200
 

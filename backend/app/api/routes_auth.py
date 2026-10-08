@@ -111,6 +111,9 @@ def logout(request: Request, response: Response,
 def _session_answer(user: CurrentUser) -> dict:
     out = _profile(user.role, user.tenant_id, user.email, user.department_scope, user.session)
     out["idle_until"] = (as_utc(user.session.last_seen_at) + sessions.IDLE).isoformat()
+    # the server's clock: the console times its "Still there?" warning on it,
+    # so a browser clock that is minutes off cannot let the session end unwarned
+    out["now"] = sessions._now().isoformat()
     return out
 
 
