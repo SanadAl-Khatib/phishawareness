@@ -15,7 +15,9 @@
   request - never later.
 * A person has at most ONE active, unrevoked session per app (the partial
   unique index on auth_sessions): issue() ends the earlier one first - the
-  newest sign-in wins.
+  newest sign-in wins. It takes the person's lock before it reads, so two
+  sign-ins at the same moment wait for each other instead of both missing
+  the other's new session (which the index would then refuse).
 * Every way a token can be unusable that its owner did not cause -
   malformed, unknown (a new SECRET_KEY), another app's, a sign-in not
   finished - is the same "signed_out"; the reasons the owner should hear
@@ -111,11 +113,26 @@ def issue(db: Session, user_id: str, app: m.SessionApp, *,
         token_hash=hash_token(token), created_at=now, last_seen_at=now,
         expires_at=now + ABSOLUTE, ip=_short(ip, 45), ua=_short(ua, UA_MAX),
         ua_family=ua_family(ua), ip_prefix=ip_prefix(ip))
+    _lock_person(db, user_id)
     if stage == m.SessionStage.active:
         _end_earlier(db, user_id, app, row.id, now)
     db.add(row)
     db.flush()
     return token, row
+
+
+def _lock_person(db: Session, user_id: str) -> None:
+    """One sign-in of a person at a time. SQLite: a no-op UPDATE of the
+    person's row takes the database write lock - as the transaction's first
+    WRITE (SQLite cannot hand it to a transaction that has read once another
+    writer has committed; the driver opens the transaction at the first
+    write, so the sign-in's own reads before it do not count). Postgres: the
+    person's row FOR UPDATE."""
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(m.User).where(m.User.id == user_id).values(id=m.User.id)
+                   .execution_options(synchronize_session=False))
+    else:
+        db.execute(select(m.User.id).where(m.User.id == user_id).with_for_update())
 
 
 def _end_earlier(db: Session, user_id: str, app: m.SessionApp, new_id: str,
@@ -149,6 +166,19 @@ def find(db: Session, token, app: m.SessionApp, *, now: datetime | None = None,
     if ran_out:
         raise Ended(ran_out, row)
     return row
+
+
+def where_signed_in(db: Session, ended: m.AuthSession | None) -> dict | None:
+    """For a session ended by a newer sign-in: when, from which browser
+    family and which network that sign-in came - what the old browser is
+    told. None when there is no record of it (any more)."""
+    if ended is None or ended.revoked_reason != SIGNED_IN_ELSEWHERE or not ended.replaced_by:
+        return None
+    newer = db.get(m.AuthSession, ended.replaced_by)
+    if newer is None:
+        return None
+    return {"at": as_utc(newer.created_at).isoformat(), "browser": newer.ua_family,
+            "network": newer.ip_prefix}
 
 
 def touch(row: m.AuthSession, *, now: datetime | None = None) -> bool:

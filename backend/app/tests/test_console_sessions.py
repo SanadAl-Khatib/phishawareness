@@ -17,10 +17,11 @@ from app.accounts import sessions
 from app.config import settings
 from app.db import models as m
 from app.main import app
-from app.tests.accounts import make_user
+from app.tests.accounts import make_user, sign_in_at_once
 
 LOGIN, LOGOUT = "/api/v1/auth/login", "/api/v1/auth/logout"
 SESSION, KEEPALIVE = "/api/v1/auth/session", "/api/v1/auth/session/keepalive"
+FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
 
 
 @pytest.fixture
@@ -254,3 +255,42 @@ def test_production_cookies_are_host_only_and_secure(client, tid, monkeypatch):
                      ).status_code == 200
     _ended(fresh.get(_summary(tid), headers={"Cookie": f"pa_session={token}"}), "signed_out")
 
+
+# --- the newest sign-in wins (task 5) -------------------------------------------
+def test_a_newer_sign_in_tells_the_old_browser_where_it_came_from(tid, clock):
+    user = make_user(tid, "operator")
+    old = TestClient(app)
+    _sign_in(old, user)
+    clock[0] += timedelta(minutes=10)
+    new = TestClient(app, client=("203.0.113.9", 50123), headers={"User-Agent": FIREFOX})
+    _sign_in(new, user)
+    r = old.get(_summary(tid))
+    assert r.status_code == 401
+    body = r.json()
+    assert body["code"] == "signed_in_elsewhere"
+    assert body["where"] == {"at": clock[0].isoformat(), "browser": "Firefox on Windows",
+                             "network": "203.0.113.0/24"}
+    assert "reset your password" in body["detail"]
+    assert new.get(_summary(tid)).status_code == 200
+
+
+def test_without_a_record_of_the_newer_sign_in_there_is_no_where(tid):
+    user = make_user(tid, "operator")
+    old = TestClient(app)
+    _sign_in(old, user)
+    _sign_in(TestClient(app), user)
+    with base.engine.begin() as c:            # e.g. removed by the 90-day retention
+        c.execute(text("DELETE FROM auth_sessions WHERE revoked_at IS NULL"))
+    body = old.get(_summary(tid)).json()
+    assert body["code"] == "signed_in_elsewhere" and "where" not in body
+
+
+def test_two_sign_ins_at_once_leave_exactly_one_session(tid, monkeypatch):
+    """Newest wins even when two sign-ins race: each takes the person's lock
+    before reading their sessions, so the later one ends the earlier - never
+    two live sessions, never an error. The read of the earlier sessions is
+    slowed so both sign-ins reach it before either has written."""
+    user = make_user(tid, "operator")
+    assert sign_in_at_once(user, monkeypatch) == [200, 200]
+    reasons = _rows("SELECT revoked_reason FROM auth_sessions WHERE user_id = :u", u=user["id"])
+    assert sorted(r[0] or "live" for r in reasons) == ["live", "signed_in_elsewhere"]

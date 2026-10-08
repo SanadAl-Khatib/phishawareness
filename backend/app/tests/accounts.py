@@ -148,6 +148,32 @@ def forgot_at_once(email: str, n: int = 6) -> list[int]:
         return list(pool.map(one, range(n)))
 
 
+def sign_in_at_once(user: dict, monkeypatch, n: int = 2, seconds: float = 0.4) -> list[int]:
+    """`n` sign-ins of one person at the same moment, each on its own client;
+    returns their status codes. Reading the person's earlier sessions is
+    slowed, so every sign-in reaches it before any has written its own."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi.testclient import TestClient
+
+    from app.accounts import sessions
+    from app.main import app
+    real = sessions._end_earlier
+
+    def slow(*args, **kwargs):
+        real(*args, **kwargs)
+        time.sleep(seconds)
+    monkeypatch.setattr(sessions, "_end_earlier", slow)
+
+    def one(_):
+        return TestClient(app, raise_server_exceptions=False).post(
+            "/api/v1/auth/login",
+            data={"username": user["email"], "password": user["password"]}).status_code
+    with ThreadPoolExecutor(max_workers=n) as pool:
+        return list(pool.map(one, range(n)))
+
+
 def slow_link_issue(monkeypatch, seconds: float = 0.3) -> None:
     """A slow disk between counting an account's links and writing a new one:
     holds the race window open for every request that is not kept waiting."""

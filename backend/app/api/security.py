@@ -62,7 +62,7 @@ ENDED_SENTENCES = {
     sessions.EXPIRED: f"You were signed out because a sign-in lasts at most {_ABSOLUTE_H} "
                       "hours. Sign in again.",
     sessions.SIGNED_IN_ELSEWHERE: "You were signed out because this account signed in "
-                                  "somewhere else.",
+                                  "somewhere else. If that wasn't you, reset your password.",
     sessions.PASSWORD_CHANGED: "You were signed out because this account's password was "
                                "changed.",
     sessions.ACCESS_CHANGED: "You were signed out because this account's access was changed.",
@@ -72,14 +72,15 @@ ENDED_SENTENCES = {
 
 class SessionEnded(HTTPException):
     """401 for a request without a usable session; main.py answers it as
-    {"detail": sentence, "code": why} - the code in the BODY, since CORS
-    exposes only Retry-After to a console on another origin."""
+    {"detail": sentence, "code": why[, "where": the newer sign-in]} - in the
+    BODY, since CORS exposes only Retry-After to a console on another origin."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, where: dict | None = None):
         code = code if code in ENDED_SENTENCES else sessions.SIGNED_OUT
         super().__init__(status.HTTP_401_UNAUTHORIZED, ENDED_SENTENCES[code],
                          headers={"WWW-Authenticate": "Bearer"})
         self.code = code
+        self.where = where
 
 
 # --- password hashing ----------------------------------------------------
@@ -202,7 +203,7 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
     try:
         row = sessions.find(db, token, m.SessionApp.console)
     except sessions.Ended as ended:
-        raise SessionEnded(ended.code) from None
+        raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session)) from None
     if by_cookie:
         verify_csrf(request, csrf_value(row.id))
     account = db.get(m.User, row.user_id)

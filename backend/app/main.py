@@ -148,12 +148,14 @@ async def _validation_error(request: Request, exc: RequestValidationError):
 
 @app.exception_handler(SessionEnded)
 async def _session_ended(request: Request, exc: SessionEnded):
-    """401 saying WHY the session ended (idle, expired, signed in elsewhere,
-    ...) as {"detail", "code"} - in the body, since CORS exposes only
-    Retry-After to a console on another origin."""
+    """401 saying WHY the session ended (idle, expired, signed in elsewhere -
+    and then from where, ...) as {"detail", "code"[, "where"]} - in the body,
+    since CORS exposes only Retry-After to a console on another origin."""
     from fastapi.responses import JSONResponse
-    return JSONResponse(status_code=exc.status_code,
-                        content={"detail": exc.detail, "code": exc.code}, headers=exc.headers)
+    content = {"detail": exc.detail, "code": exc.code}
+    if exc.where is not None:
+        content["where"] = exc.where
+    return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
 
 
 @app.get("/health")

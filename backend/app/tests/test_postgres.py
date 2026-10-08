@@ -526,6 +526,27 @@ def test_the_setup_code_is_issued_by_one_starting_server_at_a_time():
         assert c.execute(text("SELECT count(*) FROM setup_codes")).scalar() == 1
 
 
+def test_two_sign_ins_at_once_leave_exactly_one_session_on_postgres(monkeypatch):
+    """Phase 6a-1: READ COMMITTED does not show one sign-in the other's
+    uncommitted session - the person's row FOR UPDATE makes the second wait,
+    then end the first (the partial unique index would refuse two)."""
+    from sqlalchemy import text
+
+    from app.db import models as m
+    from app.tests.accounts import make_user, sign_in_at_once
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Sign in at once")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    person = make_user(tid, "operator")
+    assert sign_in_at_once(person, monkeypatch) == [200, 200]
+    with base.engine.connect() as c:
+        reasons = c.execute(text("SELECT revoked_reason FROM auth_sessions WHERE user_id = :u"),
+                            {"u": person["id"]}).scalars().all()
+    assert sorted(r or "live" for r in reasons) == ["live", "signed_in_elsewhere"]
+
+
 def test_simultaneous_forgot_requests_are_counted_one_after_another(dev_mail, monkeypatch):
     """Review DB-L9 on Postgres: the account row is locked FOR UPDATE first."""
     from app.api import routes_account
