@@ -37,6 +37,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts import sessions
+from app.api import audit_context
 from app.api.csrf import verify_csrf
 from app.config import settings
 from app.db import models as m
@@ -204,6 +205,7 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
         row = sessions.find(db, token, m.SessionApp.console)
     except sessions.Ended as ended:
         raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session)) from None
+    audit_context.note_session(row.id)        # the audit rows this request writes say so
     if by_cookie:
         verify_csrf(request, csrf_value(row.id))
     account = db.get(m.User, row.user_id)
@@ -217,7 +219,8 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
     if account.role == m.UserRole.super_admin and isinstance(tenant_id, str):
         from app.accounts import oversight
         try:
-            oversight.note_opened(account.id, account.email, tenant_id)
+            oversight.note_opened(account.id, account.email, tenant_id, row.id,
+                                  ip=client_ip(request), user_agent=request.headers.get("user-agent"))
         except oversight.NoteNotWritten:     # fail closed: no data without the record
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                                 "The server is busy - try again in a moment.",

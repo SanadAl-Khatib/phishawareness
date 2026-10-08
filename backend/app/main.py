@@ -23,6 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.accounts import passwords
 from app.accounts.passwords import log_configuration as log_password_configuration
 from app.accounts.passwords import preload as preload_password_list
+from app.api.audit_context import AuditContextMiddleware
 from app.api.manage import router as manage_router
 from app.api.ratelimit import RateLimitMiddleware
 from app.api.routes import router as api_router
@@ -108,6 +109,10 @@ app = FastAPI(title=settings.APP_NAME, version="0.7.0", lifespan=lifespan,
 # answer - a 429 and a CORS preflight included - gets the CORS and security
 # headers on its way out (review FA-L6: the limiter was outermost, its 429 had
 # neither, and preflights used up the login budget).
+
+# Innermost: each request's audit context (session id, IP, browser) for the
+# audit rows it writes (app/api/audit_context.py, Phase 6a-1).
+app.add_middleware(AuditContextMiddleware)
 
 # Per-IP rate limiting on auth + ingestion (no-op unless RATE_LIMIT_PER_MINUTE > 0).
 app.add_middleware(RateLimitMiddleware)
