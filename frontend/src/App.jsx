@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { downloadEmployeesCsv, getSession, listOrganisations, logout, recompute, setSession } from "./api.js";
 import { useLatest } from "./hooks.js";
 import { takeLinkToken } from "./link.js";
+import { useSessionWatch } from "./sessionWatch.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
 import Entrance from "./components/Entrance.jsx";
@@ -10,6 +11,7 @@ import Manage from "./components/Manage.jsx";
 import Organisations from "./components/Organisations.jsx";
 import Overview from "./components/Overview.jsx";
 import People from "./components/People.jsx";
+import StillThere from "./components/StillThere.jsx";
 import Trends from "./components/Trends.jsx";
 
 // The super administrator belongs to no organisation: they choose one (the
@@ -153,6 +155,21 @@ export default function App({ initialLink = null }) {
     return () => window.removeEventListener("phish-unauthorized", onExpire);
   }, []);
 
+  // This browser now answers for another account (signed in in another tab -
+  // one session cookie per browser): this page stops showing the old one. The
+  // stored profile is the other tab's now - it stays.
+  function otherAccount() {
+    setSess(null);
+    setSelected(null);
+    setNotice("");
+    setEnded({ code: "other_account", detail: "", where: null, email: signedIn.current?.email || "" });
+  }
+
+  // How long the session lasts, and "Still there?" - while signed in to a
+  // console that can show something.
+  const consoleShown = !!session && !(session.role === "dept_viewer" && !session.department_scope);
+  const watch = useSessionWatch(consoleShown ? session : null, otherAccount);
+
   if (leaving) {
     return (
       <AuthCard title="Signing out">
@@ -222,89 +239,97 @@ export default function App({ initialLink = null }) {
     <button className={`tab ${view === id ? "active" : ""}`} onClick={() => setTab(id)}>{label}</button>
   );
   return (
-    <div className="shell">
-      <header className="topbar">
-        <div className="brandmark">
-          <div className="glyph">◇</div>
-          <div>
-            <div className="title">Phishing Risk Console</div>
-            <div className="subtitle">Risk scoring &amp; analytics</div>
+    <>
+      {/* "Still there?" is modal: nothing behind it is reachable (React 18 has no
+          `inert` prop - "" sets the attribute) */}
+      <div className="shell" inert={watch.warning ? "" : undefined}>
+        <header className="topbar">
+          <div className="brandmark">
+            <div className="glyph">◇</div>
+            <div>
+              <div className="title">Phishing Risk Console</div>
+              <div className="subtitle">Risk scoring &amp; analytics</div>
+            </div>
           </div>
-        </div>
-        <nav className="tabs">
-          {tid && (
-            <>
-              {tabButton("overview", "Overview")}
-              {tabButton("people", "People")}
-              {tabButton("trends", "Trends")}
-              {canManage && tabButton("manage", "Manage")}
-            </>
+          <nav className="tabs">
+            {tid && (
+              <>
+                {tabButton("overview", "Overview")}
+                {tabButton("people", "People")}
+                {tabButton("trends", "Trends")}
+                {canManage && tabButton("manage", "Manage")}
+              </>
+            )}
+            {isSuper && tabButton("organisations", "Organisations")}
+          </nav>
+          <div className="spacer" />
+          {isSuper && (
+            <div className="org-pick">
+              {/* choosing does not switch - arrowing through the list would open each one
+                  (WCAG 3.2.2): Open does, and the switch is announced */}
+              <label htmlFor="org-picker">Organisation</label>
+              <select id="org-picker" className="select" value={choice ?? (org ? org.id : "")}
+                      disabled={!orgs?.length} onChange={(e) => setChoice(e.target.value)}>
+                <option value="">{orgs ? "Choose..." : orgsErr ? "Could not load" : "Loading..."}</option>
+                {(orgs || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+              </select>
+              {/* aria-disabled, not disabled: it is disabled right after use, while focused */}
+              <button className="btn btn-xs" aria-label="Open organisation"
+                      aria-disabled={!choice || choice === (org ? org.id : "") || undefined}
+                      onClick={() => { if (choice && choice !== (org ? org.id : "")) pick(choice); }}>
+                Open</button>
+              <span className="sr-only" aria-live="polite">{org ? `Showing ${org.name}` : ""}</span>
+            </div>
           )}
-          {isSuper && tabButton("organisations", "Organisations")}
-        </nav>
-        <div className="spacer" />
-        {isSuper && (
-          <div className="org-pick">
-            {/* choosing does not switch - arrowing through the list would open each one
-                (WCAG 3.2.2): Open does, and the switch is announced */}
-            <label htmlFor="org-picker">Organisation</label>
-            <select id="org-picker" className="select" value={choice ?? (org ? org.id : "")}
-                    disabled={!orgs?.length} onChange={(e) => setChoice(e.target.value)}>
-              <option value="">{orgs ? "Choose..." : orgsErr ? "Could not load" : "Loading..."}</option>
-              {(orgs || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-            </select>
-            {/* aria-disabled, not disabled: it is disabled right after use, while focused */}
-            <button className="btn btn-xs" aria-label="Open organisation"
-                    aria-disabled={!choice || choice === (org ? org.id : "") || undefined}
-                    onClick={() => { if (choice && choice !== (org ? org.id : "")) pick(choice); }}>
-              Open</button>
-            <span className="sr-only" aria-live="polite">{org ? `Showing ${org.name}` : ""}</span>
+          {tid && (
+            <button className="ghost-btn" onClick={doExport} disabled={exporting} title="Export risk scores as CSV">
+              {exporting ? <><span className="spinner" />Exporting...</> : "⬇ Export"}
+            </button>
+          )}
+          {tid && canRecompute && (
+            <button className="ghost-btn" onClick={doRecompute} disabled={recomputing} title="Recompute scores from the latest events">
+              {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute"}
+            </button>
+          )}
+          <div className="who">
+            <div className="email">{session.email}</div>
+            <div className="role">
+              {(session.role || "").replace("_", " ")}
+              {session.department_scope ? ` - ${session.department_scope}` : ""}
+            </div>
           </div>
-        )}
-        {tid && (
-          <button className="ghost-btn" onClick={doExport} disabled={exporting} title="Export risk scores as CSV">
-            {exporting ? <><span className="spinner" />Exporting...</> : "⬇ Export"}
-          </button>
-        )}
-        {tid && canRecompute && (
-          <button className="ghost-btn" onClick={doRecompute} disabled={recomputing} title="Recompute scores from the latest events">
-            {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute"}
-          </button>
-        )}
-        <div className="who">
-          <div className="email">{session.email}</div>
-          <div className="role">
-            {(session.role || "").replace("_", " ")}
-            {session.department_scope ? ` - ${session.department_scope}` : ""}
-          </div>
-        </div>
-        <button className="ghost-btn" onClick={signOut}>Sign out</button>
-      </header>
+          <button className="ghost-btn" onClick={signOut}>Sign out</button>
+        </header>
 
-      <main className="main">
-        {notice && (
-          <div className="banner banner-error" role="alert">
-            {notice}{" "}
-            <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
-          </div>
-        )}
-        {view === "organisations" && isSuper && (
-          <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
-                         sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
-        )}
-        {view === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} />}
-        {view === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
-        {view === "trends" && <Trends key={tid} tenantId={tid} refreshKey={refreshKey} />}
-        {view === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
-      </main>
+        <main className="main">
+          {notice && (
+            <div className="banner banner-error" role="alert">
+              {notice}{" "}
+              <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
+            </div>
+          )}
+          {view === "organisations" && isSuper && (
+            <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
+                           sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
+          )}
+          {view === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} />}
+          {view === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
+          {view === "trends" && <Trends key={tid} tenantId={tid} refreshKey={refreshKey} />}
+          {view === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
+        </main>
 
-      {selected && tid && (
-        <EmployeeDrawer
-          tenantId={tid}
-          employeeId={selected}
-          onClose={() => setSelected(null)}
-        />
+        {selected && tid && (
+          <EmployeeDrawer
+            tenantId={tid}
+            employeeId={selected}
+            onClose={() => setSelected(null)}
+          />
+        )}
+      </div>
+      {watch.warning && (
+        <StillThere idleUntil={watch.times.idleUntil} deadline={watch.times.idle - watch.times.skew}
+                    onStay={watch.stay} onSignOut={signOut} />
       )}
-    </div>
+    </>
   );
 }

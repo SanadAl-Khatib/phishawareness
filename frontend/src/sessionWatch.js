@@ -1,0 +1,112 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getSessionState, keepAlive } from "./api.js";
+
+// While the console is open, ask the server how long the session lasts
+// (GET /auth/session - asking is NOT activity, so it never keeps an
+// abandoned console signed in) and say "Still there?" two minutes before the
+// idle end (WCAG 2.2.1). Times are the SERVER's: its answer carries `now`, so
+// a browser clock that is off cannot let the session end unwarned. A 401 from
+// any question signs the console out through api.js, saying why.
+export const POLL_MS = 60_000;          // the usual question
+export const WARN_MS = 2 * 60_000;      // "Still there?" this long before the idle end
+const WARNING_POLL_MS = 15_000;         // while it shows: hear another tab's "stay" soon
+const AFTER_END_MS = 1_000;             // ask just after the end, to hear it at once
+
+const sameAccount = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+// The answer's instants on the server's clock, and how far ahead of this
+// browser's clock that is.
+function readTimes(answer) {
+  const skew = Date.parse(answer.now) - Date.now();
+  return {
+    idle: Date.parse(answer.idle_until),
+    end: Date.parse(answer.signed_in_until),
+    skew: Number.isFinite(skew) ? skew : 0,
+    idleUntil: answer.idle_until,
+    signedInUntil: answer.signed_in_until,
+  };
+}
+
+// Staying could help only when the idle end comes before the 8-hour end.
+const warns = (t, now) => t.idle <= t.end && now >= t.idle - WARN_MS && now < t.idle;
+
+function nextQuestion(t, now) {
+  const waits = [POLL_MS];
+  const ending = Math.min(t.idle, t.end);
+  if (Number.isFinite(ending)) waits.push(Math.max(0, ending - now) + AFTER_END_MS);
+  if (t.idle <= t.end && now < t.idle - WARN_MS) waits.push(t.idle - WARN_MS - now);
+  if (warns(t, now)) waits.push(WARNING_POLL_MS);
+  return Math.min(...waits);
+}
+
+// `account`: the signed-in profile while the console shows (null otherwise).
+// `onOtherAccount`: this browser now answers for ANOTHER account (signed in
+// in another tab - one cookie per browser). Returns {times, warning, stay}:
+// `times` as readTimes (null until the first answer), `warning` true while
+// "Still there?" should show, `stay()` the keepalive (throws an ApiError).
+export function useSessionWatch(account, onOtherAccount) {
+  const [state, setState] = useState({ times: null, warning: false });
+  const other = useRef(onOtherAccount);
+  other.current = onOtherAccount;
+  const take = useRef(null);            // hands an answer to the running watch
+  const email = account?.email || null;
+
+  useEffect(() => {
+    if (!email) return undefined;
+    let live = true;
+    let timer = null;
+    let asked = 0;
+    const settle = (answer) => {
+      clearTimeout(timer);
+      if (typeof answer?.email !== "string") {       // not an answer this console can read
+        timer = setTimeout(ask, POLL_MS);
+        return;
+      }
+      if (!sameAccount(answer.email, email)) {
+        live = false;
+        other.current();
+        return;
+      }
+      const times = readTimes(answer);
+      const now = Date.now() + times.skew;
+      setState({ times, warning: warns(times, now) });
+      timer = setTimeout(ask, nextQuestion(times, now));
+    };
+    async function ask() {
+      const mine = ++asked;
+      clearTimeout(timer);
+      let answer;
+      try {
+        answer = await getSessionState();
+      } catch {
+        // no answer: ask again later (a 401 has signed the console out through
+        // api.js - this watch then stops, and with it that question)
+        if (live && mine === asked) timer = setTimeout(ask, POLL_MS);
+        return;
+      }
+      if (live && mine === asked) settle(answer);
+    }
+    take.current = (answer) => {
+      if (!live) return;
+      asked += 1;                       // a question still on its way is older than this answer
+      settle(answer);
+    };
+    ask();
+    const onVisible = () => { if (document.visibilityState === "visible") ask(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      take.current = null;
+      document.removeEventListener("visibilitychange", onVisible);
+      setState({ times: null, warning: false });
+    };
+  }, [email]);
+
+  const stay = useCallback(async () => {
+    const answer = await keepAlive();
+    take.current?.(answer);
+  }, []);
+
+  return { ...state, stay };
+}

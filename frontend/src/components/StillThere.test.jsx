@@ -1,0 +1,340 @@
+import process from "node:process";
+import React from "react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import App from "../App.jsx";
+import { deferred, fakeServer, signIn } from "../test/server.js";
+
+// "Still there?" (Phase 6a-1, WCAG 2.2.1): while signed in the console asks
+// the server every minute how long the session lasts (asking is not
+// activity); two minutes before the idle end it asks the person, who can stay
+// (a keepalive) or sign out. Times are the SERVER's (its answer carries `now`).
+const MIN = 60_000;
+const T0 = Date.parse("2026-10-09T09:00:00Z");
+const GET = "GET /api/v1/auth/session";
+const KEEP = "POST /api/v1/auth/session/keepalive";
+const iso = (ms) => new Date(ms).toISOString();
+const never = () => new Promise(() => {});
+const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const at = (ms) => wait(ms - Date.now());              // move the browser's clock to `ms`
+const IDLE = "You were signed out after 30 minutes without activity. Sign in again.";
+const EXPIRED = "You were signed out because a sign-in lasts at most 8 hours. Sign in again.";
+
+// One server-side session: last activity `seen` (server clock), its 8-hour
+// end `ends`; the server's clock runs `skew` ms ahead of the browser's;
+// `offline` questions fail and `garbled` ones get an answer that is not a
+// session before it answers properly again; `held` (a deferred) holds the
+// next question's answer - as it was when asked - until resolved.
+function session({ skew = 0, ends = T0 + 8 * 60 * MIN } = {}) {
+  const s = { skew, seen: T0 + skew, ends: ends + skew, email: "ana@example.test", offline: 0, garbled: 0,
+              held: null };
+  const serverNow = () => Date.now() + s.skew;
+  const idleUntil = () => s.seen + 30 * MIN;
+  const answer = () => {
+    if (serverNow() >= s.ends) return { status: 401, body: { detail: EXPIRED, code: "expired" } };
+    if (serverNow() >= idleUntil()) return { status: 401, body: { detail: IDLE, code: "idle" } };
+    return { body: { role: "org_admin", tenant_id: "t1", email: s.email, department_scope: null,
+                     signed_in_until: iso(s.ends), idle_until: iso(idleUntil()), now: iso(serverNow()) } };
+  };
+  const server = fakeServer({
+    [GET]: () => {
+      if (s.offline > 0) {
+        s.offline -= 1;
+        throw new TypeError("Failed to fetch");
+      }
+      if (s.garbled > 0) {
+        s.garbled -= 1;
+        return { body: { status: "ok" } };
+      }
+      const now = answer();
+      if (s.held) {
+        const held = s.held;
+        s.held = null;
+        return held.promise.then(() => now);
+      }
+      return now;
+    },
+    "POST /api/v1/auth/login": () => {
+      s.seen = serverNow();
+      return { body: { role: "org_admin", tenant_id: "t1", email: s.email, department_scope: null,
+                       signed_in_until: iso(s.ends) } };
+    },
+    [KEEP]: () => {
+      if (answer().status) return answer();
+      s.seen = serverNow();
+      return answer();
+    },
+    "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
+    "GET /api/v1/setup/status": { body: { needed: false } },
+    "GET /api/v1/tenants/t1/dashboard/summary": never,
+    "GET /api/v1/tenants/t1/dashboard/departments": never,
+    "GET /api/v1/tenants/t1/dashboard/campaigns": never,
+    "GET /api/v1/tenants/t1/dashboard/trend": never,
+  });
+  return { s, server };
+}
+
+async function open() {
+  render(<App />);
+  await wait(0);
+}
+
+const TZ = process.env.TZ;
+beforeEach(() => {
+  process.env.TZ = "UTC";
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+  signIn({ email: "ana@example.test" });
+  document.cookie = "pa_csrf=csrf-of-this-session; path=/";
+});
+afterEach(() => {
+  vi.useRealTimers();
+  process.env.TZ = TZ;
+});
+
+test("asks every minute how long the session lasts - and asking never keeps it alive", async () => {
+  const { server } = session();
+  await open();
+  expect(server.sent(GET)).toHaveLength(1);
+  await wait(MIN);
+  expect(server.sent(GET)).toHaveLength(2);
+  await at(T0 + 27 * MIN);
+  expect(server.sent(GET).length).toBeGreaterThanOrEqual(28);
+  expect(server.sent(KEEP)).toHaveLength(0);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+describe("two minutes before the idle end", () => {
+  test("the console asks: still there?", async () => {
+    session();
+    await open();
+    await at(T0 + 28 * MIN - 1000);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await at(T0 + 28 * MIN);
+    const dialog = screen.getByRole("alertdialog", { name: "Still there?" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveAccessibleDescription(/sign you out at 0?9:30\b/);
+    expect(within(dialog).getByRole("button", { name: "Stay signed in" })).toHaveFocus();
+    expect(document.querySelector(".shell")).toHaveAttribute("inert");    // nothing behind it reachable
+  });
+
+  test("'Stay signed in' keeps the session (with the CSRF value), closes, and gives the focus back", async () => {
+    const { server } = session();
+    await open();
+    const headerSignOut = screen.getByRole("button", { name: "Sign out" });
+    headerSignOut.focus();
+    await at(T0 + 28 * MIN);
+    fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+    await wait(0);
+    expect(server.sent(KEEP)).toHaveLength(1);
+    expect(server.sent(KEEP)[0].headers["X-CSRF-Token"]).toBe("csrf-of-this-session");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.querySelector(".shell")).not.toHaveAttribute("inert");
+    expect(headerSignOut).toHaveFocus();
+    await at(T0 + 56 * MIN - 1000);                   // stayed at 28 min: the next ask is at 56
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await at(T0 + 56 * MIN);
+    expect(screen.getByRole("alertdialog", { name: "Still there?" })).toBeInTheDocument();
+  });
+
+  test("Escape means stay", async () => {
+    const { server } = session();
+    await open();
+    await at(T0 + 28 * MIN);
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    await wait(0);
+    expect(server.sent(KEEP)).toHaveLength(1);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("'Sign out' signs out", async () => {
+    const { server } = session();
+    await open();
+    await at(T0 + 28 * MIN);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Sign out" }));
+    await wait(0);
+    await wait(0);
+    expect(server.sent("POST /api/v1/auth/logout")).toHaveLength(1);
+    expect(server.sent(KEEP)).toHaveLength(0);
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  test("the next sign-in starts without the last one's question", async () => {
+    const { s } = session();
+    await open();
+    await at(T0 + 28 * MIN);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Sign out" }));
+    await wait(0);
+    await wait(0);
+    s.held = deferred();                               // the new session's first answer is still on its way
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ana@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a long passphrase here" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await wait(0);
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("an answer that left before 'Stay' cannot bring the question back", async () => {
+    const { s } = session();
+    await open();
+    await at(T0 + 28 * MIN);
+    const held = deferred();
+    s.held = held;
+    await at(T0 + 28 * MIN + 15_000);                  // this question leaves: idle end still at 30 min
+    fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+    await wait(0);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    held.resolve();
+    await wait(0);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("no answer: at the end the signed-out screen says why - and the asking stops", async () => {
+    const { server } = session();
+    await open();
+    await at(T0 + 30 * MIN + 1000);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Signed out after inactivity" })).toBeInTheDocument();
+    const asked = server.sent(GET).length;
+    await wait(10 * MIN);
+    expect(server.sent(GET)).toHaveLength(asked);
+  });
+
+  test("the time left is announced politely, only as it changes - never every second", async () => {
+    session();
+    await open();
+    await at(T0 + 28 * MIN);
+    const left = screen.getByText("About 2 minutes left.");
+    expect(left).toHaveAttribute("aria-live", "polite");
+    await at(T0 + 28 * MIN + 35_000);
+    expect(left).toHaveTextContent("About 1 minute left.");
+    await at(T0 + 29 * MIN + 35_000);
+    expect(left).toHaveTextContent("Less than a minute left.");
+  });
+
+  test("the focus stays inside the dialog", async () => {
+    session();
+    await open();
+    await at(T0 + 28 * MIN);
+    const dialog = screen.getByRole("alertdialog");
+    const [stay, out] = within(dialog).getAllByRole("button");
+    out.focus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(stay).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(out).toHaveFocus();
+  });
+
+  test("a stay that cannot reach the server says so, and the dialog stays", async () => {
+    const { server } = session();
+    await open();
+    await at(T0 + 28 * MIN);
+    server.on(KEEP, () => { throw new TypeError("Failed to fetch"); });
+    fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+    await wait(0);
+    expect(within(screen.getByRole("alertdialog")).getByRole("alert"))
+      .toHaveTextContent("The server cannot be reached - check the connection and try again.");
+  });
+});
+
+describe("other tabs and activity", () => {
+  test("someone stayed in another tab: the dialog goes by itself", async () => {
+    const { s, server } = session();
+    await open();
+    await at(T0 + 28 * MIN);
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    s.seen = T0 + 28 * MIN + 5000;                     // another tab's keepalive
+    await wait(15_000);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(server.sent(KEEP)).toHaveLength(0);
+  });
+
+  test("work done meanwhile moves the question later - to the very second", async () => {
+    const { s } = session();
+    await open();
+    await at(T0 + 20 * MIN + 30_000);
+    s.seen = T0 + 20 * MIN + 30_000;                   // a request that counted as activity
+    await at(T0 + 28 * MIN);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await at(T0 + 48 * MIN + 29_000);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await at(T0 + 48 * MIN + 30_000);                  // between two of the minute's questions
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  test("this browser signed in to another account elsewhere: this page stops showing the old one", async () => {
+    const { s } = session();
+    await open();
+    s.email = "bob@example.test";                      // another tab signed in as Bob (one cookie per browser)
+    await wait(MIN);
+    expect(screen.getByRole("heading", { name: "Signed in to another account" })).toBeInTheDocument();
+    expect(localStorage.getItem("phish_session")).not.toBeNull();   // the other tab's account stays
+  });
+
+  test("the same account in other letter case is the same account", async () => {
+    const { s } = session();
+    await open();
+    s.email = "Ana@Example.test";
+    await wait(MIN);
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+  });
+
+  test("coming back to the tab asks at once", async () => {
+    const { server } = session();
+    await open();
+    await wait(10_000);
+    const shown = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      await wait(0);
+      expect(server.sent(GET)).toHaveLength(1);        // leaving the tab asks nothing
+      shown.mockReturnValue("visible");
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      await wait(0);
+    } finally {
+      shown.mockRestore();
+    }
+    expect(server.sent(GET)).toHaveLength(2);
+  });
+
+  test("an answer that is not a session changes nothing and is asked again later", async () => {
+    const { s, server } = session();
+    s.garbled = 1;
+    await open();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    await wait(MIN);
+    expect(server.sent(GET)).toHaveLength(2);
+    expect(screen.queryByRole("heading", { name: "Signed in to another account" })).toBeNull();
+  });
+
+  test("a question that cannot reach the server is asked again a minute later, quietly", async () => {
+    const { s, server } = session();
+    s.offline = 1;
+    await open();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    await wait(MIN);
+    expect(server.sent(GET)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+  });
+});
+
+describe("the server's clock decides, not the browser's", () => {
+  test("a browser 5 minutes behind still hears the question 2 minutes before the end", async () => {
+    session({ skew: 5 * MIN });
+    await open();
+    await at(T0 + 28 * MIN);
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByText("About 2 minutes left.")).toBeInTheDocument();
+  });
+
+  test("the 8-hour end comes first: no question - staying could not help - and the end is heard at once", async () => {
+    session({ ends: T0 + 28 * MIN + 30_000 });
+    await open();
+    await at(T0 + 28 * MIN + 20_000);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await at(T0 + 28 * MIN + 32_000);                  // just after the end, not at the next minute
+    expect(screen.getByRole("heading", { name: "Your sign-in has ended" })).toBeInTheDocument();
+  });
+});

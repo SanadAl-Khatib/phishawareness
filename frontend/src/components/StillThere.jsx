@@ -1,0 +1,97 @@
+import React, { useEffect, useRef, useState } from "react";
+import { localTime } from "../time.js";
+
+// "Still there?" (Phase 6a-1, WCAG 2.2.1 Timing Adjustable): shown two
+// minutes before an idle console is signed out. A modal alert dialog - the
+// focus starts on "Stay signed in" and stays inside, Escape means stay, and
+// the focus goes back where it was. The time left is announced politely and
+// only as its wording changes (about once a minute), never every second.
+// `idleUntil`: the idle end (ISO); `deadline`: the same on this browser's
+// clock (ms); `onStay`: the keepalive (throws an ApiError).
+const TICK_MS = 5_000;
+
+function timeLeft(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s > 90) return `About ${Math.round(s / 60)} minutes left.`;
+  if (s > 30) return "About 1 minute left.";
+  return "Less than a minute left.";
+}
+
+export default function StillThere({ idleUntil, deadline, onStay, onSignOut }) {
+  const [now, setNow] = useState(Date.now);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const box = useRef(null);
+  const stayButton = useRef(null);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), TICK_MS);
+    return () => clearInterval(tick);
+  }, []);
+  useEffect(() => {
+    alive.current = true;
+    const before = document.activeElement;
+    stayButton.current?.focus();
+    return () => {
+      alive.current = false;
+      if (before && before.isConnected && typeof before.focus === "function") before.focus();
+    };
+  }, []);
+
+  async function stay() {
+    if (busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await onStay();
+    } catch (e) {
+      // a 401 has already signed the console out, saying why (api.js)
+      if (alive.current && e?.status !== 401) setErr(e.message);
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+
+  function onKeyDown(e) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      stay();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const buttons = box.current.querySelectorAll("button");
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  return (
+    <div className="modal-scrim">
+      <div className="modal panel" role="alertdialog" aria-modal="true" ref={box} onKeyDown={onKeyDown}
+           aria-labelledby="still-there-title" aria-describedby="still-there-text">
+        <div className="panel-body">
+          <h2 id="still-there-title">Still there?</h2>
+          <p id="still-there-text">
+            You have not used the console for a while. For your security it will sign you out
+            at {localTime(idleUntil)}.
+          </p>
+          <p className="faint" aria-live="polite">{timeLeft(deadline - now)}</p>
+          <div role="alert" className={err ? "banner banner-error flush" : undefined}>{err}</div>
+          <div className="form-actions">
+            <button ref={stayButton} className="btn btn-primary" onClick={stay} aria-disabled={busy || undefined}>
+              {busy ? "Staying..." : "Stay signed in"}
+            </button>
+            <button className="btn" onClick={onSignOut}>Sign out</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

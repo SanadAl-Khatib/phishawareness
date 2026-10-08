@@ -14,6 +14,10 @@ const SCREENS = {
                      "You were signed out because this account's password was changed."],
   access_changed: ["Your access was changed", "You were signed out because this account's access was changed."],
   removed: ["Account disabled or removed", "You were signed out because this account was disabled or removed."],
+  // the console's own (sessionWatch.js): another tab signed this browser in as someone else
+  other_account: ["Signed in to another account",
+                  "This browser signed in to another account (in another tab or window), so this page "
+                  + "stopped showing yours. Sign in again to continue here."],
 };
 
 // The newer sign-in, as far as the server knows it: when (local time), from

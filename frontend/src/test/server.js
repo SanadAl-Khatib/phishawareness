@@ -15,9 +15,24 @@ export function takeUnexpected() {
   return seen;
 }
 
+// While signed in the console asks GET /auth/session every minute (Phase
+// 6a-1): unless a test answers it, it hears the stored account with a session
+// that lasts - or a 401 when nobody is signed in.
+const SESSION = "GET /api/v1/auth/session";
+function lastingSession() {
+  const profile = JSON.parse(localStorage.getItem("phish_session") || "null");
+  if (!profile) return { status: 401, body: { detail: "You are signed out. Sign in to continue.", code: "signed_out" } };
+  const now = Date.now();
+  const at = (ms) => new Date(now + ms).toISOString();
+  return { body: { role: profile.role, tenant_id: profile.tenant_id, email: profile.email,
+                   department_scope: profile.department_scope ?? null,
+                   signed_in_until: at(8 * 3600_000), idle_until: at(30 * 60_000), now: at(0) } };
+}
+
 export function fakeServer(routes = {}) {
   const table = Object.fromEntries(
     Object.entries(routes).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]));
+  if (!(SESSION in table)) table[SESSION] = lastingSession;
   const requests = [];
   const fetch = vi.fn(async (url, opts = {}) => {
     const method = (opts.method || "GET").toUpperCase();
