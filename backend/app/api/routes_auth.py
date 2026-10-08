@@ -1,10 +1,17 @@
 """
-Auth routes: sign in, sign out, and "am I still signed in?".
+Auth routes: sign in, sign out, and "am I still signed in?" - for the
+console, and for the portal's administrators (verify).
 
-A sign-in starts a server-side session (app/accounts/sessions.py); its token
-travels only in the httpOnly session cookie - the answer carries the profile
-and the time the session ends at the latest, never the token. Signing out
-ends the session on the server. See app/api/security.py's module docstring.
+A console sign-in starts a server-side session (app/accounts/sessions.py);
+its token travels only in the httpOnly session cookie - the answer carries
+the profile and the time the session ends at the latest, never the token.
+Signing out ends the session on the server. See app/api/security.py's module
+docstring.
+
+The portal's admin sign-in (Phase 6a-1, Gate 1 Q5 A) never touches the
+console session: /verify checks the password exactly as /login does and
+starts a PORTAL ADMIN session, whose token goes to the portal server only;
+the portal re-checks it (/portal-session) and ends it (/portal-session/logout).
 """
 
 from __future__ import annotations
@@ -26,6 +33,7 @@ from app.api.security import (
     client_ip,
     csrf_value,
     get_current_user,
+    get_portal_admin,
     get_session_user,
     hash_password,
     oauth2_scheme,
@@ -48,10 +56,9 @@ def _profile(role, tenant_id, email, department_scope, session: m.AuthSession) -
             "signed_in_until": as_utc(session.expires_at).isoformat()}
 
 
-@router.post("/login")
-def login(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends(),
-          db: Session = Depends(get_db)):
-    """OAuth2 password form. `username` is the user's email (any case)."""
+def _check_password(db: Session, form: OAuth2PasswordRequestForm) -> m.User:
+    """The account these credentials open, or 401. `username` is the user's
+    email (any case)."""
     email = form.username.strip().lower()
     user = db.query(m.User).filter(func.lower(m.User.email) == email).first()
     # Only an ACTIVE account with a password can sign in. Every other case -
@@ -65,6 +72,14 @@ def login(request: Request, response: Response, form: OAuth2PasswordRequestForm 
     typed = normalise(form.password) if len(form.password) <= 4 * MAX_LENGTH else ""
     if not verify_password(typed, stored) or not usable or not typed:
         raise HTTPException(401, "incorrect email or password")
+    return user
+
+
+@router.post("/login")
+def login(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends(),
+          db: Session = Depends(get_db)):
+    """OAuth2 password form - the console's sign-in."""
+    user = _check_password(db, form)
     token, session = sessions.issue(db, user.id, m.SessionApp.console, ip=client_ip(request),
                                     ua=request.headers.get("user-agent"))
     db.commit()
@@ -111,3 +126,49 @@ def keepalive(user: CurrentUser = Depends(get_current_user)):
     """"Still there?" - yes: the request counts as activity (the idle half
     hour starts again); the 8-hour end stays where it is."""
     return _session_answer(user)
+
+
+# --- the portal's administrators (called by the portal SERVER) ----------------
+def _portal_answer(user_id, role, tenant_id, email, department_scope,
+                   session: m.AuthSession) -> dict:
+    return {"user_id": user_id, **_profile(role, tenant_id, email, department_scope, session)}
+
+
+@router.post("/verify")
+def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
+           db: Session = Depends(get_db)):
+    """The portal's admin sign-in: the same check (and answer, and cost) as
+    /login, then a PORTAL ADMIN session - never a console one, so it never
+    signs anyone out of the console. Its token is in the answer for the
+    portal server to keep; no cookie is set."""
+    user = _check_password(db, form)
+    token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin,
+                                    ip=client_ip(request), ua=request.headers.get("user-agent"))
+    db.commit()
+    return {**_portal_answer(user.id, user.role, user.tenant_id, user.email,
+                             user.department_scope, session), "session_token": token}
+
+
+@router.get("/portal-session")
+def portal_session(user: CurrentUser = Depends(get_portal_admin)):
+    """The portal re-checks its admin's session (Bearer = that session's
+    token): who, and until when; 401 with why once it has ended. Counts as
+    the admin's activity."""
+    out = _portal_answer(user.id, user.role, user.tenant_id, user.email,
+                         user.department_scope, user.session)
+    out["idle_until"] = (as_utc(user.session.last_seen_at) + sessions.IDLE).isoformat()
+    return out
+
+
+@router.post("/portal-session/logout")
+def portal_logout(header_token: Optional[str] = Depends(oauth2_scheme),
+                  db: Session = Depends(get_db)):
+    """The portal signs its admin out here too. Idempotent."""
+    try:
+        session = sessions.find(db, header_token, m.SessionApp.portal_admin)
+    except sessions.Ended:
+        session = None
+    if session is not None:
+        sessions.revoke(db, session.id, sessions.SIGNED_OUT)
+        db.commit()
+    return {"status": "logged_out"}

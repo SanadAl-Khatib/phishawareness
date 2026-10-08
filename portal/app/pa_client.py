@@ -95,17 +95,21 @@ def resolve_conn(db) -> PAConn:
 
 def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> dict:
     """Verify a human admin's PhishAwareness credentials (delegated login).
-    This is unrelated to the service token above: it's a one-off check
-    against PhishAwareness's own /auth/login, used only to authenticate an
-    admin into the PORTAL's admin UI for their interactive session. Neither
-    the password nor a resulting PhishAwareness token is ever persisted.
+    This is unrelated to the service token above: it's a check against
+    PhishAwareness's /auth/verify, used only to authenticate an admin into
+    the PORTAL's admin UI. /auth/verify (Phase 6a-1) checks the password
+    exactly as the console's sign-in does but starts a PORTAL ADMIN session
+    there - never a console one, which (newest sign-in wins) would sign the
+    admin out of the console. The answer carries that session's token
+    (`session_token`) for the portal's own admin session (Phase 6a-2). The
+    password is never persisted.
 
     `base_url` must come from server-side configuration, never from the
     request (audit C1). Failures are logged here in full and raised with
     generic messages (audit M10): the caller is anonymous, and echoing the
     address or the connection error would turn the login into a network
     probe. Raises PAError for rejected credentials, PAUnavailable otherwise."""
-    url = f"{base_url.rstrip('/')}/api/v1/auth/login"
+    url = f"{base_url.rstrip('/')}/api/v1/auth/verify"
     try:
         r = httpx.post(url, data={"username": email, "password": password},
                        timeout=10.0, verify=verify_tls)

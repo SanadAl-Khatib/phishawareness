@@ -85,9 +85,11 @@ def test_req_rejects_unconfigured_connection():
 
 
 def test_login_verify_unaffected_by_service_token_change(monkeypatch):
-    """login_verify() is the separate, human delegated-login concern and
-    must keep POSTing email/password to /auth/login regardless of the
-    service-token rework."""
+    """login_verify() is the separate, human delegated-login concern: it
+    POSTs email/password to the backend's /auth/verify (Phase 6a-1), which
+    checks them as the console's sign-in does but starts a PORTAL admin
+    session - /auth/login would start a CONSOLE session and (newest sign-in
+    wins) sign the admin out of the console."""
     captured = {}
 
     def fake_post(url, data=None, timeout=None, verify=None):
@@ -99,7 +101,7 @@ def test_login_verify_unaffected_by_service_token_change(monkeypatch):
 
     out = pa.login_verify("https://pa.example", "admin@acme.test", "hunter2")
     assert out["role"] == "operator"
-    assert captured["url"] == "https://pa.example/api/v1/auth/login"
+    assert captured["url"] == "https://pa.example/api/v1/auth/verify"
     assert captured["data"] == {"username": "admin@acme.test", "password": "hunter2"}
 
 

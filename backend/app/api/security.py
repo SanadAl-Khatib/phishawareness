@@ -246,6 +246,28 @@ def get_session_user(request: Request, header_token: Optional[str] = Depends(oau
     return _authenticate(request, header_token, db, touch=False)
 
 
+def get_portal_admin(header_token: Optional[str] = Depends(oauth2_scheme),
+                     db: Session = Depends(get_db)) -> CurrentUser:
+    """The portal admin session the PORTAL SERVER presents (Phase 6a-1, Gate 1
+    Q5 A): its own token as Bearer, never a cookie - no browser ever holds it.
+    The portal re-checks its admin's session here; that counts as the
+    admin's activity. Ended -> 401 with why, as for the console."""
+    if not header_token:
+        raise SessionEnded(sessions.SIGNED_OUT)
+    try:
+        row = sessions.find(db, header_token, m.SessionApp.portal_admin)
+    except sessions.Ended as ended:
+        raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session)) from None
+    audit_context.note_session(row.id)
+    account = db.get(m.User, row.user_id)
+    if account is None or account.status != m.UserStatus.active:
+        raise SessionEnded(sessions.REMOVED)
+    sessions.touch(row)
+    return CurrentUser({"sub": account.id, "email": account.email, "role": account.role.value,
+                        "tenant_id": account.tenant_id, "dept": account.department_scope},
+                       session=row)
+
+
 def require_roles(*roles: str):
     """Dependency factory: allow only the given roles (super_admin always ok)."""
     allowed = set(roles) | {"super_admin"}

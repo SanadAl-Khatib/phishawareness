@@ -88,9 +88,11 @@ class FakePA:
         return {"ok": True, "employees": len(self.emps)}
 
     def login_verify(self, base, email, password, verify=True):
-        # an organisation admin: operators may not configure the portal (H6)
-        return {"role": "org_admin", "tenant_id": "T1", "email": email,
-                "access_token": "fake"}
+        # an organisation admin: operators may not configure the portal (H6);
+        # the shape of the backend's /auth/verify answer (Phase 6a-1)
+        return {"user_id": "U1", "role": "org_admin", "tenant_id": "T1", "email": email,
+                "department_scope": None, "session_token": "pas_" + "f" * 43,
+                "signed_in_until": "2099-01-01T00:00:00+00:00"}
 
     # test-only mutation
     def set_state(self, email, hrs, band=None, campaigns=None):
