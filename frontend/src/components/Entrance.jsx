@@ -5,6 +5,7 @@ import AuthCard from "./AuthCard.jsx";
 import ForgotPassword from "./ForgotPassword.jsx";
 import Login from "./Login.jsx";
 import Setup from "./Setup.jsx";
+import SignedOut from "./SignedOut.jsx";
 
 // Everything a signed-out visitor can reach. On arrival the server says
 // whether it still needs first-run setup (or a recovery is open): then the
@@ -13,10 +14,13 @@ import Setup from "./Setup.jsx";
 // install must not end on a sign-in nobody can pass (review FX7).
 // "Forgot password?" hangs off sign-in; the typed address travels between
 // the screens. `arrival` ({email, notice}): an account link was just used -
-// straight to sign-in with that address.
-export default function Entrance({ onSession, arrival = null }) {
-  const [mode, setMode] = useState(arrival ? "signin" : "checking");
-  const [email, setEmail] = useState(arrival?.email || "");
+// straight to sign-in with that address. `ended` ({code, detail, where,
+// email}): the server ended the session - first say why (SignedOut); "Sign
+// in again" then asks the server as a first visit does (a recovery may need
+// setup again).
+export default function Entrance({ onSession, arrival = null, ended = null }) {
+  const [mode, setMode] = useState(arrival ? "signin" : ended ? "ended" : "checking");
+  const [email, setEmail] = useState(arrival?.email || ended?.email || "");
   const [notice, setNotice] = useState(arrival?.notice || "");
   const [checkErr, setCheckErr] = useState("");
   const latest = useLatest();
@@ -32,7 +36,9 @@ export default function Entrance({ onSession, arrival = null }) {
         setMode("unchecked");
       });
   }, [latest]);
-  useEffect(() => { if (!arrival) check(); }, [arrival, check]);
+  // asked on arrival - not while a signed-out screen shows (its answer would replace it)
+  const startHere = !arrival && !ended;
+  useEffect(() => { if (startHere) check(); }, [startHere, check]);
 
   function show(next, address = email, note = "") {
     setEmail(address);
@@ -41,6 +47,9 @@ export default function Entrance({ onSession, arrival = null }) {
   }
 
   // distinct titles: each change takes the focus to the new heading (AuthCard)
+  if (mode === "ended") {
+    return <SignedOut reason={ended} onSignIn={check} onForgot={() => show("forgot")} />;
+  }
   if (mode === "checking") {
     return (
       <AuthCard title="Checking the server">

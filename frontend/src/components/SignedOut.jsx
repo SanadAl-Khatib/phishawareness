@@ -1,0 +1,48 @@
+import React, { useEffect, useState } from "react";
+import { localDateTime } from "../time.js";
+import AuthCard from "./AuthCard.jsx";
+
+// The screen after the server ended a session (Phase 6a-1): why - in the
+// server's words where it gave them - and sign-in one action away.
+// `reason`: api.js endedReason {code, detail, where}.
+const SCREENS = {
+  signed_out: ["You are signed out", "You are signed out. Sign in to continue."],
+  idle: ["Signed out after inactivity", "You were signed out after a while without activity. Sign in again."],
+  expired: ["Your sign-in has ended", "You were signed out because a sign-in lasts a limited time. Sign in again."],
+  signed_in_elsewhere: ["Signed in somewhere else", ""],
+  password_changed: ["Your password was changed",
+                     "You were signed out because this account's password was changed."],
+  access_changed: ["Your access was changed", "You were signed out because this account's access was changed."],
+  removed: ["Account disabled or removed", "You were signed out because this account was disabled or removed."],
+};
+
+// The newer sign-in, as far as the server knows it: when (local time), from
+// which browser family and which network - nothing made up.
+function elsewhere(where) {
+  if (!where) return "This account signed in somewhere else, so it was signed out here.";
+  const at = localDateTime(where.at);
+  const network = where.network ? ` (network ${where.network})` : "";
+  return `This account signed in again${at ? ` at ${at}` : ""} from ${where.browser || "another browser"}`
+         + `${network}, so it was signed out here.`;
+}
+
+export default function SignedOut({ reason, onSignIn, onForgot }) {
+  const code = SCREENS[reason.code] ? reason.code : "signed_out";
+  const [title, said] = SCREENS[code];
+  const other = code === "signed_in_elsewhere";
+  const text = other ? `${elsewhere(reason.where)} If that wasn't you, reset your password.`
+                     : reason.detail || said;
+  // filled after the screen is up: a live region announces what APPEARS in it
+  const [shownText, setShownText] = useState("");
+  useEffect(() => { setShownText(text); }, [text]);
+
+  return (
+    <AuthCard title={title}>
+      <div role="status" className={shownText ? "banner banner-info flush" : undefined}>{shownText}</div>
+      <button type="button" className="primary-btn" onClick={onSignIn}>Sign in again</button>
+      {other && (
+        <button type="button" className="link-btn" onClick={onForgot}>Reset your password</button>
+      )}
+    </AuthCard>
+  );
+}

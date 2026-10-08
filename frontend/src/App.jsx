@@ -32,6 +32,7 @@ export default function App({ initialLink = null }) {
   const [session, setSess] = useState(getSession());
   const [link, setLink] = useState(initialLink);
   const [arrival, setArrival] = useState(null);   // {email, notice} after a link was used
+  const [ended, setEnded] = useState(null);       // {code, detail, where, email}: the server ended the session
   const [orgId, setOrgId] = useState(rememberedOrg);
   const [orgs, setOrgs] = useState(null);         // the super admin's organisations
   const [orgsErr, setOrgsErr] = useState("");
@@ -47,6 +48,8 @@ export default function App({ initialLink = null }) {
   const latestOrgs = useLatest();
   const shownLink = useRef(link);     // the link page on screen now (read after an await)
   shownLink.current = link;
+  const signedIn = useRef(session);   // the account on screen now (read by the 401 listener)
+  signedIn.current = session;
   // Moves on with every change of account or organisation: a Recompute or
   // Export still running for the last one then lands nowhere (review FX5).
   const scope = useRef(0);
@@ -74,6 +77,7 @@ export default function App({ initialLink = null }) {
     setSession(s);
     setSess(s);
     setArrival(null);
+    setEnded(null);
     setOrgs(null);
     setSampleOff(false);
     setTab("overview");
@@ -133,12 +137,17 @@ export default function App({ initialLink = null }) {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  // If any API call reports the token expired, return to the login screen.
+  // The server ended the session (api.js: a 401, with why): the signed-out
+  // screen says so. While signing out - or once signed out - a late 401 says
+  // nothing new: the person asked for it.
   useEffect(() => {
-    const onExpire = () => {
+    const onExpire = (e) => {
+      const was = signedIn.current;
+      if (!was) return;
       setSess(null);
       setSelected(null);
       setNotice("");
+      setEnded({ ...(e.detail || { code: "signed_out", detail: "", where: null }), email: was.email || "" });
     };
     window.addEventListener("phish-unauthorized", onExpire);
     return () => window.removeEventListener("phish-unauthorized", onExpire);
@@ -156,7 +165,7 @@ export default function App({ initialLink = null }) {
     // nothing checked, typed or on its way for the previous one carries over
     return <AccountLink key={link} token={link} onDone={linkDone} onCancel={() => setLink(null)} />;
   }
-  if (!session) return <Entrance onSession={handleSession} arrival={arrival} />;
+  if (!session) return <Entrance onSession={handleSession} arrival={arrival} ended={ended} />;
   // The server refuses every request of a department viewer without a
   // department (fail closed, 5b-1) - say why instead of a screen of refusals.
   if (session.role === "dept_viewer" && !session.department_scope) {
