@@ -1,0 +1,246 @@
+"""Server-side sign-in sessions (Phase 6a-1; audit H1; decision "Sessions").
+
+* A sign-in gets a token - "pas_" + 256 random bits - that lives only in the
+  browser's httpOnly cookie. The database keeps HMAC-SHA256(SECRET_KEY,
+  token): a copy of the database signs no one in, and a new SECRET_KEY ends
+  every session (no stored hash matches any more).
+* A session ends IDLE after its last request and ABSOLUTE after the sign-in,
+  however busy it is - or when it is revoked: signed out, replaced by a newer
+  sign-in of the same person to the same app, or ended because the account
+  changed (password, access, removed).
+* last_seen_at is written at most once per TOUCH_EVERY, on its own short
+  connection (never the request's), waiting at most TOUCH_WAIT_MS for the
+  database: a touch that cannot be written is logged and the request goes
+  on. So a session may end up to TOUCH_EVERY before IDLE after its last
+  request - never later.
+* A person has at most ONE active, unrevoked session per app (the partial
+  unique index on auth_sessions): issue() ends the earlier one first - the
+  newest sign-in wins.
+* Every way a token can be unusable that its owner did not cause -
+  malformed, unknown (a new SECRET_KEY), another app's, a sign-in not
+  finished - is the same "signed_out"; the reasons the owner should hear
+  (idle, expired, signed in elsewhere, password changed, ...) are Ended.code.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import ipaddress
+import re
+import secrets
+import uuid
+from collections.abc import Iterable
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
+
+from app.config import settings
+from app.db import models as m
+from app.logging_config import get_logger
+from app.timeutil import as_utc
+
+log = get_logger(__name__)
+
+PREFIX = "pas_"
+IDLE = timedelta(minutes=30)
+ABSOLUTE = timedelta(hours=8)
+TOUCH_EVERY = timedelta(minutes=1)
+TOUCH_WAIT_MS = 500
+UA_MAX = 300
+_TOKEN = re.compile(r"pas_[A-Za-z0-9_-]{43}")       # PREFIX + secrets.token_urlsafe(32)
+
+# why a session ended - the 401's "code" (app/api/security.py)
+SIGNED_OUT = "signed_out"
+IDLE_OUT = "idle"
+EXPIRED = "expired"
+SIGNED_IN_ELSEWHERE = "signed_in_elsewhere"
+PASSWORD_CHANGED = "password_changed"
+ACCESS_CHANGED = "access_changed"
+REMOVED = "removed"
+
+ACTIVE_ONLY = (m.SessionStage.active,)
+
+
+class Ended(Exception):
+    """The session cannot be used; `code` says why. `session` is the ended
+    row when there is one (an unknown token has none)."""
+
+    def __init__(self, code: str, session: m.AuthSession | None = None):
+        super().__init__(code)
+        self.code = code
+        self.session = session
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def hash_token(token: str) -> str:
+    return hmac.new(settings.SECRET_KEY.encode("utf-8"), token.encode("ascii"),
+                    hashlib.sha256).hexdigest()
+
+
+def _ran_out(row: m.AuthSession, now: datetime) -> str | None:
+    """EXPIRED / IDLE_OUT when the session's time is up at `now`, else None."""
+    if now >= as_utc(row.expires_at):
+        return EXPIRED
+    if now >= as_utc(row.last_seen_at) + IDLE:
+        return IDLE_OUT
+    return None
+
+
+def _short(value, limit: int) -> str | None:
+    return value[:limit] if isinstance(value, str) and value else None
+
+
+def issue(db: Session, user_id: str, app: m.SessionApp, *,
+          stage: m.SessionStage = m.SessionStage.active, ip: str | None = None,
+          ua: str | None = None, now: datetime | None = None) -> tuple[str, m.AuthSession]:
+    """A new session for `user_id` in `app`; returns (raw token, row), flushed
+    in the caller's transaction. The raw token goes into the cookie and
+    nowhere else - never log it or store it. An ACTIVE session first ends the
+    person's earlier active ones of this app: SIGNED_IN_ELSEWHERE (pointing at
+    the new one), or IDLE_OUT / EXPIRED when they had already run out."""
+    app, stage, now = m.SessionApp(app), m.SessionStage(stage), now or _now()
+    token = PREFIX + secrets.token_urlsafe(32)
+    row = m.AuthSession(
+        id=str(uuid.uuid4()), user_id=user_id, app=app, stage=stage,
+        token_hash=hash_token(token), created_at=now, last_seen_at=now,
+        expires_at=now + ABSOLUTE, ip=_short(ip, 45), ua=_short(ua, UA_MAX),
+        ua_family=ua_family(ua), ip_prefix=ip_prefix(ip))
+    if stage == m.SessionStage.active:
+        _end_earlier(db, user_id, app, row.id, now)
+    db.add(row)
+    db.flush()
+    return token, row
+
+
+def _end_earlier(db: Session, user_id: str, app: m.SessionApp, new_id: str,
+                 now: datetime) -> None:
+    earlier = db.execute(select(m.AuthSession).where(
+        m.AuthSession.user_id == user_id, m.AuthSession.app == app,
+        m.AuthSession.stage == m.SessionStage.active, m.AuthSession.revoked_at.is_(None))
+    ).scalars().all()
+    for old in earlier:
+        ran_out = _ran_out(old, now)
+        old.revoked_at = now
+        old.revoked_reason = ran_out or SIGNED_IN_ELSEWHERE
+        old.replaced_by = None if ran_out else new_id
+    db.flush()          # before the new row: the one-active-session index
+
+
+def find(db: Session, token, app: m.SessionApp, *, now: datetime | None = None,
+         stages: Iterable[m.SessionStage] = ACTIVE_ONLY) -> m.AuthSession:
+    """The usable session for `token` in `app`; raises Ended otherwise. Only
+    a session in one of `stages` counts (by default: fully signed in)."""
+    if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+        raise Ended(SIGNED_OUT)
+    row = db.execute(select(m.AuthSession)
+                     .where(m.AuthSession.token_hash == hash_token(token))
+                     .execution_options(populate_existing=True)).scalar_one_or_none()
+    if row is None or row.app != m.SessionApp(app) or row.stage not in tuple(stages):
+        raise Ended(SIGNED_OUT)
+    if row.revoked_at is not None:
+        raise Ended(row.revoked_reason or SIGNED_OUT, row)
+    ran_out = _ran_out(row, now or _now())
+    if ran_out:
+        raise Ended(ran_out, row)
+    return row
+
+
+def touch(row: m.AuthSession, *, now: datetime | None = None) -> bool:
+    """Note a request on the session - at most once per TOUCH_EVERY, on its
+    own short connection. True when written. A database that is busy or
+    failing is logged, never raised: the request goes on."""
+    from app.db import base
+    now = now or _now()
+    if now - as_utc(row.last_seen_at) < TOUCH_EVERY:
+        return False
+    try:
+        with base.engine.connect() as conn:
+            restore = base.short_lock_wait(conn, TOUCH_WAIT_MS)
+            try:
+                conn.execute(update(m.AuthSession)
+                             .where(m.AuthSession.id == row.id, m.AuthSession.last_seen_at < now)
+                             .values(last_seen_at=now))
+                conn.commit()
+            finally:
+                restore()
+    except SQLAlchemyError as exc:
+        log.warning("session %s: its last seen time could not be written (%s: %s) - the "
+                    "request goes on", row.id, type(exc).__name__, getattr(exc, "orig", exc))
+        return False
+    set_committed_value(row, "last_seen_at", now)       # the caller's row, not a change
+    return True
+
+
+def revoke(db: Session, session_id: str, reason: str, *, now: datetime | None = None) -> bool:
+    """End one session (in the caller's transaction); False if it had ended."""
+    result = db.execute(
+        update(m.AuthSession)
+        .where(m.AuthSession.id == session_id, m.AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now or _now(), revoked_reason=reason)
+        .execution_options(synchronize_session=False))
+    return result.rowcount == 1
+
+
+def revoke_all(db: Session, user_id: str, reason: str, *, app: m.SessionApp | None = None,
+               now: datetime | None = None) -> int:
+    """End every session of `user_id` (of one app, or all) in the caller's
+    transaction - so they end together with the change that caused it;
+    returns how many."""
+    stmt = update(m.AuthSession).where(m.AuthSession.user_id == user_id,
+                                       m.AuthSession.revoked_at.is_(None))
+    if app is not None:
+        stmt = stmt.where(m.AuthSession.app == m.SessionApp(app))
+    result = db.execute(stmt.values(revoked_at=now or _now(), revoked_reason=reason)
+                        .execution_options(synchronize_session=False))
+    return result.rowcount
+
+
+# --- where a session was signed in from (shown to its owner; Phase 7) ---------
+def ip_prefix(ip) -> str | None:
+    """The network, never a place: the /24 of an IPv4 address, the /48 of an
+    IPv6 one (no GeoIP - decision "New-device alerts")."""
+    if not isinstance(ip, str):
+        return None
+    try:
+        addr = ipaddress.ip_address(ip.strip())
+    except ValueError:
+        return None
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    bits = 24 if addr.version == 4 else 48
+    return str(ipaddress.ip_network(f"{addr}/{bits}", strict=False))
+
+
+# order matters: Edge and Opera also say Chrome; Chrome also says Safari;
+# iOS also says Mac OS X; Android and ChromeOS also say Linux
+_BROWSERS = (("Edge", re.compile(r"\bEdg(?:e|A|iOS)?/")),
+             ("Opera", re.compile(r"\bOPR/|\bOpera\b")),
+             ("Samsung Internet", re.compile(r"\bSamsungBrowser/")),
+             ("Firefox", re.compile(r"\bFirefox/|\bFxiOS/")),
+             ("Chrome", re.compile(r"\bChrome/|\bCriOS/")),
+             ("Safari", re.compile(r"\bVersion/[\d.]+.*\bSafari/")))
+_SYSTEMS = (("iOS", re.compile(r"\b(?:iPhone|iPad|iPod)\b")),
+            ("Android", re.compile(r"\bAndroid\b")),
+            ("ChromeOS", re.compile(r"\bCrOS\b")),
+            ("Windows", re.compile(r"\bWindows\b")),
+            ("macOS", re.compile(r"\bMac OS X\b|\bMacintosh\b")),
+            ("Linux", re.compile(r"\bLinux\b")))
+
+
+def ua_family(ua) -> str | None:
+    """"Firefox on Windows" - the browser and system families only, never
+    versions or anything that could fingerprint a device."""
+    if not isinstance(ua, str) or not ua.strip():
+        return None
+    ua = ua[:512]
+    browser = next((name for name, rx in _BROWSERS if rx.search(ua)), None)
+    if browser is None:
+        return "Unknown browser"
+    system = next((name for name, rx in _SYSTEMS if rx.search(ua)), None)
+    return f"{browser} on {system}" if system else browser

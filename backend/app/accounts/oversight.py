@@ -97,7 +97,7 @@ def _record(account_id: str, account_email: str, tenant_id: str, now: datetime):
     row still within WINDOW; else writes one and returns `now`."""
     from app.db import base
     with base.engine.connect() as conn:
-        restore = _short_wait(conn)
+        restore = base.short_lock_wait(conn, BUSY_WAIT_MS)
         try:
             if conn.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id)).first() is None:
                 return None
@@ -124,15 +124,3 @@ def _insert(conn, account_id: str, account_email: str, tenant_id: str, now: date
     conn.execute(insert(m.AuditLog).values(
         tenant_id=tenant_id, actor=account_email, action=OPENED,
         detail={"super_admin_id": account_id}, created_at=now))
-
-
-def _short_wait(conn):
-    """Wait at most BUSY_WAIT_MS for the write lock on this connection; returns
-    the function that puts the connection's own setting back."""
-    if conn.dialect.name == "sqlite":
-        before = int(conn.exec_driver_sql("PRAGMA busy_timeout").scalar())
-        conn.exec_driver_sql(f"PRAGMA busy_timeout = {BUSY_WAIT_MS}")
-        return lambda: conn.exec_driver_sql(f"PRAGMA busy_timeout = {before}")
-    if conn.dialect.name == "postgresql":
-        conn.exec_driver_sql(f"SET LOCAL lock_timeout = '{BUSY_WAIT_MS}ms'")   # ends with the txn
-    return lambda: None

@@ -53,6 +53,20 @@ def engine_options(url: str) -> dict:
             "hide_parameters": hide}
 
 
+def short_lock_wait(conn, ms: int):
+    """Wait at most `ms` for the database's write lock on this connection
+    (a side write that must not queue behind a directory sync or roster
+    import); returns the function that puts the connection's own setting
+    back. Postgres: for the current transaction only."""
+    if conn.dialect.name == "sqlite":
+        before = int(conn.exec_driver_sql("PRAGMA busy_timeout").scalar())
+        conn.exec_driver_sql(f"PRAGMA busy_timeout = {int(ms)}")
+        return lambda: conn.exec_driver_sql(f"PRAGMA busy_timeout = {before}")
+    if conn.dialect.name == "postgresql":
+        conn.exec_driver_sql(f"SET LOCAL lock_timeout = '{int(ms)}ms'")   # ends with the txn
+    return lambda: None
+
+
 engine = create_engine(settings.DATABASE_URL, **engine_options(settings.DATABASE_URL))
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
