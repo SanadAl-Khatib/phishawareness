@@ -53,16 +53,23 @@ def make_user(tenant_id: str | None, role: str = "org_admin", *,
             "department_scope": department_scope}
 
 
-def login(client, user: dict) -> str:
-    """Sign `user` in through POST /auth/login; returns the bearer token.
-    (The response also sets the session cookies on `client`, as before.)"""
-    return login_with(client, user["email"], user["password"])
-
-
-def login_with(client, email: str, password: str) -> str:
+def session_for(client, email: str, password: str) -> str:
+    """Sign in through the real POST /auth/login; returns the credential a test
+    sends as `Authorization: Bearer`. The ONE place the tests know what a
+    sign-in hands back (Phase 6 changes it - only this function follows).
+    The response also sets the session cookies on `client`."""
     r = client.post("/api/v1/auth/login", data={"username": email, "password": password})
     assert r.status_code == 200, r.text
     return r.json()["access_token"]
+
+
+def login(client, user: dict) -> str:
+    """Sign `user` in: the bearer token (see session_for)."""
+    return session_for(client, user["email"], user["password"])
+
+
+def login_with(client, email: str, password: str) -> str:
+    return session_for(client, email, password)
 
 
 def token_for(client, tenant_id: str | None, role: str = "org_admin", **kw) -> str:
@@ -92,16 +99,12 @@ def link_token(message: dict) -> str:
 
 def seed_headers() -> dict:
     """An Authorization header for the dev-only sample-data seed, which only a
-    super administrator may use (Phase 5b-1). The token is made directly - no
-    sign-in request, so no session cookie is left on anyone's test client."""
-    from app.api.security import create_access_token
-    user = make_user(None, "super_admin")
-    s = base.SessionLocal()
-    try:
-        token = create_access_token(s.get(m.User, user["id"]))
-    finally:
-        s.close()
-    return {"Authorization": f"Bearer {token}"}
+    super administrator may use (Phase 5b-1). Signed in on a throwaway client,
+    so no session cookie is left on anyone's test client."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    return {"Authorization": f"Bearer {login(TestClient(app), make_user(None, 'super_admin'))}"}
 
 
 @contextmanager

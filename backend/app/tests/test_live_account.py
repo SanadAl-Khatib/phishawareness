@@ -21,7 +21,7 @@ from app.accounts import setup  # noqa: E402
 from app.api.security import get_current_user  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import link_token, login, make_user, sent_mail  # noqa: E402
+from app.tests.accounts import link_token, login, login_with, make_user, sent_mail  # noqa: E402
 
 
 @pytest.fixture
@@ -102,8 +102,7 @@ def test_a_recovery_shuts_the_replaced_super_admin_out(client, tenant, capsys):
     client.post("/api/v1/account/link/complete",
                 json={"token": link_token(sent_mail("lost@pa.test")[0]),
                       "password": "violet-harbor-ceramic-47"})
-    old = {"Authorization": "Bearer " + client.post("/api/v1/auth/login", data={
-        "username": "lost@pa.test", "password": "violet-harbor-ceramic-47"}).json()["access_token"]}
+    old = {"Authorization": "Bearer " + login_with(client, "lost@pa.test", "violet-harbor-ceramic-47")}
     assert client.get(_users_url(tenant), headers=old).status_code == 200
     admin_recovery.main([])
     code, = _CODE.findall(capsys.readouterr().out)
