@@ -519,6 +519,30 @@ class AuthSession(Base):
     replaced_by: Mapped[str | None] = mapped_column(String(36))   # the session that won
 
 
+class ServiceToken(Base):
+    """What a script signs in with (Phase 6a-1; Gate 1 Q4) - never a person's
+    session. One organisation, named scopes, a fixed expiry. The raw token
+    ("pa_svc_" + 256 random bits) is shown once; the database keeps its
+    SHA-256, so a copy of the database opens nothing (and a new SECRET_KEY
+    does not stop the organisation's scripts). app/accounts/service_tokens.py"""
+    __tablename__ = "service_tokens"
+    __table_args__ = (
+        Index("uq_service_tokens_token_hash", "token_hash", unique=True),
+        Index("ix_service_tokens_tenant_id", "tenant_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    scopes: Mapped[list] = mapped_column(JSON, nullable=False)
+    created_by: Mapped[str | None] = mapped_column(String(200))    # actor, like AuditLog.actor
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
 # --- audit log (guardrail) ----------------------------------------------
 AUDIT_TENANT_FK = "fk_audit_log_tenant_id_tenants"
 

@@ -19,8 +19,10 @@ session, so no other value, and no other session's, passes.
 The same session token is accepted as `Authorization: Bearer` (the tests; a
 client holding its own session): such a request is never subject to the
 CSRF check - a page on another site cannot set that header without a CORS
-grant. Scripts use service tokens, never a person's session. An ended
-session answers 401 {"detail": <one sentence>, "code": <why>} (main.py).
+grant. Scripts use service tokens (app/accounts/service_tokens.py), never a
+person's session: a service token opens only the endpoints of its scopes
+(require_roles_or_scope), and anything meant for people refuses it (403). An
+ended session answers 401 {"detail": <one sentence>, "code": <why>} (main.py).
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.accounts import sessions
+from app.accounts import service_tokens, sessions
 from app.api import audit_context
 from app.api.csrf import verify_csrf
 from app.config import settings
@@ -69,6 +71,10 @@ ENDED_SENTENCES = {
     sessions.ACCESS_CHANGED: "You were signed out because this account's access was changed.",
     sessions.REMOVED: "You were signed out because this account was disabled or removed.",
 }
+
+
+SERVICE_TOKEN_REFUSED = ("A service token cannot be used here - it opens only the endpoints "
+                         "of its scopes.")
 
 
 class SessionEnded(HTTPException):
@@ -201,6 +207,8 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
     token, by_cookie = presented_token(request, header_token)
     if not token:
         raise SessionEnded(sessions.SIGNED_OUT)
+    if not by_cookie and service_tokens.looks_like(token):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, SERVICE_TOKEN_REFUSED)
     try:
         row = sessions.find(db, token, m.SessionApp.console)
     except sessions.Ended as ended:
@@ -279,6 +287,44 @@ def require_roles(*roles: str):
         return user
 
     return _dep
+
+
+def require_roles_or_scope(scope: str, *roles: str):
+    """People with `roles` (super_admin always) - or a script's service token
+    of the organisation in the path that holds `scope` (Phase 6a-1, Gate 1
+    Q4). The audit log names such a request's actor "service:<name>"."""
+    if scope not in service_tokens.SCOPES:
+        raise ValueError(f"unknown service token scope {scope!r}")
+    allowed = set(roles) | {"super_admin"}
+
+    def _dep(request: Request, header_token: Optional[str] = Depends(oauth2_scheme),
+             db: Session = Depends(get_db)) -> CurrentUser:
+        if service_tokens.looks_like(header_token):
+            return _service(request, header_token, db, scope)
+        user = _authenticate(request, header_token, db, touch=True)
+        if user.role not in allowed:
+            raise HTTPException(status.HTTP_403_FORBIDDEN,
+                                f"role '{user.role}' not permitted here")
+        return user
+
+    return _dep
+
+
+def _service(request: Request, token: str, db: Session, scope: str) -> CurrentUser:
+    try:
+        row = service_tokens.find(db, token)
+    except service_tokens.Refused as refused:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(refused),
+                            headers={"WWW-Authenticate": "Bearer"}) from None
+    if request.path_params.get("tenant_id") != row.tenant_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "This service token belongs to another organisation.")
+    if scope not in (row.scopes or []):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            f"This service token may not do this - it needs the {scope} scope.")
+    service_tokens.touch(row)
+    return CurrentUser({"sub": row.id, "email": f"service:{row.name}", "role": "service",
+                        "tenant_id": row.tenant_id, "dept": None, "kind": "service"})
 
 
 def enforce_tenant(user: CurrentUser, tenant_id: str):

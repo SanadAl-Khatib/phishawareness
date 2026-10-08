@@ -461,6 +461,7 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.one_active_session_per_person_per_app,
     cases.sessions_go_with_their_user_and_audit_rows_keep_theirs,
     cases.the_sessions_downgrade_keeps_the_audit_history,
+    cases.service_tokens_are_unique_and_go_with_their_organisation,
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a

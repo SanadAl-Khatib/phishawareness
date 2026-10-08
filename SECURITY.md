@@ -42,25 +42,22 @@ endpoints actively reject credential-shaped fields.
 
 - **Passwords:** PBKDF2-HMAC-SHA256, 200k rounds, per-user 16-byte salt,
   compared with `hmac.compare_digest` (constant-time). Both services.
-- **Sessions:** stateless JWT (HS256) with a pinned algorithm on decode and a
-  short TTL. Secrets never leave the server. The browser console holds the
-  session in an **httpOnly Secure cookie** (`access_token`) rather than
-  `localStorage` - an XSS payload can no longer read or exfiltrate it.
-  State-changing requests authenticated this way require a matching
-  `X-CSRF-Token` header against a separate, JS-readable `csrf_token` cookie
-  (double-submit pattern, `backend/app/api/csrf.py`); a request carrying its
-  own `Authorization: Bearer` header (API/script clients, per the curl
-  examples in `docs/GoPhish_Integration.md`) skips the CSRF check entirely,
-  since a cross-origin page cannot forge that header without a CORS grant.
-  `POST /auth/logout` clears both cookies. In production both cookies are
-  `SameSite=None` (paired with `Secure`, which `None` requires) rather than
-  `Lax`, because a `Lax` cookie is never attached to a cross-site fetch/XHR
-  at all - only to top-level navigation - which would silently break the
-  documented split-origin deployment (`VITE_API_BASE` on a separate origin
-  from the API, see `CORS_ORIGINS`/`allow_credentials` below) regardless of
-  the CORS grant. This is safe because CSRF is enforced explicitly via the
-  token check above, not relied upon implicitly via `SameSite`. Local dev
-  stays `Lax` (same-origin through the Vite proxy, no HTTPS required).
+- **Sessions (Phase 6a-1):** server-side. A sign-in's random token (256
+  bits) lives only in an **httpOnly** cookie (`pa_session`; `__Host-` prefixed,
+  `Secure`, `SameSite=None` in production - `Lax` in local dev behind the Vite
+  proxy); the database keeps only `HMAC-SHA256(SECRET_KEY, token)`, so a copied
+  database signs no one in and a new `SECRET_KEY` ends every session. A session
+  ends after 30 minutes without a request, 8 hours after sign-in, on sign-out,
+  when the same person signs in again (newest wins, one session per person per
+  app - enforced by a partial unique index; the old browser is told when, from
+  which browser family and network), or when the account's password, role or
+  existence changes; a 401 says which (`{"detail", "code"}`). Cookie-
+  authenticated state changes need the `X-CSRF-Token` value bound to that
+  session (`HMAC(SECRET_KEY, "csrf:" + session id)`, `backend/app/api/csrf.py`).
+  Every audit row records the session id, IP address and browser. Scripts use
+  **service tokens** (per organisation, scoped, SHA-256 stored, shown once,
+  1-year default, revocable) - never a person's session. The portal's admin
+  sign-in uses `/auth/verify`, which starts a separate portal admin session.
 - **AuthZ:** role dependencies (`require_roles`) + per-tenant enforcement +
   department scoping. Destructive actions (delete campaign, delete user) are
   admin-only.

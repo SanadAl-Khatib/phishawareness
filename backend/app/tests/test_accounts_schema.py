@@ -74,6 +74,10 @@ def test_the_sessions_downgrade_keeps_the_audit_history(eng):
     cases.the_sessions_downgrade_keeps_the_audit_history(eng)
 
 
+def test_service_tokens_are_unique_and_go_with_their_organisation(eng):
+    cases.service_tokens_are_unique_and_go_with_their_organisation(eng)
+
+
 def test_the_models_and_the_migration_make_the_same_one_session_rule(eng, tmp_path):
     """`alembic check` compares an index's columns, not its WHERE clause: a
     database built from the models (create_all - tests and tools) must hold

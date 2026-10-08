@@ -20,6 +20,7 @@ from app.db.migrate import alembic_config
 ACCOUNTS = "c5d6e7f8a9b0"
 ADDRESSES = "d6e7f8a9b0c1"
 SESSIONS = "e7f8a9b0c1d2"
+SERVICE_TOKENS = "f8a9b0c1d2e3"
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -281,3 +282,28 @@ def the_sessions_downgrade_keeps_the_audit_history(eng):
         rows = [tuple(r) for r in c.execute(text("SELECT id, tenant_id, action FROM audit_log"))]
         assert rows == [("a1", "t1", "kept")]
     _upgrade(eng, SESSIONS)
+
+
+def service_tokens_are_unique_and_go_with_their_organisation(eng):
+    """Phase 6a-1 (Gate 1 Q4): one row per token hash; an organisation's
+    tokens are deleted with it; the downgrade drops them all."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, SERVICE_TOKENS)
+    row = {"id": "k1", "tenant_id": "t1", "name": "nightly", "token_hash": "a" * 64,
+           "scopes": '["events:write"]', "created_at": _NOW, "expires_at": _NOW}
+    insert = text("INSERT INTO service_tokens (id, tenant_id, name, token_hash, scopes, "
+                  "created_at, expires_at) VALUES (:id, :tenant_id, :name, :token_hash, "
+                  ":scopes, :created_at, :expires_at)")
+    with eng.begin() as c:
+        _add_tenant(c)
+        c.execute(insert, row)
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        c.execute(insert, {**row, "id": "k2"})
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM tenants WHERE id = 't1'"))
+    with eng.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM service_tokens")).scalar() == 0
+    _downgrade(eng, SESSIONS)
+    with eng.connect() as c:
+        assert "service_tokens" not in inspect(c).get_table_names()

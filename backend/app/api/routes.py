@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.api import schemas as s
 from app.api.schemas import _FORBIDDEN_KEYS, EVENT_TYPES
-from app.api.security import CurrentUser, enforce_tenant, require_roles
+from app.api.security import CurrentUser, enforce_tenant, require_roles, require_roles_or_scope
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
@@ -32,6 +32,11 @@ from app.scoring.service import score_tenant_from_db
 from app.synthetic import generate_dataset
 
 router = APIRouter(prefix="/api/v1")
+
+# what scripts may do with a service token of the organisation (Phase 6a-1)
+_EVENTS = require_roles_or_scope("events:write", "org_admin", "operator")
+_RECOMPUTE = require_roles_or_scope("scores:recompute", "org_admin", "operator")
+_LINK = require_roles_or_scope("campaigns:link", "org_admin", "operator")
 
 def _audit(db: Session, tenant_id, actor, action, detail=None):
     db.add(m.AuditLog(tenant_id=tenant_id, actor=actor, action=action, detail=detail))
@@ -109,7 +114,7 @@ def seed_synthetic(req: s.SeedRequest, _dev: None = Depends(_development_only),
 @router.post("/tenants/{tenant_id}/events", response_model=s.IngestResult)
 def ingest_events(tenant_id: str, batch: s.EventBatchIn,
                   db: Session = Depends(get_db),
-                  user: CurrentUser = Depends(require_roles("org_admin", "operator"))):
+                  user: CurrentUser = Depends(_EVENTS)):
     enforce_tenant(user, tenant_id)
     if not db.query(m.Tenant).filter_by(id=tenant_id).first():
         raise HTTPException(404, "tenant not found")
@@ -136,7 +141,7 @@ def ingest_events(tenant_id: str, batch: s.EventBatchIn,
 @router.post("/tenants/{tenant_id}/events/csv", response_model=s.IngestResult)
 async def ingest_events_csv(tenant_id: str, file: UploadFile = File(...),
                             db: Session = Depends(get_db),
-                            user: CurrentUser = Depends(require_roles("org_admin", "operator"))):
+                            user: CurrentUser = Depends(_EVENTS)):
     """CSV columns: campaign_id,employee_id,event_type,value,breached,occurred_at
     `value`, `breached`, `occurred_at` are optional. Credential-like columns
     are rejected."""
@@ -194,7 +199,7 @@ def _ingest_csv_rows(db, tenant_id: str, raw: str, user: CurrentUser) -> s.Inges
 # --- scoring -------------------------------------------------------------
 @router.post("/tenants/{tenant_id}/recompute")
 def recompute(tenant_id: str, db: Session = Depends(get_db),
-              user: CurrentUser = Depends(require_roles("org_admin", "operator"))):
+              user: CurrentUser = Depends(_RECOMPUTE)):
     enforce_tenant(user, tenant_id)
     if not db.query(m.Tenant).filter_by(id=tenant_id).first():
         raise HTTPException(404, "tenant not found")
@@ -208,7 +213,7 @@ def recompute(tenant_id: str, db: Session = Depends(get_db),
 def link_gophish_campaign(tenant_id: str, campaign_id: str,
                           req: s.LinkGoPhishRequest,
                           db: Session = Depends(get_db),
-                          user: CurrentUser = Depends(require_roles("org_admin", "operator"))):
+                          user: CurrentUser = Depends(_LINK)):
     """Associate a GoPhish campaign_id with a local campaign so inbound
     GoPhish webhook events can be mapped to it."""
     enforce_tenant(user, tenant_id)

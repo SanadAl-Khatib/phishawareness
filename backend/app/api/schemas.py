@@ -14,6 +14,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.accounts.service_tokens import SCOPES as SERVICE_TOKEN_SCOPES
 from app.db.maintenance import normalise_email
 
 _FORBIDDEN_KEYS = {
@@ -318,6 +319,50 @@ class UserOut(BaseModel):
     status: str = "active"           # invited | active | disabled
     confirmed: bool = False          # a link has proved the address
 
+
+
+# --- service tokens (Phase 6a-1; Gate 1 Q4) -----------------------------------
+
+
+class ServiceTokenIn(BaseModel):
+    name: str = Field(max_length=80)
+    scopes: list[str] = Field(min_length=1, max_length=len(SERVICE_TOKEN_SCOPES))
+    expires_in_days: int = Field(default=365, ge=1, le=365)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if not v:
+            raise ValueError("give the token a name (what uses it)")
+        return v
+
+    @field_validator("scopes")
+    @classmethod
+    def _scopes(cls, v: list[str]) -> list[str]:
+        unknown = sorted(set(v) - set(SERVICE_TOKEN_SCOPES))
+        if unknown:
+            raise ValueError(f"unknown scope(s): {', '.join(unknown)}")
+        return [scope for scope in SERVICE_TOKEN_SCOPES if scope in v]     # one order
+
+
+class ServiceTokenOut(BaseModel):
+    id: str
+    name: str
+    scopes: list[str]
+    created_by: Optional[str] = None
+    created_at: datetime
+    expires_at: datetime
+    last_used_at: Optional[datetime] = None
+    revoked_at: Optional[datetime] = None
+
+
+class ServiceTokenMade(BaseModel):
+    id: str
+    name: str
+    scopes: list[str]
+    expires_at: datetime
+    token: str                       # shown ONCE - only its SHA-256 is kept
 
 class UserInvited(UserOut):
     outbox: bool                     # development: the invitation is in the dev outbox

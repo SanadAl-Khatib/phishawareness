@@ -404,6 +404,10 @@ _MANAGE_ROUTES = {
     ("GET", "/integration/ldap/status"): ("ldap_status", "200"),
     ("GET", "/integration/ldap/preview"): ("ldap_preview", "200"),
     ("POST", "/integration/ldap/sync"): ("ldap_sync", "200"),
+    # the organisation's scripts' tokens (Phase 6a-1)
+    ("GET", "/service-tokens"): ("list_service_tokens", "200"),
+    ("POST", "/service-tokens"): ("make_service_token", "201"),
+    ("DELETE", "/service-tokens/{token_id}"): ("revoke_service_token", "200"),
 }
 
 

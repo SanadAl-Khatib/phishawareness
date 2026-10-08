@@ -118,17 +118,23 @@ tree instead:
 
 ## API (v1)
 
-Auth: `POST /api/v1/auth/login` (OAuth2 password flow; `username` = email) returns
-a bearer JWT (algorithm-pinned, expiry-required) **and** sets it as an httpOnly
-Secure session cookie; the console uses the cookie, while API/script clients use
-the bearer token directly. Cookie-authenticated mutations require a matching
-`X-CSRF-Token` header (double-submit against a separate JS-readable cookie) -
-bearer-authenticated requests skip that check. All `/tenants/{id}/...` routes are
-JWT + RBAC + tenant-scoped; the two public ingestion endpoints are secret-gated.
+Auth: `POST /api/v1/auth/login` (OAuth2 password form; `username` = email) starts a
+**server-side session**: its random token lives only in an httpOnly cookie
+(`__Host-` prefixed in production) and the server keeps only a keyed hash of it.
+It ends after 30 minutes without a request, 8 hours after sign-in, on
+`POST /auth/logout`, when the same person signs in again elsewhere, or when the
+account's password or access changes - a 401 then says why
+(`{"detail", "code"}`). Cookie-authenticated mutations require the
+`X-CSRF-Token` value bound to that session. Scripts use **service tokens**
+(per organisation, scoped, shown once, 1-year default - see
+`docs/GoPhish_Integration.md` section 4). The portal's admin sign-in uses
+`POST /auth/verify` (a portal admin session, never a console one). All
+`/tenants/{id}/...` routes are session + RBAC + tenant-scoped; the two public
+ingestion endpoints are secret-gated.
 
 | Group | Representative endpoints |
 |---|---|
-| Auth | `POST /auth/login` |
+| Auth | `POST /auth/login` - `POST /auth/logout` - `GET /auth/session` - `POST /auth/session/keepalive` - `POST /auth/verify` (portal) |
 | Dashboards (read) | `GET /tenants/{t}/dashboard/{summary-departments-campaigns-employees-employees/{id}-trend}` |
 | Management | `/tenants/{t}/manage/{campaigns-employees-users}` - CSV import/export - `/settings` |
 | Directory sync | `/tenants/{t}/manage/integration/directory/{entra-ldap}` - test - preview - import |
