@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   ApiError, completeLink, createOrganisation, downloadEmployeesCsv, forgotPassword, getSession,
-  importRoster, inspectLink, inviteUser, listOrganisations, listUsers, login, logout,
-  resendInvite, seedSample, sendResetLink, setSession, setupStatus, startSetup,
+  getSessionState, importRoster, inspectLink, inviteUser, keepAlive, listOrganisations,
+  listServiceTokens, listUsers, login, logout, makeServiceToken, resendInvite, revokeServiceToken,
+  seedSample, sendResetLink, setSession, setupStatus, startSetup,
 } from "./api.js";
 import { deferred, fakeServer, signIn } from "./test/server.js";
 
 const USERS = "/api/v1/tenants/t1/manage/users";
+const TOKENS = "/api/v1/tenants/t1/manage/service-tokens";
 const BUSY = { status: 503, body: { detail: "The server is busy - try again in a moment." },
                headers: { "Retry-After": "5" } };
 
@@ -197,6 +199,103 @@ describe("answers that are not what the console expects (review FX4)", () => {
   });
 });
 
+describe("why a session ended travels with the sign-out (Phase 6a-1)", () => {
+  const IDLE = "You were signed out after 30 minutes without activity. Sign in again.";
+  const ELSEWHERE = "You were signed out because this account signed in somewhere else. "
+                    + "If that wasn't you, reset your password.";
+  const listen = () => {
+    const heard = [];
+    const on = (e) => heard.push(e.detail);
+    window.addEventListener("phish-unauthorized", on);
+    return { heard, stop: () => window.removeEventListener("phish-unauthorized", on) };
+  };
+
+  test("the console hears the server's code and sentence", async () => {
+    fakeServer({ [`GET ${USERS}`]: { status: 401, body: { detail: IDLE, code: "idle" } } });
+    signIn({});
+    const ears = listen();
+    const err = await listUsers("t1").catch((e) => e);
+    ears.stop();
+    expect(ears.heard).toEqual([{ code: "idle", detail: IDLE, where: null }]);
+    expect(err.status).toBe(401);
+    expect(err.message).toBe(IDLE);
+    expect(getSession()).toBeNull();
+  });
+
+  test("signed in elsewhere: when, which browser and which network come along", async () => {
+    const where = { at: "2026-10-08T21:05:00+00:00", browser: "Firefox on Windows", network: "203.0.113.0/24" };
+    fakeServer({ [`GET ${USERS}`]: { status: 401, body: { detail: ELSEWHERE, code: "signed_in_elsewhere", where } } });
+    signIn({});
+    const ears = listen();
+    await listUsers("t1").catch(() => {});
+    ears.stop();
+    expect(ears.heard).toEqual([{ code: "signed_in_elsewhere", detail: ELSEWHERE, where }]);
+  });
+
+  test("the parts of 'where' are text or nothing - never an object to show", async () => {
+    fakeServer({ [`GET ${USERS}`]: { status: 401, body: { detail: ELSEWHERE, code: "signed_in_elsewhere",
+                                                            where: { at: 5, browser: { x: 1 }, network: "203.0.113.0/24" } } } });
+    signIn({});
+    const ears = listen();
+    await listUsers("t1").catch(() => {});
+    ears.stop();
+    expect(ears.heard[0].where).toEqual({ at: null, browser: null, network: "203.0.113.0/24" });
+  });
+
+  test.each([
+    ["FastAPI's own answer", { status: 401, body: { detail: "Not authenticated" } }],
+    ["a code this console does not know", { status: 401, body: { detail: "Something new.", code: "brand_new" } }],
+    ["an answer that is not JSON", null],
+  ])("%s reads as plainly signed out, with no sentence of the server's", async (_name, answer) => {
+    if (answer) fakeServer({ [`GET ${USERS}`]: answer });
+    else vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>401</html>", { status: 401 })));
+    signIn({});
+    const ears = listen();
+    await listUsers("t1").catch(() => {});
+    ears.stop();
+    expect(ears.heard).toEqual([{ code: "signed_out", detail: "", where: null }]);
+    expect(getSession()).toBeNull();
+  });
+
+  test("a 401 for the account that left meanwhile never signs the next one out (review FX3)", async () => {
+    const held = deferred();
+    const NEXT = { role: "operator", tenant_id: "t2", email: "next@example.test", department_scope: null };
+    fakeServer({ [`GET ${USERS}`]: () => held.promise });
+    signIn({});
+    const answer = listUsers("t1").catch((e) => e);
+    setSession(NEXT);                                         // someone else signs in meanwhile
+    const ears = listen();
+    held.resolve({ status: 401, body: { detail: "You are signed out. Sign in to continue.", code: "signed_out" } });
+    const err = await answer;
+    ears.stop();
+    expect(err.status).toBe(401);
+    expect(ears.heard).toEqual([]);
+    expect(getSession()).toEqual(NEXT);
+  });
+});
+
+describe("the session's clock", () => {
+  const STATE = { role: "operator", tenant_id: "t1", email: "op@example.test", department_scope: null,
+                  signed_in_until: "2026-10-09T08:00:00+00:00", idle_until: "2026-10-09T00:30:00+00:00",
+                  now: "2026-10-09T00:05:00+00:00" };
+
+  test("asking how long it lasts is a plain GET - nothing that could count as activity", async () => {
+    const server = fakeServer({ "GET /api/v1/auth/session": { body: STATE } });
+    document.cookie = "pa_csrf=abc123; path=/";
+    await expect(getSessionState()).resolves.toEqual(STATE);
+    const [sent] = server.sent("GET /api/v1/auth/session");
+    expect(sent.body).toBeUndefined();
+    expect(sent.headers["X-CSRF-Token"]).toBeUndefined();
+  });
+
+  test("staying signed in is a POST with the session's CSRF value", async () => {
+    const server = fakeServer({ "POST /api/v1/auth/session/keepalive": { body: STATE } });
+    document.cookie = "pa_csrf=abc123; path=/";
+    await expect(keepAlive()).resolves.toEqual(STATE);
+    expect(server.sent("POST /api/v1/auth/session/keepalive")[0].headers["X-CSRF-Token"]).toBe("abc123");
+  });
+});
+
 test("a CSV export refused with 401 signs out quietly (nothing to report)", async () => {
   fakeServer({ "GET /api/v1/tenants/t1/manage/export/employees.csv": { status: 401, body: { detail: "Not authenticated" } } });
   signIn({});
@@ -282,6 +381,11 @@ describe("account calls send what the backend expects", () => {
      `POST ${USERS}`, { email: "a@example.test", role: "dept_viewer", department_scope: "Finance" }],
     ["resend an invitation", () => resendInvite("t1", "u1"), `POST ${USERS}/u1/resend-invite`, undefined],
     ["send a reset link", () => sendResetLink("t1", "u1"), `POST ${USERS}/u1/reset-password`, undefined],
+    ["list service tokens", () => listServiceTokens("t1"), `GET ${TOKENS}`, undefined],
+    ["make a service token",
+     () => makeServiceToken("t1", { name: "Nightly import", scopes: ["events:write"], expires_in_days: 90 }),
+     `POST ${TOKENS}`, { name: "Nightly import", scopes: ["events:write"], expires_in_days: 90 }],
+    ["revoke a service token", () => revokeServiceToken("t1", "st1"), `DELETE ${TOKENS}/st1`, undefined],
   ])("%s", async (_name, call, route, body) => {
     const server = fakeServer({ [route]: { body: {} } });
     await call();
@@ -297,12 +401,13 @@ describe("session", () => {
     const server = fakeServer({
       "POST /api/v1/auth/login": {
         body: { access_token: "secret-jwt", token_type: "bearer", role: "operator",
-                tenant_id: "t1", email: "op@example.test", department_scope: null },
+                tenant_id: "t1", email: "op@example.test", department_scope: null,
+                signed_in_until: "2026-10-09T08:00:00+00:00" },
       },
     });
     const profile = await login("op@example.test", "a long passphrase here");
-    expect(profile).toEqual({ role: "operator", tenant_id: "t1",
-                              email: "op@example.test", department_scope: null });
+    expect(profile).toEqual({ role: "operator", tenant_id: "t1", email: "op@example.test",
+                              department_scope: null, signed_in_until: "2026-10-09T08:00:00+00:00" });
     const sent = server.sent("POST /api/v1/auth/login")[0].form();
     expect(sent.get("username")).toBe("op@example.test");
     expect(sent.get("password")).toBe("a long passphrase here");

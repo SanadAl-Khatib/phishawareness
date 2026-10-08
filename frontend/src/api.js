@@ -50,10 +50,29 @@ function csrfHeaders(method) {
   return csrf ? { "X-CSRF-Token": csrf } : {};
 }
 
-function handleUnauthorized() {
+// Why the server ended a session (backend security.py SessionEnded): its
+// code, its sentence and - signed in elsewhere - when, from which browser
+// and which network that sign-in came. A 401 without a code this console
+// knows (FastAPI's own "Not authenticated", a proxy page) reads as plainly
+// signed out, with no sentence of the server's.
+export const ENDED_CODES = ["signed_out", "idle", "expired", "signed_in_elsewhere",
+                            "password_changed", "access_changed", "removed"];
+const textOrNull = (v) => (typeof v === "string" && v ? v : null);
+function endedReason(body) {
+  if (!body || !ENDED_CODES.includes(body.code)) return { code: "signed_out", detail: "", where: null };
+  const w = body.where && typeof body.where === "object" ? body.where : null;
+  return {
+    code: body.code,
+    detail: textOrNull(body.detail) || "",
+    where: w && { at: textOrNull(w.at), browser: textOrNull(w.browser), network: textOrNull(w.network) },
+  };
+}
+
+// The App listens for "phish-unauthorized"; `detail` is the endedReason.
+function handleUnauthorized(reason) {
   setSession(null);
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event("phish-unauthorized"));
+    window.dispatchEvent(new CustomEvent("phish-unauthorized", { detail: reason }));
   }
 }
 
@@ -74,12 +93,16 @@ export class ApiError extends Error {
 const UNREACHABLE = "The server cannot be reached - check the connection and try again.";
 const LONGEST_WAIT_S = 30;      // a longer Retry-After is shown, not waited for
 
+// A refusal's JSON - null when it is not JSON (e.g. a proxy page).
+async function bodyOf(res) {
+  try { return await res.json(); } catch { return null; }
+}
+
 // Refusal bodies (backend schemas.py): {"detail": "<sentence>"} (ErrorOut);
 // {"detail": {"password": [...]}} (PasswordProblems); FastAPI's own 422 is a
 // list of {loc, msg} - it never echoes what was sent.
-async function toError(res) {
-  let detail = null;
-  try { detail = (await res.json()).detail; } catch { /* not JSON - e.g. a proxy page */ }
+function toError(res, body) {
+  const detail = body?.detail ?? null;
   const header = (res.headers.get("Retry-After") || "").trim();     // seconds; a date is ignored
   const retryAfter = /^\d+$/.test(header) ? Number(header) : null;
   const extra = { retryAfter };
@@ -110,23 +133,24 @@ async function send(path, opts) {
 }
 
 // One request under the console's rules - the answer if it succeeded; a 401
-// signs the console out; any refusal throws an ApiError. The busy 503 comes
-// from the visit note, written before the route runs (backend security.py),
-// so asking again is safe for every method - once.
+// signs the console out, saying why; any refusal throws an ApiError. The busy
+// 503 comes from the visit note, written before the route runs (backend
+// security.py), so asking again is safe for every method - once.
 async function call(path, opts, retried = false) {
   const asked = generation;
   const res = await send(path, opts);
-  if (res.status === 401) handleUnauthorized();
-  if (!res.ok) {
-    const err = await toError(res);
-    if (err.busy && !retried && err.retryAfter <= LONGEST_WAIT_S) {
-      await new Promise((resolve) => setTimeout(resolve, err.retryAfter * 1000));
-      if (generation !== asked) throw err;      // another account now: never ask for it
-      return call(path, opts, true);
-    }
-    throw err;
+  if (res.ok) return res;
+  const body = await bodyOf(res);
+  // only the account that asked is signed out: a late 401 for one that has
+  // left meanwhile must not end the next one's session here (review FX3)
+  if (res.status === 401 && generation === asked) handleUnauthorized(endedReason(body));
+  const err = toError(res, body);
+  if (err.busy && !retried && err.retryAfter <= LONGEST_WAIT_S) {
+    await new Promise((resolve) => setTimeout(resolve, err.retryAfter * 1000));
+    if (generation !== asked) throw err;      // another account now: never ask for it
+    return call(path, opts, true);
   }
-  return res;
+  throw err;
 }
 
 // A success answer's JSON - one that is not JSON (e.g. a web server's own
@@ -163,14 +187,20 @@ export async function login(email, password) {
   // One sentence for every account that cannot sign in (the backend gives
   // unknown / invited / disabled / wrong password the same 401).
   if (res.status === 401) throw new ApiError(401, "Incorrect email or password.");
-  if (!res.ok) throw await toError(res);
+  if (!res.ok) throw toError(res, await bodyOf(res));
   const data = await readJson(res);
   // The httpOnly cookie set on this response is what actually authenticates
-  // future requests - never keep access_token in JS-readable storage, or
-  // an XSS payload could read it there just as easily as from localStorage.
+  // future requests - never keep a token in JS-readable storage, or an XSS
+  // payload could read it there just as easily as from localStorage.
   const { access_token, token_type, ...profile } = data;
-  return profile; // { role, tenant_id, email, department_scope }
+  return profile; // { role, tenant_id, email, department_scope, signed_in_until }
 }
+
+// How long this browser's session lasts: the profile + signed_in_until,
+// idle_until and now (the server's clock). Asking is NOT activity - it never
+// keeps the session alive; keepAlive() does ("Still there?" - Stay signed in).
+export const getSessionState = () => req("/api/v1/auth/session");
+export const keepAlive = () => req("/api/v1/auth/session/keepalive", { method: "POST" });
 
 // Never throws, and gives up after LOGOUT_WAIT_MS: offline, the session is
 // still forgotten here and the cookie simply expires. Callers wait for it
@@ -270,6 +300,13 @@ export const updateUser = (tid, uid, body) =>
   req(`${mg(tid)}/users/${uid}`, { method: "PATCH", body: JSON.stringify(body) });
 export const deleteUser = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}`, { method: "DELETE" });
+
+// --- management: service tokens for the organisation's scripts (org admins;
+// the token itself is in makeServiceToken's answer and nowhere else) ---
+const st = (tid) => `${mg(tid)}/service-tokens`;
+export const listServiceTokens = (tid) => req(st(tid));
+export const makeServiceToken = (tid, body) => req(st(tid), post(body));
+export const revokeServiceToken = (tid, id) => req(`${st(tid)}/${id}`, { method: "DELETE" });
 
 // --- CSV export (auth'd download via blob) ---
 export async function downloadEmployeesCsv(tid) {
