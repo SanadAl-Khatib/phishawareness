@@ -310,11 +310,32 @@ describe("session", () => {
 
   test("sign-out sends the CSRF header and forgets the session", async () => {
     const server = fakeServer({ "POST /api/v1/auth/logout": { body: { status: "logged_out" } } });
-    document.cookie = "csrf_token=abc123; path=/";
+    document.cookie = "pa_csrf=abc123; path=/";
     signIn({});
     await logout();
     expect(server.sent("POST /api/v1/auth/logout")[0].headers["X-CSRF-Token"]).toBe("abc123");
     expect(getSession()).toBeNull();
+  });
+
+  test("the CSRF value comes from the session's cookie, never the old sign-in's", async () => {
+    const server = fakeServer({ "POST /api/v1/auth/logout": { body: { status: "logged_out" } } });
+    document.cookie = "csrf_token=from-the-old-jwt-sign-in; path=/";
+    signIn({});
+    await logout();
+    expect(server.sent("POST /api/v1/auth/logout")[0].headers["X-CSRF-Token"]).toBeUndefined();
+  });
+
+  test("in production the __Host- CSRF cookie is the one sent", async () => {
+    const server = fakeServer({ "POST /api/v1/auth/logout": { body: { status: "logged_out" } } });
+    const jar = vi.spyOn(Document.prototype, "cookie", "get")
+      .mockReturnValue("pa_csrf=stale; __Host-pa_csrf=prod-value");
+    try {
+      signIn({});
+      await logout();
+    } finally {
+      jar.mockRestore();
+    }
+    expect(server.sent("POST /api/v1/auth/logout")[0].headers["X-CSRF-Token"]).toBe("prod-value");
   });
 
   test("sign-out without a connection still forgets the session, and never throws", async () => {

@@ -18,7 +18,6 @@ from fastapi.testclient import TestClient  # noqa: E402
 import app.db.base as base  # noqa: E402
 from app import admin_recovery  # noqa: E402
 from app.accounts import setup  # noqa: E402
-from app.api.security import get_current_user  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.main import app  # noqa: E402
 from app.tests.accounts import link_token, login, login_with, make_user, sent_mail  # noqa: E402
@@ -58,7 +57,7 @@ def test_a_disabled_account_is_shut_out_at_once(client, tenant):
         db.get(m.User, boss["id"]).status = m.UserStatus.disabled
         db.commit()
     r = client.get(_users_url(tenant), headers=headers)
-    assert (r.status_code, r.json()) == (401, {"detail": "not authenticated"})
+    assert (r.status_code, r.json()["code"]) == (401, "removed")
 
 
 def test_a_removed_account_is_shut_out_at_once(client, tenant):
@@ -87,9 +86,8 @@ def test_the_organisation_and_department_come_from_the_account(client, tenant):
     with _db() as db:
         db.get(m.User, viewer["id"]).department_scope = "IT"
         db.commit()
-    with _db() as db:
-        user = get_current_user(token, db)
-    assert (user.department_scope, user.tenant_id, user.role) == ("IT", tenant, "dept_viewer")
+    me = client.get("/api/v1/auth/session", headers={"Authorization": f"Bearer {token}"}).json()
+    assert (me["department_scope"], me["tenant_id"], me["role"]) == ("IT", tenant, "dept_viewer")
 
 
 _CODE = re.compile(r"\b([2-9A-HJ-NP-Z]{4}(?:-[2-9A-HJ-NP-Z]{4}){3})\b")

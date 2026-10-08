@@ -33,6 +33,7 @@ from app.api.routes_dev import router as dev_router
 from app.api.routes_organisations import router as organisations_router
 from app.api.routes_portal import router as portal_router
 from app.api.routes_setup import router as setup_router
+from app.api.security import SessionEnded
 from app.api.security_headers import SecurityHeadersMiddleware
 from app.config import settings
 from app.integrations.beacon import router as beacon_router
@@ -143,6 +144,16 @@ async def _validation_error(request: Request, exc: RequestValidationError):
     from fastapi.responses import JSONResponse
     errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+@app.exception_handler(SessionEnded)
+async def _session_ended(request: Request, exc: SessionEnded):
+    """401 saying WHY the session ended (idle, expired, signed in elsewhere,
+    ...) as {"detail", "code"} - in the body, since CORS exposes only
+    Retry-After to a console on another origin."""
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=exc.status_code,
+                        content={"detail": exc.detail, "code": exc.code}, headers=exc.headers)
 
 
 @app.get("/health")

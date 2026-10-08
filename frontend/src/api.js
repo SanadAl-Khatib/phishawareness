@@ -40,10 +40,13 @@ export function setSession(session) {
   else localStorage.removeItem("phish_session");
 }
 
+// The CSRF value bound to this browser's session (backend security.py
+// csrf_value): "__Host-pa_csrf" when the API runs in production (Secure
+// cookies), "pa_csrf" otherwise.
 function csrfHeaders(method) {
   const m = (method || "GET").toUpperCase();
   if (m === "GET" || m === "HEAD") return {};
-  const csrf = readCookie("csrf_token");
+  const csrf = readCookie("__Host-pa_csrf") || readCookie("pa_csrf");
   return csrf ? { "X-CSRF-Token": csrf } : {};
 }
 

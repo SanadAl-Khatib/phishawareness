@@ -73,9 +73,9 @@ def test_login_sets_session_and_csrf_cookies(client):
     email, pw = u["email"], u["password"]
     r = client.post("/api/v1/auth/login", data={"username": email, "password": pw})
     assert r.status_code == 200
-    assert "access_token" in r.cookies and "csrf_token" in r.cookies
-    # the JSON body still carries the bearer token too (API/script clients)
-    assert r.json()["access_token"]
+    assert "pa_session" in r.cookies and "pa_csrf" in r.cookies
+    # the session's token travels only in the httpOnly cookie (Phase 6a-1)
+    assert "access_token" not in r.json() and r.cookies["pa_session"] not in r.text
     client.cookies.clear()
 
 
@@ -85,22 +85,27 @@ def test_cookie_samesite_switches_with_environment(monkeypatch):
     # (VITE_API_BASE on a separate origin) despite the CORS grant - so
     # production must use None (paired with Secure), while local dev (same
     # origin via the Vite proxy, no HTTPS) stays Lax.
+    from types import SimpleNamespace
+
     from fastapi import Response
 
-    from app.api.security import set_auth_cookies
+    from app.api.security import set_session_cookies
+
+    def session_cookies():
+        resp = Response()
+        set_session_cookies(resp, "tok", SimpleNamespace(id="s1"))
+        lines = [v.decode() for k, v in resp.raw_headers if k == b"set-cookie"]
+        return [c for c in lines if "pa_session=" in c or "pa_csrf=" in c]
 
     monkeypatch.setattr(settings, "ENV", "production")
-    prod_resp = Response()
-    set_auth_cookies(prod_resp, "tok")
-    prod_cookies = [v.decode() for k, v in prod_resp.raw_headers if k == b"set-cookie"]
+    prod_cookies = session_cookies()
     assert len(prod_cookies) == 2
+    assert all(c.startswith("__Host-") for c in prod_cookies)
     assert all("samesite=none" in c.lower() for c in prod_cookies)
     assert all("secure" in c.lower() for c in prod_cookies)
 
     monkeypatch.setattr(settings, "ENV", "development")
-    dev_resp = Response()
-    set_auth_cookies(dev_resp, "tok")
-    dev_cookies = [v.decode() for k, v in dev_resp.raw_headers if k == b"set-cookie"]
+    dev_cookies = session_cookies()
     assert len(dev_cookies) == 2
     assert all("samesite=lax" in c.lower() for c in dev_cookies)
     assert not any("secure" in c.lower() for c in dev_cookies)
@@ -133,7 +138,7 @@ def test_csrf_required_for_cookie_authenticated_mutation(client):
     assert "csrf" in r.json()["detail"].lower()
 
     # same request with the matching CSRF header -> succeeds
-    csrf = client.cookies.get("csrf_token")
+    csrf = client.cookies.get("pa_csrf")
     r2 = client.post(f"/api/v1/tenants/{tid}/recompute",
                      headers={"X-CSRF-Token": csrf})
     assert r2.status_code == 200
@@ -162,7 +167,7 @@ def test_logout_clears_session_cookies(client):
     client.post("/api/v1/auth/login", data={"username": email, "password": pw})
     assert client.get(f"/api/v1/tenants/{tid}/dashboard/summary").status_code == 200
 
-    r = client.post("/api/v1/auth/logout")
+    r = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": client.cookies.get("pa_csrf")})
     assert r.status_code == 200
     # httpx's client applies the Set-Cookie deletions to its own jar exactly
     # like a real browser would; a follow-up request with nothing else

@@ -56,11 +56,13 @@ def make_user(tenant_id: str | None, role: str = "org_admin", *,
 def session_for(client, email: str, password: str) -> str:
     """Sign in through the real POST /auth/login; returns the credential a test
     sends as `Authorization: Bearer`. The ONE place the tests know what a
-    sign-in hands back (Phase 6 changes it - only this function follows).
+    sign-in hands back: since Phase 6a-1 a server-side session, whose token
+    only the httpOnly session cookie carries (a test client can read it).
     The response also sets the session cookies on `client`."""
+    from app.api.security import SESSION_COOKIE, cookie_name
     r = client.post("/api/v1/auth/login", data={"username": email, "password": password})
     assert r.status_code == 200, r.text
-    return r.json()["access_token"]
+    return r.cookies[cookie_name(SESSION_COOKIE)]       # __Host- in production
 
 
 def login(client, user: dict) -> str:

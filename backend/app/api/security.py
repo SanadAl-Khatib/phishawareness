@@ -6,21 +6,21 @@ console. It has nothing to do with phishing credential capture; no target
 credential is ever involved.
 
 Passwords are hashed with PBKDF2-HMAC-SHA256 (stdlib, no native deps).
-Sessions are stateless JWTs (HS256).
 
-Two auth surfaces are supported side by side:
-  * Browser (the React console): an httpOnly Secure session cookie, so the
-    token itself is never reachable from JS (an XSS payload can't read or
-    exfiltrate it) - see set_auth_cookies()/clear_auth_cookies(). A separate,
-    JS-readable CSRF cookie (double-submit pattern, checked in
-    app/api/csrf.py) guards state-changing requests made this way.
-  * API / script clients (curl, the documented integration examples in
-    docs/GoPhish_Integration.md): the classic `Authorization: Bearer <jwt>`
-    header, still returned in the login JSON body. A request that sends its
-    own Authorization header is never subject to CSRF checks - a malicious
-    page cannot forge one cross-origin without a CORS grant, which is the
-    protection cookie-based CSRF exists to provide in the first place.
-get_current_user() below accepts either source, header taking precedence.
+Sessions live on the server (Phase 6a-1, audit H1 - app/accounts/sessions.py).
+A sign-in starts one; the browser holds only its random token, in an
+httpOnly cookie no script can read. Signing out - or a newer sign-in, half an
+hour without a request, 8 hours, a password or access change - ends it on
+the server, wherever the token was copied to. A JS-readable CSRF cookie
+carries HMAC(SECRET_KEY, "csrf:" + session id): a state-changing request made
+with the cookie must echo exactly that value (app/api/csrf.py) - bound to the
+session, so no other value, and no other session's, passes.
+
+The same session token is accepted as `Authorization: Bearer` (the tests; a
+client holding its own session): such a request is never subject to the
+CSRF check - a page on another site cannot set that header without a CORS
+grant. Scripts use service tokens, never a person's session. An ended
+session answers 401 {"detail": <one sentence>, "code": <why>} (main.py).
 """
 
 from __future__ import annotations
@@ -28,31 +28,58 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
-import secrets
 from base64 import urlsafe_b64decode, urlsafe_b64encode
-from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-import jwt
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.accounts import sessions
 from app.api.csrf import verify_csrf
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 
 _PBKDF2_ROUNDS = 200_000
-_ALGO = "HS256"
-_TOKEN_TTL_HOURS = 12
 
-ACCESS_COOKIE_NAME = "access_token"
-CSRF_COOKIE_NAME = "csrf_token"
-_COOKIE_MAX_AGE = _TOKEN_TTL_HOURS * 3600
+SESSION_COOKIE = "pa_session"
+CSRF_COOKIE = "pa_csrf"
+# the 12-hour JWT sign-in's cookies (before Phase 6): cleared at every sign-in and sign-out
+LEGACY_COOKIES = ("access_token", "csrf_token")
+_COOKIE_MAX_AGE = int(sessions.ABSOLUTE.total_seconds())
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+
+_IDLE_MIN = int(sessions.IDLE.total_seconds() // 60)
+_ABSOLUTE_H = int(sessions.ABSOLUTE.total_seconds() // 3600)
+# why a session ended, in the words the console shows (the 401's "detail")
+ENDED_SENTENCES = {
+    sessions.SIGNED_OUT: "You are signed out. Sign in to continue.",
+    sessions.IDLE_OUT: f"You were signed out after {_IDLE_MIN} minutes without activity. "
+                       "Sign in again.",
+    sessions.EXPIRED: f"You were signed out because a sign-in lasts at most {_ABSOLUTE_H} "
+                      "hours. Sign in again.",
+    sessions.SIGNED_IN_ELSEWHERE: "You were signed out because this account signed in "
+                                  "somewhere else.",
+    sessions.PASSWORD_CHANGED: "You were signed out because this account's password was "
+                               "changed.",
+    sessions.ACCESS_CHANGED: "You were signed out because this account's access was changed.",
+    sessions.REMOVED: "You were signed out because this account was disabled or removed.",
+}
+
+
+class SessionEnded(HTTPException):
+    """401 for a request without a usable session; main.py answers it as
+    {"detail": sentence, "code": why} - the code in the BODY, since CORS
+    exposes only Retry-After to a console on another origin."""
+
+    def __init__(self, code: str):
+        code = code if code in ENDED_SENTENCES else sessions.SIGNED_OUT
+        super().__init__(status.HTTP_401_UNAUTHORIZED, ENDED_SENTENCES[code],
+                         headers={"WWW-Authenticate": "Bearer"})
+        self.code = code
 
 
 # --- password hashing ----------------------------------------------------
@@ -80,30 +107,27 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
-# --- tokens --------------------------------------------------------------
-def create_access_token(user: "m.User") -> str:
-    payload = {
-        "sub": user.id,
-        "email": user.email,
-        "role": user.role.value if hasattr(user.role, "value") else user.role,
-        "tenant_id": user.tenant_id,
-        "dept": user.department_scope,
-        "exp": datetime.now(timezone.utc) + timedelta(hours=_TOKEN_TTL_HOURS),
-    }
-    return jwt.encode(payload, settings.SECRET_KEY, algorithm=_ALGO)
+# --- the session's cookies (browser) ---------------------------------------
+def cookie_name(name: str) -> str:
+    """In production the __Host- prefix: a browser keeps such a cookie only
+    when it is Secure, has Path=/ and no Domain - so no other site or
+    subdomain can set or replace it."""
+    return f"__Host-{name}" if settings.is_production() else name
 
 
-def _decode(token: str) -> dict:
-    # Pin the algorithm and require an expiry so a token with no/stale exp,
-    # or one forged under a different alg, is rejected.
-    return jwt.decode(token, settings.SECRET_KEY, algorithms=[_ALGO],
-                      options={"require": ["exp"]})
+def csrf_value(session_id: str) -> str:
+    """The CSRF value of one session - only the server can make it."""
+    return hmac.new(settings.SECRET_KEY.encode("utf-8"), f"csrf:{session_id}".encode("utf-8"),
+                    hashlib.sha256).hexdigest()
 
 
-# --- cookie session (browser) ---------------------------------------------
-def set_auth_cookies(response: Response, token: str) -> None:
-    """Set the httpOnly session cookie plus its JS-readable CSRF companion
-    (double-submit pattern - see app/api/csrf.py). Called on login.
+def client_ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+def set_session_cookies(response: Response, token: str, session: m.AuthSession) -> None:
+    """The httpOnly session cookie plus its JS-readable CSRF companion; the
+    old sign-in's cookies go. Called on login.
 
     SameSite=Lax cookies are never attached to a cross-site fetch/XHR at all
     (only to top-level navigation), so a console served from a different
@@ -117,75 +141,78 @@ def set_auth_cookies(response: Response, token: str) -> None:
     SameSite - dropping to None here doesn't remove any real protection."""
     secure = settings.is_production()
     samesite = "none" if secure else "lax"
-    response.set_cookie(
-        ACCESS_COOKIE_NAME, token, max_age=_COOKIE_MAX_AGE, httponly=True,
-        secure=secure, samesite=samesite, path="/")
-    response.set_cookie(
-        CSRF_COOKIE_NAME, secrets.token_urlsafe(32), max_age=_COOKIE_MAX_AGE,
-        httponly=False, secure=secure, samesite=samesite, path="/")
+    for name, value, httponly in ((SESSION_COOKIE, token, True),
+                                  (CSRF_COOKIE, csrf_value(session.id), False)):
+        response.set_cookie(cookie_name(name), value, max_age=_COOKIE_MAX_AGE,
+                            httponly=httponly, secure=secure, samesite=samesite, path="/")
+    for name in LEGACY_COOKIES:
+        response.delete_cookie(name, path="/")
 
 
-def clear_auth_cookies(response: Response) -> None:
+def clear_session_cookies(response: Response) -> None:
     """Called on logout. Only a server round-trip can clear an httpOnly
-    cookie - JS cannot delete it itself, which is the point of httpOnly."""
-    response.delete_cookie(ACCESS_COOKIE_NAME, path="/")
-    response.delete_cookie(CSRF_COOKIE_NAME, path="/")
+    cookie - JS cannot delete it itself, which is the point of httpOnly. (A
+    __Host- cookie is replaced only by one with the same attributes.)"""
+    secure = settings.is_production()
+    samesite = "none" if secure else "lax"
+    for name, httponly in ((SESSION_COOKIE, True), (CSRF_COOKIE, False)):
+        response.delete_cookie(cookie_name(name), path="/", secure=secure, httponly=httponly,
+                               samesite=samesite)
+    for name in LEGACY_COOKIES:
+        response.delete_cookie(name, path="/")
+
+
+def presented_token(request: Request, header_token: Optional[str]) -> tuple[Optional[str], bool]:
+    """(token, came by cookie): an Authorization header wins (explicit
+    intent); otherwise the session cookie."""
+    if header_token:
+        return header_token, False
+    return request.cookies.get(cookie_name(SESSION_COOKIE)), True
 
 
 # --- dependencies --------------------------------------------------------
 class CurrentUser:
-    def __init__(self, claims: dict):
+    def __init__(self, claims: dict, session: m.AuthSession | None = None):
         self.id = claims.get("sub")
         self.email = claims.get("email")
         self.role = claims.get("role")
         self.tenant_id = claims.get("tenant_id")
         self.department_scope = claims.get("dept")
+        self.kind = claims.get("kind", "session")
+        self.session = session
+        self.session_id = session.id if session is not None else None
 
     @property
     def is_super_admin(self) -> bool:
         return self.role == "super_admin"
 
 
-def _extract_token(
-    request: Request, header_token: Optional[str] = Depends(oauth2_scheme),
-) -> Optional[str]:
-    """Authorization header takes precedence (explicit API/script intent);
-    otherwise fall back to the session cookie (browser console). CSRF is
-    checked here, not as a blanket middleware, so it only ever applies to a
-    request that is actually about to be authenticated via the cookie -
-    routes with no auth dependency (seed/webhook/beacon) are never affected
-    by a stray cookie."""
-    if header_token:
-        return header_token
-    cookie_token = request.cookies.get(ACCESS_COOKIE_NAME)
-    if cookie_token:
-        verify_csrf(request, CSRF_COOKIE_NAME)
-    return cookie_token
-
-
-def get_current_user(token: Optional[str] = Depends(_extract_token),
-                     db: Session = Depends(get_db), request: Request = None) -> CurrentUser:
-    """The token only says WHO (Phase 5b-1, interim for audit H1 until the
-    Phase 6 sessions): the account must still exist and be active, and its
-    role, organisation and department are read from the database - so
-    disabling, removing or demoting someone takes effect at once, not when
-    their token runs out (and a recovery shuts the replaced super admin out).
-    A super administrator opening an organisation's data is noted in that
-    organisation's audit log (app/accounts/oversight.py, Gate 1 Q1)."""
+def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
+                  touch: bool) -> CurrentUser:
+    """The request's console session, checked (audit H1): unusable -> 401
+    with why. By cookie, a state change must carry the session's CSRF value.
+    The account is re-read every time: missing or not active -> 401; role,
+    organisation and department come from the database, so disabling,
+    removing or demoting someone takes effect at once. A super administrator
+    opening an organisation's data is noted in that organisation's audit log
+    (app/accounts/oversight.py, Gate 1 Q1)."""
+    token, by_cookie = presented_token(request, header_token)
     if not token:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
+        raise SessionEnded(sessions.SIGNED_OUT)
     try:
-        claims = _decode(token)
-    except jwt.PyJWTError:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or expired token") from None
-    account = db.get(m.User, claims.get("sub")) if isinstance(claims.get("sub"), str) else None
+        row = sessions.find(db, token, m.SessionApp.console)
+    except sessions.Ended as ended:
+        raise SessionEnded(ended.code) from None
+    if by_cookie:
+        verify_csrf(request, csrf_value(row.id))
+    account = db.get(m.User, row.user_id)
     if account is None or account.status != m.UserStatus.active:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
+        raise SessionEnded(sessions.REMOVED)
     if account.role == m.UserRole.dept_viewer and not (account.department_scope or "").strip():
         # fail closed: a blank department would mean "every department"
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This account has no department yet - "
                                                        "ask your administrator to set one.")
-    tenant_id = request.path_params.get("tenant_id") if request is not None else None
+    tenant_id = request.path_params.get("tenant_id")
     if account.role == m.UserRole.super_admin and isinstance(tenant_id, str):
         from app.accounts import oversight
         try:
@@ -195,8 +222,24 @@ def get_current_user(token: Optional[str] = Depends(_extract_token),
                                 "The server is busy - try again in a moment.",
                                 headers={"Retry-After": str(int(
                                     oversight.RETRY_AFTER.total_seconds()))}) from None
+    if touch:
+        sessions.touch(row)
     return CurrentUser({"sub": account.id, "email": account.email, "role": account.role.value,
-                        "tenant_id": account.tenant_id, "dept": account.department_scope})
+                        "tenant_id": account.tenant_id, "dept": account.department_scope},
+                       session=row)
+
+
+def get_current_user(request: Request, header_token: Optional[str] = Depends(oauth2_scheme),
+                     db: Session = Depends(get_db)) -> CurrentUser:
+    """The signed-in console user; the request counts as activity."""
+    return _authenticate(request, header_token, db, touch=True)
+
+
+def get_session_user(request: Request, header_token: Optional[str] = Depends(oauth2_scheme),
+                     db: Session = Depends(get_db)) -> CurrentUser:
+    """The same check WITHOUT counting as activity: asking "am I still signed
+    in?" must not keep a session alive (GET /auth/session)."""
+    return _authenticate(request, header_token, db, touch=False)
 
 
 def require_roles(*roles: str):
