@@ -62,6 +62,41 @@ def test_one_account_per_address_whatever_its_case(eng):
     cases.one_account_per_address_whatever_its_case(eng)
 
 
+def test_one_active_session_per_person_per_app(eng):
+    cases.one_active_session_per_person_per_app(eng)
+
+
+def test_sessions_go_with_their_user_and_audit_rows_keep_theirs(eng):
+    cases.sessions_go_with_their_user_and_audit_rows_keep_theirs(eng)
+
+
+def test_the_sessions_downgrade_keeps_the_audit_history(eng):
+    cases.the_sessions_downgrade_keeps_the_audit_history(eng)
+
+
+def test_the_models_and_the_migration_make_the_same_one_session_rule(eng, tmp_path):
+    """`alembic check` compares an index's columns, not its WHERE clause: a
+    database built from the models (create_all - tests and tools) must hold
+    the same one-active-session rule as a migrated one."""
+    from sqlalchemy import text
+
+    from app.db.base import Base
+    migrate_to_head(eng)
+    built = create_engine(f"sqlite:///{tmp_path / 'built.db'}")
+    try:
+        Base.metadata.create_all(built)
+
+        def rule(engine):
+            with engine.connect() as c:
+                sql = c.execute(text("SELECT sql FROM sqlite_master "
+                                     "WHERE name = 'uq_auth_sessions_one_active'")).scalar()
+            return " ".join(sql.split())
+        assert rule(built) == rule(eng)
+        assert rule(eng).endswith("WHERE stage = 'active' AND revoked_at IS NULL")
+    finally:
+        built.dispose()
+
+
 def _user(db, email="new@acme.test", **kw):
     user = m.User(tenant_id=db.info["tenant_id"], email=email, role=m.UserRole.operator, **kw)
     db.add(user)

@@ -27,6 +27,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -103,6 +104,17 @@ class LinkPurpose(str, enum.Enum):
 class SetupPurpose(str, enum.Enum):
     first_run = "first_run"  # no super admin yet: a new code at every start
     recovery = "recovery"    # app.admin_recovery: a replacement super admin (1 h)
+
+
+class SessionApp(str, enum.Enum):
+    console = "console"            # the operator console
+    portal_admin = "portal_admin"  # an administrator signed in to the portal
+
+
+class SessionStage(str, enum.Enum):
+    pending = "pending"  # password right, the second step (2FA code) still to come
+    enrol = "enrol"      # password right, 2FA still to be set up - no data access
+    active = "active"    # signed in
 
 
 # --- tenancy -------------------------------------------------------------
@@ -463,6 +475,50 @@ class SetupCode(Base):
                                                  server_default="0")
 
 
+# a person's one live session per app: stage active and not revoked
+ACTIVE_SESSION = "stage = 'active' AND revoked_at IS NULL"
+
+
+class AuthSession(Base):
+    """A server-side sign-in (audit H1; decision "Sessions"). The raw token
+    exists only in the browser's cookie; the row keeps HMAC-SHA256(SECRET_KEY,
+    token), so a copy of the database cannot sign anyone in and a new
+    SECRET_KEY ends every session (app/accounts/sessions.py). The partial
+    unique index allows each person at most ONE active, unrevoked session per
+    app: the database itself enforces "the newest sign-in wins"."""
+    __tablename__ = "auth_sessions"
+    __table_args__ = (
+        Index("uq_auth_sessions_token_hash", "token_hash", unique=True),
+        Index("ix_auth_sessions_user_app", "user_id", "app"),
+        Index("uq_auth_sessions_one_active", "user_id", "app", unique=True,
+              sqlite_where=text(ACTIVE_SESSION), postgresql_where=text(ACTIVE_SESSION)),
+    )
+    # the session's id names it in audit rows and on screens - never a credential
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    app: Mapped[SessionApp] = mapped_column(
+        Enum(SessionApp, native_enum=False, length=20), nullable=False)
+    # fail-safe default: a code path that forgets the stage gives no access
+    stage: Mapped[SessionStage] = mapped_column(
+        Enum(SessionStage, native_enum=False, length=20), nullable=False,
+        default=SessionStage.pending)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    last_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)  # absolute end
+    # where it was signed in from (shown to the owner; Phase 7's alerts)
+    ip: Mapped[str | None] = mapped_column(String(45))
+    ua: Mapped[str | None] = mapped_column(String(300))
+    ua_family: Mapped[str | None] = mapped_column(String(60))
+    ip_prefix: Mapped[str | None] = mapped_column(String(50))
+    mfa_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                              server_default="0")
+    revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    revoked_reason: Mapped[str | None] = mapped_column(String(30))
+    replaced_by: Mapped[str | None] = mapped_column(String(36))   # the session that won
+
+
 # --- audit log (guardrail) ----------------------------------------------
 AUDIT_TENANT_FK = "fk_audit_log_tenant_id_tenants"
 
@@ -478,3 +534,8 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(200), nullable=False)
     detail: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
+    # which sign-in wrote the row (Phase 6a-1). No foreign key on session_id:
+    # old sessions can be deleted (90-day retention) without touching history.
+    session_id: Mapped[str | None] = mapped_column(String(36))
+    ip: Mapped[str | None] = mapped_column(String(45))
+    user_agent: Mapped[str | None] = mapped_column(String(300))

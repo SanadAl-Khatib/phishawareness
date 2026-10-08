@@ -309,7 +309,8 @@ def test_the_command_line_waits_for_the_migration_lock():
 
 @pytest.mark.parametrize("filename", ["b4c5d6e7f8a9_drop_redundant_indexes.py",
                                       "c5d6e7f8a9b0_accounts.py",
-                                      "d6e7f8a9b0c1_one_account_per_address.py"])
+                                      "d6e7f8a9b0c1_one_account_per_address.py",
+                                      "e7f8a9b0c1d2_auth_sessions.py"])
 def test_the_migration_puts_the_lock_limit_back(filename):
     """Database review: migration b4c5d6e7f8a9 sets a 5 s lock limit (SET
     LOCAL) for its own DDL, and it stayed in force for every later
@@ -457,6 +458,9 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.a_downgraded_disabled_account_stays_disabled_after_upgrade,
     cases.addresses_that_differ_only_in_case_are_refused_and_nothing_changes,
     cases.one_account_per_address_whatever_its_case,
+    cases.one_active_session_per_person_per_app,
+    cases.sessions_go_with_their_user_and_audit_rows_keep_theirs,
+    cases.the_sessions_downgrade_keeps_the_audit_history,
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a

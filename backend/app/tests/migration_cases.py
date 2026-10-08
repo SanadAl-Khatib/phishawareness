@@ -1,5 +1,6 @@
-"""Checks of the accounts migration (Phase 5b-1) that run on SQLite
-(test_accounts_schema.py) and on Postgres (test_postgres.py) alike.
+"""Checks of the accounts migrations (Phase 5b-1; the sign-in sessions of
+Phase 6a-1) that run on SQLite (test_accounts_schema.py) and on Postgres
+(test_postgres.py) alike.
 
 Each takes an engine on an EMPTY database or schema, migrates it with Alembic
 and asserts; the revision is named, not "head", so a later migration never
@@ -18,6 +19,7 @@ from app.db.migrate import alembic_config
 
 ACCOUNTS = "c5d6e7f8a9b0"
 ADDRESSES = "d6e7f8a9b0c1"
+SESSIONS = "e7f8a9b0c1d2"
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -194,3 +196,88 @@ def one_account_per_address_whatever_its_case(eng):
     _downgrade(eng, ACCOUNTS)                  # and back: the index goes
     with eng.connect() as c:
         assert "uq_users_email_lower" not in {i["name"] for i in inspect(c).get_indexes("users")}
+
+
+def _add_session(c, sid, user_id, app="console", stage="active", **extra):
+    cols = {"id": sid, "user_id": user_id, "app": app, "stage": stage,
+            "token_hash": sid.ljust(64, "0"), "created_at": _NOW, "last_seen_at": _NOW,
+            "expires_at": _NOW, **extra}
+    c.execute(text(f"INSERT INTO auth_sessions ({', '.join(cols)}) "
+                   f"VALUES ({', '.join(':' + k for k in cols)})"), cols)
+
+
+def _add_audit(c, aid, **extra):
+    cols = {"id": aid, "tenant_id": "t1", "actor": "one@acme.test", "action": "kept",
+            "created_at": _NOW, **extra}
+    c.execute(text(f"INSERT INTO audit_log ({', '.join(cols)}) "
+                   f"VALUES ({', '.join(':' + k for k in cols)})"), cols)
+
+
+def one_active_session_per_person_per_app(eng):
+    """Phase 6a-1 (decision "Sessions"): the database itself holds each person
+    to ONE active, unrevoked session per app, so two sign-ins racing each other
+    can never both end up active. A revoked row, the other app, a sign-in
+    still waiting for its second step and other people do not count; and a
+    token hash belongs to one row only."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, SESSIONS)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_session(c, "s-live", "u1")
+        _add_session(c, "s-old", "u1", revoked_at=_NOW, revoked_reason="signed_in_elsewhere")
+        _add_session(c, "s-portal", "u1", app="portal_admin")
+        _add_session(c, "s-pending", "u1", stage="pending")
+        _add_session(c, "s-other", "u2")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_session(c, "s-second", "u1")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_session(c, "s-copy", "u2", stage="pending", token_hash="s-live".ljust(64, "0"))
+    with eng.begin() as c:                     # once revoked, a new one may be active
+        c.execute(text("UPDATE auth_sessions SET revoked_at = :now WHERE id = 's-live'"),
+                  {"now": _NOW})
+        _add_session(c, "s-new", "u1")
+    with eng.connect() as c:
+        failures = c.execute(text("SELECT mfa_failures FROM auth_sessions WHERE id = 's-new'"))
+        assert failures.scalar() == 0
+
+
+def sessions_go_with_their_user_and_audit_rows_keep_theirs(eng):
+    """A person's sessions are deleted with them; an audit row keeps the id of
+    the session that wrote it - with no foreign key, so old sessions can be
+    deleted (90-day retention, Phase 7) without touching the audit history."""
+    _upgrade(eng, SESSIONS)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_session(c, "s1", "u1")
+        _add_audit(c, "a1", session_id="s1", ip="203.0.113.9", user_agent="Firefox/131")
+        c.execute(text("DELETE FROM users WHERE id = 'u1'"))
+    with eng.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM auth_sessions")).scalar() == 0
+        kept = c.execute(text("SELECT session_id, ip, user_agent FROM audit_log")).one()
+        assert tuple(kept) == ("s1", "203.0.113.9", "Firefox/131")
+
+
+def the_sessions_downgrade_keeps_the_audit_history(eng):
+    """downgrade(): auth_sessions and the three audit columns go; every audit
+    row, the audit log's tenant foreign key and its index stay (SQLite rebuilds
+    the table to drop a column) - and it upgrades again."""
+    _upgrade(eng, SESSIONS)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_audit(c, "a1", session_id="s1", ip="203.0.113.9", user_agent="Firefox/131")
+    _downgrade(eng, ADDRESSES)
+    with eng.connect() as c:
+        insp = inspect(c)
+        assert "auth_sessions" not in insp.get_table_names()
+        columns = {col["name"] for col in insp.get_columns("audit_log")}
+        assert columns == {"id", "tenant_id", "actor", "action", "detail", "created_at"}
+        fks = [(fk["name"], fk["referred_table"]) for fk in insp.get_foreign_keys("audit_log")]
+        assert fks == [("fk_audit_log_tenant_id_tenants", "tenants")]
+        assert "ix_audit_log_tenant_id" in {ix["name"] for ix in insp.get_indexes("audit_log")}
+        rows = [tuple(r) for r in c.execute(text("SELECT id, tenant_id, action FROM audit_log"))]
+        assert rows == [("a1", "t1", "kept")]
+    _upgrade(eng, SESSIONS)
