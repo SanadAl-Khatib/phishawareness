@@ -28,7 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.accounts import links, setup
+from app.accounts import links, sessions, setup
 from app.accounts import passwords as policy
 from app.api import schemas as s
 from app.api.manage.common import _audit
@@ -134,6 +134,8 @@ def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
     if user.confirmed_at is None:
         user.confirmed_at = now
     links.revoke(db, user.id, now=now)   # its other unused links
+    # a session started before the new password never outlives it (audit H1)
+    sessions.revoke_all(db, user.id, sessions.PASSWORD_CHANGED, now=now)
     if link.purpose == m.LinkPurpose.setup:
         setup.close(db)
         replaced = (db.query(m.User)
@@ -143,6 +145,7 @@ def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
         for other in replaced:           # one super administrator (recovery)
             other.status = m.UserStatus.disabled
             links.revoke(db, other.id, now=now)
+            sessions.revoke_all(db, other.id, sessions.REMOVED, now=now)
         if replaced:
             _audit(db, None, user.email, "super_admin_replaced",
                    {"disabled": [other.email for other in replaced]})

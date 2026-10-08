@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.accounts import links
+from app.accounts import links, sessions
 from app.api import schemas as s
 from app.api.addresses import account_address, add_account
 from app.api.mail_errors import send_or_undo
@@ -184,6 +184,9 @@ def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
     detail = {"id": user_id, "email": u.email}       # who, and what changed from -> to
     if role != u.role.value:
         detail["role"] = [u.role.value, role]
+        # signed out everywhere: the next sign-in carries the new role (decision
+        # "Sessions"); a new department applies at once without it
+        sessions.revoke_all(db, u.id, sessions.ACCESS_CHANGED)
     if scope != u.department_scope:
         detail["department_scope"] = [u.department_scope, scope]
     u.role, u.department_scope = m.UserRole(role), scope
