@@ -320,6 +320,45 @@ describe("other tabs and activity", () => {
   });
 });
 
+describe("signed in until", () => {
+  const until = () => within(screen.getByRole("banner")).getByText(/^Signed in until/);
+
+  test("the header says until when the sign-in lasts, in local time", async () => {
+    session();                                         // 8 hours from 09:00 UTC
+    await open();
+    expect(until()).toHaveTextContent(/^Signed in until (0?5:00\sPM|17:00)$/);
+  });
+
+  test("before the server's first answer it is the sign-in's own; then the server's", async () => {
+    signIn({ email: "ana@example.test", signed_in_until: iso(T0 + 7 * 60 * MIN) });
+    const { s } = session();
+    const held = deferred();
+    s.held = held;
+    await open();
+    expect(until()).toHaveTextContent(/(0?4:00\sPM|16:00)$/);
+    held.resolve();
+    await wait(0);
+    expect(until()).toHaveTextContent(/(0?5:00\sPM|17:00)$/);
+  });
+
+  test("in the last 15 minutes: the minutes left (never more than there are), and one polite announcement", async () => {
+    session({ ends: T0 + 20 * MIN + 30_000 });         // asked on the minute: 16.5, 15.5, ... minutes left
+    await open();
+    const said = screen.getByRole("banner").querySelector(".ends-soon");
+    expect(said).toHaveAttribute("aria-live", "polite");
+    await at(T0 + 4 * MIN);
+    expect(until()).not.toHaveTextContent("left");
+    expect(said).toBeEmptyDOMElement();
+    await at(T0 + 5 * MIN);
+    expect(until()).toHaveTextContent(/\(15 min left\)$/);
+    expect(said).toHaveTextContent(/^This sign-in ends at (0?9:20\sAM|09:20) - then you need to sign in again\.$/);
+    const first = said.textContent;
+    await at(T0 + 10 * MIN);
+    expect(until()).toHaveTextContent(/\(10 min left\)$/);
+    expect(said.textContent).toBe(first);              // not said again every minute
+  });
+});
+
 describe("the server's clock decides, not the browser's", () => {
   test("a browser 5 minutes behind still hears the question 2 minutes before the end", async () => {
     session({ skew: 5 * MIN });

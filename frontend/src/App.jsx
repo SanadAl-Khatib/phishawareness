@@ -3,6 +3,7 @@ import { downloadEmployeesCsv, getSession, listOrganisations, logout, recompute,
 import { useLatest } from "./hooks.js";
 import { takeLinkToken } from "./link.js";
 import { useSessionWatch } from "./sessionWatch.js";
+import { localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
 import Entrance from "./components/Entrance.jsx";
@@ -18,6 +19,7 @@ import Trends from "./components/Trends.jsx";
 // header's picker or the Organisations tab - Gate 1 Q1). Its id - not a
 // secret - is remembered in this browser for the next visit.
 const ORG_KEY = "phish_org";
+const ENDS_SOON_MIN = 15;     // "Signed in until" shows the minutes left from here on
 function rememberedOrg() {
   try { return localStorage.getItem(ORG_KEY); } catch { return null; }
 }
@@ -235,6 +237,14 @@ export default function App({ initialLink = null }) {
     }
   }
 
+  // "Signed in until": the 8-hour end - the sign-in's own until the server's
+  // first answer - with the minutes left in the last quarter of an hour
+  // (that end cannot be moved; staying helps only against the idle end).
+  const until = watch.times?.signedInUntil || session.signed_in_until || null;
+  // whole minutes, rounded down: shown until the next answer, it must not promise more
+  const minutesLeft = Math.floor((Date.parse(until) - (watch.times?.skew || 0) - Date.now()) / 60_000);
+  const endsSoon = Number.isFinite(minutesLeft) && minutesLeft <= ENDS_SOON_MIN;
+
   const tabButton = (id, label) => (
     <button className={`tab ${view === id ? "active" : ""}`} onClick={() => setTab(id)}>{label}</button>
   );
@@ -297,6 +307,16 @@ export default function App({ initialLink = null }) {
               {(session.role || "").replace("_", " ")}
               {session.department_scope ? ` - ${session.department_scope}` : ""}
             </div>
+            {until && (
+              <div className={`until${endsSoon ? " soon" : ""}`}>
+                Signed in until {localTime(until)}{endsSoon ? ` (${Math.max(minutesLeft, 0)} min left)` : ""}
+              </div>
+            )}
+            {/* said once as the last quarter of an hour starts - not every minute (a
+                plain live region: a view's own status region stays the only one) */}
+            <span className="sr-only ends-soon" aria-live="polite">
+              {endsSoon ? `This sign-in ends at ${localTime(until)} - then you need to sign in again.` : ""}
+            </span>
           </div>
           <button className="ghost-btn" onClick={signOut}>Sign out</button>
         </header>
