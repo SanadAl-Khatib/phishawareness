@@ -8,4 +8,5 @@ function shown(iso, options) {
 }
 
 export const localTime = (iso) => shown(iso, { hour: "numeric", minute: "2-digit" });
+export const localDate = (iso) => shown(iso, { dateStyle: "medium" });
 export const localDateTime = (iso) => shown(iso, { dateStyle: "medium", timeStyle: "short" });

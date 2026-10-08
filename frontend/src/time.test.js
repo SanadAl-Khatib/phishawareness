@@ -1,6 +1,6 @@
 import process from "node:process";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { localDateTime, localTime } from "./time.js";
+import { localDate, localDateTime, localTime } from "./time.js";
 
 // The server sends instants in UTC; the console shows them in the viewer's
 // own time zone (Node honours a TZ change at run time).
@@ -22,8 +22,16 @@ describe("instants shown in the viewer's time zone", () => {
     expect(shown).toMatch(/2026/);
   });
 
+  test("a date alone - the local one", () => {
+    const shown = localDate("2026-10-08T21:05:00Z");
+    expect(shown).toMatch(/\b9\b/);
+    expect(shown).toMatch(/2026/);
+    expect(shown).not.toMatch(/6:05|21:05/);
+  });
+
   test.each([null, undefined, "", "not a time"])("nothing to show for %s", (value) => {
     expect(localTime(value)).toBe("");
     expect(localDateTime(value)).toBe("");
+    expect(localDate(value)).toBe("");
   });
 });

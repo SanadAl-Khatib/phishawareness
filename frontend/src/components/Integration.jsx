@@ -3,6 +3,7 @@ import { getIntegration, rotateSecret } from "../api.js";
 import DirectoryPanel from "./integration/DirectoryPanel.jsx";
 import GoPhishControlPanel from "./integration/GoPhishControlPanel.jsx";
 import GoPhishSyncPanel from "./integration/GoPhishSyncPanel.jsx";
+import ServiceTokensPanel from "./integration/ServiceTokensPanel.jsx";
 import StatusPanel from "./integration/StatusPanel.jsx";
 import { Copy } from "./integration/util.jsx";
 import { useLatest } from "../hooks.js";
@@ -153,6 +154,8 @@ export default function Integration({ tenantId, role }) {
           {secret("Portal service token", "portal_service_token", cfg.portal_service_token_set)}
         </div>
       </div>
+
+      {isAdmin && <ServiceTokensPanel tenantId={tenantId} />}
     </div>
   );
 }
