@@ -213,10 +213,13 @@ def _private_folders(app: App) -> re.Pattern[str]:
 def _clear_leftovers(app: App) -> None:
     """Private folders an earlier run could not remove (_write) - one may
     still hold a copy of the keys. Only this script's own folders and its own
-    file in them are touched (re-review RR4)."""
+    file in them are touched (re-review RR4) - never through a symbolic link
+    or a junction of that name: it would reach another folder's file, with an
+    administrator's rights when setup runs this (final review L2)."""
     ours = _private_folders(app)
     for folder in sorted(app.env_file.parent.glob(f".{app.env_file.name}.*.tmp")):
-        if not (ours.fullmatch(folder.name) and folder.is_dir()):
+        if (not ours.fullmatch(folder.name) or folder.is_symlink() or folder.is_junction()
+                or not folder.is_dir()):
             continue
         try:
             (folder / app.env_file.name).unlink(missing_ok=True)
@@ -287,7 +290,7 @@ def _answering(port: int) -> bool:
 
 MIN_SECRET_LENGTH = 32     # as both apps' configs (RFC 7518: 32 bytes for an HS256 key)
 ROTATE_TIMEOUT_S = 600     # a database another program holds would make SQLite wait for ever
-NOT_COMPACTED = 3          # the rotation scripts' exit status: moved and checked, not compacted
+NOT_COMPACTED = 75         # the rotation scripts' exit status: moved and checked, not compacted
 
 
 def _reencrypt(app: App, values: dict[str, str | None]) -> str:

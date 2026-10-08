@@ -12,6 +12,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ from cryptography.fernet import Fernet
 
 from app import crypto
 from app.config import settings
-from app.db import Base
+from app.db import ENGINE_OPTIONS, Base
 
 PORTAL = Path(__file__).resolve().parents[2]
 SCRIPT = PORTAL / "scripts" / "rotate_encryption_key.py"
@@ -272,7 +273,8 @@ def test_a_database_that_cannot_be_compacted_is_reported_and_the_copy_removed(
     def _no_room(conn, cursor, statement, *a):
         if statement.strip().upper() == "VACUUM":
             raise driver.OperationalError("database or disk is full")
-    assert script.main(["--backup"]) == script.NOT_COMPACTED == 3
+    # 75 (EX_TEMPFAIL): not 3 - a Windows C runtime abort() may exit with 3 (final review L1)
+    assert script.main(["--backup"]) == script.NOT_COMPACTED == 75
     said = capsys.readouterr()
     assert "could not be compacted" in said.err and "removed the copy" in said.out
     assert _copies_left(tmp_path) == []
@@ -290,11 +292,14 @@ def test_a_reader_that_keeps_the_wal_from_being_emptied_is_reported(tmp_path, ke
     with contextlib.closing(sqlite3.connect(path)) as c:
         assert c.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
     _store(eng, token=_under(OLD, "svc"))
-    script = _script(monkeypatch, eng)
+    script = _script(monkeypatch, sa.create_engine(f"sqlite:///{path.as_posix()}", **ENGINE_OPTIONS))
     with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as viewer:
         viewer.execute("BEGIN")
         viewer.execute("SELECT count(*) FROM settings").fetchone()
+        started = time.monotonic()
         assert script.main(["--backup"]) == script.NOT_COMPACTED
+        # the app's engine waits 30 s for a lock: not at every launch (final review)
+        assert time.monotonic() - started < 20
         viewer.execute("ROLLBACK")
     said = capsys.readouterr()
     assert "could not be compacted (another program is reading the database)" in said.err

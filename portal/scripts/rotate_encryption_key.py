@@ -14,14 +14,15 @@ with PORTAL_ENCRYPTION_KEY ALONE, in one transaction - if any does not open
 (or opens with none of the configured keys), nothing is changed.
 
 --backup first copies a SQLite database file beside it (SQLite's online
-backup API), removes the copy after a checked success and keeps - and
-names - it after any failure. backend/scripts/make_local_secrets.py runs it
-that way when it gives an install its own key (Phase 5d). Copies taken
-earlier still hold the secrets under the previous key: they are named at
-the end so they can be deleted.
+backup API), removes the copy once every secret is moved and checked - even
+when compacting the file then fails: the copy holds them all under the old
+key - and keeps - and names - it after a failure that changed nothing.
+backend/scripts/make_local_secrets.py runs it that way when it gives an
+install its own key (Phase 5d). Copies taken earlier still hold the secrets
+under the previous key: they are named at the end so they can be deleted.
 
 Exit status: 0 = done; 1 = nothing was changed (the message says why);
-3 = every secret moved and checked, but the file could not be compacted -
+75 = every secret moved and checked, but the file could not be compacted -
 the old encrypted values may still be in its free space until a run does.
 """
 
@@ -41,7 +42,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.crypto import CryptoError, reencrypt_all, unreadable  # noqa: E402
 from app.db import engine  # noqa: E402
 
-NOT_COMPACTED = 3       # exit status: moved and checked, the file not compacted (re-review RR2)
+# exit status: moved and checked, the file not compacted (re-review RR2) - EX_TEMPFAIL ("try
+# again later"); not 3, which a Windows C runtime abort() may exit with (final review L1)
+NOT_COMPACTED = 75
+CHECKPOINT_WAIT_MS = 5000   # a reader keeping the -wal seldom lets go within seconds (final review)
 
 # not __doc__: python -OO strips docstrings
 _DESCRIPTION = (
@@ -53,8 +57,9 @@ _DESCRIPTION = (
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=_DESCRIPTION)
     p.add_argument("--backup", action="store_true",
-                   help="copy a SQLite database file first; the copy is removed after a "
-                        "checked success and kept after a failure")
+                   help="copy a SQLite database file first; the copy is removed once every "
+                        "secret is moved and checked, and kept after a failure that changed "
+                        "nothing")
     return p
 
 
@@ -115,10 +120,13 @@ def _compact() -> None:
     checkpoint empties the -wal - or, when another connection's open read
     transaction prevents that, says so in its result row instead of raising
     (re-review RR3). The portal's database keeps a rollback journal today (no
-    -wal: the checkpoint does nothing) - this holds if it ever moves to WAL."""
+    -wal: the checkpoint does nothing) - this holds if it ever moves to WAL.
+    The checkpoint waits CHECKPOINT_WAIT_MS, not the engine's 30 s: the next
+    launch tries again anyway."""
     engine.dispose()
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         conn.exec_driver_sql("VACUUM")
+        conn.exec_driver_sql(f"PRAGMA busy_timeout = {CHECKPOINT_WAIT_MS}")
         busy, _, _ = conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").one()
     engine.dispose()
     if busy:

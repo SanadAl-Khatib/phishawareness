@@ -19,6 +19,7 @@ import socket  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+import time  # noqa: E402
 from dataclasses import replace  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -569,6 +570,29 @@ def test_private_folders_left_by_an_earlier_run_are_cleared(install, capsys):
     assert str(crowded) in said and str(not_ours) not in said and str(a_file) not in said
 
 
+def test_a_link_or_a_lookalike_name_is_never_cleared(install):
+    """A junction named like a private folder points somewhere else: the run
+    (elevated, from setup) would delete that folder's file of the same name
+    (final review L2). A longer name the glob also finds is not this
+    script's either."""
+    name = install.backend.env_file.name
+    elsewhere = install.path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / name).write_text("theirs", encoding="utf-8")
+    link = install.path / f".{name}.4567cdef.tmp"
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(elsewhere), str(link))
+    else:
+        link.symlink_to(elsewhere, target_is_directory=True)
+    lookalike = install.path / f".{name}.0123abcd.tmp.x.tmp"
+    lookalike.mkdir()
+    (lookalike / name).write_text("theirs", encoding="utf-8")
+    assert gen.main([]) == 0
+    assert (elsewhere / name).read_text(encoding="utf-8") == "theirs" and os.path.lexists(link)
+    assert (lookalike / name).read_text(encoding="utf-8") == "theirs"
+
+
 def test_the_published_values_are_those_of_the_apps():
     """The generator keeps its own copy (it imports neither app); these are
     the values each app's config and .env.example publish."""
@@ -639,7 +663,11 @@ def test_secrets_moved_into_a_file_that_cannot_be_compacted_yet_let_the_apps_sta
     with contextlib.closing(driver.connect(path, isolation_level=None)) as viewer:
         viewer.execute("BEGIN")
         viewer.execute("SELECT count(*) FROM tenants").fetchone()
+        started = time.monotonic()
         assert gen.main([]) == 0
+        # a viewer seldom lets go within seconds: not the 30 s busy wait at every launch
+        # while it stays open (final review)
+        assert time.monotonic() - started < 20
         viewer.execute("ROLLBACK")
     said = capsys.readouterr().out
     b = _env(install.backend.env_file)
@@ -653,6 +681,24 @@ def test_secrets_moved_into_a_file_that_cannot_be_compacted_yet_let_the_apps_sta
     after = _env(install.backend.env_file)
     assert after["ENCRYPTION_KEY"] == b["ENCRYPTION_KEY"] and "ENCRYPTION_OLD_KEYS" not in after
     assert "could not be compacted" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("code", [3, 4])
+def test_a_rotation_that_dies_is_never_taken_for_moved(install, monkeypatch, capsys, code):
+    """A Windows C runtime abort() that reports no fault ends the process
+    with _exit(3): a rotation that died there must never read as "moved,
+    not compacted" - the launcher would start the apps on secrets never
+    moved (final review L1); nor may any status the scripts never use. The
+    child is a real process that ends that way."""
+    folder = install.path / "dying"
+    (folder / "scripts").mkdir(parents=True)
+    (folder / "scripts" / "rotate_encryption_key.py").write_text(f"import os\nos._exit({code})\n",
+                                                                 encoding="utf-8")
+    monkeypatch.setattr(gen, "APPS", (replace(install.backend, folder=folder), install.portal))
+    assert gen.main([]) == 1
+    said = capsys.readouterr().out
+    assert "backend: the stored secrets were NOT moved" in said and "backend: every stored" not in said
+    assert _env(install.backend.env_file)["ENCRYPTION_OLD_KEYS"] == BACKEND_DEV
 
 
 def test_output_outside_the_ansi_code_page_does_not_break_the_reencryption(

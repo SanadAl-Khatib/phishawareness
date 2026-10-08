@@ -14,6 +14,7 @@ import importlib.util  # noqa: E402
 import sqlite3  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+import time  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
@@ -23,7 +24,7 @@ from cryptography.fernet import Fernet  # noqa: E402
 from app import crypto  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models  # noqa: E402,F401  (registers every table)
-from app.db.base import Base  # noqa: E402
+from app.db.base import Base, engine_options  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 SCRIPT = BACKEND / "scripts" / "rotate_encryption_key.py"
@@ -277,7 +278,8 @@ def test_a_database_that_cannot_be_compacted_is_reported_and_the_copy_removed(
     def _no_room(conn, cursor, statement, *a):
         if statement.strip().upper() == "VACUUM":
             raise driver.OperationalError("database or disk is full")
-    assert script.main(["--backup"]) == script.NOT_COMPACTED == 3
+    # 75 (EX_TEMPFAIL): not 3 - a Windows C runtime abort() may exit with 3 (final review L1)
+    assert script.main(["--backup"]) == script.NOT_COMPACTED == 75
     said = capsys.readouterr()
     assert "could not be compacted" in said.err and "removed the copy" in said.out
     assert _copies_left(tmp_path) == []
@@ -292,11 +294,14 @@ def test_a_reader_that_keeps_the_wal_from_being_emptied_is_reported(tmp_path, ke
     path, eng = _db(tmp_path)
     old = _under(OLD, "gp")
     _tenant(eng, gophish_api_key=old)
-    script = _script(monkeypatch, eng)
+    url = f"sqlite:///{path.as_posix()}"
+    script = _script(monkeypatch, sa.create_engine(url, **engine_options(url)))   # its 30 s busy wait
     with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as viewer:
         viewer.execute("BEGIN")
         viewer.execute("SELECT count(*) FROM tenants").fetchone()
+        started = time.monotonic()
         assert script.main(["--backup"]) == script.NOT_COMPACTED
+        assert time.monotonic() - started < 20          # not the 30 s at every launch (final review)
         wal = path.with_name(path.name + "-wal")
         assert old.encode() in path.read_bytes() + wal.read_bytes()   # the old pages are still there
         viewer.execute("ROLLBACK")
