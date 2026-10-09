@@ -210,12 +210,20 @@ export default function App({ initialLink = null }) {
 
   // "Still there?" that goes away by itself (another tab or window kept the
   // session) is explained, politely; one the person answered is not (FX15).
+  // Only an answer that moved the idle end LATER says so: a question that got
+  // no answer once the idle end has passed closes the dialog too (re-review L3).
   const [stillNote, setStillNote] = useState("");
   const stayedHere = useRef(false);
   const wasAsking = useRef(false);
+  const askedUntil = useRef(null);          // the idle end the dialog was shown for
+  const times = useRef(null);
+  times.current = watch.times;
   useEffect(() => {
-    if (watch.warning) setStillNote("");
-    else if (wasAsking.current && !stayedHere.current && signedIn.current) {
+    if (watch.warning) {
+      setStillNote("");
+      askedUntil.current = times.current?.idle ?? null;
+    } else if (wasAsking.current && !stayedHere.current && signedIn.current
+               && times.current?.idle > askedUntil.current) {
       setStillNote("You are still signed in - the console was used in another tab or window.");
     }
     wasAsking.current = watch.warning;

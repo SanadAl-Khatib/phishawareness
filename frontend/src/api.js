@@ -35,15 +35,17 @@ export function getSession() {
 // retry, a slow sign-out - never lands on the next one (review FX3).
 let generation = 0;
 
-// The account THIS tab shows (review FX20) - null before its first request
-// (then it is the stored one: the account this page opened with) and once it
-// shows none. One session cookie serves the whole browser: after another tab
-// signs in to ANOTHER account, this tab's requests would go as that account,
-// so a page still showing the old one could change things in the new one's
-// name. The stored profile is the browser's latest sign-in; a tab whose
-// account it is not sends nothing more. (The same person signed in again
-// elsewhere - a new session - is still this tab's account.)
-let shown = null;
+// The account THIS tab shows (review FX20): the stored one when the page
+// loads - what App shows (re-review L4a: a page that asks nothing at first,
+// such as the No-department card, is that account's too) - then whoever
+// signs in here; null once it shows none (and a tab showing none takes the
+// stored one at its first request). One session cookie serves the whole
+// browser: after another tab signs in to ANOTHER account, this tab's requests
+// would go as that account, so a page still showing the old one could change
+// things in the new one's name. The stored profile is the browser's latest
+// sign-in; a tab whose account it is not sends nothing more. (The same person
+// signed in again elsewhere - a new session - is still this tab's account.)
+let shown = getSession()?.email ?? null;
 const sameEmail = (a, b) => typeof a === "string" && typeof b === "string"
   && a.toLowerCase() === b.toLowerCase();
 
@@ -62,21 +64,28 @@ export function forgetThisAccount() {
   shown = null;
 }
 
-function anotherAccount() {
+// "mine" - the request goes; "other" - the browser now answers for another
+// account; "gone" - the browser has signed out of this tab's account (in
+// another tab, or a sign-out the server did not confirm): its cookie may by
+// now be someone else's, so nothing goes either (re-review L4b).
+function thisTabsAccount() {
   const stored = getSession();
-  if (stored === null) return false;         // signed out elsewhere: the server will say so
   if (shown === null) {
-    shown = stored.email;
-    return false;
+    shown = stored ? stored.email : null;
+    return "mine";
   }
-  return !sameEmail(stored.email, shown);
+  if (stored === null) return "gone";
+  return sameEmail(stored.email, shown) ? "mine" : "other";
 }
 
 // The SAME account's fresher details (a new department - no sign-out for it,
 // review FX10): kept for the next page load, without moving `generation` on -
 // work started for this account is still this account's.
 export function keepSessionDetails(session) {
-  localStorage.setItem("phish_session", JSON.stringify(session));
+  // not over another account's sign-in that landed meanwhile (re-review L4c)
+  if (sameEmail(getSession()?.email, session.email)) {
+    localStorage.setItem("phish_session", JSON.stringify(session));
+  }
 }
 
 // The CSRF value bound to this browser's session (backend security.py
@@ -136,6 +145,7 @@ export class ApiError extends Error {
 
 const UNREACHABLE = "The server cannot be reached - check the connection and try again.";
 const OTHER_ACCOUNT = "This browser is now signed in to another account.";
+const SIGNED_OUT = "You are signed out. Sign in to continue.";
 const LONGEST_WAIT_S = 30;      // a longer Retry-After is shown, not waited for
 
 // A refusal's JSON - null when it is not JSON (e.g. a proxy page).
@@ -182,12 +192,17 @@ async function send(path, opts) {
 // 503 comes from the visit note, written before the route runs (backend
 // security.py), so asking again is safe for every method - once.
 async function call(path, opts, retried = false) {
-  if (anotherAccount()) {
+  const account = thisTabsAccount();
+  if (account === "other") {
     // nothing goes: it would be the other account's request (review FX20); a
     // 401 like an ended session - the console has already said why
     forgetThisAccount();
     announce({ code: "other_account", detail: "", where: null });
     throw new ApiError(401, OTHER_ACCOUNT);
+  }
+  if (account === "gone") {
+    handleUnauthorized({ code: "signed_out", detail: "", where: null });
+    throw new ApiError(401, SIGNED_OUT);
   }
   const asked = generation;
   const res = await send(path, opts);
@@ -263,9 +278,12 @@ export const keepAlive = () => req("/api/v1/auth/session/keepalive", { method: "
 //                     the session ends by itself after IDLE without use;
 //   "other_account" - this browser now answers for another account: nothing
 //                     was sent (it would have signed THAT one out).
-const LOGOUT_WAIT_MS = 5000;
+// The server waits up to 5 s for the database before it answers busy
+// (backend routes_auth SIGN_IN_WAIT_MS): wait clearly longer, or "busy" could
+// never be heard (re-review M1).
+const LOGOUT_WAIT_MS = 8000;
 export async function logout() {
-  if (anotherAccount()) {
+  if (thisTabsAccount() === "other") {
     forgetThisAccount();
     return "other_account";
   }

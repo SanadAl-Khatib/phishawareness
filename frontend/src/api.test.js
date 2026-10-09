@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   ApiError, completeLink, createOrganisation, deleteUser, downloadEmployeesCsv, forgetThisAccount, forgotPassword,
-  getSession,
+  getSession, keepSessionDetails,
   getSessionState, importRoster, inspectLink, inviteUser, keepAlive, listOrganisations,
   listServiceTokens, listUsers, login, logout, makeServiceToken, resendInvite, revokeServiceToken,
   seedSample, sendResetLink, setSession, setupStatus, startSetup,
@@ -339,7 +339,12 @@ describe("account boundaries (review FX3)", () => {
     })));
     signIn({});
     const leaving = logout();
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(7999);
+    let settled = false;
+    leaving.then(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);                    // longer than the server's own 5 s lock wait
+    await vi.advanceTimersByTimeAsync(1);
     await expect(leaving).resolves.toBe("unconfirmed");
     expect(getSession()).toBeNull();
   });
@@ -394,15 +399,64 @@ describe("a tab acts only for the account it shows (review FX20)", () => {
     expect(server.sent(`DELETE ${USERS}/u1`)).toHaveLength(1);
   });
 
-  test("signed out elsewhere: the request goes, and the server's answer says so", async () => {
-    const server = fakeServer({ [`GET ${USERS}`]: { status: 401, body: { detail: "Signed out.", code: "signed_out" } } });
+  test("signed out elsewhere: nothing goes - the tab says it is signed out (re-review L4b)", async () => {
+    // after a sign-out the server did not confirm, a live cookie may be someone else's by now
+    const server = fakeServer({ [`GET ${USERS}`]: { body: [] } });
     setSession(ANA);
     localStorage.removeItem("phish_session");
-    await expect(listUsers("t1")).rejects.toThrow("Signed out.");
-    expect(server.sent(`GET ${USERS}`)).toHaveLength(1);
+    const ear = heard();
+    try {
+      await expect(listUsers("t1")).rejects.toThrow("You are signed out. Sign in to continue.");
+    } finally {
+      ear.stop();
+    }
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(0);
+    expect(ear.reasons).toEqual([{ code: "signed_out", detail: "", where: null }]);
   });
 
-  test("a page opened while signed in is that account's from its first request", async () => {
+  test("its sign-out still asks the server: that session may still be on", async () => {
+    const server = fakeServer({ "POST /api/v1/auth/logout": { body: { status: "logged_out" } } });
+    setSession(ANA);
+    localStorage.removeItem("phish_session");
+    expect(await logout()).toBe("signed_out");
+    expect(server.sent("POST /api/v1/auth/logout")).toHaveLength(1);
+  });
+
+  test("a page is the account it opened with - before it has asked anything (re-review L4a)", async () => {
+    signIn(ANA);                              // what this page shows when it loads
+    vi.resetModules();
+    const page = await import("./api.js");
+    elsewhere(BOB);                           // e.g. a No-department card, which asks nothing
+    const server = fakeServer({ "POST /api/v1/auth/logout": { body: { status: "logged_out" } } });
+    expect(await page.logout()).toBe("other_account");
+    expect(server.sent("POST /api/v1/auth/logout")).toHaveLength(0);
+    expect(getSession()).toEqual(BOB);
+  });
+
+  test("a poll's fresher details are kept - never over another account's sign-in (re-review L4c)", () => {
+    setSession(ANA);
+    keepSessionDetails({ ...ANA, department_scope: "Finance" });
+    expect(getSession()).toEqual({ ...ANA, department_scope: "Finance" });
+    elsewhere(BOB);                           // a late answer for Ana lands after Bob signed in
+    keepSessionDetails({ ...ANA, department_scope: "Legal" });
+    expect(getSession()).toEqual(BOB);
+  });
+
+  test("a busy answer may take the server's whole 5 s lock wait: it is still heard (re-review M1)", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn((url, opts) => new Promise((resolve, reject) => {
+      opts?.signal?.addEventListener("abort", () => reject(new DOMException("gave up", "AbortError")));
+      setTimeout(() => resolve(new Response(JSON.stringify(BUSY.body),
+        { status: 503, headers: { "Content-Type": "application/json", ...BUSY.headers } })), 5600);
+    })));
+    setSession(ANA);
+    const leaving = logout();
+    await vi.advanceTimersByTimeAsync(6000);
+    await expect(leaving).resolves.toBe("busy");
+    expect(getSession()).toEqual(ANA);
+  });
+
+  test("a tab that shows no account yet takes the stored one at its first request", async () => {
     const server = fakeServer({ [`GET ${USERS}`]: { body: [] } });
     signIn(ANA);                              // stored before this page asked anything (a reload)
     await listUsers("t1");

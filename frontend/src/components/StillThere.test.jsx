@@ -324,6 +324,18 @@ describe("two minutes before the idle end", () => {
 });
 
 describe("other tabs and activity", () => {
+  test("no answer past the idle end: nothing claims the session is still on (re-review L3)", async () => {
+    const { s } = session();
+    await open();
+    await at(T0 + 28 * MIN);
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    s.offline = 100;                                   // the laptop slept; no network yet on waking
+    await at(T0 + 30 * MIN + 5000);
+    await wait(0);
+    expect(document.querySelector(".still-signed-in")).toBeEmptyDOMElement();
+    expect(screen.queryByText(/still signed in/)).toBeNull();
+  });
+
   test("someone stayed in another tab: the dialog goes by itself", async () => {
     const { s, server } = session();
     await open();
