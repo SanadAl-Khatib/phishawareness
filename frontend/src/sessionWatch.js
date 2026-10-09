@@ -133,8 +133,9 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
   }, [email]);
 
   const stay = useCallback(async () => {
+    const give = take.current;          // THIS watch: by the answer, another account may have one (FX12)
     const answer = await keepAlive();
-    take.current?.(answer);
+    give?.(answer);
   }, []);
 
   return { ...state, stay };

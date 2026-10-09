@@ -230,6 +230,31 @@ describe("two minutes before the idle end", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  test("a 'Stay' answered only after the next account signed in never reaches that account (FX12)", async () => {
+    const { s, server } = session();
+    await open();
+    await at(T0 + 28 * MIN);
+    const held = deferred();
+    server.on(KEEP, () => held.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+    await wait(0);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Sign out" }));
+    await wait(0);
+    await wait(0);
+    s.email = "bob@example.test";                          // someone else signs in at this browser
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "bob@example.test" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a long passphrase here" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await wait(0);
+    expect(within(screen.getByRole("banner")).getByText("bob@example.test")).toBeInTheDocument();
+    held.resolve({ body: { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null,
+                           signed_in_until: iso(T0 + 8 * 60 * MIN), idle_until: iso(T0 + 58 * MIN),
+                           now: iso(Date.now()) } });       // Ana's late answer
+    await wait(0);
+    expect(screen.queryByRole("heading", { name: "Signed in to another account" })).toBeNull();
+    expect(within(screen.getByRole("banner")).getByText("bob@example.test")).toBeInTheDocument();
+  });
+
   test("an answer that left before 'Stay' cannot bring the question back", async () => {
     const { s } = session();
     await open();
