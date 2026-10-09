@@ -7,7 +7,6 @@ The clock is the sessions module's own (`sessions._now`).
 """
 from datetime import datetime, timedelta, timezone
 
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -17,7 +16,7 @@ from app.accounts import sessions
 from app.config import settings
 from app.db import models as m
 from app.main import app
-from app.tests.accounts import make_user, sign_in_at_once
+from app.tests.accounts import make_user, old_jwt, sign_in_at_once
 
 LOGIN, LOGOUT = "/api/v1/auth/login", "/api/v1/auth/logout"
 SESSION, KEEPALIVE = "/api/v1/auth/session", "/api/v1/auth/session/keepalive"
@@ -186,10 +185,9 @@ def test_signing_out_without_a_session_only_clears_cookies(client):
 
 def test_the_old_12_hour_tokens_open_nothing(client, tid):
     user = make_user(tid, "org_admin")
-    old = jwt.encode({"sub": user["id"], "email": user["email"], "role": "org_admin",
-                      "tenant_id": tid, "dept": None,
-                      "exp": datetime.now(timezone.utc) + timedelta(hours=12)},
-                     settings.SECRET_KEY, algorithm="HS256")
+    old = old_jwt({"sub": user["id"], "email": user["email"], "role": "org_admin",
+                   "tenant_id": tid, "dept": None,
+                   "exp": int((datetime.now(timezone.utc) + timedelta(hours=12)).timestamp())})
     _ended(client.get(_summary(tid), headers=_bearer(old)), "signed_out")
     _ended(TestClient(app).get(_summary(tid), headers={"Cookie": f"access_token={old}"}),
            "signed_out")

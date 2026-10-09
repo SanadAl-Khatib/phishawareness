@@ -6,7 +6,6 @@ import os
 
 os.environ["DATABASE_URL"] = "sqlite://"
 
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -22,7 +21,7 @@ base.SessionLocal.configure(bind=base.engine)
 from app.config import settings  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
+from app.tests.accounts import login, make_user, old_jwt, seed_headers  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -51,16 +50,15 @@ def test_security_headers_present(client):
 
 def test_jwt_without_exp_is_rejected(client):
     # a token signed with the right key but no exp must be refused
-    forged = jwt.encode({"sub": "x", "role": "org_admin", "tenant_id": "t"},
-                        settings.SECRET_KEY, algorithm="HS256")
+    forged = old_jwt({"sub": "x", "role": "org_admin", "tenant_id": "t"})
     r = client.get("/api/v1/tenants/t/manage/employees",
                    headers={"Authorization": f"Bearer {forged}"})
     assert r.status_code == 401
 
 
 def test_jwt_wrong_key_is_rejected(client):
-    forged = jwt.encode({"sub": "x", "role": "org_admin", "exp": 9999999999},
-                        "not-the-real-key-but-just-as-long-0123456789", algorithm="HS256")
+    forged = old_jwt({"sub": "x", "role": "org_admin", "exp": 9999999999},
+                     "not-the-real-key-but-just-as-long-0123456789")
     r = client.get("/api/v1/tenants/t/manage/employees",
                    headers={"Authorization": f"Bearer {forged}"})
     assert r.status_code == 401

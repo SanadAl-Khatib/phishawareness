@@ -45,9 +45,10 @@ class Settings:
     # Portal's OWN database (separate service, separate DB).
     DATABASE_URL = os.getenv("PORTAL_DATABASE_URL", "sqlite:///./portal.db")
 
-    # Portal's own auth (employees log in natively here).
+    # Portal's own auth: signs the session tokens' stored hashes and the CSRF
+    # values (app/sessions.py, app/security.py) - a new key ends every session.
+    # Sessions last 30 minutes idle / 8 hours at most (fixed, as in PhishAwareness).
     SECRET_KEY = os.getenv("PORTAL_SECRET_KEY", "dev-portal-secret-change-me")
-    ACCESS_TOKEN_TTL_MIN = int(os.getenv("PORTAL_TOKEN_TTL_MIN", "720"))
     # Encrypts secret columns at rest (Setting.pa_service_token,
     # TicketConfig.auth_header_value) - a Fernet key, i.e. 32 url-safe
     # base64 bytes. Generate one with:

@@ -12,7 +12,6 @@ fastapi
 uvicorn[standard]
 SQLAlchemy
 pydantic
-PyJWT
 httpx
 python-multipart
 cryptography

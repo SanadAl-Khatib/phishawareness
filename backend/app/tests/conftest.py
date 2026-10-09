@@ -1,9 +1,10 @@
 """Shared test setup, loaded before the test modules (so before the settings
 object is built).
 
-Tokens in tests are signed with a key of at least 32 bytes: the development
-default is shorter than RFC 7518 recommends for HS256 and PyJWT warns about
-it on every token. Production refuses the default key outright (main.py).
+The tests' SECRET_KEY (it keys the stored session-token hashes and the CSRF
+values) has at least 32 characters, as outside development is required; the
+development default is shorter. Production refuses the default key outright
+(main.py).
 """
 import os
 

@@ -84,6 +84,27 @@ def headers_for(client, tenant_id: str | None, role: str = "org_admin", **kw) ->
     return {"Authorization": f"Bearer {token_for(client, tenant_id, role, **kw)}"}
 
 
+def old_jwt(claims: dict, key: str | None = None) -> str:
+    """An HS256 JWT as the console's sign-in made them before Phase 6 (12
+    hours, never revocable), signed with `key` (default: this server's
+    SECRET_KEY) - built with the standard library: nothing depends on PyJWT
+    any more (Phase 6a-2)."""
+    import base64
+    import hashlib
+    import hmac
+    import json
+
+    from app.config import settings
+
+    def b64(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    body = b64(json.dumps(claims).encode())
+    sig = hmac.new((key or settings.SECRET_KEY).encode(), f"{head}.{body}".encode(),
+                   hashlib.sha256)
+    return f"{head}.{body}.{b64(sig.digest())}"
+
+
 def sent_mail(to: str | None = None) -> list[dict]:
     """The dev outbox's messages, newest first (all, or those to `to`):
     id, to, subject, date, from, body. Needs the dev_mail fixture."""

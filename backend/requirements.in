@@ -9,7 +9,6 @@ fastapi
 uvicorn[standard]
 SQLAlchemy
 pydantic
-PyJWT
 psycopg2-binary
 python-multipart
 python-dotenv

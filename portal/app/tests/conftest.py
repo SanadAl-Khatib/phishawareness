@@ -10,8 +10,8 @@ from datetime import datetime, timedelta, timezone
 # a test - nor any subprocess a test starts (test_env_file.py).
 os.environ["PORTAL_USE_DOTENV"] = "0"
 os.environ["PORTAL_DATABASE_URL"] = "sqlite://"
-# tokens signed with a 32+ byte key, as RFC 7518 recommends for HS256 (the
-# development default is shorter and PyJWT warns on every token)
+# a 32+ character key (it keys the stored session-token hashes and the CSRF
+# values), as outside development is required - the development default is shorter
 os.environ.setdefault("PORTAL_SECRET_KEY", "test-only-portal-jwt-key-0123456789abcdef")
 # tests never call Have I Been Pwned; the tests of that check fake its opener
 os.environ["PORTAL_PASSWORD_BREACH_CHECK"] = "local"
