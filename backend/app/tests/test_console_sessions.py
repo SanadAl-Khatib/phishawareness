@@ -280,22 +280,35 @@ def test_a_new_secret_key_signs_everyone_out(client, tid, monkeypatch):
     _ended(client.get(_summary(tid)), "signed_out")
 
 
-def test_production_cookies_are_host_only_and_secure(client, tid, monkeypatch):
+def test_production_cookies_are_host_only_secure_and_lax(client, tid, monkeypatch):
+    """Review FX18: SameSite=Lax in production too - the console is served on
+    the API's own host, and a cross-site <img> GET then carries no cookie (it
+    cannot count as activity or write a super admin's visit note)."""
     monkeypatch.setattr(settings, "ENV", "production")
     r = _sign_in(client, make_user(tid, "operator"))
     cookies = _set_cookies(r)
-    session_cookie = cookies["__Host-pa_session"]
-    for part in ("httponly", "secure", "samesite=none", "path=/"):
-        assert part in session_cookie
-    assert "domain=" not in session_cookie
-    assert "secure" in cookies["__Host-pa_csrf"] and "httponly" not in cookies["__Host-pa_csrf"]
-    token = next(line.split(";", 1)[0].split("=", 1)[1]
-                 for line in r.headers.get_list("set-cookie")
-                 if line.startswith("__Host-pa_session="))
+    for name in ("__Host-pa_session", "__Host-pa_csrf"):
+        for part in ("secure", "samesite=lax", "path=/", "max-age=30600"):
+            assert part in cookies[name], (name, part)
+        assert "domain=" not in cookies[name]
+    assert "httponly" in cookies["__Host-pa_session"]
+    assert "httponly" not in cookies["__Host-pa_csrf"]
+
+    def value(name):
+        return next(line.split(";", 1)[0].split("=", 1)[1]
+                    for line in r.headers.get_list("set-cookie") if line.startswith(f"{name}="))
+    token, csrf = value("__Host-pa_session"), value("__Host-pa_csrf")
     fresh = TestClient(app)
     assert fresh.get(_summary(tid), headers={"Cookie": f"__Host-pa_session={token}"}
                      ).status_code == 200
     _ended(fresh.get(_summary(tid), headers={"Cookie": f"pa_session={token}"}), "signed_out")
+    out = fresh.post(LOGOUT, headers={"Cookie": f"__Host-pa_session={token}; __Host-pa_csrf={csrf}",
+                                      "X-CSRF-Token": csrf})
+    assert out.status_code == 200
+    cleared = _set_cookies(out)
+    for name in ("__Host-pa_session", "__Host-pa_csrf"):         # the same attributes, or no match
+        for part in ("max-age=0", "secure", "samesite=lax", "path=/"):
+            assert part in cleared[name], (name, part)
 
 
 # --- the newest sign-in wins (task 5) -------------------------------------------

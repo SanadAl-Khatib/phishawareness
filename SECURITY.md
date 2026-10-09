@@ -44,8 +44,8 @@ endpoints actively reject credential-shaped fields.
   compared with `hmac.compare_digest` (constant-time). Both services.
 - **Sessions (Phase 6a-1):** server-side. A sign-in's random token (256
   bits) lives only in an **httpOnly** cookie (`pa_session`; `__Host-` prefixed,
-  `Secure`, `SameSite=None` in production - `Lax` in local dev behind the Vite
-  proxy); the database keeps only `HMAC-SHA256(SECRET_KEY, token)`, so a copied
+  `Secure` in production; `SameSite=Lax` everywhere - serve the built console
+  on the API's own host, as Vite's proxy does in dev); the database keeps only `HMAC-SHA256(SECRET_KEY, token)`, so a copied
   database signs no one in and a new `SECRET_KEY` ends every session. A session
   ends after 30 minutes without a request, 8 hours after sign-in, on sign-out,
   when the same person signs in again (newest wins, one session per person per

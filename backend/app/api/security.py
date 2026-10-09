@@ -140,22 +140,20 @@ def set_session_cookies(response: Response, token: str, session: m.AuthSession) 
     """The httpOnly session cookie plus its JS-readable CSRF companion; the
     old sign-in's cookies go. Called on login.
 
-    SameSite=Lax cookies are never attached to a cross-site fetch/XHR at all
-    (only to top-level navigation), so a console served from a different
-    origin than the API (VITE_API_BASE - see CORS_ORIGINS/allow_credentials
-    in main.py) would silently 401 on every request post-login despite the
-    CORS grant. In production (Secure is required for SameSite=None anyway,
-    and production already terminates TLS) we use None so that documented
-    split-origin deployment actually works; local dev stays same-origin via
-    the Vite proxy, where Lax is correct and doesn't need HTTPS. This is safe
-    because CSRF is enforced explicitly (verify_csrf), not relied upon via
-    SameSite - dropping to None here doesn't remove any real protection."""
+    SameSite=Lax everywhere (review FX18): the console is served on the API's
+    own host (the built files behind the same server or reverse proxy, as
+    Vite's proxy does in development), so its requests are same-site. A
+    console on another site could not work anyway - it cannot read the
+    host-only CSRF cookie, so every write would be refused. Lax also keeps the
+    cookie off a cross-site <img> or fetch GET, so another site cannot make a
+    signed-in browser count as active or write a super admin's visit note.
+    CSRF is still enforced explicitly (verify_csrf). Secure and the __Host-
+    names are production-only (they need HTTPS)."""
     secure = settings.is_production()
-    samesite = "none" if secure else "lax"
     for name, value, httponly in ((SESSION_COOKIE, token, True),
                                   (CSRF_COOKIE, csrf_value(session.id), False)):
         response.set_cookie(cookie_name(name), value, max_age=_COOKIE_MAX_AGE,
-                            httponly=httponly, secure=secure, samesite=samesite, path="/")
+                            httponly=httponly, secure=secure, samesite="lax", path="/")
     for name in LEGACY_COOKIES:
         response.delete_cookie(name, path="/")
 
@@ -165,10 +163,9 @@ def clear_session_cookies(response: Response) -> None:
     cookie - JS cannot delete it itself, which is the point of httpOnly. (A
     __Host- cookie is replaced only by one with the same attributes.)"""
     secure = settings.is_production()
-    samesite = "none" if secure else "lax"
     for name, httponly in ((SESSION_COOKIE, True), (CSRF_COOKIE, False)):
         response.delete_cookie(cookie_name(name), path="/", secure=secure, httponly=httponly,
-                               samesite=samesite)
+                               samesite="lax")
     for name in LEGACY_COOKIES:
         response.delete_cookie(name, path="/")
 

@@ -5,9 +5,10 @@
 // state-changing requests also attach the CSRF cookie's value as a header
 // (double-submit pattern - see backend/app/api/csrf.py). Only non-secret
 // profile fields (role/tenant/email/department) are mirrored into
-// localStorage, purely for UI state between page loads. In dev, URLs are
-// relative and proxied to the backend by Vite; set VITE_API_BASE for a
-// separate production origin.
+// localStorage, purely for UI state between page loads. URLs are relative:
+// serve the built console on the API's own host (in dev Vite proxies /api).
+// VITE_API_BASE only for the same host name on another port - the session
+// cookies are SameSite=Lax and the CSRF cookie is host-only (review FX18).
 
 const BASE = import.meta.env.VITE_API_BASE || "";
 
