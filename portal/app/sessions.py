@@ -1,0 +1,314 @@
+"""Server-side portal sessions (Phase 6a-2; the portal half of audit H1, N9,
+M15's cookie half; decision "Sessions"). The rules are the backend's
+(backend app/accounts/sessions.py), copied: both packages are `app`.
+
+* A sign-in gets a token - "pps_" + 256 random bits - that lives only in the
+  browser's httpOnly cookie. The database keeps HMAC-SHA256(PORTAL_SECRET_KEY,
+  token): a copy of the database signs no one in, and a new key ends every
+  session (no stored hash matches any more).
+* Two kinds of people sign in here: an EMPLOYEE (a portal account; subject =
+  portal_users.id) and an ADMINISTRATOR (a PhishAwareness account checked
+  through its /auth/verify; subject = the PhishAwareness user id). They are
+  different people even when the ids look alike, with separate cookies - one
+  browser may hold one session of each.
+* A session ends IDLE after its last request and ABSOLUTE after the sign-in,
+  however busy it is - or when it is revoked: signed out, replaced by a newer
+  sign-in of the same person, or ended because the account changed (a new
+  password, the person left the organisation, access changed).
+* last_seen_at is written at most once per TOUCH_EVERY, on the request's own
+  connection and committed at once (db.side_write), waiting at most
+  TOUCH_WAIT_MS for the database: a touch that cannot be written is logged and
+  the request goes on (that session's requests then skip it for TOUCH_RETRY -
+  but an explicit "Stay signed in" always tries). So a session may end up to
+  TOUCH_EVERY before IDLE after its last request - never later.
+* A person has at most ONE active, unrevoked session of each kind (the partial
+  unique index): issue() ends the earlier one first - the newest sign-in wins.
+  It takes the person's lock before it reads, so two sign-ins at the same
+  moment wait for each other.
+* Every way a token can be unusable that its owner did not cause - malformed,
+  unknown (a new key), the other kind's, a JWT from before 6a-2 - is the same
+  "signed_out"; the reasons the owner should hear are Ended.code.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import ipaddress
+import logging
+import re
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
+
+from app import models as m
+from app.config import settings
+from app.timeutil import as_utc
+
+log = logging.getLogger(__name__)
+
+PREFIX = "pps_"
+IDLE = timedelta(minutes=30)
+ABSOLUTE = timedelta(hours=8)
+TOUCH_EVERY = timedelta(minutes=1)
+TOUCH_WAIT_MS = 500
+TOUCH_RETRY = timedelta(seconds=10)      # after a failed write, that session's requests skip it
+_touch_failed: dict[str, datetime] = {}  # session id -> when writing its last seen time failed
+UA_MAX = 300
+_TOKEN = re.compile(r"pps_[A-Za-z0-9_-]{43}")       # PREFIX + secrets.token_urlsafe(32)
+
+EMPLOYEE = m.SESSION_EMPLOYEE
+ADMIN = m.SESSION_ADMIN
+KINDS = (EMPLOYEE, ADMIN)
+ACTIVE = m.SESSION_ACTIVE
+
+# why a session ended - the 401's "code" (app/security.py)
+SIGNED_OUT = "signed_out"
+IDLE_OUT = "idle"
+EXPIRED = "expired"
+SIGNED_IN_ELSEWHERE = "signed_in_elsewhere"
+PASSWORD_CHANGED = "password_changed"
+ACCESS_CHANGED = "access_changed"
+REMOVED = "removed"
+
+
+class Ended(Exception):
+    """The session cannot be used; `code` says why. `session` is the ended
+    row when there is one (an unknown token has none)."""
+
+    def __init__(self, code: str, session: m.PortalSession | None = None):
+        super().__init__(code)
+        self.code = code
+        self.session = session
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def hash_token(token: str) -> str:
+    return hmac.new(settings.SECRET_KEY.encode("utf-8"), token.encode("ascii"),
+                    hashlib.sha256).hexdigest()
+
+
+def _kind(kind: str) -> str:
+    if kind not in KINDS:
+        raise ValueError(f"unknown session kind {kind!r}")
+    return kind
+
+
+def _ran_out(row: m.PortalSession, now: datetime) -> str | None:
+    """EXPIRED / IDLE_OUT when the session's time is up at `now`, else None."""
+    if now >= as_utc(row.expires_at):
+        return EXPIRED
+    if now >= as_utc(row.last_seen_at) + IDLE:
+        return IDLE_OUT
+    return None
+
+
+def _short(value, limit: int) -> str | None:
+    return value[:limit] if isinstance(value, str) and value else None
+
+
+def issue(db: Session, kind: str, subject: str, *, ip: str | None = None,
+          ua: str | None = None, now: datetime | None = None, email: str | None = None,
+          role: str | None = None, tenant_id: str | None = None,
+          backend_token: str | None = None) -> tuple[str, m.PortalSession]:
+    """A new, active session for `subject` of `kind`; returns (raw token, row),
+    flushed in the caller's transaction. The raw token goes into the cookie
+    and nowhere else - never log it or store it. The person's earlier active
+    session of this kind ends first: SIGNED_IN_ELSEWHERE (pointing at the new
+    one), or IDLE_OUT / EXPIRED when it had already run out. An
+    administrator's session also keeps who PhishAwareness says they are and
+    that PhishAwareness session's token (checked now)."""
+    kind = _kind(kind)
+    lock_subject(db, kind, subject)
+    now = now or _now()                  # after the lock: a sign-in that waited starts now
+    token = PREFIX + secrets.token_urlsafe(32)
+    row = m.PortalSession(
+        id=str(uuid.uuid4()), kind=kind, subject=subject, stage=ACTIVE,
+        token_hash=hash_token(token), created_at=now, last_seen_at=now,
+        expires_at=now + ABSOLUTE, ip=_short(ip, 45), ua=_short(ua, UA_MAX),
+        ua_family=ua_family(ua), ip_prefix=ip_prefix(ip), email=email, role=role,
+        tenant_id=tenant_id, backend_token=backend_token,
+        backend_checked_at=now if backend_token else None)
+    _end_earlier(db, kind, subject, row.id, now)
+    db.add(row)
+    db.flush()
+    return token, row
+
+
+def lock_subject(db: Session, kind: str, subject: str) -> None:
+    """One change to a person's sessions at a time: a sign-in, and every path
+    that ends them (a reset, the sync), take this FIRST (the backend's review
+    FX1). The portal's database is SQLite: a no-op UPDATE of the person's
+    session rows takes the database's write lock - even when it matches none,
+    for a person with no session yet - as the transaction's first write (the
+    driver begins the transaction at the first write, so reads before it do
+    not count). Another database would lock only the rows it matches; the
+    partial unique index still refuses a second active session there."""
+    db.execute(update(m.PortalSession)
+               .where(m.PortalSession.kind == kind, m.PortalSession.subject == subject)
+               .values(subject=m.PortalSession.subject)
+               .execution_options(synchronize_session=False))
+
+
+def _end_earlier(db: Session, kind: str, subject: str, new_id: str, now: datetime) -> None:
+    earlier = db.execute(select(m.PortalSession).where(
+        m.PortalSession.kind == kind, m.PortalSession.subject == subject,
+        m.PortalSession.stage == ACTIVE, m.PortalSession.revoked_at.is_(None))
+    ).scalars().all()
+    for old in earlier:
+        ran_out = _ran_out(old, now)
+        old.revoked_at = now
+        old.revoked_reason = ran_out or SIGNED_IN_ELSEWHERE
+        old.replaced_by = None if ran_out else new_id
+        old.backend_token = None         # its PhishAwareness session is not needed any more
+    db.flush()          # before the new row: the one-active-session index
+
+
+def find(db: Session, token, kind: str, *, now: datetime | None = None) -> m.PortalSession:
+    """The usable session for `token` of `kind`; raises Ended otherwise."""
+    if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+        raise Ended(SIGNED_OUT)
+    row = db.execute(select(m.PortalSession)
+                     .where(m.PortalSession.token_hash == hash_token(token))
+                     .execution_options(populate_existing=True)).scalar_one_or_none()
+    if row is None or row.kind != _kind(kind) or row.stage != ACTIVE:
+        raise Ended(SIGNED_OUT)
+    if row.revoked_at is not None:
+        raise Ended(row.revoked_reason or SIGNED_OUT, row)
+    ran_out = _ran_out(row, now or _now())
+    if ran_out:
+        raise Ended(ran_out, row)
+    return row
+
+
+def where_signed_in(db: Session, ended: m.PortalSession | None) -> dict | None:
+    """For a session ended by a newer sign-in: when, from which browser
+    family and which network that sign-in came - what the old browser is
+    told. None when there is no record of it (any more)."""
+    if ended is None or ended.revoked_reason != SIGNED_IN_ELSEWHERE or not ended.replaced_by:
+        return None
+    newer = db.get(m.PortalSession, ended.replaced_by)
+    if newer is None:
+        return None
+    return {"at": as_utc(newer.created_at).isoformat(), "browser": newer.ua_family,
+            "network": newer.ip_prefix}
+
+
+def touch_due(row: m.PortalSession, now: datetime | None = None) -> bool:
+    """Whether the session's last-seen time is due to be written (it is
+    written at most once per TOUCH_EVERY)."""
+    return (now or _now()) - as_utc(row.last_seen_at) >= TOUCH_EVERY
+
+
+def touch(db: Session, row: m.PortalSession, *, now: datetime | None = None,
+          stay: bool = False) -> bool:
+    """Note a request on the session - at most once per TOUCH_EVERY - on the
+    request's own connection, committed at once (db.side_write: no second
+    pooled connection, at most TOUCH_WAIT_MS for the write lock), so before
+    the request's own work. True when written. A database that is busy or
+    failing is logged, never raised: the request goes on, and this session
+    does not try again for TOUCH_RETRY. `stay`: the person asked to stay
+    signed in (keepalive) - it tries even within that pause."""
+    from app import db as dbm
+    now = now or _now()
+    if not touch_due(row, now):
+        return False
+    failed = _touch_failed.get(row.id)
+    if not stay and failed is not None and now - failed < TOUCH_RETRY:
+        return False
+    try:
+        dbm.side_write(db, lambda conn: conn.execute(
+            update(m.PortalSession)
+            .where(m.PortalSession.id == row.id, m.PortalSession.last_seen_at < now)
+            .values(last_seen_at=now)), TOUCH_WAIT_MS)
+    except SQLAlchemyError as exc:
+        # requests run on many threads: walk a copy (taken in one step), so
+        # another request's failed touch added meanwhile is no 500
+        for key, at in list(_touch_failed.items()):
+            if now - at >= TOUCH_RETRY:
+                _touch_failed.pop(key, None)
+        _touch_failed[row.id] = now
+        log.warning("session %s: its last seen time could not be written (%s: %s) - the "
+                    "request goes on", row.id, type(exc).__name__, getattr(exc, "orig", exc))
+        return False
+    _touch_failed.pop(row.id, None)
+    set_committed_value(row, "last_seen_at", now)       # the caller's row, not a change
+    return True
+
+
+def revoke(db: Session, session_id: str, reason: str, *, now: datetime | None = None) -> bool:
+    """End one session (in the caller's transaction); False if it had ended."""
+    result = db.execute(
+        update(m.PortalSession)
+        .where(m.PortalSession.id == session_id, m.PortalSession.revoked_at.is_(None))
+        .values(revoked_at=now or _now(), revoked_reason=reason, backend_token=None)
+        .execution_options(synchronize_session=False))
+    return result.rowcount == 1
+
+
+def revoke_all(db: Session, kind: str, subject: str, reason: str, *,
+               now: datetime | None = None) -> int:
+    """End every session of one person (`subject` of `kind`) in the caller's
+    transaction - so they end together with the change that caused it;
+    returns how many. Its UPDATE of the person's rows is lock_subject's own
+    statement with a change: it takes the same lock."""
+    kind = _kind(kind)
+    result = db.execute(
+        update(m.PortalSession)
+        .where(m.PortalSession.kind == kind, m.PortalSession.subject == subject,
+               m.PortalSession.revoked_at.is_(None))
+        .values(revoked_at=now or _now(), revoked_reason=reason, backend_token=None)
+        .execution_options(synchronize_session=False))
+    return result.rowcount
+
+
+# --- where a session was signed in from (shown to its owner) -------------------
+def ip_prefix(ip) -> str | None:
+    """The network, never a place: the /24 of an IPv4 address, the /48 of an
+    IPv6 one (no GeoIP - decision "New-device alerts")."""
+    if not isinstance(ip, str):
+        return None
+    try:
+        addr = ipaddress.ip_address(ip.strip())
+    except ValueError:
+        return None
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    bits = 24 if addr.version == 4 else 48
+    return str(ipaddress.ip_network(f"{addr}/{bits}", strict=False))
+
+
+# order matters: Edge and Opera also say Chrome; Chrome also says Safari;
+# iOS also says Mac OS X; Android and ChromeOS also say Linux
+_BROWSERS = (("Edge", re.compile(r"\bEdg(?:e|A|iOS)?/")),
+             ("Opera", re.compile(r"\bOPR/|\bOpera\b")),
+             ("Samsung Internet", re.compile(r"\bSamsungBrowser/")),
+             ("Firefox", re.compile(r"\bFirefox/|\bFxiOS/")),
+             ("Chrome", re.compile(r"\bChrome/|\bCriOS/")),
+             ("Safari", re.compile(r"\bVersion/[\d.]+.*\bSafari/")))
+_SYSTEMS = (("iOS", re.compile(r"\b(?:iPhone|iPad|iPod)\b")),
+            ("Android", re.compile(r"\bAndroid\b")),
+            ("ChromeOS", re.compile(r"\bCrOS\b")),
+            ("Windows", re.compile(r"\bWindows\b")),
+            ("macOS", re.compile(r"\bMac OS X\b|\bMacintosh\b")),
+            ("Linux", re.compile(r"\bLinux\b")))
+
+
+def ua_family(ua) -> str | None:
+    """"Firefox on Windows" - the browser and system families only, never
+    versions or anything that could fingerprint a device."""
+    if not isinstance(ua, str) or not ua.strip():
+        return None
+    ua = ua[:512]
+    browser = next((name for name, rx in _BROWSERS if rx.search(ua)), None)
+    if browser is None:
+        return "Unknown browser"
+    system = next((name for name, rx in _SYSTEMS if rx.search(ua)), None)
+    return f"{browser} on {system}" if system else browser

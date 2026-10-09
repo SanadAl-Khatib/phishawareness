@@ -113,6 +113,53 @@ def test_the_models_describe_the_same_schema():
 
 
 
+def _session_indexes(engine) -> dict:
+    with engine.connect() as conn:
+        return dict(conn.exec_driver_sql(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'index' "
+            "AND tbl_name = 'portal_sessions'").fetchall())
+
+
+def test_a_new_database_has_the_sessions_table(tmp_path, monkeypatch):
+    """Phase 6a-2: server-side sessions, one active per person and kind."""
+    url = f"sqlite:///{tmp_path / 'new_portal.db'}"
+    new = create_engine(url, future=True)
+    monkeypatch.setattr(dbm, "engine", new)
+    monkeypatch.setattr(cfg, "DATABASE_URL", url)
+    dbm.init_db()
+    cols = {c["name"] for c in inspect(new).get_columns("portal_sessions")}
+    assert {"id", "kind", "subject", "stage", "token_hash", "created_at", "last_seen_at",
+            "expires_at", "revoked_at", "revoked_reason", "replaced_by", "ip", "ua",
+            "ua_family", "ip_prefix", "email", "role", "tenant_id", "backend_token",
+            "backend_checked_at"} <= cols
+    indexes = _session_indexes(new)
+    one = indexes["uq_portal_sessions_one_active"]
+    assert "UNIQUE" in one and "WHERE" in one and "revoked_at IS NULL" in one
+    assert "UNIQUE" in indexes["uq_portal_sessions_token_hash"]
+
+
+def test_a_portal_db_from_before_sessions_gains_the_table_and_keeps_its_data(
+        tmp_path, monkeypatch):
+    """A 5d-era portal.db (every table but portal_sessions) starts: the table
+    is added (create_all - a new table needs no patch) and nothing else moves."""
+    url = f"sqlite:///{tmp_path / 'portal.db'}"
+    old = create_engine(url, future=True)
+    dbm.Base.metadata.create_all(
+        bind=old, tables=[t for t in dbm.Base.metadata.sorted_tables
+                          if t.name != "portal_sessions"])
+    with old.begin() as conn:
+        conn.exec_driver_sql(_INSERT.format(id="u0", email="person0@acme.test"))
+    monkeypatch.setattr(dbm, "engine", old)
+    monkeypatch.setattr(cfg, "DATABASE_URL", url)
+    assert "portal_sessions" not in inspect(old).get_table_names()
+    dbm.init_db()
+    assert "portal_sessions" in inspect(old).get_table_names()
+    assert "uq_portal_sessions_one_active" in _session_indexes(old)
+    with old.connect() as conn:
+        assert conn.exec_driver_sql("SELECT id, email FROM portal_users").fetchall() == [
+            ("u0", "person0@acme.test")]
+
+
 def _link_indexes(engine) -> set:
     return {i["name"] for i in inspect(engine).get_indexes("portal_account_links")}
 

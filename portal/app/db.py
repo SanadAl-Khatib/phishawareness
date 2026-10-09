@@ -63,6 +63,45 @@ def get_db():
         db.close()
 
 
+def short_lock_wait(conn, ms: int):
+    """Wait at most `ms` for the database's write lock on this connection (a
+    session's last-seen time must not queue behind a sync); returns the
+    function that puts the connection's own setting back. As the backend's
+    app/db/base.py."""
+    if conn.dialect.name == "sqlite":
+        before = int(conn.exec_driver_sql("PRAGMA busy_timeout").scalar())
+        conn.exec_driver_sql(f"PRAGMA busy_timeout = {int(ms)}")
+        return lambda: conn.exec_driver_sql(f"PRAGMA busy_timeout = {before}")
+    if conn.dialect.name == "postgresql":
+        conn.exec_driver_sql(f"SET LOCAL lock_timeout = '{int(ms)}ms'")   # ends with the txn
+    return lambda: None
+
+
+def side_write(db, write, ms: int):
+    """`write(connection)` on the SESSION'S OWN connection, committed at once,
+    waiting at most `ms` for the database's write lock; returns its result. A
+    side write (a session's last-seen time) runs before the request's own
+    work and never asks the pool for a second connection while the request
+    holds one (the backend's review FX2). Raises RuntimeError when the session
+    has changes pending (they would be committed with it); on a database
+    error it rolls the session back and re-raises."""
+    from sqlalchemy.exc import SQLAlchemyError
+    if db.new or db.dirty or db.deleted:
+        raise RuntimeError("a side write commits the session - do it before the request's own changes")
+    try:
+        conn = db.connection()
+        restore = short_lock_wait(conn, ms)
+        try:
+            result = write(conn)
+        finally:
+            restore()
+        db.commit()
+        return result
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+
+
 def init_db() -> None:
     from app import models  # noqa: F401  (register mappers)
     _refuse_case_duplicates()      # before anything is created or changed

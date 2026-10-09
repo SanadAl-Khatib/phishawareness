@@ -21,6 +21,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -128,6 +129,56 @@ class AccountLink(Base):
     expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+
+
+SESSION_EMPLOYEE = "employee"    # an employee: subject = portal_users.id
+SESSION_ADMIN = "admin"          # an administrator: subject = their PhishAwareness user id
+SESSION_ACTIVE = "active"        # signed in (6c adds the steps before it)
+SESSION_PENDING = "pending"      # the fail-safe default: not signed in
+_ONE_ACTIVE = "stage = 'active' AND revoked_at IS NULL"
+
+
+class PortalSession(Base):
+    """A server-side sign-in to the portal (Phase 6a-2; the portal half of audit
+    H1, M15's cookie half). The raw token exists only in the browser's
+    httpOnly cookie; the row keeps HMAC-SHA256(SECRET_KEY, token), so a copy of
+    the database signs no one in and a new PORTAL_SECRET_KEY ends every
+    session (app/sessions.py). The partial unique index allows each person at
+    most ONE active, unrevoked session of each kind: the database itself
+    enforces "the newest sign-in wins". An administrator's row also keeps
+    who PhishAwareness said they are at the last check, and that
+    PhishAwareness session's own token (encrypted - it is a credential)."""
+    __tablename__ = "portal_sessions"
+    __table_args__ = (
+        Index("uq_portal_sessions_token_hash", "token_hash", unique=True),
+        Index("ix_portal_sessions_kind_subject", "kind", "subject"),
+        Index("uq_portal_sessions_one_active", "kind", "subject", unique=True,
+              sqlite_where=text(_ONE_ACTIVE), postgresql_where=text(_ONE_ACTIVE)),
+    )
+    # the session's id names it in logs - never a credential
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    subject: Mapped[str] = mapped_column(String(64), nullable=False)
+    # fail-safe default: a code path that forgets the stage gives no access
+    stage: Mapped[str] = mapped_column(String(20), nullable=False, default=SESSION_PENDING)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    last_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)   # absolute end
+    # where it was signed in from (told to the old browser when a newer one wins)
+    ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    ua: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    ua_family: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    ip_prefix: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    revoked_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    replaced_by: Mapped[str | None] = mapped_column(String(36), nullable=True)  # the one that won
+    # administrators only: PhishAwareness's answer at the last check
+    email: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    role: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    backend_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    backend_checked_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
 
 class Module(Base):
