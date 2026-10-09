@@ -14,12 +14,12 @@ const TOKENS = "/api/v1/tenants/t1/manage/service-tokens";
 const SECRET = "pa_svc_" + "A".repeat(43);
 const tok = (id, name, extra = {}) => ({
   id, name, scopes: ["events:write"], created_by: "admin@example.test", created_at: "2026-09-01T10:00:00Z",
-  expires_at: "2027-09-01T10:00:00Z", last_used_at: null, revoked_at: null, ...extra });
+  expires_at: "2027-09-01T10:00:00Z", last_used_at: null, revoked_at: null, status: "active", ...extra });
 const ROWS = [
   tok("st1", "Nightly import", { scopes: ["events:write", "scores:recompute"], last_used_at: "2026-10-08T22:15:00Z" }),
-  tok("st2", "Old linker", { scopes: ["campaigns:link"], revoked_at: "2026-09-20T08:00:00Z" }),
-  tok("st3", "Last year's", { expires_at: "2026-09-30T00:00:00Z" }),
-  tok("st5", "Ends right now", { expires_at: "2026-10-09T09:00:00Z" }),     // the server: expired AT its end
+  tok("st2", "Old linker", { scopes: ["campaigns:link"], revoked_at: "2026-09-20T08:00:00Z", status: "revoked" }),
+  tok("st3", "Last year's", { expires_at: "2026-09-30T00:00:00Z", status: "expired" }),
+  tok("st5", "Ends right now", { expires_at: "2026-10-09T09:00:00Z", status: "expired" }),  // expired AT its end
 ];
 const MADE = { id: "st9", name: "Recompute job", scopes: ["scores:recompute"],
                expires_at: "2027-10-09T09:00:00Z", token: SECRET };
@@ -39,7 +39,7 @@ async function openForm(user) {
 const TZ = process.env.TZ;
 beforeEach(() => {
   process.env.TZ = "UTC";
-  vi.useFakeTimers({ toFake: ["Date"] });            // only the date: "expired" is judged on it
+  vi.useFakeTimers({ toFake: ["Date"] });            // only the date - a browser clock the server's word beats
   vi.setSystemTime(Date.parse("2026-10-09T09:00:00Z"));
 });
 afterEach(() => {
@@ -69,6 +69,19 @@ describe("the list", () => {
     expect(within(await rowOf("Nightly import")).getByRole("button", { name: "Revoke" })).toBeInTheDocument();
     expect(within(await rowOf("Old linker")).queryByRole("button")).toBeNull();
     expect(within(await rowOf("Last year's")).queryByRole("button")).toBeNull();
+  });
+
+  test("goes by the server's word on each token, not this browser's clock (review FX16)", async () => {
+    // the browser's clock is a day off either way - the server's state stands
+    panel({ [`GET ${TOKENS}`]: { body: [
+      tok("st6", "Clock ahead", { expires_at: "2026-10-08T12:00:00Z", status: "active" }),
+      tok("st7", "Clock behind", { expires_at: "2026-10-10T12:00:00Z", status: "expired" }),
+    ] } });
+    const status = async (name) => within(await rowOf(name)).getAllByRole("cell")[4].textContent;
+    expect(await status("Clock ahead")).toBe("Active");
+    expect(within(await rowOf("Clock ahead")).getByRole("button", { name: "Revoke" })).toBeInTheDocument();
+    expect(await status("Clock behind")).toBe("Expired");
+    expect(within(await rowOf("Clock behind")).queryByRole("button")).toBeNull();
   });
 
   test("never shows a token", async () => {

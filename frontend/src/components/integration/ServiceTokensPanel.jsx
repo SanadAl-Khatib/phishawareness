@@ -20,11 +20,9 @@ const BLOCKED = "Copying was blocked - the token is selected: press Ctrl+C (or C
 
 const described = (...ids) => ids.filter(Boolean).join(" ");
 
-function status(t) {
-  if (t.revoked_at) return "Revoked";
-  if (Date.parse(t.expires_at) <= Date.now()) return "Expired";
-  return "Active";
-}
+// the server's word (its clock - review FX16): this browser's clock can be off
+const STATES = { active: "Active", revoked: "Revoked", expired: "Expired" };
+const status = (t) => STATES[t.status];
 
 export default function ServiceTokensPanel({ tenantId }) {
   const [rows, setRows] = useState(null);

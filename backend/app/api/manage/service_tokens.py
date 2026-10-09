@@ -27,7 +27,8 @@ def list_service_tokens(tenant_id: str, db: Session = Depends(get_db),
     _require_tenant(db, tenant_id)
     return [s.ServiceTokenOut(id=t.id, name=t.name, scopes=t.scopes, created_by=t.created_by,
                               created_at=t.created_at, expires_at=t.expires_at,
-                              last_used_at=t.last_used_at, revoked_at=t.revoked_at)
+                              last_used_at=t.last_used_at, revoked_at=t.revoked_at,
+                              status=service_tokens.status(t))     # the server's clock (FX16)
             for t in service_tokens.listing(db, tenant_id)]
 
 

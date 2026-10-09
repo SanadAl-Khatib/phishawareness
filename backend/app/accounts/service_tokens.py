@@ -88,9 +88,17 @@ def find(db: Session, token, *, now: datetime | None = None) -> m.ServiceToken:
     row = db.execute(select(m.ServiceToken)
                      .where(m.ServiceToken.token_hash == hash_token(token))
                      .execution_options(populate_existing=True)).scalar_one_or_none()
-    if row is None or row.revoked_at is not None or (now or _now()) >= as_utc(row.expires_at):
+    if row is None or status(row, now=now) != "active":
         raise Refused()
     return row
+
+
+def status(row: m.ServiceToken, *, now: datetime | None = None) -> str:
+    """The token's state: revoked, expired (AT its end) or active - the one
+    rule for the door (find) and the list the console shows (review FX16)."""
+    if row.revoked_at is not None:
+        return "revoked"
+    return "expired" if (now or _now()) >= as_utc(row.expires_at) else "active"
 
 
 def touch(db: Session, row: m.ServiceToken, *, now: datetime | None = None) -> bool:

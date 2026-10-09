@@ -98,7 +98,7 @@ def test_an_organisation_admin_makes_a_token_that_is_shown_once(client, tid, clo
     assert not [v for v in stored if token[7:] in v]
     listed = client.get(_url(tid), headers=_admin(client, tid)).json()
     assert [set(t) for t in listed] == [{"id", "name", "scopes", "created_by", "created_at",
-                                         "expires_at", "last_used_at", "revoked_at"}]
+                                         "expires_at", "last_used_at", "revoked_at", "status"}]
 
 
 @pytest.mark.parametrize("role", ["operator", "dept_viewer"])
@@ -158,6 +158,26 @@ def test_an_expired_token_opens_nothing(client, tid, clock):
     token = _token(client, tid, ["scores:recompute"])
     clock[0] = T + timedelta(days=365, seconds=1)
     assert _call(client, "scores:recompute", tid, token).status_code == 401
+
+
+def test_the_list_says_each_tokens_state_by_the_servers_clock(client, tid, clock):
+    """Review FX16: the console shows the server's word - a browser's clock can
+    be off. Expired AT its end, exactly when a script is refused; revoked wins."""
+    h = _admin(client, tid)
+    month = _make(client, tid, h, ["scores:recompute"], name="month", expires_in_days=30).json()
+    _make(client, tid, h, ["scores:recompute"], name="year")
+    gone = _make(client, tid, h, ["scores:recompute"], name="gone", expires_in_days=30).json()
+    assert client.delete(f"{_url(tid)}/{gone['id']}", headers=h).status_code == 200
+
+    def states():
+        return {t["name"]: t["status"] for t in client.get(_url(tid), headers=h).json()}
+
+    clock[0] = T + timedelta(days=30, seconds=-1)
+    assert states() == {"month": "active", "year": "active", "gone": "revoked"}
+    assert _call(client, "scores:recompute", tid, month["token"]).status_code not in (401, 403)
+    clock[0] = T + timedelta(days=30)
+    assert states() == {"month": "expired", "year": "active", "gone": "revoked"}
+    assert _call(client, "scores:recompute", tid, month["token"]).status_code == 401
 
 
 def test_a_shorter_life_can_be_chosen(client, tid, clock):

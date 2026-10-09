@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import unicodedata
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -355,6 +355,7 @@ class ServiceTokenOut(BaseModel):
     expires_at: datetime
     last_used_at: Optional[datetime] = None
     revoked_at: Optional[datetime] = None
+    status: Literal["active", "revoked", "expired"]     # by the server's clock (FX16)
 
 
 class ServiceTokenMade(BaseModel):
