@@ -1,0 +1,165 @@
+"""The portal's single-page app on server-side sessions (Phase 6a-2 step 7;
+M15's cookie half): static checks of app.js and index.html - the portal has
+no JS test harness before Phase 8b; the real browser check covers the
+behaviour. No token is ever kept in the browser: the session cookie is
+httpOnly; requests carry the CSRF cookie's value and the account the tab
+shows; a session that ended is shown with why; "Still there?" two minutes
+before the idle end.
+"""
+import re
+from pathlib import Path
+
+import pytest
+
+STATIC = Path(__file__).resolve().parents[1] / "static"
+APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
+INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
+ADMIN_JS = APP_JS[APP_JS.index("const Adm = (() => {"):]
+
+
+def _fn(name, source=APP_JS):
+    """The body of `function name(...)` or `async function name(...)` at the
+    modules' indent."""
+    m = re.search(r"\n  (?:async )?function " + name + r"\([^)]*\)\{(.*?)\n  \}", source, re.S)
+    assert m, name
+    return m.group(1)
+
+
+def test_no_token_is_kept_in_the_browser():
+    assert "localStorage.setItem" not in APP_JS
+    assert "access_token" not in APP_JS and "'Bearer '+" not in APP_JS
+    assert "opt.headers['Authorization']" not in APP_JS
+    assert "empToken" not in APP_JS and "adminToken" not in APP_JS
+
+
+@pytest.mark.parametrize("key", ["portal_emp_token", "portal_admin_token", "portal_admin_meta"])
+def test_the_old_tokens_are_wiped_at_load(key):
+    """A browser that signed in before 6a-2 still holds a 12-hour JWT."""
+    assert f"'{key}'" in APP_JS
+    boot = _fn("boot")
+    assert "localStorage.removeItem(k)" in boot and "for(const k of LEGACY)" in boot
+    assert boot.index("localStorage.removeItem(k)") < boot.index("takeLink()")
+
+
+def test_every_request_carries_the_cookie_the_csrf_value_and_the_tabs_account():
+    api = _fn("api")
+    assert "credentials:'same-origin'" in api
+    assert "if(method!=='GET')" in api and "opt.headers['X-CSRF-Token']=" in api
+    assert "cookie(admin?'portal_admin_csrf':'portal_csrf')" in api
+    assert "opt.headers['X-Portal-As']=who" in api
+    assert "state.admin&&state.admin.id" in api and "state.empUser&&state.empUser.id" in api
+    cookie = _fn("cookie")
+    assert "['__Host-'+name, name]" in cookie         # production names first
+
+
+def test_an_ended_session_or_another_account_is_shown_not_acted_on():
+    api = _fn("api")
+    assert "r.status===401 && err.code" in api and "ended(admin?'admin':'employee'" in api
+    assert "r.status===409 && err.code==='other_account'" in api and "otherAccount();" in api
+    assert "err.handled=true;" in api and "if(!quiet" in api
+    assert "if(!e.handled) toast(e.message);" in _fn("fail")
+
+
+def test_the_signed_out_screen_says_why_and_offers_the_way_back():
+    ended = _fn("ended")
+    assert "<h2>You are signed out</h2>" in ended and "${esc(body.detail)}" in ended
+    assert "body.code==='signed_in_elsewhere'" in ended and "whereText(w)" in ended
+    assert 'data-act="App.signInAgain" data-args=\'["${kind}"]\'' in ended
+    assert "data-act=\"Emp.authScreen\" data-args='[\"forgot\"]'" in ended   # "reset your password"
+    assert "focusHeading();" in ended and "say(body.detail,'alert');" in ended
+    assert ended.index("stopWatch();") < ended.index("view().innerHTML")
+    where = _fn("whereText")
+    assert "toLocaleString()" in where and "w.browser" in where and "w.network" in where
+
+
+def test_another_account_in_this_browser_offers_a_reload():
+    other = _fn("otherAccount")
+    assert "another account" in other and 'data-act="App.reload"' in other
+    assert "stopWatch();" in other and "focusHeading();" in other
+
+
+def test_a_page_load_asks_the_server_who_is_signed_in():
+    enter = _fn("enter")
+    assert "api(sessionPath(mode),{quiet:true})" in enter
+    assert ("const sessionPath=(mode)=>mode==='admin'?'/api/portal/admin/auth/session'"
+            ":'/api/portal/auth/session';") in APP_JS
+    assert "e.status===401 && e.code && e.code!=='signed_out'" in enter
+    assert "bind(mode, s);" in enter
+
+
+def test_signing_out_asks_the_server_and_a_busy_one_keeps_the_session():
+    logout = _fn("logout")
+    assert "'/api/portal/admin/auth/logout'" in logout and "'/api/portal/auth/logout'" in logout
+    busy = logout.index("if(e.status===503){ say(e.message,'alert'); return; }")
+    assert busy < logout.index("stopWatch();") < logout.index("landing();")
+
+
+def test_still_there_is_a_modal_alert_dialog_and_escape_stays():
+    dialog = _fn("stillDialog")
+    assert "document.createElement('dialog')" in dialog
+    assert "setAttribute('role','alertdialog')" in dialog
+    assert "setAttribute('aria-labelledby','still-h')" in dialog
+    assert "setAttribute('aria-describedby','still-p')" in dialog
+    assert "addEventListener('cancel',(ev)=>{ ev.preventDefault(); stay(); })" in dialog
+    assert 'data-act="App.stay"' in dialog and 'data-act="App.logout"' in dialog
+    opened = _fn("openStill")
+    assert "d.showModal()" in opened and "lastFocus=document.activeElement" in opened
+    assert "lastFocus.focus()" in _fn("closeStill")
+
+
+def test_still_there_goes_by_the_servers_clock_and_asks_without_counting():
+    poll = _fn("poll")
+    assert "Date.parse(s.now) - Date.now()" in poll
+    assert "w.idleUntil=Date.parse(s.idle_until)" in poll and "WARN_MS" in poll
+    assert "api(sessionPath(w.mode),{quiet:true})" in poll    # a GET: never counts as activity
+    assert "e.status===401" in poll and "ended(w.mode" in poll
+    stay = _fn("stay")
+    assert "'/api/portal/auth/session/keepalive'" in stay and "method:'POST'" in stay
+    assert "'/api/portal/admin/auth/session/keepalive'" in stay
+    assert "e.status===503" in stay
+
+
+def test_the_admin_sign_in_is_a_real_form():
+    """Found in chat 11: Enter did not submit and the labels were not tied to
+    the inputs."""
+    form = re.search(r'<form data-n="\$\{NONCE\}" data-submit="Adm.doLogin" novalidate>(.*?)</form>',
+                     ADMIN_JS, re.S)
+    assert form
+    form = form.group(1)
+    for field, auto in (("ae", "username"), ("ap", "current-password")):
+        assert f'<label for="{field}">' in form and f'id="{field}"' in form
+        assert f'autocomplete="{auto}"' in form and f'id="{field}-error"' in form
+    assert form.count("required data-missing=") == 2
+    assert '<button type="submit" class="primary"' in form
+    assert 'data-act="Adm.doLogin"' not in APP_JS
+
+
+def test_after_an_admin_sign_in_the_focus_lands_on_the_new_screen():
+    """Browser check (chat 12): the sign-in form was replaced, the focus fell
+    to the page body and the tab still said "Administrator sign in"."""
+    login = _fn("doLogin", ADMIN_JS)
+    assert login.index("await home();") < login.index("App.focusHeading();") < login.index(
+        "App.say('Signed in.');")
+    home = _fn("home", ADMIN_JS)
+    assert "App.title(" in home and "return ({overview," in home
+    assert "Adm.home().then(()=>focusHeading());" in _fn("enter")
+
+
+def test_signing_in_binds_the_tab_and_starts_the_watch():
+    assert "App.bind('employee'," in _fn("finishAuth")
+    assert "App.bind('admin'," in _fn("doLogin", ADMIN_JS)
+    bind = _fn("bind")
+    assert "startWatch(mode);" in bind and "state.until=s.signed_in_until;" in bind
+
+
+def test_the_header_says_until_when():
+    assert 'id="until"' in INDEX
+    chrome = _fn("setChrome")
+    assert "Signed in until" in chrome and "state.until" in chrome
+
+
+def test_a_used_link_signs_this_browser_out_at_the_server():
+    """A link wins over an open session: whoever was signed in here."""
+    link = _fn("doLink")
+    assert "App.api('/api/portal/auth/logout',{method:'POST',quiet:true})" in link
+    assert link.index("/api/portal/auth/logout") < link.index("authScreen('login');")

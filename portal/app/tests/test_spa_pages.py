@@ -145,7 +145,7 @@ def test_signing_in_lands_on_the_dashboard_heading():
     the button stopped being busy before the dashboard had loaded."""
     assert "await finishAuth(d);" in _function("doLogin")
     body = re.search(r"async function finishAuth\(d\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
-    loaded = body.index("if(await dashboard() && App.state.empToken){")   # A3: only if it loaded
+    loaded = body.index("if(await dashboard() && App.state.empUser){")    # A3: only if it loaded
     assert loaded < body.index("App.focusHeading();") and loaded < body.index("App.say('Signed in.');")
     render = _plain_function("render")
     assert render.index("<h2") < render.index('<div class="tabs">')
@@ -179,9 +179,9 @@ def test_a_used_link_updates_the_header_and_sign_out_forgets_the_address():
     named that person; a sign-out left the last address typed in the form for
     the next person at this computer."""
     body = _function("doLink")
-    cleared = body.index("App.state.empToken=null; App.state.empUser=null;")
+    cleared = body.index("App.stopWatch(); App.state.empUser=null;")
     assert cleared < body.index("App.setChrome();") < body.index("authScreen('login');")
-    assert "Emp.forget();" in _plain_function("logout")
+    assert "Emp.forget();" in _function("logout")
     forget = _plain_function("forget")
     assert "prefill='';" in forget and "linkToken=null;" in forget
     assert re.search(r"return \{ authScreen,[^}]*\bforget\b", APP_JS)
@@ -261,7 +261,7 @@ def test_a_dashboard_that_did_not_load_says_so():
     screen with only a passing toast - and then "Signed in." was announced."""
     body = _function("dashboard")
     failed = body[body.index("}catch(e){"):body.index("render(tab);")]
-    assert "App.logout(); return false;" in failed                   # a 401: signed out
+    assert "if(e.handled) return false;" in failed     # a 401: the signed-out screen says it
     for part in ("App.title('Training not loaded');", "<h2>Your training could not be loaded</h2>",
                  """data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>""",
                  "App.focusHeading();",
@@ -278,9 +278,9 @@ def test_the_focus_lands_somewhere_after_sign_out_and_back():
     heading = landing.index('<h2 class="center choose-heading">How would you like to continue?</h2>')
     assert heading < landing.index('<div class="choose">')
     assert landing.rstrip().endswith("focusHeading();")
-    logout = _plain_function("logout")
+    logout = _function("logout")
     assert logout.index("landing();") < logout.index("say('Signed out.');")
-    assert "Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); });" in _plain_function("enter")
+    assert "Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); });" in _function("enter")
 
 
 def test_field_problems_are_our_own_english_sentences():
@@ -350,4 +350,4 @@ def test_the_sync_toast_says_who_could_not_be_synced():
 
 
 def test_a_used_link_signs_out_whoever_was_signed_in_here():
-    assert "localStorage.removeItem(App.K.emp)" in _function("doLink")
+    assert "App.api('/api/portal/auth/logout'" in _function("doLink")

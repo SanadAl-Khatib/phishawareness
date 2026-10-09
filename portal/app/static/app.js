@@ -5,8 +5,12 @@ const NONCE = Array.from(crypto.getRandomValues(new Uint8Array(12)),
                          (b) => b.toString(16).padStart(2, '0')).join('');
 
 const App = (() => {
-  const K = { emp: 'portal_emp_token', adm: 'portal_admin_token', admMeta: 'portal_admin_meta' };
-  const state = { mode: null, empToken: null, adminToken: null, empUser: null, admin: null };
+  // Signed in = a session on the server (Phase 6a-2): its token is in an
+  // httpOnly cookie no script can read. Nothing about it is kept here - the
+  // keys below held the old 12-hour tokens and are wiped at load.
+  const LEGACY = ['portal_emp_token', 'portal_admin_token', 'portal_admin_meta'];
+  // empUser / admin: the account THIS tab shows (sent as X-Portal-As)
+  const state = { mode: null, empUser: null, admin: null, until: null };
   const $ = (id) => document.getElementById(id);
   const view = () => $('view');
 
@@ -23,9 +27,26 @@ const App = (() => {
     t._h=setTimeout(()=>{ t.classList.add('off'); t.textContent=''; },100+ms);
   }
 
-  async function api(path, {method='GET', body=null, token=null, form=null}={}){
-    const opt={ method, headers:{} };
-    if(token){ opt.headers['Authorization']='Bearer '+token; }
+  // A cookie's value - the production name (__Host-) first.
+  function cookie(name){
+    for(const n of ['__Host-'+name, name]){
+      const hit=document.cookie.split('; ').find((c)=>c.startsWith(n+'='));
+      if(hit) return decodeURIComponent(hit.slice(n.length+1));
+    }
+    return '';
+  }
+
+  // Every request goes with the session cookie; a change also with the CSRF
+  // value the server bound to that session, and with the account this tab
+  // shows - the server refuses it (409) if the browser is now signed in to
+  // another one. A 401 that says why shows the signed-out screen (unless
+  // `quiet`: the caller handles it); the error comes back marked `handled`.
+  async function api(path, {method='GET', body=null, form=null, quiet=false}={}){
+    const admin=path.startsWith('/api/portal/admin/');
+    const opt={ method, headers:{}, credentials:'same-origin' };
+    if(method!=='GET'){ opt.headers['X-CSRF-Token']=cookie(admin?'portal_admin_csrf':'portal_csrf'); }
+    const who = admin ? (state.admin&&state.admin.id) : (state.empUser&&state.empUser.id);
+    if(who){ opt.headers['X-Portal-As']=who; }
     if(form){ opt.body=form; }
     else if(body!=null){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
     const r=await fetch(path,opt);
@@ -37,10 +58,19 @@ const App = (() => {
         : (d && Array.isArray(d.password)) ? d.password.join(' ')
         : Array.isArray(d) ? d.map((x)=>((x.loc||[]).slice(-1)[0]||'')+': '+x.msg).join('; ')
         : ('HTTP '+r.status);
-      const err=new Error(msg); err.status=r.status; err.detail=d; throw err;
+      const err=new Error(msg); err.status=r.status; err.detail=d;
+      err.code=data&&data.code; err.where=data&&data.where;
+      if(!quiet && r.status===401 && err.code){
+        ended(admin?'admin':'employee', {detail:msg, code:err.code, where:err.where}); err.handled=true;
+      }
+      if(!quiet && r.status===409 && err.code==='other_account'){ otherAccount(); err.handled=true; }
+      throw err;
     }
     return data;
   }
+
+  // A failed request's sentence - unless the signed-out screen already says it.
+  function fail(e){ if(!e.handled) toast(e.message); }
 
   // Messages go into the page's persistent live regions (announced because
   // only their text changes); a new message replaces the old ones. Both are
@@ -89,20 +119,143 @@ const App = (() => {
     if(h){ h.setAttribute('tabindex','-1'); h.focus(); }
   }
 
+  const clock=(iso)=>new Date(iso).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+
   function setChrome(){
     $('modeLabel').textContent = state.mode==='employee' ? '- Employee'
       : state.mode==='admin' ? '- Administrator' : '';
-    const signedIn = (state.mode==='employee'&&state.empToken)||(state.mode==='admin'&&state.adminToken);
+    const signedIn = (state.mode==='employee'&&state.empUser)||(state.mode==='admin'&&state.admin);
     $('logoutBtn').classList.toggle('hidden', !signedIn);
     $('who').textContent = state.mode==='employee'&&state.empUser ? state.empUser.email
       : state.mode==='admin'&&state.admin ? state.admin.email : '';
+    $('until').textContent = signedIn&&state.until ? 'Signed in until '+clock(state.until) : '';
   }
 
-  function logout(){
-    if(state.mode==='employee'){ localStorage.removeItem(K.emp); state.empToken=null; state.empUser=null; }
-    else if(state.mode==='admin'){ localStorage.removeItem(K.adm); localStorage.removeItem(K.admMeta); state.adminToken=null; state.admin=null; }
+  // The tab now shows this account (a sign-in, or the server's answer at load).
+  function bind(mode, s){
+    if(mode==='employee'){ state.empUser={...(state.empUser||{}), id:s.id, email:s.email}; }
+    else{ state.admin={...(state.admin||{}), id:s.id, email:s.email, role:s.role, tenant_id:s.tenant_id}; }
+    state.until=s.signed_in_until;
+    setChrome(); startWatch(mode);
+  }
+
+  async function logout(){
+    const mode=state.mode;
+    say('Signing out...');
+    try{ await api(mode==='admin'?'/api/portal/admin/auth/logout':'/api/portal/auth/logout',{method:'POST',quiet:true}); }
+    catch(e){
+      // busy: the session (and its cookies) stay - signed in, try again
+      if(e.status===503){ say(e.message,'alert'); return; }
+    }
+    stopWatch();
+    if(mode==='employee'){ state.empUser=null; } else if(mode==='admin'){ state.admin=null; }
     Emp.forget();
     state.mode=null; setChrome(); landing(); say('Signed out.');
+  }
+
+  // --- a session that ended, and another account in this browser ---------------
+  function whereText(w){
+    return 'That sign-in was at '+(w.at?new Date(w.at).toLocaleString():'an unknown time')
+      +(w.browser?' from '+w.browser:'')+(w.network?' (network '+w.network+')':'')+'.';
+  }
+  function ended(kind, body){
+    stopWatch();
+    if(kind==='admin'){ state.admin=null; } else { state.empUser=null; Emp.forget(); }
+    state.mode=kind; setChrome(); title('Signed out');
+    const w=body.where;
+    const where = body.code==='signed_in_elsewhere' && w ? `<p>${esc(whereText(w))}</p>` : '';
+    const forgot = kind==='employee' && body.code==='signed_in_elsewhere'
+      ? ` <button class="ghost" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button>` : '';
+    view().innerHTML = `
+      <div class="card" style="max-width:440px;margin:6vh auto">
+        <h2>You are signed out</h2>
+        <p>${esc(body.detail)}</p>${where}
+        <button class="primary" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${kind}"]'>Sign in again</button>${forgot}
+      </div>`;
+    focusHeading(); say(body.detail,'alert');
+  }
+  function signInAgain(kind){ if(kind==='admin') Adm.authScreen(); else Emp.authScreen('login'); }
+
+  function otherAccount(){
+    stopWatch();
+    state.empUser=null; state.admin=null; setChrome(); title('Another account');
+    view().innerHTML = `
+      <div class="card" style="max-width:440px;margin:6vh auto">
+        <h2>Signed in to another account</h2>
+        <p>This browser is now signed in to another account - nothing was done here. Continue as that account, or sign out there.</p>
+        <button class="primary" data-n="${NONCE}" data-act="App.reload">Continue</button>
+      </div>`;
+    focusHeading(); say('This browser is now signed in to another account.','alert');
+  }
+  function reload(){ location.reload(); }
+
+  // --- "Still there?" (WCAG 2.2.1): two minutes before the idle end --------------
+  // Asking "am I still signed in?" never counts as activity, and the lesson
+  // heartbeat does not either; the times are the server's (its clock may differ).
+  const WARN_MS=2*60*1000;
+  let watch=null, lastFocus=null;
+  function startWatch(mode){ stopWatch(); watch={mode, timer:null}; poll(); }
+  function stopWatch(){ if(watch&&watch.timer) clearTimeout(watch.timer); watch=null; closeStill(); }
+  const sessionPath=(mode)=>mode==='admin'?'/api/portal/admin/auth/session':'/api/portal/auth/session';
+  async function poll(){
+    const w=watch; if(!w) return;
+    let s;
+    try{ s=await api(sessionPath(w.mode),{quiet:true}); }
+    catch(e){
+      if(watch!==w) return;
+      if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
+      if(e.status===409){ otherAccount(); return; }
+      w.timer=setTimeout(poll, 30000); return;          // no answer now: ask again soon
+    }
+    if(watch!==w) return;
+    w.offset=Date.parse(s.now) - Date.now();
+    w.idleUntil=Date.parse(s.idle_until); w.until=Date.parse(s.signed_in_until);
+    state.until=s.signed_in_until; setChrome();
+    const left=Math.min(w.idleUntil, w.until) - (Date.now()+w.offset);
+    if(left<=WARN_MS){ openStill(w); w.timer=setTimeout(poll, Math.max(1000, Math.min(30000, left))); }
+    else { closeStill(); w.timer=setTimeout(poll, Math.min(60000, left-WARN_MS)); }
+  }
+  function stillDialog(){
+    let d=$('still');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='still'; d.className='card';
+    d.setAttribute('role','alertdialog');
+    d.setAttribute('aria-labelledby','still-h');
+    d.setAttribute('aria-describedby','still-p');
+    d.innerHTML=`<h2 id="still-h">Still there?</h2><p id="still-p"></p>
+      <div class="row"><button class="primary" id="still-stay" data-n="${NONCE}" data-act="App.stay">Stay signed in</button>
+      <button class="ghost" data-n="${NONCE}" data-act="App.logout">Sign out</button></div>`;
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); stay(); });   // Escape = stay
+    document.body.appendChild(d);
+    return d;
+  }
+  function openStill(w){
+    const d=stillDialog();
+    const idleFirst=w.idleUntil<=w.until;
+    $('still-p').textContent = idleFirst
+      ? 'You have not used the portal for a while. You will be signed out at '+clock(w.idleUntil-w.offset)+' unless you stay.'
+      : 'A sign-in lasts at most 8 hours: you will be signed out at '+clock(w.until-w.offset)+'. Save your work.';
+    $('still-stay').classList.toggle('hidden', !idleFirst);
+    if(!d.open){ lastFocus=document.activeElement; d.showModal(); (idleFirst?$('still-stay'):d.querySelector('.ghost')).focus(); }
+  }
+  function closeStill(){
+    const d=$('still');
+    if(d&&d.open){ d.close(); if(lastFocus&&lastFocus.focus) lastFocus.focus(); }
+  }
+  async function stay(){
+    const w=watch; if(!w) return;
+    try{
+      await api(w.mode==='admin'?'/api/portal/admin/auth/session/keepalive':'/api/portal/auth/session/keepalive',
+                {method:'POST', quiet:true});
+    }catch(e){
+      if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
+      if(e.status===409){ otherAccount(); return; }
+      if(e.status===503){ say(e.message+' Choose "Stay signed in" again.','alert'); return; }
+      say(e.message,'alert'); return;
+    }
+    closeStill(); say('You are still signed in.');
+    clearTimeout(w.timer); poll();
   }
 
   function landing(){
@@ -124,29 +277,36 @@ const App = (() => {
     focusHeading();
   }
 
-  function enter(mode){
+  // Signed in already? The server says (the cookie is not readable here).
+  async function enter(mode){
     state.mode=mode; setChrome();
-    if(mode==='employee'){
-      state.empToken=localStorage.getItem(K.emp);
-      if(state.empToken){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); } else { Emp.authScreen(); }
-    } else {
-      state.adminToken=localStorage.getItem(K.adm);
-      const meta=localStorage.getItem(K.admMeta);
-      if(state.adminToken){ state.admin=meta?JSON.parse(meta):{email:''}; Adm.home(); }
-      else { Adm.authScreen(); }
+    let s=null;
+    try{ s=await api(sessionPath(mode),{quiet:true}); }
+    catch(e){
+      if(e.status===401 && e.code && e.code!=='signed_out'){
+        ended(mode,{detail:e.message, code:e.code, where:e.where}); return;
+      }
+      if(e.status!==401){ say(e.message,'alert'); }
     }
+    if(!s){ if(mode==='employee'){ Emp.authScreen(); } else { Adm.authScreen(); } return; }
+    bind(mode, s);
+    if(mode==='employee'){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); }
+    else { Adm.home().then(()=>focusHeading()); }
   }
 
-  function boot(){ if(Emp.takeLink()){ Emp.linkPage(); } else { landing(); } }
+  function boot(){
+    for(const k of LEGACY){ try{ localStorage.removeItem(k); }catch(e){ /* storage blocked */ } }
+    if(Emp.takeLink()){ Emp.linkPage(); } else { landing(); }
+  }
 
-  return { state, api, esc, toast, say, checkFields, title, focusHeading, view, setChrome, logout, landing,
-           enter, boot, K };
+  return { state, api, fail, esc, toast, say, checkFields, title, focusHeading, view, setChrome, bind,
+           logout, landing, enter, boot, signInAgain, reload, stay, stopWatch };
 })();
 
 
 /* ---------------- Employee ---------------- */
 const Emp = (() => {
-  const api=(p,o={})=>App.api(p,{...o,token:App.state.empToken});
+  const api=(p,o={})=>App.api(p,o);
 
   // Phase 5c: sign-up is roster-only (an email, then a link by email - audit
   // H3), "Forgot password?" sends a link, and the account link page sets the
@@ -220,9 +380,9 @@ const Emp = (() => {
   // focus goes to its heading (it fell to the page body - review RF13).
   async function finishAuth(d){
     App.say('');
-    App.state.empToken=d.access_token; App.state.empUser=d.user;
-    localStorage.setItem(App.K.emp,d.access_token); App.setChrome();
-    if(await dashboard() && App.state.empToken){ App.focusHeading(); App.say('Signed in.'); }
+    App.state.empUser=d.user;
+    App.bind('employee', {id:d.user.id, email:d.user.email, signed_in_until:d.signed_in_until});
+    if(await dashboard() && App.state.empUser){ App.focusHeading(); App.say('Signed in.'); }
   }
 
   // --- the account link page (activation, confirmation, reset) -------------
@@ -299,8 +459,10 @@ const Emp = (() => {
     try{
       const d=await App.api('/api/portal/account/link/complete',{method:'POST',body:{token:linkToken,password:pw}});
       linkToken=null; prefill=d.email;
-      // a link wins over an open session: whoever was signed in here is signed out
-      localStorage.removeItem(App.K.emp); App.state.empToken=null; App.state.empUser=null;
+      // a link wins over an open session: whoever was signed in here is signed
+      // out (the server already ended this account's sessions)
+      try{ await App.api('/api/portal/auth/logout',{method:'POST',quiet:true}); }catch(e){ /* gone already */ }
+      App.stopWatch(); App.state.empUser=null;
       App.setChrome();                 // the header no longer names them (RF19)
       authScreen('login');
       App.say('Your password is set - sign in with it.');
@@ -328,7 +490,7 @@ const Emp = (() => {
       App.state.empUser=me; App.setChrome();
       cache={me,assignments,policies};
     }catch(e){
-      if(e.status===401||String(e.message).includes('token')){ App.toast(e.message); App.logout(); return false; }
+      if(e.handled) return false;      // signed out (or another account): that screen says so
       // not a passing toast over the old screen: say it, and offer the way on
       // (re-review A3 - "Signed in." was announced over a failed load)
       App.title('Training not loaded');
@@ -402,7 +564,7 @@ const Emp = (() => {
   async function openModule(aid){
     stopTimer();
     let d;
-    try{ d=await api('/api/portal/assignments/'+aid); }catch(e){ App.toast(e.message); return; }
+    try{ d=await api('/api/portal/assignments/'+aid); }catch(e){ App.fail(e); return; }
     const m=d.module;
     const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" allowfullscreen></iframe></div>` : '';
     const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener">↗ Open the official resource (opens in a new tab)</a></p>` : '';
@@ -466,7 +628,7 @@ const Emp = (() => {
     for(let i=0;i<n;i++){ const sel=document.querySelector(`input[name="q${i}"]:checked`); answers.push(sel?parseInt(sel.value):-1); }
     if(answers.includes(-1)){ App.toast('Please answer every question.'); return; }
     let r; try{ r=await api('/api/portal/assignments/'+aid+'/exam',{method:'POST',body:{answers}}); }
-    catch(e){ App.toast(e.message); return; }
+    catch(e){ App.fail(e); return; }
     // The answer review only comes back once the module is passed; a failed
     // attempt reports the score and how many tries remain.
     (r.results||[]).forEach((res,i)=>{
@@ -507,7 +669,7 @@ const Emp = (() => {
 
   async function ackPolicy(pid){
     try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); App.toast('Policy acknowledged.'); dashboard('policies'); }
-    catch(e){ App.toast(e.message); }
+    catch(e){ App.fail(e); }
   }
 
   async function showHistory(){
@@ -521,7 +683,7 @@ const Emp = (() => {
         <td>${h.passed?'<span class="badge Low">Pass</span>':'<span class="badge High">Fail</span>'}</td>
         <td class="small muted">${new Date(h.attempted_at).toLocaleString()}</td></tr>`).join('')}
         </tbody></table></div>` : `<div class="card muted">No attempts yet.</div>`;
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
   // "Try again" on the error card: the tab it was asked for, and the focus on
@@ -535,33 +697,41 @@ const Emp = (() => {
 
 /* ---------------- Admin ---------------- */
 const Adm = (() => {
-  const api=(p,o={})=>App.api(p,{...o,token:App.state.adminToken});
+  const api=(p,o={})=>App.api(p,o);
   const $id=(i)=>document.getElementById(i);
 
+  // A real form (Enter submits, labels name their fields, the same checks as
+  // the employee screens - found in chat 11).
   function authScreen(){
+    App.say(''); App.title('Administrator sign in');
     App.view().innerHTML = `
       <div class="card" style="max-width:460px;margin:6vh auto">
         <h2>Administrator sign in</h2>
-        <p class="muted small">Use your <b>PhishAwareness</b> operator/admin credentials - the portal verifies them against PhishAwareness.</p>
-        <label>Email</label><input id="ae" type="email" placeholder="operator@company.com">
-        <label>Password</label><input id="ap" type="password">
+        <p class="muted small">Use your <b>PhishAwareness</b> operator or administrator account - the portal checks it with PhishAwareness.</p>
+        <form data-n="${NONCE}" data-submit="Adm.doLogin" novalidate>
+        <label for="ae">Email</label><input id="ae" type="email" autocomplete="username" required data-missing="Enter your email." aria-describedby="ae-error" placeholder="operator@company.com">
+        <p class="small field-error" id="ae-error"></p>
+        <label for="ap">Password</label><input id="ap" type="password" autocomplete="current-password" required data-missing="Enter your password." aria-describedby="ap-error">
+        <p class="small field-error" id="ap-error"></p>
         <div class="spacer"></div>
-        <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Adm.doLogin">Sign in</button>
-        <p class="small muted center" style="margin-top:14px"><a data-n="${NONCE}" data-act="App.landing"><- back</a></p>
+        <button type="submit" class="primary" style="width:100%">Sign in</button></form>
+        <p class="small center" style="margin-top:14px"><button type="button" class="linkish" data-n="${NONCE}" data-act="App.landing">Back to the start page</button></p>
       </div>`;
+    App.focusHeading();
   }
 
   async function doLogin(){
+    App.say('Signing in...');
     try{
       // email + password only: which PhishAwareness verifies them is the
       // portal's own server-side setting, never something the browser picks
       const d=await App.api('/api/portal/admin/auth/login',{method:'POST',body:{
         email:$id('ae').value.trim(), password:$id('ap').value}});
-      App.state.adminToken=d.access_token; App.state.admin=d.admin;
-      localStorage.setItem(App.K.adm,d.access_token);
-      localStorage.setItem(App.K.admMeta,JSON.stringify(d.admin));
-      App.setChrome(); home();
-    }catch(e){ App.toast(e.message); }
+      App.say('');
+      App.state.admin={pa_base_url:d.admin.pa_base_url};
+      App.bind('admin', {...d.admin, signed_in_until:d.signed_in_until});
+      await home(); App.focusHeading(); App.say('Signed in.');
+    }catch(e){ App.say(e.message,'alert'); }
   }
 
   const TABS=[['overview','Overview'],['employees','Employees'],['policies','Policies'],
@@ -576,13 +746,14 @@ const Adm = (() => {
       <div class="tabs">${TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<div class="tab ${tab===k?'active':''}" data-n="${NONCE}" data-act="Adm.home" data-args='["${k}"]'>${l}</div>`).join('')}</div>
       <div id="admbody"><div class="card muted">Loading...</div></div>`;
     if(!canConfigure()&&ORG_ADMIN_TABS.includes(tab)) tab='overview';
-    ({overview,employees,policies,modules,ticketing,settings}[tab])();
+    App.title((TABS.find(([k])=>k===tab)||[tab,'Overview'])[1]);
+    return ({overview,employees,policies,modules,ticketing,settings}[tab])();
   }
 
 
   async function overview(){
     let o; try{ o=await api('/api/portal/admin/overview'); }
-    catch(e){ App.toast(e.message); if(String(e.message).includes('token')||String(e.message).includes('auth')) App.logout(); return; }
+    catch(e){ App.fail(e); return; }
     const bs=o.by_status||{};
     const body=$id('admbody');
     body.innerHTML = `
@@ -626,13 +797,13 @@ const Adm = (() => {
         .filter(Boolean).join('; ');
       App.toast(`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.'),
                 also?8000:2600); overview();
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
     finally{ if(btn) btn.disabled=false; }
   }
 
 
   async function employees(){
-    let rows; try{ rows=await api('/api/portal/admin/employees'); }catch(e){ App.toast(e.message); return; }
+    let rows; try{ rows=await api('/api/portal/admin/employees'); }catch(e){ App.fail(e); return; }
     const body=$id('admbody');
     body.innerHTML = `<div class="card">
       <h2>Employees</h2>
@@ -651,7 +822,7 @@ const Adm = (() => {
 
   async function employeeDetail(id){
     let u, mods; try{ [u,mods]=await Promise.all([api('/api/portal/admin/employees/'+id), api('/api/portal/admin/modules')]); }
-    catch(e){ App.toast(e.message); return; }
+    catch(e){ App.fail(e); return; }
     const body=$id('admbody');
     body.innerHTML = `
       <p><a data-n="${NONCE}" data-act="Adm.employees"><- All employees</a></p>
@@ -682,13 +853,13 @@ const Adm = (() => {
     const key=$id('asgMod').value;
     try{ await api('/api/portal/admin/employees/'+id+'/assign',{method:'POST',body:{module_key:key,reason:'manual'}});
       App.toast('Module assigned.'); employeeDetail(id);
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
 
   async function policies(){
     let pols, mods; try{ [pols,mods]=await Promise.all([api('/api/portal/admin/policies'),api('/api/portal/admin/modules')]); }
-    catch(e){ App.toast(e.message); return; }
+    catch(e){ App.fail(e); return; }
     const modOpts=mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)}</option>`).join('');
     const body=$id('admbody');
     body.innerHTML = `
@@ -732,7 +903,7 @@ const Adm = (() => {
     if(!body.title){ App.toast('Title required.'); return; }
     try{ const r=await api('/api/portal/admin/policies',{method:'POST',body});
       App.toast(`Published. Remediation assigned to ${r.assigned_remediation_to||0}.`); policies();
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
   async function uploadPolicy(){
@@ -745,17 +916,17 @@ const Adm = (() => {
     if($id('puMod').value) fd.append('remediation_module_key',$id('puMod').value);
     try{ const r=await api('/api/portal/admin/policies/upload',{method:'POST',form:fd});
       App.toast(`Uploaded. Remediation assigned to ${r.assigned_remediation_to||0}.`); policies();
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
   async function deactivatePolicy(id){
     try{ await api('/api/portal/admin/policies/'+id,{method:'DELETE'}); App.toast('Policy retired.'); policies(); }
-    catch(e){ App.toast(e.message); }
+    catch(e){ App.fail(e); }
   }
 
 
   async function modules(){
-    let mods; try{ mods=await api('/api/portal/admin/modules'); }catch(e){ App.toast(e.message); return; }
+    let mods; try{ mods=await api('/api/portal/admin/modules'); }catch(e){ App.fail(e); return; }
     const body=$id('admbody');
     const qExample='[{"text":"Question?","choices":["A","B","C"],"correct_index":1,"explanation":"why"}]';
     body.innerHTML = `
@@ -800,18 +971,18 @@ const Adm = (() => {
       description:$id('mDesc').value.trim(), lesson_html:$id('mLesson').value, questions };
     if(!body.key||!body.title){ App.toast('Key and title required.'); return; }
     try{ await api('/api/portal/admin/modules',{method:'POST',body}); App.toast('Module created.'); modules(); }
-    catch(e){ App.toast(e.message); }
+    catch(e){ App.fail(e); }
   }
 
   async function deactivateModule(id){
     try{ await api('/api/portal/admin/modules/'+id,{method:'DELETE'}); App.toast('Module retired.'); modules(); }
-    catch(e){ App.toast(e.message); }
+    catch(e){ App.fail(e); }
   }
 
 
   async function ticketing(){
     let cfg, logs; try{ [cfg,logs]=await Promise.all([api('/api/portal/admin/ticket-config'),api('/api/portal/admin/tickets')]); }
-    catch(e){ App.toast(e.message); return; }
+    catch(e){ App.fail(e); return; }
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
@@ -844,17 +1015,17 @@ const Adm = (() => {
       auth_header_name:$id('tHName').value.trim(), system_label:$id('tLabel').value.trim()||'Jira' };
     const v=$id('tHVal').value; if(v) body.auth_header_value=v;
     try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); App.toast('Ticketing saved.'); ticketing(); }
-    catch(e){ App.toast(e.message); }
+    catch(e){ App.fail(e); }
   }
   async function testTicket(){
     try{ const r=await api('/api/portal/admin/ticket-config/test',{method:'POST'});
       App.toast(r.ok?'Test ticket sent ✓':('Test failed: '+(r.reason||r.response||r.status_code||'error'))); ticketing();
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
 
   async function settings(){
-    let s; try{ s=await api('/api/portal/admin/settings'); }catch(e){ App.toast(e.message); return; }
+    let s; try{ s=await api('/api/portal/admin/settings'); }catch(e){ App.fail(e); return; }
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
@@ -885,12 +1056,12 @@ const Adm = (() => {
       onboarding_floor:parseFloat($id('sFloor').value), inperson_after_days:parseInt($id('sDays').value) };
     const t=$id('sToken').value; if(t) body.pa_service_token=t;
     try{ await api('/api/portal/admin/settings',{method:'PUT',body}); App.toast('Settings saved.'); settings(); }
-    catch(e){ App.toast(e.message); }
+    catch(e){ App.fail(e); }
   }
   async function testSettings(){
     try{ const r=await api('/api/portal/admin/settings/test',{method:'POST'});
       App.toast(r.ok?`Connected ✓ (${r.employees} employees)`:('Failed: '+(r.error||'error')));
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
   return { authScreen, doLogin, home, overview, sync, employees, employeeDetail,
