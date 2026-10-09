@@ -40,6 +40,13 @@ export function setSession(session) {
   else localStorage.removeItem("phish_session");
 }
 
+// The SAME account's fresher details (a new department - no sign-out for it,
+// review FX10): kept for the next page load, without moving `generation` on -
+// work started for this account is still this account's.
+export function keepSessionDetails(session) {
+  localStorage.setItem("phish_session", JSON.stringify(session));
+}
+
 // The CSRF value bound to this browser's session (backend security.py
 // csrf_value): "__Host-pa_csrf" when the API runs in production (Secure
 // cookies), "pa_csrf" otherwise.

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { downloadEmployeesCsv, getSession, listOrganisations, logout, recompute, setSession } from "./api.js";
+import {
+  downloadEmployeesCsv, getSession, keepSessionDetails, listOrganisations, logout, recompute, setSession,
+} from "./api.js";
 import { useLatest } from "./hooks.js";
 import { takeLinkToken } from "./link.js";
 import { useSessionWatch } from "./sessionWatch.js";
@@ -170,7 +172,12 @@ export default function App({ initialLink = null }) {
   // How long the session lasts, and "Still there?" - while signed in to a
   // console that can show something.
   const consoleShown = !!session && !(session.role === "dept_viewer" && !session.department_scope);
-  const watch = useSessionWatch(consoleShown ? session : null, otherAccount);
+  // the same account's fresher details (a new or removed department): shown and kept
+  function newDetails(fresh) {
+    setSess(fresh);
+    keepSessionDetails(fresh);
+  }
+  const watch = useSessionWatch(consoleShown ? session : null, otherAccount, newDetails);
 
   if (leaving) {
     return (

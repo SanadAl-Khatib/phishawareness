@@ -13,6 +13,7 @@ const WARNING_POLL_MS = 15_000;         // while it shows: hear another tab's "s
 const AFTER_END_MS = 1_000;             // ask just after the end, to hear it at once
 
 const sameAccount = (a, b) => a.toLowerCase() === b.toLowerCase();
+const DETAILS = ["role", "tenant_id", "department_scope"];
 
 // The answer's instants on the server's clock, and how far ahead of this
 // browser's clock that is.
@@ -41,13 +42,21 @@ function nextQuestion(t, now) {
 
 // `account`: the signed-in profile while the console shows (null otherwise).
 // `onOtherAccount`: this browser now answers for ANOTHER account (signed in
-// in another tab - one cookie per browser). Returns {times, warning, stay}:
+// in another tab - one cookie per browser). `onDetails(fresh)`: the same
+// account's role / organisation / department as the server has them now,
+// when they differ from `account` - e.g. a new department, which signs no one
+// out (review FX10); a 403 (a department viewer whose department was taken
+// away) comes as `department_scope: null`. Returns {times, warning, stay}:
 // `times` as readTimes (null until the first answer), `warning` true while
 // "Still there?" should show, `stay()` the keepalive (throws an ApiError).
-export function useSessionWatch(account, onOtherAccount) {
+export function useSessionWatch(account, onOtherAccount, onDetails) {
   const [state, setState] = useState({ times: null, warning: false });
   const other = useRef(onOtherAccount);
   other.current = onOtherAccount;
+  const details = useRef(onDetails);
+  details.current = onDetails;
+  const shown = useRef(account);         // the details on screen now (the effect keys on the email)
+  shown.current = account;
   const take = useRef(null);            // hands an answer to the running watch
   const email = account?.email || null;
 
@@ -67,6 +76,10 @@ export function useSessionWatch(account, onOtherAccount) {
         other.current();
         return;
       }
+      const onScreen = shown.current;
+      if (onScreen && DETAILS.some((k) => (answer[k] ?? null) !== (onScreen[k] ?? null))) {
+        details.current({ ...onScreen, ...Object.fromEntries(DETAILS.map((k) => [k, answer[k] ?? null])) });
+      }
       const times = readTimes(answer);
       const now = Date.now() + times.skew;
       setState({ times, warning: warns(times, now) });
@@ -78,10 +91,15 @@ export function useSessionWatch(account, onOtherAccount) {
       let answer;
       try {
         answer = await getSessionState();
-      } catch {
+      } catch (e) {
+        if (!live || mine !== asked) return;
+        if (e?.status === 403 && shown.current) {      // no department any more: refused
+          details.current({ ...shown.current, department_scope: null });
+          return;
+        }
         // no answer: ask again later (a 401 has signed the console out through
         // api.js - this watch then stops, and with it that question)
-        if (live && mine === asked) timer = setTimeout(ask, POLL_MS);
+        timer = setTimeout(ask, POLL_MS);
         return;
       }
       if (live && mine === asked) settle(answer);

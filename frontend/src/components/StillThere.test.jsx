@@ -25,15 +25,18 @@ const EXPIRED = "You were signed out because a sign-in lasts at most 8 hours. Si
 // `offline` questions fail and `garbled` ones get an answer that is not a
 // session before it answers properly again; `held` (a deferred) holds the
 // next question's answer - as it was when asked - until resolved.
-function session({ skew = 0, ends = T0 + 8 * 60 * MIN } = {}) {
+function session({ skew = 0, ends = T0 + 8 * 60 * MIN, role = "org_admin", department = null } = {}) {
   const s = { skew, seen: T0 + skew, ends: ends + skew, email: "ana@example.test", offline: 0, garbled: 0,
-              held: null };
+              held: null, role, department };
   const serverNow = () => Date.now() + s.skew;
   const idleUntil = () => s.seen + 30 * MIN;
   const answer = () => {
     if (serverNow() >= s.ends) return { status: 401, body: { detail: EXPIRED, code: "expired" } };
     if (serverNow() >= idleUntil()) return { status: 401, body: { detail: IDLE, code: "idle" } };
-    return { body: { role: "org_admin", tenant_id: "t1", email: s.email, department_scope: null,
+    if (s.role === "dept_viewer" && !s.department) {
+      return { status: 403, body: { detail: "This account has no department yet - ask your administrator to set one." } };
+    }
+    return { body: { role: s.role, tenant_id: "t1", email: s.email, department_scope: s.department,
                      signed_in_until: iso(s.ends), idle_until: iso(idleUntil()), now: iso(serverNow()) } };
   };
   const server = fakeServer({
@@ -408,6 +411,34 @@ describe("signed in until", () => {
     await at(T0 + 10 * MIN);
     expect(until()).toHaveTextContent(/\(10 min left\)$/);
     expect(said.textContent).toBe(first);              // not said again every minute
+  });
+});
+
+describe("the account's details as the server has them now (review FX10)", () => {
+  test("a new department (no sign-out for it) shows at the next answer, and is kept", async () => {
+    signIn({ email: "ana@example.test", role: "dept_viewer", department_scope: "Finance" });
+    const { s } = session({ role: "dept_viewer", department: "Finance" });
+    await open();
+    expect(within(screen.getByRole("banner")).getByText(/dept viewer - Finance/)).toBeInTheDocument();
+    s.department = "HR";
+    await wait(MIN);
+    expect(within(screen.getByRole("banner")).getByText(/dept viewer - HR/)).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("phish_session")).department_scope).toBe("HR");
+    const stored = vi.spyOn(Storage.prototype, "setItem");
+    await wait(2 * MIN);                                   // the same details again: nothing to change
+    expect(stored).not.toHaveBeenCalled();
+  });
+
+  test("a department taken away: the 'No department yet' screen, and the questions stop", async () => {
+    signIn({ email: "ana@example.test", role: "dept_viewer", department_scope: "Finance" });
+    const { s, server } = session({ role: "dept_viewer", department: "Finance" });
+    await open();
+    s.department = null;
+    await wait(MIN);
+    expect(screen.getByRole("heading", { name: "No department yet" })).toBeInTheDocument();
+    const asked = server.sent(GET).length;
+    await wait(5 * MIN);
+    expect(server.sent(GET)).toHaveLength(asked);
   });
 });
 
