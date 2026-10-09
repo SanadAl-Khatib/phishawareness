@@ -113,7 +113,7 @@ def issue(db: Session, user_id: str, app: m.SessionApp, *,
         token_hash=hash_token(token), created_at=now, last_seen_at=now,
         expires_at=now + ABSOLUTE, ip=_short(ip, 45), ua=_short(ua, UA_MAX),
         ua_family=ua_family(ua), ip_prefix=ip_prefix(ip))
-    _lock_person(db, user_id)
+    lock_person(db, user_id)
     if stage == m.SessionStage.active:
         _end_earlier(db, user_id, app, row.id, now)
     db.add(row)
@@ -121,8 +121,10 @@ def issue(db: Session, user_id: str, app: m.SessionApp, *,
     return token, row
 
 
-def _lock_person(db: Session, user_id: str) -> None:
-    """One sign-in of a person at a time. SQLite: a no-op UPDATE of the
+def lock_person(db: Session, user_id: str) -> None:
+    """One change to a person's sessions at a time - always the person's row
+    FIRST, then their sessions (a sign-in, and revoke_all, take it; the other
+    order deadlocks on Postgres - review FX1). SQLite: a no-op UPDATE of the
     person's row takes the database write lock - as the transaction's first
     WRITE (SQLite cannot hand it to a transaction that has read once another
     writer has committed; the driver opens the transaction at the first
@@ -221,7 +223,8 @@ def revoke_all(db: Session, user_id: str, reason: str, *, app: m.SessionApp | No
                now: datetime | None = None) -> int:
     """End every session of `user_id` (of one app, or all) in the caller's
     transaction - so they end together with the change that caused it;
-    returns how many."""
+    returns how many. The person's row is locked first, as a sign-in does."""
+    lock_person(db, user_id)
     stmt = update(m.AuthSession).where(m.AuthSession.user_id == user_id,
                                        m.AuthSession.revoked_at.is_(None))
     if app is not None:

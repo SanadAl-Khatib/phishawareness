@@ -192,3 +192,118 @@ def test_a_recovery_shuts_the_replaced_super_admin_out(client, tenant, capsys):
         lost = db.query(m.User).filter_by(email="lost@pa.test").one()
         ended = db.query(m.AuthSession).filter_by(user_id=lost.id).all()
         assert [row.revoked_reason for row in ended] == ["removed"]
+
+
+# --- FX1 (6a-1 reviews): a sign-in racing a change to the account ------------
+def _paused_sign_in(monkeypatch, user, meanwhile, *, path="/api/v1/auth/login"):
+    """A sign-in whose password check passes - and then, before it goes on,
+    `meanwhile()` runs to the end on another client (a reset completed, the
+    account disabled or removed, a new role). Only the password check is
+    wrapped (the slow ~180 ms step); both requests run the real code.
+    Returns the sign-in's answer."""
+    import threading
+
+    from app.api import routes_auth
+    real = routes_auth.verify_password
+    checked, resume = threading.Event(), threading.Event()
+
+    def paused(typed, stored):
+        ok = real(typed, stored)
+        if ok:
+            checked.set()
+            assert resume.wait(10), "the change never finished"
+        return ok
+    monkeypatch.setattr(routes_auth, "verify_password", paused)
+    answer = {}
+    form = {"username": user["email"], "password": user["password"]}
+    worker = threading.Thread(target=lambda: answer.setdefault("r", TestClient(
+        app, raise_server_exceptions=False).post(path, data=form)))
+    worker.start()
+    try:
+        assert checked.wait(10), "the sign-in never checked the password"
+        monkeypatch.setattr(routes_auth, "verify_password", real)     # the change's own sign-ins
+        meanwhile()
+    finally:
+        resume.set()
+        worker.join(15)
+    return answer["r"]
+
+
+def _live_sessions(user):
+    with _db() as db:
+        return db.execute(text("SELECT count(*) FROM auth_sessions WHERE user_id = :u "
+                               "AND revoked_at IS NULL"), {"u": user["id"]}).scalar_one()
+
+
+def _reset_by_link(client, tenant, admin, user, password="violet-harbor-ceramic-47"):
+    r = client.post(f"{_users_url(tenant)}/{user['id']}/reset-password", headers=_bearer(client, admin))
+    assert r.status_code == 200, r.text
+    def complete():
+        done = client.post("/api/v1/account/link/complete",
+                           json={"token": link_token(sent_mail(user["email"])[0]), "password": password})
+        assert done.status_code == 200, done.text
+    return complete
+
+
+def test_a_sign_in_with_the_old_password_does_not_outlive_a_reset_finished_meanwhile(
+        client, tenant, monkeypatch):
+    """The reset ends every session of the account (audit H1) - including
+    one whose sign-in checked the OLD password just before the reset was
+    written: it is refused like a wrong password, and nothing stays live."""
+    admin = make_user(tenant, "org_admin", email="admin@northwind.test")
+    op = make_user(tenant, "operator", email="op@northwind.test")
+    r = _paused_sign_in(monkeypatch, op, _reset_by_link(client, tenant, admin, op))
+    assert (r.status_code, r.json()) == (401, {"detail": "incorrect email or password"})
+    assert "set-cookie" not in r.headers
+    assert _live_sessions(op) == 0
+
+
+def test_the_portal_admin_sign_in_does_not_outlive_a_reset_finished_meanwhile(client, tenant, monkeypatch):
+    admin = make_user(tenant, "org_admin", email="admin@northwind.test")
+    op = make_user(tenant, "operator", email="op@northwind.test")
+    reset = _reset_by_link(client, tenant, admin, op)
+    r = _paused_sign_in(monkeypatch, op, reset, path="/api/v1/auth/verify")
+    assert (r.status_code, r.json()) == (401, {"detail": "incorrect email or password"})
+    assert _live_sessions(op) == 0
+
+
+def test_an_account_disabled_meanwhile_is_refused_like_a_wrong_password(client, tenant, monkeypatch):
+    op = make_user(tenant, "operator", email="op@northwind.test")
+
+    def disable():
+        with _db() as db:
+            db.get(m.User, op["id"]).status = m.UserStatus.disabled
+            db.commit()
+    r = _paused_sign_in(monkeypatch, op, disable)
+    assert (r.status_code, r.json()) == (401, {"detail": "incorrect email or password"})
+    assert _live_sessions(op) == 0
+
+
+def test_an_account_removed_meanwhile_is_refused_like_a_wrong_password_not_a_crash(
+        client, tenant, monkeypatch):
+    admin = make_user(tenant, "org_admin", email="admin@northwind.test")
+    op = make_user(tenant, "operator", email="op@northwind.test")
+    headers = _bearer(client, admin)
+
+    def remove():
+        assert client.delete(f"{_users_url(tenant)}/{op['id']}", headers=headers).status_code == 200
+    r = _paused_sign_in(monkeypatch, op, remove)
+    assert (r.status_code, r.json()) == (401, {"detail": "incorrect email or password"})
+
+
+def test_a_new_role_given_meanwhile_does_not_refuse_the_sign_in_it_carries_the_new_role(
+        client, tenant, monkeypatch):
+    """Only the password and the account's state can make a checked sign-in
+    stale; a role change ended the sessions BEFORE this one, which then starts
+    with the new role."""
+    admin = make_user(tenant, "org_admin", email="admin@northwind.test")
+    op = make_user(tenant, "operator", email="op@northwind.test")
+    headers = _bearer(client, admin)
+
+    def promote():
+        assert client.patch(f"{_users_url(tenant)}/{op['id']}", headers=headers,
+                            json={"role": "dept_viewer", "department_scope": "IT"}).status_code == 200
+    r = _paused_sign_in(monkeypatch, op, promote)
+    assert r.status_code == 200, r.text
+    assert r.json()["role"] == "dept_viewer"
+    assert _live_sessions(op) == 1

@@ -548,6 +548,94 @@ def test_two_sign_ins_at_once_leave_exactly_one_session_on_postgres(monkeypatch)
     assert sorted(r or "live" for r in reasons) == ["live", "signed_in_elsewhere"]
 
 
+def _sign_in_while_held(monkeypatch, user, change, *, wait_s=1.0):
+    """`change()` (an admin's request, on its own thread) is held just after it
+    ended the person's sessions - inside its transaction - while the person
+    signs in; then it goes on. Returns (change status, sign-in status). Only
+    revoke_all is wrapped (to hold the transaction open); both requests run
+    the real code."""
+    import threading
+    import time
+
+    from app.accounts import sessions
+    real = sessions.revoke_all
+    ended, go = threading.Event(), threading.Event()
+
+    def held(*args, **kwargs):
+        n = real(*args, **kwargs)
+        ended.set()
+        assert go.wait(15)
+        return n
+    monkeypatch.setattr(sessions, "revoke_all", held)
+    out = {}
+    form = {"username": user["email"], "password": user["password"]}
+    first = threading.Thread(target=lambda: out.setdefault("change", change()))
+    first.start()
+    assert ended.wait(15)
+    second = threading.Thread(target=lambda: out.setdefault("sign_in", TestClient(
+        app, raise_server_exceptions=False).post("/api/v1/auth/login", data=form).status_code))
+    second.start()
+    time.sleep(wait_s)                       # the sign-in reaches the person's lock and waits
+    go.set()
+    first.join(30)
+    second.join(30)
+    return out["change"], out["sign_in"]
+
+
+def _reasons(user):
+    from sqlalchemy import text
+    with base.engine.connect() as c:
+        return sorted(r or "live" for r in c.execute(text(
+            "SELECT revoked_reason FROM auth_sessions WHERE user_id = :u"), {"u": user["id"]}).scalars())
+
+
+def test_a_role_change_racing_a_sign_in_never_deadlocks_on_postgres(monkeypatch):
+    """Review FX1: revoke_all locked the person's sessions and the users row
+    came only at commit, while a sign-in locks the users row and then the
+    sessions - a deadlock, one of them a 500. Both now take the person's row
+    first: the sign-in waits, then starts with the new role."""
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Role change race")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    admin, op = make_user(tid, "org_admin"), make_user(tid, "operator")
+    admin_client = TestClient(app, raise_server_exceptions=False)
+    headers = {"Authorization": f"Bearer {login(admin_client, admin)}"}
+    login(TestClient(app), op)                                # a session to end
+
+    def promote():
+        return admin_client.patch(f"/api/v1/tenants/{tid}/manage/users/{op['id']}", headers=headers,
+                                  json={"role": "dept_viewer", "department_scope": "IT"}).status_code
+    assert _sign_in_while_held(monkeypatch, op, promote) == (200, 200)
+    assert _reasons(op) == ["access_changed", "live"]
+
+
+def test_a_sign_in_waiting_on_a_reset_is_refused_once_the_reset_is_written_on_postgres(monkeypatch):
+    """Review FX1 on Postgres: the sign-in checked the OLD password while the
+    reset was still being written; it waits on the person's row, then reads
+    the account again (READ COMMITTED: the reset is committed) - refused like
+    a wrong password, nothing left live."""
+    from app.accounts import links
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Reset race")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    op = make_user(tid, "operator")
+    login(TestClient(app), op)
+    with base.SessionLocal() as db:
+        token, _ = links.issue(db, db.get(m.User, op["id"]), m.LinkPurpose.reset, created_by="test")
+        db.commit()
+
+    def reset():
+        return TestClient(app, raise_server_exceptions=False).post(
+            "/api/v1/account/link/complete",
+            json={"token": token, "password": "violet-harbor-ceramic-47"}).status_code
+    assert _sign_in_while_held(monkeypatch, op, reset) == (200, 401)
+    assert _reasons(op) == ["password_changed"]
+
+
 def test_simultaneous_forgot_requests_are_counted_one_after_another(dev_mail, monkeypatch):
     """Review DB-L9 on Postgres: the account row is locked FOR UPDATE first."""
     from app.api import routes_account

@@ -21,7 +21,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.accounts import sessions
@@ -75,13 +75,31 @@ def _check_password(db: Session, form: OAuth2PasswordRequestForm) -> m.User:
     return user
 
 
+def _start_session(db: Session, request: Request, user: m.User,
+                   app: m.SessionApp) -> tuple[m.User, str, m.AuthSession]:
+    """The session of a checked sign-in: the person lock first, then the
+    account read again under it - a reset, a disabling or a removal written
+    while the password was being checked (~180 ms) refuses this sign-in like
+    a wrong password. Else a sign-in that checked the OLD password would
+    outlive the reset that ended every other session (review FX1). Returns
+    the account as it is now (a new role applies at once)."""
+    checked = user.password_hash
+    sessions.lock_person(db, user.id)
+    now = db.execute(select(m.User).where(m.User.id == user.id)
+                     .execution_options(populate_existing=True)).scalar_one_or_none()
+    if now is None or now.status != m.UserStatus.active or now.password_hash != checked:
+        raise HTTPException(401, "incorrect email or password")     # get_db rolls the lock back
+    token, session = sessions.issue(db, now.id, app, ip=client_ip(request),
+                                    ua=request.headers.get("user-agent"))
+    return now, token, session
+
+
 @router.post("/login")
 def login(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends(),
           db: Session = Depends(get_db)):
     """OAuth2 password form - the console's sign-in."""
-    user = _check_password(db, form)
-    token, session = sessions.issue(db, user.id, m.SessionApp.console, ip=client_ip(request),
-                                    ua=request.headers.get("user-agent"))
+    user, token, session = _start_session(db, request, _check_password(db, form),
+                                          m.SessionApp.console)
     db.commit()
     set_session_cookies(response, token, session)
     return _profile(user.role, user.tenant_id, user.email, user.department_scope, session)
@@ -144,9 +162,8 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     /login, then a PORTAL ADMIN session - never a console one, so it never
     signs anyone out of the console. Its token is in the answer for the
     portal server to keep; no cookie is set."""
-    user = _check_password(db, form)
-    token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin,
-                                    ip=client_ip(request), ua=request.headers.get("user-agent"))
+    user, token, session = _start_session(db, request, _check_password(db, form),
+                                          m.SessionApp.portal_admin)
     db.commit()
     return {**_portal_answer(user.id, user.role, user.tenant_id, user.email,
                              user.department_scope, session), "session_token": token}
