@@ -125,8 +125,16 @@ def revoke(db: Session, tenant_id: str, token_id: str, *,
     row = db.execute(select(m.ServiceToken).where(m.ServiceToken.id == token_id,
                                                   m.ServiceToken.tenant_id == tenant_id)
                      ).scalar_one_or_none()
-    if row is None or row.revoked_at is not None:
-        return row, False
-    row.revoked_at = now or _now()
-    db.flush()
-    return row, True
+    if row is None:
+        return None, False
+    # one UPDATE that only an unrevoked token matches: of two revokes at once,
+    # exactly one counts (and is audited) - a read-then-write let both (FX17)
+    now = now or _now()
+    done = db.execute(update(m.ServiceToken)
+                      .where(m.ServiceToken.id == row.id,          # the organisation's (read above)
+                             m.ServiceToken.revoked_at.is_(None))
+                      .values(revoked_at=now)
+                      .execution_options(synchronize_session=False)).rowcount == 1
+    if done:
+        set_committed_value(row, "revoked_at", now)
+    return row, done

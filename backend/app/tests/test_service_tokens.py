@@ -246,3 +246,26 @@ def test_a_script_notes_its_token_use_without_a_second_connection(one_connection
     with base.engine.connect() as c:
         used = c.execute(text("SELECT last_used_at FROM service_tokens")).scalar()
     assert used is not None and str(used).startswith("2026-10-08 09:00")
+
+
+def test_two_revokes_at_once_revoke_and_audit_once(tid, clock):
+    """Review FX17: revoke read the token, then wrote it - two DELETEs at the
+    same moment both saw it live, both "revoked" it (two audit rows, the
+    first time overwritten). The second here read the token before the first
+    committed - as a concurrent request does."""
+    with base.SessionLocal() as first, base.SessionLocal() as second:
+        token, row = service_tokens.issue(first, tid, "job", ["events:write"], created_by="a@acme.test")
+        first.commit()
+        seen = second.get(m.ServiceToken, row.id)       # its earlier read (a request holds its row)
+        assert seen.revoked_at is None
+        revoked, now_revoked = service_tokens.revoke(first, tid, row.id)
+        assert now_revoked is True and revoked.revoked_at is not None     # the token as it is now
+        first.commit()
+        clock[0] += timedelta(minutes=1)
+        again, now_revoked = service_tokens.revoke(second, tid, row.id)
+        second.commit()
+        assert now_revoked is False
+        assert again is not None
+    with base.engine.connect() as c:
+        at = c.execute(text("SELECT revoked_at FROM service_tokens WHERE id = :i"), {"i": row.id}).scalar()
+    assert str(at).startswith("2026-10-08 09:00")                   # the first revoke's time stays
