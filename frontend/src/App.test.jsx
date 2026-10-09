@@ -236,6 +236,23 @@ describe("a page whose account left, and sign-outs that did not finish (review F
     expect(getSession()).toBeNull();
   });
 
+  test("an emailed link still works after this browser signed out in another tab (final review FL1)", async () => {
+    signIn({ email: "ana@example.test" });
+    const server = fakeServer({
+      "POST /api/v1/account/link/inspect": { body: { purpose: "reset", email: "ana@example.test",
+                                                     organisation: "Contoso", expires_at: null } },
+      "POST /api/v1/account/link/complete": { body: { email: "ana@example.test", purpose: "reset" } },
+      [LOGOUT]: { body: { status: "logged_out" } } });
+    render(<App initialLink={"T".repeat(43)} />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("New password"), "violet-harbor-ceramic-47");
+    localStorage.removeItem("phish_session");             // signed out in the other tab meanwhile
+    await user.type(screen.getByLabelText("Repeat the password"), "violet-harbor-ceramic-47");
+    await user.click(screen.getByRole("button", { name: "Set password" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(server.sent("POST /api/v1/account/link/complete")).toHaveLength(1);
+  });
+
   test("after the poll heard another account, 'Sign in again' still works", async () => {
     signIn({ role: "org_admin", tenant_id: "t1", email: "ana@example.test" });
     fakeServer({ ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }),

@@ -191,8 +191,12 @@ async function send(path, opts) {
 // signs the console out, saying why; any refusal throws an ApiError. The busy
 // 503 comes from the visit note, written before the route runs (backend
 // security.py), so asking again is safe for every method - once.
-async function call(path, opts, retried = false) {
-  const account = thisTabsAccount();
+// `noSession`: a call whose proof is a token or a code, never the session
+// cookie (setup, account links, "Forgot password?") - it goes whatever this
+// browser's sign-in is now, and its 401 says nothing about a session (final
+// review FL1: an emailed link failed after a sign-out in another tab).
+async function call(path, opts, { retried = false, noSession = false } = {}) {
+  const account = noSession ? "mine" : thisTabsAccount();
   if (account === "other") {
     // nothing goes: it would be the other account's request (review FX20); a
     // 401 like an ended session - the console has already said why
@@ -210,12 +214,12 @@ async function call(path, opts, retried = false) {
   const body = await bodyOf(res);
   // only the account that asked is signed out: a late 401 for one that has
   // left meanwhile must not end the next one's session here (review FX3)
-  if (res.status === 401 && generation === asked) handleUnauthorized(endedReason(body));
+  if (res.status === 401 && !noSession && generation === asked) handleUnauthorized(endedReason(body));
   const err = toError(res, body);
   if (err.busy && !retried && err.retryAfter <= LONGEST_WAIT_S) {
     await new Promise((resolve) => setTimeout(resolve, err.retryAfter * 1000));
     if (generation !== asked) throw err;      // another account now: never ask for it
-    return call(path, opts, true);
+    return call(path, opts, { retried: true, noSession });
   }
   throw err;
 }
@@ -232,7 +236,7 @@ async function readJson(res) {
   }
 }
 
-async function req(path, opts = {}) {
+async function req(path, { noSession = false, ...opts } = {}) {
   return readJson(await call(path, {
     ...opts,
     headers: {
@@ -240,7 +244,7 @@ async function req(path, opts = {}) {
       ...csrfHeaders(opts.method),
       ...(opts.headers || {}),
     },
-  }));
+  }, { noSession }));
 }
 
 // --- auth ---
@@ -312,12 +316,13 @@ export async function logout() {
 
 // --- first-run setup + account links (no session: the code / token is the proof) ---
 const post = (body) => ({ method: "POST", body: JSON.stringify(body) });
-export const setupStatus = () => req("/api/v1/setup/status");
-export const startSetup = (code, email) => req("/api/v1/setup", post({ code, email }));
-export const inspectLink = (token) => req("/api/v1/account/link/inspect", post({ token }));
+const free = (opts = {}) => ({ ...opts, noSession: true });
+export const setupStatus = () => req("/api/v1/setup/status", free());
+export const startSetup = (code, email) => req("/api/v1/setup", free(post({ code, email })));
+export const inspectLink = (token) => req("/api/v1/account/link/inspect", free(post({ token })));
 export const completeLink = (token, password) =>
-  req("/api/v1/account/link/complete", post({ token, password }));
-export const forgotPassword = (email) => req("/api/v1/account/forgot", post({ email }));
+  req("/api/v1/account/link/complete", free(post({ token, password })));
+export const forgotPassword = (email) => req("/api/v1/account/forgot", free(post({ email })));
 
 // --- organisations (super admin) ---
 export const listOrganisations = () => req("/api/v1/organisations");

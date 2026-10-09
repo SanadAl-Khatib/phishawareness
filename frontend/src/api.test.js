@@ -456,6 +456,59 @@ describe("a tab acts only for the account it shows (review FX20)", () => {
     expect(getSession()).toEqual(ANA);
   });
 
+  // the calls whose proof is a token or a code, never the session cookie (final review FL1)
+  const NO_SESSION = [
+    ["setupStatus", () => setupStatus(), "GET /api/v1/setup/status", { needed: false }],
+    ["startSetup", () => startSetup("123456", "owner@example.test"), "POST /api/v1/setup", { status: "sent" }],
+    ["inspectLink", () => inspectLink("T".repeat(43)), "POST /api/v1/account/link/inspect",
+     { purpose: "invite", email: "new@example.test" }],
+    ["completeLink", () => completeLink("T".repeat(43), "violet-harbor-ceramic-47"),
+     "POST /api/v1/account/link/complete", { email: "new@example.test", purpose: "invite" }],
+    ["forgotPassword", () => forgotPassword("ana@example.test"), "POST /api/v1/account/forgot", { status: "sent" }],
+  ];
+  test.each(NO_SESSION.flatMap(([name, ask, key, body]) => [
+    [name, "the browser signed out", ask, key, body, null],
+    [name, "another account signed in", ask, key, body, BOB],
+  ]))("%s needs no session: it goes when %s elsewhere (final review FL1)", async (_, __, ask, key, body, stored) => {
+    const server = fakeServer({ [key]: { body } });
+    setSession(ANA);
+    if (stored) elsewhere(stored);
+    else localStorage.removeItem("phish_session");
+    const ear = heard();
+    try {
+      await ask();
+    } finally {
+      ear.stop();
+    }
+    expect(server.sent(key)).toHaveLength(1);
+    expect(ear.reasons).toEqual([]);
+    expect(getSession()).toEqual(stored);
+  });
+
+  test("a call that needs no session keeps that through its busy retry (FL1)", async () => {
+    vi.useFakeTimers();
+    const server = fakeServer({ "POST /api/v1/account/forgot": [BUSY, { body: { status: "sent" } }] });
+    setSession(ANA);
+    localStorage.removeItem("phish_session");               // signed out elsewhere
+    const answer = forgotPassword("ana@example.test");
+    await vi.advanceTimersByTimeAsync(6000);
+    await expect(answer).resolves.toEqual({ status: "sent" });
+    expect(server.sent("POST /api/v1/account/forgot")).toHaveLength(2);
+  });
+
+  test("a 401 from a call that needs no session says nothing about this tab's session (FL1)", async () => {
+    fakeServer({ "POST /api/v1/account/forgot": { status: 401, body: { detail: "Not authenticated" } } });
+    setSession(ANA);
+    const ear = heard();
+    try {
+      await forgotPassword("ana@example.test").catch(() => {});
+    } finally {
+      ear.stop();
+    }
+    expect(ear.reasons).toEqual([]);
+    expect(getSession()).toEqual(ANA);
+  });
+
   test("a tab that shows no account yet takes the stored one at its first request", async () => {
     const server = fakeServer({ [`GET ${USERS}`]: { body: [] } });
     signIn(ANA);                              // stored before this page asked anything (a reload)
