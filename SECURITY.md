@@ -26,8 +26,8 @@ in with regression tests (`backend/app/tests/test_security.py`,
 | Actor | How they authenticate | Can reach |
 |---|---|---|
 | Console user (org_admin / operator / dept_viewer) | PhishAwareness sign-in -> server-side session (httpOnly cookie) | Their **own tenant** only (super_admin excepted) |
-| Portal employee | Native portal account (PBKDF2 + JWT) | Their own training only |
-| Portal admin | **Delegated**: the portal server checks the password at the backend's `/auth/verify`, which starts a separate portal admin session (re-checked, revocable) | The single connected org |
+| Portal employee | Native portal account (PBKDF2) with a server-side session: httpOnly cookie + session-bound CSRF, 30 min idle / 8 h, revocable | Their own training only |
+| Portal admin | **Delegated**: the portal server checks the password at the backend's `/auth/verify`, which starts a separate portal admin session; the portal keeps its token server-side (encrypted, never in the browser), re-checks it at most once a minute (ended there -> ended here; role and organisation from the answer) and refuses after 5 minutes without an answer | The single connected org |
 | An organisation's scripts | Service token (`Authorization: Bearer pa_svc_...`) - per organisation, scoped, revocable | Only the endpoints of its scopes, for its own organisation |
 | GoPhish server | HMAC-signed webhook | Post event *metadata* for one tenant |
 | Landing page beacon | Shared ingest token | Post event *metadata* for one tenant |
@@ -69,6 +69,19 @@ endpoints actively reject credential-shaped fields.
   **service tokens** (per organisation, scoped, SHA-256 stored, shown once,
   1-year default, revocable) - never a person's session. The portal's admin
   sign-in uses `/auth/verify`, which starts a separate portal admin session.
+  The portal forwards the admin's own address and browser with its service
+  token, so that session records them and the admin's address pays the
+  sign-in budget (plus a per-organisation cap) - not the portal server's.
+- **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
+  (`portal/app/sessions.py`): employees and administrators each get an httpOnly
+  session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,
+  SameSite=Strict, `__Host-` + Secure in production); 30 minutes idle, 8 hours at
+  most, the newest sign-in wins (the old browser is told when / from which
+  browser / network), a "Still there?" prompt two minutes before the idle end;
+  lesson heartbeats do not count as activity. A completed reset or confirmation
+  link, and the sync seeing someone leave, end that employee's sessions. Each
+  tab names the account it shows; a request for another account is refused
+  (409) before anything happens. No token is ever kept in the browser.
 - **AuthZ:** role dependencies (`require_roles`) + per-tenant enforcement +
   department scoping. Destructive actions (delete campaign, delete user) are
   admin-only.
@@ -134,10 +147,9 @@ endpoints actively reject credential-shaped fields.
   production** on both services.
 
 **Auth / sessions**
-- JWT decode now **requires an `exp` claim** (and still pins the algorithm), so a
-  token with no/stale expiry - or one forged under a different alg/key - is
-  rejected. (The portal's employee sign-in; the console moved to server-side
-  sessions in Phase 6a-1.)
+- **No JWTs any more:** the console moved to server-side sessions in Phase 6a-1,
+  the portal in Phase 6a-2; an old token - even one correctly signed - opens
+  nothing, and PyJWT is no longer a dependency.
 - The portal now has a **production secret fail-fast** (mirrors the backend):
   it refuses to start under `PORTAL_ENV=production` on the dev secret.
 - Added a **per-IP rate limiter on the portal auth endpoints** (register / login
@@ -204,9 +216,10 @@ endpoints actively reject credential-shaped fields.
   skips) TLS against its own GoPhish server independently, so one tenant's
   self-signed cert can't force every other tenant sharing this deployment to
   also disable verification.
-- **Console sessions are server-side and revocable** (sign-out, a newer sign-in,
-  a password / role / account change, a new `SECRET_KEY`). The portal's
-  employee sign-in still uses short-lived stateless JWTs until Phase 6a-2.
+- **Sessions are server-side and revocable in both apps** (sign-out, a newer
+  sign-in, a password / role / account change, a new `SECRET_KEY` /
+  `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
+  organisation, and - for administrators - PhishAwareness ending its session).
 
 ## 6. Production deployment checklist
 
@@ -233,7 +246,7 @@ endpoints actively reject credential-shaped fields.
 ## 7. Testing & dependency audit
 
 - **119 automated tests pass** (93 backend + 26 portal), including a dedicated
-  security regression suite: response headers, JWT expiry/alg/key enforcement,
+  security regression suite: response headers, old-token refusal,
   CSV formula-injection escaping, the HTML sanitizer, cross-tenant event
   rejection, outbound-URL scheme validation, secret encryption/backfill,
   session-cookie + CSRF behaviour, and the portal service token.

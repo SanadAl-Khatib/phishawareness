@@ -41,8 +41,8 @@ tool and never touches lure generation, delivery, or credential capture.
 |---|---|---|
 | Runtime | FastAPI + Uvicorn, port **8100** | Separate process from PhishAwareness |
 | Storage | SQLAlchemy 2.0 + SQLite (`portal.db`) | Its **own** DB; no shared tables |
-| Employee auth | Native accounts, PBKDF2 (200k rounds) + JWT | Employees register in the portal |
-| Admin auth | **Delegated** to PhishAwareness `/auth/verify` | Admins reuse their PA login; it starts a portal admin session there, never a console one |
+| Employee auth | Native accounts, PBKDF2 (200k rounds); server-side sessions (httpOnly cookie + session-bound CSRF, 30 min idle / 8 h) | Roster-only sign-up with an emailed link |
+| Admin auth | **Delegated** to PhishAwareness `/auth/verify` | Admins reuse their PA login; it starts a portal admin session there (never a console one), whose token the portal keeps encrypted and re-checks at most once a minute |
 | PA client | `httpx`, per-tenant service token (header) | Section 7 |
 | Front end | Single-page app (vanilla JS), served by the portal | Employee + admin in one app, no build step |
 | Automation | Optional background sync loop (`PORTAL_AUTO_SYNC_SECONDS`) | Launcher sets 300s |
@@ -160,7 +160,7 @@ surface added to PhishAwareness for this purpose
 (`backend/app/api/routes_portal.py`), all under
 `/api/v1/tenants/{tenant_id}/portal`. Generate/rotate the token from
 PhishAwareness's Manage -> Integration screen (`portal_service_token`);
-the token is scoped to exactly this router - unlike an operator/admin JWT,
+the token is scoped to exactly this router - unlike an operator/admin session,
 a leaked token can't reach campaign launch, roster, or user management.
 
 | Method + path | Used for |
@@ -223,7 +223,9 @@ escalation fires.
   writes (floor, in-person mark, ensure) and reads only scores - all metadata.
 * **Auth separation.** Employees are the portal's own accounts (hashed with
   PBKDF2, never reversible); admins are verified against PhishAwareness on
-  login, and nothing from that login is persisted. Background automation
+  login - the password is never persisted; the portal admin session's token
+  that PhishAwareness hands back stays on this server (encrypted, never in the
+  browser) so the portal can re-check and end it. Background automation
   authenticates separately with a narrowly-scoped, encrypted-at-rest service
   token (generated on the PhishAwareness side and pasted into Settings) -
   the portal never becomes a second place where an admin's real password
@@ -245,6 +247,7 @@ escalation fires.
 | `policies` / `policy_acks` | Published policies and per-user acknowledgements |
 | `ticket_config` / `ticket_log` | Outbound webhook config (singleton) and a log of every ticket attempt |
 | `settings` | Singleton: PA connection + escalation parameters (overrides `.env` defaults) |
+| `portal_sessions` | Server-side sign-ins (employee or admin): keyed hash of the token, idle / absolute times, where from, why ended; an admin's PhishAwareness session token (encrypted) |
 
 ---
 
