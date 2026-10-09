@@ -122,7 +122,7 @@ describe("two minutes before the idle end", () => {
   });
 
   test("'Stay signed in' keeps the session (with the CSRF value), closes, and gives the focus back", async () => {
-    const { server } = session();
+    const { s, server } = session();
     await open();
     const headerSignOut = screen.getByRole("button", { name: "Sign out" });
     headerSignOut.focus();
@@ -132,12 +132,17 @@ describe("two minutes before the idle end", () => {
     expect(server.sent(KEEP)).toHaveLength(1);
     expect(server.sent(KEEP)[0].headers["X-CSRF-Token"]).toBe("csrf-of-this-session");
     expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.querySelector(".still-signed-in")).toBeEmptyDOMElement();   // the person chose: nothing to explain
     expect(document.querySelector(".shell")).not.toHaveAttribute("inert");
     expect(headerSignOut).toHaveFocus();
     await at(T0 + 56 * MIN - 1000);                   // stayed at 28 min: the next ask is at 56
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await at(T0 + 56 * MIN);
     expect(screen.getByRole("alertdialog", { name: "Still there?" })).toBeInTheDocument();
+    s.seen = T0 + 56 * MIN + 1000;                     // this time another tab answers it
+    await wait(15_000);
+    await wait(0);
+    expect(document.querySelector(".still-signed-in")).toHaveTextContent("You are still signed in");
   });
 
   test("the focus comes back after 'Stay' - with the page behind truly inert, under StrictMode", async () => {
@@ -328,6 +333,15 @@ describe("other tabs and activity", () => {
     await wait(15_000);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(server.sent(KEEP)).toHaveLength(0);
+    await wait(0);
+    // FX15: it went by itself - said why (politely, outside the shell)
+    const note = document.querySelector(".still-signed-in");
+    expect(note).toHaveAttribute("aria-live", "polite");
+    expect(note.closest(".shell")).toBeNull();
+    expect(note).toHaveTextContent("You are still signed in - the console was used in another tab or window.");
+    await at(T0 + 56 * MIN + 5000);                    // asked again: the old note goes, to be said anew
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(note).toBeEmptyDOMElement();
   });
 
   test("work done meanwhile moves the question later - to the very second", async () => {

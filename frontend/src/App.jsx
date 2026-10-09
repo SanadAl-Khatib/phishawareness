@@ -189,6 +189,29 @@ export default function App({ initialLink = null }) {
   }
   const watch = useSessionWatch(consoleShown ? session : null, otherAccount, newDetails);
 
+  // "Still there?" that goes away by itself (another tab or window kept the
+  // session) is explained, politely; one the person answered is not (FX15).
+  const [stillNote, setStillNote] = useState("");
+  const stayedHere = useRef(false);
+  const wasAsking = useRef(false);
+  useEffect(() => {
+    if (watch.warning) setStillNote("");
+    else if (wasAsking.current && !stayedHere.current && signedIn.current) {
+      setStillNote("You are still signed in - the console was used in another tab or window.");
+    }
+    wasAsking.current = watch.warning;
+    stayedHere.current = false;
+  }, [watch.warning]);
+  async function stayHere() {
+    stayedHere.current = true;
+    try {
+      await watch.stay();
+    } catch (e) {
+      stayedHere.current = false;
+      throw e;
+    }
+  }
+
   if (leaving) {
     return (
       <AuthCard title="Signing out">
@@ -362,12 +385,13 @@ export default function App({ initialLink = null }) {
       </div>
       {/* said once as the last quarter of an hour starts - not every minute (a
           plain live region: a view's own status region stays the only one) */}
+      <Announce className="sr-only still-signed-in" text={stillNote} />
       <Announce className="sr-only ends-soon"
                 text={endsSoon ? `This sign-in ends at ${localTime(until)} - then you need to sign in again.` : ""} />
       {watch.warning && (
         <StillThere idleUntil={watch.times.idleUntil} deadline={watch.times.idle - watch.times.skew}
                     signedInUntil={watch.times.signedInUntil} endsAt={watch.times.end - watch.times.skew}
-                    onStay={watch.stay} onSignOut={signOut} />
+                    onStay={stayHere} onSignOut={signOut} />
       )}
     </>
   );
