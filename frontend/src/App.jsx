@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  downloadEmployeesCsv, getSession, keepSessionDetails, listOrganisations, logout, recompute, setSession,
+  downloadEmployeesCsv, forgetThisAccount, getSession, keepSessionDetails, listOrganisations, logout, recompute,
+  setSession,
 } from "./api.js";
 import { useLatest } from "./hooks.js";
 import { takeLinkToken } from "./link.js";
@@ -22,6 +23,9 @@ import Trends from "./components/Trends.jsx";
 // secret - is remembered in this browser for the next visit.
 const ORG_KEY = "phish_org";
 const ENDS_SOON_MIN = 15;     // "Signed in until" shows the minutes left from here on
+const SIGN_OUT_BUSY = "Signing out did not finish - the server is busy. Try again in a moment.";
+const SIGN_OUT_UNCONFIRMED = "You are signed out here, but the server did not confirm it - the sign-in "
+  + "ends by itself after 30 minutes without use.";
 
 // A polite live region filled just AFTER it is on screen: one that appears
 // with its text is not announced (a page opened inside the last quarter of
@@ -110,7 +114,9 @@ export default function App({ initialLink = null }) {
       setLeaving(true);             // "Signing out": no Cancel, no sign-in until it has ended
       setSess(null);
       setSelected(null);
-      await logout();
+      // a busy server keeps that session for now: it is forgotten here all the
+      // same - the link's account signs in next, and the cookie is replaced then
+      if (await logout() === "busy") setSession(null);
       setLeaving(false);
     }
     if (shownLink.current !== finished) return;    // another link came meanwhile: its page stays
@@ -128,15 +134,25 @@ export default function App({ initialLink = null }) {
   }
 
   // Sign-in is offered again only once the server has answered: a late answer
-  // would clear the NEXT account's cookies (review FX3).
+  // would clear the NEXT account's cookies (review FX3). What happened is said
+  // (review FX20, api.js logout).
   async function signOut() {
+    const was = session;
     moveOn();
     setLeaving(true);
     setSess(null);
     setSelected(null);
     setNotice("");
-    await logout(); // clears the httpOnly session cookie server-side
+    const outcome = await logout(); // clears the httpOnly session cookie server-side
     setLeaving(false);
+    if (outcome === "busy") {               // the session is still on: back to it
+      setSess(was);
+      setNotice(SIGN_OUT_BUSY);
+    } else if (outcome === "other_account") {
+      setEnded({ code: "other_account", detail: "", where: null, email: was.email || "" });
+    } else if (outcome === "unconfirmed") {
+      setArrival({ email: was.email || "", notice: SIGN_OUT_UNCONFIRMED });
+    }
   }
 
   // A link pasted into a tab where the console is already open changes only
@@ -173,6 +189,7 @@ export default function App({ initialLink = null }) {
   // one session cookie per browser): this page stops showing the old one. The
   // stored profile is the other tab's now - it stays.
   function otherAccount() {
+    forgetThisAccount();            // what the signed-out screen asks is no longer the old account's
     setSess(null);
     setSelected(null);
     setNotice("");
@@ -233,6 +250,7 @@ export default function App({ initialLink = null }) {
         <div className="banner banner-info flush" role="status">
           This account has no department yet - ask your administrator to set one, then sign in again.
         </div>
+        {notice && <div className="banner banner-error flush" role="alert">{notice}</div>}
         <button className="primary-btn" onClick={signOut}>Sign out</button>
       </AuthCard>
     );

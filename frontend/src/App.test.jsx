@@ -155,3 +155,98 @@ describe("signing out (review FX3)", () => {
     expect(getSession()).toBeNull();
   });
 });
+
+describe("a page whose account left, and sign-outs that did not finish (review FX20)", () => {
+  const BOB = { role: "super_admin", tenant_id: null, email: "bob@example.test", department_scope: null };
+  const BUSY = { status: 503, body: { detail: "The server is busy - try again in a moment." },
+                 headers: { "Retry-After": "5" } };
+  const LOGOUT = "POST /api/v1/auth/logout";
+  const elsewhere = () => localStorage.setItem("phish_session", JSON.stringify(BOB));   // another tab signs in as Bob
+  function consoleFor(routes = {}) {
+    signIn({ role: "org_admin", tenant_id: "t1", email: "ana@example.test" });
+    const server = fakeServer({ ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }), ...routes });
+    render(<App />);
+    return { server, user: userEvent.setup() };
+  }
+
+  test("a change from it is not sent - it says this browser signed in to another account", async () => {
+    const { server, user } = consoleFor({ "POST /api/v1/tenants/t1/recompute": { body: { recomputed: 0 } } });
+    const button = await screen.findByRole("button", { name: /Recompute/ });
+    elsewhere();
+    await user.click(button);
+    expect(await screen.findByRole("heading", { name: "Signed in to another account" })).toBeInTheDocument();
+    expect(server.sent("POST /api/v1/tenants/t1/recompute")).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem("phish_session"))).toEqual(BOB);
+  });
+
+  test("its sign-out is not sent either: Bob stays signed in", async () => {
+    const { server, user } = consoleFor({ [LOGOUT]: { body: { status: "logged_out" } } });
+    const button = await screen.findByRole("button", { name: "Sign out" });
+    elsewhere();
+    await user.click(button);
+    expect(await screen.findByRole("heading", { name: "Signed in to another account" })).toBeInTheDocument();
+    expect(server.sent(LOGOUT)).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem("phish_session"))).toEqual(BOB);
+  });
+
+  test("a sign-out the server was too busy for brings the console back, saying so", async () => {
+    const { user } = consoleFor({ [LOGOUT]: BUSY });
+    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByText("Signing out did not finish - the server is busy. Try again in a moment."))
+      .toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(getSession()).toMatchObject({ email: "ana@example.test" });
+  });
+
+  test("the no-department screen says it too", async () => {
+    signIn({ role: "dept_viewer", department_scope: null });
+    fakeServer({ [LOGOUT]: BUSY });
+    render(<App />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Signing out did not finish - the server is busy. Try again in a moment.");
+    expect(screen.getByRole("heading", { name: "No department yet" })).toBeInTheDocument();
+  });
+
+  test("a sign-out the server did not confirm: signed out here, and told the sign-in ends by itself", async () => {
+    const { user } = consoleFor({ [LOGOUT]: { status: 500, body: { detail: "boom" } } });
+    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "You are signed out here, but the server did not confirm it - the sign-in ends by itself "
+      + "after 30 minutes without use.");
+    expect(screen.getByLabelText("Email")).toHaveValue("ana@example.test");
+    expect(getSession()).toBeNull();
+  });
+
+  test("a link used while signed in moves on even when the old sign-out was busy", async () => {
+    signIn({ email: "someone.else@example.test" });
+    fakeServer({
+      "POST /api/v1/account/link/inspect": { body: { purpose: "invite", email: "new@example.test",
+                                                     organisation: "Contoso", expires_at: null } },
+      "POST /api/v1/account/link/complete": { body: { email: "new@example.test", purpose: "invite" } },
+      [LOGOUT]: BUSY });
+    render(<App initialLink={"T".repeat(43)} />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("New password"), "violet-harbor-ceramic-47");
+    await user.type(screen.getByLabelText("Repeat the password"), "violet-harbor-ceramic-47");
+    await user.click(screen.getByRole("button", { name: "Set password" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toHaveValue("new@example.test");
+    expect(getSession()).toBeNull();
+  });
+
+  test("after the poll heard another account, 'Sign in again' still works", async () => {
+    signIn({ role: "org_admin", tenant_id: "t1", email: "ana@example.test" });
+    fakeServer({ ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }),
+                 "GET /api/v1/auth/session": { body: { ...BOB, signed_in_until: "2099-01-01T08:00:00Z",
+                                                       idle_until: "2099-01-01T00:30:00Z",
+                                                       now: "2099-01-01T00:00:00Z" } },
+                 "GET /api/v1/setup/status": { body: { needed: false } } });
+    render(<App />);
+    elsewhere();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+});

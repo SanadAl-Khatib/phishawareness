@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
-  ApiError, completeLink, createOrganisation, downloadEmployeesCsv, forgotPassword, getSession,
+  ApiError, completeLink, createOrganisation, deleteUser, downloadEmployeesCsv, forgetThisAccount, forgotPassword,
+  getSession,
   getSessionState, importRoster, inspectLink, inviteUser, keepAlive, listOrganisations,
   listServiceTokens, listUsers, login, logout, makeServiceToken, resendInvite, revokeServiceToken,
   seedSample, sendResetLink, setSession, setupStatus, startSetup,
@@ -339,7 +340,139 @@ describe("account boundaries (review FX3)", () => {
     signIn({});
     const leaving = logout();
     await vi.advanceTimersByTimeAsync(5000);
-    await expect(leaving).resolves.toBeUndefined();
+    await expect(leaving).resolves.toBe("unconfirmed");
+    expect(getSession()).toBeNull();
+  });
+});
+
+describe("a tab acts only for the account it shows (review FX20)", () => {
+  const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
+  const BOB = { role: "super_admin", tenant_id: null, email: "bob@example.test", department_scope: null };
+  const OTHER = "This browser is now signed in to another account.";
+  afterEach(() => { vi.useRealTimers(); });
+  // another tab of this browser signs in: one session cookie, one stored profile
+  const elsewhere = (profile) => localStorage.setItem("phish_session", JSON.stringify(profile));
+  function heard() {
+    const reasons = [];
+    const listen = (e) => reasons.push(e.detail);
+    window.addEventListener("phish-unauthorized", listen);
+    return { reasons, stop: () => window.removeEventListener("phish-unauthorized", listen) };
+  }
+
+  test("a change from a page still showing the account that left is not sent", async () => {
+    const server = fakeServer({ [`DELETE ${USERS}/u1`]: { body: { deleted: "u1" } } });
+    setSession(ANA);
+    elsewhere(BOB);
+    const ear = heard();
+    let err;
+    try {
+      err = await deleteUser("t1", "u1").catch((e) => e);
+    } finally {
+      ear.stop();
+    }
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.message).toBe(OTHER);
+    expect(err.status).toBe(401);             // like an ended session: callers add nothing to the screen
+    expect(server.sent(`DELETE ${USERS}/u1`)).toHaveLength(0);
+    expect(ear.reasons).toEqual([{ code: "other_account", detail: "", where: null }]);
+    expect(getSession()).toEqual(BOB);        // the other tab's account stays signed in
+  });
+
+  test("nor a question: the page never shows the other account's answers", async () => {
+    const server = fakeServer({ [`GET ${USERS}`]: { body: [] } });
+    setSession(ANA);
+    elsewhere(BOB);
+    await expect(listUsers("t1")).rejects.toThrow(OTHER);
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(0);
+  });
+
+  test("the same person signed in again elsewhere is still this tab's account", async () => {
+    const server = fakeServer({ [`DELETE ${USERS}/u1`]: { body: { deleted: "u1" } } });
+    setSession(ANA);
+    elsewhere({ ...ANA, email: "Ana@Example.test" });
+    await deleteUser("t1", "u1");
+    expect(server.sent(`DELETE ${USERS}/u1`)).toHaveLength(1);
+  });
+
+  test("signed out elsewhere: the request goes, and the server's answer says so", async () => {
+    const server = fakeServer({ [`GET ${USERS}`]: { status: 401, body: { detail: "Signed out.", code: "signed_out" } } });
+    setSession(ANA);
+    localStorage.removeItem("phish_session");
+    await expect(listUsers("t1")).rejects.toThrow("Signed out.");
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(1);
+  });
+
+  test("a page opened while signed in is that account's from its first request", async () => {
+    const server = fakeServer({ [`GET ${USERS}`]: { body: [] } });
+    signIn(ANA);                              // stored before this page asked anything (a reload)
+    await listUsers("t1");
+    elsewhere(BOB);
+    await expect(listUsers("t1")).rejects.toThrow(OTHER);
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(1);
+  });
+
+  test("once it has said so, the tab shows no account: a signed-out page's requests still go", async () => {
+    const server = fakeServer({ [`DELETE ${USERS}/u1`]: { body: { deleted: "u1" } },
+                                "POST /api/v1/account/forgot": { body: { status: "sent" } } });
+    setSession(ANA);
+    elsewhere(BOB);
+    await deleteUser("t1", "u1").catch(() => {});
+    await forgotPassword("ana@example.test");
+    expect(server.sent("POST /api/v1/account/forgot")).toHaveLength(1);
+  });
+
+  test("a busy retry is dropped once the page has heard of the other account", async () => {
+    vi.useFakeTimers();
+    const server = fakeServer({ [`GET ${USERS}`]: [BUSY, { body: [] }] });
+    setSession(ANA);
+    const answer = listUsers("t1").catch((e) => e);
+    await vi.advanceTimersByTimeAsync(1000);
+    elsewhere(BOB);
+    forgetThisAccount();                      // the poll heard Bob (App's otherAccount)
+    await vi.advanceTimersByTimeAsync(5000);
+    expect((await answer).status).toBe(503);
+    expect(server.sent(`GET ${USERS}`)).toHaveLength(1);
+  });
+
+  test("a sign-out that would end the OTHER account's session is not sent", async () => {
+    const server = fakeServer({ "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
+                                "POST /api/v1/account/forgot": { body: { status: "sent" } } });
+    setSession(ANA);
+    elsewhere(BOB);
+    expect(await logout()).toBe("other_account");
+    expect(server.sent("POST /api/v1/auth/logout")).toHaveLength(0);
+    expect(getSession()).toEqual(BOB);
+    await forgotPassword("ana@example.test");      // the tab shows no account now
+    expect(server.sent("POST /api/v1/account/forgot")).toHaveLength(1);
+  });
+
+  test("a sign-out the server was too busy for did not happen: the session stays (review FX3)", async () => {
+    fakeServer({ "POST /api/v1/auth/logout": BUSY });
+    setSession(ANA);
+    expect(await logout()).toBe("busy");
+    expect(getSession()).toEqual(ANA);
+  });
+
+  test("busy, but this account had already left: nothing to come back to", async () => {
+    const held = deferred();
+    fakeServer({ "POST /api/v1/auth/logout": () => held.promise });
+    setSession(ANA);
+    const leaving = logout();
+    setSession(null);                         // e.g. a 401 meanwhile
+    held.resolve(BUSY);
+    expect(await leaving).toBe("signed_out");
+  });
+
+  test.each([
+    [{ body: { status: "logged_out" } }, "signed_out"],
+    [{ status: 401, body: { detail: "Signed out.", code: "signed_out" } }, "signed_out"],
+    [{ status: 403, body: { detail: "missing or invalid CSRF token" } }, "unconfirmed"],
+    [{ status: 500, body: { detail: "boom" } }, "unconfirmed"],
+    [{ status: 503, body: { detail: "Service Unavailable" } }, "unconfirmed"],   // no Retry-After: a proxy's page
+  ])("a sign-out answered %o is %s - and forgotten here", async (answer, outcome) => {
+    fakeServer({ "POST /api/v1/auth/logout": answer });
+    setSession(ANA);
+    expect(await logout()).toBe(outcome);
     expect(getSession()).toBeNull();
   });
 });
@@ -446,7 +579,7 @@ describe("session", () => {
   test("sign-out without a connection still forgets the session, and never throws", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
     signIn({});
-    await expect(logout()).resolves.toBeUndefined();
+    await expect(logout()).resolves.toBe("unconfirmed");
     expect(getSession()).toBeNull();
   });
 

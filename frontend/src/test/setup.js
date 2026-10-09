@@ -2,12 +2,15 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, expect } from "vitest";
+import { setSession } from "../api.js";
 import { takeUnexpected } from "./server.js";
 
 afterEach(() => {
   cleanup();
-  // Every test starts signed out, on a plain address.
+  // Every test starts signed out, on a plain address - and on a tab that shows
+  // no account yet (api.js keeps that for the whole test file otherwise).
   localStorage.clear();
+  setSession(null);
   window.history.replaceState(null, "", "/");
   document.cookie.split(";").forEach((c) => {
     const name = c.split("=")[0].trim();

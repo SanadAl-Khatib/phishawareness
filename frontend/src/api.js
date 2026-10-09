@@ -35,10 +35,41 @@ export function getSession() {
 // retry, a slow sign-out - never lands on the next one (review FX3).
 let generation = 0;
 
+// The account THIS tab shows (review FX20) - null before its first request
+// (then it is the stored one: the account this page opened with) and once it
+// shows none. One session cookie serves the whole browser: after another tab
+// signs in to ANOTHER account, this tab's requests would go as that account,
+// so a page still showing the old one could change things in the new one's
+// name. The stored profile is the browser's latest sign-in; a tab whose
+// account it is not sends nothing more. (The same person signed in again
+// elsewhere - a new session - is still this tab's account.)
+let shown = null;
+const sameEmail = (a, b) => typeof a === "string" && typeof b === "string"
+  && a.toLowerCase() === b.toLowerCase();
+
 export function setSession(session) {
   generation += 1;
+  shown = session ? session.email : null;
   if (session) localStorage.setItem("phish_session", JSON.stringify(session));
   else localStorage.removeItem("phish_session");
+}
+
+// This tab stops showing its account because the browser now answers for
+// another one: work started for it lands nowhere, and the stored profile -
+// the other tab's - stays.
+export function forgetThisAccount() {
+  generation += 1;
+  shown = null;
+}
+
+function anotherAccount() {
+  const stored = getSession();
+  if (stored === null) return false;         // signed out elsewhere: the server will say so
+  if (shown === null) {
+    shown = stored.email;
+    return false;
+  }
+  return !sameEmail(stored.email, shown);
 }
 
 // The SAME account's fresher details (a new department - no sign-out for it,
@@ -76,12 +107,17 @@ function endedReason(body) {
   };
 }
 
-// The App listens for "phish-unauthorized"; `detail` is the endedReason.
-function handleUnauthorized(reason) {
-  setSession(null);
+// The App listens for "phish-unauthorized"; `detail` is the endedReason (or
+// the console's own other_account).
+function announce(reason) {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("phish-unauthorized", { detail: reason }));
   }
+}
+
+function handleUnauthorized(reason) {
+  setSession(null);
+  announce(reason);
 }
 
 // A refused request. `message` is always one sentence to show as it is;
@@ -99,6 +135,7 @@ export class ApiError extends Error {
 }
 
 const UNREACHABLE = "The server cannot be reached - check the connection and try again.";
+const OTHER_ACCOUNT = "This browser is now signed in to another account.";
 const LONGEST_WAIT_S = 30;      // a longer Retry-After is shown, not waited for
 
 // A refusal's JSON - null when it is not JSON (e.g. a proxy page).
@@ -145,6 +182,13 @@ async function send(path, opts) {
 // 503 comes from the visit note, written before the route runs (backend
 // security.py), so asking again is safe for every method - once.
 async function call(path, opts, retried = false) {
+  if (anotherAccount()) {
+    // nothing goes: it would be the other account's request (review FX20); a
+    // 401 like an ended session - the console has already said why
+    forgetThisAccount();
+    announce({ code: "other_account", detail: "", where: null });
+    throw new ApiError(401, OTHER_ACCOUNT);
+  }
   const asked = generation;
   const res = await send(path, opts);
   if (res.ok) return res;
@@ -210,28 +254,44 @@ export async function login(email, password) {
 export const getSessionState = () => req("/api/v1/auth/session");
 export const keepAlive = () => req("/api/v1/auth/session/keepalive", { method: "POST" });
 
-// Never throws, and gives up after LOGOUT_WAIT_MS: offline, the session is
-// still forgotten here and the cookie simply expires. Callers wait for it
-// before offering sign-in (its answer clears the cookies - it must not land
-// after the next sign-in), and it forgets only the account it signed out.
+// Never throws, and gives up after LOGOUT_WAIT_MS. Callers wait for it before
+// offering sign-in (its answer clears the cookies - it must not land after the
+// next sign-in), and it forgets only the account it signed out. What happened
+// (review FX20):
+//   "signed_out"    - the server ended the session (or it had ended already);
+//   "busy"          - the server could not end it yet (503 + Retry-After): the
+//                     session and this tab's account STAY - try again;
+//   "unconfirmed"   - no answer in time, or another refusal: forgotten here,
+//                     the session ends by itself after IDLE without use;
+//   "other_account" - this browser now answers for another account: nothing
+//                     was sent (it would have signed THAT one out).
 const LOGOUT_WAIT_MS = 5000;
 export async function logout() {
+  if (anotherAccount()) {
+    forgetThisAccount();
+    return "other_account";
+  }
   const leaving = generation;
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), LOGOUT_WAIT_MS);
+  let outcome = "unconfirmed";
   try {
-    await fetch(BASE + "/api/v1/auth/logout", {
+    const res = await fetch(BASE + "/api/v1/auth/logout", {
       method: "POST",
       credentials: "include",
       headers: csrfHeaders("POST"),
       signal: stop.signal,
     });
+    if (res.ok || res.status === 401) outcome = "signed_out";
+    else if (toError(res, null).busy) outcome = "busy";
   } catch {
-    /* no connection, or no answer in time - nothing more to do */
+    /* no connection, or no answer in time */
   } finally {
     clearTimeout(timer);
-    if (generation === leaving) setSession(null);
   }
+  if (generation !== leaving) return "signed_out";   // the account had left meanwhile (a 401)
+  if (outcome !== "busy") setSession(null);
+  return outcome;
 }
 
 // --- first-run setup + account links (no session: the code / token is the proof) ---
