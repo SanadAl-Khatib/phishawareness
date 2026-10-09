@@ -56,6 +56,7 @@ export default function StillThere({ idleUntil, deadline, onStay, onSignOut }) {
   function onKeyDown(e) {
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();          // it is this dialog's answer - nothing behind it closes (FX5)
       stay();
       return;
     }

@@ -147,6 +147,38 @@ describe("two minutes before the idle end", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  test("Escape means stay - and closes nothing behind the question (a person's drawer stays)", async () => {
+    // review FX5: the drawer listens for Escape on window; the dialog's key must not reach it
+    const { server } = session();
+    server.on("GET /api/v1/tenants/t1/dashboard/employees", { body: [{
+      employee_id: "e1", full_name: "Dana Fox", department: "IT", seniority_level: null, hrs: 40,
+      hrs_band: "Moderate", susceptibility_index: 1, org_risk: 1, campaigns_scored: 1 }] });
+    server.on("GET /api/v1/tenants/t1/dashboard/employees/e1", never);
+    server.on("GET /api/v1/tenants/t1/dashboard/employees/e1/trend", never);
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "People" }));
+    await wait(0);
+    fireEvent.click(screen.getByText("Dana Fox"));
+    await wait(0);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();              // the person's drawer
+    await at(T0 + 28 * MIN);
+    const elsewhere = vi.fn();                                            // any other window listener
+    window.addEventListener("keydown", elsewhere);
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    window.removeEventListener("keydown", elsewhere);
+    expect(elsewhere).not.toHaveBeenCalled();                             // the key stopped at the dialog
+    await wait(0);
+    expect(server.sent(KEEP)).toHaveLength(1);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();              // still open
+    const answered = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    answered.preventDefault();                                           // something else's Escape
+    await act(async () => { window.dispatchEvent(answered); });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(screen.queryByRole("dialog")).toBeNull();                     // its own Escape closes it
+  });
+
   test("'Sign out' signs out", async () => {
     const { server } = session();
     await open();
