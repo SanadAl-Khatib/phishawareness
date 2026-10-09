@@ -3,7 +3,7 @@
 // access token, so an XSS payload can't read or exfiltrate it. Every
 // request is sent with credentials so the browser attaches that cookie;
 // state-changing requests also attach the CSRF cookie's value as a header
-// (double-submit pattern - see backend/app/api/csrf.py). Only non-secret
+// (a value bound to this session - see backend/app/api/csrf.py). Only non-secret
 // profile fields (role/tenant/email/department) are mirrored into
 // localStorage, purely for UI state between page loads. URLs are relative:
 // serve the built console on the API's own host (in dev Vite proxies /api).

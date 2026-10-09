@@ -49,7 +49,8 @@ class Settings:
     DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "5"))
     DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "10"))
     DB_STATEMENT_TIMEOUT_MS: int = int(os.getenv("DB_STATEMENT_TIMEOUT_MS", "30000"))
-    # JWT / dashboard auth key. Never a hardcoded secret in prod.
+    # Signs the sign-in sessions (only an HMAC of each token is stored) and their
+    # CSRF values - a new key ends every session. Never a hardcoded secret in prod.
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-only-change-me")
     # Encrypts secret columns at rest (webhook_secret, ingest_token,
     # gophish_api_key, entra_client_secret, ldap_bind_password) - a Fernet
@@ -108,7 +109,10 @@ class Settings:
     USE_ALEMBIC: bool = os.getenv("USE_ALEMBIC", "").lower() in ("1", "true", "yes")
 
     # --- production hardening ---
-    # Allowed browser origins for CORS. Set the deployed frontend origin(s) in prod; never "*".
+    # Browser origins allowed to call the API with its cookies (CORS): Vite's dev
+    # server, or another port of the API's own host name - the session cookies are
+    # SameSite=Lax and the CSRF cookie is host-only, so a console on another host
+    # cannot work (serve the built console on the API's host). Never "*".
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
     # Per-IP/minute cap on login and the public beacon. Unset: 60 in
     # production, off elsewhere (audit M14); 0 always disables.

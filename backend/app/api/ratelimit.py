@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse
 from app.config import settings
 
 # Limited endpoint groups and their budget as a multiple of the login one.
-# The authenticated dashboard/manage API is protected by JWT + RBAC and used
+# The authenticated dashboard/manage API is protected by sessions + RBAC and used
 # interactively. A landing page fires several beacons per visit, often from
 # employees sharing one NAT address; GoPhish posts every webhook event from
 # its single address - so those budgets are far larger, but still bounded.

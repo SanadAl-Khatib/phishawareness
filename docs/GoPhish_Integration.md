@@ -57,7 +57,7 @@ validates it with a constant-time comparison.
 server-side session that lives in the browser's cookie (and the newest
 sign-in of a person ends the earlier one), so the console's login gives a
 script nothing to use. An organisation admin makes a service token for the
-scopes a script needs - in the console (**Integration -> Service tokens**) or
+scopes a script needs - in the console (**Manage > Integration**, "Service tokens") or
 with `POST /api/v1/tenants/<TID>/manage/service-tokens`
 `{"name": "nightly import", "scopes": ["campaigns:link"], "expires_in_days": 365}`.
 The token (`pa_svc_...`) is shown **once**; only its SHA-256 is stored. It

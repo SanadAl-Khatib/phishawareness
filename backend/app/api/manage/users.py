@@ -218,7 +218,7 @@ def reset_password(tenant_id: str, user_id: str,
                    db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     """Email the account a 1-hour reset link; its password keeps working until
     the link is used. An earlier reset link keeps working until this one has
-    been sent. (Phase 6: a completed reset also ends the account's sessions.)"""
+    been sent. A completed reset ends the account's sessions (every app)."""
     enforce_tenant(user, tenant_id)
     u = _target(db, tenant_id, user_id)
     _may_manage(user, u)

@@ -25,9 +25,10 @@ in with regression tests (`backend/app/tests/test_security.py`,
 
 | Actor | How they authenticate | Can reach |
 |---|---|---|
-| Console user (org_admin / operator / dept_viewer) | PhishAwareness login -> JWT | Their **own tenant** only (super_admin excepted) |
+| Console user (org_admin / operator / dept_viewer) | PhishAwareness sign-in -> server-side session (httpOnly cookie) | Their **own tenant** only (super_admin excepted) |
 | Portal employee | Native portal account (PBKDF2 + JWT) | Their own training only |
-| Portal admin | **Delegated** to a PhishAwareness login | The single connected org |
+| Portal admin | **Delegated**: the portal server checks the password at the backend's `/auth/verify`, which starts a separate portal admin session (re-checked, revocable) | The single connected org |
+| An organisation's scripts | Service token (`Authorization: Bearer pa_svc_...`) - per organisation, scoped, revocable | Only the endpoints of its scopes, for its own organisation |
 | GoPhish server | HMAC-signed webhook | Post event *metadata* for one tenant |
 | Landing page beacon | Shared ingest token | Post event *metadata* for one tenant |
 | The two services to each other | Per-tenant service token over REST (`X-Portal-Token`) | The `/portal` signal surface only |
@@ -54,7 +55,17 @@ endpoints actively reject credential-shaped fields.
   existence changes; a 401 says which (`{"detail", "code"}`). Cookie-
   authenticated state changes need the `X-CSRF-Token` value bound to that
   session (`HMAC(SECRET_KEY, "csrf:" + session id)`, `backend/app/api/csrf.py`).
-  Every audit row records the session id, IP address and browser. Scripts use
+  An audit row written by a person's request records its session id, IP
+  address and browser; one written with a service token names the actor
+  `service:<name>`. The session cookies live 8 h 30 min (the 8-hour end plus
+  one idle period), so a browser still presents an ended session and is told
+  why. Sign-in and sign-out wait at most 5 s for the database: a busy one
+  answers 503 + `Retry-After` and writes nothing (a busy sign-out keeps the
+  session - try again). The last-seen time (at most once a minute), a service
+  token's last use and the super admin's visit note are written on the
+  request's own connection and committed at once; when the database is busy
+  the last-seen write backs off for 10 s instead of slowing every request.
+  Scripts use
   **service tokens** (per organisation, scoped, SHA-256 stored, shown once,
   1-year default, revocable) - never a person's session. The portal's admin
   sign-in uses `/auth/verify`, which starts a separate portal admin session.
@@ -125,7 +136,8 @@ endpoints actively reject credential-shaped fields.
 **Auth / sessions**
 - JWT decode now **requires an `exp` claim** (and still pins the algorithm), so a
   token with no/stale expiry - or one forged under a different alg/key - is
-  rejected. Both services.
+  rejected. (The portal's employee sign-in; the console moved to server-side
+  sessions in Phase 6a-1.)
 - The portal now has a **production secret fail-fast** (mirrors the backend):
   it refuses to start under `PORTAL_ENV=production` on the dev secret.
 - Added a **per-IP rate limiter on the portal auth endpoints** (register / login
@@ -192,8 +204,9 @@ endpoints actively reject credential-shaped fields.
   skips) TLS against its own GoPhish server independently, so one tenant's
   self-signed cert can't force every other tenant sharing this deployment to
   also disable verification.
-- **Stateless JWTs** cannot be revoked before expiry; the TTL is short. Add a
-  denylist/rotation if instant revocation becomes a requirement.
+- **Console sessions are server-side and revocable** (sign-out, a newer sign-in,
+  a password / role / account change, a new `SECRET_KEY`). The portal's
+  employee sign-in still uses short-lived stateless JWTs until Phase 6a-2.
 
 ## 6. Production deployment checklist
 

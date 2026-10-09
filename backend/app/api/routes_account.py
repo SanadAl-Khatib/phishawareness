@@ -8,8 +8,8 @@ link is the proof, and each works once (app/accounts/links.py).
   write: use the link, store the password, activate the account, confirm its
   address (every link proves the mailbox), end its other links. A setup link
   also closes setup and - after a recovery - disables the previous super
-  administrator. (Phase 6 adds the 2FA enrolment here, and a reset ends the
-  account's sessions.)
+  administrator. Completing any link ends the account's sessions in every
+  app (Phase 6a-1); Phase 6b adds the 2FA enrolment here.
 Every unusable link, whatever the reason, gets the same 400.
 
 * forgot: "Forgot password?" - ALWAYS the same answer. Only a real, active

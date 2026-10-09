@@ -119,9 +119,10 @@ app.add_middleware(RateLimitMiddleware)
 
 # CORS locked to configured origins (never '*' in production - the console
 # now relies on a cookie, and allow_credentials forbids a wildcard origin
-# anyway). Defaults to local dev origins; override with CORS_ORIGINS. It
-# answers preflights itself - they never reach the limiter. Retry-After is
-# exposed so a console on another origin can wait out a busy 503 (5b-2).
+# anyway). Defaults to Vite's dev server; override with CORS_ORIGINS (another
+# port of the API's own host - see config.py). It answers preflights itself -
+# they never reach the limiter. Retry-After is exposed so a console on such an
+# origin can wait out a busy 503 (5b-2).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list(),
@@ -135,7 +136,7 @@ app.add_middleware(
 # in production) - outermost, on every answer.
 app.add_middleware(SecurityHeadersMiddleware)
 
-# CSRF protection (double-submit pattern) is NOT a blanket middleware here -
+# CSRF protection (a value bound to the session) is NOT a blanket middleware here -
 # see app/api/csrf.py's module docstring for why it's checked instead from
 # inside the auth dependency, only when a request is actually about to be
 # authenticated via the session cookie.

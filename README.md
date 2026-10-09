@@ -60,7 +60,7 @@ Three safety properties are enforced in code, not just policy:
 | GoPhish control | build groups from the roster, launch / schedule / complete / delete campaigns - authorization gate + audit | Done |
 | Operator console | React/Vite - dashboards, people, trends, management, integration | Done |
 | Remediation portal | separate FastAPI service - non-skippable training, exams, policies, an escalation engine, and outbound ticketing | Done |
-| Security | dedicated hardening pass - headers/CSP, JWT expiry, cross-tenant guard, CSV-formula escaping, upload caps, HTML sanitiser, SSRF checks, fail-closed, rate limiting, encryption at rest for every integration secret, httpOnly-cookie sessions with double-submit CSRF, least-privilege per-tenant service tokens | Done |
+| Security | dedicated hardening pass - headers/CSP, JWT expiry, cross-tenant guard, CSV-formula escaping, upload caps, HTML sanitiser, SSRF checks, fail-closed, rate limiting, encryption at rest for every integration secret, server-side httpOnly-cookie sessions (revocable; 30-minute idle, 8-hour limit) with session-bound CSRF, least-privilege per-tenant service tokens | Done |
 | Platform | Alembic migrations, configurable HRS, Docker/Postgres option, CI, LICENSE | Done |
 
 **Tested:** **119 automated tests pass** (93 backend + 26 portal) plus a nine-scenario
