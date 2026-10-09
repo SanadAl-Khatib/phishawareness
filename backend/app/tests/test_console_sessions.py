@@ -325,3 +325,104 @@ def test_two_sign_ins_at_once_leave_exactly_one_session(tid, monkeypatch):
     assert sign_in_at_once(user, monkeypatch) == [200, 200]
     reasons = _rows("SELECT revoked_reason FROM auth_sessions WHERE user_id = :u", u=user["id"])
     assert sorted(r[0] or "live" for r in reasons) == ["live", "signed_in_elsewhere"]
+
+
+# --- FX3 (6a-1 reviews): sign-in and sign-out while a long writer holds SQLite's lock ---
+@pytest.fixture
+def long_writer(fresh_db, monkeypatch):
+    """Another connection holds the database's write lock (a directory sync,
+    a roster import) - and sign-in / sign-out wait only a short while for it."""
+    from app.api import routes_auth
+    monkeypatch.setattr(routes_auth, "SIGN_IN_WAIT_MS", 300, raising=False)
+    holder = fresh_db.connect()
+
+    def hold():
+        holder.exec_driver_sql("BEGIN IMMEDIATE")
+
+    def release():
+        holder.rollback()
+    try:
+        yield hold, release
+    finally:
+        holder.rollback()
+        holder.close()
+
+
+def test_signing_in_while_the_database_is_busy_says_so_soon(client, tid, long_writer):
+    """Review FX3: sign-in now writes - it waited the engine's 30 s for the
+    lock and then answered a 500. A short wait, then the busy 503."""
+    import time
+    hold, release = long_writer
+    user = make_user(tid, "operator")
+    hold()
+    try:
+        started = time.monotonic()
+        r = TestClient(app, raise_server_exceptions=False).post(
+            LOGIN, data={"username": user["email"], "password": user["password"]})
+        waited = time.monotonic() - started
+    finally:
+        release()
+    assert (r.status_code, r.json()) == (503, {"detail": "The server is busy - try again in a moment."})
+    assert r.headers["Retry-After"] == "5"
+    assert waited < 5
+    assert _rows("SELECT id FROM auth_sessions WHERE user_id = :u", u=user["id"]) == []
+    _sign_in(client, user)                                 # once the writer is done: as usual
+
+
+def test_signing_out_while_the_database_is_busy_keeps_the_session_to_try_again(client, tid, long_writer):
+    """A sign-out the server could not write must not look done: 503, the
+    cookies and the session stay - the person tries again."""
+    hold, release = long_writer
+    r = _sign_in(client, make_user(tid, "operator"))
+    csrf = {"X-CSRF-Token": r.cookies["pa_csrf"]}
+    hold()
+    try:
+        same_browser = TestClient(app, raise_server_exceptions=False, cookies=client.cookies)
+        out = same_browser.post(LOGOUT, headers=csrf)
+    finally:
+        release()
+    assert out.status_code == 503 and out.headers["Retry-After"] == "5"
+    assert "set-cookie" not in out.headers
+    assert client.get(_summary(tid)).status_code == 200    # still signed in
+    assert client.post(LOGOUT, headers=csrf).status_code == 200
+    _ended(client.get(_summary(tid)), "signed_out")
+
+
+def test_a_session_starts_when_it_is_written_not_before_the_wait(client, tid, long_writer, monkeypatch):
+    """Its times are taken after the person lock, so a sign-in that waited
+    for the lock does not start (and end) early."""
+    from datetime import timedelta as td
+
+    from app.api import routes_auth
+    hold, release = long_writer
+    monkeypatch.setattr(routes_auth, "SIGN_IN_WAIT_MS", 5000, raising=False)
+    clock = [datetime(2026, 10, 8, 9, 0, tzinfo=timezone.utc)]
+    monkeypatch.setattr(sessions, "_now", lambda: clock[0])
+    real = sessions.lock_person
+
+    def later(db, user_id):
+        clock[0] += td(seconds=4)           # the wait for the lock
+        real(db, user_id)
+    monkeypatch.setattr(sessions, "lock_person", later)
+    user = make_user(tid, "operator")
+    _sign_in(client, user)
+    started = _rows("SELECT created_at FROM auth_sessions WHERE user_id = :u", u=user["id"])[0][0]
+    assert str(started).startswith("2026-10-08 09:00:0")
+    assert str(started) >= "2026-10-08 09:00:08"         # after both waits (sign-in + issue)
+
+
+def test_the_portal_admins_sign_out_while_busy_says_so_and_keeps_the_session(client, tid, long_writer):
+    hold, release = long_writer
+    user = make_user(tid, "org_admin")
+    made = client.post("/api/v1/auth/verify", data={"username": user["email"], "password": user["password"]})
+    bearer = _bearer(made.json()["session_token"])
+    hold()
+    try:
+        out = TestClient(app, raise_server_exceptions=False).post(
+            "/api/v1/auth/portal-session/logout", headers=bearer)
+    finally:
+        release()
+    assert out.status_code == 503 and out.headers["Retry-After"] == "5"
+    assert client.get("/api/v1/auth/portal-session", headers=bearer).status_code == 200
+    assert client.post("/api/v1/auth/portal-session/logout", headers=bearer).status_code == 200
+    assert client.get("/api/v1/auth/portal-session", headers=bearer).status_code == 401

@@ -17,11 +17,13 @@ the portal re-checks it (/portal-session) and ends it (/portal-session/logout).
 from __future__ import annotations
 
 import secrets
+from contextlib import contextmanager
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.accounts import sessions
@@ -41,6 +43,7 @@ from app.api.security import (
     set_session_cookies,
     verify_password,
 )
+from app.db import base
 from app.db import models as m
 from app.db.base import get_db
 from app.timeutil import as_utc
@@ -75,6 +78,27 @@ def _check_password(db: Session, form: OAuth2PasswordRequestForm) -> m.User:
     return user
 
 
+SIGN_IN_WAIT_MS = 5000          # sign-in / sign-out wait at most this for the write lock
+BUSY = "The server is busy - try again in a moment."
+
+
+@contextmanager
+def _short_wait(db: Session):
+    """At most SIGN_IN_WAIT_MS for the database's write lock: a sign-in or a
+    sign-out must not hang behind a directory sync or a roster import (they
+    hold it for their whole run) and then fail with a 500 - busy is a 503
+    with Retry-After, nothing written (review FX3). Postgres: a lock wait or
+    a deadlock alike."""
+    try:
+        restore = base.short_lock_wait(db.connection(), SIGN_IN_WAIT_MS)
+        try:
+            yield
+        finally:
+            restore()
+    except OperationalError:
+        raise HTTPException(503, BUSY, headers={"Retry-After": "5"}) from None
+
+
 def _start_session(db: Session, request: Request, user: m.User,
                    app: m.SessionApp) -> tuple[m.User, str, m.AuthSession]:
     """The session of a checked sign-in: the person lock first, then the
@@ -84,13 +108,14 @@ def _start_session(db: Session, request: Request, user: m.User,
     outlive the reset that ended every other session (review FX1). Returns
     the account as it is now (a new role applies at once)."""
     checked = user.password_hash
-    sessions.lock_person(db, user.id)
-    now = db.execute(select(m.User).where(m.User.id == user.id)
-                     .execution_options(populate_existing=True)).scalar_one_or_none()
-    if now is None or now.status != m.UserStatus.active or now.password_hash != checked:
-        raise HTTPException(401, "incorrect email or password")     # get_db rolls the lock back
-    token, session = sessions.issue(db, now.id, app, ip=client_ip(request),
-                                    ua=request.headers.get("user-agent"))
+    with _short_wait(db):
+        sessions.lock_person(db, user.id)
+        now = db.execute(select(m.User).where(m.User.id == user.id)
+                         .execution_options(populate_existing=True)).scalar_one_or_none()
+        if now is None or now.status != m.UserStatus.active or now.password_hash != checked:
+            raise HTTPException(401, "incorrect email or password")     # get_db rolls the lock back
+        token, session = sessions.issue(db, now.id, app, ip=client_ip(request),
+                                        ua=request.headers.get("user-agent"))
     return now, token, session
 
 
@@ -120,7 +145,8 @@ def logout(request: Request, response: Response,
     if session is not None:
         if by_cookie:
             verify_csrf(request, csrf_value(session.id))
-        sessions.revoke(db, session.id, sessions.SIGNED_OUT)
+        with _short_wait(db):            # busy: 503, the session and its cookies stay - try again
+            sessions.revoke(db, session.id, sessions.SIGNED_OUT)
         db.commit()
     clear_session_cookies(response)
     return {"status": "logged_out"}
@@ -189,6 +215,7 @@ def portal_logout(header_token: Optional[str] = Depends(oauth2_scheme),
     except sessions.Ended:
         session = None
     if session is not None:
-        sessions.revoke(db, session.id, sessions.SIGNED_OUT)
+        with _short_wait(db):
+            sessions.revoke(db, session.id, sessions.SIGNED_OUT)
         db.commit()
     return {"status": "logged_out"}
