@@ -775,7 +775,7 @@ def test_the_formatted_facts_stay_readable():
     assert "Browser: Chrome on Windows" in mail.body
 
 
-def test_shutdown_waits_for_queued_mail(monkeypatch):
+def test_shutdown_waits_for_queued_mail(monkeypatch, fresh_db):
     """Re-review: the sender is a daemon thread - a restart dropped resets
     still in the queue. The app's shutdown now waits for them."""
     import app.main as main_module

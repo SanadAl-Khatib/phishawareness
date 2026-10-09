@@ -150,8 +150,9 @@ def forgot_at_once(email: str, n: int = 6) -> list[int]:
 
 def sign_in_at_once(user: dict, monkeypatch, n: int = 2, seconds: float = 0.4) -> list[int]:
     """`n` sign-ins of one person at the same moment, each on its own client;
-    returns their status codes. Reading the person's earlier sessions is
-    slowed, so every sign-in reaches it before any has written its own."""
+    returns their status codes. Each one, once it has ended the person's
+    earlier sessions, waits `seconds` - inside the person lock, before its own
+    session is written - so the others reach the lock while it is held."""
     import time
     from concurrent.futures import ThreadPoolExecutor
 

@@ -217,6 +217,30 @@ def test_a_session_ends_8_hours_after_sign_in_however_busy(client, tid, clock):
     assert "8 hours" in _ended(client.get(_summary(tid)), "expired")
 
 
+def test_a_session_left_alone_ends_exactly_at_30_minutes(client, tid, clock):
+    """Review FX24: a second before the idle end it is on, AT it it has ended
+    (sessions._ran_out). Asking /auth/session is not activity."""
+    _sign_in(client, make_user(tid, "operator"))
+    start = clock[0]
+    clock[0] = start + timedelta(minutes=30, seconds=-1)
+    assert client.get(SESSION).status_code == 200
+    clock[0] = start + timedelta(minutes=30)
+    _ended(client.get(SESSION), "idle")
+
+
+def test_a_busy_session_ends_exactly_8_hours_after_sign_in(client, tid, clock):
+    """Review FX24: the same AT the 8-hour end."""
+    _sign_in(client, make_user(tid, "operator"))
+    start = clock[0]
+    for minutes in range(20, 8 * 60, 20):
+        clock[0] = start + timedelta(minutes=minutes)
+        assert client.get(_summary(tid)).status_code == 200
+    clock[0] = start + timedelta(hours=8, seconds=-1)
+    assert client.get(SESSION).status_code == 200
+    clock[0] = start + timedelta(hours=8)
+    _ended(client.get(SESSION), "expired")
+
+
 def test_checking_the_session_does_not_keep_it_alive(client, tid, clock):
     user = make_user(tid, "operator")
     _sign_in(client, user)

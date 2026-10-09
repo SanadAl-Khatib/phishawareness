@@ -1,7 +1,7 @@
 import React from "react";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import { getSession } from "./api.js";
 import { deferred, fakeServer, signIn } from "./test/server.js";
@@ -248,5 +248,48 @@ describe("a page whose account left, and sign-outs that did not finish (review F
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Sign in again" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+});
+
+describe("no asking how long a session lasts where no console shows (review FX24)", () => {
+  const ASKED = "GET /api/v1/auth/session";       // test/server.js answers it by default - so count it
+  afterEach(() => { vi.useRealTimers(); });
+  const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  test("the no-department screen", async () => {
+    vi.useFakeTimers();
+    signIn({ role: "dept_viewer", department_scope: null });
+    const server = fakeServer({});
+    render(<App />);
+    await wait(3 * 60_000);
+    expect(server.sent(ASKED)).toHaveLength(0);
+  });
+
+  test("after signing out", async () => {
+    vi.useFakeTimers();
+    signIn({ role: "org_admin", tenant_id: "t1" });
+    const server = fakeServer({ ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }),
+                                "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
+                                "GET /api/v1/setup/status": { body: { needed: false } } });
+    render(<App />);
+    await wait(1000);
+    expect(server.sent(ASKED)).toHaveLength(1);          // the console asks at once
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await wait(1000);
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    await wait(3 * 60_000);
+    expect(server.sent(ASKED)).toHaveLength(1);
+  });
+
+  test("the account-link page, even while signed in", async () => {
+    vi.useFakeTimers();
+    signIn({ email: "someone.else@example.test" });
+    const server = fakeServer({
+      "POST /api/v1/account/link/inspect": { body: { purpose: "invite", email: "new@example.test",
+                                                     organisation: "Contoso", expires_at: null } } });
+    render(<App initialLink={"T".repeat(43)} />);
+    await wait(3 * 60_000);
+    expect(screen.getByLabelText("New password")).toBeInTheDocument();
+    expect(server.sent(ASKED)).toHaveLength(0);
   });
 });

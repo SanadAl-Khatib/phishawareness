@@ -124,6 +124,24 @@ def test_a_token_opens_exactly_its_scopes(client, tid, scope):
             assert r.status_code == 403, (other, r.text)
 
 
+def test_a_token_sends_events_as_a_csv_file_too(client, tid, clock):
+    """Review FX24: the CSV import is the one ASYNC route a token opens - the
+    same door: its scope opens it (and notes the use), another scope does
+    not, a token that is not valid gets the 401."""
+    def send(token):
+        return client.post(f"/api/v1/tenants/{tid}/events/csv",
+                           files={"file": ("events.csv", b"campaign_id,employee_id,event_type\n",
+                                           "text/csv")},
+                           headers={"Authorization": f"Bearer {token}"})
+    r = send(_token(client, tid, ["events:write"]))
+    assert r.status_code == 200, r.text
+    assert send(_token(client, tid, ["scores:recompute"])).status_code == 403
+    assert send("pa_svc_" + "A" * 43).status_code == 401
+    used = [t for t in client.get(_url(tid), headers=_admin(client, tid)).json()
+            if "events:write" in t["scopes"]]
+    assert [_at(t["last_used_at"]) for t in used] == [T]
+
+
 @pytest.mark.parametrize("method, path", [
     ("get", "/api/v1/tenants/{tid}/dashboard/summary"),
     ("get", "/api/v1/tenants/{tid}/manage/users"),

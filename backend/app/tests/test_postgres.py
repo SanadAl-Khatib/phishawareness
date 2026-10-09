@@ -757,3 +757,33 @@ def test_the_rotation_script_takes_no_copy_of_postgres_and_changes_nothing_on_fa
     finally:
         with base.engine.begin() as c:
             c.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": tid})
+
+
+def test_the_one_active_session_rule_is_the_same_built_or_migrated_on_postgres():
+    """Review FX24: `alembic check` ignores a partial index's WHERE - the one
+    active session per person and app the migration made must be the rule the
+    models describe (create_all), on Postgres too (test_accounts_schema.py
+    checks SQLite)."""
+    from sqlalchemy import text
+
+    from app.db.base import Base
+    schema = "fx24_built_ci"
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    built = create_engine(PG, connect_args={"options": f"-c search_path={schema}"})
+    try:
+        Base.metadata.create_all(built)
+
+        def rule(where):
+            with base.engine.connect() as c:
+                found = c.execute(text(
+                    "SELECT indexdef FROM pg_indexes WHERE schemaname = " + where
+                    + " AND indexname = 'uq_auth_sessions_one_active'")).scalar()
+            return found.replace(f"{schema}.", "").replace(" public.", " ")
+        migrated, made = rule("current_schema()"), rule(f"'{schema}'")
+        assert made == migrated
+        assert "UNIQUE" in migrated and "WHERE" in migrated
+        assert "'active'" in migrated and "revoked_at IS NULL" in migrated
+    finally:
+        _drop_schema(built, schema)

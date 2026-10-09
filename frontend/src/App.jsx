@@ -198,7 +198,9 @@ export default function App({ initialLink = null }) {
 
   // How long the session lasts, and "Still there?" - while signed in to a
   // console that can show something.
-  const consoleShown = !!session && !(session.role === "dept_viewer" && !session.department_scope);
+  // (not while an account link's page shows: no console to keep - review FX24)
+  const consoleShown = !!session && link === null
+    && !(session.role === "dept_viewer" && !session.department_scope);
   // the same account's fresher details (a new or removed department): shown and kept
   function newDetails(fresh) {
     setSess(fresh);
