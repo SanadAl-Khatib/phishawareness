@@ -90,13 +90,24 @@ def test_signing_in_starts_a_server_side_session_kept_only_in_cookies(client, ti
     assert token.startswith("pas_")
     cookies = _set_cookies(r)
     session_cookie, csrf_cookie = cookies["pa_session"], cookies["pa_csrf"]
-    for part in ("httponly", "samesite=lax", "path=/", "max-age=28800"):
+    for part in ("httponly", "samesite=lax", "path=/", "max-age=30600"):
         assert part in session_cookie
-    assert "httponly" not in csrf_cookie and "max-age=28800" in csrf_cookie
+    assert "httponly" not in csrf_cookie and "max-age=30600" in csrf_cookie
     rows = _rows("SELECT user_id, app, stage, ip, ua_family, token_hash FROM auth_sessions")
     assert [tuple(row[:5]) for row in rows] == [
         (user["id"], "console", "active", "testclient", "Unknown browser")]
     assert token[4:] not in rows[0].token_hash
+
+
+def test_the_cookies_outlive_the_session_so_the_server_can_say_it_ended(client, tid):
+    """Review FX4: with Max-Age = 8 h the browser dropped the cookie the moment
+    the session ended - the console's next question carried none and heard
+    "signed out", never "your sign-in has ended". The cookies live one idle
+    period longer (8 h 30 min); the server's own expiry decides."""
+    cookies = _set_cookies(_sign_in(client, make_user(tid, "operator")))
+    life = int((sessions.ABSOLUTE + sessions.IDLE).total_seconds())
+    for name in ("pa_session", "pa_csrf"):
+        assert f"max-age={life}" in cookies[name]
 
 
 def test_signing_in_clears_the_cookies_of_the_old_sign_in(client, tid):

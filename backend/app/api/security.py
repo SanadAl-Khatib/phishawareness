@@ -51,7 +51,10 @@ SESSION_COOKIE = "pa_session"
 CSRF_COOKIE = "pa_csrf"
 # the 12-hour JWT sign-in's cookies (before Phase 6): cleared at every sign-in and sign-out
 LEGACY_COOKIES = ("access_token", "csrf_token")
-_COOKIE_MAX_AGE = int(sessions.ABSOLUTE.total_seconds())
+# one idle period longer than a session can last: the browser still sends the
+# cookie after the end, so the server can say WHY it ended ("expired", not a
+# bare "signed out" - review FX4); the server's own expiry decides
+_COOKIE_MAX_AGE = int((sessions.ABSOLUTE + sessions.IDLE).total_seconds())
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
