@@ -25,7 +25,7 @@ from app.tests.conftest import (
 
 
 def _start(client, fake_pa, email="bob@acme.test"):
-    tok = employee(client, fake_pa, email, full_name="Bob B")["access_token"]
+    tok = employee(client, fake_pa, email, full_name="Bob B")["session"]
     rows = client.get("/api/portal/assignments", headers=auth(tok)).json()
     return tok, next(a for a in rows if a["module"]["kind"] == "onboarding")
 

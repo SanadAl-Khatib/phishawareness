@@ -103,7 +103,7 @@ def test_a_stored_foreign_embed_is_not_served(client, fake_pa):
     from app import models as m
     from app.tests.accounts import employee
     from app.tests.conftest import auth
-    tok = employee(client, fake_pa, "v@acme.test")["access_token"]
+    tok = employee(client, fake_pa, "v@acme.test")["session"]
     a = client.get("/api/portal/assignments", headers=auth(tok)).json()[0]
     db = dbm.SessionLocal()
     try:                                   # saved before the rule existed

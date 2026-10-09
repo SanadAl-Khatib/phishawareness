@@ -38,6 +38,7 @@ from app.routes_account import router as account_router
 from app.routes_admin import router as admin_router
 from app.routes_dev import router as dev_router
 from app.routes_employee import router as employee_router
+from app.security import OtherAccount, SessionEnded
 from app.seed import ensure_seed
 
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -161,6 +162,21 @@ async def _validation_error(request, exc):
     an address. Drop them, as the backend does (its review a5eeb0e)."""
     errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+@app.exception_handler(SessionEnded)
+async def _session_ended(request, exc: SessionEnded):
+    """Why a session ended, in the body: {"detail", "code"[, "where"]}."""
+    body = {"detail": exc.detail, "code": exc.code}
+    if exc.where:
+        body["where"] = exc.where
+    return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
+
+
+@app.exception_handler(OtherAccount)
+async def _other_account(request, exc: OtherAccount):
+    return JSONResponse(status_code=exc.status_code,
+                        content={"detail": exc.detail, "code": "other_account"})
 
 
 app.add_middleware(SecurityHeadersMiddleware)

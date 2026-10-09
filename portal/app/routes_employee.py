@@ -11,24 +11,36 @@ import random
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import models as m
 from app import remediation as rem
+from app import sessions
 from app.accounts import signup
 from app.accounts.passwords import normalise
 from app.config import settings
 from app.db import get_db
 from app.sanitize import safe_video_embed
 from app.security import (
+    BUSY,
+    clear_session_cookies,
+    client_ip,
+    csrf_value,
     current_employee,
+    employee_session,
     hash_password,
-    make_employee_token,
+    presented_token,
+    quiet_employee,
+    set_session_cookies,
+    short_wait,
+    staying_employee,
+    verify_csrf,
     verify_password,
 )
+from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/portal", tags=["employee"])
 
@@ -99,8 +111,33 @@ CONFIRM_FIRST = ("Check your email: this account must confirm its address before
                  "it and choose a new password is on its way.")
 
 
+def _start_session(db: Session, request: Request, user: m.PortalUser):
+    """The session of a checked sign-in: the person's lock first, then the
+    account read again under it - a reset, a confirmation or a departure
+    written while the password was being checked (~200 ms) refuses this
+    sign-in as the first check would have. Else a sign-in that checked the
+    OLD password would outlive the reset that ended every other session (the
+    backend's review FX1). Waits at most security.SIGN_IN_WAIT_MS (503 busy)."""
+    checked = user.password_hash
+    with short_wait(db):
+        sessions.lock_subject(db, sessions.EMPLOYEE, user.id)
+        now = db.execute(select(m.PortalUser).where(m.PortalUser.id == user.id)
+                         .execution_options(populate_existing=True)).scalar_one_or_none()
+        if now is None or now.password_hash != checked or now.confirmed_at is None:
+            raise HTTPException(401, "incorrect email or password")   # get_db rolls back
+        if now.status == m.STATUS_DEPARTED:
+            raise HTTPException(403, "this account is closed")
+        token, session = sessions.issue(db, sessions.EMPLOYEE, now.id, ip=client_ip(request),
+                                        ua=request.headers.get("user-agent"))
+    db.commit()                   # the lock is held: no wait (and the connection's back)
+    return now, token, session
+
+
 @router.post("/auth/login")
-def login(body: LoginIn, db: Session = Depends(get_db)):
+def login(body: LoginIn, request: Request, response: Response,
+          db: Session = Depends(get_db)):
+    """Signs an employee in: the session's token goes into the httpOnly
+    cookie, never into the answer (app/security.py)."""
     email = body.email.strip().lower()
     user = (db.query(m.PortalUser)
             .filter(func.lower(m.PortalUser.email) == email).one_or_none())
@@ -122,8 +159,56 @@ def login(body: LoginIn, db: Session = Depends(get_db)):
         # 3 links an hour), and it sets a new password.
         signup.confirm_after_sign_in(email)
         raise HTTPException(403, CONFIRM_FIRST)
-    return {"access_token": make_employee_token(user), "token_type": "bearer",
-            "user": _me(db, user)}
+    user, token, session = _start_session(db, request, user)
+    set_session_cookies(response, sessions.EMPLOYEE, token, session)
+    return {"user": _me(db, user), "signed_in_until": as_utc(session.expires_at).isoformat()}
+
+
+@router.post("/auth/logout")
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Ends this browser's employee session on the server and clears its
+    cookies. By cookie it needs the session's CSRF value - another site
+    cannot sign anyone out. Busy: 503, the session and its cookies stay.
+    Without a usable session it only clears the cookies."""
+    token, by_cookie = presented_token(request, sessions.EMPLOYEE)
+    try:
+        session = sessions.find(db, token, sessions.EMPLOYEE)
+    except sessions.Ended:
+        session = None
+    if session is not None:
+        if by_cookie:
+            verify_csrf(request, csrf_value(session.id))
+        with short_wait(db):
+            sessions.revoke(db, session.id, sessions.SIGNED_OUT)
+        db.commit()
+    clear_session_cookies(response, sessions.EMPLOYEE)
+    return {"status": "signed_out"}
+
+
+def _session_answer(user: m.PortalUser, session: m.PortalSession) -> dict:
+    return {"id": user.id, "email": user.email,
+            "signed_in_until": as_utc(session.expires_at).isoformat(),
+            "idle_until": (as_utc(session.last_seen_at) + sessions.IDLE).isoformat(),
+            # the server's clock: the SPA times its "Still there?" on it
+            "now": sessions._now().isoformat()}
+
+
+@router.get("/auth/session")
+def current_session(signed=Depends(employee_session)):
+    """Who is signed in and until when - without counting as activity, so
+    asking never keeps a session alive. 401 with why when it has ended."""
+    return _session_answer(*signed)
+
+
+@router.post("/auth/session/keepalive")
+def keepalive(signed=Depends(staying_employee)):
+    """"Still there?" - yes: the idle half hour starts again; the 8-hour end
+    stays. When that could not be written (the database busy) it says so - a
+    503, never a 200 with the old idle end."""
+    user, session = signed
+    if sessions.touch_due(session):
+        raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
+    return _session_answer(user, session)
 
 
 def _me(db, user) -> dict:
@@ -182,7 +267,8 @@ class HeartbeatIn(BaseModel):
 
 @router.post("/assignments/{assignment_id}/heartbeat")
 def heartbeat(assignment_id: str, body: HeartbeatIn,
-              user=Depends(current_employee), db: Session = Depends(get_db)):
+              user=Depends(quiet_employee), db: Session = Depends(get_db)):
+    """Lesson time; never counts as the person's activity (Gate 1)."""
     a = db.query(m.Assignment).filter_by(id=assignment_id, user_id=user.id).first()
     if not a:
         raise HTTPException(404, "assignment not found")

@@ -50,10 +50,33 @@ def make_employee(fake_pa, email: str = "alice@acme.test", *, password: str = PA
 
 
 def sign_in(client, email: str, password: str = PASSWORD) -> dict:
-    """The login answer ({access_token, token_type, user}) - asserts success."""
+    """The login answer ({user, signed_in_until}) plus "session": the token
+    only the httpOnly session cookie carries (a test client can read it; use
+    it as a Bearer token). The response also sets the session cookies on
+    `client`. Asserts success."""
+    from app.security import EMPLOYEE_SESSION_COOKIE, cookie_name
     r = client.post("/api/portal/auth/login", json={"email": email, "password": password})
     assert r.status_code == 200, r.text
-    return r.json()
+    return {**r.json(), "session": r.cookies[cookie_name(EMPLOYEE_SESSION_COOKIE)]}
+
+
+def old_portal_token(claims: dict) -> str:
+    """An HS256 JWT as the portal signed them before Phase 6a-2 (12 hours,
+    never revocable), signed with the portal's own key - built with the
+    standard library: the portal no longer depends on PyJWT."""
+    import base64
+    import hashlib
+    import hmac
+    import json
+
+    from app.config import settings
+
+    def b64(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    body = b64(json.dumps(claims).encode())
+    sig = hmac.new(settings.SECRET_KEY.encode(), f"{head}.{body}".encode(), hashlib.sha256)
+    return f"{head}.{body}.{b64(sig.digest())}"
 
 
 def employee(client, fake_pa, email: str = "alice@acme.test", **profile) -> dict:

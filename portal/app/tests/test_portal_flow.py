@@ -35,7 +35,7 @@ def test_a_new_account_starts_onboarding(client, fake_pa):
 
 def test_onboarding_completion_pushes_moderate_floor(client, fake_pa):
     data = employee(client, fake_pa)
-    tok = data["access_token"]
+    tok = data["session"]
     a = _onboarding_assignment(client, tok)
     r = complete_assignment(client, tok, a["id"], a["module"]["key"],
                             a["module"]["min_seconds"])
@@ -50,7 +50,7 @@ def test_onboarding_completion_pushes_moderate_floor(client, fake_pa):
 
 def test_exam_locked_until_dwell(client, fake_pa):
     data = employee(client, fake_pa)
-    tok = data["access_token"]
+    tok = data["session"]
     a = _onboarding_assignment(client, tok)
     ans = correct_answers_for(a["module"]["key"])
     r = client.post(f"/api/portal/assignments/{a['id']}/exam",
@@ -60,7 +60,7 @@ def test_exam_locked_until_dwell(client, fake_pa):
 
 def test_exam_fail_does_not_complete(client, fake_pa):
     data = employee(client, fake_pa)
-    tok = data["access_token"]
+    tok = data["session"]
     a = _onboarding_assignment(client, tok)
     dwell(client, tok, a["id"], a["module"]["min_seconds"])
     n = len(correct_answers_for(a["module"]["key"]))
@@ -75,7 +75,7 @@ def test_exam_fail_does_not_complete(client, fake_pa):
 
 def _onboard(client, fake_pa, email="alice@acme.test"):
     data = employee(client, fake_pa, email)
-    tok = data["access_token"]
+    tok = data["session"]
     a = _onboarding_assignment(client, tok)
     complete_assignment(client, tok, a["id"], a["module"]["key"],
                         a["module"]["min_seconds"])

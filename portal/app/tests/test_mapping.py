@@ -74,7 +74,7 @@ def test_unreachable_is_still_unreachable(client, fake_pa, monkeypatch):
 
 def test_a_floor_that_could_not_be_pushed_is_pushed_by_the_next_sync(client, fake_pa,
                                                                      monkeypatch):
-    tok = employee(client, fake_pa, "ann@acme.test")["access_token"]
+    tok = employee(client, fake_pa, "ann@acme.test")["session"]
     warned = []
     monkeypatch.setattr(rem.log, "warning", lambda *a, **k: warned.append(a[0] % a[1:]))
     real = fake_pa.set_risk_floor
@@ -328,7 +328,7 @@ def test_onboarding_is_saved_before_phishawareness_is_asked_for_the_floor(client
     """Review SF-1: an unexpected failure of the floor push lost the finished
     onboarding for good (nothing retries a floor for someone not onboarded)."""
     import pytest
-    tok = employee(client, fake_pa, "ann@acme.test")["access_token"]
+    tok = employee(client, fake_pa, "ann@acme.test")["session"]
 
     def broken(db, pid, value):
         raise RuntimeError("an unexpected bug")
