@@ -40,7 +40,7 @@ describe("sign-in", () => {
 
   test("a correct password opens the console with the profile", async () => {
     const { server, onSession, user } = await signInScreen({
-      [LOGIN]: { body: { access_token: "jwt", token_type: "bearer", ...PROFILE } } });
+      [LOGIN]: { body: { ...PROFILE } } });
     await fillIn(user, "  op@example.test ", "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await waitFor(() => expect(onSession).toHaveBeenCalledWith(PROFILE));
@@ -79,7 +79,7 @@ describe("sign-in", () => {
     await user.type(screen.getByLabelText("Password"), "{Enter}");
     // a password manager submitting the form itself passes the disabled button
     act(() => { button.form.requestSubmit(); });
-    held.resolve({ body: { access_token: "jwt", token_type: "bearer", ...PROFILE } });
+    held.resolve({ body: { ...PROFILE } });
     await waitFor(() => expect(onSession).toHaveBeenCalledTimes(1));
     expect(server.sent(LOGIN)).toHaveLength(1);
   });

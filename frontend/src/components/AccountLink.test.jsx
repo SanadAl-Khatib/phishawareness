@@ -292,7 +292,7 @@ describe("a link opened while someone is signed in", () => {
     const LOGIN = "POST /api/v1/auth/login";
     const { server, user } = openLink({
       [COMPLETE]: DONE, ...DASHBOARD, [LOGOUT]: { body: { status: "logged_out" } },
-      [LOGIN]: { body: { access_token: "jwt", token_type: "bearer", role: "operator", tenant_id: "t1",
+      [LOGIN]: { body: { role: "operator", tenant_id: "t1",
                          email: INVITE.email, department_scope: null } },
       [STATUS]: { body: { needed: false } } });
     await choose(user, GOOD);

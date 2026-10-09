@@ -196,9 +196,7 @@ class CurrentUser:
         self.role = claims.get("role")
         self.tenant_id = claims.get("tenant_id")
         self.department_scope = claims.get("dept")
-        self.kind = claims.get("kind", "session")
         self.session = session
-        self.session_id = session.id if session is not None else None
 
     @property
     def is_super_admin(self) -> bool:
@@ -334,7 +332,7 @@ def _service(request: Request, token: str, db: Session, scope: str) -> CurrentUs
                             f"This service token may not do this - it needs the {scope} scope.")
     service_tokens.touch(db, row)
     return CurrentUser({"sub": row.id, "email": f"service:{row.name}", "role": "service",
-                        "tenant_id": row.tenant_id, "dept": None, "kind": "service"})
+                        "tenant_id": row.tenant_id, "dept": None})
 
 
 def enforce_tenant(user: CurrentUser, tenant_id: str):

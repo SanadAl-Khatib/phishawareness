@@ -530,10 +530,10 @@ describe("account calls send what the backend expects", () => {
 });
 
 describe("session", () => {
-  test("sign-in keeps the profile but never the access token", async () => {
+  test("sign-in answers the profile, and sends the form the backend expects", async () => {
     const server = fakeServer({
       "POST /api/v1/auth/login": {
-        body: { access_token: "secret-jwt", token_type: "bearer", role: "operator",
+        body: { role: "operator",
                 tenant_id: "t1", email: "op@example.test", department_scope: null,
                 signed_in_until: "2026-10-09T08:00:00+00:00" },
       },

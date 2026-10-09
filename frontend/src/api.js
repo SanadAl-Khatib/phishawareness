@@ -240,12 +240,10 @@ export async function login(email, password) {
   // unknown / invited / disabled / wrong password the same 401).
   if (res.status === 401) throw new ApiError(401, "Incorrect email or password.");
   if (!res.ok) throw toError(res, await bodyOf(res));
-  const data = await readJson(res);
-  // The httpOnly cookie set on this response is what actually authenticates
-  // future requests - never keep a token in JS-readable storage, or an XSS
-  // payload could read it there just as easily as from localStorage.
-  const { access_token, token_type, ...profile } = data;
-  return profile; // { role, tenant_id, email, department_scope, signed_in_until }
+  // The httpOnly cookie set on this response is what authenticates the
+  // requests that follow; the answer is only the profile (backend ProfileOut -
+  // no token in it to keep).
+  return readJson(res); // { role, tenant_id, email, department_scope, signed_in_until }
 }
 
 // How long this browser's session lasts: the profile + signed_in_until,

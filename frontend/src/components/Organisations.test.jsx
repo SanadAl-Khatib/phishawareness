@@ -76,7 +76,7 @@ describe("the super admin's organisations", () => {
     const { user } = asSuperAdmin({ ...dashboard("o1"),
       "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
       "GET /api/v1/setup/status": { body: { needed: false } },
-      "POST /api/v1/auth/login": { body: { access_token: "jwt", token_type: "bearer", role: "super_admin",
+      "POST /api/v1/auth/login": { body: { role: "super_admin",
                                            tenant_id: null, email: "root@example.test", department_scope: null } } });
     const picker = await screen.findByLabelText("Organisation");
     await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(3));

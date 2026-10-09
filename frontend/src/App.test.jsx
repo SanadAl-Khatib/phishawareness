@@ -66,7 +66,7 @@ describe("as main.jsx renders it - inside React.StrictMode (review FX14)", () =>
 
 test("the next account starts fresh: no organisations, sample note or tab from the last one", async () => {
   const LIST = [{ id: "o1", name: "Contoso", created_at: null, users: 1, invited: 0, employees: 3 }];
-  const profile = (role, tenant_id) => ({ body: { access_token: "jwt", token_type: "bearer", role, tenant_id,
+  const profile = (role, tenant_id) => ({ body: { role, tenant_id,
                                                   email: `${role}@example.test`, department_scope: null } });
   signIn({ role: "super_admin", tenant_id: null, email: "super_admin@example.test" });
   const again = deferred();
@@ -107,7 +107,7 @@ test("the next account opens on Overview, whatever tab the last one was on", asy
     "GET /api/v1/tenants/t1/manage/campaigns": { body: [] },
     "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
     "GET /api/v1/setup/status": { body: { needed: false } },
-    "POST /api/v1/auth/login": { body: { access_token: "jwt", token_type: "bearer", role: "dept_viewer",
+    "POST /api/v1/auth/login": { body: { role: "dept_viewer",
                                          tenant_id: "t1", email: "v@example.test", department_scope: "Finance" } } });
   render(<App />);
   const user = userEvent.setup();
