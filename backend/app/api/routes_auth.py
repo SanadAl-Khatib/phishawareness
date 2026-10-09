@@ -38,6 +38,7 @@ from app.api.security import (
     get_portal_admin,
     get_session_user,
     hash_password,
+    is_password_hash,
     oauth2_scheme,
     presented_token,
     set_session_cookies,
@@ -70,7 +71,7 @@ def _check_password(db: Session, form: OAuth2PasswordRequestForm) -> m.User:
     # timing nor the text says which accounts exist or what state they are in
     # (audit M14, Phase 5b-1). Passwords are checked in their stored form.
     usable = (user is not None and user.status == m.UserStatus.active
-              and user.password_hash is not None)
+              and is_password_hash(user.password_hash))      # a lock costs a hash too (FX19)
     stored = user.password_hash if usable else _UNKNOWN_USER_HASH
     typed = normalise(form.password) if len(form.password) <= 4 * MAX_LENGTH else ""
     if not verify_password(typed, stored) or not usable or not typed:

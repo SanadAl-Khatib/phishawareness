@@ -97,7 +97,7 @@ def test_a_console_token_is_not_a_portal_admin_session(portal, tid):
     assert (r.status_code, r.json()["code"]) == (401, "signed_out")
 
 
-@pytest.mark.parametrize("who", ["wrong password", "unknown", "invited", "disabled"])
+@pytest.mark.parametrize("who", ["wrong password", "unknown", "invited", "disabled", "locked hash"])
 def test_every_refusal_is_the_same_answer_at_the_same_cost(portal, tid, monkeypatch, who):
     """As the console's sign-in (audit M14): one password hash and one answer
     whatever is wrong - the portal's anonymous caller learns nothing."""
@@ -107,6 +107,8 @@ def test_every_refusal_is_the_same_answer_at_the_same_cost(portal, tid, monkeypa
             s.get(m.User, user["id"]).status = m.UserStatus.invited
         if who == "disabled":
             s.get(m.User, user["id"]).status = m.UserStatus.disabled
+        if who == "locked hash":     # active, but its password replaced by a lock (review FX19)
+            s.get(m.User, user["id"]).password_hash = "!locked-by-downgrade"
         s.commit()
     if who == "unknown":
         user = {**user, "email": "nobody@acme.test"}
