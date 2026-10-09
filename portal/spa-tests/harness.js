@@ -1,0 +1,180 @@
+// The portal's single-page app under test (Phase 6a-2 review round, D54): the
+// REAL index.html body and app.js run in the test's jsdom; only the outermost
+// I/O is replaced - fetch (a table of answers, like the console's
+// src/test/server.js) and the timers / clock (vi.useFakeTimers in the tests).
+// jsdom has no <dialog> behaviour, so showModal / close / Escape are modelled
+// here the way a browser runs them.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
+
+const STATIC = join(process.cwd(), "..", "portal", "app", "static");     // run from frontend/
+const read = (name) => readFileSync(join(STATIC, name), "utf-8");
+const BODY = read("index.html").match(/<body>([\s\S]*)<\/body>/)[1]
+  .replace(/<script[^>]*><\/script>/g, "");
+const APP_JS = read("app.js");
+export const CSS = read("styles.css");
+
+export const MIN = 60_000;
+export const NETWORK = Symbol("no answer");     // fetch itself fails (offline)
+
+// <dialog>: open / showModal / close and the close event; Escape = a
+// cancelable "cancel", then close unless the page prevented it.
+function dialogs() {
+  const P = window.HTMLDialogElement.prototype;
+  if (P.showModal) return;
+  if (!Object.getOwnPropertyDescriptor(P, "open")) {
+    Object.defineProperty(P, "open", {
+      configurable: true,
+      get() { return this.hasAttribute("open"); },
+      set(v) { if (v) this.setAttribute("open", ""); else this.removeAttribute("open"); },
+    });
+  }
+  P.showModal = function showModal() {
+    if (this.open) throw new DOMException("The dialog is already open.", "InvalidStateError");
+    this.setAttribute("open", "");
+  };
+  P.close = function close() {
+    if (!this.open) return;
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  };
+}
+export function pressEscape() {
+  const d = document.querySelector("dialog[open]");
+  if (!d) return false;
+  const ev = new Event("cancel", { cancelable: true });
+  d.dispatchEvent(ev);
+  if (!ev.defaultPrevented) d.close();
+  return true;
+}
+
+// A fake portal server. Keys are "METHOD /path"; a value is an answer
+// {status, body, headers}, NETWORK, a list used in turn (the last one
+// repeats) or a function (request) -> answer (may be async - hold a request
+// open with deferred()). A request no route answers is recorded in
+// `unexpected` (the tests' afterEach fails on it) and answered 599.
+export function portalServer(routes = {}) {
+  const table = Object.fromEntries(
+    Object.entries(routes).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]));
+  const requests = [];
+  const unexpected = [];
+  const fetch = vi.fn(async (url, opts = {}) => {
+    const method = (opts.method || "GET").toUpperCase();
+    const path = new URL(String(url), location.href).pathname;
+    const key = `${method} ${path}`;
+    const request = { key, method, path, headers: { ...(opts.headers || {}) },
+                      credentials: opts.credentials, body: opts.body,
+                      json: () => JSON.parse(opts.body) };
+    requests.push(request);
+    let answer = table[key];
+    if (answer === undefined) {
+      unexpected.push(key);
+      answer = { status: 599, body: { detail: `unexpected request ${key}` } };
+    }
+    if (Array.isArray(answer)) answer = answer.length > 1 ? answer.shift() : answer[0];
+    if (typeof answer === "function") answer = await answer(request);
+    if (answer === NETWORK) throw new TypeError("Failed to fetch");
+    return reply(answer);
+  });
+  vi.stubGlobal("fetch", fetch);
+  return {
+    requests, unexpected,
+    on(key, answer) { table[key] = Array.isArray(answer) ? [...answer] : answer; },
+    sent(key) { return requests.filter((r) => r.key === key); },
+  };
+}
+function reply({ status = 200, body = {}, headers = {} } = {}) {
+  const text = status === 204 ? "" : JSON.stringify(body);
+  return { ok: status >= 200 && status < 300, status, headers: new Headers(headers),
+           text: async () => text };
+}
+export function deferred() {
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+// The server's answer to GET .../auth/session (or a keepalive): the idle and
+// the 8-hour end fixed `idleMin` / `untilMin` from now (the fake clock), and
+// the server's `now` read at each answer, as the real one does. `skewMin`:
+// the server's clock is that far ahead of the browser's.
+export function session({ id = "u1", email = "ann@example.test", idleMin = 30, untilMin = 8 * 60,
+                          role, tenant_id, skewMin = 0 } = {}) {
+  const skew = skewMin * MIN;
+  const start = Date.now() + skew;
+  const at = (ms) => new Date(ms).toISOString();
+  return () => {
+    const body = { id, email, signed_in_until: at(start + untilMin * MIN),
+                   idle_until: at(start + idleMin * MIN), now: at(Date.now() + skew) };
+    if (role !== undefined) Object.assign(body, { role, tenant_id: tenant_id ?? null });
+    return { body };
+  };
+}
+// What the employee dashboard loads once signed in.
+export function employeePages(me = {}) {
+  return {
+    "GET /api/portal/me": { body: { email: "ann@example.test", status: "active", outstanding_count: 0,
+                                    unacked_policies: 0, needs_inperson: false,
+                                    risk: { band: "Low", hrs: 10 }, ...me } },
+    "GET /api/portal/assignments": { body: [] },
+    "GET /api/portal/policies": { body: [] },
+  };
+}
+export const signedOut = (code = "signed_out", detail = "You are signed out. Sign in to continue.",
+                          where = undefined) => ({ status: 401, body: { detail, code, ...(where ? { where } : {}) } });
+
+// Load the page: a fresh body, the cookies given, then app.js as the browser
+// runs it (its own consts, the listeners it adds - removed again by
+// unloadPortal, so one test's page never answers the next one's clicks).
+let added = [];
+export function loadPortal({ cookies = { portal_csrf: "csrf-emp", portal_admin_csrf: "csrf-adm" } } = {}) {
+  unloadPortal();
+  dialogs();
+  document.body.innerHTML = BODY;
+  for (const [k, v] of Object.entries(cookies)) document.cookie = `${k}=${v}; path=/`;
+  const targets = [document, window];
+  const before = targets.map((t) => Object.getOwnPropertyDescriptor(t, "addEventListener"));
+  for (const t of targets) {
+    const own = t.addEventListener;
+    t.addEventListener = function addEventListener(type, fn, opts) {
+      added.push([t, type, fn, opts]);
+      return own.call(this, type, fn, opts);
+    };
+  }
+  let page;
+  try {
+    page = new Function(`${APP_JS}\nreturn { App, Emp, Adm, NONCE };`)();
+  } finally {
+    targets.forEach((t, i) => {
+      if (before[i]) Object.defineProperty(t, "addEventListener", before[i]);
+      else delete t.addEventListener;
+    });
+  }
+  return page;
+}
+export function unloadPortal() {
+  for (const [t, type, fn, opts] of added) t.removeEventListener(type, fn, opts);
+  added = [];
+  document.body.innerHTML = "";
+  document.title = "";
+  document.cookie.split(";").forEach((c) => {
+    const name = c.split("=")[0].trim();
+    if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+  });
+}
+
+// Time passes (fake timers): timers run and the promises they start settle.
+export async function wait(ms = 0) {
+  await vi.advanceTimersByTimeAsync(ms);
+}
+// A live region's text once the 100 ms say() delay is over.
+export const region = (id) => document.getElementById(id).textContent;
+export const dialog = () => document.getElementById("still");
+export const shown = (el) => !!el && !el.classList.contains("hidden");
+export function click(el) {
+  if (!el) throw new Error("nothing to click");
+  el.click();
+}
+export const button = (text, root = document) => [...root.querySelectorAll("button")]
+  .find((b) => b.textContent.trim() === text);

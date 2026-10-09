@@ -1,7 +1,8 @@
 """The portal's single-page app on server-side sessions (Phase 6a-2 step 7;
-M15's cookie half): static checks of app.js and index.html - the portal has
-no JS test harness before Phase 8b; the real browser check covers the
-behaviour. No token is ever kept in the browser: the session cookie is
+M15's cookie half): static checks of app.js and index.html. The behaviour
+runs in jsdom in portal/spa-tests (`npm run test:portal` from frontend/ -
+the review round's harness, D54) and in the real browser check. No token is
+ever kept in the browser: the session cookie is
 httpOnly; requests carry the CSRF cookie's value and the account the tab
 shows; a session that ended is shown with why; "Still there?" two minutes
 before the idle end.

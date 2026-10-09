@@ -1,0 +1,85 @@
+// "Still there?" in the portal (Phase 6a-2 step 7, WCAG 2.2.1), driven in jsdom
+// through the real app.js: the page asks GET .../auth/session (never activity)
+// and opens a modal alert dialog two minutes before the idle end.
+import {
+  MIN, button, dialog, employeePages, loadPortal, portalServer, pressEscape, region,
+  session, unloadPortal, wait,
+} from "./harness.js";
+
+const T0 = Date.parse("2026-10-10T09:00:00Z");
+const SESSION = "GET /api/portal/auth/session";
+const KEEP = "POST /api/portal/auth/session/keepalive";
+let server;
+
+const TZ = process.env.TZ;
+beforeEach(() => {
+  process.env.TZ = "UTC";
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+});
+afterEach(() => {
+  expect(server.unexpected).toEqual([]);
+  unloadPortal();
+  vi.useRealTimers();
+  process.env.TZ = TZ;
+});
+
+// An employee signed in at T0 whose idle end is `idleMin` minutes away.
+async function signedIn({ idleMin = 30, untilMin = 8 * 60, routes = {} } = {}) {
+  server = portalServer({ ...employeePages(), [SESSION]: session({ idleMin, untilMin }),
+                          ...routes });
+  const page = loadPortal();
+  page.App.boot();
+  page.App.enter("employee");
+  await wait(0);
+  return page;
+}
+
+test("a page load asks the server who is signed in and shows them", async () => {
+  await signedIn();
+  expect(document.getElementById("who").textContent).toBe("ann@example.test");
+  expect(server.sent(SESSION)[0].credentials).toBe("same-origin");
+  expect(document.querySelector("h2").textContent).toBe("My training dashboard");
+});
+
+test("asking how long the session lasts is a GET and never a keepalive", async () => {
+  await signedIn();
+  await wait(20 * MIN);
+  expect(server.sent(SESSION).length).toBeGreaterThanOrEqual(2);
+  expect(server.sent(KEEP)).toHaveLength(0);
+  expect(dialog()?.open ?? false).toBe(false);
+});
+
+describe("two minutes before the idle end", () => {
+  test("a modal alert dialog opens with the focus on Stay signed in", async () => {
+    await signedIn({ idleMin: 3 });
+    await wait(MIN + 1000);
+    const d = dialog();
+    expect(d.open).toBe(true);
+    expect(d.getAttribute("role")).toBe("alertdialog");
+    expect(d.classList.contains("card")).toBe(true);      // its colours: styles.test.js
+    expect(document.getElementById("still-h").textContent).toBe("Still there?");
+    expect(document.activeElement).toBe(button("Stay signed in", d));
+  });
+
+  test("goes by the server's clock, not the browser's", async () => {
+    server = portalServer({ ...employeePages(), [SESSION]: session({ idleMin: 3, skewMin: 10 }) });
+    const page = loadPortal();
+    page.App.boot();
+    page.App.enter("employee");
+    await wait(MIN + 1000);
+    expect(dialog()?.open).toBe(true);
+  });
+
+  test("Escape = stay: the keepalive is sent and the dialog closes", async () => {
+    await signedIn({ idleMin: 3, routes: { [KEEP]: session({ idleMin: 32 }) } });
+    await wait(MIN + 1000);
+    server.on(SESSION, session({ idleMin: 30 }));
+    pressEscape();
+    await wait(200);
+    expect(server.sent(KEEP)).toHaveLength(1);
+    expect(server.sent(KEEP)[0].headers["X-CSRF-Token"]).toBe("csrf-emp");
+    expect(dialog().open).toBe(false);
+    expect(region("say")).toBe("You are still signed in.");
+  });
+});
