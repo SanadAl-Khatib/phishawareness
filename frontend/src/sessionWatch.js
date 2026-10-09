@@ -11,6 +11,7 @@ export const POLL_MS = 60_000;          // the usual question
 export const WARN_MS = 2 * 60_000;      // "Still there?" this long before the idle end
 const WARNING_POLL_MS = 15_000;         // while it shows: hear another tab's "stay" soon
 const AFTER_END_MS = 1_000;             // ask just after the end, to hear it at once
+const RETRY_MIN_MS = 5_000;             // a question that got no answer is not repeated sooner
 
 const sameAccount = (a, b) => a.toLowerCase() === b.toLowerCase();
 const DETAILS = ["role", "tenant_id", "department_scope"];
@@ -65,6 +66,7 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
     let live = true;
     let timer = null;
     let asked = 0;
+    let known = null;                   // the last answer's times
     const settle = (answer) => {
       clearTimeout(timer);
       if (typeof answer?.email !== "string") {       // not an answer this console can read
@@ -82,6 +84,7 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
       }
       const times = readTimes(answer);
       const now = Date.now() + times.skew;
+      known = times;
       setState({ times, warning: warns(times, now) });
       timer = setTimeout(ask, nextQuestion(times, now));
     };
@@ -97,9 +100,17 @@ export function useSessionWatch(account, onOtherAccount, onDetails) {
           details.current({ ...shown.current, department_scope: null });
           return;
         }
-        // no answer: ask again later (a 401 has signed the console out through
-        // api.js - this watch then stops, and with it that question)
-        timer = setTimeout(ask, POLL_MS);
+        // No answer (a 401 has signed the console out through api.js - this
+        // watch then stops). Go by the last answer: the idle end can only have
+        // moved LATER, so "Still there?" still comes on time, and the next
+        // question keeps to its schedule, 5 s to 60 s away (review FX11).
+        if (!known) {
+          timer = setTimeout(ask, POLL_MS);
+          return;
+        }
+        const now = Date.now() + known.skew;
+        setState({ times: known, warning: warns(known, now) });
+        timer = setTimeout(ask, Math.max(RETRY_MIN_MS, Math.min(POLL_MS, nextQuestion(known, now))));
         return;
       }
       if (live && mine === asked) settle(answer);

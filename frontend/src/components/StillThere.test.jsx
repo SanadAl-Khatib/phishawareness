@@ -353,6 +353,21 @@ describe("other tabs and activity", () => {
     expect(server.sent(GET)).toHaveLength(2);
   });
 
+  test("the question at the warning time failing: it still comes on time, and asks again soon", async () => {
+    // review FX11: a failed question waited 60 s whatever was known - "Still there?" came late
+    const { s, server } = session();
+    await open();
+    await at(T0 + 28 * MIN - 1000);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    s.offline = 1;                                         // the question at 28:00 gets no answer
+    await at(T0 + 28 * MIN);
+    expect(screen.getByRole("alertdialog", { name: "Still there?" })).toBeInTheDocument();  // known times
+    const asked = server.sent(GET).length;
+    await at(T0 + 28 * MIN + 15_000);
+    expect(server.sent(GET)).toHaveLength(asked + 1);      // not a minute later
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  });
+
   test("an answer that is not a session changes nothing and is asked again later", async () => {
     const { s, server } = session();
     s.garbled = 1;
