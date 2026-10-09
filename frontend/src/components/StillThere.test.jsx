@@ -137,6 +137,26 @@ describe("two minutes before the idle end", () => {
     expect(screen.getByRole("alertdialog", { name: "Still there?" })).toBeInTheDocument();
   });
 
+  test("the focus comes back after 'Stay' - with the page behind truly inert, under StrictMode", async () => {
+    // review FX6: jsdom ignores `inert`; here, as in a browser, nothing inside it takes the focus
+    const focus = HTMLElement.prototype.focus;
+    vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (...args) {
+      if (this.closest("[inert]")) return undefined;
+      return focus.apply(this, args);
+    });
+    session();
+    render(<React.StrictMode><App /></React.StrictMode>);       // as main.jsx renders it
+    await wait(0);
+    const headerSignOut = screen.getByRole("button", { name: "Sign out" });
+    headerSignOut.focus();
+    await at(T0 + 28 * MIN);
+    expect(screen.getByRole("button", { name: "Stay signed in" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+    await wait(0);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(headerSignOut).toHaveFocus();
+  });
+
   test("Escape means stay", async () => {
     const { server } = session();
     await open();

@@ -19,6 +19,11 @@ function timeLeft(ms) {
 
 export default function StillThere({ idleUntil, deadline, onStay, onSignOut }) {
   const [now, setNow] = useState(Date.now);
+  // where the focus was - read while this first renders, BEFORE the commit
+  // makes the page behind inert (an effect runs after it: the browser has
+  // already moved the focus off, and StrictMode's second run would read this
+  // dialog's own button - review FX6)
+  const [before] = useState(() => document.activeElement);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const box = useRef(null);
@@ -31,13 +36,12 @@ export default function StillThere({ idleUntil, deadline, onStay, onSignOut }) {
   }, []);
   useEffect(() => {
     alive.current = true;
-    const before = document.activeElement;
     stayButton.current?.focus();
     return () => {
       alive.current = false;
       if (before && before.isConnected && typeof before.focus === "function") before.focus();
     };
-  }, []);
+  }, [before]);
 
   async function stay() {
     if (busy) return;
