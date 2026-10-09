@@ -11,24 +11,49 @@ import os
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from app import models as m
 from app import pa_client as pa
 from app import remediation as rem
-from app import ticket
+from app import sessions, ticket
 from app.config import settings
+from app.crypto import CryptoError
 from app.db import get_db
 from app.outbound import HostNotAllowed, check_webhook_url
 from app.sanitize import safe_video_embed, sanitize_html
-from app.security import current_admin, current_org_admin, make_admin_token
+from app.security import (
+    BUSY,
+    admin_access,
+    admin_session,
+    admin_view,
+    clear_session_cookies,
+    client_ip,
+    csrf_value,
+    current_admin,
+    current_org_admin,
+    presented_token,
+    set_session_cookies,
+    short_wait,
+    staying_admin,
+    verify_csrf,
+)
+from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
 log = logging.getLogger(__name__)
 
-_ADMIN_ROLES = ("super_admin", "org_admin", "operator")
 _POLICY_DIR = os.path.join("data", "policies")
 _MAX_POLICY_BYTES = 15 * 1024 * 1024   # 15 MB cap on an uploaded policy doc
 _ALLOWED_POLICY_EXT = {".pdf", ".doc", ".docx", ".txt", ".md", ".rtf",
@@ -55,49 +80,124 @@ def _bound_tenant(s: m.Setting) -> str | None:
     return (s.pa_tenant_id or settings.PA_TENANT_ID or "").strip() or None
 
 
+_REFUSED = {"role": "this PhishAwareness account is not an admin/operator",
+            "no_organisation": "this PhishAwareness account has no organisation",
+            "other_organisation": "this PhishAwareness account belongs to a different "
+                                  "organisation"}
+
+
+def _tell_phishawareness(base: str, token: str | None, why: str) -> None:
+    """End the admin's PhishAwareness session behind a portal session that is
+    not (or no longer) wanted. Best effort: when it cannot be told, that
+    session ends on its own (30 minutes idle)."""
+    if not token:
+        return
+    try:
+        pa.portal_logout(base, token, settings.PA_VERIFY_TLS)
+    except pa.PAError as exc:
+        log.warning("admin %s: PhishAwareness could not be told (%s) - its session ends "
+                    "on its own", why, pa.describe(exc))
+
+
 # --- admin auth (delegated to PhishAwareness) ---------------------------
 @router.post("/auth/login")
-def admin_login(body: AdminLoginIn, db: Session = Depends(get_db)):
+def admin_login(body: AdminLoginIn, request: Request, response: Response,
+                db: Session = Depends(get_db)):
+    """PhishAwareness checks the password (/auth/verify) and starts a portal
+    admin session there; its token stays on this server, the browser gets
+    this portal's own session cookie (Gate 1 Q5 A)."""
     s = rem.ensure_setting(db)
     # Server-side configuration only - the Settings screen or PA_BASE_URL.
     # Signing in never changes it.
     base = (s.pa_base_url or settings.PA_BASE_URL).rstrip("/")
     email = body.email.strip()
     try:
-        info = pa.login_verify(base, email, body.password, settings.PA_VERIFY_TLS)
+        info = pa.login_verify(base, email, body.password, settings.PA_VERIFY_TLS,
+                               client_ip=client_ip(request),
+                               user_agent=request.headers.get("user-agent"),
+                               service=pa.resolve_conn(db))
     # `from None`: the internal cause is logged in pa_client, never chained here
     except pa.PAUnavailable:
         raise HTTPException(503, "PhishAwareness is unavailable - try again shortly") from None
     except pa.PAError:
         raise HTTPException(401, "incorrect email or password") from None
-
-    role = info.get("role")
-    if role not in _ADMIN_ROLES:
-        raise HTTPException(403, "this PhishAwareness account is not an admin/operator")
+    backend_token = info["session_token"]
 
     # The portal serves exactly one PhishAwareness tenant. A super_admin is
     # platform-wide and may always sign in; anyone else must belong to the
     # bound tenant. On a fresh portal the first admin to sign in claims it.
-    tenant_id = info.get("tenant_id")
+    role, tenant_id = info.get("role"), info.get("tenant_id")
     bound = _bound_tenant(s)
-    if role != "super_admin":
-        if not isinstance(tenant_id, str) or not tenant_id:
-            raise HTTPException(403, "this PhishAwareness account has no organisation")
-        if bound is None:
-            s.pa_tenant_id = bound = tenant_id
-            s.updated_at = datetime.now(timezone.utc)
-            db.commit()
-        elif tenant_id != bound:
+    refused = admin_access(role, tenant_id, bound)
+    if refused:
+        if refused == "other_organisation":
             # %r: the email is caller-supplied - never let it forge log lines
             log.warning("admin login refused: %r belongs to tenant %r, "
                         "this portal serves %r", email, tenant_id, bound)
-            raise HTTPException(
-                403, "this PhishAwareness account belongs to a different organisation")
+        _tell_phishawareness(base, backend_token, "sign-in refused")
+        raise HTTPException(403, _REFUSED[refused])
+    if role != "super_admin" and bound is None:
+        s.pa_tenant_id = bound = tenant_id
+        s.updated_at = datetime.now(timezone.utc)
+    with short_wait(db):
+        token, session = sessions.issue(
+            db, sessions.ADMIN, info["user_id"], ip=client_ip(request),
+            ua=request.headers.get("user-agent"), email=info.get("email") or email,
+            role=role, tenant_id=tenant_id, backend_token=backend_token)
+    db.commit()
+    set_session_cookies(response, sessions.ADMIN, token, session)
+    return {"admin": {"id": session.subject, "email": session.email, "role": role,
+                      "tenant_id": bound, "pa_base_url": base},
+            "signed_in_until": as_utc(session.expires_at).isoformat()}
 
-    token = make_admin_token(email, bound, role)
-    return {"access_token": token, "token_type": "bearer",
-            "admin": {"email": email, "role": role, "tenant_id": bound,
-                      "pa_base_url": base}}
+
+@router.post("/auth/logout")
+def admin_logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Ends this browser's admin session here - and its PhishAwareness
+    session (best effort, after this one has ended). By cookie it needs the
+    session's CSRF value. Busy: 503, the session and its cookies stay."""
+    token, by_cookie = presented_token(request, sessions.ADMIN)
+    try:
+        session = sessions.find(db, token, sessions.ADMIN)
+    except sessions.Ended:
+        session = None
+    backend = None
+    if session is not None:
+        if by_cookie:
+            verify_csrf(request, csrf_value(session.id))
+        try:
+            backend = session.backend_token
+        except CryptoError:
+            backend = None
+        with short_wait(db):
+            sessions.revoke(db, session.id, sessions.SIGNED_OUT)
+        db.commit()
+    clear_session_cookies(response, sessions.ADMIN)
+    _tell_phishawareness(pa.resolve_conn(db).base_url, backend, "sign-out")
+    return {"status": "signed_out"}
+
+
+def _session_answer(session: m.PortalSession) -> dict:
+    return {**admin_view(session),
+            "signed_in_until": as_utc(session.expires_at).isoformat(),
+            "idle_until": (as_utc(session.last_seen_at) + sessions.IDLE).isoformat(),
+            "now": sessions._now().isoformat()}
+
+
+@router.get("/auth/session")
+def current_admin_session(session=Depends(admin_session)):
+    """Who is signed in and until when - this portal's own answer: not
+    activity, and PhishAwareness is not asked."""
+    return _session_answer(session)
+
+
+@router.post("/auth/session/keepalive")
+def admin_keepalive(session=Depends(staying_admin)):
+    """"Still there?" - yes: PhishAwareness is asked at once and the idle half
+    hour starts again; 503 when that could not be written."""
+    if sessions.touch_due(session):
+        raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
+    return _session_answer(session)
 
 
 # --- overview -----------------------------------------------------------

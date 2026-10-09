@@ -38,9 +38,10 @@ class _Recorder:
     def __init__(self, role="org_admin", tenant_id="T1"):
         self.role, self.tenant_id, self.calls = role, tenant_id, []
 
-    def __call__(self, base, email, password, verify=True):
+    def __call__(self, base, email, password, verify=True, **forwarded):
         self.calls.append(base)
-        return {"role": self.role, "tenant_id": self.tenant_id, "email": email}
+        return {"role": self.role, "tenant_id": self.tenant_id, "email": email,
+                "user_id": "pa-" + email, "session_token": "pas_" + "r" * 43}
 
 
 class _Resp:
@@ -78,16 +79,16 @@ def test_first_admin_login_claims_an_unbound_portal(client, monkeypatch):
     assert _setting("pa_tenant_id") == "T1"
 
 
-def test_admin_from_another_tenant_is_refused(client, monkeypatch):
+def test_admin_from_another_tenant_is_refused(client, fake_pa, monkeypatch):
     set_setting(pa_tenant_id="T1")
     monkeypatch.setattr(pa, "login_verify", _Recorder(tenant_id="T2"))
     r = client.post(LOGIN, json=CREDS)
-    assert r.status_code == 403
-    assert "access_token" not in r.text
+    assert r.status_code == 403 and not r.cookies
     assert _setting("pa_tenant_id") == "T1"
+    assert fake_pa.logouts == ["pas_" + "r" * 43]       # its PhishAwareness session ended
 
 
-def test_env_tenant_binding_is_enforced(client, monkeypatch):
+def test_env_tenant_binding_is_enforced(client, fake_pa, monkeypatch):
     monkeypatch.setattr(settings, "PA_TENANT_ID", "T1")
     monkeypatch.setattr(pa, "login_verify", _Recorder(tenant_id="T2"))
     assert client.post(LOGIN, json=CREDS).status_code == 403
@@ -102,14 +103,14 @@ def test_super_admin_signs_in_without_rebinding(client, monkeypatch):
     assert _setting("pa_tenant_id") == "T1"
 
 
-def test_non_admin_role_is_refused(client, monkeypatch):
+def test_non_admin_role_is_refused(client, fake_pa, monkeypatch):
     monkeypatch.setattr(pa, "login_verify", _Recorder(role="dept_viewer"))
     assert client.post(LOGIN, json=CREDS).status_code == 403
 
 
 # --- M10: failures stay generic -----------------------------------------
 def test_unreachable_backend_does_not_leak_internals(client, monkeypatch):
-    def refuse(url, data=None, timeout=None, verify=None):
+    def refuse(url, data=None, headers=None, timeout=None, verify=None):
         raise httpx.ConnectError("[Errno 111] Connection refused 10.20.30.40:8000")
 
     monkeypatch.setattr(httpx, "post", refuse)
@@ -130,5 +131,4 @@ def test_wrong_password_is_a_generic_401(client, monkeypatch):
 def test_malformed_backend_reply_mints_no_token(client, monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda *a, **k: _Resp(200, ["not", "a", "dict"]))
     r = client.post(LOGIN, json=CREDS)
-    assert r.status_code == 503
-    assert "access_token" not in r.text
+    assert r.status_code == 503 and not r.cookies

@@ -92,10 +92,11 @@ def test_login_verify_unaffected_by_service_token_change(monkeypatch):
     wins) sign the admin out of the console."""
     captured = {}
 
-    def fake_post(url, data=None, timeout=None, verify=None):
+    def fake_post(url, data=None, headers=None, timeout=None, verify=None):
         captured["url"] = url
         captured["data"] = data
-        return _FakeResponse(200, {"role": "operator", "tenant_id": "T-1"})
+        return _FakeResponse(200, {"role": "operator", "tenant_id": "T-1", "user_id": "U-1",
+                                   "session_token": "pas_" + "s" * 43})
 
     monkeypatch.setattr(httpx, "post", fake_post)
 
@@ -278,3 +279,122 @@ def test_the_connection_settings_are_stripped(client, monkeypatch):
         assert (conn.token, conn.tenant_id) == ("db-tok", "T-2")
     finally:
         db.close()
+
+
+# --- the portal admin's session at PhishAwareness (Phase 6a-2) ------------------
+BASE = "https://pa.example"
+PAS = "pas_" + "s" * 43
+
+
+class _Answer:
+    """An httpx response: JSON (or not) and a status."""
+
+    def __init__(self, status_code, body=None, json_ok=True):
+        self.status_code, self._body, self._json_ok = status_code, body, json_ok
+
+    def json(self):
+        if not self._json_ok:
+            raise ValueError("not JSON")
+        return self._body
+
+
+def test_the_admins_address_and_browser_go_with_the_portals_proof(monkeypatch):
+    """Review S5: /auth/verify learns where the ADMIN signs in from - with
+    this portal's service token and organisation, which the backend checks."""
+    sent = {}
+
+    def fake_post(url, data=None, headers=None, timeout=None, verify=None):
+        sent.update(headers or {})
+        return _Answer(200, {"role": "org_admin", "user_id": "U-1", "session_token": PAS})
+    monkeypatch.setattr(httpx, "post", fake_post)
+    service = pa.PAConn(BASE, "T-1", "svc-token")
+    pa.login_verify(BASE, "a@acme.test", "pw", client_ip=" 198.51.100.7 ",
+                    user_agent="Firefox/131 é" + "x" * 600, service=service)
+    assert sent["X-Portal-Token"] == b"svc-token" and sent["X-Portal-Tenant"] == b"T-1"
+    assert sent["X-Portal-Client-IP"] == "198.51.100.7"
+    assert sent["X-Portal-Client-UA"] == ("Firefox/131 é" + "x" * 499).encode("latin-1")
+
+
+@pytest.mark.parametrize("service, ip", [
+    (None, "198.51.100.7"),
+    (pa.PAConn(BASE, "T-1", ""), "198.51.100.7"),          # no service token
+    (pa.PAConn(BASE, "", "svc-token"), "198.51.100.7"),    # no organisation
+    (pa.PAConn(BASE, "T-1", "svc-token"), "testclient"),   # not an address
+    (pa.PAConn(BASE, "T-1", "svc-token"), None)])
+def test_nothing_is_forwarded_without_proof_or_a_real_address(service, ip):
+    assert pa.forwarded_client(service, ip, "Firefox") == {}
+
+
+def test_a_browser_name_outside_latin_1_is_still_sent(monkeypatch):
+    headers = pa.forwarded_client(pa.PAConn(BASE, "T-1", "svc-token"), "198.51.100.7",
+                                  "Browser \u4e2d")
+    assert headers["X-Portal-Client-UA"] == b"Browser ?"
+
+
+def test_the_portal_asks_with_the_sessions_own_token(monkeypatch):
+    asked = {}
+
+    def fake_get(url, headers=None, timeout=None, verify=None):
+        asked.update(url=url, headers=headers)
+        return _Answer(200, {"role": "operator", "tenant_id": "T-1", "email": "o@acme.test"})
+    monkeypatch.setattr(httpx, "get", fake_get)
+    assert pa.portal_session(BASE, PAS)["role"] == "operator"
+    assert asked == {"url": f"{BASE}/api/v1/auth/portal-session",
+                     "headers": {"Authorization": f"Bearer {PAS}"}}
+
+
+@pytest.mark.parametrize("answer, code, where", [
+    (_Answer(401, {"detail": "x", "code": "idle"}), "idle", None),
+    (_Answer(401, {"code": "signed_in_elsewhere", "where": {"browser": "Edge"}}),
+     "signed_in_elsewhere", {"browser": "Edge"}),
+    (_Answer(401, {"code": 42, "where": "here"}), "signed_out", None),
+    (_Answer(401, ["not", "an", "object"]), "signed_out", None),
+    (_Answer(401, json_ok=False), "signed_out", None)])
+def test_an_ended_session_says_why(monkeypatch, answer, code, where):
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: answer)
+    with pytest.raises(pa.PASessionEnded) as ended:
+        pa.portal_session(BASE, PAS)
+    assert (ended.value.code, ended.value.where) == (code, where)
+
+
+@pytest.mark.parametrize("answer", [
+    _Answer(503, {"detail": "busy"}), _Answer(500), _Answer(200, json_ok=False),
+    _Answer(200, {"no": "role"}), _Answer(200, ["a", "list"])])
+def test_no_usable_answer_is_unavailable(monkeypatch, answer):
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: answer)
+    with pytest.raises(pa.PAUnavailable):
+        pa.portal_session(BASE, PAS)
+
+
+def test_no_answer_is_unavailable_and_the_token_is_never_logged(monkeypatch, caplog):
+    def refuse(url, headers=None, timeout=None, verify=None):
+        raise httpx.ConnectError(f"refused while sending {headers}")
+    monkeypatch.setattr(httpx, "get", refuse)
+    with caplog.at_level("DEBUG"), pytest.raises(pa.PAUnavailable) as caught:
+        pa.portal_session(BASE, PAS)
+    assert PAS not in caplog.text and PAS not in str(caught.value)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+
+
+def test_the_portal_signs_its_admin_out_at_phishawareness(monkeypatch):
+    asked = {}
+
+    def fake_post(url, data=None, headers=None, timeout=None, verify=None):
+        asked.update(url=url, headers=headers)
+        return _Answer(200, {"status": "logged_out"})
+    monkeypatch.setattr(httpx, "post", fake_post)
+    assert pa.portal_logout(BASE, PAS) is None
+    assert asked == {"url": f"{BASE}/api/v1/auth/portal-session/logout",
+                     "headers": {"Authorization": f"Bearer {PAS}"}}
+
+
+@pytest.mark.parametrize("trouble", ["busy", "no answer"])
+def test_a_sign_out_phishawareness_did_not_hear_is_reported(monkeypatch, trouble):
+    def fake_post(url, data=None, headers=None, timeout=None, verify=None):
+        if trouble == "no answer":
+            raise httpx.ConnectError(f"refused {headers}")
+        return _Answer(503)
+    monkeypatch.setattr(httpx, "post", fake_post)
+    with pytest.raises(pa.PAUnavailable) as caught:
+        pa.portal_logout(BASE, PAS)
+    assert PAS not in str(caught.value)

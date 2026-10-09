@@ -1,12 +1,17 @@
 """
-Portal auth. Two principals:
-  * employees - native accounts here (PBKDF2 password hash) with a
-                server-side session (app/sessions.py, Phase 6a-2);
-  * admins    - NOT stored here; verified by delegating the login to
-                PhishAwareness, then issued a short-lived portal admin JWT.
+Portal auth. Two principals, each with a server-side session (app/sessions.py,
+Phase 6a-2) and its own pair of cookies:
+  * employees - native accounts here (PBKDF2 password hash);
+  * admins    - NOT stored here: PhishAwareness's /auth/verify checks their
+                password and starts a portal admin session THERE, whose token
+                only this server keeps (encrypted, on the admin's portal
+                session). The portal asks PhishAwareness again at most once a
+                minute (/auth/portal-session): ended there -> ended here; who
+                they are (role, organisation) comes from that answer; no
+                answer for 5 minutes -> refused until there is one (Gate 1 Q5 A).
 
-An employee's sign-in starts a session; the browser holds only its random
-token, in an httpOnly cookie no script can read (audit M15's cookie half).
+A sign-in starts a session; the browser holds only its random token, in an
+httpOnly cookie no script can read (audit M15's cookie half).
 Signing out - or a newer sign-in, half an hour without a request, 8 hours, a
 new password, the person leaving - ends it on the server, wherever the token
 was copied to (the portal half of audit H1). A JS-readable CSRF cookie carries
@@ -29,22 +34,26 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import os
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
-import jwt
 from fastapi import Depends, HTTPException, Request, Response
-from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import update
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app import models as m
+from app import pa_client as pa
 from app import sessions
 from app.config import settings
-from app.db import get_db, short_lock_wait
+from app.crypto import CryptoError
+from app.db import get_db, short_lock_wait, side_write
+from app.timeutil import as_utc
 
-_ALG = "HS256"
+log = logging.getLogger(__name__)
 _ROUNDS = 200_000
 
 
@@ -265,41 +274,127 @@ def staying_employee(request: Request, db: Session = Depends(get_db)):
     return _employee(request, db, touch=True, stay=True)
 
 
-# --- admins (a portal JWT until their session lands in this phase) ----------------
-def _make_token(sub: str, kind: str, extra: dict | None = None) -> str:
-    now = datetime.now(timezone.utc)
-    payload = {
-        "sub": sub, "kind": kind, "iat": now,
-        "exp": now + timedelta(minutes=settings.ACCESS_TOKEN_TTL_MIN),
-    }
-    if extra:
-        payload.update(extra)
-    return jwt.encode(payload, settings.SECRET_KEY, algorithm=_ALG)
+# --- dependencies: the administrator (Gate 1 Q5 A) ------------------------------
+ADMIN_ROLES = ("super_admin", "org_admin", "operator")
+RECHECK_EVERY = timedelta(seconds=60)       # PhishAwareness is asked at most this often
+TRUST_UNREACHABLE = timedelta(minutes=5)    # after the last good answer, then fail closed
+UNREACHABLE = ("PhishAwareness cannot confirm your sign-in right now - try again in a "
+               "moment.")
 
 
-def make_admin_token(email: str, tenant_id: str | None, role: str) -> str:
-    return _make_token(email, "admin",
-                       {"email": email, "tenant_id": tenant_id, "role": role})
+def admin_access(role, tenant_id, bound: str | None) -> str | None:
+    """Why this PhishAwareness account may NOT administer this portal (None:
+    it may): "role" (not an administrator or operator), "no_organisation",
+    "other_organisation" (the portal serves the `bound` one). A super admin
+    is platform-wide. An unbound portal is claimed at the first sign-in."""
+    if role not in ADMIN_ROLES:
+        return "role"
+    if role == "super_admin":
+        return None
+    if not isinstance(tenant_id, str) or not tenant_id:
+        return "no_organisation"
+    if bound is not None and tenant_id != bound:
+        return "other_organisation"
+    return None
 
 
-def _decode(token: str) -> dict:
+def _end(db: Session, row: m.PortalSession, code: str) -> None:
+    """End an administrator's portal session at once, in its own short write
+    (a database that is busy just leaves it to the next request's check)."""
     try:
-        return jwt.decode(token, settings.SECRET_KEY, algorithms=[_ALG],
-                          options={"require": ["exp"]})
-    except Exception:
-        raise HTTPException(401, "invalid or expired token") from None
+        with short_wait(db):
+            sessions.revoke(db, row.id, code)
+        db.commit()
+    except (HTTPException, SQLAlchemyError) as exc:
+        db.rollback()
+        log.warning("admin session %s: ending it (%s) could not be written now: %s",
+                    row.id, code, getattr(exc, "detail", type(exc).__name__))
 
 
-bearer = OAuth2PasswordBearer(tokenUrl="/api/portal/admin/auth/login", auto_error=False)
-
-
-def current_admin(token: str = Depends(bearer)) -> dict:
+def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
+    """Ask PhishAwareness whether the admin's session there still stands - at
+    most once per RECHECK_EVERY (`force`: now). Ended there -> ended here with
+    its reason (401). Not an administrator of this portal any more -> 401
+    access_changed. No answer -> carry on until TRUST_UNREACHABLE after the
+    last good one, then 503 (fail closed - the session is kept for when
+    PhishAwareness is back). A good answer is noted on the session: who the
+    admin is (role, organisation) always comes from it."""
+    now = sessions._now()
+    last = as_utc(row.backend_checked_at)
+    if not force and last is not None and now - last < RECHECK_EVERY:
+        return
+    try:
+        token = row.backend_token            # deferred: read only when asked
+    except CryptoError:                      # another PORTAL_ENCRYPTION_KEY
+        token = None
     if not token:
-        raise HTTPException(401, "not authenticated")
-    data = _decode(token)
-    if data.get("kind") != "admin":
-        raise HTTPException(403, "admin session required")
-    return data
+        _end(db, row, sessions.SIGNED_OUT)
+        raise SessionEnded(sessions.SIGNED_OUT)
+    conn = pa.resolve_conn(db)
+    try:
+        info = pa.portal_session(conn.base_url, token, conn.verify_tls)
+    except pa.PASessionEnded as ended:
+        _end(db, row, ended.code if ended.code in ENDED_SENTENCES else sessions.SIGNED_OUT)
+        raise SessionEnded(ended.code, ended.where) from None
+    except pa.PAError:
+        if last is not None and now - last < TRUST_UNREACHABLE:
+            return
+        raise HTTPException(503, UNREACHABLE, headers={"Retry-After": "30"}) from None
+    role, tenant_id = info.get("role"), info.get("tenant_id")
+    if admin_access(role, tenant_id, conn.tenant_id or None) is not None:
+        _end(db, row, sessions.ACCESS_CHANGED)
+        raise SessionEnded(sessions.ACCESS_CHANGED)
+    email = info.get("email") if isinstance(info.get("email"), str) else row.email
+    noted = {"backend_checked_at": now, "role": role, "tenant_id": tenant_id, "email": email}
+    try:
+        side_write(db, lambda conn: conn.execute(
+            update(m.PortalSession).where(m.PortalSession.id == row.id).values(**noted)),
+            sessions.TOUCH_WAIT_MS)
+    except SQLAlchemyError as exc:           # the next request asks again
+        log.warning("admin session %s: its check could not be noted (%s)", row.id,
+                    type(exc).__name__)
+    for name, value in noted.items():
+        set_committed_value(row, name, value)
+
+
+def _admin(request: Request, db: Session, *, touch: bool, recheck: bool = True,
+           stay: bool = False) -> tuple[m.PortalSession, dict]:
+    """(session, who the admin is). Who is taken right after the check, before
+    the activity write: a write the busy database refuses rolls the request's
+    database session back, which would forget the check's fresh answer."""
+    row = _session(request, db, sessions.ADMIN)
+    if recheck:
+        _recheck(db, row, force=stay)
+    who = admin_view(row)
+    if touch:
+        sessions.touch(db, row, stay=stay)
+    return row, who
+
+
+def admin_view(row: m.PortalSession) -> dict:
+    """Who the signed-in administrator is - as PhishAwareness said at the
+    last check, never from the cookie."""
+    return {"id": row.subject, "email": row.email, "role": row.role,
+            "tenant_id": row.tenant_id}
+
+
+def current_admin(request: Request, db: Session = Depends(get_db)) -> dict:
+    """The signed-in administrator (re-checked with PhishAwareness at most
+    once a minute); the request counts as activity."""
+    return _admin(request, db, touch=True)[1]
+
+
+def admin_session(request: Request, db: Session = Depends(get_db)) -> m.PortalSession:
+    """"Am I still signed in?" - this portal's own answer: no activity, no
+    question to PhishAwareness (asking must keep neither session alive)."""
+    return _admin(request, db, touch=False, recheck=False)[0]
+
+
+def staying_admin(request: Request, db: Session = Depends(get_db)) -> m.PortalSession:
+    """"Stay signed in": PhishAwareness is asked at once (so its session is
+    kept alive too) and the request counts as activity, tried even inside
+    the back-off (when that write fails the answer is a 503 anyway)."""
+    return _admin(request, db, touch=True, stay=True)[0]
 
 
 _ORG_ADMIN_ROLES = ("super_admin", "org_admin")

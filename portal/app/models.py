@@ -177,7 +177,10 @@ class PortalSession(Base):
     email: Mapped[str | None] = mapped_column(String(200), nullable=True)
     role: Mapped[str | None] = mapped_column(String(30), nullable=True)
     tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    backend_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True)
+    # deferred: read only when PhishAwareness is asked (one it cannot decrypt -
+    # a new PORTAL_ENCRYPTION_KEY - then signs the admin out, never fails a lookup)
+    backend_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True,
+                                                      deferred=True)
     backend_checked_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
 

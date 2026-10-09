@@ -60,6 +60,17 @@ def sign_in(client, email: str, password: str = PASSWORD) -> dict:
     return {**r.json(), "session": r.cookies[cookie_name(EMPLOYEE_SESSION_COOKIE)]}
 
 
+def admin_sign_in(client, email: str = "ops@acme.test") -> dict:
+    """An administrator's sign-in through the (fake) PhishAwareness - needs
+    the fake_pa fixture. The answer ({admin, signed_in_until}) plus
+    "session": the portal admin session's token, from its httpOnly cookie;
+    the cookies are set on `client`."""
+    from app.security import ADMIN_SESSION_COOKIE, cookie_name
+    r = client.post("/api/portal/admin/auth/login", json={"email": email, "password": "x"})
+    assert r.status_code == 200, r.text
+    return {**r.json(), "session": r.cookies[cookie_name(ADMIN_SESSION_COOKIE)]}
+
+
 def old_portal_token(claims: dict) -> str:
     """An HS256 JWT as the portal signed them before Phase 6a-2 (12 hours,
     never revocable), signed with the portal's own key - built with the

@@ -8,6 +8,7 @@ separate, unrelated concern (see its own docstring).
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 
 import httpx
@@ -67,6 +68,16 @@ class PAUnavailable(PAError):
     the unauthenticated admin login, which must not echo internal detail."""
 
 
+class PASessionEnded(PAError):
+    """PhishAwareness says the administrator's portal session there has
+    ended: `code` says why (its 401's code), `where` the newer sign-in."""
+
+    def __init__(self, code: str, where: dict | None = None):
+        super().__init__("the PhishAwareness session has ended", status=401, kind="http")
+        self.code = code
+        self.where = where
+
+
 class PAConn:
     def __init__(self, base_url, tenant_id, token, verify_tls=True):
         self.base_url = (base_url or "").rstrip("/")
@@ -93,7 +104,29 @@ def resolve_conn(db) -> PAConn:
     return PAConn(base, (tid or "").strip(), (token or "").strip(), settings.PA_VERIFY_TLS)
 
 
-def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> dict:
+def forwarded_client(service: PAConn | None, client_ip: str | None,
+                     user_agent: str | None) -> dict:
+    """The headers that tell /auth/verify where the ADMIN signs in from - the
+    portal server's own address and browser say nothing about them (backend
+    review S5): their address and User-Agent, proved by this portal's service
+    token and organisation. None without a token, an organisation or a real
+    IP address (the backend would not believe them anyway)."""
+    if service is None or not (service.token and service.tenant_id):
+        return {}
+    try:
+        ip = str(ipaddress.ip_address((client_ip or "").strip()))
+    except ValueError:
+        return {}
+    # header values as bytes: the browser's User-Agent may hold any byte
+    return {"X-Portal-Token": service.token.encode("utf-8"),
+            "X-Portal-Tenant": service.tenant_id.encode("utf-8"),
+            "X-Portal-Client-IP": ip,
+            "X-Portal-Client-UA": (user_agent or "")[:512].encode("latin-1", "replace")}
+
+
+def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
+                 client_ip: str | None = None, user_agent: str | None = None,
+                 service: PAConn | None = None) -> dict:
     """Verify a human admin's PhishAwareness credentials (delegated login).
     This is unrelated to the service token above: it's a check against
     PhishAwareness's /auth/verify, used only to authenticate an admin into
@@ -101,8 +134,10 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> d
     exactly as the console's sign-in does but starts a PORTAL ADMIN session
     there - never a console one, which (newest sign-in wins) would sign the
     admin out of the console. The answer carries that session's token
-    (`session_token`) for the portal's own admin session (Phase 6a-2). The
-    password is never persisted.
+    (`session_token`) and the account's id (`user_id`) for the portal's own
+    admin session (Phase 6a-2) - an answer without them is unusable. The
+    password is never persisted. With `service` (this portal's connection),
+    the admin's own address and browser go along (forwarded_client).
 
     `base_url` must come from server-side configuration, never from the
     request (audit C1). Failures are logged here in full and raised with
@@ -112,6 +147,7 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> d
     url = f"{base_url.rstrip('/')}/api/v1/auth/verify"
     try:
         r = httpx.post(url, data={"username": email, "password": password},
+                       headers=forwarded_client(service, client_ip, user_agent),
                        timeout=10.0, verify=verify_tls)
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         log.warning("admin login: PhishAwareness unreachable at %s: %s", url, e)
@@ -127,10 +163,61 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> d
     except ValueError as e:
         log.warning("admin login: non-JSON reply from %s", url)
         raise PAUnavailable("PhishAwareness is unavailable") from e
-    if not isinstance(info, dict) or not isinstance(info.get("role"), str):
+    if not (isinstance(info, dict) and isinstance(info.get("role"), str)
+            and _filled(info.get("session_token")) and _filled(info.get("user_id"))):
         log.warning("admin login: unexpected reply shape from %s", url)
         raise PAUnavailable("PhishAwareness is unavailable")
     return info
+
+
+def _filled(value) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def portal_session(base_url: str, token: str, verify_tls=True) -> dict:
+    """Ask PhishAwareness whether the admin's portal session there (started
+    by /auth/verify) still stands: GET /api/v1/auth/portal-session with that
+    session's own token. Its answer (role, tenant_id, email, user_id) is who
+    the admin is now. Raises PASessionEnded(code, where) when it has ended,
+    PAUnavailable when PhishAwareness cannot say (no answer, busy, not
+    JSON). The token is never logged."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session"
+    try:
+        r = httpx.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=10.0,
+                      verify=verify_tls)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        log.warning("admin session check: PhishAwareness unreachable at %s: %s", url,
+                    type(e).__name__)
+        raise PAUnavailable("PhishAwareness is unavailable") from None
+    try:
+        body = r.json()
+    except ValueError:
+        body = None
+    if r.status_code == 401:
+        body = body if isinstance(body, dict) else {}
+        code = body.get("code") if isinstance(body.get("code"), str) else "signed_out"
+        where = body.get("where") if isinstance(body.get("where"), dict) else None
+        raise PASessionEnded(code, where)
+    if r.status_code != 200 or not (isinstance(body, dict) and isinstance(body.get("role"), str)):
+        log.warning("admin session check: PhishAwareness at %s answered HTTP %s%s", url,
+                    r.status_code, "" if r.status_code != 200 else " without an answer")
+        raise PAUnavailable("PhishAwareness is unavailable")
+    return body
+
+
+def portal_logout(base_url: str, token: str, verify_tls=True) -> None:
+    """Tell PhishAwareness the admin signed out of the portal (or was not
+    let in): POST /api/v1/auth/portal-session/logout with that session's
+    token. Raises PAUnavailable when it could not be told - the caller logs
+    it; that session then ends on its own (idle, at most 30 minutes)."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/logout"
+    try:
+        r = httpx.post(url, headers={"Authorization": f"Bearer {token}"}, timeout=10.0,
+                       verify=verify_tls)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        raise PAUnavailable(f"no answer ({type(e).__name__})") from None
+    if r.status_code != 200:
+        raise PAUnavailable(f"HTTP {r.status_code}")
 
 
 def _req(conn: PAConn, method: str, path: str, **kw):

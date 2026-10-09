@@ -3,13 +3,12 @@ Portal security regression tests: HTML sanitizer, response headers, and
 scheme validation on the ticket webhook + module URLs.
 """
 from app.sanitize import sanitize_html
+from app.tests.accounts import admin_sign_in
 from app.tests.conftest import auth
 
 
 def _admin_token(client):
-    r = client.post("/api/portal/admin/auth/login",
-                    json={"email": "op@acme.test", "password": "x"})
-    return r.json()["access_token"]
+    return admin_sign_in(client, "op@acme.test")["session"]
 
 
 def test_sanitizer_strips_scripts_and_handlers():
@@ -84,8 +83,7 @@ def test_the_sanitizer_drops_links_to_other_hosts_disguised_as_paths():
 # --- audit L2: training video embeds -----------------------------------------
 def _module(client, video):
     from app.tests.conftest import auth
-    tok = client.post("/api/portal/admin/auth/login",
-                      json={"email": "a@acme.test", "password": "x"}).json()["access_token"]
+    tok = admin_sign_in(client, "a@acme.test")["session"]
     return client.post("/api/portal/admin/modules", headers=auth(tok), json={
         "key": f"k-{abs(hash(video))}", "title": "T", "content_html": "<p>x</p>",
         "video_embed_url": video, "questions": []})
@@ -143,8 +141,7 @@ def test_the_spa_has_no_inline_event_handlers():
 
 # --- Phase 3b security review follow-ups ------------------------------------
 def _admin_tok(client):
-    return client.post("/api/portal/admin/auth/login",
-                       json={"email": "a@acme.test", "password": "x"}).json()["access_token"]
+    return admin_sign_in(client, "a@acme.test")["session"]
 
 
 def _employee_id(client, fake_pa, atok, email="h@acme.test"):

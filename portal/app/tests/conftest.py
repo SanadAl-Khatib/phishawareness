@@ -41,9 +41,18 @@ def _band(h: float) -> str:
 
 
 class FakePA:
-    """In-memory stand-in for the PhishAwareness /portal API."""
+    """In-memory stand-in for the PhishAwareness /portal API - and for its
+    portal admin sign-in (/auth/verify, /auth/portal-session[/logout])."""
     def __init__(self):
         self.emps: dict[str, dict] = {}
+        # the backend's portal admin sessions: token -> what a re-check answers
+        self.sessions: dict[str, dict] = {}
+        self.ended: dict[str, tuple] = {}         # token -> (code, where)
+        self.roles: dict[str, str] = {}           # email -> role (default org_admin)
+        self.tenants: dict[str, str | None] = {}  # email -> tenant (default T1)
+        self.reachable = True
+        self.verified, self.checks, self.logouts = [], [], []
+        self.last_token = None
 
     def _new(self, email, full_name, department, job_title):
         return {"employee_id": "pa-" + email, "email": email,
@@ -87,12 +96,39 @@ class FakePA:
     def test_connection(self, db):
         return {"ok": True, "employees": len(self.emps)}
 
-    def login_verify(self, base, email, password, verify=True):
-        # an organisation admin: operators may not configure the portal (H6);
-        # the shape of the backend's /auth/verify answer (Phase 6a-1)
-        return {"user_id": "U1", "role": "org_admin", "tenant_id": "T1", "email": email,
-                "department_scope": None, "session_token": "pas_" + "f" * 43,
-                "signed_in_until": "2099-01-01T00:00:00+00:00"}
+    def login_verify(self, base, email, password, verify=True, *, client_ip=None,
+                     user_agent=None, service=None):
+        """The backend's /auth/verify answer (Phase 6a-1): by default an
+        organisation admin of T1 (operators may not configure the portal -
+        H6), with a new portal admin session token each time."""
+        import secrets
+        token = "pas_" + secrets.token_urlsafe(32)
+        who = {"user_id": "pa-" + email, "role": self.roles.get(email, "org_admin"),
+               "tenant_id": self.tenants.get(email, "T1"), "email": email,
+               "department_scope": None, "signed_in_until": "2099-01-01T00:00:00Z"}
+        self.sessions[token] = dict(who)
+        self.verified.append((email, client_ip, user_agent))
+        self.last_token = token
+        return {**who, "session_token": token}
+
+    def end(self, token, code, where=None):
+        """PhishAwareness ends that portal admin session (a reset, ...)."""
+        self.ended[token] = (code, where)
+
+    def portal_session(self, base, token, verify=True):
+        self.checks.append(token)
+        if not self.reachable:
+            raise pa.PAUnavailable("PhishAwareness is unavailable")
+        if token in self.ended or token not in self.sessions:
+            code, where = self.ended.get(token, ("signed_out", None))
+            raise pa.PASessionEnded(code, where)
+        return dict(self.sessions[token])
+
+    def portal_logout(self, base, token, verify=True):
+        if not self.reachable:
+            raise pa.PAUnavailable("PhishAwareness is unavailable")
+        self.logouts.append(token)
+        self.ended[token] = ("signed_out", None)
 
     # test-only mutation
     def set_state(self, email, hrs, band=None, campaigns=None):
@@ -163,7 +199,7 @@ def fake_pa(monkeypatch):
     fp = FakePA()
     for name in ("get_by_email", "set_risk_floor",
                  "set_inperson_flag", "list_signals", "test_connection",
-                 "login_verify"):
+                 "login_verify", "portal_session", "portal_logout"):
         monkeypatch.setattr(pa, name, getattr(fp, name))
     return fp
 
