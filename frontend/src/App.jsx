@@ -4,7 +4,7 @@ import {
 } from "./api.js";
 import { useLatest } from "./hooks.js";
 import { takeLinkToken } from "./link.js";
-import { useSessionWatch } from "./sessionWatch.js";
+import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
@@ -22,6 +22,16 @@ import Trends from "./components/Trends.jsx";
 // secret - is remembered in this browser for the next visit.
 const ORG_KEY = "phish_org";
 const ENDS_SOON_MIN = 15;     // "Signed in until" shows the minutes left from here on
+
+// A polite live region filled just AFTER it is on screen: one that appears
+// with its text is not announced (a page opened inside the last quarter of
+// an hour). It sits outside the shell, which is inert while "Still there?"
+// shows (review FX13).
+function Announce({ text, className }) {
+  const [said, setSaid] = useState("");
+  useEffect(() => { setSaid(text); }, [text]);
+  return <span className={className} aria-live="polite">{said}</span>;
+}
 function rememberedOrg() {
   try { return localStorage.getItem(ORG_KEY); } catch { return null; }
 }
@@ -248,9 +258,11 @@ export default function App({ initialLink = null }) {
   // first answer - with the minutes left in the last quarter of an hour
   // (that end cannot be moved; staying helps only against the idle end).
   const until = watch.times?.signedInUntil || session.signed_in_until || null;
-  // whole minutes, rounded down: shown until the next answer, it must not promise more
-  const minutesLeft = Math.floor((Date.parse(until) - (watch.times?.skew || 0) - Date.now()) / 60_000);
-  const endsSoon = Number.isFinite(minutesLeft) && minutesLeft <= ENDS_SOON_MIN;
+  const leftMs = Date.parse(until) - (watch.times?.skew || 0) - Date.now();
+  const endsSoon = Number.isFinite(leftMs) && Math.floor(leftMs / 60_000) <= ENDS_SOON_MIN;
+  // whole minutes as they will be when the next answer comes (at most a
+  // minute on): shown until then, the number never promises more (FX13)
+  const minutesShown = Math.max(0, Math.floor((leftMs - POLL_MS) / 60_000));
 
   const tabButton = (id, label) => (
     <button className={`tab ${view === id ? "active" : ""}`} onClick={() => setTab(id)}>{label}</button>
@@ -316,14 +328,9 @@ export default function App({ initialLink = null }) {
             </div>
             {until && (
               <div className={`until${endsSoon ? " soon" : ""}`}>
-                Signed in until {localTime(until)}{endsSoon ? ` (${Math.max(minutesLeft, 0)} min left)` : ""}
+                Signed in until {localTime(until)}{endsSoon ? ` (${minutesShown} min left)` : ""}
               </div>
             )}
-            {/* said once as the last quarter of an hour starts - not every minute (a
-                plain live region: a view's own status region stays the only one) */}
-            <span className="sr-only ends-soon" aria-live="polite">
-              {endsSoon ? `This sign-in ends at ${localTime(until)} - then you need to sign in again.` : ""}
-            </span>
           </div>
           <button className="ghost-btn" onClick={signOut}>Sign out</button>
         </header>
@@ -353,8 +360,13 @@ export default function App({ initialLink = null }) {
           />
         )}
       </div>
+      {/* said once as the last quarter of an hour starts - not every minute (a
+          plain live region: a view's own status region stays the only one) */}
+      <Announce className="sr-only ends-soon"
+                text={endsSoon ? `This sign-in ends at ${localTime(until)} - then you need to sign in again.` : ""} />
       {watch.warning && (
         <StillThere idleUntil={watch.times.idleUntil} deadline={watch.times.idle - watch.times.skew}
+                    signedInUntil={watch.times.signedInUntil} endsAt={watch.times.end - watch.times.skew}
                     onStay={watch.stay} onSignOut={signOut} />
       )}
     </>

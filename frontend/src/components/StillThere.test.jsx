@@ -439,18 +439,51 @@ describe("signed in until", () => {
   test("in the last 15 minutes: the minutes left (never more than there are), and one polite announcement", async () => {
     session({ ends: T0 + 20 * MIN + 30_000 });         // asked on the minute: 16.5, 15.5, ... minutes left
     await open();
-    const said = screen.getByRole("banner").querySelector(".ends-soon");
+    const said = document.querySelector(".ends-soon");
     expect(said).toHaveAttribute("aria-live", "polite");
+    expect(said.closest(".shell")).toBeNull();           // FX13: never inside the inert shell
     await at(T0 + 4 * MIN);
     expect(until()).not.toHaveTextContent("left");
     expect(said).toBeEmptyDOMElement();
     await at(T0 + 5 * MIN);
-    expect(until()).toHaveTextContent(/\(15 min left\)$/);
+    // 15.5 minutes left - shown until the next answer, a minute on: never more than there are then
+    expect(until()).toHaveTextContent(/\(14 min left\)$/);
     expect(said).toHaveTextContent(/^This sign-in ends at (0?9:20\sAM|09:20) - then you need to sign in again\.$/);
     const first = said.textContent;
+    await at(T0 + 6 * MIN - 1000);                       // just before the next answer: 14.5 left
+    expect(until()).toHaveTextContent(/\(14 min left\)$/);
     await at(T0 + 10 * MIN);
-    expect(until()).toHaveTextContent(/\(10 min left\)$/);
+    expect(until()).toHaveTextContent(/\(9 min left\)$/);
     expect(said.textContent).toBe(first);              // not said again every minute
+  });
+
+  test("a page opened inside the last quarter of an hour still says when it ends (FX13)", async () => {
+    signIn({ email: "ana@example.test", signed_in_until: iso(T0 + 10 * MIN) });
+    session({ ends: T0 + 10 * MIN });
+    const filled = [];
+    const watch = new MutationObserver((changes) => changes.forEach((c) => {
+      if (c.target.classList?.contains("ends-soon") && c.addedNodes.length) filled.push(c.target.textContent);
+    }));
+    watch.observe(document.body, { subtree: true, childList: true });
+    await open();
+    watch.disconnect();
+    // filled AFTER it was on screen - a region that appears with its text is not announced
+    expect(filled.join(" ")).toMatch(/This sign-in ends at/);
+  });
+
+  test("when the 8-hour end comes first anyway, the question says so (FX13, WCAG 2.2.1)", async () => {
+    session({ ends: T0 + 40 * MIN });                  // staying cannot give a full half hour
+    await open();
+    await at(T0 + 28 * MIN);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      /Your sign-in ends at (0?9:40\sAM|09:40) in any case - staying keeps you until then\./);
+  });
+
+  test("with the 8-hour end far away the question does not mention it", async () => {
+    session();
+    await open();
+    await at(T0 + 28 * MIN);
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent("in any case");
   });
 });
 

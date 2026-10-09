@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { IDLE_MS } from "../sessionWatch.js";
 import { localTime } from "../time.js";
 
 // "Still there?" (Phase 6a-1, WCAG 2.2.1 Timing Adjustable): shown two
@@ -17,7 +18,7 @@ function timeLeft(ms) {
   return "Less than a minute left.";
 }
 
-export default function StillThere({ idleUntil, deadline, onStay, onSignOut }) {
+export default function StillThere({ idleUntil, deadline, signedInUntil, endsAt, onStay, onSignOut }) {
   const [now, setNow] = useState(Date.now);
   // where the focus was - read while this first renders, BEFORE the commit
   // makes the page behind inert (an effect runs after it: the browser has
@@ -86,6 +87,10 @@ export default function StillThere({ idleUntil, deadline, onStay, onSignOut }) {
           <p id="still-there-text">
             You have not used the console for a while. For your security it will sign you out
             at {localTime(idleUntil)}.
+            {/* staying cannot give a full idle period: say so (FX13, WCAG 2.2.1) */}
+            {endsAt - now < IDLE_MS && (
+              ` Your sign-in ends at ${localTime(signedInUntil)} in any case - staying keeps you until then.`
+            )}
           </p>
           <p className="faint" aria-live="polite">{timeLeft(deadline - now)}</p>
           <div role="alert" className={err ? "banner banner-error flush" : undefined}>{err}</div>

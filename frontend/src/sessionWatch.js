@@ -9,6 +9,7 @@ import { getSessionState, keepAlive } from "./api.js";
 // any question signs the console out through api.js, saying why.
 export const POLL_MS = 60_000;          // the usual question
 export const WARN_MS = 2 * 60_000;      // "Still there?" this long before the idle end
+export const IDLE_MS = 30 * 60_000;     // what staying gives (the backend's sessions.IDLE)
 const WARNING_POLL_MS = 15_000;         // while it shows: hear another tab's "stay" soon
 const AFTER_END_MS = 1_000;             // ask just after the end, to hear it at once
 const RETRY_MIN_MS = 5_000;             // a question that got no answer is not repeated sooner
