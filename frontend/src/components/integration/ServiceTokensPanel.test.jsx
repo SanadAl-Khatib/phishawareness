@@ -127,33 +127,63 @@ describe("making a token", () => {
     expect(screen.getByRole("checkbox", { name: /Recompute scores/ })).toHaveAccessibleDescription(/\/recompute/);
   });
 
+  // review FX8: never a silently disabled button - the form says what is wrong, where (3.3.1/3.3.2)
+  const NAME_ERR = "Give the token a name - what uses it.";
+  const SCOPE_ERR = "Tick at least one thing it may do.";
+  const DAYS_ERR = "Enter whole days from 1 to 365.";
   test.each([
-    ["no name", "", true, "365"],
-    ["only spaces for a name", "   ", true, "365"],
-    ["nothing it may do", "Job", false, "365"],
-    ["0 days", "Job", true, "0"],
-    ["366 days", "Job", true, "366"],
-    ["part of a day", "Job", true, "1.5"],
-  ])("%s: it cannot be made", async (_why, name, tick, days) => {
-    const { user } = panel();
+    ["no name", "", true, "365", "Name", NAME_ERR],
+    ["only spaces for a name", "   ", true, "365", "Name", NAME_ERR],
+    ["nothing it may do", "Job", false, "365", "Send events", SCOPE_ERR],
+    ["0 days", "Job", true, "0", "Expires after (days)", DAYS_ERR],
+    ["366 days", "Job", true, "366", "Expires after (days)", DAYS_ERR],
+    ["part of a day", "Job", true, "1.5", "Expires after (days)", DAYS_ERR],
+  ])("%s: nothing is sent, and the form says why at the field", async (_why, name, tick, days, field, said) => {
+    const { server, user } = panel();
     await openForm(user);
     if (name) await user.type(screen.getByLabelText("Name"), name);
     if (tick) await user.click(screen.getByRole("checkbox", { name: /Send events/ }));
     await user.clear(screen.getByLabelText("Expires after (days)"));
     await user.type(screen.getByLabelText("Expires after (days)"), days);
-    expect(screen.getByRole("button", { name: "Make token" })).toBeDisabled();
+    const make = screen.getByRole("button", { name: "Make token" });
+    expect(make).toBeEnabled();                           // reachable, never silently disabled
+    await user.click(make);
+    expect(server.sent(`POST ${TOKENS}`)).toHaveLength(0);
+    const wrong = screen.getByLabelText(field, { exact: false });
+    expect(wrong).toHaveFocus();                          // the first wrong field
+    expect(wrong).toHaveAttribute("aria-invalid", "true");
+    expect(wrong).toHaveAccessibleDescription(expect.stringContaining(said));
   });
 
-  test("1 and 365 days can be made", async () => {
+  test("every problem at once, the focus on the first; fixing one clears its message", async () => {
+    const { server, user } = panel();
+    await openForm(user);
+    await user.clear(screen.getByLabelText("Expires after (days)"));
+    await user.click(screen.getByRole("button", { name: "Make token" }));
+    expect(screen.getByLabelText("Name")).toHaveFocus();
+    for (const text of [NAME_ERR, SCOPE_ERR, DAYS_ERR]) expect(screen.getByText(text)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Name"), "Job");
+    expect(screen.queryByText(NAME_ERR)).toBeNull();
+    expect(screen.getByLabelText("Name")).not.toHaveAttribute("aria-invalid");
+    expect(server.sent(`POST ${TOKENS}`)).toHaveLength(0);
+  });
+
+  test("the scopes say that one is needed", async () => {
     const { user } = panel();
+    await openForm(user);
+    expect(screen.getByRole("group", { name: "It may (tick at least one)" })).toBeInTheDocument();
+  });
+
+  test.each(["1", "365"])("%s days is sent", async (days) => {
+    const { server, user } = panel({ [`POST ${TOKENS}`]: { status: 201, body: MADE } });
     await openForm(user);
     await user.type(screen.getByLabelText("Name"), "Job");
     await user.click(screen.getByRole("checkbox", { name: /Send events/ }));
-    for (const days of ["1", "365"]) {
-      await user.clear(screen.getByLabelText("Expires after (days)"));
-      await user.type(screen.getByLabelText("Expires after (days)"), days);
-      expect(screen.getByRole("button", { name: "Make token" })).toBeEnabled();
-    }
+    await user.clear(screen.getByLabelText("Expires after (days)"));
+    await user.type(screen.getByLabelText("Expires after (days)"), days);
+    await user.click(screen.getByRole("button", { name: "Make token" }));
+    await waitFor(() => expect(server.sent(`POST ${TOKENS}`)).toHaveLength(1));
+    expect(server.sent(`POST ${TOKENS}`)[0].json().expires_in_days).toBe(Number(days));
   });
 
   test("while it is being made, more clicks send nothing more", async () => {

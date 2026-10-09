@@ -18,6 +18,8 @@ const MAX_DAYS = 365;
 const blank = { name: "", scopes: [], days: String(MAX_DAYS) };
 const BLOCKED = "Copying was blocked - the token is selected: press Ctrl+C (or Cmd+C).";
 
+const described = (...ids) => ids.filter(Boolean).join(" ");
+
 function status(t) {
   if (t.revoked_at) return "Revoked";
   if (Date.parse(t.expires_at) <= Date.now()) return "Expired";
@@ -30,6 +32,7 @@ export default function ServiceTokensPanel({ tenantId }) {
   const [said, setSaid] = useState("");             // what just happened (status region)
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(blank);
+  const [wrong, setWrong] = useState({});           // field -> what is wrong with it
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState("");       // id of the token being revoked
   const [made, setMade] = useState(null);           // {name, token} - shown once
@@ -38,6 +41,8 @@ export default function ServiceTokensPanel({ tenantId }) {
   const heading = useRef(null);
   const toggle = useRef(null);
   const firstField = useRef(null);
+  const firstScope = useRef(null);
+  const daysField = useRef(null);
   const tokenField = useRef(null);
   const message = useRef(null);
   useEffect(() => { if (showForm) firstField.current?.focus(); }, [showForm]);
@@ -58,16 +63,36 @@ export default function ServiceTokensPanel({ tenantId }) {
   useEffect(() => { load(); }, [load]);
 
   const days = Number(form.days);
-  const daysOk = /^\d+$/.test(form.days.trim()) && days >= 1 && days <= MAX_DAYS;
-  const ready = form.name.trim() !== "" && form.scopes.length > 0 && daysOk;
-
+  // a field changed: its message goes (the others stay until they change too)
+  const change = (field, value) => {
+    setForm({ ...form, [field]: value });
+    setWrong(({ [field]: _gone, ...rest }) => rest);
+  };
   // (the server keeps scopes in its own fixed order)
-  const tick = (scope, on) => setForm({
-    ...form, scopes: on ? [...form.scopes, scope] : form.scopes.filter((s) => s !== scope) });
+  const tick = (scope, on) => change("scopes",
+    on ? [...form.scopes, scope] : form.scopes.filter((s) => s !== scope));
+
+  // Checked when it is sent, never by a silently disabled button: each problem
+  // is written at its field and the focus goes to the first (review FX8,
+  // WCAG 3.3.1 / 3.3.2).
+  function problems() {
+    const found = {};
+    if (!form.name.trim()) found.name = "Give the token a name - what uses it.";
+    if (!form.scopes.length) found.scopes = "Tick at least one thing it may do.";
+    if (!/^\d+$/.test(form.days.trim()) || days < 1 || days > MAX_DAYS) {
+      found.days = `Enter whole days from 1 to ${MAX_DAYS}.`;
+    }
+    return found;
+  }
 
   async function make(e) {
     e.preventDefault();
-    if (busy || !ready) return;
+    if (busy) return;
+    const found = problems();
+    setWrong(found);
+    if (found.name) return firstField.current?.focus();
+    if (found.scopes) return firstScope.current?.focus();
+    if (found.days) return daysField.current?.focus();
     setBusy(true); setErr(""); setSaid(""); setCopied("");
     try {
       const res = await makeServiceToken(tenantId, { name: form.name, scopes: form.scopes, expires_in_days: days });
@@ -133,32 +158,39 @@ export default function ServiceTokensPanel({ tenantId }) {
       </div>
 
       {showForm && (
-        <form className="form-panel" id="token-form" onSubmit={make}>
+        <form className="form-panel" id="token-form" onSubmit={make} noValidate>
           <div className="form-grid">
             <div className="form-field"><label htmlFor="token-name">Name</label>
               <input id="token-name" ref={firstField} required maxLength={80} value={form.name} autoComplete="off"
-                     placeholder="e.g. Nightly event import" aria-describedby="token-name-hint"
-                     onChange={(e) => setForm({ ...form, name: e.target.value })} />
-              <span id="token-name-hint" className="faint" style={{ fontSize: 11 }}>What uses it.</span></div>
+                     placeholder="e.g. Nightly event import" aria-invalid={wrong.name ? true : undefined}
+                     aria-describedby={described("token-name-hint", wrong.name && "token-name-wrong")}
+                     onChange={(e) => change("name", e.target.value)} />
+              <span id="token-name-hint" className="faint" style={{ fontSize: 11 }}>What uses it.</span>
+              {wrong.name && <span id="token-name-wrong" className="field-err">{wrong.name}</span>}</div>
             <div className="form-field"><label htmlFor="token-days">Expires after (days)</label>
-              <input id="token-days" type="number" min={1} max={MAX_DAYS} step={1} required value={form.days}
-                     aria-describedby="token-days-hint"
-                     onChange={(e) => setForm({ ...form, days: e.target.value })} />
-              <span id="token-days-hint" className="faint" style={{ fontSize: 11 }}>1 to {MAX_DAYS}.</span></div>
+              <input id="token-days" ref={daysField} type="number" min={1} max={MAX_DAYS} step={1} required
+                     value={form.days} aria-invalid={wrong.days ? true : undefined}
+                     aria-describedby={described("token-days-hint", wrong.days && "token-days-wrong")}
+                     onChange={(e) => change("days", e.target.value)} />
+              <span id="token-days-hint" className="faint" style={{ fontSize: 11 }}>1 to {MAX_DAYS}.</span>
+              {wrong.days && <span id="token-days-wrong" className="field-err">{wrong.days}</span>}</div>
           </div>
           <fieldset className="scope-list">
-            <legend>It may</legend>
-            {SCOPES.map(([id, name, what]) => (
+            <legend>It may (tick at least one)</legend>
+            {SCOPES.map(([id, name, what], i) => (
               <div key={id} className="scope-item">
                 <input type="checkbox" id={`scope-${id}`} value={id} checked={form.scopes.includes(id)}
-                       aria-describedby={`scope-${id}-what`} onChange={(e) => tick(id, e.target.checked)} />
+                       ref={i === 0 ? firstScope : undefined} aria-invalid={wrong.scopes ? true : undefined}
+                       aria-describedby={described(`scope-${id}-what`, wrong.scopes && "token-scopes-wrong")}
+                       onChange={(e) => tick(id, e.target.checked)} />
                 <label htmlFor={`scope-${id}`}>{name}</label>
                 <span id={`scope-${id}-what`} className="faint">{what}</span>
               </div>
             ))}
+            {wrong.scopes && <span id="token-scopes-wrong" className="field-err">{wrong.scopes}</span>}
           </fieldset>
           <div className="form-actions">
-            <button className="btn btn-primary" disabled={!ready} aria-disabled={busy || undefined}>
+            <button className="btn btn-primary" aria-disabled={busy || undefined}>
               {busy ? "Making..." : "Make token"}
             </button>
           </div>

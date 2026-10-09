@@ -417,6 +417,7 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 .scope-item { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; font-size: 13px; }
 .scope-item .faint { grid-column: 2; font-size: 11.5px; }
 .token-once { display: grid; gap: 6px; font-size: 12px; }
+.field-err { color: var(--critical-text); font-size: 11.5px; }
 .int-reveal code { background: var(--ink-700); padding: 3px 6px; border-radius: 4px; color: var(--accent, #7b8bff); font-family: ui-monospace, monospace; }
 .int-snippet { margin-top: 12px; }
 .int-snippet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
