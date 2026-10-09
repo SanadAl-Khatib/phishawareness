@@ -67,6 +67,33 @@ def short_lock_wait(conn, ms: int):
     return lambda: None
 
 
+def side_write(db, write, ms: int):
+    """`write(connection)` on the SESSION'S OWN connection, committed at once,
+    waiting at most `ms` for the database's write lock; returns its result. A
+    side write (a session's last-seen time, a token's last use, the super
+    admin's visit note) runs before the request's own work: it must not ask
+    the pool for a second connection while the request holds one - a burst
+    of requests could hold the whole pool, each waiting for one more (review
+    FX2). Raises RuntimeError when the session has changes pending (they
+    would be committed with it); on a database error it rolls the session
+    back and re-raises."""
+    from sqlalchemy.exc import SQLAlchemyError
+    if db.new or db.dirty or db.deleted:
+        raise RuntimeError("a side write commits the session - do it before the request's own changes")
+    try:
+        conn = db.connection()
+        restore = short_lock_wait(conn, ms)
+        try:
+            result = write(conn)
+        finally:
+            restore()
+        db.commit()
+        return result
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+
+
 engine = create_engine(settings.DATABASE_URL, **engine_options(settings.DATABASE_URL))
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)

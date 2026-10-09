@@ -235,6 +235,34 @@ def test_keepalive_by_cookie_needs_the_csrf_value(client, tid):
     assert client.post(KEEPALIVE).status_code == 403
 
 
+def test_a_request_notes_its_activity_without_a_second_connection(one_connection_pool, tid, clock):
+    """Review FX2: the touch took a SECOND pooled connection while the request
+    held one - a burst of 15 requests could hold the whole pool, each waiting
+    30 s for one more. On a one-connection pool the request's own has to do."""
+    import time
+    user = make_user(tid, "operator")
+    client = TestClient(app)
+    _sign_in(client, user)
+    clock[0] += timedelta(minutes=2)
+    started = time.monotonic()
+    assert client.get(_summary(tid)).status_code == 200
+    assert time.monotonic() - started < 1.5
+    seen = _rows("SELECT last_seen_at FROM auth_sessions WHERE user_id = :u", u=user["id"])
+    assert [str(at)[:16] for (at,) in seen] == ["2026-10-08 09:02"]
+
+
+def test_the_super_admins_visit_note_needs_no_second_connection(one_connection_pool, tid):
+    import time
+    root = make_user(None, "super_admin")
+    client = TestClient(app, raise_server_exceptions=False)
+    _sign_in(client, root)
+    started = time.monotonic()
+    assert client.get(f"/api/v1/tenants/{tid}/manage/users").status_code == 200
+    assert time.monotonic() - started < 1.5
+    assert _rows("SELECT action FROM audit_log WHERE tenant_id = :t", t=tid)[0][0] == \
+        "super_admin_opened_organisation"
+
+
 def test_a_new_secret_key_signs_everyone_out(client, tid, monkeypatch):
     _sign_in(client, make_user(tid, "operator"))
     monkeypatch.setattr(settings, "SECRET_KEY", "a-brand-new-signing-key-0123456789abcdef")

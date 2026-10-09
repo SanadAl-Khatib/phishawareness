@@ -227,7 +227,7 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
     if account.role == m.UserRole.super_admin and isinstance(tenant_id, str):
         from app.accounts import oversight
         try:
-            oversight.note_opened(account.id, account.email, tenant_id, row.id,
+            oversight.note_opened(account.id, account.email, tenant_id, row.id, db=db,
                                   ip=client_ip(request), user_agent=request.headers.get("user-agent"))
         except oversight.NoteNotWritten:     # fail closed: no data without the record
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -235,7 +235,7 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
                                 headers={"Retry-After": str(int(
                                     oversight.RETRY_AFTER.total_seconds()))}) from None
     if touch:
-        sessions.touch(row)
+        sessions.touch(db, row)
     return CurrentUser({"sub": account.id, "email": account.email, "role": account.role.value,
                         "tenant_id": account.tenant_id, "dept": account.department_scope},
                        session=row)
@@ -270,7 +270,7 @@ def get_portal_admin(header_token: Optional[str] = Depends(oauth2_scheme),
     account = db.get(m.User, row.user_id)
     if account is None or account.status != m.UserStatus.active:
         raise SessionEnded(sessions.REMOVED)
-    sessions.touch(row)
+    sessions.touch(db, row)
     return CurrentUser({"sub": account.id, "email": account.email, "role": account.role.value,
                         "tenant_id": account.tenant_id, "dept": account.department_scope},
                        session=row)
@@ -322,7 +322,7 @@ def _service(request: Request, token: str, db: Session, scope: str) -> CurrentUs
     if scope not in (row.scopes or []):
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             f"This service token may not do this - it needs the {scope} scope.")
-    service_tokens.touch(row)
+    service_tokens.touch(db, row)
     return CurrentUser({"sub": row.id, "email": f"service:{row.name}", "role": "service",
                         "tenant_id": row.tenant_id, "dept": None, "kind": "service"})
 

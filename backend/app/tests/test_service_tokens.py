@@ -232,3 +232,17 @@ def test_the_token_itself_refuses_another_organisation(client, tid):
     with base.SessionLocal() as db, pytest.raises(HTTPException) as refused:
         _service(request, token, db, "scores:recompute")
     assert refused.value.status_code == 403
+
+
+def test_a_script_notes_its_token_use_without_a_second_connection(one_connection_pool, tid, clock):
+    """Review FX2: as for a person's session - the request's own connection."""
+    import time
+    client = TestClient(app)
+    token = _token(client, tid, ["scores:recompute"])
+    started = time.monotonic()
+    r = client.post(f"/api/v1/tenants/{tid}/recompute", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200, r.text
+    assert time.monotonic() - started < 1.5
+    with base.engine.connect() as c:
+        used = c.execute(text("SELECT last_used_at FROM service_tokens")).scalar()
+    assert used is not None and str(used).startswith("2026-10-08 09:00")

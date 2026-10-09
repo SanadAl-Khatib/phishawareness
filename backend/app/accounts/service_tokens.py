@@ -11,7 +11,8 @@ sign-in wins).
   keeps its SHA-256 (no key: a new SECRET_KEY must not stop the scripts), so
   a copy of the database opens nothing.
 * It expires (DEFAULT_DAYS, at most MAX_DAYS) and can be revoked; its last
-  use is noted at most once per TOUCH_EVERY, on its own short connection.
+  use is noted at most once per TOUCH_EVERY, committed at once on the
+  request's own connection (app.db.base.side_write).
 * Every way a token can be unusable is the same Refused, so an answer never
   says which.
 """
@@ -92,22 +93,18 @@ def find(db: Session, token, *, now: datetime | None = None) -> m.ServiceToken:
     return row
 
 
-def touch(row: m.ServiceToken, *, now: datetime | None = None) -> bool:
-    """Note the token's use - at most once per TOUCH_EVERY, on its own short
-    connection. A busy or failing database is logged, never raised."""
+def touch(db: Session, row: m.ServiceToken, *, now: datetime | None = None) -> bool:
+    """Note the token's use - at most once per TOUCH_EVERY - on the request's
+    own connection, committed at once (base.side_write, review FX2). A busy
+    or failing database is logged, never raised."""
     from app.db import base
     now = now or _now()
     if row.last_used_at is not None and now - as_utc(row.last_used_at) < TOUCH_EVERY:
         return False
     try:
-        with base.engine.connect() as conn:
-            restore = base.short_lock_wait(conn, TOUCH_WAIT_MS)
-            try:
-                conn.execute(update(m.ServiceToken).where(m.ServiceToken.id == row.id)
-                             .values(last_used_at=now))
-                conn.commit()
-            finally:
-                restore()
+        base.side_write(db, lambda conn: conn.execute(
+            update(m.ServiceToken).where(m.ServiceToken.id == row.id).values(last_used_at=now)),
+            TOUCH_WAIT_MS)
     except SQLAlchemyError as exc:
         log.warning("service token %s: its last use could not be written (%s: %s) - the "
                     "request goes on", row.id, type(exc).__name__, getattr(exc, "orig", exc))

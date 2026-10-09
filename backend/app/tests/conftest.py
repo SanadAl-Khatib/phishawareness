@@ -62,6 +62,26 @@ def fresh_db(tmp_path, _migrated_template):
 
 
 @pytest.fixture
+def one_connection_pool(fresh_db, monkeypatch):
+    """fresh_db's database behind a pool of ONE connection that gives up after
+    2 s: a request that asks for a second connection while it holds the
+    first (the pool's whole size under a burst - review FX2) waits and fails
+    here at once instead of only under load."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import QueuePool
+
+    import app.db.base as base
+    tight = create_engine(fresh_db.url, poolclass=QueuePool, pool_size=1, max_overflow=0,
+                          pool_timeout=2, connect_args={"check_same_thread": False, "timeout": 30})
+    monkeypatch.setattr(base, "engine", tight)
+    base.SessionLocal.configure(bind=tight)        # fresh_db puts the old bind back
+    try:
+        yield tight
+    finally:
+        tight.dispose()
+
+
+@pytest.fixture
 def dev_mail(monkeypatch, tmp_path):
     """Development, no SMTP: account email lands in a private dev outbox;
     links point at https://console.example.test."""

@@ -74,12 +74,12 @@ def test_a_session_ends_8_hours_after_sign_in_however_busy(db, user):
     token, row = _issue(db, user)
     for minutes in range(20, 8 * 60, 20):          # a request every 20 minutes, to 7:40
         at = T + timedelta(minutes=minutes)
-        sessions.touch(sessions.find(db, token, CONSOLE, now=at), now=at)
+        sessions.touch(db, sessions.find(db, token, CONSOLE, now=at), now=at)
     assert sessions.find(db, token, CONSOLE, now=T + timedelta(hours=7, minutes=59, seconds=59))
     assert _ended(db, token, at=T + timedelta(hours=8, seconds=1)) == "expired"
 
 
-def test_last_seen_is_written_at_most_once_a_minute_on_its_own_connection(db, user):
+def test_last_seen_is_written_at_most_once_a_minute_and_committed_at_once(db, user):
     token, row = _issue(db, user)
     writes = []
 
@@ -88,7 +88,7 @@ def test_last_seen_is_written_at_most_once_a_minute_on_its_own_connection(db, us
             writes.append(statement)
     event.listen(base.engine, "before_cursor_execute", count)
     try:
-        done = [sessions.touch(sessions.find(db, token, CONSOLE, now=T + s), now=T + s)
+        done = [sessions.touch(db, sessions.find(db, token, CONSOLE, now=T + s), now=T + s)
                 for s in (timedelta(seconds=10), timedelta(seconds=59),
                           timedelta(seconds=61), timedelta(seconds=90))]
     finally:
@@ -120,7 +120,7 @@ def test_a_touch_that_cannot_be_written_is_logged_and_the_request_goes_on(db, us
     holder.exec_driver_sql("BEGIN IMMEDIATE")              # a long writer holds the lock
     try:
         started = time.monotonic()
-        assert sessions.touch(found, now=later) is False
+        assert sessions.touch(db, found, now=later) is False
         waited = time.monotonic() - started    # TOUCH_WAIT_MS, not the engine's 30 s
     finally:
         holder.rollback()
@@ -132,15 +132,54 @@ def test_a_touch_that_cannot_be_written_is_logged_and_the_request_goes_on(db, us
     assert sessions.find(db, token, CONSOLE, now=later)      # the session still works
 
 
+def test_after_a_failed_touch_the_session_does_not_wait_again_for_a_while(db, user, fresh_db):
+    """Review FX2 (F4/D3): while a long writer held the lock, EVERY request of
+    the session waited TOUCH_WAIT_MS and logged a warning; now one tries and
+    the next ones skip until TOUCH_RETRY has passed."""
+    token, row = _issue(db, user)
+    later = T + timedelta(minutes=5)
+    soon = later + timedelta(seconds=5)
+    told = _Records()
+    sessions.log.addHandler(told)
+    holder = fresh_db.connect()
+    holder.exec_driver_sql("BEGIN IMMEDIATE")              # a long writer holds the lock
+    try:
+        assert sessions.touch(db, sessions.find(db, token, CONSOLE, now=later), now=later) is False
+        again = sessions.find(db, token, CONSOLE, now=soon)
+        started = time.monotonic()
+        assert sessions.touch(db, again, now=soon) is False
+        assert time.monotonic() - started < 0.2            # no second wait
+    finally:
+        holder.rollback()
+        holder.close()
+        sessions.log.removeHandler(told)
+    assert len(told.lines) == 1                            # one warning, not one per request
+    retry = later + sessions.TOUCH_RETRY
+    assert sessions.touch(db, sessions.find(db, token, CONSOLE, now=retry), now=retry) is True
+
+
+def test_a_touch_never_commits_the_requests_own_changes(db, user):
+    """It commits the caller's session (review FX2: no second connection), so
+    it runs before the request's own work - never with changes pending."""
+    token, _ = _issue(db, user)
+    later = T + timedelta(minutes=5)
+    found = sessions.find(db, token, CONSOLE, now=later)
+    db.add(m.Tenant(name="Half-done work"))
+    with pytest.raises(RuntimeError):
+        sessions.touch(db, found, now=later)
+    db.rollback()
+    assert db.query(m.Tenant).filter_by(name="Half-done work").count() == 0
+
+
 def test_a_slower_request_never_moves_last_seen_back(db, user):
     """Two requests at once: the one that read the session earlier writes
     last - it must not put an older time over a newer one."""
     token, row = _issue(db, user)
     early = sessions.find(db, token, CONSOLE, now=T + timedelta(minutes=2))
-    assert sessions.touch(sessions.find(db, token, CONSOLE, now=T + timedelta(minutes=5)),
+    assert sessions.touch(db, sessions.find(db, token, CONSOLE, now=T + timedelta(minutes=5)),
                           now=T + timedelta(minutes=5))
     set_committed_value(early, "last_seen_at", T)     # what the slower request had read
-    sessions.touch(early, now=T + timedelta(minutes=2))
+    sessions.touch(db, early, now=T + timedelta(minutes=2))
     with base.engine.connect() as c:
         seen = c.execute(text("SELECT last_seen_at FROM auth_sessions WHERE id = :i"),
                          {"i": row.id}).scalar()

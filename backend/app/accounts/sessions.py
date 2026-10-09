@@ -51,6 +51,8 @@ IDLE = timedelta(minutes=30)
 ABSOLUTE = timedelta(hours=8)
 TOUCH_EVERY = timedelta(minutes=1)
 TOUCH_WAIT_MS = 500
+TOUCH_RETRY = timedelta(seconds=10)      # after a failed write, that session's requests skip it
+_touch_failed: dict[str, datetime] = {}  # session id -> when writing its last seen time failed
 UA_MAX = 300
 _TOKEN = re.compile(r"pas_[A-Za-z0-9_-]{43}")       # PREFIX + secrets.token_urlsafe(32)
 
@@ -183,28 +185,34 @@ def where_signed_in(db: Session, ended: m.AuthSession | None) -> dict | None:
             "network": newer.ip_prefix}
 
 
-def touch(row: m.AuthSession, *, now: datetime | None = None) -> bool:
-    """Note a request on the session - at most once per TOUCH_EVERY, on its
-    own short connection. True when written. A database that is busy or
-    failing is logged, never raised: the request goes on."""
+def touch(db: Session, row: m.AuthSession, *, now: datetime | None = None) -> bool:
+    """Note a request on the session - at most once per TOUCH_EVERY - on the
+    request's own connection, committed at once (base.side_write: no second
+    pooled connection, at most TOUCH_WAIT_MS for the write lock), so before
+    the request's own work. True when written. A database that is busy or
+    failing is logged, never raised: the request goes on, and this session
+    does not try again for TOUCH_RETRY (review FX2 - not every request of it
+    waiting and logging while a long import holds the lock)."""
     from app.db import base
     now = now or _now()
     if now - as_utc(row.last_seen_at) < TOUCH_EVERY:
         return False
+    failed = _touch_failed.get(row.id)
+    if failed is not None and now - failed < TOUCH_RETRY:
+        return False
     try:
-        with base.engine.connect() as conn:
-            restore = base.short_lock_wait(conn, TOUCH_WAIT_MS)
-            try:
-                conn.execute(update(m.AuthSession)
-                             .where(m.AuthSession.id == row.id, m.AuthSession.last_seen_at < now)
-                             .values(last_seen_at=now))
-                conn.commit()
-            finally:
-                restore()
+        base.side_write(db, lambda conn: conn.execute(
+            update(m.AuthSession)
+            .where(m.AuthSession.id == row.id, m.AuthSession.last_seen_at < now)
+            .values(last_seen_at=now)), TOUCH_WAIT_MS)
     except SQLAlchemyError as exc:
+        for key in [k for k, at in _touch_failed.items() if now - at >= TOUCH_RETRY]:
+            _touch_failed.pop(key, None)
+        _touch_failed[row.id] = now
         log.warning("session %s: its last seen time could not be written (%s: %s) - the "
                     "request goes on", row.id, type(exc).__name__, getattr(exc, "orig", exc))
         return False
+    _touch_failed.pop(row.id, None)
     set_committed_value(row, "last_seen_at", now)       # the caller's row, not a change
     return True
 

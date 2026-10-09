@@ -636,6 +636,34 @@ def test_a_sign_in_waiting_on_a_reset_is_refused_once_the_reset_is_written_on_po
     assert _reasons(op) == ["password_changed"]
 
 
+def test_a_last_seen_time_that_cannot_be_written_leaves_the_request_working_on_postgres(monkeypatch):
+    """Review FX2: the touch now runs on the request's own connection. On
+    Postgres a failed statement aborts the transaction - unless it is rolled
+    back, every later query of the request fails ("current transaction is
+    aborted") and the request is a 500. Another connection holds the session
+    row; the touch gives up after TOUCH_WAIT_MS; the request still answers."""
+    from datetime import timedelta
+
+    from sqlalchemy import text
+
+    from app.accounts import sessions
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Touch blocked")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    op = make_user(tid, "operator")
+    browser = TestClient(app, raise_server_exceptions=False)
+    browser.post("/api/v1/auth/login", data={"username": op["email"], "password": op["password"]})
+    later = datetime.now(timezone.utc) + timedelta(minutes=2)
+    monkeypatch.setattr(sessions, "_now", lambda: later)
+    with base.engine.connect() as holder:
+        holder.execute(text("SELECT id FROM auth_sessions WHERE user_id = :u FOR UPDATE"), {"u": op["id"]})
+        r = browser.get(f"/api/v1/tenants/{tid}/dashboard/summary")
+        holder.rollback()
+    assert r.status_code == 200, r.text
+
+
 def test_simultaneous_forgot_requests_are_counted_one_after_another(dev_mail, monkeypatch):
     """Review DB-L9 on Postgres: the account row is locked FOR UPDATE first."""
     from app.api import routes_account

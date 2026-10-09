@@ -59,7 +59,7 @@ def _now() -> datetime:
 
 
 def note_opened(account_id: str, account_email: str, tenant_id: str, session_id: str, *,
-                ip: str | None = None, user_agent: str | None = None) -> bool:
+                db, ip: str | None = None, user_agent: str | None = None) -> bool:
     """Record that the super administrator `account_id`, signed in as
     `session_id`, opened `tenant_id` - unless this sign-in already did. True
     when a row was written; raises NoteNotWritten when one was due but could
@@ -79,7 +79,7 @@ def note_opened(account_id: str, account_email: str, tenant_id: str, session_id:
             raise NoteNotWritten()
         try:
             as_of = _record(account_id, account_email, tenant_id, session_id,
-                            ip, user_agent, now)
+                            ip, user_agent, now, db)
         except SQLAlchemyError as exc:
             _failed[key] = _now()
             log.error("the super administrator's visit to organisation %s could not be put on "
@@ -106,23 +106,22 @@ def _forget_before(cutoff: datetime) -> None:
 
 
 def _record(account_id: str, account_email: str, tenant_id: str, session_id: str,
-            ip: str | None, user_agent: str | None, now: datetime):
-    """On its own connection: None for a made-up organisation; the time of
-    this sign-in's earlier note; else writes one and returns `now`."""
+            ip: str | None, user_agent: str | None, now: datetime, db):
+    """On the request's own connection, committed at once (base.side_write -
+    no second pooled connection, review FX2): None for a made-up
+    organisation; the time of this sign-in's earlier note; else writes one
+    and returns `now`."""
     from app.db import base
-    with base.engine.connect() as conn:
-        restore = base.short_lock_wait(conn, BUSY_WAIT_MS)
-        try:
-            if conn.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id)).first() is None:
-                return None
-            earlier = _noted_before(conn, session_id, tenant_id)
-            if earlier is not None:
-                return earlier
-            _insert(conn, account_id, account_email, tenant_id, session_id, ip, user_agent, now)
-            conn.commit()
-            return now
-        finally:
-            restore()
+
+    def write(conn):
+        if conn.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id)).first() is None:
+            return None
+        earlier = _noted_before(conn, session_id, tenant_id)
+        if earlier is not None:
+            return earlier
+        _insert(conn, account_id, account_email, tenant_id, session_id, ip, user_agent, now)
+        return now
+    return base.side_write(db, write, BUSY_WAIT_MS)
 
 
 def _noted_before(conn, session_id: str, tenant_id: str) -> datetime | None:
