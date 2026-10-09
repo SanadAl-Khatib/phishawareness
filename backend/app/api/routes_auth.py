@@ -36,9 +36,9 @@ from app.api.security import (
     clear_session_cookies,
     client_ip,
     csrf_value,
-    get_current_user,
     get_portal_admin,
     get_session_user,
+    get_staying_user,
     hash_password,
     is_password_hash,
     presented_token,
@@ -171,7 +171,7 @@ def current_session(user: CurrentUser = Depends(get_session_user)):
 
 
 @router.post("/session/keepalive", response_model=s.SessionOut, responses=s.refusals(401, 503))
-def keepalive(user: CurrentUser = Depends(get_current_user)):
+def keepalive(user: CurrentUser = Depends(get_staying_user)):
     """"Still there?" - yes: the request counts as activity (the idle half
     hour starts again); the 8-hour end stays where it is. When that could not
     be written (the database busy) it says so - a 503, never a 200 with the

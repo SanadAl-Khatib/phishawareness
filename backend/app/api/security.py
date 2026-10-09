@@ -204,7 +204,7 @@ class CurrentUser:
 
 
 def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
-                  touch: bool) -> CurrentUser:
+                  touch: bool, stay: bool = False) -> CurrentUser:
     """The request's console session, checked (audit H1): unusable -> 401
     with why. By cookie, a state change must carry the session's CSRF value.
     The account is re-read every time: missing or not active -> 401; role,
@@ -243,7 +243,7 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
                                 headers={"Retry-After": str(int(
                                     oversight.RETRY_AFTER.total_seconds()))}) from None
     if touch:
-        sessions.touch(db, row)
+        sessions.touch(db, row, stay=stay)
     return CurrentUser({"sub": account.id, "email": account.email, "role": account.role.value,
                         "tenant_id": account.tenant_id, "dept": account.department_scope},
                        session=row)
@@ -253,6 +253,14 @@ def get_current_user(request: Request, header_token: Optional[str] = Depends(bea
                      db: Session = Depends(get_db)) -> CurrentUser:
     """The signed-in console user; the request counts as activity."""
     return _authenticate(request, header_token, db, touch=True)
+
+
+def get_staying_user(request: Request, header_token: Optional[str] = Depends(bearer_token),
+                     db: Session = Depends(get_db)) -> CurrentUser:
+    """The keepalive ("Stay signed in"): activity that is ASKED for - the
+    last-seen write is tried even while a failed one pauses the session's
+    ordinary requests (re-review L1)."""
+    return _authenticate(request, header_token, db, touch=True, stay=True)
 
 
 def get_session_user(request: Request, header_token: Optional[str] = Depends(bearer_token),

@@ -16,9 +16,11 @@ How (5b-1 review DB-M3, FA-L1, CR-L4, SF-L2, DB-L7; focused re-review M2):
   row, and they fail TOGETHER when it cannot be written - never in a queue;
 * a note that could not be written is remembered for RETRY_AFTER (the 503's
   Retry-After): requests for it are refused at once instead of waiting again;
-* the row is written on its OWN connection, never the request's, waiting at
-  most BUSY_WAIT_MS for the database's write lock (SQLite: a directory sync or
-  roster import holds it for its whole run) - if it cannot be written, the
+* the row is written on the request's own connection and committed at once
+  (base.side_write - no second pooled connection, review FX2), before the
+  route's own work, waiting at most BUSY_WAIT_MS for the database's write
+  lock (SQLite: a directory sync or roster import holds it for its whole
+  run) - if it cannot be written, the
   request is refused (NoteNotWritten -> 503, fail closed: no data without the
   note) and the log says so. It is a Core insert, so it names its session,
   IP and browser itself (app/api/audit_context.py fills ORM rows only).

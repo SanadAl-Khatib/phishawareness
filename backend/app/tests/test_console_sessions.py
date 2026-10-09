@@ -504,3 +504,25 @@ def test_staying_signed_in_that_could_not_be_written_says_busy_not_ok(client, ti
     assert kept.status_code == 200
     assert kept.json()["idle_until"] == _z(clock[0] + timedelta(minutes=30))
     assert kept.json()["idle_until"] > _z(start + timedelta(minutes=30))
+
+
+def test_staying_signed_in_tries_again_when_asked_again(client, tid, clock, long_writer):
+    """Re-review L1: the busy keepalive says Retry-After 5 and the console asks
+    once more then - but the 10 s back-off (FX2) skipped that write, so "Stay"
+    failed again with the database long free. "Stay" is asked for: it always
+    tries the write; only ordinary requests back off."""
+    hold, release = long_writer
+    r = _sign_in(client, make_user(tid, "operator"))
+    csrf = {"X-CSRF-Token": r.cookies["pa_csrf"]}
+    clock[0] += timedelta(minutes=28)
+    hold()
+    try:
+        same_browser = TestClient(app, raise_server_exceptions=False, cookies=client.cookies)
+        busy = same_browser.post(KEEPALIVE, headers=csrf)
+    finally:
+        release()
+    assert busy.status_code == 503
+    clock[0] += timedelta(seconds=int(busy.headers["Retry-After"]))     # what the console waits
+    kept = client.post(KEEPALIVE, headers=csrf)
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["idle_until"] == _z(clock[0] + timedelta(minutes=30))

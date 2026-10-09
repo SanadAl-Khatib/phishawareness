@@ -8,10 +8,12 @@
   however busy it is - or when it is revoked: signed out, replaced by a newer
   sign-in of the same person to the same app, or ended because the account
   changed (password, access, removed).
-* last_seen_at is written at most once per TOUCH_EVERY, on its own short
-  connection (never the request's), waiting at most TOUCH_WAIT_MS for the
-  database: a touch that cannot be written is logged and the request goes
-  on. So a session may end up to TOUCH_EVERY before IDLE after its last
+* last_seen_at is written at most once per TOUCH_EVERY, on the request's
+  own connection and committed at once (base.side_write, review FX2),
+  waiting at most TOUCH_WAIT_MS for the database: a touch that cannot be
+  written is logged and the request goes on (that session's requests then
+  skip it for TOUCH_RETRY - but an explicit "Stay signed in" always tries).
+  So a session may end up to TOUCH_EVERY before IDLE after its last
   request - never later.
 * A person has at most ONE active, unrevoked session per app (the partial
   unique index on auth_sessions): issue() ends the earlier one first - the
@@ -193,20 +195,23 @@ def touch_due(row: m.AuthSession, now: datetime | None = None) -> bool:
     return (now or _now()) - as_utc(row.last_seen_at) >= TOUCH_EVERY
 
 
-def touch(db: Session, row: m.AuthSession, *, now: datetime | None = None) -> bool:
+def touch(db: Session, row: m.AuthSession, *, now: datetime | None = None,
+          stay: bool = False) -> bool:
     """Note a request on the session - at most once per TOUCH_EVERY - on the
     request's own connection, committed at once (base.side_write: no second
     pooled connection, at most TOUCH_WAIT_MS for the write lock), so before
     the request's own work. True when written. A database that is busy or
     failing is logged, never raised: the request goes on, and this session
     does not try again for TOUCH_RETRY (review FX2 - not every request of it
-    waiting and logging while a long import holds the lock)."""
+    waiting and logging while a long import holds the lock). `stay`: the
+    person asked to stay signed in (keepalive) - it tries even within that
+    pause; the console asks again after the 503's Retry-After (re-review L1)."""
     from app.db import base
     now = now or _now()
     if not touch_due(row, now):
         return False
     failed = _touch_failed.get(row.id)
-    if failed is not None and now - failed < TOUCH_RETRY:
+    if not stay and failed is not None and now - failed < TOUCH_RETRY:
         return False
     try:
         base.side_write(db, lambda conn: conn.execute(
@@ -214,8 +219,11 @@ def touch(db: Session, row: m.AuthSession, *, now: datetime | None = None) -> bo
             .where(m.AuthSession.id == row.id, m.AuthSession.last_seen_at < now)
             .values(last_seen_at=now)), TOUCH_WAIT_MS)
     except SQLAlchemyError as exc:
-        for key in [k for k, at in _touch_failed.items() if now - at >= TOUCH_RETRY]:
-            _touch_failed.pop(key, None)
+        # requests run on many threads: walk a copy (taken in one step), so
+        # another request's failed touch added meanwhile is no 500 (re-review L2)
+        for key, at in list(_touch_failed.items()):
+            if now - at >= TOUCH_RETRY:
+                _touch_failed.pop(key, None)
         _touch_failed[row.id] = now
         log.warning("session %s: its last seen time could not be written (%s: %s) - the "
                     "request goes on", row.id, type(exc).__name__, getattr(exc, "orig", exc))

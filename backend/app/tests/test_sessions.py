@@ -158,6 +158,30 @@ def test_after_a_failed_touch_the_session_does_not_wait_again_for_a_while(db, us
     assert sessions.touch(db, sessions.find(db, token, CONSOLE, now=retry), now=retry) is True
 
 
+def test_failed_touches_at_the_same_moment_never_break_a_request(db, user, fresh_db, monkeypatch):
+    """Re-review L2: the back-off's clean-up walked the shared dict while
+    another request's failed touch added to it - "dictionary changed size
+    during iteration", a RuntimeError the touch did not catch: a 500 for a
+    request that should have gone on. Here the other thread's entry is added
+    at exactly that moment, from inside the walk."""
+    class Racing(datetime):
+        def __rsub__(self, other):
+            sessions._touch_failed[f"other-{len(sessions._touch_failed)}"] = other
+            return datetime.__rsub__(self, other)
+    monkeypatch.setattr(sessions, "_touch_failed",
+                        {"stale": Racing(2026, 10, 8, 8, 0, tzinfo=timezone.utc)})
+    token, _ = _issue(db, user)
+    later = T + timedelta(minutes=5)
+    holder = fresh_db.connect()
+    holder.exec_driver_sql("BEGIN IMMEDIATE")              # this touch fails: busy
+    try:
+        assert sessions.touch(db, sessions.find(db, token, CONSOLE, now=later), now=later) is False
+    finally:
+        holder.rollback()
+        holder.close()
+    assert sessions._touch_failed[sessions.find(db, token, CONSOLE, now=later).id] == later
+
+
 def test_a_touch_never_commits_the_requests_own_changes(db, user):
     """It commits the caller's session (review FX2: no second connection), so
     it runs before the request's own work - never with changes pending."""
