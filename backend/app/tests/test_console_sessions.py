@@ -59,6 +59,11 @@ def _set_cookies(r) -> dict[str, str]:
     return {line.split("=", 1)[0]: line.lower() for line in r.headers.get_list("set-cookie")}
 
 
+def _z(at):
+    """A time as the API sends it (Pydantic: ISO 8601, UTC as "Z" - review FX21)."""
+    return at.isoformat().replace("+00:00", "Z")
+
+
 def _summary(tid):
     return f"/api/v1/tenants/{tid}/dashboard/summary"
 
@@ -85,7 +90,7 @@ def test_signing_in_starts_a_server_side_session_kept_only_in_cookies(client, ti
     r = _sign_in(client, user)
     assert r.json() == {"role": "org_admin", "tenant_id": tid, "email": user["email"],
                         "department_scope": None,
-                        "signed_in_until": (clock[0] + timedelta(hours=8)).isoformat()}
+                        "signed_in_until": _z(clock[0] + timedelta(hours=8))}
     token = r.cookies["pa_session"]
     assert token.startswith("pas_")
     cookies = _set_cookies(r)
@@ -221,9 +226,9 @@ def test_checking_the_session_does_not_keep_it_alive(client, tid, clock):
     assert r.status_code == 200
     assert r.json() == {"role": "operator", "tenant_id": tid, "email": user["email"],
                         "department_scope": None,
-                        "signed_in_until": (start + timedelta(hours=8)).isoformat(),
-                        "idle_until": (start + timedelta(minutes=30)).isoformat(),
-                        "now": (start + timedelta(minutes=5)).isoformat()}
+                        "signed_in_until": _z(start + timedelta(hours=8)),
+                        "idle_until": _z(start + timedelta(minutes=30)),
+                        "now": _z(start + timedelta(minutes=5))}
     clock[0] = start + timedelta(minutes=30, seconds=1)
     _ended(client.get(SESSION), "idle")
 
@@ -234,9 +239,9 @@ def test_keepalive_keeps_the_session(client, tid, clock):
     clock[0] += timedelta(minutes=28)
     kept = client.post(KEEPALIVE, headers={"X-CSRF-Token": r.cookies["pa_csrf"]})
     assert kept.status_code == 200
-    assert kept.json()["idle_until"] == (start + timedelta(minutes=58)).isoformat()
+    assert kept.json()["idle_until"] == _z(start + timedelta(minutes=58))
     # the server's own clock: the console times "Still there?" on it, not on the browser's
-    assert kept.json()["now"] == (start + timedelta(minutes=28)).isoformat()
+    assert kept.json()["now"] == _z(start + timedelta(minutes=28))
     clock[0] = start + timedelta(minutes=57)
     assert client.get(_summary(tid)).status_code == 200
 
@@ -473,5 +478,5 @@ def test_staying_signed_in_that_could_not_be_written_says_busy_not_ok(client, ti
     clock[0] += sessions.TOUCH_RETRY                       # past the back-off
     kept = client.post(KEEPALIVE, headers=csrf)
     assert kept.status_code == 200
-    assert kept.json()["idle_until"] == (clock[0] + timedelta(minutes=30)).isoformat()
-    assert kept.json()["idle_until"] > (start + timedelta(minutes=30)).isoformat()
+    assert kept.json()["idle_until"] == _z(clock[0] + timedelta(minutes=30))
+    assert kept.json()["idle_until"] > _z(start + timedelta(minutes=30))

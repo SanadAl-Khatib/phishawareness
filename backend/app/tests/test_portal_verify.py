@@ -48,6 +48,11 @@ def clock(monkeypatch):
     return now
 
 
+def _z(at):
+    """A time as the API sends it (Pydantic: ISO 8601, UTC as "Z" - review FX21)."""
+    return at.isoformat().replace("+00:00", "Z")
+
+
 def _verify(portal, user, password=None):
     return portal.post(VERIFY, data={"username": user["email"],
                                      "password": password or user["password"]})
@@ -76,7 +81,7 @@ def test_verify_starts_a_portal_admin_session_and_no_console_session(portal, tid
     assert token.startswith("pas_")
     assert body == {"user_id": admin["id"], "email": admin["email"], "role": "org_admin",
                     "tenant_id": tid, "department_scope": None,
-                    "signed_in_until": (clock[0] + timedelta(hours=8)).isoformat()}
+                    "signed_in_until": _z(clock[0] + timedelta(hours=8))}
     assert not r.cookies                                  # nothing for a browser
     assert _apps(admin) == [("console", "live"), ("portal_admin", "live")]
     assert console.get(f"/api/v1/tenants/{tid}/dashboard/summary").status_code == 200
@@ -134,8 +139,8 @@ def test_the_portal_rechecks_its_session_and_that_counts_as_activity(portal, tid
     assert r.status_code == 200
     assert r.json() == {"user_id": admin["id"], "email": admin["email"], "role": "org_admin",
                         "tenant_id": tid, "department_scope": None,
-                        "signed_in_until": (start + timedelta(hours=8)).isoformat(),
-                        "idle_until": (start + timedelta(minutes=59)).isoformat()}
+                        "signed_in_until": _z(start + timedelta(hours=8)),
+                        "idle_until": _z(start + timedelta(minutes=59))}
     clock[0] = start + timedelta(minutes=58)
     assert portal.get(CHECK, headers=_bearer(token)).status_code == 200
     clock[0] = start + timedelta(minutes=58 + 31)

@@ -1,0 +1,65 @@
+"""Review FX21: the API description tells the truth about signing in - how a
+request proves who it is (a Bearer token; the console's session cookie), what
+a 401 says once a session has ended, and what the session answers carry. A
+generated client or the /docs page could not have known any of it."""
+from __future__ import annotations
+
+import pytest
+
+from app.api.security import ENDED_SENTENCES
+from app.main import app
+
+SIGN_IN = {"/api/v1/auth/login", "/api/v1/auth/verify"}       # a 401 there: wrong email or password
+PROFILE = {"role", "tenant_id", "email", "department_scope", "signed_in_until"}
+TIMES = ("signed_in_until", "idle_until", "now")
+
+
+def _answer(spec, path, method, code):
+    return spec["paths"][path][method]["responses"][str(code)]["content"]["application/json"]["schema"]
+
+
+def _component(spec, schema):
+    return spec["components"]["schemas"][schema["$ref"].rsplit("/", 1)[1]]
+
+
+def test_requests_prove_who_they_are_with_a_bearer_token_not_a_password_flow():
+    schemes = app.openapi()["components"]["securitySchemes"]
+    assert [(s["type"], s["scheme"].lower()) for s in schemes.values()] == [("http", "bearer")]
+
+
+def test_an_ended_session_is_described_with_its_code_and_where():
+    spec = app.openapi()
+    ended = _component(spec, _answer(spec, "/api/v1/auth/session", "get", 401))
+    assert set(ended["required"]) == {"detail", "code"}
+    assert sorted(ended["properties"]["code"]["enum"]) == sorted(ENDED_SENTENCES)
+    where = next(s for s in ended["properties"]["where"]["anyOf"] if "$ref" in s)
+    assert set(_component(spec, where)["properties"]) == {"at", "browser", "network"}
+
+
+def test_every_401_that_means_an_ended_session_is_described_so():
+    spec = app.openapi()
+    seen = set()
+    for path, ops in spec["paths"].items():
+        for method, op in ops.items():
+            if "401" in op["responses"]:
+                want = "ErrorOut" if path in SIGN_IN else "SessionEndedOut"
+                assert _answer(spec, path, method, 401) == {"$ref": f"#/components/schemas/{want}"}, \
+                    (method, path)
+                seen.add(path)
+    assert {"/api/v1/auth/session", "/api/v1/auth/session/keepalive", "/api/v1/auth/portal-session",
+            "/api/v1/organisations", *SIGN_IN} <= seen
+
+
+@pytest.mark.parametrize(("path", "method", "fields"), [
+    ("/api/v1/auth/login", "post", PROFILE),
+    ("/api/v1/auth/session", "get", PROFILE | {"idle_until", "now"}),
+    ("/api/v1/auth/session/keepalive", "post", PROFILE | {"idle_until", "now"}),
+    ("/api/v1/auth/verify", "post", PROFILE | {"user_id", "session_token"}),
+    ("/api/v1/auth/portal-session", "get", PROFILE | {"user_id", "idle_until"}),
+])
+def test_the_session_answers_are_described_as_they_are_sent(path, method, fields):
+    spec = app.openapi()
+    out = _component(spec, _answer(spec, path, method, 200))
+    assert set(out["properties"]) == fields
+    for name in fields & set(TIMES):
+        assert out["properties"][name]["format"] == "date-time", name

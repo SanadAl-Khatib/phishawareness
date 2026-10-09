@@ -34,7 +34,7 @@ from base64 import urlsafe_b64decode, urlsafe_b64encode
 from typing import Optional
 
 from fastapi import Depends, HTTPException, Request, Response, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -56,7 +56,17 @@ LEGACY_COOKIES = ("access_token", "csrf_token")
 # bare "signed out" - review FX4); the server's own expiry decides
 _COOKIE_MAX_AGE = int((sessions.ABSOLUTE + sessions.IDLE).total_seconds())
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
+# "Authorization: Bearer <token>" - a session token (pas_...) or a service
+# token (pa_svc_...). Described as HTTP Bearer, not an OAuth2 password flow:
+# sign-in answers with cookies, never a token to paste (review FX21). The
+# console's own requests carry the session cookie instead.
+_bearer = HTTPBearer(auto_error=False, description="A session token (pas_...) or a service token "
+                                                   "(pa_svc_...). The console uses its session cookie.")
+
+
+def bearer_token(credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer)) -> Optional[str]:
+    """The Bearer token of the request, if it has one."""
+    return credentials.credentials if credentials else None
 
 _IDLE_MIN = int(sessions.IDLE.total_seconds() // 60)
 _ABSOLUTE_H = int(sessions.ABSOLUTE.total_seconds() // 3600)
@@ -241,20 +251,20 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
                        session=row)
 
 
-def get_current_user(request: Request, header_token: Optional[str] = Depends(oauth2_scheme),
+def get_current_user(request: Request, header_token: Optional[str] = Depends(bearer_token),
                      db: Session = Depends(get_db)) -> CurrentUser:
     """The signed-in console user; the request counts as activity."""
     return _authenticate(request, header_token, db, touch=True)
 
 
-def get_session_user(request: Request, header_token: Optional[str] = Depends(oauth2_scheme),
+def get_session_user(request: Request, header_token: Optional[str] = Depends(bearer_token),
                      db: Session = Depends(get_db)) -> CurrentUser:
     """The same check WITHOUT counting as activity: asking "am I still signed
     in?" must not keep a session alive (GET /auth/session)."""
     return _authenticate(request, header_token, db, touch=False)
 
 
-def get_portal_admin(header_token: Optional[str] = Depends(oauth2_scheme),
+def get_portal_admin(header_token: Optional[str] = Depends(bearer_token),
                      db: Session = Depends(get_db)) -> CurrentUser:
     """The portal admin session the PORTAL SERVER presents (Phase 6a-1, Gate 1
     Q5 A): its own token as Bearer, never a cookie - no browser ever holds it.
@@ -297,7 +307,7 @@ def require_roles_or_scope(scope: str, *roles: str):
         raise ValueError(f"unknown service token scope {scope!r}")
     allowed = set(roles) | {"super_admin"}
 
-    def _dep(request: Request, header_token: Optional[str] = Depends(oauth2_scheme),
+    def _dep(request: Request, header_token: Optional[str] = Depends(bearer_token),
              db: Session = Depends(get_db)) -> CurrentUser:
         if service_tokens.looks_like(header_token):
             return _service(request, header_token, db, scope)

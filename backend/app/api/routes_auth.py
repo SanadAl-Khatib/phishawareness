@@ -28,9 +28,11 @@ from sqlalchemy.orm import Session
 
 from app.accounts import sessions
 from app.accounts.passwords import MAX_LENGTH, normalise
+from app.api import schemas as s
 from app.api.csrf import verify_csrf
 from app.api.security import (
     CurrentUser,
+    bearer_token,
     clear_session_cookies,
     client_ip,
     csrf_value,
@@ -39,7 +41,6 @@ from app.api.security import (
     get_session_user,
     hash_password,
     is_password_hash,
-    oauth2_scheme,
     presented_token,
     set_session_cookies,
     verify_password,
@@ -120,7 +121,7 @@ def _start_session(db: Session, request: Request, user: m.User,
     return now, token, session
 
 
-@router.post("/login")
+@router.post("/login", response_model=s.ProfileOut, responses=s.SIGN_IN_REFUSALS)
 def login(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends(),
           db: Session = Depends(get_db)):
     """OAuth2 password form - the console's sign-in."""
@@ -131,9 +132,9 @@ def login(request: Request, response: Response, form: OAuth2PasswordRequestForm 
     return _profile(user.role, user.tenant_id, user.email, user.department_scope, session)
 
 
-@router.post("/logout")
+@router.post("/logout", responses=s.refusals(403, 503))
 def logout(request: Request, response: Response,
-           header_token: Optional[str] = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+           header_token: Optional[str] = Depends(bearer_token), db: Session = Depends(get_db)):
     """Ends this browser's session on the server (audit H1) and clears its
     cookies. By cookie it needs the session's CSRF value - another site
     cannot sign anyone out. Without a usable session it only clears the
@@ -162,14 +163,14 @@ def _session_answer(user: CurrentUser) -> dict:
     return out
 
 
-@router.get("/session")
+@router.get("/session", response_model=s.SessionOut, responses=s.refusals(401))
 def current_session(user: CurrentUser = Depends(get_session_user)):
     """Who is signed in and until when - without counting as activity, so
     asking never keeps a session alive. 401 with why when it has ended."""
     return _session_answer(user)
 
 
-@router.post("/session/keepalive")
+@router.post("/session/keepalive", response_model=s.SessionOut, responses=s.refusals(401, 503))
 def keepalive(user: CurrentUser = Depends(get_current_user)):
     """"Still there?" - yes: the request counts as activity (the idle half
     hour starts again); the 8-hour end stays where it is. When that could not
@@ -186,7 +187,7 @@ def _portal_answer(user_id, role, tenant_id, email, department_scope,
     return {"user_id": user_id, **_profile(role, tenant_id, email, department_scope, session)}
 
 
-@router.post("/verify")
+@router.post("/verify", response_model=s.VerifyOut, responses=s.SIGN_IN_REFUSALS)
 def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
            db: Session = Depends(get_db)):
     """The portal's admin sign-in: the same check (and answer, and cost) as
@@ -200,7 +201,7 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
                              user.department_scope, session), "session_token": token}
 
 
-@router.get("/portal-session")
+@router.get("/portal-session", response_model=s.PortalSessionOut, responses=s.refusals(401))
 def portal_session(user: CurrentUser = Depends(get_portal_admin)):
     """The portal re-checks its admin's session (Bearer = that session's
     token): who, and until when; 401 with why once it has ended. Counts as
@@ -211,8 +212,8 @@ def portal_session(user: CurrentUser = Depends(get_portal_admin)):
     return out
 
 
-@router.post("/portal-session/logout")
-def portal_logout(header_token: Optional[str] = Depends(oauth2_scheme),
+@router.post("/portal-session/logout", responses=s.refusals(503))
+def portal_logout(header_token: Optional[str] = Depends(bearer_token),
                   db: Session = Depends(get_db)):
     """The portal signs its admin out here too. Idempotent."""
     try:

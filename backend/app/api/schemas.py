@@ -592,6 +592,49 @@ class ErrorOut(BaseModel):
     detail: str
 
 
+# --- sessions (Phase 6a-1; review FX21: the API description says it as it is) ---
+class EndedWhere(BaseModel):
+    """The newer sign-in that ended this one - as far as the server knows it."""
+    at: Optional[datetime] = None
+    browser: Optional[str] = None            # e.g. "Firefox on Windows"
+    network: Optional[str] = None            # e.g. "203.0.113.0/24"
+
+
+class SessionEndedOut(BaseModel):
+    """401 from a route that needs a session (api/security.py SessionEnded):
+    why it ended - the sentence to show, and its code for the screen."""
+    detail: str
+    code: Literal["signed_out", "idle", "expired", "signed_in_elsewhere", "password_changed",
+                  "access_changed", "removed"]
+    where: Optional[EndedWhere] = None       # signed in elsewhere: when, which browser, which network
+
+
+class ProfileOut(BaseModel):
+    """The signed-in account, and the 8-hour end of its sign-in."""
+    role: str
+    tenant_id: Optional[str] = None
+    email: str
+    department_scope: Optional[str] = None
+    signed_in_until: datetime
+
+
+class SessionOut(ProfileOut):
+    """Who is signed in and until when; `now` is the server's clock."""
+    idle_until: datetime
+    now: datetime
+
+
+class VerifyOut(ProfileOut):
+    """The portal admin's sign-in: the token is for the portal SERVER to keep."""
+    user_id: str
+    session_token: str
+
+
+class PortalSessionOut(ProfileOut):
+    user_id: str
+    idle_until: datetime
+
+
 class PasswordRules(BaseModel):
     password: list[str]
 
@@ -620,5 +663,16 @@ _REFUSALS = {
 
 
 def refusals(*codes: int) -> dict:
-    """A route's `responses=`: each refusal code with its ErrorOut body."""
-    return {code: {"model": ErrorOut, "description": _REFUSALS[code]} for code in codes}
+    """A route's `responses=`: each refusal code with its body - ErrorOut, or
+    SessionEndedOut for the 401 of a route that needs a session."""
+    return {code: {"model": SessionEndedOut if code == 401 else ErrorOut,
+                   "description": _REFUSALS[code]} for code in codes}
+
+
+# a 401 from /auth/login or /auth/verify: no session yet - the same sentence for every account
+SIGN_IN_REFUSALS = {
+    401: {"model": ErrorOut, "description": "Incorrect email or password - the same answer "
+                                            "for every account that cannot sign in."},
+    429: {"model": ErrorOut, "description": _REFUSALS[429]},
+    503: {"model": ErrorOut, "description": _REFUSALS[503]},
+}
