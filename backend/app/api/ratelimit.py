@@ -13,6 +13,7 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
@@ -34,6 +35,14 @@ GROUPS = (("/api/v1/auth/login", "login", 1),
           ("/api/v1/account/", "login", 1),
           ("/api/v1/integrations/beacon/", "beacon", 10),
           ("/api/v1/integrations/gophish/", "webhook", 50))
+# The portal's admin sign-ins all come from the portal server's address: the
+# organisation's own portal (proved by its portal service token) names each
+# admin's address instead, which is what pays (review S5). All of one
+# organisation's forwarded sign-ins also share PORTAL_FACTOR times the sign-in
+# budget, so a stolen portal token buys no unlimited guessing by naming new
+# addresses.
+VERIFY = "/api/v1/auth/verify"
+PORTAL_FACTOR = 10
 _PRUNE_AT = 10_000                     # tracked addresses before idle ones are dropped
 _PRUNE_EVERY = 5.0                     # seconds; a flood can't make every request scan
 _last_prune = 0.0
@@ -54,6 +63,17 @@ def _prune(now: float) -> None:
         del _hits[key]
 
 
+def _forwarded(headers):
+    """security.portal_forwarded on a database session of its own."""
+    from app.api.security import portal_forwarded
+    from app.db import base
+    db = base.SessionLocal()
+    try:
+        return portal_forwarded(headers, db)
+    finally:
+        db.close()
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         if request.method == "OPTIONS":      # a CORS preflight is not an attempt
@@ -64,18 +84,28 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if base and group:
             name, factor = group
             ip = request.client.host if request.client else "unknown"
+            budgets = [((name, ip), base * factor)]
+            if request.url.path == VERIFY and request.headers.get("x-portal-token"):
+                forwarded = await run_in_threadpool(_forwarded, request.headers)  # a DB read
+                if forwarded:
+                    budgets = [((name, forwarded[0]), base * factor),
+                               (("portal", forwarded[2]), base * PORTAL_FACTOR)]
             now = time.time()
             global _last_prune
             if len(_hits) > _PRUNE_AT and now - _last_prune >= _PRUNE_EVERY:
                 _last_prune = now
                 _prune(now)
-            window = _hits[(name, ip)]
             cutoff = now - 60.0
-            window[:] = [t for t in window if t > cutoff]
-            if len(window) >= base * factor:
-                return JSONResponse(
-                    {"detail": "rate limit exceeded - try again shortly"},
-                    status_code=429,
-                )
-            window.append(now)
+            windows = []
+            for key, limit in budgets:
+                window = _hits[key]
+                window[:] = [t for t in window if t > cutoff]
+                if len(window) >= limit:
+                    return JSONResponse(
+                        {"detail": "rate limit exceeded - try again shortly"},
+                        status_code=429,
+                    )
+                windows.append(window)
+            for window in windows:               # every budget pays, or none
+                window.append(now)
         return await call_next(request)

@@ -202,6 +202,146 @@ def test_verify_shares_the_sign_in_budget(portal, tid, monkeypatch):
         ratelimit._reset()
 
 
+# --- the admin's own address and browser, forwarded by the portal (review S5) -----
+PORTAL_TOKEN = "portal-service-token-0123456789abcdef"
+FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
+WRONG = {"username": "nobody@acme.test", "password": "Not-The-Password-42"}
+
+
+def _portal_token(tid, token=PORTAL_TOKEN):
+    with base.SessionLocal() as s:
+        s.get(m.Tenant, tid).portal_service_token = token
+        s.commit()
+
+
+def _forwarded(tid, ip="198.51.100.23", ua=FIREFOX, token=PORTAL_TOKEN):
+    return {"X-Portal-Token": token, "X-Portal-Tenant": tid,
+            "X-Portal-Client-IP": ip, "X-Portal-Client-UA": ua}
+
+
+def _where(user):
+    with base.engine.connect() as c:
+        return tuple(c.execute(text(
+            "SELECT ip, ua_family, ip_prefix FROM auth_sessions WHERE user_id = :u "
+            "AND app = 'portal_admin'"), {"u": user["id"]}).one())
+
+
+def test_the_portal_says_where_its_admin_signs_in_from(portal, tid):
+    """The portal admin session records the ADMIN's address and browser, not
+    the portal server's - what "signed in somewhere else" and the Phase 7
+    alerts show."""
+    _portal_token(tid)
+    admin = make_user(tid, "org_admin")
+    r = portal.post(VERIFY, data={"username": admin["email"], "password": admin["password"]},
+                    headers=_forwarded(tid))
+    assert r.status_code == 200
+    assert _where(admin) == ("198.51.100.23", "Firefox on Windows", "198.51.100.0/24")
+
+
+@pytest.mark.parametrize("why", ["no token", "wrong token", "another tenant", "unknown tenant",
+                                 "tenant without a token", "not an address", "no address",
+                                 "non-ascii token"])
+def test_only_the_organisations_own_portal_may_say_where(portal, tid, why):
+    """Anyone can call /verify: forwarded details count only when the call
+    proves it comes from the organisation's portal (its portal service
+    token). Otherwise the caller's own address and browser are recorded."""
+    if why != "tenant without a token":
+        _portal_token(tid)
+    headers = _forwarded(tid)
+    if why == "no token":
+        del headers["X-Portal-Token"]
+    elif why == "wrong token":
+        headers["X-Portal-Token"] = "portal-service-token-0123456789abcdeX"
+    elif why == "another tenant":
+        with base.SessionLocal() as s:
+            other = m.Tenant(name="Other", portal_service_token="other-portal-token-0123456789")
+            s.add(other)
+            s.commit()
+            headers["X-Portal-Tenant"] = other.id
+    elif why == "unknown tenant":
+        headers["X-Portal-Tenant"] = "no-such-tenant"
+    elif why == "not an address":
+        headers["X-Portal-Client-IP"] = "198.51.100.300"
+    elif why == "no address":
+        del headers["X-Portal-Client-IP"]
+    elif why == "non-ascii token":
+        headers["X-Portal-Token"] = "é".encode()
+    admin = make_user(tid, "org_admin")
+    r = portal.post(VERIFY, data={"username": admin["email"], "password": admin["password"]},
+                    headers=headers)
+    assert r.status_code == 200
+    assert _where(admin) == ("testclient", "Unknown browser", None)
+
+
+def test_a_token_without_an_organisation_is_no_proof_and_no_warning(portal, tid):
+    """No organisation named: nothing to look the token up in - not even a
+    lookup by an empty key (SQLAlchemy warns about that on every request)."""
+    import warnings
+    _portal_token(tid)
+    headers = _forwarded(tid)
+    del headers["X-Portal-Tenant"]
+    admin = make_user(tid, "org_admin")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        r = portal.post(VERIFY, data={"username": admin["email"], "password": admin["password"]},
+                        headers=headers)
+    assert r.status_code == 200
+    assert _where(admin) == ("testclient", "Unknown browser", None)
+
+
+def test_a_portal_token_this_server_cannot_read_is_no_proof(portal, tid):
+    """Saved under a key this server no longer has: no forwarded details -
+    and the sign-in itself still works."""
+    from cryptography.fernet import Fernet
+    foreign = Fernet(Fernet.generate_key()).encrypt(PORTAL_TOKEN.encode()).decode()
+    with base.engine.begin() as c:
+        c.execute(text("UPDATE tenants SET portal_service_token = :v WHERE id = :i"),
+                  {"v": foreign, "i": tid})
+    admin = make_user(tid, "org_admin")
+    r = portal.post(VERIFY, data={"username": admin["email"], "password": admin["password"]},
+                    headers=_forwarded(tid))
+    assert r.status_code == 200
+    assert _where(admin) == ("testclient", "Unknown browser", None)
+
+
+def test_a_forwarded_sign_in_spends_the_admins_budget_not_the_portals(portal, tid, monkeypatch):
+    """One attacker on the portal's admin form used to spend the sign-in
+    budget of every portal admin (all come from the portal's address)."""
+    _portal_token(tid)
+    ratelimit._reset()
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 2)
+    try:
+        attacker = [portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip="198.51.100.1"))
+                    .status_code for _ in range(3)]
+        assert attacker == [401, 401, 429]
+        colleague = portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip="198.51.100.2"))
+        assert colleague.status_code == 401                 # not locked out with them
+        # without the portal's token the named address buys nothing: the
+        # caller's own address pays
+        spoofed = {**_forwarded(tid, ip="198.51.100.3"), "X-Portal-Token": "wrong"}
+        assert [portal.post(VERIFY, data=WRONG, headers=spoofed).status_code
+                for _ in range(3)] == [401, 401, 429]
+        assert portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip="198.51.100.3")
+                           ).status_code == 401
+    finally:
+        ratelimit._reset()
+
+
+def test_one_portal_cannot_guess_without_limit_by_naming_new_addresses(portal, tid, monkeypatch):
+    """A stolen portal service token must not buy unlimited password
+    guesses: all of one organisation's forwarded sign-ins share a budget of
+    PORTAL_FACTOR times the sign-in budget."""
+    _portal_token(tid)
+    ratelimit._reset()
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
+    try:
+        codes = [portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip=f"198.51.100.{i}"))
+                 .status_code for i in range(1, ratelimit.PORTAL_FACTOR + 2)]
+        assert codes == [401] * ratelimit.PORTAL_FACTOR + [429]
+    finally:
+        ratelimit._reset()
+
+
 def test_rechecking_never_spends_the_sign_in_budget(portal, tid, monkeypatch):
     """Every admin's re-check comes from the one portal server: counted
     against the sign-in budget it would lock all of them out."""

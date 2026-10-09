@@ -41,6 +41,7 @@ from app.api.security import (
     get_staying_user,
     hash_password,
     is_password_hash,
+    portal_forwarded,
     presented_token,
     set_session_cookies,
     verify_password,
@@ -101,14 +102,15 @@ def _short_wait(db: Session):
         raise HTTPException(503, BUSY, headers={"Retry-After": "5"}) from None
 
 
-def _start_session(db: Session, request: Request, user: m.User,
-                   app: m.SessionApp) -> tuple[m.User, str, m.AuthSession]:
-    """The session of a checked sign-in: the person lock first, then the
-    account read again under it - a reset, a disabling or a removal written
-    while the password was being checked (~180 ms) refuses this sign-in like
-    a wrong password. Else a sign-in that checked the OLD password would
-    outlive the reset that ended every other session (review FX1). Returns
-    the account as it is now (a new role applies at once)."""
+def _start_session(db: Session, user: m.User, app: m.SessionApp, *, ip: str | None,
+                   ua: str | None) -> tuple[m.User, str, m.AuthSession]:
+    """The session of a checked sign-in, signed in from `ip` with browser `ua`:
+    the person lock first, then the account read again under it - a reset, a
+    disabling or a removal written while the password was being checked
+    (~180 ms) refuses this sign-in like a wrong password. Else a sign-in that
+    checked the OLD password would outlive the reset that ended every other
+    session (review FX1). Returns the account as it is now (a new role applies
+    at once)."""
     checked = user.password_hash
     with _short_wait(db):
         sessions.lock_person(db, user.id)
@@ -116,8 +118,7 @@ def _start_session(db: Session, request: Request, user: m.User,
                          .execution_options(populate_existing=True)).scalar_one_or_none()
         if now is None or now.status != m.UserStatus.active or now.password_hash != checked:
             raise HTTPException(401, "incorrect email or password")     # get_db rolls the lock back
-        token, session = sessions.issue(db, now.id, app, ip=client_ip(request),
-                                        ua=request.headers.get("user-agent"))
+        token, session = sessions.issue(db, now.id, app, ip=ip, ua=ua)
     return now, token, session
 
 
@@ -125,8 +126,9 @@ def _start_session(db: Session, request: Request, user: m.User,
 def login(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends(),
           db: Session = Depends(get_db)):
     """OAuth2 password form - the console's sign-in."""
-    user, token, session = _start_session(db, request, _check_password(db, form),
-                                          m.SessionApp.console)
+    user, token, session = _start_session(db, _check_password(db, form), m.SessionApp.console,
+                                          ip=client_ip(request),
+                                          ua=request.headers.get("user-agent"))
     db.commit()
     set_session_cookies(response, token, session)
     return _profile(user.role, user.tenant_id, user.email, user.department_scope, session)
@@ -193,9 +195,14 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     """The portal's admin sign-in: the same check (and answer, and cost) as
     /login, then a PORTAL ADMIN session - never a console one, so it never
     signs anyone out of the console. Its token is in the answer for the
-    portal server to keep; no cookie is set."""
-    user, token, session = _start_session(db, request, _check_password(db, form),
-                                          m.SessionApp.portal_admin)
+    portal server to keep; no cookie is set. The session records the admin's
+    own address and browser when the organisation's portal forwards them
+    (security.portal_forwarded - review S5); else the caller's."""
+    user = _check_password(db, form)
+    forwarded = portal_forwarded(request.headers, db)
+    ip, ua = ((forwarded[0], forwarded[1]) if forwarded
+              else (client_ip(request), request.headers.get("user-agent")))
+    user, token, session = _start_session(db, user, m.SessionApp.portal_admin, ip=ip, ua=ua)
     db.commit()
     return {**_portal_answer(user.id, user.role, user.tenant_id, user.email,
                              user.department_scope, session), "session_token": token}

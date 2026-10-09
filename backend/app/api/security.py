@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import os
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from typing import Optional
@@ -144,6 +145,42 @@ def csrf_value(session_id: str) -> str:
 
 def client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
+
+
+# The portal's admin sign-in (/auth/verify) comes from the portal SERVER, so
+# its own address and browser say nothing about the admin (review S5). The
+# portal forwards the admin's, and proves it is the organisation's portal
+# with that organisation's portal service token.
+PORTAL_TOKEN_HEADER = "X-Portal-Token"
+PORTAL_TENANT_HEADER = "X-Portal-Tenant"
+PORTAL_CLIENT_IP_HEADER = "X-Portal-Client-IP"
+PORTAL_CLIENT_UA_HEADER = "X-Portal-Client-UA"
+
+
+def portal_forwarded(headers, db: Session) -> tuple[str, str | None, str] | None:
+    """(the admin's address, their browser's User-Agent, the organisation)
+    as the portal forwards them with a sign-in - or None, and then the
+    caller's own count: only a request carrying the organisation's own portal
+    service token may name them (anyone can call /verify), with a real IP
+    address. The token is compared as bytes (any header value, non-ASCII
+    included, is simply no match)."""
+    from app.crypto import CryptoError
+    token, tenant_id = headers.get(PORTAL_TOKEN_HEADER), headers.get(PORTAL_TENANT_HEADER)
+    if not token or not tenant_id:
+        return None
+    try:
+        ip = str(ipaddress.ip_address((headers.get(PORTAL_CLIENT_IP_HEADER) or "").strip()))
+    except ValueError:
+        return None
+    try:
+        tenant = db.get(m.Tenant, tenant_id)
+        stored = tenant.portal_service_token if tenant is not None else None
+    except CryptoError:                  # unreadable under this key: no proof
+        return None
+    if not stored or not hmac.compare_digest(token.encode("utf-8", "surrogateescape"),
+                                             stored.encode("utf-8")):
+        return None
+    return ip, (headers.get(PORTAL_CLIENT_UA_HEADER) or "")[:512] or None, tenant_id
 
 
 def set_session_cookies(response: Response, token: str, session: m.AuthSession) -> None:
