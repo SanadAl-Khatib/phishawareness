@@ -186,6 +186,13 @@ def where_signed_in(db: Session, ended: m.AuthSession | None) -> dict | None:
             "network": newer.ip_prefix}
 
 
+def touch_due(row: m.AuthSession, now: datetime | None = None) -> bool:
+    """Whether the session's last-seen time is due to be written (it is
+    written at most once per TOUCH_EVERY). After a request that counted as
+    activity it is not - unless that write failed."""
+    return (now or _now()) - as_utc(row.last_seen_at) >= TOUCH_EVERY
+
+
 def touch(db: Session, row: m.AuthSession, *, now: datetime | None = None) -> bool:
     """Note a request on the session - at most once per TOUCH_EVERY - on the
     request's own connection, committed at once (base.side_write: no second
@@ -196,7 +203,7 @@ def touch(db: Session, row: m.AuthSession, *, now: datetime | None = None) -> bo
     waiting and logging while a long import holds the lock)."""
     from app.db import base
     now = now or _now()
-    if now - as_utc(row.last_seen_at) < TOUCH_EVERY:
+    if not touch_due(row, now):
         return False
     failed = _touch_failed.get(row.id)
     if failed is not None and now - failed < TOUCH_RETRY:

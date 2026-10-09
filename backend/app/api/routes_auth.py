@@ -171,7 +171,11 @@ def current_session(user: CurrentUser = Depends(get_session_user)):
 @router.post("/session/keepalive")
 def keepalive(user: CurrentUser = Depends(get_current_user)):
     """"Still there?" - yes: the request counts as activity (the idle half
-    hour starts again); the 8-hour end stays where it is."""
+    hour starts again); the 8-hour end stays where it is. When that could not
+    be written (the database busy) it says so - a 503, never a 200 with the
+    old idle end that would let "Stay signed in" seem to work (review FX9)."""
+    if sessions.touch_due(user.session):
+        raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
     return _session_answer(user)
 
 

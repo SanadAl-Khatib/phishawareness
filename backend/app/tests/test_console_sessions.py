@@ -437,3 +437,28 @@ def test_the_portal_admins_sign_out_while_busy_says_so_and_keeps_the_session(cli
     assert client.get("/api/v1/auth/portal-session", headers=bearer).status_code == 200
     assert client.post("/api/v1/auth/portal-session/logout", headers=bearer).status_code == 200
     assert client.get("/api/v1/auth/portal-session", headers=bearer).status_code == 401
+
+
+def test_staying_signed_in_that_could_not_be_written_says_busy_not_ok(client, tid, clock, long_writer):
+    """Review FX9: keepalive answered 200 with the OLD idle_until when the
+    last-seen time could not be written - "Stay signed in" seemed to work and
+    the session still ended at the old time. Now: the busy 503 (the console
+    asks once more after Retry-After, then says so)."""
+    hold, release = long_writer
+    r = _sign_in(client, make_user(tid, "operator"))
+    csrf = {"X-CSRF-Token": r.cookies["pa_csrf"]}
+    start = clock[0]
+    clock[0] += timedelta(minutes=28)
+    hold()
+    try:
+        same_browser = TestClient(app, raise_server_exceptions=False, cookies=client.cookies)
+        busy = same_browser.post(KEEPALIVE, headers=csrf)
+    finally:
+        release()
+    assert (busy.status_code, busy.json()["detail"]) == (503, "The server is busy - try again in a moment.")
+    assert busy.headers["Retry-After"] == "5"
+    clock[0] += sessions.TOUCH_RETRY                       # past the back-off
+    kept = client.post(KEEPALIVE, headers=csrf)
+    assert kept.status_code == 200
+    assert kept.json()["idle_until"] == (clock[0] + timedelta(minutes=30)).isoformat()
+    assert kept.json()["idle_until"] > (start + timedelta(minutes=30)).isoformat()
