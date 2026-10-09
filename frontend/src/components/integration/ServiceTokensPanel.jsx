@@ -16,6 +16,7 @@ export const SCOPES = [
 const SCOPE_NAMES = Object.fromEntries(SCOPES.map(([id, name]) => [id, name]));
 const MAX_DAYS = 365;
 const blank = { name: "", scopes: [], days: String(MAX_DAYS) };
+const BLOCKED = "Copying was blocked - the token is selected: press Ctrl+C (or Cmd+C).";
 
 function status(t) {
   if (t.revoked_at) return "Revoked";
@@ -77,12 +78,17 @@ export default function ServiceTokensPanel({ tenantId }) {
     } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
   }
 
+  // Both outcomes are SAID (the status region), not only shown: a screen reader
+  // seldom announces a button's new name, and a person who missed "blocked"
+  // could press Done and lose the token (review FX7).
   async function copy() {
     try {
       await navigator.clipboard.writeText(made.token);
       setCopied("yes");
+      setSaid("Copied to the clipboard. Keep it safe - you will not see it again.");
     } catch {
       setCopied("blocked");
+      setSaid(BLOCKED);
       tokenField.current?.focus();      // which selects it (onFocus) for a copy by hand
     }
   }
@@ -168,13 +174,12 @@ export default function ServiceTokensPanel({ tenantId }) {
           <label htmlFor="token-new" className="int-label">New service token</label>
           <div className="int-reveal">
             <input id="token-new" ref={tokenField} className="input mono" readOnly value={made.token}
+                   aria-describedby={copied === "blocked" ? "token-blocked" : undefined}
                    onFocus={(e) => e.target.select()} />
             <button className="btn-ghost btn-sm" onClick={copy}>{copied === "yes" ? "Copied" : "Copy"}</button>
             <button className="btn btn-xs" onClick={done}>Done</button>
           </div>
-          {copied === "blocked" && (
-            <div className="faint">Copying was blocked - the token is selected: press Ctrl+C (or Cmd+C).</div>
-          )}
+          {copied === "blocked" && <div className="faint" id="token-blocked">{BLOCKED}</div>}
           <div className="faint">
             A script sends it with every request: <code>Authorization: Bearer &lt;token&gt;</code>.
           </div>

@@ -198,6 +198,9 @@ describe("the token shown once", () => {
     await user.click(screen.getByRole("button", { name: "Copy" }));
     expect(await navigator.clipboard.readText()).toBe(SECRET);
     expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+    // said, not only shown on the button (review FX7: a screen reader hears a name change rarely)
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Copied to the clipboard. Keep it safe - you will not see it again.");
   });
 
   test("a blocked clipboard: the token is selected to copy by hand", async () => {
@@ -206,9 +209,15 @@ describe("the token shown once", () => {
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
     field.setSelectionRange(0, 0);
     await user.click(screen.getByRole("button", { name: "Copy" }));
-    expect(await screen.findByText("Copying was blocked - the token is selected: press Ctrl+C (or Cmd+C).")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Copy" })).toBeInTheDocument();
+    expect(field.closest(".token-once")).toHaveTextContent(
+      "Copying was blocked - the token is selected: press Ctrl+C (or Cmd+C).");
     expect(field).toHaveFocus();
     expect([field.selectionStart, field.selectionEnd]).toEqual([0, SECRET.length]);
+    // said, and part of the field's own description (review FX7: else Done loses the token)
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Copying was blocked - the token is selected: press Ctrl+C (or Cmd+C).");
+    expect(field).toHaveAccessibleDescription(/Copying was blocked/);
   });
 
   test("Done forgets it - it is gone from the page - and the focus goes back to New token", async () => {
