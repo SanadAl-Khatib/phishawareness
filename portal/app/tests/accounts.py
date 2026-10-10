@@ -66,7 +66,7 @@ def admin_sign_in(client, email: str = "ops@acme.test") -> dict:
     "session": the portal admin session's token, from its httpOnly cookie;
     the cookies are set on `client`."""
     from app.security import ADMIN_SESSION_COOKIE, cookie_name
-    r = client.post("/api/portal/admin/auth/login", json={"email": email, "password": "x"})
+    r = client.post("/api/portal/admin/auth/login", json={"email": email, "password": "x", "code": "123456"})
     assert r.status_code == 200, r.text
     return {**r.json(), "session": r.cookies[cookie_name(ADMIN_SESSION_COOKIE)]}
 

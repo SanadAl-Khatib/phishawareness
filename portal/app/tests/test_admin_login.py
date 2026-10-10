@@ -20,7 +20,7 @@ from app.config import settings
 from app.tests.conftest import set_setting
 
 LOGIN = "/api/portal/admin/auth/login"
-CREDS = {"email": "admin@acme.test", "password": "x"}
+CREDS = {"email": "admin@acme.test", "password": "x", "code": "123456"}
 
 
 def _setting(field):
@@ -125,7 +125,7 @@ def test_wrong_password_is_a_generic_401(client, monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda *a, **k: _Resp(401, {"detail": "nope"}))
     r = client.post(LOGIN, json=CREDS)
     assert r.status_code == 401
-    assert r.json()["detail"] == "incorrect email or password"
+    assert r.json()["detail"] == "incorrect email, password or code"
 
 
 def test_malformed_backend_reply_mints_no_token(client, monkeypatch):

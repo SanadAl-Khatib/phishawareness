@@ -53,6 +53,8 @@ class FakePA:
         self.reachable = True
         self.verified, self.checks, self.logouts, self.forwarded = [], [], [], []
         self.login_bases, self.told = [], []         # where it was asked / (base, token) told
+        self.codes = []                              # the second step each sign-in carried
+        self.refuse = None                           # an exception the next sign-ins get
         self.last_token = None
 
     def _new(self, email, full_name, department, job_title):
@@ -98,11 +100,14 @@ class FakePA:
         return {"ok": True, "employees": len(self.emps)}
 
     def login_verify(self, base, email, password, verify=True, *, client_ip=None,
-                     user_agent=None, service=None):
+                     user_agent=None, service=None, code=""):
         """The backend's /auth/verify answer (Phase 6a-1): by default an
         organisation admin of T1 (operators may not configure the portal -
         H6), with a new portal admin session token each time."""
         import secrets
+        self.codes.append(code)
+        if self.refuse is not None:
+            raise self.refuse
         token = "pas_" + secrets.token_urlsafe(32)
         who = {"user_id": "pa-" + email, "role": self.roles.get(email, "org_admin"),
                "tenant_id": self.tenants.get(email, "T1"), "email": email,

@@ -90,7 +90,8 @@ const App = (() => {
   // focused (review RF12). The words are ours, in English: the browser's own
   // message is in the browser's language inside a lang=en page (re-review A4).
   function problemWith(f){
-    if(f.validity.valueMissing) return f.dataset.missing || 'Fill in this field.';
+    // only spaces in a field that must hold something is "missing" too
+    if(f.validity.valueMissing || (f.required && !f.value.trim())) return f.dataset.missing || 'Fill in this field.';
     if(f.validity.typeMismatch && f.type==='email') return 'Enter an address like name@company.com.';
     return 'Check this field.';
   }
@@ -819,6 +820,9 @@ const Adm = (() => {
         <p class="small field-error" id="ae-error"></p>
         <label for="ap">Password</label><input id="ap" type="password" autocomplete="current-password" required data-missing="Enter your password." aria-describedby="ap-error">
         <p class="small field-error" id="ap-error"></p>
+        <label for="ac">Code from your authenticator app</label><input id="ac" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required pattern=".*[^ ].*" data-missing="Enter the code from your authenticator app." aria-describedby="ac-hint ac-error">
+        <p class="muted small" id="ac-hint">The six digits it shows now - or one of your recovery codes. Two-step sign-in is set up in the PhishAwareness console.</p>
+        <p class="small field-error" id="ac-error"></p>
         <div class="spacer"></div>
         <button type="submit" class="primary" style="width:100%">Sign in</button></form>
         <p class="small center" style="margin-top:14px"><button type="button" class="linkish" data-n="${NONCE}" data-act="App.landing">Back to the start page</button></p>
@@ -829,10 +833,11 @@ const Adm = (() => {
   async function doLogin(){
     App.say('Signing in...');
     try{
-      // email + password only: which PhishAwareness verifies them is the
-      // portal's own server-side setting, never something the browser picks
+      // email, password and the second step (the authenticator's code or a
+      // recovery code): which PhishAwareness verifies them is the portal's own
+      // server-side setting, never something the browser picks
       const d=await App.api('/api/portal/admin/auth/login',{method:'POST',body:{
-        email:$id('ae').value.trim(), password:$id('ap').value}});
+        email:$id('ae').value.trim(), password:$id('ap').value, code:$id('ac').value.trim()}});
       App.say('');
       App.bind('admin', {...d.admin, signed_in_until:d.signed_in_until});
       if(await home()!==false){ App.focusHeading(); App.say('Signed in.'); }

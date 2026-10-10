@@ -68,6 +68,12 @@ class PAUnavailable(PAError):
     the unauthenticated admin login, which must not echo internal detail."""
 
 
+class PASetUpFirst(PAError):
+    """PhishAwareness knows the account and its password, but two-step
+    sign-in is not set up for it yet - that is done in the console (Phase
+    6b). Only a right password is told so."""
+
+
 class PASessionEnded(PAError):
     """PhishAwareness says the administrator's portal session there has
     ended: `code` says why (its 401's code), `where` the newer sign-in."""
@@ -127,7 +133,7 @@ def forwarded_client(service: PAConn | None, client_ip: str | None,
 
 def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
                  client_ip: str | None = None, user_agent: str | None = None,
-                 service: PAConn | None = None) -> dict:
+                 service: PAConn | None = None, code: str = "") -> dict:
     """Verify a human admin's PhishAwareness credentials (delegated login).
     This is unrelated to the service token above: it's a check against
     PhishAwareness's /auth/verify, used only to authenticate an admin into
@@ -139,22 +145,29 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
     admin session (Phase 6a-2) - an answer without them is unusable. The
     password is never persisted. With `service` (this portal's connection),
     the admin's own address and browser go along (forwarded_client).
+    `code` is what the admin typed as their second step - the authenticator
+    app's code or a recovery code (Phase 6b): PhishAwareness checks it with
+    the password, in this one call; the portal never judges a code.
 
     `base_url` must come from server-side configuration, never from the
     request (audit C1). Failures are logged here in full and raised with
     generic messages (audit M10): the caller is anonymous, and echoing the
     address or the connection error would turn the login into a network
-    probe. Raises PAError for rejected credentials, PAUnavailable otherwise."""
+    probe. Raises PAError for a rejected sign-in (whichever of the three was
+    wrong), PASetUpFirst when the account has no two-step sign-in yet,
+    PAUnavailable otherwise."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/verify"
     try:
-        r = httpx.post(url, data={"username": email, "password": password},
+        r = httpx.post(url, data={"username": email, "password": password, "code": code},
                        headers=forwarded_client(service, client_ip, user_agent),
                        timeout=10.0, verify=verify_tls)
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         log.warning("admin login: PhishAwareness unreachable at %s: %s", url, e)
         raise PAUnavailable("PhishAwareness is unavailable") from e
+    if r.status_code == 403 and _says(r, "set_up_first"):
+        raise PASetUpFirst("two-step sign-in is not set up")
     if r.status_code in (400, 401, 403, 422):
-        raise PAError("incorrect email or password")
+        raise PAError("incorrect email, password or code")
     if r.status_code != 200:
         log.warning("admin login: PhishAwareness at %s answered HTTP %s",
                     url, r.status_code)
@@ -169,6 +182,15 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
         log.warning("admin login: unexpected reply shape from %s", url)
         raise PAUnavailable("PhishAwareness is unavailable")
     return info
+
+
+def _says(r, code: str) -> bool:
+    """Does this refusal's JSON body carry `code`?"""
+    try:
+        body = r.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("code") == code
 
 
 def _filled(value) -> bool:

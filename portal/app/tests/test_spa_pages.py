@@ -291,7 +291,8 @@ def test_field_problems_are_our_own_english_sentences():
     says little ("Please fill out this field.")."""
     assert "validationMessage" not in APP_JS
     helper = _plain_function("problemWith")
-    assert "if(f.validity.valueMissing) return f.dataset.missing || 'Fill in this field.';" in helper
+    assert ("if(f.validity.valueMissing || (f.required && !f.value.trim())) "
+            "return f.dataset.missing || 'Fill in this field.';") in helper
     assert "'Enter an address like name@company.com.'" in helper
     assert "say(problemWith(first), 'alert');" in _plain_function("checkFields")
     for field, text in (("${id}", "Enter your work email."), ("lp", "Enter your password."),

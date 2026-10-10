@@ -1,0 +1,103 @@
+"""The portal's admin sign-in carries the second step (Phase 6b step 6;
+decision "2FA"). Administrators are PhishAwareness accounts: the portal sends
+the address, the password AND the code of the admin's authenticator app (or a
+recovery code) to PhishAwareness in one call (/auth/verify), which checks all
+three - the portal never judges a code itself. An account that has not set
+two-step sign-in up yet does that in the console; the portal says so.
+"""
+import httpx
+import pytest
+
+from app import db as dbm
+from app import models as m
+from app import pa_client as pa
+
+LOGIN = "/api/portal/admin/auth/login"
+WHO = {"email": "ops@acme.test", "password": "x"}
+
+
+def _sessions():
+    with dbm.SessionLocal() as db:
+        return db.query(m.PortalSession).filter_by(kind="admin").count()
+
+
+# --- the route ----------------------------------------------------------------------
+def test_the_code_goes_to_phishawareness_with_the_password_as_typed(client, fake_pa):
+    r = client.post(LOGIN, json={**WHO, "code": " 123 456 "})
+    assert r.status_code == 200, r.text
+    assert fake_pa.codes == [" 123 456 "]                # PhishAwareness reads it, not the portal
+    r = client.post(LOGIN, json={**WHO, "code": "abcd-efgh-jklm-npqr"})     # a recovery code
+    assert r.status_code == 200 and fake_pa.codes[-1] == "abcd-efgh-jklm-npqr"
+
+
+@pytest.mark.parametrize("body", [WHO, {**WHO, "code": ""}, {**WHO, "code": "1" * 65},
+                                  {**WHO, "code": None}])
+def test_a_sign_in_without_a_usable_code_is_not_even_asked(client, fake_pa, body):
+    r = client.post(LOGIN, json=body)
+    assert r.status_code == 422
+    assert fake_pa.codes == [] and _sessions() == 0
+
+
+def test_whatever_is_wrong_the_answer_names_all_three(client, fake_pa):
+    fake_pa.refuse = pa.PAError("incorrect email, password or code")
+    r = client.post(LOGIN, json={**WHO, "code": "123456"})
+    assert (r.status_code, r.json()) == (401, {"detail": "incorrect email, password or code"})
+    assert _sessions() == 0 and "set-cookie" not in r.headers
+
+
+def test_an_account_without_two_step_sign_in_is_sent_to_the_console(client, fake_pa):
+    fake_pa.refuse = pa.PASetUpFirst("two-step sign-in is not set up")
+    r = client.post(LOGIN, json={**WHO, "code": "123456"})
+    assert (r.status_code, r.json()) == (403, {
+        "detail": "This account has not set up two-step sign-in yet. Sign in to the "
+                  "PhishAwareness console once to set it up, then sign in here."})
+    assert _sessions() == 0 and "set-cookie" not in r.headers
+    assert fake_pa.logouts == []                         # there is no session there to end
+
+
+# --- the call to PhishAwareness -------------------------------------------------------
+class _Answer:
+    def __init__(self, status_code, body):
+        self.status_code, self._body = status_code, body
+
+    def json(self):
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+def _answering(monkeypatch, status_code, body):
+    sent = {}
+
+    def post(url, data=None, headers=None, timeout=None, verify=None):
+        sent.update(url=url, data=data)
+        return _Answer(status_code, body)
+    monkeypatch.setattr(httpx, "post", post)
+    return sent
+
+
+def test_the_code_is_a_field_of_the_verify_form(monkeypatch):
+    sent = _answering(monkeypatch, 200, {"role": "org_admin", "tenant_id": "T1", "user_id": "U1",
+                                         "session_token": "pas_" + "s" * 43})
+    pa.login_verify("https://pa.example", "ops@acme.test", "hunter2", code="123456")
+    assert sent == {"url": "https://pa.example/api/v1/auth/verify",
+                    "data": {"username": "ops@acme.test", "password": "hunter2", "code": "123456"}}
+
+
+def test_not_set_up_is_told_apart_from_a_refusal(monkeypatch):
+    _answering(monkeypatch, 403, {"detail": "This account has not set up two-step sign-in yet.",
+                                  "code": "set_up_first"})
+    with pytest.raises(pa.PASetUpFirst):
+        pa.login_verify("https://pa.example", "ops@acme.test", "hunter2", code="123456")
+
+
+@pytest.mark.parametrize("status_code, body", [
+    (401, {"detail": "incorrect email, password or code"}),
+    (403, {"detail": "not allowed"}), (403, {"detail": "x", "code": "something_else"}),
+    (403, ValueError("not JSON")), (403, ["set_up_first"]), (401, {"code": "set_up_first"})])
+def test_every_other_refusal_is_the_one_refusal(monkeypatch, status_code, body):
+    _answering(monkeypatch, status_code, body)
+    with pytest.raises(pa.PAError) as refused:
+        pa.login_verify("https://pa.example", "ops@acme.test", "hunter2", code="123456")
+    assert type(refused.value) is pa.PAError
+    assert str(refused.value) == "incorrect email, password or code"

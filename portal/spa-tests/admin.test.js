@@ -33,6 +33,7 @@ async function signIn(routes = {}) {
   await wait(200);
   document.getElementById("ae").value = BOSS.email;
   document.getElementById("ap").value = "correct horse battery staple";
+  document.getElementById("ac").value = " 123 456 ";
   document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
   await wait(200);
 }
@@ -66,4 +67,62 @@ test("the tab is bound to exactly the account the sign-in names (review CR-L6)",
   await signIn();
   expect(page.App.state.admin).toStrictEqual(BOSS);
   expect(document.getElementById("who").textContent).toBe("boss@acme.test");
+});
+
+// --- the second step (Phase 6b): PhishAwareness checks the code with the password
+async function adminForm(answer) {
+  server = portalServer({
+    [ADM_SESSION]: { status: 401, body: { detail: "You are signed out.", code: "signed_out" } },
+    [LOGIN]: answer });
+  page = loadPortal();
+  page.App.boot();
+  page.App.enter("admin");
+  await wait(200);
+}
+async function submit(values) {
+  for (const [id, value] of Object.entries(values)) document.getElementById(id).value = value;
+  document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+  await wait(200);
+}
+
+test("the sign-in sends the code with the address and the password", async () => {
+  await signIn();
+  expect(server.sent(LOGIN).map((r) => r.json())).toEqual([
+    { email: BOSS.email, password: "correct horse battery staple", code: "123 456" }]);
+});
+
+test("the code has a field of its own: named, hinted, filled in by the phone, no numbers-only keyboard", async () => {
+  await adminForm({ status: 401, body: { detail: "incorrect email, password or code" } });
+  const code = document.getElementById("ac");
+  expect(document.querySelector('label[for="ac"]').textContent).toBe("Code from your authenticator app");
+  expect(code.getAttribute("autocomplete")).toBe("one-time-code");
+  expect(code.type).toBe("text");                       // a recovery code has letters
+  expect(code.hasAttribute("inputmode")).toBe(false);
+  expect(code.getAttribute("aria-describedby")).toBe("ac-hint ac-error");
+  expect(region("ac-hint")).toContain("recovery codes");
+  expect(region("ac-hint")).toContain("PhishAwareness console");
+});
+
+test("without a code nothing is sent and the field says what is missing", async () => {
+  await adminForm({ status: 401, body: { detail: "incorrect email, password or code" } });
+  await submit({ ae: BOSS.email, ap: "correct horse battery staple", ac: "   " });
+  expect(server.sent(LOGIN)).toEqual([]);
+  expect(region("ac-error")).toBe("Enter the code from your authenticator app.");
+  expect(document.activeElement).toBe(document.getElementById("ac"));
+});
+
+test("a refusal is said as the server says it - a wrong code like a wrong password", async () => {
+  await adminForm({ status: 401, body: { detail: "incorrect email, password or code" } });
+  await submit({ ae: BOSS.email, ap: "x", ac: "000000" });
+  expect(region("oops")).toBe("incorrect email, password or code");
+  expect(document.getElementById("ae")).not.toBeNull();   // still the sign-in form
+});
+
+test("an account without two-step sign-in is told where to set it up", async () => {
+  const where = "This account has not set up two-step sign-in yet. Sign in to the " +
+    "PhishAwareness console once to set it up, then sign in here.";
+  await adminForm({ status: 403, body: { detail: where } });
+  await submit({ ae: BOSS.email, ap: "x", ac: "123456" });
+  expect(region("oops")).toBe(where);
+  expect(document.getElementById("ac")).not.toBeNull();
 });

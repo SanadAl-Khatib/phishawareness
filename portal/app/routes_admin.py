@@ -69,11 +69,14 @@ def _http_url_or_none(v):
 
 
 class AdminLoginIn(BaseModel):
-    """Email + password only. Which PhishAwareness vouches for the admin is
-    never taken from the request (audit C1): a caller who could choose it
-    could point it at a server that simply answers "super_admin"."""
+    """Email, password and the second step - the code of the admin's
+    authenticator app, or a recovery code (Phase 6b): PhishAwareness checks
+    all three. Which PhishAwareness vouches for the admin is never taken
+    from the request (audit C1): a caller who could choose it could point
+    it at a server that simply answers "super_admin"."""
     email: str
     password: str
+    code: str = Field(min_length=1, max_length=64)
 
 
 def _bound_tenant(s: m.Setting) -> str | None:
@@ -82,6 +85,9 @@ def _bound_tenant(s: m.Setting) -> str | None:
     return (s.pa_tenant_id or settings.PA_TENANT_ID or "").strip() or None
 
 
+REFUSED = "incorrect email, password or code"
+SET_UP_FIRST = ("This account has not set up two-step sign-in yet. Sign in to the "
+                "PhishAwareness console once to set it up, then sign in here.")
 _REFUSED = {"role": "this PhishAwareness account is not an admin/operator",
             "no_organisation": "this PhishAwareness account has no organisation",
             "other_organisation": "this PhishAwareness account belongs to a different "
@@ -114,8 +120,8 @@ def _tell_phishawareness(base: str, token: str | None, why: str) -> None:
 @router.post("/auth/login")
 def admin_login(body: AdminLoginIn, request: Request, response: Response,
                 db: Session = Depends(get_db)):
-    """PhishAwareness checks the password (/auth/verify) and starts a portal
-    admin session there; its token stays on this server, the browser gets
+    """PhishAwareness checks the password and the code (/auth/verify) and
+    starts a portal admin session there; its token stays on this server, the browser gets
     this portal's own session cookie (Gate 1 Q5 A)."""
     s = rem.ensure_setting(db)
     # Server-side configuration only - the Settings screen or PA_BASE_URL.
@@ -130,12 +136,14 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
         info = pa.login_verify(base, email, body.password, settings.PA_VERIFY_TLS,
                                client_ip=client_ip(request),
                                user_agent=request.headers.get("user-agent"),
-                               service=service)
+                               service=service, code=body.code)
     # `from None`: the internal cause is logged in pa_client, never chained here
     except pa.PAUnavailable:
         raise HTTPException(503, "PhishAwareness is unavailable - try again shortly") from None
+    except pa.PASetUpFirst:
+        raise HTTPException(403, SET_UP_FIRST) from None
     except pa.PAError:
-        raise HTTPException(401, "incorrect email or password") from None
+        raise HTTPException(401, REFUSED) from None
     backend_token = info["session_token"]
 
     # The portal serves exactly one PhishAwareness tenant. A super_admin is

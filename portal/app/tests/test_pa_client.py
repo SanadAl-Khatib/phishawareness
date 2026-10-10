@@ -103,7 +103,7 @@ def test_login_verify_unaffected_by_service_token_change(monkeypatch):
     out = pa.login_verify("https://pa.example", "admin@acme.test", "hunter2")
     assert out["role"] == "operator"
     assert captured["url"] == "https://pa.example/api/v1/auth/verify"
-    assert captured["data"] == {"username": "admin@acme.test", "password": "hunter2"}
+    assert captured["data"] == {"username": "admin@acme.test", "password": "hunter2", "code": ""}
 
 
 @pytest.mark.parametrize("status,body,on_roster", [

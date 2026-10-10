@@ -78,7 +78,7 @@ def _cookie_lines(response) -> dict:
 
 # --- signing in -----------------------------------------------------------------
 def test_signing_in_keeps_the_backend_session_on_the_server(client, fake_pa, file_db):
-    r = client.post(LOGIN, json={"email": "ops@acme.test", "password": "x"})
+    r = client.post(LOGIN, json={"email": "ops@acme.test", "password": "x", "code": "123456"})
     assert r.status_code == 200, r.text
     backend_token = fake_pa.last_token
     cookies = _cookie_lines(r)
@@ -104,7 +104,7 @@ def test_the_admins_own_address_and_browser_go_to_phishawareness(fake_pa):
     """Review S5: the backend's session and rate budget are the admin's, not
     the portal server's."""
     TestClient(app, headers={"user-agent": FIREFOX}).post(
-        LOGIN, json={"email": "ops@acme.test", "password": "x"})
+        LOGIN, json={"email": "ops@acme.test", "password": "x", "code": "123456"})
     assert fake_pa.verified[-1] == ("ops@acme.test", "testclient", FIREFOX)
 
 
@@ -115,7 +115,7 @@ def test_the_portal_proves_it_is_the_organisations_own_when_it_forwards(fake_pa)
     every test green)."""
     set_setting(pa_service_token="svc-token-of-this-portal", pa_tenant_id="T1")
     TestClient(app, client=("198.51.100.7", 1), headers={"user-agent": FIREFOX}).post(
-        LOGIN, json={"email": "ops@acme.test", "password": "x"})
+        LOGIN, json={"email": "ops@acme.test", "password": "x", "code": "123456"})
     assert fake_pa.forwarded[-1] == {
         "X-Portal-Token": b"svc-token-of-this-portal", "X-Portal-Tenant": b"T1",
         "X-Portal-Client-IP": "198.51.100.7", "X-Portal-Client-UA": FIREFOX.encode("latin-1")}
@@ -171,7 +171,7 @@ def test_a_sign_in_the_portal_refuses_ends_the_backend_session_it_made(client, f
         fake_pa.roles["viewer@acme.test"] = "dept_viewer"
     else:
         fake_pa.tenants["viewer@acme.test"] = "T2"
-    r = client.post(LOGIN, json={"email": "viewer@acme.test", "password": "x"})
+    r = client.post(LOGIN, json={"email": "viewer@acme.test", "password": "x", "code": "123456"})
     assert r.status_code == 403 and not r.cookies
     assert fake_pa.logouts == [fake_pa.last_token]
 
@@ -191,7 +191,7 @@ def test_without_a_backend_session_there_is_no_portal_session(client, monkeypatc
         def json(self):
             return answer
     monkeypatch.setattr(httpx, "post", lambda *a, **k: Answer())
-    r = client.post(LOGIN, json={"email": "ops@acme.test", "password": "x"})
+    r = client.post(LOGIN, json={"email": "ops@acme.test", "password": "x", "code": "123456"})
     assert r.status_code == 503 and not r.cookies
 
 
@@ -213,7 +213,7 @@ def test_two_first_sign_ins_of_different_organisations_cannot_both_claim_the_por
             c.execute(text("UPDATE settings SET pa_tenant_id = 'T2' WHERE id = 'singleton'"))
         return lock(db, kind, subject)
     monkeypatch.setattr(sessions, "lock_subject", meanwhile)
-    r = client.post(LOGIN, json={"email": "ops@acme.test", "password": "x"})     # of T1
+    r = client.post(LOGIN, json={"email": "ops@acme.test", "password": "x", "code": "123456"})     # of T1
     assert r.status_code == 403 and "different organisation" in r.json()["detail"]
     assert fake_pa.logouts == [fake_pa.last_token]
     with file_db.connect() as c:
@@ -247,7 +247,7 @@ def test_a_sign_in_the_busy_database_refuses_ends_the_backend_session_it_made(
     holder = file_db.connect()
     holder.exec_driver_sql("BEGIN IMMEDIATE")
     try:
-        r = client.post(LOGIN, json={"email": "ops@acme.test", "password": "x"})
+        r = client.post(LOGIN, json={"email": "ops@acme.test", "password": "x", "code": "123456"})
     finally:
         holder.rollback()
         holder.close()
@@ -278,7 +278,7 @@ def test_a_sign_in_that_could_not_be_saved_ends_the_backend_session_it_made(
     monkeypatch.setattr(sessions, "issue", broken)
     monkeypatch.setattr(pa, "portal_logout", told)
     r = TestClient(app, raise_server_exceptions=False).post(
-        LOGIN, json={"email": "ops@acme.test", "password": "x"})
+        LOGIN, json={"email": "ops@acme.test", "password": "x", "code": "123456"})
     assert r.status_code == 500
     assert fake_pa.logouts == [fake_pa.last_token] and held == [0]
 
