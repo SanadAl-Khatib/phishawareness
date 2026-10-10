@@ -323,6 +323,22 @@ def revoke_all(db: Session, user_id: str, reason: str, *, app: m.SessionApp | No
     return result.rowcount
 
 
+def revoke_others(db: Session, user_id: str, keep_id: str, reason: str, *,
+                  now: datetime | None = None) -> int:
+    """End every session of `user_id` but `keep_id` - the one the person is
+    using right now - in the caller's transaction; returns how many. For a
+    change the person made themselves (a new authenticator): whoever else
+    is signed in to the account is out. The person's row is locked first."""
+    lock_person(db, user_id)
+    result = db.execute(
+        update(m.AuthSession)
+        .where(m.AuthSession.user_id == user_id, m.AuthSession.id != keep_id,
+               m.AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now or _now(), revoked_reason=reason)
+        .execution_options(synchronize_session=False))
+    return result.rowcount
+
+
 # --- where a session was signed in from (shown to its owner; Phase 7) ---------
 def ip_prefix(ip) -> str | None:
     """The network, never a place: the /24 of an IPv4 address, the /48 of an

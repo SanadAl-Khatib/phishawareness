@@ -26,15 +26,17 @@ def locked(refused: mfa.Locked) -> StepRefused:
                        until=refused.until.isoformat())
 
 
-def step_up(db: Session, user_id: str, code) -> StepRefused | None:
+def step_up(db: Session, user_id: str, code, *, recovery: bool = False) -> StepRefused | None:
     """Is `code` the code of `user_id`'s own authenticator right now? None
     when it is - and it is used up, like every code. Otherwise the refusal
     for the caller to raise AFTER committing: the miss is counted on that
     person's account. Never a 401 (the console takes that for an ended
-    session) and never a recovery code (those are for getting in; one typed
-    here is not used up)."""
+    session). A recovery code is no step-up (those are for getting in; one
+    typed here is not used up) - unless `recovery`: replacing a lost
+    authenticator, where a recovery code is all the person has (it is used
+    up like any)."""
     try:
-        mfa.check(db, user_id, code, recovery=False)
+        mfa.check(db, user_id, code, recovery=recovery)
     except mfa.Locked as refused:
         return locked(refused)
     except mfa.Refused:
@@ -49,6 +51,14 @@ def reset_notice(to: str, by: str) -> mailer.Mail:
         facts=[("Reset by", by),
                ("What happens now", "every sign-in of the account has ended; at your next "
                                     "sign-in you set it up again")])
+
+
+def changed_notice(to: str, headline: str, session) -> mailer.Mail:
+    """Tells an account what was changed on it, from which browser and network."""
+    return templates.security_notice(
+        to, headline=headline,
+        facts=[("Browser", session.ua_family or "unknown"),
+               ("Network", session.ip_prefix or "unknown")])
 
 
 def notify(mail: mailer.Mail | None) -> None:

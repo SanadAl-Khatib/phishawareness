@@ -682,6 +682,16 @@ class StepRefusedOut(BaseModel):
     until: Optional[datetime] = None         # locked: when codes are checked again
 
 
+class TwoStepState(BaseModel):
+    """The signed-in person's own two-step sign-in."""
+    recovery_codes_left: int
+
+
+class RecoveryCodesOut(BaseModel):
+    """Ten new recovery codes, shown this once."""
+    recovery_codes: list[str]
+
+
 class TwoStepReset(BaseModel):
     """The account whose two-step sign-in was reset."""
     reset: str
@@ -737,6 +747,21 @@ STEP_REFUSALS = {
     403: {"model": ErrorOut, "description": "The request does not carry this sign-in's CSRF value."},
     409: {"model": StepRefusedOut,
           "description": "No secret is waiting for this sign-in (`no_secret`) - ask for it first."},
+    429: {"model": StepRefusedOut,
+          "description": "Too many attempts from this address - or too many wrong codes for this "
+                         "account (`locked`, with `until`)."},
+    503: {"model": ErrorOut, "description": _REFUSALS[503]},
+}
+
+# a signed-in person changing their own two-step sign-in, behind a code (a step-up)
+STEP_UP_REFUSALS = {
+    **refusals(401),
+    403: {"model": StepRefusedOut,
+          "description": "The code is not right (`wrong_code`) - nothing changed, and you stay "
+                         "signed in. (A 403 without `code`: the request does not carry the "
+                         "session's CSRF value.)"},
+    409: {"model": StepRefusedOut,
+          "description": "No new authenticator is waiting to be confirmed (`no_secret`)."},
     429: {"model": StepRefusedOut,
           "description": "Too many attempts from this address - or too many wrong codes for this "
                          "account (`locked`, with `until`)."},

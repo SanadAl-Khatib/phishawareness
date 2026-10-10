@@ -43,6 +43,7 @@ from app.api.security import (
     clear_session_cookies,
     client_ip,
     csrf_value,
+    get_current_user,
     get_portal_admin,
     get_session_user,
     get_staying_user,
@@ -329,6 +330,87 @@ def totp_confirm(body: s.CodeIn, request: Request, response: Response,
     clear_pending_cookies(response)
     return {**_profile(user.role, user.tenant_id, user.email, user.department_scope, session),
             "recovery_codes": codes}
+
+
+# --- a signed-in person's own two-step sign-in (Phase 6b, Gate 1 Q3) -------------
+@router.get("/two-step", response_model=s.TwoStepState, responses=s.refusals(401))
+def two_step_state(user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    """How many recovery codes the signed-in person has left (whoever is
+    signed in has an authenticator - nobody signs in without)."""
+    return {"recovery_codes_left": mfa.recovery_codes_left(db, user.id)}
+
+
+def _own_change(db: Session, user: CurrentUser, action: str, headline: str) -> mailer.Mail:
+    """A change the person made to their own two-step sign-in: on the record,
+    and - once the caller has committed - a notice to the account."""
+    db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email, action=action))
+    return two_step.changed_notice(user.email, headline, user.session)
+
+
+@router.post("/two-step/recovery-codes", response_model=s.RecoveryCodesOut,
+             responses=s.STEP_UP_REFUSALS)
+def renew_recovery_codes(body: s.CodeIn, user: CurrentUser = Depends(get_current_user),
+                         db: Session = Depends(get_db)):
+    """Ten new recovery codes - the earlier ones stop working. `code`: the
+    code your authenticator shows now."""
+    codes = notice = None
+    with _short_wait(db):
+        refusal = two_step.step_up(db, user.id, body.code)
+        if refusal is None:
+            codes = mfa.new_recovery_codes(db, user.id)
+            notice = _own_change(db, user, "recovery_codes_renewed",
+                                 "New recovery codes were made for your account")
+    db.commit()                          # a counted miss stays counted
+    if refusal is not None:
+        raise refusal
+    two_step.notify(notice)
+    return {"recovery_codes": codes}
+
+
+@router.post("/two-step/replace/start", response_model=s.TwoStepSecret,
+             responses=s.STEP_UP_REFUSALS)
+def replace_start(body: s.CodeIn, user: CurrentUser = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    """A new phone, or a lost one: the secret for the NEW authenticator app,
+    waiting for this session until it is confirmed - the old one works until
+    then. `code`: the old authenticator's code, or - when it is gone - one of
+    your recovery codes (used up)."""
+    secret = None
+    with _short_wait(db):
+        refusal = two_step.step_up(db, user.id, body.code, recovery=True)
+        if refusal is None:
+            secret = mfa.begin(db, user.id, user.session.id, replace=True)
+    db.commit()
+    if refusal is not None:
+        raise refusal
+    address = totp.uri(secret, user.email)
+    return {"secret": totp.grouped(secret), "uri": address, "qr": qr.rows(address)}
+
+
+@router.post("/two-step/replace/confirm", response_model=s.RecoveryCodesOut,
+             responses=s.STEP_UP_REFUSALS)
+def replace_confirm(body: s.CodeIn, user: CurrentUser = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    """A code the NEW app made: it is the account's authenticator from now on.
+    The old one and the old recovery codes are gone (ten new ones are shown,
+    this once), and every other sign-in of the account ends - this one stays."""
+    refusal = codes = notice = None
+    with _short_wait(db):
+        try:
+            codes = mfa.confirm(db, user.id, user.session.id, body.code, replace=True)
+        except mfa.NotSetUp:
+            refusal = StepRefused(409, NO_SECRET, "no_secret")
+        except mfa.Refused:              # a code of the new secret only this session was shown:
+            refusal = StepRefused(403, two_step.WRONG_CODE, "wrong_code")     # no guess to count
+        else:
+            sessions.revoke_others(db, user.id, user.session.id, sessions.ACCESS_CHANGED)
+            notice = _own_change(db, user, "two_step_replaced",
+                                 "The authenticator app of your account was replaced")
+    db.commit()
+    if refusal is not None:
+        raise refusal
+    two_step.notify(notice)
+    return {"recovery_codes": codes}
 
 
 @router.post("/logout", responses=s.refusals(403, 503))

@@ -35,6 +35,8 @@ GROUPS = (("/api/v1/auth/login", "login", 1),
           ("/api/v1/auth/verify", "login", 1),
           # setting two-step sign-in up (the code step is under /auth/login/)
           ("/api/v1/auth/totp/", "login", 1),
+          # a signed-in person changing their own two-step sign-in (a code is typed)
+          ("/api/v1/auth/two-step/", "login", 1),
           ("/api/v1/setup", "login", 1),
           ("/api/v1/account/", "login", 1),
           ("/api/v1/integrations/beacon/", "beacon", 10),
