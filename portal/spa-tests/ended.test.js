@@ -3,7 +3,7 @@
 // came from) - and then this browser forgets that sign-in, or the same screen
 // with the previous user's details would come back at every visit for hours.
 import {
-  MIN, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait,
+  MIN, NETWORK, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait,
 } from "./harness.js";
 
 const T0 = Date.parse("2026-10-10T09:00:00Z");
@@ -39,6 +39,32 @@ async function start(kind, routes) {
   page.App.enter(kind);
   await wait(0);
 }
+
+// Review C2: a page load whose question got no usable answer - the sign-in
+// form replaced the reason within 100 ms; a signed-in user saw the form.
+describe("when the page cannot check whether it is signed in", () => {
+  test("it says so and offers to try again", async () => {
+    await start("employee", { [EMP_SESSION]: [
+      { status: 503, body: { detail: "The server is busy - try again in a moment." } }, session()],
+      ...employeePages() });
+    await wait(200);
+    expect(document.querySelector("h2").textContent).toBe("Your sign-in could not be checked");
+    expect(region("oops")).toBe("The server is busy - try again in a moment.");
+    expect(document.activeElement.textContent).toBe("Your sign-in could not be checked");
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again").click();
+    await wait(200);
+    expect(document.querySelector("h2").textContent).toBe("My training dashboard");
+  });
+
+  test("no answer at all: in words, and the way to the sign-in form", async () => {
+    await start("admin", { [ADM_SESSION]: NETWORK });
+    await wait(200);
+    expect(region("oops")).toBe("The portal did not answer.");
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "Sign in").click();
+    await wait(0);
+    expect(document.querySelector("h2").textContent).toBe("Administrator sign in");
+  });
+});
 
 describe("after saying why, the browser forgets that sign-in (review CR-L5)", () => {
   test("an employee's: ?ended=1 with this page's CSRF value, not as the tab's account", async () => {

@@ -360,12 +360,27 @@ const App = (() => {
       if(e.status===401 && e.code && e.code!=='signed_out'){
         ended(mode,{detail:e.message, code:e.code, where:e.where}); return;
       }
-      if(e.status!==401){ say(e.message,'alert'); }
+      if(e.status!==401){ notChecked(mode, e); return; }
     }
     if(!s){ if(mode==='employee'){ Emp.authScreen(); } else { Adm.authScreen(); } return; }
     bind(mode, s);
     if(mode==='employee'){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); }
     else { Adm.home().then(()=>focusHeading()); }
+  }
+
+  // No usable answer to "am I signed in?" (busy, no answer): neither the
+  // sign-in form nor the dashboard - say so, with a way on (review C2).
+  function notChecked(mode, e){
+    const text=e.status ? e.message : 'The portal did not answer.';
+    title('Sign-in not checked');
+    view().innerHTML = `
+      <div class="card" style="max-width:440px;margin:6vh auto">
+        <h2>Your sign-in could not be checked</h2>
+        <p>${esc(text)}</p>
+        <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${mode}"]'>Try again</button>
+        <button class="ghost" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${mode}"]'>Sign in</button>
+      </div>`;
+    focusHeading(); say(text,'alert');
   }
 
   function boot(){
