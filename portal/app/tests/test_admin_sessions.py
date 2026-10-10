@@ -481,6 +481,27 @@ def test_signing_out_ends_both_sessions(client, fake_pa):
     assert gone.status_code == 401 and gone.json()["code"] == "signed_out"
 
 
+def test_another_site_cannot_sign_an_administrator_out(client, fake_pa):
+    """Review SEC-L1: no usable session and not this portal's page - 204,
+    no cookie touched; from the page (X-CSRF-Token) the cookies go."""
+    admin_sign_in(client)
+    r = TestClient(app).post(LOGOUT, headers={"Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 204 and r.headers.get_list("set-cookie") == []
+    assert client.get(OVERVIEW).status_code == 200
+    r = TestClient(app).post(LOGOUT, headers={security.CSRF_HEADER: ""})
+    assert r.status_code == 200 and "max-age=0" in _cookie_lines(r)[security.ADMIN_SESSION_COOKIE]
+
+
+def test_forgetting_an_ended_admin_sign_in_leaves_a_live_one_alone(client, fake_pa):
+    token = admin_sign_in(client)["session"]
+    r = client.post(LOGOUT + "?ended=1", headers=_csrf(client))
+    assert r.status_code == 204 and r.headers.get_list("set-cookie") == []
+    assert _row(token).revoked_at is None and fake_pa.logouts == []
+    admin_sign_in(TestClient(app))                                # newest wins: this one ended
+    r = client.post(LOGOUT + "?ended=1", headers=_csrf(client))
+    assert r.status_code == 200 and "max-age=0" in _cookie_lines(r)[security.ADMIN_SESSION_COOKIE]
+
+
 def test_signing_out_while_phishawareness_is_away_still_signs_out_here(client, fake_pa):
     token = admin_sign_in(client)["session"]
     fake_pa.reachable = False

@@ -63,9 +63,10 @@ export function portalServer(routes = {}) {
   const unexpected = [];
   const fetch = vi.fn(async (url, opts = {}) => {
     const method = (opts.method || "GET").toUpperCase();
-    const path = new URL(String(url), location.href).pathname;
-    const key = `${method} ${path}`;
-    const request = { key, method, path, headers: { ...(opts.headers || {}) },
+    const where = new URL(String(url), location.href);
+    const path = where.pathname;
+    const key = `${method} ${path}`;                // the query string is not part of the key
+    const request = { key, method, path, query: where.searchParams, headers: { ...(opts.headers || {}) },
                       credentials: opts.credentials, body: opts.body,
                       json: () => JSON.parse(opts.body) };
     requests.push(request);

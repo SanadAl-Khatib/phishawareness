@@ -44,6 +44,7 @@ from app.security import (
     csrf_value,
     current_admin,
     current_org_admin,
+    from_this_page,
     presented_token,
     set_session_cookies,
     short_wait,
@@ -153,15 +154,20 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
 
 
 @router.post("/auth/logout")
-def admin_logout(request: Request, response: Response, db: Session = Depends(get_db)):
+def admin_logout(request: Request, response: Response, ended: bool = False,
+                 db: Session = Depends(get_db)):
     """Ends this browser's admin session here - and its PhishAwareness
     session (best effort, after this one has ended). By cookie it needs the
-    session's CSRF value. Busy: 503, the session and its cookies stay."""
+    session's CSRF value. Busy: 503, the session and its cookies stay. No
+    usable session / `ended=1`: as the employee sign-out (review SEC-L1,
+    CR-L5)."""
     token, by_cookie = presented_token(request, sessions.ADMIN)
     try:
         session = sessions.find(db, token, sessions.ADMIN)
     except sessions.Ended:
         session = None
+    if (session is None and not from_this_page(request)) or (session is not None and ended):
+        return Response(status_code=204)
     backend = None
     if session is not None:
         check_tab(request, session)        # not another account's tab (review CR-L2)

@@ -32,6 +32,7 @@ from app.security import (
     csrf_value,
     current_employee,
     employee_session,
+    from_this_page,
     hash_password,
     presented_token,
     quiet_employee,
@@ -166,16 +167,23 @@ def login(body: LoginIn, request: Request, response: Response,
 
 
 @router.post("/auth/logout")
-def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+def logout(request: Request, response: Response, ended: bool = False,
+           db: Session = Depends(get_db)):
     """Ends this browser's employee session on the server and clears its
     cookies. By cookie it needs the session's CSRF value - another site
     cannot sign anyone out. Busy: 503, the session and its cookies stay.
-    Without a usable session it only clears the cookies."""
+    Without a usable session it only clears the cookies - asked by this
+    portal's page; another site's form gets 204 and nothing changes (review
+    SEC-L1). `ended=1` (the page, after saying why a session ended): only an
+    ended sign-in is forgotten - a usable one (a newer sign-in in another
+    tab) is left alone (review CR-L5)."""
     token, by_cookie = presented_token(request, sessions.EMPLOYEE)
     try:
         session = sessions.find(db, token, sessions.EMPLOYEE)
     except sessions.Ended:
         session = None
+    if (session is None and not from_this_page(request)) or (session is not None and ended):
+        return Response(status_code=204)
     if session is not None:
         check_tab(request, session)        # not another account's tab (review CR-L2)
         if by_cookie:

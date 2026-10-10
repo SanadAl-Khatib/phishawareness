@@ -168,7 +168,39 @@ def test_signing_out_by_cookie_needs_the_csrf_value(client, fake_pa):
 
 
 def test_signing_out_without_a_session_only_clears_the_cookies(client):
-    r = client.post(LOGOUT)
+    """From the portal's own page (it sends X-CSRF-Token; the browser says
+    same-origin): an ended sign-in's cookies go."""
+    for headers in ({security.CSRF_HEADER: ""}, {"Sec-Fetch-Site": "same-origin"}):
+        r = client.post(LOGOUT, headers=headers)
+        assert r.status_code == 200
+        assert _cookies(r)[security.EMPLOYEE_SESSION_COOKIE]["max-age"] == "0"
+
+
+def test_another_site_cannot_sign_anyone_out(client, fake_pa):
+    """Review SEC-L1: SameSite=Strict keeps the cookie off another site's form
+    post - but the answer's Max-Age=0 cookies were still applied, so such a
+    form signed the visitor's browser out. Without a usable session and
+    without this page's header: 204, no cookie touched."""
+    make_employee(fake_pa, "ann@acme.test")
+    sign_in(client, "ann@acme.test")
+    cross_site = TestClient(app)                 # what that post carries: no cookie
+    for headers in ({}, {"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}):
+        r = cross_site.post(LOGOUT, headers=headers)
+        assert r.status_code == 204 and r.headers.get_list("set-cookie") == []
+    assert client.get("/api/portal/me").status_code == 200
+
+
+def test_forgetting_an_ended_sign_in_leaves_a_live_one_alone(client, fake_pa):
+    """Review CR-L5: after showing why a session ended, the SPA clears its
+    cookies (?ended=1) - a sign-in made meanwhile in another tab (its cookie
+    replaced the ended one) must not end with them."""
+    make_employee(fake_pa, "ann@acme.test")
+    token = sign_in(client, "ann@acme.test")["session"]
+    r = client.post(LOGOUT + "?ended=1", headers=_csrf(client))
+    assert r.status_code == 204 and r.headers.get_list("set-cookie") == []
+    assert _row(token).revoked_at is None
+    sign_in(TestClient(app), "ann@acme.test")                     # newest wins: this one ended
+    r = client.post(LOGOUT + "?ended=1", headers=_csrf(client))
     assert r.status_code == 200
     assert _cookies(r)[security.EMPLOYEE_SESSION_COOKIE]["max-age"] == "0"
 

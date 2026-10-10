@@ -212,6 +212,14 @@ def short_wait(db: Session):
 
 
 # --- dependencies: the employee ------------------------------------------------
+def from_this_page(request: Request) -> bool:
+    """Sent by this portal's own page: it carries X-CSRF-Token (a form on
+    another site cannot add a header) or the browser says same-origin - what
+    a sign-out without a usable session needs to touch the cookies."""
+    return (request.headers.get(CSRF_HEADER) is not None
+            or request.headers.get("sec-fetch-site") == "same-origin")
+
+
 def check_tab(request: Request, row: m.PortalSession) -> None:
     """409 when the tab names another account (X-Portal-As) than the one the
     browser's session is now - before anything happens, a sign-out included

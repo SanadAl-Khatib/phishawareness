@@ -181,6 +181,12 @@ const App = (() => {
         <button class="primary" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${kind}"]'>Sign in again</button>${forgot}
       </div>`;
     focusHeading(); say(body.detail,'alert');
+    // said: now this browser forgets that sign-in (its cookies) - or this
+    // screen, with where the newer sign-in came from, returns at every visit
+    // for hours (a shared computer). A newer sign-in made meanwhile in
+    // another tab is left alone (?ended=1; review CR-L5).
+    api(kind==='admin'?'/api/portal/admin/auth/logout?ended=1':'/api/portal/auth/logout?ended=1',
+        {method:'POST', quiet:true}).catch(()=>{});      // the tab shows no account any more
   }
   function signInAgain(kind){ if(kind==='admin') Adm.authScreen(); else Emp.authScreen('login'); }
 
