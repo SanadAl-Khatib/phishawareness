@@ -182,6 +182,9 @@ class PortalSession(Base):
     backend_token: Mapped[str | None] = mapped_column(EncryptedSecret, nullable=True,
                                                       deferred=True)
     backend_checked_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    # the PhishAwareness that session is at (signed in there): its token goes
+    # nowhere else - a changed address in Settings ends it (review SEC-L2)
+    pa_base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
 class Module(Base):

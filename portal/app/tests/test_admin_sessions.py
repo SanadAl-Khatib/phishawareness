@@ -451,6 +451,67 @@ def test_a_backend_token_that_cannot_be_read_signs_the_admin_out(client, fake_pa
     assert (reason, stored) == ("signed_out", None)
 
 
+# --- the PhishAwareness the session came from (review SEC-L2) -----------------------
+def test_a_changed_phishawareness_address_ends_the_session_without_sending_its_token(
+        client, fake_pa, clock):
+    """An organisation admin points the portal at another server (Settings):
+    every signed-in admin's stored token would have gone there at the next
+    check, and that server's answer decided their role."""
+    token = admin_sign_in(client)["session"]
+    set_setting(pa_base_url="https://pa.elsewhere.example")
+    clock.advance(minutes=1)
+    r = client.get(OVERVIEW)
+    assert r.status_code == 401 and r.json()["code"] == "access_changed"
+    assert fake_pa.checks == []
+    row = _row(token)
+    assert row.revoked_reason == "access_changed" and row.backend_token is None
+
+
+def test_the_same_address_with_a_trailing_slash_is_the_same(client, fake_pa, clock, monkeypatch):
+    """PA_BASE_URL from the environment, written with a slash at the end."""
+    set_setting(pa_base_url=None)
+    monkeypatch.setattr(settings, "PA_BASE_URL", "https://pa.acme.test/")
+    admin_sign_in(client)
+    clock.advance(minutes=1)
+    assert client.get(OVERVIEW).status_code == 200 and len(fake_pa.checks) == 1
+
+
+def test_signing_out_tells_only_the_phishawareness_the_session_came_from(client, fake_pa):
+    admin_sign_in(client)
+    backend, came_from = fake_pa.last_token, fake_pa.login_bases[-1]
+    set_setting(pa_base_url="https://pa.elsewhere.example")
+    assert client.post(LOGOUT, headers=_csrf(client)).status_code == 200
+    assert fake_pa.told == [(came_from, backend)]
+
+
+def test_an_answer_about_another_account_ends_the_session(client, fake_pa, clock):
+    token = admin_sign_in(client)["session"]
+    fake_pa.sessions[fake_pa.last_token]["user_id"] = "pa-someone-else"
+    clock.advance(minutes=1)
+    r = client.get(OVERVIEW)
+    assert r.status_code == 401 and r.json()["code"] == "access_changed"
+    assert _row(token).revoked_reason == "access_changed"
+
+
+def test_a_session_from_before_the_address_was_kept_ends_at_its_next_check(
+        client, fake_pa, clock):
+    token = admin_sign_in(client)["session"]
+    with dbm.engine.begin() as c:
+        c.execute(text("UPDATE portal_sessions SET pa_base_url = NULL"))
+    clock.advance(minutes=1)
+    r = client.get(OVERVIEW)
+    assert r.status_code == 401 and r.json()["code"] == "access_changed"
+    assert fake_pa.checks == [] and _row(token).backend_token is None
+
+
+def test_signing_out_a_session_that_does_not_say_where_it_came_from_tells_no_one(client, fake_pa):
+    token = admin_sign_in(client)["session"]
+    with dbm.engine.begin() as c:
+        c.execute(text("UPDATE portal_sessions SET pa_base_url = NULL"))
+    assert client.post(LOGOUT, headers=_csrf(client)).status_code == 200
+    assert fake_pa.told == [] and _row(token).revoked_reason == "signed_out"
+
+
 # --- the session itself -------------------------------------------------------------
 def test_asking_whether_still_signed_in_asks_no_one_and_is_not_activity(client, fake_pa, clock):
     token = admin_sign_in(client)["session"]

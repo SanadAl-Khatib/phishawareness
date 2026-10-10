@@ -352,7 +352,13 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
     last = as_utc(row.backend_checked_at)
     if not force and last is not None and now - last < RECHECK_EVERY:
         return
-    session_id = row.id
+    session_id, subject = row.id, row.subject
+    conn = pa.resolve_conn(db)
+    if row.pa_base_url is None or row.pa_base_url != conn.base_url:     # both without the "/"
+        # Settings now name another PhishAwareness: this session's token is
+        # not sent there - the session ends (review SEC-L2)
+        _end(db, session_id, sessions.ACCESS_CHANGED)
+        raise SessionEnded(sessions.ACCESS_CHANGED)
     failed = _check_failed.get(session_id)
     if not force and failed is not None and now - failed < CHECK_PAUSE:
         _unanswered(last, now)
@@ -364,7 +370,6 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
     if not token:
         _end(db, session_id, sessions.SIGNED_OUT)
         raise SessionEnded(sessions.SIGNED_OUT)
-    conn = pa.resolve_conn(db)
     db.rollback()                            # nothing written yet; read again after
     try:
         info = pa.portal_session(conn.base_url, token, conn.verify_tls)
@@ -380,7 +385,8 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
         _unanswered(last, now)
         return
     role, tenant_id = info.get("role"), info.get("tenant_id")
-    if admin_access(role, tenant_id, conn.tenant_id or None) is not None:
+    # an answer about another account is no answer about this one (SEC-L2)
+    if info.get("user_id") != subject or admin_access(role, tenant_id, conn.tenant_id or None):
         _end(db, session_id, sessions.ACCESS_CHANGED)
         raise SessionEnded(sessions.ACCESS_CHANGED)
     email = info.get("email") if isinstance(info.get("email"), str) else row.email

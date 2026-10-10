@@ -131,7 +131,7 @@ def test_a_new_database_has_the_sessions_table(tmp_path, monkeypatch):
     assert {"id", "kind", "subject", "stage", "token_hash", "created_at", "last_seen_at",
             "expires_at", "revoked_at", "revoked_reason", "replaced_by", "ip", "ua",
             "ua_family", "ip_prefix", "email", "role", "tenant_id", "backend_token",
-            "backend_checked_at"} <= cols
+            "backend_checked_at", "pa_base_url"} <= cols
     indexes = _session_indexes(new)
     one = indexes["uq_portal_sessions_one_active"]
     assert "UNIQUE" in one and "WHERE" in one and "revoked_at IS NULL" in one
@@ -158,6 +158,22 @@ def test_a_portal_db_from_before_sessions_gains_the_table_and_keeps_its_data(
     with old.connect() as conn:
         assert conn.exec_driver_sql("SELECT id, email FROM portal_users").fetchall() == [
             ("u0", "person0@acme.test")]
+
+
+def test_a_sessions_table_from_before_gains_the_phishawareness_address(tmp_path, monkeypatch):
+    """Review SEC-L2: an admin's session keeps WHICH PhishAwareness it came
+    from. A portal.db whose portal_sessions predates that gains the column in
+    place (its admin rows have none: signed out at their next check)."""
+    url = f"sqlite:///{tmp_path / 'portal.db'}"
+    old = create_engine(url, future=True)
+    dbm.Base.metadata.create_all(bind=old)
+    with old.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE portal_sessions DROP COLUMN pa_base_url")
+    monkeypatch.setattr(dbm, "engine", old)
+    monkeypatch.setattr(cfg, "DATABASE_URL", url)
+    dbm.init_db()
+    assert "pa_base_url" in {c["name"] for c in inspect(old).get_columns("portal_sessions")}
+    dbm.init_db()                                   # a second start changes nothing
 
 
 def _link_indexes(engine) -> set:

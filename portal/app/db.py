@@ -178,6 +178,13 @@ def _patch_schema() -> None:
                 "CREATE INDEX IF NOT EXISTS ix_portal_account_links_user_id "
                 "ON portal_account_links (user_id)")
 
+        # review SEC-L2: an admin session keeps which PhishAwareness it is at -
+        # a portal_sessions table made at the 6a-2 build has no such column
+        # (its admin rows then end at their next check)
+        scols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_sessions)")}
+        if scols and "pa_base_url" not in scols:
+            conn.exec_driver_sql("ALTER TABLE portal_sessions ADD COLUMN pa_base_url VARCHAR(500)")
+
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN pa_service_token TEXT")

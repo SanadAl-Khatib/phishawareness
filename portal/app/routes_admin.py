@@ -92,7 +92,7 @@ def _tell_phishawareness(base: str, token: str | None, why: str) -> None:
     """End the admin's PhishAwareness session behind a portal session that is
     not (or no longer) wanted. Best effort: when it cannot be told, that
     session ends on its own (30 minutes idle)."""
-    if not token:
+    if not token or not base:
         return
     try:
         pa.portal_logout(base, token, settings.PA_VERIFY_TLS)
@@ -146,7 +146,8 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
             token, session = sessions.issue(
                 db, sessions.ADMIN, info["user_id"], ip=client_ip(request),
                 ua=request.headers.get("user-agent"), email=info.get("email") or email,
-                role=role, tenant_id=tenant_id, backend_token=backend_token)
+                role=role, tenant_id=tenant_id, backend_token=backend_token,
+                pa_base_url=base)
         db.commit()
     except Exception:
         # no sign-in here (busy, or not saved): the session PhishAwareness
@@ -175,7 +176,7 @@ def admin_logout(request: Request, response: Response, ended: bool = False,
         session = None
     if (session is None and not from_this_page(request)) or (session is not None and ended):
         return Response(status_code=204)
-    backend = None
+    backend = came_from = None
     if session is not None:
         check_tab(request, session)        # not another account's tab (review CR-L2)
         if by_cookie:
@@ -184,11 +185,12 @@ def admin_logout(request: Request, response: Response, ended: bool = False,
             backend = session.backend_token
         except CryptoError:
             backend = None
+        came_from = session.pa_base_url    # told there only - never a new address (SEC-L2)
         with short_wait(db):
             sessions.revoke(db, session.id, sessions.SIGNED_OUT)
         db.commit()
     clear_session_cookies(response, sessions.ADMIN)
-    _tell_phishawareness(pa.resolve_conn(db).base_url, backend, "sign-out")
+    _tell_phishawareness(came_from, backend, "sign-out")
     return {"status": "signed_out"}
 
 

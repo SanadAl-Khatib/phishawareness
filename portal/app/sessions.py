@@ -117,14 +117,16 @@ def _short(value, limit: int) -> str | None:
 def issue(db: Session, kind: str, subject: str, *, ip: str | None = None,
           ua: str | None = None, now: datetime | None = None, email: str | None = None,
           role: str | None = None, tenant_id: str | None = None,
-          backend_token: str | None = None) -> tuple[str, m.PortalSession]:
+          backend_token: str | None = None,
+          pa_base_url: str | None = None) -> tuple[str, m.PortalSession]:
     """A new, active session for `subject` of `kind`; returns (raw token, row),
     flushed in the caller's transaction. The raw token goes into the cookie
     and nowhere else - never log it or store it. The person's earlier active
     session of this kind ends first: SIGNED_IN_ELSEWHERE (pointing at the new
     one), or IDLE_OUT / EXPIRED when it had already run out. An
     administrator's session also keeps who PhishAwareness says they are and
-    that PhishAwareness session's token (checked now)."""
+    that PhishAwareness session's token (checked now) - and which
+    PhishAwareness it is at."""
     kind = _kind(kind)
     lock_subject(db, kind, subject)
     now = now or _now()                  # after the lock: a sign-in that waited starts now
@@ -135,7 +137,7 @@ def issue(db: Session, kind: str, subject: str, *, ip: str | None = None,
         expires_at=now + ABSOLUTE, ip=_short(ip, 45), ua=_short(ua, UA_MAX),
         ua_family=ua_family(ua), ip_prefix=ip_prefix(ip), email=email, role=role,
         tenant_id=tenant_id, backend_token=backend_token,
-        backend_checked_at=now if backend_token else None)
+        backend_checked_at=now if backend_token else None, pa_base_url=pa_base_url)
     _end_earlier(db, kind, subject, row.id, now)
     db.add(row)
     db.flush()
