@@ -145,8 +145,8 @@ def test_after_an_admin_sign_in_the_focus_lands_on_the_new_screen():
     """Browser check (chat 12): the sign-in form was replaced, the focus fell
     to the page body and the tab still said "Administrator sign in"."""
     login = _fn("doLogin", ADMIN_JS)
-    assert login.index("await home();") < login.index("App.focusHeading();") < login.index(
-        "App.say('Signed in.');")
+    # not "Signed in." over an overview that failed (behaviour: spa-tests/admin.test.js)
+    assert "if(await home()!==false){ App.focusHeading(); App.say('Signed in.'); }" in login
     home = _fn("home", ADMIN_JS)
     assert "App.title(" in home and "return ({overview," in home
     assert "Adm.home().then(()=>focusHeading());" in _fn("enter")

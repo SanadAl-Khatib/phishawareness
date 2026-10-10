@@ -1,7 +1,7 @@
 // The portal's administrator screens (Phase 6a-2 + the review round): the
 // sign-in binds the tab to exactly the account the server names; the
 // screens after it.
-import { MIN, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { MIN, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
 
 const T0 = Date.parse("2026-10-10T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -36,6 +36,29 @@ async function signIn(routes = {}) {
   document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
   await wait(200);
 }
+
+test("an overview that cannot be loaded says so in a card of its own (review C3)", async () => {
+  await signIn({ "GET /api/portal/admin/overview": [
+    { status: 500, body: { detail: "Internal Server Error" } }, OVERVIEW] });
+  const h2 = document.querySelector("#admbody h2");
+  expect(h2.textContent).toBe("The overview could not be loaded");
+  expect(document.activeElement).toBe(h2);
+  expect(document.body.textContent).not.toContain("Loading...");
+  expect(region("oops")).toBe("Internal Server Error");
+  expect(region("say")).toBe("");                       // not "Signed in." over it
+  [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again").click();
+  await wait(200);
+  expect(document.querySelector("#admbody h2").textContent).toBe("Overview");
+});
+
+test("a session that ended while the overview loads: the signed-out screen, nothing over it", async () => {
+  await signIn({ "GET /api/portal/admin/overview": { status: 401, body: {
+                   detail: "You were signed out.", code: "signed_in_elsewhere" } },
+                 "POST /api/portal/admin/auth/logout": { status: 204 } });
+  expect(document.querySelector("h2").textContent).toBe("You are signed out");
+  expect(document.getElementById("admbody")).toBeNull();
+  expect(region("oops")).toBe("You were signed out.");   // that screen's reason, nothing else
+});
 
 test("the tab is bound to exactly the account the sign-in names (review CR-L6)", async () => {
   await signIn();

@@ -821,7 +821,7 @@ const Adm = (() => {
         email:$id('ae').value.trim(), password:$id('ap').value}});
       App.say('');
       App.bind('admin', {...d.admin, signed_in_until:d.signed_in_until});
-      await home(); App.focusHeading(); App.say('Signed in.');
+      if(await home()!==false){ App.focusHeading(); App.say('Signed in.'); }
     }catch(e){ App.say(e.message,'alert'); }
   }
 
@@ -842,9 +842,21 @@ const Adm = (() => {
   }
 
 
+  // false: not loaded - said in a card of its own with a heading (the
+  // focus goes there, not to the page body; review C3)
   async function overview(){
     let o; try{ o=await api('/api/portal/admin/overview'); }
-    catch(e){ App.fail(e); return; }
+    catch(e){
+      if(e.handled) return false;        // signed out (or another account): that screen says so
+      $id('admbody').innerHTML = `
+        <div class="card">
+          <h2>The overview could not be loaded</h2>
+          <p>${App.esc(e.message)}</p>
+          <button class="primary" data-n="${NONCE}" data-act="Adm.home" data-args='["overview"]'>Try again</button>
+        </div>`;
+      App.focusHeading(); App.say(e.message,'alert');
+      return false;
+    }
     const bs=o.by_status||{};
     const body=$id('admbody');
     body.innerHTML = `
