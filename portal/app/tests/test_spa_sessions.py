@@ -115,9 +115,9 @@ def test_still_there_is_a_modal_alert_dialog_and_escape_stays():
 
 
 def test_still_there_goes_by_the_servers_clock_and_asks_without_counting():
-    poll = _fn("poll")
-    assert "Date.parse(s.now) - Date.now()" in poll
-    assert "w.idleUntil=Date.parse(s.idle_until)" in poll and "WARN_MS" in poll
+    poll, heard = _fn("poll"), _fn("heard")      # behaviour: spa-tests/poll.test.js
+    assert "Date.parse(s.now) - Date.now()" in heard
+    assert "w.idleUntil=Date.parse(s.idle_until)" in heard and "WARN_MS" in heard
     assert "api(sessionPath(w.mode),{quiet:true})" in poll    # a GET: never counts as activity
     assert "e.status===401" in poll and "ended(w.mode" in poll
     stay = _fn("stay")

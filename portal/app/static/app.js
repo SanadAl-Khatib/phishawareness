@@ -207,21 +207,30 @@ const App = (() => {
   // Asking "am I still signed in?" never counts as activity, and the lesson
   // heartbeat does not either; the times are the server's (its clock may differ).
   const WARN_MS=2*60*1000;
+  // One watch, one chain of polls (review C8): a single timer, and every
+  // answer numbered - one from before a later poll or "Stay" is old, ignored.
   let watch=null, lastFocus=null;
-  function startWatch(mode){ stopWatch(); watch={mode, timer:null}; poll(); }
+  function startWatch(mode){ stopWatch(); watch={mode, timer:null, asked:0}; poll(); }
   function stopWatch(){ if(watch&&watch.timer) clearTimeout(watch.timer); watch=null; closeStill(); }
+  function later(w, ms){ clearTimeout(w.timer); w.timer=setTimeout(poll, ms); }
   const sessionPath=(mode)=>mode==='admin'?'/api/portal/admin/auth/session':'/api/portal/auth/session';
   async function poll(){
     const w=watch; if(!w) return;
+    const asked=++w.asked;
     let s;
     try{ s=await api(sessionPath(w.mode),{quiet:true}); }
     catch(e){
-      if(watch!==w) return;
+      if(watch!==w || asked!==w.asked) return;
       if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
       if(e.status===409){ otherAccount(); return; }
-      w.timer=setTimeout(poll, 30000); return;          // no answer now: ask again soon
+      later(w, 30000); return;                         // no answer now: ask again soon
     }
-    if(watch!==w) return;
+    if(watch!==w || asked!==w.asked) return;
+    heard(w, s);
+  }
+  // The server's word on the session (a poll's or a keepalive's answer): its
+  // ends by the server's clock, and whether "Still there?" is asked.
+  function heard(w, s){
     w.offset=Date.parse(s.now) - Date.now();
     w.idleUntil=Date.parse(s.idle_until); w.until=Date.parse(s.signed_in_until);
     state.until=s.signed_in_until; setChrome();
@@ -229,9 +238,9 @@ const App = (() => {
     if(left<=WARN_MS){
       // the 8-hour end, once the user was told, is not asked again (review A2)
       if(w.idleUntil<=w.until || w.told!==w.until) openStill(w);
-      w.timer=setTimeout(poll, Math.max(1000, Math.min(30000, left)));
+      later(w, Math.max(1000, Math.min(30000, left)));
     }
-    else { closeStill(); w.timer=setTimeout(poll, Math.min(60000, left-WARN_MS)); }
+    else { closeStill(); later(w, Math.min(60000, left-WARN_MS)); }
   }
   function stillDialog(){
     let d=$('still');
@@ -291,21 +300,30 @@ const App = (() => {
     const d=$('still');
     if(d&&d.open){ d.close(); if(lastFocus&&lastFocus.focus) lastFocus.focus(); }
   }
+  // One "Stay" at a time (Escape is no busy button), and its answer only for
+  // the watch that asked: signed out meanwhile, it says nothing (review C8).
   async function stay(){
-    const w=watch; if(!w) return;
+    const w=watch; if(!w || w.staying) return;
+    w.staying=true;
+    let s;
     try{
-      await api(w.mode==='admin'?'/api/portal/admin/auth/session/keepalive':'/api/portal/auth/session/keepalive',
-                {method:'POST', quiet:true});
+      s=await api(w.mode==='admin'?'/api/portal/admin/auth/session/keepalive':'/api/portal/auth/session/keepalive',
+                  {method:'POST', quiet:true});
     }catch(e){
+      w.staying=false;
+      if(watch!==w) return;
       if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
       if(e.status===409){ otherAccount(); return; }
       // an Escape the browser did not hold closed the dialog: back, to say it
-      if(watch===w && !$('still').open) openStill(w);
+      if(!$('still').open) openStill(w);
       problem((e.status ? e.message : 'The portal did not answer.')+' Choose "Stay signed in" again.');
       return;
     }
+    w.staying=false;
+    if(watch!==w) return;
+    ++w.asked;                            // a poll on its way asked before this
     closeStill(); say('You are still signed in.');
-    clearTimeout(w.timer); poll();
+    heard(w, s);
   }
 
   function landing(){
