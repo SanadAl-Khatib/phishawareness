@@ -51,7 +51,7 @@ class FakePA:
         self.roles: dict[str, str] = {}           # email -> role (default org_admin)
         self.tenants: dict[str, str | None] = {}  # email -> tenant (default T1)
         self.reachable = True
-        self.verified, self.checks, self.logouts = [], [], []
+        self.verified, self.checks, self.logouts, self.forwarded = [], [], [], []
         self.last_token = None
 
     def _new(self, email, full_name, department, job_title):
@@ -108,6 +108,8 @@ class FakePA:
                "department_scope": None, "signed_in_until": "2099-01-01T00:00:00Z"}
         self.sessions[token] = dict(who)
         self.verified.append((email, client_ip, user_agent))
+        # the S5 headers the real call would send (review PY-M3)
+        self.forwarded.append(pa.forwarded_client(service, client_ip, user_agent))
         self.last_token = token
         return {**who, "session_token": token}
 

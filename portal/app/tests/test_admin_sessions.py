@@ -109,6 +109,19 @@ def test_the_admins_own_address_and_browser_go_to_phishawareness(fake_pa):
     assert fake_pa.verified[-1] == ("ops@acme.test", "testclient", FIREFOX)
 
 
+def test_the_portal_proves_it_is_the_organisations_own_when_it_forwards(fake_pa):
+    """Review PY-M3, end to end: the backend believes the admin's address and
+    browser only with this portal's service token and organisation - without
+    them S5 is off (dropping the connection from the sign-in did that with
+    every test green)."""
+    set_setting(pa_service_token="svc-token-of-this-portal", pa_tenant_id="T1")
+    TestClient(app, client=("198.51.100.7", 1), headers={"user-agent": FIREFOX}).post(
+        LOGIN, json={"email": "ops@acme.test", "password": "x"})
+    assert fake_pa.forwarded[-1] == {
+        "X-Portal-Token": b"svc-token-of-this-portal", "X-Portal-Tenant": b"T1",
+        "X-Portal-Client-IP": "198.51.100.7", "X-Portal-Client-UA": FIREFOX.encode("latin-1")}
+
+
 def test_the_admin_cookie_opens_the_admin_pages_and_nothing_else(client, fake_pa):
     admin_sign_in(client)
     assert client.get(OVERVIEW).status_code == 200
