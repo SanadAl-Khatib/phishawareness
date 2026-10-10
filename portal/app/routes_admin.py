@@ -151,7 +151,7 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
             if refused:
                 raise _refusal(refused, email, tenant_id, bound)
             if role != "super_admin" and bound is None:
-                s.pa_tenant_id = bound = tenant_id
+                s.pa_tenant_id = tenant_id
                 s.updated_at = datetime.now(timezone.utc)
             token, session = sessions.issue(
                 db, sessions.ADMIN, info["user_id"], ip=client_ip(request),
@@ -166,8 +166,9 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
         _tell_phishawareness(base, backend_token, "sign-in not completed")
         raise
     set_session_cookies(response, sessions.ADMIN, token, session)
-    return {"admin": {"id": session.subject, "email": session.email, "role": role,
-                      "tenant_id": bound, "pa_base_url": base},
+    # who, exactly as /auth/session says it (review CR-L6: a super admin's
+    # organisation is theirs - none - not the portal's)
+    return {"admin": admin_view(session),
             "signed_in_until": as_utc(session.expires_at).isoformat()}
 
 

@@ -90,8 +90,7 @@ def test_signing_in_keeps_the_backend_session_on_the_server(client, fake_pa, fil
     assert "access_token" not in r.json() and token not in r.text
     body = r.json()
     assert body["admin"] == {"id": "pa-ops@acme.test", "email": "ops@acme.test",
-                             "role": "org_admin", "tenant_id": "T1",
-                             "pa_base_url": settings.PA_BASE_URL.rstrip("/")}
+                             "role": "org_admin", "tenant_id": "T1"}
     row = _row(token)
     assert body["signed_in_until"] == row.expires_at.isoformat()
     assert (row.kind, row.subject, row.role, row.tenant_id, row.backend_token) == (
@@ -348,6 +347,18 @@ def test_an_admin_moved_to_another_organisation_is_signed_out(client, fake_pa, c
     clock.advance(minutes=1)
     r = client.get(OVERVIEW)
     assert r.status_code == 401 and r.json()["code"] == "access_changed"
+
+
+def test_the_sign_in_says_who_the_admin_is_as_the_session_does(client, fake_pa):
+    """Review CR-L6: a super admin (no organisation) on a portal bound to T1 -
+    the sign-in answered tenant T1 (the portal's), the session None (theirs)."""
+    set_setting(pa_tenant_id="T1")
+    fake_pa.roles["root@acme.test"] = "super_admin"
+    fake_pa.tenants["root@acme.test"] = None
+    signed = admin_sign_in(client, "root@acme.test")
+    session = client.get(SESSION).json()
+    assert signed["admin"] == {k: session[k] for k in ("id", "email", "role", "tenant_id")}
+    assert signed["admin"]["tenant_id"] is None
 
 
 def test_a_super_admin_may_belong_to_no_organisation(client, fake_pa, clock):

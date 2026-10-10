@@ -781,7 +781,6 @@ const Adm = (() => {
       const d=await App.api('/api/portal/admin/auth/login',{method:'POST',body:{
         email:$id('ae').value.trim(), password:$id('ap').value}});
       App.say('');
-      App.state.admin={pa_base_url:d.admin.pa_base_url};
       App.bind('admin', {...d.admin, signed_in_until:d.signed_in_until});
       await home(); App.focusHeading(); App.say('Signed in.');
     }catch(e){ App.say(e.message,'alert'); }
