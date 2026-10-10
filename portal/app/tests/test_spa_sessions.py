@@ -56,7 +56,7 @@ def test_every_request_carries_the_cookie_the_csrf_value_and_the_tabs_account():
 def test_an_ended_session_or_another_account_is_shown_not_acted_on():
     api = _fn("api")
     assert "r.status===401 && err.code" in api and "ended(admin?'admin':'employee'" in api
-    assert "r.status===409 && err.code==='other_account'" in api and "otherAccount();" in api
+    assert "r.status===409 && err.code==='other_account'" in api and "otherAccount(admin?'admin':'employee');" in api
     assert "err.handled=true;" in api and "if(!quiet" in api
     assert "if(!e.handled) toast(e.message);" in _fn("fail")
 
@@ -76,9 +76,12 @@ def test_the_signed_out_screen_says_why_and_offers_the_way_back():
     assert "toLocaleTimeString([]" not in APP_JS
 
 
-def test_another_account_in_this_browser_offers_a_reload():
+def test_another_account_in_this_browser_offers_that_accounts_screens():
+    """Review C6: "Continue" reloaded the start page (behaviour:
+    spa-tests/ended.test.js)."""
     other = _fn("otherAccount")
-    assert "another account" in other and 'data-act="App.reload"' in other
+    assert "another account" in other and """data-act="App.enter" data-args='["${kind}"]'""" in other
+    assert "location.reload" not in APP_JS
     assert "stopWatch();" in other and "focusHeading();" in other
 
 
@@ -97,7 +100,7 @@ def test_signing_out_asks_the_server_and_a_busy_one_keeps_the_session():
     # any failure keeps the tab signed in (behaviour: spa-tests/sign-out.test.js)
     failed = logout.index("problem(e.status===503 ? e.message : 'Could not sign out - try again.');")
     assert failed < logout.index("stopWatch();") < logout.index("landing();")
-    assert "if(e.status===409 && e.code==='other_account'){ otherAccount(); return; }" in logout
+    assert "if(e.status===409 && e.code==='other_account'){ otherAccount(mode); return; }" in logout
     assert "const mode=watch ? watch.mode : state.mode;" in logout
 
 

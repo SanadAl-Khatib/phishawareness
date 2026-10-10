@@ -64,7 +64,7 @@ const App = (() => {
       if(!quiet && r.status===401 && err.code){
         ended(admin?'admin':'employee', {detail:msg, code:err.code, where:err.where}); err.handled=true;
       }
-      if(!quiet && r.status===409 && err.code==='other_account'){ otherAccount(); err.handled=true; }
+      if(!quiet && r.status===409 && err.code==='other_account'){ otherAccount(admin?'admin':'employee'); err.handled=true; }
       throw err;
     }
     return data;
@@ -157,7 +157,7 @@ const App = (() => {
     try{ await api(mode==='admin'?'/api/portal/admin/auth/logout':'/api/portal/auth/logout',{method:'POST',quiet:true}); }
     catch(e){
       // the browser is now another account's: nothing was signed out (CR-L2)
-      if(e.status===409 && e.code==='other_account'){ otherAccount(); return; }
+      if(e.status===409 && e.code==='other_account'){ otherAccount(mode); return; }
       problem(e.status===503 ? e.message : 'Could not sign out - try again.');
       return;
     }
@@ -196,18 +196,20 @@ const App = (() => {
   }
   function signInAgain(kind){ if(kind==='admin') Adm.authScreen(); else Emp.authScreen('login'); }
 
-  function otherAccount(){
+  // The browser is now signed in to another account of this kind: nothing
+  // was done here; the way on is that account's own screens, where it signs
+  // out (review C6) - asked as whoever it is now (the tab shows no one).
+  function otherAccount(kind){
     stopWatch();
     state.empUser=null; state.admin=null; setChrome(); title('Another account');
     view().innerHTML = `
       <div class="card" style="max-width:440px;margin:6vh auto">
         <h2>Signed in to another account</h2>
-        <p>This browser is now signed in to another account - nothing was done here. Continue as that account, or sign out there.</p>
-        <button class="primary" data-n="${NONCE}" data-act="App.reload">Continue</button>
+        <p>This browser is now signed in to another account - nothing was done here. You can continue as that account, and sign out from its screens.</p>
+        <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}"]'>Continue as that account</button>
       </div>`;
     focusHeading(); say('This browser is now signed in to another account.','alert');
   }
-  function reload(){ location.reload(); }
 
   // --- "Still there?" (WCAG 2.2.1): two minutes before the idle end --------------
   // Asking "am I still signed in?" never counts as activity, and the lesson
@@ -228,7 +230,7 @@ const App = (() => {
     catch(e){
       if(watch!==w || asked!==w.asked) return;
       if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
-      if(e.status===409){ otherAccount(); return; }
+      if(e.status===409){ otherAccount(w.mode); return; }
       later(w, 30000); return;                         // no answer now: ask again soon
     }
     if(watch!==w || asked!==w.asked) return;
@@ -325,7 +327,7 @@ const App = (() => {
       w.staying=false;
       if(watch!==w) return;
       if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
-      if(e.status===409){ otherAccount(); return; }
+      if(e.status===409){ otherAccount(w.mode); return; }
       // an Escape the browser did not hold closed the dialog: back, to say it
       if(!$('still').open) openStill(w);
       problem((e.status ? e.message : 'The portal did not answer.')+' Choose "Stay signed in" again.');
@@ -395,7 +397,7 @@ const App = (() => {
   }
 
   return { state, api, fail, esc, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
-           logout, landing, enter, boot, signInAgain, reload, stay, keepWorking, stopWatch };
+           logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch };
 })();
 
 

@@ -66,6 +66,28 @@ describe("when the page cannot check whether it is signed in", () => {
   });
 });
 
+// Review C6: "Continue" reloaded to the start page - not "that account" -
+// and "sign out there" offered nothing to do it with.
+test("another account in this browser: Continue as that account opens its screens", async () => {
+  await start("employee", { ...employeePages(), [EMP_SESSION]: session(),
+                            "POST /api/portal/policies/p1/ack": { status: 409, body: {
+                              detail: "This browser is now signed in to another account.",
+                              code: "other_account" } } });
+  page.Emp.ackPolicy("p1");
+  await wait(200);
+  expect(document.querySelector("h2").textContent).toBe("Signed in to another account");
+  server.on(EMP_SESSION, session({ id: "u2", email: "bob@example.test" }));
+  server.on("GET /api/portal/me", { body: { ...employeePages()["GET /api/portal/me"].body,
+                                            id: "u2", email: "bob@example.test" } });
+  const asked = server.sent(EMP_SESSION).length;
+  [...document.querySelectorAll("button")].find((b) => b.textContent === "Continue as that account").click();
+  await wait(200);
+  const [question] = server.sent(EMP_SESSION).slice(asked);
+  expect(question.headers).not.toHaveProperty("X-Portal-As");      // whoever it is now
+  expect(document.querySelector("h2").textContent).toBe("My training dashboard");
+  expect(document.getElementById("who").textContent).toBe("bob@example.test");
+});
+
 describe("after saying why, the browser forgets that sign-in (review CR-L5)", () => {
   test("an employee's: ?ended=1 with this page's CSRF value, not as the tab's account", async () => {
     await start("employee", { ...employeePages(), [EMP_SESSION]: [session(), session(), ELSEWHERE],
