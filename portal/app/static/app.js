@@ -120,7 +120,12 @@ const App = (() => {
     if(h){ h.setAttribute('tabindex','-1'); h.focus(); }
   }
 
-  const clock=(iso)=>new Date(iso).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  // Times and dates in the page's language (lang=en; British, as its words),
+  // never the browser's locale - read aloud in the wrong language (review C4)
+  const clock=(iso)=>new Date(iso).toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit'});
+  const when=(iso)=>new Date(iso).toLocaleString('en-GB',
+    {day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit'});
+  const day=(iso)=>new Date(iso).toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'});
 
   function setChrome(){
     $('modeLabel').textContent = state.mode==='employee' ? '- Employee'
@@ -163,7 +168,7 @@ const App = (() => {
 
   // --- a session that ended, and another account in this browser ---------------
   function whereText(w){
-    return 'That sign-in was at '+(w.at?new Date(w.at).toLocaleString():'an unknown time')
+    return 'That sign-in was at '+(w.at?when(w.at):'an unknown time')
       +(w.browser?' from '+w.browser:'')+(w.network?' (network '+w.network+')':'')+'.';
   }
   function ended(kind, body){
@@ -388,7 +393,7 @@ const App = (() => {
     if(Emp.takeLink()){ Emp.linkPage(); } else { landing(); }
   }
 
-  return { state, api, fail, esc, toast, say, checkFields, title, focusHeading, view, setChrome, bind,
+  return { state, api, fail, esc, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
            logout, landing, enter, boot, signInAgain, reload, stay, keepWorking, stopWatch };
 })();
 
@@ -754,7 +759,7 @@ const Emp = (() => {
         <div>${p.acknowledged?'<span class="badge Low">Acknowledged</span>':'<span class="badge High">Action needed</span>'}</div>
       </div>
       <div class="lesson">${p.body_html||''}${p.file_name?`<p class="muted small">Document: ${App.esc(p.file_name)}</p>`:''}</div>
-      ${p.acknowledged?`<div class="small muted">Acknowledged ${new Date(p.acknowledged_at).toLocaleString()}</div>`
+      ${p.acknowledged?`<div class="small muted">Acknowledged ${App.when(p.acknowledged_at)}</div>`
         :`<button class="primary" data-n="${NONCE}" data-act="Emp.ackPolicy" data-args='["${p.id}"]'>I have read and agree</button>`}
     </div>`).join('');
   }
@@ -773,7 +778,7 @@ const Emp = (() => {
       body.innerHTML = rows.length? `<div class="card"><table><thead><tr><th>Module</th><th>Score</th><th>Result</th><th>When</th></tr></thead><tbody>
         ${rows.map(h=>`<tr><td>${App.esc(h.module)}</td><td>${Math.round(h.score*100)}%</td>
         <td>${h.passed?'<span class="badge Low">Pass</span>':'<span class="badge High">Fail</span>'}</td>
-        <td class="small muted">${new Date(h.attempted_at).toLocaleString()}</td></tr>`).join('')}
+        <td class="small muted">${App.when(h.attempted_at)}</td></tr>`).join('')}
         </tbody></table></div>` : `<div class="card muted">No attempts yet.</div>`;
     }catch(e){ App.fail(e); }
   }
@@ -877,15 +882,15 @@ const Adm = (() => {
           ${o.pending_escalations.map(p=>App.esc(p.email)).join(', ')}</p>`:''}
         <h3>Flagged for in-person awareness</h3>
         ${(o.flagged||[]).length? `<table><thead><tr><th>Name</th><th>Email</th><th>Band</th><th>Since</th></tr></thead><tbody>
-          ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${App.esc(f.band)}">${App.esc(f.band)}</span></td><td class="small muted">${f.elevated_since?new Date(f.elevated_since).toLocaleDateString():'-'}</td></tr>`).join('')}
+          ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${App.esc(f.band)}">${App.esc(f.band)}</span></td><td class="small muted">${f.elevated_since?App.day(f.elevated_since):'-'}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">None - no one is stuck elevated. </p>`}
       </div>
       <div class="card">
         <h3>Recent tickets raised</h3>
         ${(o.recent_tickets||[]).length? `<table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>When</th></tr></thead><tbody>
-          ${o.recent_tickets.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td><td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td><td class="small muted">${t.created_at?new Date(t.created_at).toLocaleString():''}</td></tr>`).join('')}
+          ${o.recent_tickets.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td><td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td><td class="small muted">${t.created_at?App.when(t.created_at):''}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No tickets raised yet.</p>`}
-        <p class="small muted">Last sync: ${o.last_sync_at?new Date(o.last_sync_at).toLocaleString():'never'}</p>
+        <p class="small muted">Last sync: ${o.last_sync_at?App.when(o.last_sync_at):'never'}</p>
       </div>`;
   }
 
@@ -1108,7 +1113,7 @@ const Adm = (() => {
           ${logs.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td>
             <td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td>
             <td class="small muted">${App.esc((t.response_snippet||'').slice(0,60))}</td>
-            <td class="small muted">${t.created_at?new Date(t.created_at).toLocaleString():''}</td></tr>`).join('')}
+            <td class="small muted">${t.created_at?App.when(t.created_at):''}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No tickets sent yet.</p>`}
       </div>`;
   }

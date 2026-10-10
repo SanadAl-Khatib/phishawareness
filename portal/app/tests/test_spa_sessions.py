@@ -70,7 +70,10 @@ def test_the_signed_out_screen_says_why_and_offers_the_way_back():
     assert "focusHeading();" in ended and "say(body.detail,'alert');" in ended
     assert ended.index("stopWatch();") < ended.index("view().innerHTML")
     where = _fn("whereText")
-    assert "toLocaleString()" in where and "w.browser" in where and "w.network" in where
+    assert "when(w.at)" in where and "w.browser" in where and "w.network" in where
+    # every time in the page's language, never the browser's (review C4)
+    assert "toLocaleString()" not in APP_JS and "toLocaleDateString()" not in APP_JS
+    assert "toLocaleTimeString([]" not in APP_JS
 
 
 def test_another_account_in_this_browser_offers_a_reload():
