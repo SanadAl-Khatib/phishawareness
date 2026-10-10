@@ -435,13 +435,20 @@ def test_a_backend_token_that_cannot_be_read_signs_the_admin_out(client, fake_pa
     """A new PORTAL_ENCRYPTION_KEY (until Phase 6c re-encrypts every row):
     the stored PhishAwareness session cannot be read - signed out, not a 500."""
     from cryptography.fernet import Fernet
-    admin_sign_in(client)
+    token = admin_sign_in(client)["session"]
     monkeypatch.setattr(settings, "ENCRYPTION_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", "")
     clock.advance(minutes=1)
     r = client.get(OVERVIEW)
     assert r.status_code == 401 and r.json()["code"] == "signed_out"
     assert fake_pa.checks == []
+    # ended here, its unreadable token dropped (review PY-L5: only the 401
+    # was checked - it passed with the ending removed)
+    with dbm.engine.connect() as c:
+        reason, stored = c.execute(text(
+            "SELECT revoked_reason, backend_token FROM portal_sessions WHERE token_hash = :h"),
+            {"h": sessions.hash_token(token)}).one()
+    assert (reason, stored) == ("signed_out", None)
 
 
 # --- the session itself -------------------------------------------------------------
