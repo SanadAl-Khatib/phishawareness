@@ -74,7 +74,9 @@ endpoints actively reject credential-shaped fields.
   sign-in budget of that portal's own, never that address's console budget
   (plus a per-organisation cap) - not the portal server's. The proof (the
   organisation's portal token, as its SHA-256) is remembered for 30 s per
-  organisation, so made-up tokens cost no database read each.
+  organisation, and an organisation not remembered is not looked up for a
+  caller already over its own budget - so made-up tokens, or made-up
+  organisations, cost no database read each once the caller is refused.
 - **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
   (`portal/app/sessions.py`): employees and administrators each get an httpOnly
   session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,

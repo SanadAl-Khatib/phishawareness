@@ -103,8 +103,18 @@ def _remember(tenant_id: str, digest: bytes | None) -> tuple[float, bytes | None
     return hit
 
 
-async def _forwarded(headers):
-    """security.portal_forwarded, with the organisation's token remembered."""
+def _full(key, limit: int, now: float) -> bool:
+    """Whether that budget is spent for this minute (nothing recorded)."""
+    window = _hits.get(key)
+    return bool(window) and sum(1 for t in window if t > now - 60.0) >= limit
+
+
+async def _forwarded(headers, *, read: bool = True):
+    """security.portal_forwarded, with the organisation's token remembered.
+    `read=False` (the caller is already over its own budget): an organisation
+    not remembered at all is not read - no proof. Made-up organisations, one
+    per call, would each cost a read (re-review RR-3); a known one's proof is
+    still refreshed (a rotated token is believed after PROOF_TTL)."""
     from app.api.security import forwarded_claim
     claim = forwarded_claim(headers)
     if claim is None:
@@ -112,6 +122,8 @@ async def _forwarded(headers):
     ip, ua, tenant_id, token = claim
     hit = _proofs.get(tenant_id)
     if hit is None or _clock() - hit[0] >= PROOF_TTL:
+        if hit is None and not read:
+            return None
         hit = _remember(tenant_id, await run_in_threadpool(_stored_digest, tenant_id))
     if hit[1] is None or not hmac.compare_digest(_digest(token), hit[1]):
         return None
@@ -130,7 +142,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             ip = request.client.host if request.client else "unknown"
             budgets = [((name, ip), base * factor)]
             if request.url.path == VERIFY and request.headers.get("x-portal-token"):
-                forwarded = await _forwarded(request.headers)
+                own_full = _full(budgets[0][0], budgets[0][1], time.time())
+                forwarded = await _forwarded(request.headers, read=not own_full)
                 if forwarded:
                     ip, _ua, tenant = forwarded
                     budgets = [(("portal-login", tenant, ip), base * factor),

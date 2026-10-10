@@ -420,7 +420,28 @@ def test_junk_portal_tokens_cost_no_database_read_before_the_budget(
         unknown = {**_forwarded(tid), "X-Portal-Tenant": "no-such-tenant"}
         for _ in range(3):
             portal.post(VERIFY, data=WRONG, headers=unknown)
-        assert tenant_reads.n == before + 1
+        assert tenant_reads.n == before          # over its budget: not read at all (RR-3)
+    finally:
+        ratelimit._reset()
+
+
+def test_made_up_organisations_cost_no_read_once_the_caller_is_over_its_budget(
+        portal, tid, monkeypatch, tenant_reads):
+    """Re-review RR-3: the proof is remembered per organisation, so a caller
+    naming a new made-up organisation each time missed it every time - a
+    database read per call even after its own address was refused. A caller
+    already over its own budget is refused without one."""
+    import secrets
+    ratelimit._reset()
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
+    try:
+        codes = []
+        for _ in range(20):
+            junk = {**_forwarded(tid, token=secrets.token_hex(16)),
+                    "X-Portal-Tenant": "made-up-" + secrets.token_hex(8)}
+            codes.append(portal.post(VERIFY, data=WRONG, headers=junk).status_code)
+        assert codes == [401] + [429] * 19
+        assert tenant_reads.n == 1                       # the first call's only
     finally:
         ratelimit._reset()
 
@@ -436,15 +457,15 @@ def test_a_rotated_portal_token_is_believed_after_the_proof_time(portal, tid, mo
     monkeypatch.setattr(ratelimit, "_clock", lambda: now[0], raising=False)
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
     try:
-        assert portal.post(VERIFY, data=WRONG).status_code == 401        # the portal's own address
         assert portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip="198.51.100.1")
-                           ).status_code == 401                          # proved: that address pays
+                           ).status_code == 401                          # proved, and remembered
         _portal_token(tid, rotated)
-        assert portal.post(VERIFY, data=WRONG, headers=_forwarded(
-            tid, ip="198.51.100.2", token=rotated)).status_code == 429   # remembered: not yet
+        new = [_forwarded(tid, ip=f"198.51.100.{i}", token=rotated) for i in (2, 3, 4)]
+        assert portal.post(VERIFY, data=WRONG, headers=new[0]).status_code == 401   # not proved:
+        assert portal.post(VERIFY, data=WRONG, headers=new[1]).status_code == 429   # the portal's own budget
         now[0] += ratelimit.PROOF_TTL
-        assert portal.post(VERIFY, data=WRONG, headers=_forwarded(
-            tid, ip="198.51.100.3", token=rotated)).status_code == 401
+        # read again - even with the portal's own budget spent (a known organisation)
+        assert portal.post(VERIFY, data=WRONG, headers=new[2]).status_code == 401
     finally:
         ratelimit._reset()
 
