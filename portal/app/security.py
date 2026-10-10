@@ -429,11 +429,14 @@ def admin_session(request: Request, db: Session = Depends(get_db)) -> m.PortalSe
     return _admin(request, db, touch=False, recheck=False)[0]
 
 
-def staying_admin(request: Request, db: Session = Depends(get_db)) -> m.PortalSession:
+def staying_admin(request: Request, db: Session = Depends(get_db)
+                  ) -> tuple[m.PortalSession, dict]:
     """"Stay signed in": PhishAwareness is asked at once (so its session is
     kept alive too) and the request counts as activity, tried even inside
-    the back-off (when that write fails the answer is a 503 anyway)."""
-    return _admin(request, db, touch=True, stay=True)[0]
+    the back-off (when that write fails the answer is a 503 anyway).
+    (session, who) - who as that check said, taken before the activity
+    write, as for current_admin (review PY-L4)."""
+    return _admin(request, db, touch=True, stay=True)
 
 
 _ORG_ADMIN_ROLES = ("super_admin", "org_admin")

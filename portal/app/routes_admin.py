@@ -192,8 +192,8 @@ def admin_logout(request: Request, response: Response, ended: bool = False,
     return {"status": "signed_out"}
 
 
-def _session_answer(session: m.PortalSession) -> dict:
-    return {**admin_view(session),
+def _session_answer(session: m.PortalSession, who: dict | None = None) -> dict:
+    return {**(who or admin_view(session)),
             "signed_in_until": as_utc(session.expires_at).isoformat(),
             "idle_until": (as_utc(session.last_seen_at) + sessions.IDLE).isoformat(),
             "now": sessions._now().isoformat()}
@@ -207,12 +207,14 @@ def current_admin_session(session=Depends(admin_session)):
 
 
 @router.post("/auth/session/keepalive")
-def admin_keepalive(session=Depends(staying_admin)):
+def admin_keepalive(signed=Depends(staying_admin)):
     """"Still there?" - yes: PhishAwareness is asked at once and the idle half
-    hour starts again; 503 when that could not be written."""
+    hour starts again; 503 when that could not be written. Who the admin is:
+    as that check said."""
+    session, who = signed
     if sessions.touch_due(session):
         raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
-    return _session_answer(session)
+    return _session_answer(session, who)
 
 
 # --- overview -----------------------------------------------------------

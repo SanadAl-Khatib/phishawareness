@@ -473,6 +473,25 @@ def test_staying_signed_in_asks_phishawareness_and_starts_the_half_hour_again(
     assert _row(token).last_seen_at == clock.t and len(fake_pa.checks) == 2
 
 
+def test_staying_signed_in_answers_with_the_check_it_just_made(client, fake_pa, clock, monkeypatch):
+    """Review PY-L4: the forced check's answer could not be noted (the
+    database busy for a moment), the activity write then went through - and
+    the answer was built from the row read again after it: the OLD role and
+    email, which the SPA then showed."""
+    from sqlalchemy.exc import OperationalError
+    admin_sign_in(client)
+    fake_pa.sessions[fake_pa.last_token].update(role="operator", email="ops.new@acme.test")
+
+    def busy(*args, **kwargs):
+        raise OperationalError("UPDATE portal_sessions", {}, Exception("database is locked"))
+    monkeypatch.setattr(security, "side_write", busy)          # the check's note only
+    clock.advance(minutes=2)
+    r = client.post(KEEPALIVE, headers=_csrf(client))
+    assert r.status_code == 200
+    assert (r.json()["role"], r.json()["email"]) == ("operator", "ops.new@acme.test")
+    assert datetime.fromisoformat(r.json()["idle_until"]) == clock.t + sessions.IDLE
+
+
 def test_staying_signed_in_says_when_it_could_not_be_written(client, fake_pa, file_db, clock):
     token = admin_sign_in(client)["session"]
     clock.advance(minutes=28)
