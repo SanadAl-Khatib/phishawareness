@@ -177,7 +177,8 @@ const App = (() => {
     if(kind==='admin'){ state.admin=null; } else { state.empUser=null; Emp.forget(); }
     state.mode=kind; setChrome(); title('Signed out');
     const w=body.where;
-    const where = body.code==='signed_in_elsewhere' && w ? `<p>${esc(whereText(w))}</p>` : '';
+    const said = body.code==='signed_in_elsewhere' && w ? whereText(w) : '';
+    const where = said ? `<p>${esc(said)}</p>` : '';
     const forgot = kind==='employee' && body.code==='signed_in_elsewhere'
       ? ` <button class="ghost" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button>` : '';
     view().innerHTML = `
@@ -186,7 +187,7 @@ const App = (() => {
         <p>${esc(body.detail)}</p>${where}
         <button class="primary" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${kind}"]'>Sign in again</button>${forgot}
       </div>`;
-    focusHeading(); say(body.detail,'alert');
+    focusHeading(); say(said ? body.detail+' '+said : body.detail, 'alert');   // all the screen says (C7)
     // said: now this browser forgets that sign-in (its cookies) - or this
     // screen, with where the newer sign-in came from, returns at every visit
     // for hours (a shared computer). A newer sign-in made meanwhile in

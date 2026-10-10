@@ -66,6 +66,24 @@ describe("when the page cannot check whether it is signed in", () => {
   });
 });
 
+// Review C7: the screen said where the newer sign-in came from; the alert
+// read out did not.
+test("the alert says where the newer sign-in came from, as the screen does", async () => {
+  await start("employee", { [EMP_SESSION]: ELSEWHERE, [EMP_OUT]: { status: 204 } });
+  await wait(200);
+  const where = "That sign-in was at 10 October 2026 at 08:59 from Edge on Windows (network 203.0.113.0/24).";
+  expect(document.querySelector(".card").textContent).toContain(where);
+  expect(region("oops")).toBe(
+    `You were signed out because this account signed in somewhere else. ${where}`);
+});
+
+test("an ended session without a where: the alert is its reason alone", async () => {
+  await start("employee", { [EMP_SESSION]: signedOut("idle", "You were signed out after 30 minutes without activity."),
+                            [EMP_OUT]: { status: 204 } });
+  await wait(200);
+  expect(region("oops")).toBe("You were signed out after 30 minutes without activity.");
+});
+
 // Review C6: "Continue" reloaded to the start page - not "that account" -
 // and "sign out there" offered nothing to do it with.
 test("another account in this browser: Continue as that account opens its screens", async () => {

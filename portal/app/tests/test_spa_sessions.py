@@ -67,7 +67,8 @@ def test_the_signed_out_screen_says_why_and_offers_the_way_back():
     assert "body.code==='signed_in_elsewhere'" in ended and "whereText(w)" in ended
     assert 'data-act="App.signInAgain" data-args=\'["${kind}"]\'' in ended
     assert "data-act=\"Emp.authScreen\" data-args='[\"forgot\"]'" in ended   # "reset your password"
-    assert "focusHeading();" in ended and "say(body.detail,'alert');" in ended
+    assert "focusHeading();" in ended
+    assert "say(said ? body.detail+' '+said : body.detail, 'alert');" in ended   # where too (C7)
     assert ended.index("stopWatch();") < ended.index("view().innerHTML")
     where = _fn("whereText")
     assert "when(w.at)" in where and "w.browser" in where and "w.network" in where
