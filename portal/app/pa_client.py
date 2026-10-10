@@ -174,6 +174,11 @@ def _filled(value) -> bool:
     return isinstance(value, str) and bool(value)
 
 
+# an admin request waits for this answer: a PhishAwareness that does not
+# answer must not hold it (and a server worker) for long (review CR-M3)
+SESSION_CHECK_TIMEOUT = 3.0
+
+
 def portal_session(base_url: str, token: str, verify_tls=True) -> dict:
     """Ask PhishAwareness whether the admin's portal session there (started
     by /auth/verify) still stands: GET /api/v1/auth/portal-session with that
@@ -183,8 +188,8 @@ def portal_session(base_url: str, token: str, verify_tls=True) -> dict:
     JSON). The token is never logged."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session"
     try:
-        r = httpx.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=10.0,
-                      verify=verify_tls)
+        r = httpx.get(url, headers={"Authorization": f"Bearer {token}"},
+                      timeout=SESSION_CHECK_TIMEOUT, verify=verify_tls)
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         log.warning("admin session check: PhishAwareness unreachable at %s: %s", url,
                     type(e).__name__)

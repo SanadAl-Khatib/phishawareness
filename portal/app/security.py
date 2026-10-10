@@ -37,7 +37,7 @@ import hmac
 import logging
 import os
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import update
@@ -278,6 +278,8 @@ def staying_employee(request: Request, db: Session = Depends(get_db)):
 ADMIN_ROLES = ("super_admin", "org_admin", "operator")
 RECHECK_EVERY = timedelta(seconds=60)       # PhishAwareness is asked at most this often
 TRUST_UNREACHABLE = timedelta(minutes=5)    # after the last good answer, then fail closed
+CHECK_PAUSE = timedelta(seconds=15)         # after a check got no answer, that session waits this
+_check_failed: dict[str, datetime] = {}     # session id -> when its last check got no answer
 UNREACHABLE = ("PhishAwareness cannot confirm your sign-in right now - try again in a "
                "moment.")
 
@@ -298,51 +300,73 @@ def admin_access(role, tenant_id, bound: str | None) -> str | None:
     return None
 
 
-def _end(db: Session, row: m.PortalSession, code: str) -> None:
+def _end(db: Session, session_id: str, code: str) -> None:
     """End an administrator's portal session at once, in its own short write
     (a database that is busy just leaves it to the next request's check)."""
     try:
         with short_wait(db):
-            sessions.revoke(db, row.id, code)
+            sessions.revoke(db, session_id, code)
         db.commit()
     except (HTTPException, SQLAlchemyError) as exc:
         db.rollback()
         log.warning("admin session %s: ending it (%s) could not be written now: %s",
-                    row.id, code, getattr(exc, "detail", type(exc).__name__))
+                    session_id, code, getattr(exc, "detail", type(exc).__name__))
+
+
+def _unanswered(last, now) -> None:
+    """PhishAwareness gave no answer: carry on until TRUST_UNREACHABLE after
+    the last good one, then 503 (fail closed - the session is kept for when
+    PhishAwareness is back)."""
+    if last is not None and now - last < TRUST_UNREACHABLE:
+        return
+    raise HTTPException(503, UNREACHABLE, headers={"Retry-After": "30"}) from None
 
 
 def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
     """Ask PhishAwareness whether the admin's session there still stands - at
     most once per RECHECK_EVERY (`force`: now). Ended there -> ended here with
     its reason (401). Not an administrator of this portal any more -> 401
-    access_changed. No answer -> carry on until TRUST_UNREACHABLE after the
-    last good one, then 503 (fail closed - the session is kept for when
-    PhishAwareness is back). A good answer is noted on the session: who the
-    admin is (role, organisation) always comes from it."""
+    access_changed. No answer -> _unanswered, and that session's requests do
+    not ask again for CHECK_PAUSE (`force` does): each would wait for the
+    timeout on a worker every request shares (review CR-M3). The request's
+    database connection goes back to the pool while PhishAwareness is asked
+    - a slow answer must not hold one per waiting request (SEC-M1). A good
+    answer is noted on the session: who the admin is (role, organisation)
+    always comes from it."""
     now = sessions._now()
     last = as_utc(row.backend_checked_at)
     if not force and last is not None and now - last < RECHECK_EVERY:
+        return
+    session_id = row.id
+    failed = _check_failed.get(session_id)
+    if not force and failed is not None and now - failed < CHECK_PAUSE:
+        _unanswered(last, now)
         return
     try:
         token = row.backend_token            # deferred: read only when asked
     except CryptoError:                      # another PORTAL_ENCRYPTION_KEY
         token = None
     if not token:
-        _end(db, row, sessions.SIGNED_OUT)
+        _end(db, session_id, sessions.SIGNED_OUT)
         raise SessionEnded(sessions.SIGNED_OUT)
     conn = pa.resolve_conn(db)
+    db.rollback()                            # nothing written yet; read again after
     try:
         info = pa.portal_session(conn.base_url, token, conn.verify_tls)
     except pa.PASessionEnded as ended:
-        _end(db, row, ended.code if ended.code in ENDED_SENTENCES else sessions.SIGNED_OUT)
+        _end(db, session_id, ended.code if ended.code in ENDED_SENTENCES else sessions.SIGNED_OUT)
         raise SessionEnded(ended.code, ended.where) from None
     except pa.PAError:
-        if last is not None and now - last < TRUST_UNREACHABLE:
-            return
-        raise HTTPException(503, UNREACHABLE, headers={"Retry-After": "30"}) from None
+        # requests run on many threads: walk a copy (as sessions.touch does)
+        for key, at in list(_check_failed.items()):
+            if now - at >= CHECK_PAUSE:
+                _check_failed.pop(key, None)
+        _check_failed[session_id] = now
+        _unanswered(last, now)
+        return
     role, tenant_id = info.get("role"), info.get("tenant_id")
     if admin_access(role, tenant_id, conn.tenant_id or None) is not None:
-        _end(db, row, sessions.ACCESS_CHANGED)
+        _end(db, session_id, sessions.ACCESS_CHANGED)
         raise SessionEnded(sessions.ACCESS_CHANGED)
     email = info.get("email") if isinstance(info.get("email"), str) else row.email
     noted = {"backend_checked_at": now, "role": role, "tenant_id": tenant_id, "email": email}

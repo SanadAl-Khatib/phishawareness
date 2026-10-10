@@ -287,8 +287,89 @@ def test_unreachable_phishawareness_is_trusted_for_five_minutes_then_refused(
     assert "PhishAwareness" in r.json()["detail"]
     assert _row(token).revoked_at is None            # on hold, not ended
     fake_pa.reachable = True
+    clock.advance(seconds=security.CHECK_PAUSE.total_seconds())    # asked again after the pause
     assert client.get(OVERVIEW).status_code == 200
     assert _row(token).backend_checked_at == clock.t
+
+
+def test_an_outage_is_asked_about_once_in_a_while_not_on_every_request(
+        client, fake_pa, clock):
+    """Review CR-M3 / PY-M2 / SEC-M1: after a check got no answer, that
+    session's requests do not ask again for CHECK_PAUSE - each would wait for
+    PhishAwareness's timeout on a worker the employees' requests share."""
+    admin_sign_in(client)
+    fake_pa.reachable = False
+    clock.advance(minutes=1)
+    for _ in range(5):
+        assert client.get(OVERVIEW).status_code == 200
+        clock.advance(seconds=2)
+    assert len(fake_pa.checks) == 1
+    clock.advance(seconds=4)                         # 14 s after the failed check
+    assert client.get(OVERVIEW).status_code == 200
+    assert len(fake_pa.checks) == 1
+    clock.advance(seconds=1)                         # 15 s: asked again
+    assert client.get(OVERVIEW).status_code == 200
+    assert len(fake_pa.checks) == 2
+
+
+def test_within_the_pause_the_five_minutes_still_run_out(client, fake_pa, clock):
+    token = admin_sign_in(client)["session"]
+    fake_pa.reachable = False
+    clock.advance(minutes=4, seconds=55)
+    assert client.get(OVERVIEW).status_code == 200   # asked: no answer
+    clock.advance(seconds=5)
+    r = client.get(OVERVIEW)
+    assert r.status_code == 503 and r.headers["retry-after"]
+    assert len(fake_pa.checks) == 1                  # refused without asking again
+    assert _row(token).revoked_at is None
+
+
+def test_staying_signed_in_asks_even_within_the_pause(client, fake_pa, clock):
+    admin_sign_in(client)
+    fake_pa.reachable = False
+    clock.advance(minutes=1)
+    assert client.get(OVERVIEW).status_code == 200
+    fake_pa.reachable = True
+    assert client.post(KEEPALIVE, headers=_csrf(client)).status_code == 200
+    assert len(fake_pa.checks) == 2
+
+
+def test_the_notes_of_unanswered_checks_do_not_pile_up(client, fake_pa, clock, monkeypatch):
+    """A failed check drops the other sessions' notes whose pause is over."""
+    token = admin_sign_in(client)["session"]
+    fake_pa.reachable = False
+    clock.advance(minutes=1)
+    recent = clock.t - security.CHECK_PAUSE + timedelta(seconds=1)
+    notes = {"old": clock.t - security.CHECK_PAUSE, "recent": recent}
+    monkeypatch.setattr(security, "_check_failed", notes)
+    client.get(OVERVIEW)
+    assert notes == {"recent": recent, _row(token).id: clock.t}
+
+
+def test_the_request_lets_go_of_its_database_connection_while_phishawareness_answers(
+        client, fake_pa, file_db, clock, monkeypatch):
+    """Review SEC-M1: each admin request waiting on PhishAwareness held its
+    pooled connection - with a slow PhishAwareness ~15 of them used the whole
+    pool and the employees' requests waited, then failed."""
+    from app import pa_client as pa
+    admin_sign_in(client)
+    held, answer = [], pa.portal_session
+
+    def slow(*args, **kwargs):
+        held.append(file_db.pool.checkedout())
+        return answer(*args, **kwargs)
+    monkeypatch.setattr(pa, "portal_session", slow)
+    clock.advance(minutes=1)
+    assert client.get(SETTINGS).status_code == 200       # the answer still applies
+    assert held == [0]
+    fake_pa.sessions[fake_pa.last_token]["role"] = "operator"
+    clock.advance(minutes=1)
+    assert client.get(SETTINGS).status_code == 403       # ... and the new role does
+    fake_pa.end(fake_pa.last_token, "password_changed")
+    clock.advance(minutes=1)
+    r = client.get(OVERVIEW)
+    assert r.status_code == 401 and r.json()["code"] == "password_changed"
+    assert held == [0, 0, 0]
 
 
 def test_a_backend_token_that_cannot_be_read_signs_the_admin_out(client, fake_pa, clock,

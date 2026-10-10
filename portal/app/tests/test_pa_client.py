@@ -343,6 +343,19 @@ def test_the_portal_asks_with_the_sessions_own_token(monkeypatch):
                      "headers": {"Authorization": f"Bearer {PAS}"}}
 
 
+def test_the_session_check_waits_only_a_few_seconds(monkeypatch):
+    """Review CR-M3 / SEC-M1: an admin request waits for this answer - a
+    PhishAwareness that never answers must not hold it for 10 s."""
+    asked = {}
+
+    def fake_get(url, headers=None, timeout=None, verify=None):
+        asked["timeout"] = timeout
+        return _Answer(200, {"role": "operator"})
+    monkeypatch.setattr(httpx, "get", fake_get)
+    pa.portal_session(BASE, PAS)
+    assert asked["timeout"] is not None and 0 < asked["timeout"] <= 3
+
+
 @pytest.mark.parametrize("answer, code, where", [
     (_Answer(401, {"detail": "x", "code": "idle"}), "idle", None),
     (_Answer(401, {"code": "signed_in_elsewhere", "where": {"browser": "Edge"}}),
