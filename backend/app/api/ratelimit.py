@@ -37,17 +37,19 @@ GROUPS = (("/api/v1/auth/login", "login", 1),
           ("/api/v1/integrations/gophish/", "webhook", 50))
 # The portal's admin sign-ins all come from the portal server's address: the
 # organisation's own portal (proved by its portal service token) names each
-# admin's address instead, which is what pays (review S5). All of one
-# organisation's forwarded sign-ins also share PORTAL_FACTOR times the sign-in
-# budget, so a stolen portal token buys no unlimited guessing by naming new
-# addresses.
+# admin's address instead, which is what pays (review S5) - on a count of that
+# portal's own: naming an address never spends that address's console sign-in
+# budget (review PY-M1: anyone with any organisation's portal token could
+# otherwise lock another office out of the console). All of one organisation's
+# forwarded sign-ins also share PORTAL_FACTOR times the sign-in budget, so a
+# stolen portal token buys no unlimited guessing by naming new addresses.
 VERIFY = "/api/v1/auth/verify"
 PORTAL_FACTOR = 10
 _PRUNE_AT = 10_000                     # tracked addresses before idle ones are dropped
 _PRUNE_EVERY = 5.0                     # seconds; a flood can't make every request scan
 _last_prune = 0.0
 
-_hits: dict[tuple[str, str], list[float]] = defaultdict(list)
+_hits: dict[tuple[str, ...], list[float]] = defaultdict(list)
 
 
 def _reset() -> None:
@@ -88,8 +90,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             if request.url.path == VERIFY and request.headers.get("x-portal-token"):
                 forwarded = await run_in_threadpool(_forwarded, request.headers)  # a DB read
                 if forwarded:
-                    budgets = [((name, forwarded[0]), base * factor),
-                               (("portal", forwarded[2]), base * PORTAL_FACTOR)]
+                    ip, _ua, tenant = forwarded
+                    budgets = [(("portal-login", tenant, ip), base * factor),
+                               (("portal", tenant), base * PORTAL_FACTOR)]
             now = time.time()
             global _last_prune
             if len(_hits) > _PRUNE_AT and now - _last_prune >= _PRUNE_EVERY:

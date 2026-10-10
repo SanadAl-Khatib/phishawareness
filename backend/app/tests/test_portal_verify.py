@@ -327,6 +327,44 @@ def test_a_forwarded_sign_in_spends_the_admins_budget_not_the_portals(portal, ti
         ratelimit._reset()
 
 
+def test_naming_an_address_never_spends_that_addresses_console_budget(portal, tid, monkeypatch):
+    """Review PY-M1: forwarded sign-ins were charged to ("login", address) -
+    the console's own count. Anyone with ANY organisation's portal service
+    token could name another office's address and lock its console sign-in,
+    setup and account pages (429) at no cost to themselves."""
+    _portal_token(tid)
+    ratelimit._reset()
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 2)
+    office = "203.0.113.50"
+    try:
+        named = [portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip=office)).status_code
+                 for _ in range(3)]
+        assert named == [401, 401, 429]        # that portal's sign-ins for that address are limited
+        there = TestClient(app, client=(office, 50000))
+        assert there.post("/api/v1/auth/login", data=WRONG).status_code == 401
+        assert there.post(VERIFY, data=WRONG).status_code == 401
+    finally:
+        ratelimit._reset()
+
+
+def test_each_organisations_portal_counts_an_address_on_its_own(portal, tid, monkeypatch):
+    _portal_token(tid)
+    with base.SessionLocal() as s:
+        other = m.Tenant(name="Other", portal_service_token="other-portal-token-0123456789")
+        s.add(other)
+        s.commit()
+        other_id = other.id
+    ratelimit._reset()
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
+    try:
+        assert [portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip="198.51.100.9"))
+                .status_code for _ in range(2)] == [401, 429]
+        theirs = _forwarded(other_id, ip="198.51.100.9", token="other-portal-token-0123456789")
+        assert portal.post(VERIFY, data=WRONG, headers=theirs).status_code == 401
+    finally:
+        ratelimit._reset()
+
+
 def test_one_portal_cannot_guess_without_limit_by_naming_new_addresses(portal, tid, monkeypatch):
     """A stolen portal service token must not buy unlimited password
     guesses: all of one organisation's forwarded sign-ins share a budget of
