@@ -40,10 +40,12 @@ function dialogs() {
     this.dispatchEvent(new Event("close"));
   };
 }
-export function pressEscape() {
+// `held: false` - an Escape the page cannot hold (Chrome's close watcher,
+// pressed again without a click between): the dialog closes anyway.
+export function pressEscape({ held = true } = {}) {
   const d = document.querySelector("dialog[open]");
   if (!d) return false;
-  const ev = new Event("cancel", { cancelable: true });
+  const ev = new Event("cancel", { cancelable: held });
   d.dispatchEvent(ev);
   if (!ev.defaultPrevented) d.close();
   return true;

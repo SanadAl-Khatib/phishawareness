@@ -35,6 +35,13 @@ describe('"Still there?" (a <dialog> styled as a card) - review A1', () => {
     expect(ratio(token("text"), token("card"))).toBeGreaterThanOrEqual(4.5);
   });
 
+  test("a problem said inside it is readable and its region never leaves the page (review B1)", () => {
+    expect(rule("#still-err")).toMatch(/color:\s*var\(--bad\)/);
+    expect(ratio(token("bad"), token("card"))).toBeGreaterThanOrEqual(4.5);
+    expect(rule("#still-err:empty")).not.toMatch(/display/);
+    expect(CSS).not.toMatch(/#still-err[^{]*\{[^}]*display:\s*none/);
+  });
+
   test("the page behind it is shaded while it is open", () => {
     expect(rule("dialog::backdrop")).toMatch(/background:\s*rgba\(0,\s*0,\s*0,\s*\.6\)/);
   });

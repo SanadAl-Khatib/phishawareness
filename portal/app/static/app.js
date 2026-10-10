@@ -149,7 +149,7 @@ const App = (() => {
     say('Signing out...');
     try{ await api(mode==='admin'?'/api/portal/admin/auth/logout':'/api/portal/auth/logout',{method:'POST',quiet:true}); }
     catch(e){
-      say(e.status===503 ? e.message : 'Could not sign out - try again.', 'alert');
+      problem(e.status===503 ? e.message : 'Could not sign out - try again.');
       return;
     }
     stopWatch();
@@ -233,6 +233,7 @@ const App = (() => {
     d.setAttribute('aria-labelledby','still-h');
     d.setAttribute('aria-describedby','still-p');
     d.innerHTML=`<h2 id="still-h">Still there?</h2><p id="still-p"></p>
+      <p class="small" id="still-err" role="alert"></p>
       <div class="row"><button class="primary" id="still-stay" data-n="${NONCE}" data-act="App.stay">Stay signed in</button>
       <button class="primary" id="still-ok" data-n="${NONCE}" data-act="App.keepWorking">Keep working</button>
       <button class="ghost" data-n="${NONCE}" data-act="App.logout">Sign out</button></div>`;
@@ -255,7 +256,21 @@ const App = (() => {
       : 'A sign-in lasts at most 8 hours and cannot be extended. Save your work - then sign in again to go on.';
     $('still-stay').classList.toggle('hidden', !idleFirst);
     $('still-ok').classList.toggle('hidden', idleFirst);
-    if(!d.open){ lastFocus=document.activeElement; d.showModal(); $(idleFirst?'still-stay':'still-ok').focus(); }
+    if(!d.open){
+      clearTimeout(errLater); $('still-err').textContent='';     // a problem from last time is over
+      lastFocus=document.activeElement; d.showModal(); $(idleFirst?'still-stay':'still-ok').focus();
+    }
+  }
+  // A choice in "Still there?" that fails is said INSIDE the dialog while it
+  // is open: the page behind a modal is inert, its live regions are not read
+  // (review B1). Like say(): emptied first, the text a moment later.
+  let errLater=null;
+  function problem(text){
+    const d=$('still');
+    if(!(d&&d.open)){ say(text,'alert'); return; }
+    const p=$('still-err');
+    clearTimeout(errLater); p.textContent='';
+    errLater=setTimeout(()=>{ p.textContent=text; },100);
   }
   // Told about the 8-hour end: the dialog goes and does not come back (no
   // keepalive - it could not move that end).
@@ -275,8 +290,10 @@ const App = (() => {
     }catch(e){
       if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
       if(e.status===409){ otherAccount(); return; }
-      if(e.status===503){ say(e.message+' Choose "Stay signed in" again.','alert'); return; }
-      say(e.message,'alert'); return;
+      // an Escape the browser did not hold closed the dialog: back, to say it
+      if(watch===w && !$('still').open) openStill(w);
+      problem((e.status ? e.message : 'The portal did not answer.')+' Choose "Stay signed in" again.');
+      return;
     }
     closeStill(); say('You are still signed in.');
     clearTimeout(w.timer); poll();

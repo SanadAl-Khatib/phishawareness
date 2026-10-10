@@ -92,7 +92,7 @@ def test_signing_out_asks_the_server_and_a_busy_one_keeps_the_session():
     logout = _fn("logout")
     assert "'/api/portal/admin/auth/logout'" in logout and "'/api/portal/auth/logout'" in logout
     # any failure keeps the tab signed in (behaviour: spa-tests/sign-out.test.js)
-    failed = logout.index("say(e.status===503 ? e.message : 'Could not sign out - try again.', 'alert');")
+    failed = logout.index("problem(e.status===503 ? e.message : 'Could not sign out - try again.');")
     assert failed < logout.index("return;") < logout.index("stopWatch();") < logout.index("landing();")
     assert "const mode=watch ? watch.mode : state.mode;" in logout
 
@@ -122,7 +122,7 @@ def test_still_there_goes_by_the_servers_clock_and_asks_without_counting():
     stay = _fn("stay")
     assert "'/api/portal/auth/session/keepalive'" in stay and "method:'POST'" in stay
     assert "'/api/portal/admin/auth/session/keepalive'" in stay
-    assert "e.status===503" in stay
+    assert "problem((e.status ? e.message : 'The portal did not answer.')" in stay   # inside the dialog (B1)
 
 
 def test_the_admin_sign_in_is_a_real_form():

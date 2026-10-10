@@ -45,6 +45,10 @@ h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1.02rem}
    browser's black on white - its text needs the page's (review A1) */
 dialog{color:var(--text)}
 dialog::backdrop{background:rgba(0,0,0,.6)}
+/* its own alert region (review B1): always in the page, so it is read when
+   its text changes - no space while empty */
+#still-err{color:var(--bad)}
+#still-err:empty{margin:0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
 
 /* stat tiles */

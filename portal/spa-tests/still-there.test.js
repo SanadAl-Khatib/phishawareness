@@ -2,7 +2,7 @@
 // through the real app.js: the page asks GET .../auth/session (never activity)
 // and opens a modal alert dialog two minutes before the idle end.
 import {
-  MIN, button, dialog, employeePages, loadPortal, portalServer, pressEscape, region,
+  MIN, NETWORK, button, dialog, employeePages, loadPortal, portalServer, pressEscape, region,
   session, unloadPortal, wait,
 } from "./harness.js";
 
@@ -81,6 +81,81 @@ describe("two minutes before the idle end", () => {
     expect(server.sent(KEEP)[0].headers["X-CSRF-Token"]).toBe("csrf-emp");
     expect(dialog().open).toBe(false);
     expect(region("say")).toBe("You are still signed in.");
+  });
+});
+
+// Review B1: the page behind a modal dialog is inert - its live regions are
+// not read. A choice in the dialog that fails says so INSIDE it.
+describe("a choice in the dialog that fails", () => {
+  const BUSY = { status: 503, body: { detail: "The server is busy - try again in a moment." },
+                 headers: { "Retry-After": "5" } };
+  const err = () => document.getElementById("still-err");
+
+  test("Stay signed in, the server busy: said in the dialog, which stays open", async () => {
+    await signedIn({ idleMin: 3, routes: { [KEEP]: BUSY } });
+    await wait(MIN + 1000);
+    button("Stay signed in", dialog()).click();
+    await wait(200);
+    expect(region("oops")).toBe("");                 // the page behind the modal: never read
+    expect(dialog().open).toBe(true);
+    expect(dialog().contains(err())).toBe(true);
+    expect(err().getAttribute("role")).toBe("alert");
+    expect(err().classList.contains("field-error")).toBe(false);   // .field-error:empty is display:none
+    expect(err().textContent).toBe('The server is busy - try again in a moment. Choose "Stay signed in" again.');
+  });
+
+  test("the same problem twice is said twice (emptied, then said again)", async () => {
+    await signedIn({ idleMin: 3, routes: { [KEEP]: BUSY } });
+    await wait(MIN + 1000);
+    button("Stay signed in", dialog()).click();
+    await wait(200);
+    button("Stay signed in", dialog()).click();
+    await wait(50);
+    expect(err().textContent).toBe("");
+    await wait(100);
+    expect(err().textContent).toMatch(/^The server is busy/);
+  });
+
+  test("Stay signed in, no answer: said in the dialog in words, not the browser's", async () => {
+    await signedIn({ idleMin: 3, routes: { [KEEP]: NETWORK } });
+    await wait(MIN + 1000);
+    button("Stay signed in", dialog()).click();
+    await wait(200);
+    expect(region("oops")).toBe("");
+    expect(err().textContent).toBe('The portal did not answer. Choose "Stay signed in" again.');
+  });
+
+  test("Sign out that fails: said in the dialog", async () => {
+    await signedIn({ idleMin: 3, routes: { "POST /api/portal/auth/logout": { status: 500, body: {} } } });
+    await wait(MIN + 1000);
+    button("Sign out", dialog()).click();
+    await wait(200);
+    expect(region("oops")).toBe("");
+    expect(dialog().open).toBe(true);
+    expect(err().textContent).toBe("Could not sign out - try again.");
+  });
+
+  test("an Escape the browser did not hold: the dialog comes back to say it", async () => {
+    await signedIn({ idleMin: 3, routes: { [KEEP]: BUSY } });
+    await wait(MIN + 1000);
+    pressEscape({ held: false });
+    await wait(200);
+    expect(dialog().open).toBe(true);
+    expect(err().textContent).toMatch(/^The server is busy/);
+  });
+
+  test("the next time the dialog opens, the old problem is gone", async () => {
+    await signedIn({ idleMin: 3, routes: { [KEEP]: [BUSY, session({ idleMin: 6 })] } });
+    await wait(MIN + 1000);
+    button("Stay signed in", dialog()).click();
+    await wait(200);
+    server.on(SESSION, session({ idleMin: 6 }));
+    button("Stay signed in", dialog()).click();
+    await wait(200);
+    expect(dialog().open).toBe(false);
+    await wait(4 * MIN);
+    expect(dialog().open).toBe(true);
+    expect(err().textContent).toBe("");
   });
 });
 
