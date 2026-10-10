@@ -325,6 +325,18 @@ def test_nothing_is_forwarded_without_proof_or_a_real_address(service, ip):
     assert pa.forwarded_client(service, ip, "Firefox") == {}
 
 
+def test_a_browser_name_cut_at_a_space_can_still_be_sent():
+    """Review PY-L2: the 512-character cut can end in a space - h11 refuses a
+    header value with trailing whitespace, so that browser could never sign
+    in as an administrator (503)."""
+    import h11
+    ua = "A" * 511 + " Firefox/131.0"
+    headers = pa.forwarded_client(pa.PAConn(BASE, "T-1", "svc-token"), "198.51.100.7", ua)
+    assert headers["X-Portal-Client-UA"] == b"A" * 511
+    h11.Request(method="POST", target="/api/v1/auth/verify",
+                headers=[("Host", "pa.test"), *headers.items()])     # no LocalProtocolError
+
+
 def test_a_browser_name_outside_latin_1_is_still_sent(monkeypatch):
     headers = pa.forwarded_client(pa.PAConn(BASE, "T-1", "svc-token"), "198.51.100.7",
                                   "Browser \u4e2d")

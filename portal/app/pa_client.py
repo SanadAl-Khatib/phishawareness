@@ -117,11 +117,12 @@ def forwarded_client(service: PAConn | None, client_ip: str | None,
         ip = str(ipaddress.ip_address((client_ip or "").strip()))
     except ValueError:
         return {}
-    # header values as bytes: the browser's User-Agent may hold any byte
+    # header values as bytes: the browser's User-Agent may hold any byte; the
+    # cut may end in a space, which h11 refuses to send (review PY-L2)
     return {"X-Portal-Token": service.token.encode("utf-8"),
             "X-Portal-Tenant": service.tenant_id.encode("utf-8"),
             "X-Portal-Client-IP": ip,
-            "X-Portal-Client-UA": (user_agent or "")[:512].encode("latin-1", "replace")}
+            "X-Portal-Client-UA": (user_agent or "")[:512].strip().encode("latin-1", "replace")}
 
 
 def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
