@@ -420,20 +420,20 @@ def test_junk_portal_tokens_cost_no_database_read_before_the_budget(
         unknown = {**_forwarded(tid), "X-Portal-Tenant": "no-such-tenant"}
         for _ in range(3):
             portal.post(VERIFY, data=WRONG, headers=unknown)
-        assert tenant_reads.n == before          # over its budget: not read at all (RR-3)
+        assert tenant_reads.n == before + 1      # looked up once, then remembered as no proof
     finally:
         ratelimit._reset()
 
 
-def test_made_up_organisations_cost_no_read_once_the_caller_is_over_its_budget(
-        portal, tid, monkeypatch, tenant_reads):
+def test_made_up_organisations_cost_few_reads_per_caller(portal, tid, monkeypatch, tenant_reads):
     """Re-review RR-3: the proof is remembered per organisation, so a caller
     naming a new made-up organisation each time missed it every time - a
-    database read per call even after its own address was refused. A caller
-    already over its own budget is refused without one."""
+    database read per call. Looking up a name not remembered has a budget of
+    its own per caller address (LOOKUP_FACTOR x the sign-in budget a minute)."""
     import secrets
     ratelimit._reset()
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
+    monkeypatch.setattr(ratelimit, "LOOKUP_FACTOR", 2)
     try:
         codes = []
         for _ in range(20):
@@ -441,7 +441,69 @@ def test_made_up_organisations_cost_no_read_once_the_caller_is_over_its_budget(
                     "X-Portal-Tenant": "made-up-" + secrets.token_hex(8)}
             codes.append(portal.post(VERIFY, data=WRONG, headers=junk).status_code)
         assert codes == [401] + [429] * 19
-        assert tenant_reads.n == 1                       # the first call's only
+        assert tenant_reads.n == 2                       # that caller's lookup budget
+    finally:
+        ratelimit._reset()
+
+
+def test_a_known_organisation_is_read_again_whatever_the_lookups(portal, tid, monkeypatch, tenant_reads):
+    """The lookup budget is for names not remembered - a real organisation's
+    proof is read again after PROOF_TTL even when the caller spent it."""
+    _portal_token(tid)
+    ratelimit._reset()
+    now = [1000.0]
+    monkeypatch.setattr(ratelimit, "_clock", lambda: now[0])
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
+    monkeypatch.setattr(ratelimit, "LOOKUP_FACTOR", 1)
+    try:
+        assert portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip="198.51.100.1")
+                           ).status_code == 401          # the caller's one lookup
+        now[0] += ratelimit.PROOF_TTL
+        before = tenant_reads.n
+        assert portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip="198.51.100.2")
+                           ).status_code == 401
+        assert tenant_reads.n == before + 1
+    finally:
+        ratelimit._reset()
+
+
+def test_a_working_portal_is_never_refused_because_its_address_is_busy(portal, tid, monkeypatch):
+    """Final review LOW-1: the RR-3 fix skipped the lookup when the caller's
+    OWN sign-in budget was spent - console sign-ins from the portal's address
+    (one host, a NAT, a proxy) after a backend restart made every admin
+    sign-in through the portal 429."""
+    _portal_token(tid)
+    ratelimit._reset()                                   # a restart: nothing remembered
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 3)
+    try:
+        for _ in range(3):                               # the console, from the same address
+            portal.post("/api/v1/auth/login", data=WRONG)
+        codes = [portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip=f"198.51.100.{i}"))
+                 .status_code for i in range(1, 6)]
+        assert codes == [401] * 5
+    finally:
+        ratelimit._reset()
+
+
+def test_made_up_names_never_push_a_real_organisations_proof_out(
+        portal, tid, monkeypatch, tenant_reads):
+    import secrets
+    _portal_token(tid)
+    ratelimit._reset()
+    monkeypatch.setattr(ratelimit, "_PROOF_MAX", 3)
+    monkeypatch.setattr(ratelimit, "_NO_PROOF_MAX", 3, raising=False)
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 50)
+    try:
+        assert portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip="198.51.100.1")
+                           ).status_code == 401          # proved: remembered
+        for _ in range(5):
+            junk = {**_forwarded(tid, ip="198.51.100.9"),
+                    "X-Portal-Tenant": "made-up-" + secrets.token_hex(8)}
+            portal.post(VERIFY, data=WRONG, headers=junk)
+        before = tenant_reads.n
+        assert portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip="198.51.100.2")
+                           ).status_code == 401
+        assert tenant_reads.n == before                  # still remembered: not read again
     finally:
         ratelimit._reset()
 
@@ -472,14 +534,16 @@ def test_a_rotated_portal_token_is_believed_after_the_proof_time(portal, tid, mo
 
 def test_the_remembered_proofs_cannot_grow_without_bound(monkeypatch):
     monkeypatch.setattr(ratelimit, "_PROOF_MAX", 3)
+    monkeypatch.setattr(ratelimit, "_NO_PROOF_MAX", 3)
     ratelimit._reset()
     try:
         for i in range(10):
-            ratelimit._remember(f"tenant-{i}", None)
-            assert len(ratelimit._proofs) <= 3
+            ratelimit._remember(f"tenant-{i}", b"d" * 32)
+            ratelimit._remember(f"made-up-{i}", None)
+            assert len(ratelimit._proofs) <= 3 and len(ratelimit._no_proof) <= 3
     finally:
         ratelimit._reset()
-    assert ratelimit._proofs == {}                      # each test starts with none
+    assert ratelimit._proofs == {} and ratelimit._no_proof == {}     # each test starts with none
 
 
 def test_rechecking_never_spends_the_sign_in_budget(portal, tid, monkeypatch):

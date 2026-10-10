@@ -49,14 +49,21 @@ VERIFY = "/api/v1/auth/verify"
 PORTAL_FACTOR = 10
 # Proving a forwarded sign-in reads the organisation's portal token (a
 # database read and a decryption, in the threadpool) - BEFORE any budget is
-# charged. So each organisation's token is remembered (as its SHA-256; an
-# organisation without one too) for PROOF_TTL seconds: junk calls with made-up
-# tokens cost no read each (review SEC-L5). A rotated token is believed
-# PROOF_TTL seconds later; until then those sign-ins pay on the portal
-# server's own address.
+# charged. So each organisation's token is remembered (as its SHA-256) for
+# PROOF_TTL seconds: junk calls with made-up tokens cost no read each (review
+# SEC-L5). A rotated token is believed PROOF_TTL seconds later; until then
+# those sign-ins pay on the portal server's own address. Names without a token
+# (made up, or no such organisation) are remembered apart, so they never push
+# a real organisation's proof out; looking up a name not remembered at all is
+# limited per caller address - LOOKUP_FACTOR x the sign-in budget a minute -
+# on a count of its own: never the caller's sign-in budget, which a busy
+# address (one host, a NAT) may have spent (re-review RR-3, final review LOW-1).
 PROOF_TTL = 30.0
-_PROOF_MAX = 1_000                     # remembered organisations before all are forgotten
-_proofs: dict[str, tuple[float, bytes | None]] = {}     # tenant id -> (read at, sha256 or None)
+LOOKUP_FACTOR = PORTAL_FACTOR
+_PROOF_MAX = 1_000                     # organisations with a portal token (real ones: few)
+_proofs: dict[str, tuple[float, bytes]] = {}       # tenant id -> (read at, sha256 of its token)
+_NO_PROOF_MAX = 1_000                  # names without one before they are all forgotten
+_no_proof: dict[str, float] = {}       # tenant id -> read at
 _clock = time.monotonic
 _PRUNE_AT = 10_000                     # tracked addresses before idle ones are dropped
 _PRUNE_EVERY = 5.0                     # seconds; a flood can't make every request scan
@@ -69,6 +76,7 @@ def _reset() -> None:
     """Clear the in-memory counters and remembered proofs (used by tests)."""
     _hits.clear()
     _proofs.clear()
+    _no_proof.clear()
 
 
 def _prune(now: float) -> None:
@@ -96,36 +104,56 @@ def _stored_digest(tenant_id: str) -> bytes | None:
     return _digest(stored) if stored else None
 
 
-def _remember(tenant_id: str, digest: bytes | None) -> tuple[float, bytes | None]:
-    if len(_proofs) >= _PROOF_MAX:       # many made-up organisations: start again
-        _proofs.clear()
-    _proofs[tenant_id] = hit = (_clock(), digest)
-    return hit
+def _remember(tenant_id: str, digest: bytes | None) -> bytes | None:
+    """Note what was read: a token's digest among the real proofs, or "no
+    proof" among the names without one (each store bounded on its own)."""
+    if digest is None:
+        if len(_no_proof) >= _NO_PROOF_MAX:      # many made-up names: forget them
+            _no_proof.clear()
+        _no_proof[tenant_id] = _clock()
+        _proofs.pop(tenant_id, None)             # its token was removed
+    else:
+        if len(_proofs) >= _PROOF_MAX:
+            _proofs.clear()
+        _proofs[tenant_id] = (_clock(), digest)
+        _no_proof.pop(tenant_id, None)
+    return digest
 
 
-def _full(key, limit: int, now: float) -> bool:
-    """Whether that budget is spent for this minute (nothing recorded)."""
-    window = _hits.get(key)
-    return bool(window) and sum(1 for t in window if t > now - 60.0) >= limit
+def _may_look_up(caller: str, limit: int) -> bool:
+    """A lookup of a name not remembered: at most `limit` a minute per caller
+    address, counted on its own."""
+    now = time.time()
+    window = _hits[("proof-lookup", caller)]
+    window[:] = [t for t in window if t > now - 60.0]
+    if len(window) >= limit:
+        return False
+    window.append(now)
+    return True
 
 
-async def _forwarded(headers, *, read: bool = True):
+async def _forwarded(headers, caller: str, lookups: int):
     """security.portal_forwarded, with the organisation's token remembered.
-    `read=False` (the caller is already over its own budget): an organisation
-    not remembered at all is not read - no proof. Made-up organisations, one
-    per call, would each cost a read (re-review RR-3); a known one's proof is
-    still refreshed (a rotated token is believed after PROOF_TTL)."""
+    A known organisation's proof is read again after PROOF_TTL; a name not
+    remembered is looked up only within the caller's `lookups` a minute."""
     from app.api.security import forwarded_claim
     claim = forwarded_claim(headers)
     if claim is None:
         return None
     ip, ua, tenant_id, token = claim
+    now = _clock()
     hit = _proofs.get(tenant_id)
-    if hit is None or _clock() - hit[0] >= PROOF_TTL:
-        if hit is None and not read:
-            return None
-        hit = _remember(tenant_id, await run_in_threadpool(_stored_digest, tenant_id))
-    if hit[1] is None or not hmac.compare_digest(_digest(token), hit[1]):
+    if hit is not None and now - hit[0] < PROOF_TTL:
+        digest = hit[1]
+    else:
+        if hit is None:
+            seen = _no_proof.get(tenant_id)
+            if seen is not None and now - seen < PROOF_TTL:
+                return None
+            if not _may_look_up(caller, lookups):
+                return None
+        digest = _remember(tenant_id, await run_in_threadpool(_stored_digest, tenant_id))
+    if digest is None or not hmac.compare_digest(_digest(token), digest):
         return None
     return ip, ua, tenant_id
 
@@ -142,8 +170,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             ip = request.client.host if request.client else "unknown"
             budgets = [((name, ip), base * factor)]
             if request.url.path == VERIFY and request.headers.get("x-portal-token"):
-                own_full = _full(budgets[0][0], budgets[0][1], time.time())
-                forwarded = await _forwarded(request.headers, read=not own_full)
+                forwarded = await _forwarded(request.headers, ip, base * LOOKUP_FACTOR)
                 if forwarded:
                     ip, _ua, tenant = forwarded
                     budgets = [(("portal-login", tenant, ip), base * factor),
