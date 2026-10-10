@@ -865,7 +865,7 @@ const Adm = (() => {
         <div class="card">
           <h2>The overview could not be loaded</h2>
           <p>${App.esc(e.message)}</p>
-          <button class="primary" data-n="${NONCE}" data-act="Adm.home" data-args='["overview"]'>Try again</button>
+          <button class="primary" data-n="${NONCE}" data-act="Adm.retry">Try again</button>
         </div>`;
       App.focusHeading(); App.say(e.message,'alert');
       return false;
@@ -900,6 +900,12 @@ const Adm = (() => {
           </tbody></table>` : `<p class="muted">No tickets raised yet.</p>`}
         <p class="small muted">Last sync: ${o.last_sync_at?App.when(o.last_sync_at):'never'}</p>
       </div>`;
+  }
+
+  // "Try again" on that card: the button goes with it - the focus to the
+  // overview's heading once it is there (re-review RR-2)
+  async function retry(){
+    await home('overview'); App.focusHeading();       // a failure: that card's heading
   }
 
   async function sync(){
@@ -1180,7 +1186,7 @@ const Adm = (() => {
     }catch(e){ App.fail(e); }
   }
 
-  return { authScreen, doLogin, home, overview, sync, employees, employeeDetail,
+  return { authScreen, doLogin, home, overview, retry, sync, employees, employeeDetail,
            assign, policies, createPolicy, uploadPolicy, deactivatePolicy,
            modules, createModule, deactivateModule, ticketing, saveTicketConfig,
            testTicket, settings, saveSettings, testSettings };

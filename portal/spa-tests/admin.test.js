@@ -49,6 +49,8 @@ test("an overview that cannot be loaded says so in a card of its own (review C3)
   [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again").click();
   await wait(200);
   expect(document.querySelector("#admbody h2").textContent).toBe("Overview");
+  // the clicked button went with the card: the focus on the new heading (re-review RR-2)
+  expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
 });
 
 test("a session that ended while the overview loads: the signed-out screen, nothing over it", async () => {
