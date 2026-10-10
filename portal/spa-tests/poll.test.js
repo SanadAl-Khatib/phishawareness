@@ -153,6 +153,25 @@ test("a Stay that fails after another tab's activity closed the dialog does not 
   expect(region("oops")).toBe("");
 });
 
+test("near the 8-hour end, a failed Stay neither reopens the dialog nor offers Stay again", async () => {
+  // final review LOW-2: the reopen looked at min(idle end, 8-hour end), and the
+  // failure said "Choose Stay signed in again" in the 8-hour notice (no Stay there)
+  const held = deferred();
+  await signedIn({ [SESSION]: session({ idleMin: 3, untilMin: 3.6 }),
+                   [KEEP]: async () => { await held.promise; return { status: 503, body: { detail: "busy" } }; } });
+  await wait(MIN + 1000);
+  button("Stay signed in", dialog()).click();
+  await wait(0);
+  server.on(SESSION, session({ idleMin: 30, untilMin: 3.6 - 61 / 60 }));   // another tab; the 8-hour end stays
+  await wait(30_000);                        // that poll: the 8-hour end just over 2 minutes away
+  await wait(9_000);                         // ... now within them
+  held.resolve();
+  await wait(200);
+  expect(document.getElementById("still-err").textContent).toBe("");
+  expect(document.body.textContent).not.toContain('Choose "Stay signed in" again');
+  expect(dialog().dataset.end).toBe("absolute");          // if shown, it is the 8-hour notice
+});
+
 test("Stay signed in twice at once (Escape while it runs) sends one keepalive", async () => {
   const held = deferred();
   await signedIn({ [SESSION]: session({ idleMin: 3 }),

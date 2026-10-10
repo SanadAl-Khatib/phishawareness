@@ -335,6 +335,7 @@ const App = (() => {
         if(Math.min(w.idleUntil, w.until) - (Date.now()+w.offset) > WARN_MS) return;
         openStill(w);
       }
+      if($('still').dataset.end!=='idle') return;     // the 8-hour notice: Stay is no choice there
       problem((e.status ? e.message : 'The portal did not answer.')+' Choose "Stay signed in" again.');
       return;
     }
