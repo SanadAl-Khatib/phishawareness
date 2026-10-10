@@ -21,6 +21,7 @@ ACCOUNTS = "c5d6e7f8a9b0"
 ADDRESSES = "d6e7f8a9b0c1"
 SESSIONS = "e7f8a9b0c1d2"
 SERVICE_TOKENS = "f8a9b0c1d2e3"
+TWO_STEP = "a9b0c1d2e3f4"
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -307,3 +308,114 @@ def service_tokens_are_unique_and_go_with_their_organisation(eng):
     _downgrade(eng, SESSIONS)
     with eng.connect() as c:
         assert "service_tokens" not in inspect(c).get_table_names()
+
+
+def _insert(c, table, cols):
+    c.execute(text(f"INSERT INTO {table} ({', '.join(cols)}) "
+                   f"VALUES ({', '.join(':' + k for k in cols)})"), cols)
+
+
+def _add_totp(c, tid, user_id, **extra):
+    _insert(c, "user_totp", {"id": tid, "user_id": user_id, "created_at": _NOW, **extra})
+
+
+def _add_recovery_code(c, rid, user_id, code_hash="a" * 64, **extra):
+    _insert(c, "recovery_codes", {"id": rid, "user_id": user_id, "code_hash": code_hash,
+                                  "created_at": _NOW, **extra})
+
+
+def one_authenticator_per_person_and_each_recovery_code_once(eng):
+    """Phase 6b (decision "2FA"): a person has at most ONE authenticator row,
+    and a recovery code is theirs once; a new row has nothing confirmed, no
+    code used and no failure counted; both tables go with the account; the
+    downgrade drops them - and it upgrades again."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, TWO_STEP)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_totp(c, "k1", "u1")
+        _add_totp(c, "k2", "u2")
+        _add_recovery_code(c, "r1", "u1")
+        _add_recovery_code(c, "r2", "u1", code_hash="b" * 64)
+        _add_recovery_code(c, "r3", "u2")              # another person's: their own row
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_totp(c, "k3", "u1")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_recovery_code(c, "r4", "u1")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_totp(c, "k4", "nobody")
+    with eng.connect() as c:
+        new = c.execute(text(
+            "SELECT secret, confirmed_at, last_used_step, pending_secret, pending_session_id, "
+            "failed_count, failed_since, locked_until FROM user_totp WHERE id = 'k1'")).one()
+        assert tuple(new) == (None, None, None, None, None, 0, None, None)
+        assert c.execute(text("SELECT used_at FROM recovery_codes WHERE id = 'r1'")).scalar() is None
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM users WHERE id = 'u1'"))
+    with eng.connect() as c:
+        assert c.execute(text("SELECT user_id FROM user_totp")).scalars().all() == ["u2"]
+        assert c.execute(text("SELECT id FROM recovery_codes")).scalars().all() == ["r3"]
+    _downgrade(eng, SERVICE_TOKENS)
+    with eng.connect() as c:
+        assert not {"user_totp", "recovery_codes"} & set(inspect(c).get_table_names())
+        assert c.execute(text("SELECT count(*) FROM users")).scalar() == 1
+    _upgrade(eng, TWO_STEP)
+
+
+def the_two_step_upgrade_ends_every_running_sign_in(eng):
+    """Phase 6b Gate 1 Q4: from this upgrade on every account signs in with a
+    code. The sign-ins made with a password alone end with it - finished or
+    not, console or portal - so everyone signs in again and sets two-step
+    sign-in up; one that had ended keeps its own reason, time and successor.
+    The operator is told, and the install's audit log says how many."""
+    _upgrade(eng, SERVICE_TOKENS)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_session(c, "s-console", "u1")
+        _add_session(c, "s-portal", "u1", app="portal_admin")
+        _add_session(c, "s-pending", "u2", stage="pending")
+        _add_session(c, "s-old", "u2", revoked_at=_NOW, revoked_reason="signed_in_elsewhere",
+                     replaced_by="s-newer")
+    told = _Records()
+    logger = logging.getLogger("phishawareness.migrations")
+    logger.addHandler(told)
+    try:
+        _upgrade(eng, TWO_STEP)
+    finally:
+        logger.removeHandler(told)
+    assert [r.levelno for r in told.records] == [logging.WARNING]
+    assert "ended 3 sign-in(s)" in told.records[0].getMessage()
+    with eng.connect() as c:
+        ended = c.execute(text(
+            "SELECT id FROM auth_sessions WHERE revoked_reason = 'signed_out' "
+            "AND revoked_at > created_at AND replaced_by IS NULL ORDER BY id")).scalars().all()
+        assert ended == ["s-console", "s-pending", "s-portal"]
+        kept = c.execute(text(
+            "SELECT id FROM auth_sessions WHERE revoked_reason = 'signed_in_elsewhere' "
+            "AND revoked_at = created_at AND replaced_by = 's-newer'")).scalars().all()
+        assert kept == ["s-old"]
+        assert _audit(c, "end_sign_ins_for_two_step") == [
+            (None, "system:migration", {"count": 3})]
+
+
+def an_upgrade_with_no_running_sign_in_says_nothing(eng):
+    _upgrade(eng, SERVICE_TOKENS)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_session(c, "s-old", "u1", revoked_at=_NOW, revoked_reason="signed_out")
+    told = _Records()
+    logger = logging.getLogger("phishawareness.migrations")
+    logger.addHandler(told)
+    try:
+        _upgrade(eng, TWO_STEP)
+    finally:
+        logger.removeHandler(told)
+    assert told.records == []
+    with eng.connect() as c:
+        assert _audit(c, "end_sign_ins_for_two_step") == []

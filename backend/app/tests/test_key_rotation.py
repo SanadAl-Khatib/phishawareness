@@ -118,6 +118,30 @@ def test_unreadable_names_every_secret_the_new_key_alone_does_not_open(tmp_path,
             "tenants.entra_client_secret (id t2)"])
 
 
+def test_an_authenticators_secrets_are_rekeyed_with_the_rest(tmp_path, keys):
+    """Phase 6b: a person's authenticator secret - and one still waiting to
+    be confirmed - are stored secrets like the integrations': named while
+    only the old key opens them, re-encrypted, and then open with the new key
+    alone. A key rotation must never lock anyone out of two-step sign-in."""
+    _, eng = _db(tmp_path)
+    with eng.begin() as c:
+        c.execute(sa.text("INSERT INTO users (id, email, role, status, created_at) VALUES "
+                          "('u1', 'a@acme.test', 'operator', 'active', '2026-01-01 00:00:00')"))
+        c.execute(sa.text(
+            "INSERT INTO user_totp (id, user_id, secret, pending_secret, failed_count, "
+            "created_at) VALUES ('k1', 'u1', :s, :p, 0, '2026-01-01 00:00:00')"),
+            {"s": _under(OLD, "CONFIRMED"), "p": _under(OLD, "WAITING")})
+    with eng.connect() as c:
+        assert sorted(crypto.unreadable(c)) == ["user_totp.pending_secret (id k1)",
+                                                "user_totp.secret (id k1)"]
+    with eng.begin() as c:
+        assert crypto.reencrypt_all(c) == 2
+        assert crypto.unreadable(c) == []
+    with eng.connect() as c:
+        row = c.execute(sa.text("SELECT secret, pending_secret FROM user_totp")).one()
+    assert (_opens(NEW, row.secret), _opens(NEW, row.pending_secret)) == ("CONFIRMED", "WAITING")
+
+
 # --- the script --------------------------------------------------------------
 def test_nothing_is_committed_when_a_secret_would_stay_under_an_old_key(
         tmp_path, keys, monkeypatch, capsys):

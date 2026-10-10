@@ -78,6 +78,18 @@ def test_service_tokens_are_unique_and_go_with_their_organisation(eng):
     cases.service_tokens_are_unique_and_go_with_their_organisation(eng)
 
 
+def test_one_authenticator_per_person_and_each_recovery_code_once(eng):
+    cases.one_authenticator_per_person_and_each_recovery_code_once(eng)
+
+
+def test_the_two_step_upgrade_ends_every_running_sign_in(eng):
+    cases.the_two_step_upgrade_ends_every_running_sign_in(eng)
+
+
+def test_an_upgrade_with_no_running_sign_in_says_nothing(eng):
+    cases.an_upgrade_with_no_running_sign_in_says_nothing(eng)
+
+
 def test_the_models_and_the_migration_make_the_same_one_session_rule(eng, tmp_path):
     """`alembic check` compares an index's columns, not its WHERE clause: a
     database built from the models (create_all - tests and tools) must hold
@@ -97,6 +109,39 @@ def test_the_models_and_the_migration_make_the_same_one_session_rule(eng, tmp_pa
             return " ".join(sql.split())
         assert rule(built) == rule(eng)
         assert rule(eng).endswith("WHERE stage = 'active' AND revoked_at IS NULL")
+    finally:
+        built.dispose()
+
+
+def test_the_models_and_the_migration_build_the_same_two_step_tables(eng, tmp_path):
+    """A database built from the models (create_all - tests and tools) holds
+    the two-step tables exactly as a migrated one: the columns, which may be
+    empty, the failure counter's default, one authenticator per person and
+    each recovery code once, and that both go with the account."""
+    from sqlalchemy import inspect
+
+    from app.db.base import Base
+    migrate_to_head(eng)
+    built = create_engine(f"sqlite:///{tmp_path / 'built.db'}")
+    try:
+        Base.metadata.create_all(built)
+
+        def shape(engine, table):
+            found = inspect(engine)
+            columns = sorted((c["name"], str(c["type"]), c["nullable"], c["default"],
+                              bool(c["primary_key"])) for c in found.get_columns(table))
+            indexes = sorted((i["name"], tuple(i["column_names"]), bool(i["unique"]))
+                             for i in found.get_indexes(table))
+            keys = sorted((tuple(k["constrained_columns"]), k["referred_table"],
+                           tuple(k["referred_columns"]), k["options"].get("ondelete"))
+                          for k in found.get_foreign_keys(table))
+            return columns, indexes, keys
+        for table in ("user_totp", "recovery_codes"):
+            assert shape(built, table) == shape(eng, table)
+            assert shape(eng, table)[2] == [(("user_id",), "users", ("id",), "CASCADE")]
+        assert shape(eng, "user_totp")[1] == [("uq_user_totp_user_id", ("user_id",), True)]
+        assert shape(eng, "recovery_codes")[1] == [
+            ("uq_recovery_codes_user_code", ("user_id", "code_hash"), True)]
     finally:
         built.dispose()
 
@@ -144,6 +189,38 @@ def test_there_is_at_most_one_setup_code(db):
     db.add(m.SetupCode(purpose=m.SetupPurpose.recovery, code_hash="c" * 64))
     with pytest.raises(IntegrityError):
         db.flush()
+
+
+def test_an_authenticators_secrets_are_stored_encrypted(db):
+    """Phase 6b: the secret is a credential - the row holds ciphertext, the
+    models hand back the secret; nothing is confirmed, used or counted yet."""
+    from sqlalchemy import text
+
+    from app import crypto
+    user = _user(db)
+    db.add(m.UserTotp(user_id=user.id, secret="GEZDGNBVGY3TQOJQ",
+                      pending_secret="JBSWY3DPEHPK3PXP"))
+    db.flush()
+    raw = db.execute(text("SELECT secret, pending_secret FROM user_totp")).one()
+    assert all(crypto.looks_encrypted(value) for value in raw)
+    assert "GEZDGNBVGY3TQOJQ" not in raw.secret and "JBSWY3DPEHPK3PXP" not in raw.pending_secret
+    db.expire_all()
+    row = db.query(m.UserTotp).one()
+    assert (row.secret, row.pending_secret) == ("GEZDGNBVGY3TQOJQ", "JBSWY3DPEHPK3PXP")
+    assert (row.failed_count, row.last_used_step, row.confirmed_at, row.locked_until) == (
+        0, None, None, None)
+    assert row.created_at is not None
+
+
+def test_a_recovery_code_row_keeps_only_the_codes_hash(db):
+    user = _user(db)
+    db.add(m.RecoveryCode(user_id=user.id, code_hash="d" * 64))
+    db.flush()
+    db.expire_all()
+    row = db.query(m.RecoveryCode).one()
+    assert (row.code_hash, row.used_at) == ("d" * 64, None) and row.created_at is not None
+    assert {c.name for c in m.RecoveryCode.__table__.columns} == {
+        "id", "user_id", "code_hash", "created_at", "used_at"}
 
 
 def test_one_account_per_address_holds_at_head(eng):

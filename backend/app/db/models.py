@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Enum,
     Float,
@@ -541,6 +542,55 @@ class ServiceToken(Base):
     expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(TZDateTime())
     revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+class UserTotp(Base):
+    """A person's authenticator app (Phase 6b; decision "2FA": required for
+    every account). `secret` is what the app and the server share - stored
+    encrypted, and re-keyed with the other secrets (app/crypto.py walks the
+    models) - and counts only once `confirmed_at` is set: until the person has
+    typed a code made from it, a secret waits in `pending_secret`, for the one
+    sign-in it was shown to (`pending_session_id`).
+    `last_used_step` makes every code single-use; the failure fields lock code
+    checking for a while after too many wrong codes. app/accounts/mfa.py"""
+    __tablename__ = "user_totp"
+    __table_args__ = (
+        Index("uq_user_totp_user_id", "user_id", unique=True),
+    )
+    # an `id` of its own: the key rotation reads and writes secrets by id
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    secret: Mapped[str | None] = mapped_column(EncryptedSecret)
+    confirmed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    last_used_step: Mapped[int | None] = mapped_column(BigInteger)
+    pending_secret: Mapped[str | None] = mapped_column(EncryptedSecret)
+    # the one sign-in that was shown the waiting secret - only it may confirm it
+    # (no foreign key: sessions are deleted after a while, like audit rows' ids)
+    pending_session_id: Mapped[str | None] = mapped_column(String(36))
+    failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                              server_default="0")
+    failed_since: Mapped[datetime | None] = mapped_column(TZDateTime())
+    locked_until: Mapped[datetime | None] = mapped_column(TZDateTime())
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+
+
+class RecoveryCode(Base):
+    """One of a person's ten recovery codes (Phase 6b; decision "2FA"): what
+    signs them in once when the authenticator app is not at hand. The raw
+    code is shown once; the row keeps its SHA-256 - without SECRET_KEY, so a
+    key rotation locks no one out (80 random bits need no pepper).
+    app/accounts/mfa.py"""
+    __tablename__ = "recovery_codes"
+    __table_args__ = (
+        Index("uq_recovery_codes_user_code", "user_id", "code_hash", unique=True),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    used_at: Mapped[datetime | None] = mapped_column(TZDateTime())
 
 
 # --- audit log (guardrail) ----------------------------------------------
