@@ -413,6 +413,15 @@ def test_the_portal_signs_its_admin_out_at_phishawareness(monkeypatch):
                      "headers": {"Authorization": f"Bearer {PAS}"}}
 
 
+@pytest.mark.parametrize("status", [500, 503])
+def test_a_sign_out_phishawareness_refused_is_logged_with_its_status(monkeypatch, status):
+    """Review CR-L4: an error answer was logged as "no answer: HTTP 500"."""
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _Answer(status))
+    with pytest.raises(pa.PAUnavailable) as caught:
+        pa.portal_logout(BASE, PAS)
+    assert caught.value.status == status and pa.describe(caught.value) == f"HTTP {status}"
+
+
 @pytest.mark.parametrize("trouble", ["busy", "no answer"])
 def test_a_sign_out_phishawareness_did_not_hear_is_reported(monkeypatch, trouble):
     def fake_post(url, data=None, headers=None, timeout=None, verify=None):

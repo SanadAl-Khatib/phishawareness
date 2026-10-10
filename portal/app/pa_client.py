@@ -223,7 +223,8 @@ def portal_logout(base_url: str, token: str, verify_tls=True) -> None:
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         raise PAUnavailable(f"no answer ({type(e).__name__})") from None
     if r.status_code != 200:
-        raise PAUnavailable(f"HTTP {r.status_code}")
+        # its status, so the log says "HTTP 500" - not "no answer" (review CR-L4)
+        raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
 
 
 def _req(conn: PAConn, method: str, path: str, **kw):
