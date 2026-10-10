@@ -22,6 +22,7 @@ from fastapi import (
     UploadFile,
 )
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import models as m
@@ -88,6 +89,15 @@ _REFUSED = {"role": "this PhishAwareness account is not an admin/operator",
                                   "organisation"}
 
 
+def _refusal(why: str, email: str, tenant_id, bound) -> HTTPException:
+    """The 403 for an account that may not administer this portal."""
+    if why == "other_organisation":
+        # %r: the email is caller-supplied - never let it forge log lines
+        log.warning("admin login refused: %r belongs to tenant %r, "
+                    "this portal serves %r", email, tenant_id, bound)
+    return HTTPException(403, _REFUSED[why])
+
+
 def _tell_phishawareness(base: str, token: str | None, why: str) -> None:
     """End the admin's PhishAwareness session behind a portal session that is
     not (or no longer) wanted. Best effort: when it cannot be told, that
@@ -129,20 +139,20 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
     # platform-wide and may always sign in; anyone else must belong to the
     # bound tenant. On a fresh portal the first admin to sign in claims it.
     role, tenant_id = info.get("role"), info.get("tenant_id")
-    bound = _bound_tenant(s)
-    refused = admin_access(role, tenant_id, bound)
-    if refused:
-        if refused == "other_organisation":
-            # %r: the email is caller-supplied - never let it forge log lines
-            log.warning("admin login refused: %r belongs to tenant %r, "
-                        "this portal serves %r", email, tenant_id, bound)
-        _tell_phishawareness(base, backend_token, "sign-in refused")
-        raise HTTPException(403, _REFUSED[refused])
-    if role != "super_admin" and bound is None:
-        s.pa_tenant_id = bound = tenant_id
-        s.updated_at = datetime.now(timezone.utc)
     try:
         with short_wait(db):
+            # decided under the write lock: another organisation's first
+            # sign-in may have claimed an unbound portal meanwhile (SEC-L4)
+            sessions.lock_subject(db, sessions.ADMIN, info["user_id"])
+            s = db.execute(select(m.Setting).where(m.Setting.id == s.id)
+                           .execution_options(populate_existing=True)).scalar_one()
+            bound = _bound_tenant(s)
+            refused = admin_access(role, tenant_id, bound)
+            if refused:
+                raise _refusal(refused, email, tenant_id, bound)
+            if role != "super_admin" and bound is None:
+                s.pa_tenant_id = bound = tenant_id
+                s.updated_at = datetime.now(timezone.utc)
             token, session = sessions.issue(
                 db, sessions.ADMIN, info["user_id"], ip=client_ip(request),
                 ua=request.headers.get("user-agent"), email=info.get("email") or email,
@@ -150,10 +160,10 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
                 pa_base_url=base)
         db.commit()
     except Exception:
-        # no sign-in here (busy, or not saved): the session PhishAwareness
-        # just started for it must not live on (review CR-L3)
+        # no sign-in here (refused, busy, or not saved): the session
+        # PhishAwareness just started for it must not live on (D51, CR-L3)
         db.rollback()
-        _tell_phishawareness(base, backend_token, "sign-in failed")
+        _tell_phishawareness(base, backend_token, "sign-in not completed")
         raise
     set_session_cookies(response, sessions.ADMIN, token, session)
     return {"admin": {"id": session.subject, "email": session.email, "role": role,

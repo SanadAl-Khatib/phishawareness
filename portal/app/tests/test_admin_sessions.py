@@ -196,6 +196,32 @@ def test_without_a_backend_session_there_is_no_portal_session(client, monkeypatc
     assert r.status_code == 503 and not r.cookies
 
 
+def test_two_first_sign_ins_of_different_organisations_cannot_both_claim_the_portal(
+        client, fake_pa, file_db, monkeypatch):
+    """Review SEC-L4: an unbound portal is claimed by its first admin's
+    organisation. Two first sign-ins of different organisations both read
+    "unbound" and the second overwrote the claim - the first admin then
+    worked on a portal bound to the other one until the next check. The
+    claim is decided under the write lock: here the other organisation's
+    sign-in lands just before this one takes it."""
+    set_setting(pa_tenant_id=None)
+    monkeypatch.setattr(settings, "PA_TENANT_ID", "")
+    lock = sessions.lock_subject
+
+    def meanwhile(db, kind, subject):
+        monkeypatch.setattr(sessions, "lock_subject", lock)            # once
+        with file_db.begin() as c:
+            c.execute(text("UPDATE settings SET pa_tenant_id = 'T2' WHERE id = 'singleton'"))
+        return lock(db, kind, subject)
+    monkeypatch.setattr(sessions, "lock_subject", meanwhile)
+    r = client.post(LOGIN, json={"email": "ops@acme.test", "password": "x"})     # of T1
+    assert r.status_code == 403 and "different organisation" in r.json()["detail"]
+    assert fake_pa.logouts == [fake_pa.last_token]
+    with file_db.connect() as c:
+        assert c.execute(text("SELECT pa_tenant_id FROM settings")).scalar() == "T2"
+        assert c.execute(text("SELECT count(*) FROM portal_sessions")).scalar() == 0
+
+
 def test_a_sign_in_the_busy_database_refuses_ends_the_backend_session_it_made(
         client, fake_pa, file_db, monkeypatch):
     """Review CR-L3 / PY-L1: /auth/verify had already started a portal admin
