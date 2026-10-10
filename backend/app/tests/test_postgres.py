@@ -24,7 +24,7 @@ import app.db.base as base  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests import link_cases  # noqa: E402
+from app.tests import link_cases, mfa_cases  # noqa: E402
 from app.tests import migration_cases as cases  # noqa: E402
 from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
 
@@ -479,6 +479,15 @@ def test_the_accounts_migration_on_postgres(case):
         case(eng)
     finally:
         _drop_schema(eng, schema)
+
+
+@pytest.mark.parametrize("case", mfa_cases.AT_ONCE, ids=lambda case: case.__name__)
+def test_two_step_at_the_same_moment_on_postgres(case, monkeypatch):
+    """Phase 6b: READ COMMITTED shows a request nothing of another's
+    unfinished work - the person's row FOR UPDATE makes one person's code
+    checks, set-ups and new recovery codes wait for each other
+    (test_mfa.py runs the same cases on SQLite)."""
+    case(monkeypatch)
 
 
 def test_a_link_is_used_once_even_when_two_requests_race_on_postgres():

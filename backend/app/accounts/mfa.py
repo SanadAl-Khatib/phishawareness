@@ -1,0 +1,256 @@
+"""Two-step sign-in: a person's authenticator app, their recovery codes, and
+how many wrong codes are allowed (Phase 6b; decision "2FA"; Phase 6 Gate 1 Q6).
+
+* Setting up: a secret WAITS (begin) for the one sign-in it was shown to,
+  until that sign-in proves the app works by typing a code made from it
+  (confirm). Only then is it the account's authenticator - and ten recovery
+  codes are made: shown once, kept as SHA-256. Another unfinished sign-in to
+  the same account is never shown a waiting secret, and cannot confirm it.
+* Checking (check): the authenticator's code - each code ONCE: one
+  conditional UPDATE moves last_used_step forward, so of two requests with
+  one code exactly one wins - or an unused recovery code (one conditional
+  UPDATE marks it used).
+* Wrong codes: each is counted on the account. LOCK_AFTER of them within
+  LOCK_WINDOW stop every check for LOCK_FOR - a right code is then not even
+  looked at. A lock stops CHECKING; it never ends a running sign-in. A right
+  code forgives nothing: the count runs out only with time. (How many tries
+  one unfinished sign-in gets is the sessions' and the routes' business.)
+* Everything runs in the caller's transaction with the person's row locked
+  first (sessions.lock_person): a person's checks happen one at a time, so a
+  burst of guesses gets LOCK_AFTER checks and not one more. The caller
+  COMMITS a refusal before answering it - a counted miss must never be
+  rolled back with the request.
+
+The code arithmetic is app/accounts/totp.py's.
+"""
+from __future__ import annotations
+
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import case, delete, func, literal, or_, select, update
+from sqlalchemy.orm import Session
+
+from app.accounts import sessions, totp
+from app.accounts.setup import ALPHABET, LENGTH  # recovery codes look like setup codes
+from app.db import models as m
+from app.timeutil import as_utc
+
+TRIES_PER_SIGN_IN = 5                  # wrong codes one unfinished sign-in may see
+LOCK_AFTER = 10                        # wrong codes ...
+LOCK_WINDOW = timedelta(minutes=15)    # ... within this long ...
+LOCK_FOR = timedelta(minutes=15)       # ... stop every check for this long
+RECOVERY_CODES = 10
+
+# how a check was passed
+BY_APP = "authenticator"
+BY_RECOVERY_CODE = "recovery_code"
+
+
+class Refused(Exception):
+    """The check did not pass."""
+
+
+class NotSetUp(Refused):
+    """The account has no confirmed authenticator (or, when confirming: no
+    secret waiting for this sign-in)."""
+
+
+class WrongCode(Refused):
+    """Not a code of this account that can still be used - counted."""
+
+
+class Locked(Refused):
+    """Too many wrong codes: nothing is checked until `until`."""
+
+    def __init__(self, until: datetime):
+        super().__init__("locked")
+        self.until = until
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _clocks(now: datetime | None) -> tuple[datetime, float | None]:
+    """(the time for the record, the time for the code): `now` for both when
+    given - else each module's own clock."""
+    return (now if now is not None else _now()), (now.timestamp() if now is not None else None)
+
+
+def _row(db: Session, user_id: str) -> m.UserTotp | None:
+    return db.execute(select(m.UserTotp).where(m.UserTotp.user_id == user_id)
+                      .execution_options(populate_existing=True)).scalar_one_or_none()
+
+
+def _confirmed(row: m.UserTotp | None) -> bool:
+    return row is not None and bool(row.secret)       # `secret` is set by confirm() only
+
+
+def is_set_up(db: Session, user_id: str) -> bool:
+    """Does the account have a confirmed authenticator?"""
+    return _confirmed(_row(db, user_id))
+
+
+# --- setting up ---------------------------------------------------------------
+def begin(db: Session, user_id: str, session_id: str) -> str:
+    """The secret for the person to add to their authenticator app, waiting
+    for the sign-in `session_id`: the same one when that sign-in asks again
+    (a reload), a NEW one when another sign-in asks - which ends the earlier
+    sign-in's attempt. An authenticator already confirmed keeps working until
+    the new one is."""
+    sessions.lock_person(db, user_id)
+    row = _row(db, user_id)
+    if row is None:
+        row = m.UserTotp(user_id=user_id)
+        db.add(row)
+    if not row.pending_secret or row.pending_session_id != session_id:
+        row.pending_secret, row.pending_session_id = totp.new_secret(), session_id
+    db.flush()
+    return row.pending_secret
+
+
+def confirm(db: Session, user_id: str, session_id: str, typed, *,
+            now: datetime | None = None) -> list[str]:
+    """The sign-in `session_id` proves its waiting secret works: from now on
+    it is the account's authenticator (an earlier one, its recovery codes and
+    its count of wrong codes are gone), and the code just typed is used up.
+    Returns the ten new recovery codes - the only time they exist in the
+    clear. NotSetUp: no secret waits for this sign-in; WrongCode: not its
+    code (not counted here - the caller counts the sign-in's tries)."""
+    sessions.lock_person(db, user_id)
+    when, at = _clocks(now)
+    row = _row(db, user_id)
+    if row is None or not row.pending_secret or row.pending_session_id != session_id:
+        raise NotSetUp()
+    step = totp.matching_step(row.pending_secret, typed, now=at)
+    if step is None:
+        raise WrongCode()
+    row.secret, row.confirmed_at, row.last_used_step = row.pending_secret, when, step
+    row.pending_secret = row.pending_session_id = None
+    row.failed_count, row.failed_since, row.locked_until = 0, None, None
+    codes = _replace_recovery_codes(db, user_id, when)
+    db.flush()
+    return codes
+
+
+# --- checking -----------------------------------------------------------------
+def check(db: Session, user_id: str, typed, *, now: datetime | None = None) -> str:
+    """Is `typed` the account's code right now? BY_APP or BY_RECOVERY_CODE -
+    and that code is used up. Otherwise Refused: NotSetUp, Locked (nothing
+    was looked at) or WrongCode (counted; Locked when this one made the
+    count full). The caller commits either way."""
+    sessions.lock_person(db, user_id)
+    when, at = _clocks(now)
+    row = _row(db, user_id)
+    if not _confirmed(row):
+        raise NotSetUp()
+    if row.locked_until is not None and as_utc(row.locked_until) > when:
+        raise Locked(as_utc(row.locked_until))
+    step = totp.matching_step(row.secret, typed, now=at)
+    if step is not None and _use_step(db, row.id, step):
+        return BY_APP
+    code = recovery_code(typed)
+    if code is not None and _use_recovery_code(db, user_id, code, when):
+        return BY_RECOVERY_CODE
+    until = _count_miss(db, row.id, when)
+    raise Locked(until) if until is not None else WrongCode()
+
+
+def _use_step(db: Session, row_id: str, step: int) -> bool:
+    """Each code once, and never an earlier one after a later one: the step
+    is taken only if it is past the last one used - in ONE statement, so two
+    requests with the same code cannot both take it."""
+    taken = db.execute(
+        update(m.UserTotp)
+        .where(m.UserTotp.id == row_id,
+               or_(m.UserTotp.last_used_step.is_(None), m.UserTotp.last_used_step < step))
+        .values(last_used_step=step).execution_options(synchronize_session=False))
+    return taken.rowcount == 1
+
+
+def _stamp(value: datetime):
+    return literal(value, type_=m.UserTotp.failed_since.type)
+
+
+def _count_miss(db: Session, row_id: str, when: datetime) -> datetime | None:
+    """One more wrong code, in ONE statement: the count starts again when the
+    first of them is LOCK_WINDOW old; when it reaches LOCK_AFTER, checking is
+    locked for LOCK_FOR. Returns the lock's end if the account is now locked."""
+    t = m.UserTotp
+    fresh = or_(t.failed_since.is_(None), t.failed_since <= when - LOCK_WINDOW)
+    count = case((fresh, 1), else_=t.failed_count + 1)
+    db.execute(update(t).where(t.id == row_id).values(
+        failed_count=count,
+        failed_since=case((fresh, _stamp(when)), else_=t.failed_since),
+        locked_until=case((count >= LOCK_AFTER, _stamp(when + LOCK_FOR)), else_=t.locked_until),
+    ).execution_options(synchronize_session=False))
+    until = db.execute(select(t.locked_until).where(t.id == row_id)).scalar()
+    return as_utc(until) if until is not None and as_utc(until) > when else None
+
+
+# --- recovery codes -----------------------------------------------------------
+def recovery_code(typed) -> str | None:
+    """What was typed as a recovery code - without spaces or dashes, in
+    capitals - or None when it cannot be one."""
+    if not isinstance(typed, str) or len(typed) > 64:
+        return None
+    code = "".join(typed.split()).replace("-", "").upper()
+    return code if len(code) == LENGTH and all(c in ALPHABET for c in code) else None
+
+
+def _hash(code: str) -> str:
+    return hashlib.sha256(code.encode("ascii")).hexdigest()
+
+
+def _shown(code: str) -> str:
+    return "-".join(code[i:i + 4] for i in range(0, LENGTH, 4))
+
+
+def _use_recovery_code(db: Session, user_id: str, code: str, when: datetime) -> bool:
+    taken = db.execute(
+        update(m.RecoveryCode)
+        .where(m.RecoveryCode.user_id == user_id, m.RecoveryCode.code_hash == _hash(code),
+               m.RecoveryCode.used_at.is_(None))
+        .values(used_at=when).execution_options(synchronize_session=False))
+    return taken.rowcount == 1
+
+
+def _replace_recovery_codes(db: Session, user_id: str, when: datetime) -> list[str]:
+    db.execute(delete(m.RecoveryCode).where(m.RecoveryCode.user_id == user_id)
+               .execution_options(synchronize_session=False))
+    codes = ["".join(secrets.choice(ALPHABET) for _ in range(LENGTH))
+             for _ in range(RECOVERY_CODES)]
+    db.add_all(m.RecoveryCode(user_id=user_id, code_hash=_hash(code), created_at=when)
+               for code in codes)
+    return [_shown(code) for code in codes]
+
+
+def new_recovery_codes(db: Session, user_id: str, *, now: datetime | None = None) -> list[str]:
+    """Ten new recovery codes for an account with an authenticator; the
+    earlier ones - used or not - stop working. Returned as shown, once."""
+    sessions.lock_person(db, user_id)
+    if not is_set_up(db, user_id):
+        raise NotSetUp()
+    codes = _replace_recovery_codes(db, user_id, _clocks(now)[0])
+    db.flush()
+    return codes
+
+
+def recovery_codes_left(db: Session, user_id: str) -> int:
+    return db.execute(select(func.count(m.RecoveryCode.id)).where(
+        m.RecoveryCode.user_id == user_id, m.RecoveryCode.used_at.is_(None))).scalar()
+
+
+# --- reset --------------------------------------------------------------------
+def reset(db: Session, user_id: str) -> bool:
+    """Two-step sign-in is to be set up again: the authenticator (with a
+    waiting secret and the count of wrong codes) and every recovery code go.
+    False if there was nothing to remove."""
+    sessions.lock_person(db, user_id)
+    db.execute(delete(m.RecoveryCode).where(m.RecoveryCode.user_id == user_id)
+               .execution_options(synchronize_session=False))
+    gone = db.execute(delete(m.UserTotp).where(m.UserTotp.user_id == user_id)
+                      .execution_options(synchronize_session=False))
+    return gone.rowcount == 1
