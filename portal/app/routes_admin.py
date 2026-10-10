@@ -141,12 +141,19 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
     if role != "super_admin" and bound is None:
         s.pa_tenant_id = bound = tenant_id
         s.updated_at = datetime.now(timezone.utc)
-    with short_wait(db):
-        token, session = sessions.issue(
-            db, sessions.ADMIN, info["user_id"], ip=client_ip(request),
-            ua=request.headers.get("user-agent"), email=info.get("email") or email,
-            role=role, tenant_id=tenant_id, backend_token=backend_token)
-    db.commit()
+    try:
+        with short_wait(db):
+            token, session = sessions.issue(
+                db, sessions.ADMIN, info["user_id"], ip=client_ip(request),
+                ua=request.headers.get("user-agent"), email=info.get("email") or email,
+                role=role, tenant_id=tenant_id, backend_token=backend_token)
+        db.commit()
+    except Exception:
+        # no sign-in here (busy, or not saved): the session PhishAwareness
+        # just started for it must not live on (review CR-L3)
+        db.rollback()
+        _tell_phishawareness(base, backend_token, "sign-in failed")
+        raise
     set_session_cookies(response, sessions.ADMIN, token, session)
     return {"admin": {"id": session.subject, "email": session.email, "role": role,
                       "tenant_id": bound, "pa_base_url": base},

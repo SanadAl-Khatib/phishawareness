@@ -196,6 +196,51 @@ def test_without_a_backend_session_there_is_no_portal_session(client, monkeypatc
     assert r.status_code == 503 and not r.cookies
 
 
+def test_a_sign_in_the_busy_database_refuses_ends_the_backend_session_it_made(
+        client, fake_pa, file_db, monkeypatch):
+    """Review CR-L3 / PY-L1: /auth/verify had already started a portal admin
+    session at PhishAwareness. A busy database here means no sign-in at all -
+    that session must not live on with nobody to end it."""
+    monkeypatch.setattr(security, "SIGN_IN_WAIT_MS", 200)
+    holder = file_db.connect()
+    holder.exec_driver_sql("BEGIN IMMEDIATE")
+    try:
+        r = client.post(LOGIN, json={"email": "ops@acme.test", "password": "x"})
+    finally:
+        holder.rollback()
+        holder.close()
+    assert r.status_code == 503
+    assert fake_pa.logouts == [fake_pa.last_token]
+    with file_db.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM portal_sessions")).scalar() == 0
+
+
+def test_a_sign_in_that_could_not_be_saved_ends_the_backend_session_it_made(
+        fake_pa, file_db, monkeypatch):
+    """... telling PhishAwareness with nothing held here: the half-written
+    sign-in is rolled back first (no write lock kept while it answers)."""
+    from sqlalchemy.exc import IntegrityError
+
+    from app import pa_client as pa
+    issue = sessions.issue
+
+    def broken(db, *args, **kwargs):
+        issue(db, *args, **kwargs)
+        db.flush()
+        raise IntegrityError("INSERT INTO portal_sessions", {}, Exception("constraint"))
+    held, tell = [], pa.portal_logout
+
+    def told(*args, **kwargs):
+        held.append(file_db.pool.checkedout())
+        return tell(*args, **kwargs)
+    monkeypatch.setattr(sessions, "issue", broken)
+    monkeypatch.setattr(pa, "portal_logout", told)
+    r = TestClient(app, raise_server_exceptions=False).post(
+        LOGIN, json={"email": "ops@acme.test", "password": "x"})
+    assert r.status_code == 500
+    assert fake_pa.logouts == [fake_pa.last_token] and held == [0]
+
+
 # --- asking PhishAwareness again ---------------------------------------------------
 def test_phishawareness_is_asked_again_at_most_once_a_minute(client, fake_pa, clock):
     token = admin_sign_in(client)["session"]
