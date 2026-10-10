@@ -4,7 +4,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import App from "../App.jsx";
-import { deferred, fakeServer, signIn } from "../test/server.js";
+import { deferred, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
 import SignedOut from "./SignedOut.jsx";
 
 // A session the server ended (Phase 6a-1): the console's next request hears a
@@ -166,14 +166,16 @@ test("a 401 that lands while signing out shows the plain sign-in, not 'signed ou
 test("the next sign-in starts clean: no old reason comes back after signing out again", async () => {
   signIn({ email: "ana@example.test" });
   const server = endedBy({ status: 401, body: { detail: SAID.idle, code: "idle" } });
-  server.on("POST /api/v1/auth/login", { body: { role: "org_admin", tenant_id: "t1", email: "ana@example.test",
-                                                  department_scope: null, signed_in_until: "2026-10-09T08:00:00Z" } });
+  const steps = signInSteps({ role: "org_admin", tenant_id: "t1", email: "ana@example.test",
+                              department_scope: null, signed_in_until: "2026-10-09T08:00:00Z" });
+  Object.entries(steps).forEach(([route, answer]) => server.on(route, answer));
   server.on("POST /api/v1/auth/logout", { body: { status: "logged_out" } });
   render(<App />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Sign in again" }));
   await user.type(await screen.findByLabelText("Password"), "a long passphrase here");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await typeCode(user);
   await user.click(await screen.findByRole("button", { name: "Sign out" }));
   expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: TITLES.idle })).toBeNull();

@@ -1,0 +1,115 @@
+import React, { useEffect, useRef, useState } from "react";
+import { cancelSignIn, sendCode } from "../api.js";
+import { focusIsStill } from "../hooks.js";
+import { finishBy, refusalText } from "../twoStep.js";
+import AuthCard from "./AuthCard.jsx";
+
+// Sign-in, second step (Phase 6b): the code the person's authenticator app
+// shows now - or, without the phone, one of their recovery codes. Nobody is
+// signed in until the server accepts it. `step`: what the password step
+// answered (api.js login: {email, expires_at}). `onSignedIn(profile,
+// {recoveryCodesLeft})`; `onStartAgain(why)`: this sign-in is over - the
+// password comes first again; `onCancel()`: another account is to sign in.
+export default function CodeStep({ step, onSignedIn, onStartAgain, onCancel }) {
+  const [recovery, setRecovery] = useState(false);
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const field = useRef(null);
+  // once the other kind of code was chosen, the focus goes to the field (not
+  // when the screen opens: its heading has it then - AuthCard)
+  const switched = useRef(false);
+  useEffect(() => {
+    if (switched.current) field.current?.focus();
+  }, [recovery]);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (busy || leaving || !code.trim()) return;
+    const from = document.activeElement;
+    setErr("");
+    setBusy(true);
+    try {
+      const { profile, recoveryCodesLeft } = await sendCode(code);
+      onSignedIn(profile, { recoveryCodesLeft });
+    } catch (ex) {
+      if (ex.code === "start_again") {
+        onStartAgain(ex.message);
+        return;
+      }
+      setErr(refusalText(ex, { recovery }));
+      // each code works once: the next try is the app's next code (a recovery
+      // code stays, to be corrected)
+      if (ex.code === "wrong_code" && !recovery) setCode("");
+      if (focusIsStill(from)) field.current?.focus();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function otherKind() {
+    if (busy || leaving) return;
+    switched.current = true;
+    setRecovery(!recovery);
+    setCode("");
+    setErr("");
+  }
+
+  // the password form is offered only once the server has answered: its
+  // answer clears this sign-in's cookies (api.js cancelSignIn)
+  async function leave() {
+    if (busy || leaving) return;
+    setLeaving(true);
+    await cancelSignIn();
+    onCancel();
+  }
+
+  const waiting = busy || leaving || undefined;
+  return (
+    <AuthCard
+      title="Enter your code"
+      sub={`Signing in as ${step.email}. ${recovery
+        ? "Type one of your recovery codes instead of the code from your authenticator app."
+        : "Open your authenticator app and type the 6-digit code it shows for PhishAwareness."}`}
+    >
+      <form onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="signin-code">{recovery ? "Recovery code" : "Code from your authenticator app"}</label>
+          <input
+            id="signin-code"
+            ref={field}
+            required
+            className="input mono"
+            maxLength={64}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            {...(recovery
+              ? { autoComplete: "off", autoCapitalize: "characters", spellCheck: false }
+              : { autoComplete: "one-time-code", inputMode: "numeric" })}
+            aria-describedby={recovery ? "signin-code-hint signin-code-err" : "signin-code-err"}
+          />
+          {recovery && (
+            <div id="signin-code-hint" className="field-hint">
+              One of the codes you saved when you set up two-step sign-in. Each works once.
+            </div>
+          )}
+        </div>
+        <button className="primary-btn" disabled={!code.trim()} aria-disabled={waiting}>
+          {busy ? <><span className="spinner" />Checking...</> : "Sign in"}
+        </button>
+        {/* read with the field too: the focus goes back to it after a refusal */}
+        <div className="err" role="alert" id="signin-code-err">{err}</div>
+      </form>
+      <div className="auth-links">
+        <button type="button" className="link-btn" onClick={otherKind} aria-disabled={waiting}>
+          {recovery ? "Use your authenticator app" : "Use a recovery code"}
+        </button>
+        <button type="button" className="link-btn" onClick={leave} aria-disabled={waiting}>
+          {leaving ? "Leaving..." : "Use another account"}
+        </button>
+      </div>
+      <div className="note">{finishBy(step)}</div>
+    </AuthCard>
+  );
+}

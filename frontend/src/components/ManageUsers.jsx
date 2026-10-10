@@ -3,11 +3,14 @@ import {
   DEV_OUTBOX_URL, deleteUser, inviteUser, listUsers, resendInvite, sendResetLink, updateUser,
 } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
+import ResetTwoStep from "./ResetTwoStep.jsx";
 
 // The console accounts of one organisation. People are INVITED: the emailed
 // link lets them choose their own password - nobody is ever given one
 // (Phase 5b). Organisation administrators are the super administrator's to
-// manage (audit N7); nobody acts on their own account here.
+// manage (audit N7); nobody acts on their own account here. The table also
+// says who has set two-step sign-in up (Phase 6b) - and an administrator can
+// reset a lost one, behind a code of their own authenticator (ResetTwoStep).
 const ROLE_NAMES = { org_admin: "Organisation admin", operator: "Operator", dept_viewer: "Department viewer" };
 const STATUS_NAMES = { invited: "Invited", active: "Active", disabled: "Disabled" };
 const blank = { email: "", role: "operator", department_scope: "" };
@@ -22,10 +25,12 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState("");       // "<action>:<user id>" in progress
   const [editing, setEditing] = useState(null);     // {id, role, department_scope}
+  const [resetting, setResetting] = useState(null); // the row whose two-step sign-in is being reset
   const latest = useLatest();
   const heading = useRef(null);       // "Try again": the focus stays on the panel
   const toggle = useRef(null);         // "+ Invite user": the focus comes back here
   const firstField = useRef(null);
+  const resetFrom = useRef(null);      // the row's button that opened the reset dialog
   const message = useRef(null);        // the status region: focus lands here when the
                                        // control used disappeared (a removed row)
   useEffect(() => { if (showForm) firstField.current?.focus(); }, [showForm]);
@@ -97,6 +102,21 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
       const r = await sendResetLink(tenantId, u.id);
       setSent({ text: `Reset link sent to ${r.sent_to}.`, outbox: r.outbox });
     });
+  }
+  // Two-step sign-in: the dialog asks for the administrator's own code. Like
+  // every action it starts clean.
+  function askReset(u) {
+    if (rowBusy) return;
+    resetFrom.current = document.activeElement;
+    setErr(""); setSent(null);
+    setResetting(u);
+  }
+  async function resetDone() {
+    const u = resetting;
+    setResetting(null);          // the dialog goes: the focus is back on the row's button ...
+    await load();                // ... which goes too - there is nothing to reset any more
+    setSent({ text: `Two-step sign-in was reset for ${u.email}. They set it up again at their next sign-in.` });
+    if (focusIsStill(resetFrom.current)) message.current?.focus();
   }
   function remove(u) {
     if (rowBusy) return;
@@ -182,6 +202,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
             <thead>
               <tr>
                 <th>Email</th><th>Role</th><th>Department</th><th>Status</th><th>Confirmed</th>
+                <th>Two-step sign-in</th>
                 <th><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
@@ -228,6 +249,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
                     )}
                     <td>{STATUS_NAMES[u.status] || u.status}</td>
                     <td>{u.confirmed ? "Yes" : "No"}</td>
+                    <td>{u.two_step ? "Set up" : "Not set up"}</td>
                     <td className="actions">
                       {!manageable(u) ? (
                         !self && <span className="faint" style={{ fontSize: 11 }}>Managed by the super administrator</span>
@@ -251,6 +273,10 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
                             <button key="reset" className="btn btn-xs" {...rowBtn} onClick={() => reset(u)}>
                               {rowBusy === `reset:${u.id}` ? "Sending..." : "Send reset link"}</button>
                           )}
+                          {u.two_step && (
+                            <button key="reset-two-step" className="btn btn-xs" {...rowBtn} onClick={() => askReset(u)}>
+                              Reset two-step sign-in</button>
+                          )}
                           <button key="remove" className="btn btn-xs btn-danger" {...rowBtn} onClick={() => remove(u)}>
                             {rowBusy === `delete:${u.id}` ? "Removing..." : "Remove"}</button>
                         </>
@@ -263,6 +289,10 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
           </table>
         )}
       </div>
+      {resetting && (
+        <ResetTwoStep tenantId={tenantId} user={resetting} onDone={resetDone}
+                      onCancel={() => setResetting(null)} />
+      )}
     </div>
   );
 }

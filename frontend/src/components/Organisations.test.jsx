@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
-import { announced, deferred, fakeServer, signIn } from "../test/server.js";
+import { announced, deferred, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
 
 const ORGS = "/api/v1/organisations";
 const SEED = "POST /api/v1/seed/synthetic";
@@ -76,8 +76,8 @@ describe("the super admin's organisations", () => {
     const { user } = asSuperAdmin({ ...dashboard("o1"),
       "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
       "GET /api/v1/setup/status": { body: { needed: false } },
-      "POST /api/v1/auth/login": { body: { role: "super_admin",
-                                           tenant_id: null, email: "root@example.test", department_scope: null } } });
+      ...signInSteps({ role: "super_admin", tenant_id: null, email: "root@example.test",
+                       department_scope: null }) });
     const picker = await screen.findByLabelText("Organisation");
     await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(3));
     await user.selectOptions(picker, "o2");                              // chosen, not opened
@@ -85,6 +85,7 @@ describe("the super admin's organisations", () => {
     await user.type(await screen.findByLabelText("Email"), "root@example.test");
     await user.type(screen.getByLabelText("Password"), "a long passphrase here");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await typeCode(user);
     const again = await screen.findByLabelText("Organisation");
     await waitFor(() => expect(again).toHaveValue("o1"));                // the open one, not o2
     expect(screen.getByRole("button", { name: "Open organisation" })).toHaveAttribute("aria-disabled", "true");

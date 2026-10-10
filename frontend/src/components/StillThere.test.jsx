@@ -3,7 +3,7 @@ import React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "../App.jsx";
-import { deferred, fakeServer, signIn } from "../test/server.js";
+import { CODE, LOGIN, deferred, fakeServer, signIn } from "../test/server.js";
 
 // "Still there?" (Phase 6a-1, WCAG 2.2.1): while signed in the console asks
 // the server every minute how long the session lasts (asking is not
@@ -57,10 +57,12 @@ function session({ skew = 0, ends = T0 + 8 * 60 * MIN, role = "org_admin", depar
       }
       return now;
     },
-    "POST /api/v1/auth/login": () => {
+    // a sign-in's two steps (Phase 6b): the session starts with the code
+    [LOGIN]: () => ({ body: { next: "code", expires_at: iso(serverNow() + 5 * MIN), email: s.email } }),
+    [CODE]: () => {
       s.seen = serverNow();
       return { body: { role: "org_admin", tenant_id: "t1", email: s.email, department_scope: null,
-                       signed_in_until: iso(s.ends) } };
+                       signed_in_until: iso(s.ends), recovery_codes_left: null } };
     },
     [KEEP]: () => {
       if (answer().status) return answer();
@@ -79,6 +81,17 @@ function session({ skew = 0, ends = T0 + 8 * 60 * MIN, role = "org_admin", depar
 
 async function open() {
   render(<App />);
+  await wait(0);
+}
+
+// Signs in at the password form on screen: the password, then the code.
+async function signInAs(email) {
+  fireEvent.change(screen.getByLabelText("Email"), { target: { value: email } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a long passphrase here" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await wait(0);
+  fireEvent.change(screen.getByLabelText("Code from your authenticator app"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
   await wait(0);
 }
 
@@ -227,10 +240,7 @@ describe("two minutes before the idle end", () => {
     await wait(0);
     await wait(0);
     s.held = deferred();                               // the new session's first answer is still on its way
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ana@example.test" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a long passphrase here" } });
-    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    await wait(0);
+    await signInAs("ana@example.test");
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
@@ -247,10 +257,7 @@ describe("two minutes before the idle end", () => {
     await wait(0);
     await wait(0);
     s.email = "bob@example.test";                          // someone else signs in at this browser
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "bob@example.test" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a long passphrase here" } });
-    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    await wait(0);
+    await signInAs("bob@example.test");
     expect(within(screen.getByRole("banner")).getByText("bob@example.test")).toBeInTheDocument();
     held.resolve({ body: { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null,
                            signed_in_until: iso(T0 + 8 * 60 * MIN), idle_until: iso(T0 + 58 * MIN),

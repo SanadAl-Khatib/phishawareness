@@ -1,0 +1,81 @@
+// What the screens of two-step sign-in say about a refused code, and until
+// when a sign-in can be finished (Phase 6b).
+import { describe, expect, test } from "vitest";
+import { ApiError } from "./api.js";
+import { localTime } from "./time.js";
+import { codesLeftText, finishBy, refusalText } from "./twoStep.js";
+
+const WRONG = "That code is not right. Type the code your authenticator app shows now.";
+const LOCKED = "Too many wrong codes for this account - codes are not checked again for a few minutes.";
+const UNTIL = "2026-10-10T20:15:00+00:00";
+const refused = (status, message, more) => new ApiError(status, message, more);
+
+describe("a refused code", () => {
+  test.each([
+    [4, `${WRONG} 4 tries left.`],
+    [2, `${WRONG} 2 tries left.`],
+    [1, `${WRONG} 1 try left.`],
+  ])("a wrong one at a sign-in says how many tries are left (%i)", (triesLeft, said) => {
+    expect(refusalText(refused(401, WRONG, { code: "wrong_code", triesLeft }))).toBe(said);
+  });
+
+  test("a wrong one where tries are not counted per sign-in is just the server's sentence", () => {
+    expect(refusalText(refused(403, WRONG, { code: "wrong_code" }))).toBe(WRONG);
+  });
+
+  test("a wrong recovery code is said in its own words - the server's speak of the app", () => {
+    expect(refusalText(refused(401, WRONG, { code: "wrong_code", triesLeft: 3 }), { recovery: true }))
+      .toBe("That recovery code is not right - check it and type it again. 3 tries left.");
+    expect(refusalText(refused(403, WRONG, { code: "wrong_code" }), { recovery: true }))
+      .toBe("That recovery code is not right - check it and type it again.");
+  });
+
+  test("a locked account says from when - local time - its codes are checked again", () => {
+    expect(refusalText(refused(429, LOCKED, { code: "locked", until: UNTIL })))
+      .toBe(`${LOCKED} Try again after ${localTime(UNTIL)}.`);
+  });
+
+  test.each([[null], ["not a time"]])("a lock without a usable time (%s) just says it", (until) => {
+    expect(refusalText(refused(429, LOCKED, { code: "locked", until }))).toBe(LOCKED);
+  });
+
+  test("the lock's sentence is the same whichever kind of code was typed", () => {
+    expect(refusalText(refused(429, LOCKED, { code: "locked", until: UNTIL }), { recovery: true }))
+      .toBe(`${LOCKED} Try again after ${localTime(UNTIL)}.`);
+  });
+
+  test.each([
+    ["a rate limit", refused(429, "rate limit exceeded - try again shortly")],
+    ["nothing waiting", refused(409, "There is nothing to confirm yet.", { code: "no_secret" })],
+    ["no connection", refused(0, "The server cannot be reached - check the connection and try again.")],
+    ["a refusal that only looks like one", refused(429, "Slow down.", { triesLeft: 3, until: UNTIL })],
+  ])("any other refusal (%s) is its sentence as it is", (_name, e) => {
+    expect(refusalText(e)).toBe(e.message);
+    expect(refusalText(e, { recovery: true })).toBe(e.message);
+  });
+});
+
+describe("until when a sign-in can be finished", () => {
+  test("is said in local time", () => {
+    expect(finishBy({ expires_at: UNTIL }))
+      .toBe(`Finish by ${localTime(UNTIL)} - after that, sign in again with your password.`);
+  });
+
+  test.each([[undefined], [null], ["soon"]])("a step without a usable time (%s) says nothing", (expires_at) => {
+    expect(finishBy({ expires_at })).toBe("");
+  });
+});
+
+describe("how many recovery codes are left", () => {
+  const NUDGE = "Make new ones - without one, a lost phone locks you out until an administrator resets your "
+    + "two-step sign-in.";
+  test.each([
+    [10, "You have 10 recovery codes left."],
+    [3, "You have 3 recovery codes left."],
+    [2, `You have 2 recovery codes left. ${NUDGE}`],
+    [1, `You have 1 recovery code left. ${NUDGE}`],
+    [0, `You have no recovery codes left. ${NUDGE}`],
+  ])("%i: said in words - and from two down, to make new ones", (n, said) => {
+    expect(codesLeftText(n)).toBe(said);
+  });
+});

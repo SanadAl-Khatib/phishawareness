@@ -637,22 +637,7 @@ describe("account calls send what the backend expects", () => {
 });
 
 describe("session", () => {
-  test("sign-in answers the profile, and sends the form the backend expects", async () => {
-    const server = fakeServer({
-      "POST /api/v1/auth/login": {
-        body: { role: "operator",
-                tenant_id: "t1", email: "op@example.test", department_scope: null,
-                signed_in_until: "2026-10-09T08:00:00+00:00" },
-      },
-    });
-    const profile = await login("op@example.test", "a long passphrase here");
-    expect(profile).toEqual({ role: "operator", tenant_id: "t1", email: "op@example.test",
-                              department_scope: null, signed_in_until: "2026-10-09T08:00:00+00:00" });
-    const sent = server.sent("POST /api/v1/auth/login")[0].form();
-    expect(sent.get("username")).toBe("op@example.test");
-    expect(sent.get("password")).toBe("a long passphrase here");
-  });
-
+  // (what a sign-in answers, and the form it sends: apiTwoStep.test.js)
   test("sign-out sends the CSRF header and forgets the session", async () => {
     const server = fakeServer({ "POST /api/v1/auth/logout": { body: { status: "logged_out" } } });
     document.cookie = "pa_csrf=abc123; path=/";

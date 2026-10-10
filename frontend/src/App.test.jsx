@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import { getSession } from "./api.js";
-import { deferred, fakeServer, signIn } from "./test/server.js";
+import { deferred, fakeServer, signIn, signInSteps, typeCode } from "./test/server.js";
 
 const dashboard = (tid, answer) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET /api/v1/tenants/${tid}/dashboard/${p}`, answer]));
@@ -66,8 +66,8 @@ describe("as main.jsx renders it - inside React.StrictMode (review FX14)", () =>
 
 test("the next account starts fresh: no organisations, sample note or tab from the last one", async () => {
   const LIST = [{ id: "o1", name: "Contoso", created_at: null, users: 1, invited: 0, employees: 3 }];
-  const profile = (role, tenant_id) => ({ body: { role, tenant_id,
-                                                  email: `${role}@example.test`, department_scope: null } });
+  const profile = (role, tenant_id) => ({ role, tenant_id, email: `${role}@example.test`,
+                                          department_scope: null });
   signIn({ role: "super_admin", tenant_id: null, email: "super_admin@example.test" });
   const again = deferred();
   const server = fakeServer({
@@ -75,7 +75,7 @@ test("the next account starts fresh: no organisations, sample note or tab from t
     "POST /api/v1/seed/synthetic": { status: 404, body: { detail: "Not Found" } },
     "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
     "GET /api/v1/setup/status": { body: { needed: false } },
-    "POST /api/v1/auth/login": [profile("org_admin", "t1"), profile("super_admin", null)],
+    ...signInSteps(profile("org_admin", "t1"), profile("super_admin", null)),
     ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }) });
   render(<App />);
   const user = userEvent.setup();
@@ -86,6 +86,7 @@ test("the next account starts fresh: no organisations, sample note or tab from t
     await user.type(await screen.findByLabelText("Email"), "x@example.test");
     await user.type(screen.getByLabelText("Password"), "a long passphrase here");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await typeCode(user);
   };
   await signInAs();                                                      // an org admin
   await waitFor(() => expect(within(screen.getByRole("navigation")).getAllByRole("button")
@@ -107,8 +108,8 @@ test("the next account opens on Overview, whatever tab the last one was on", asy
     "GET /api/v1/tenants/t1/manage/campaigns": { body: [] },
     "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
     "GET /api/v1/setup/status": { body: { needed: false } },
-    "POST /api/v1/auth/login": { body: { role: "dept_viewer",
-                                         tenant_id: "t1", email: "v@example.test", department_scope: "Finance" } } });
+    ...signInSteps({ role: "dept_viewer", tenant_id: "t1", email: "v@example.test",
+                     department_scope: "Finance" }) });
   render(<App />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Manage" }));
@@ -116,6 +117,7 @@ test("the next account opens on Overview, whatever tab the last one was on", asy
   await user.type(await screen.findByLabelText("Email"), "v@example.test");
   await user.type(screen.getByLabelText("Password"), "a long passphrase here");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await typeCode(user);
   await waitFor(() => expect(server.sent("GET /api/v1/tenants/t1/dashboard/summary")).toHaveLength(2));
   expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active");
 });

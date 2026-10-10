@@ -83,6 +83,26 @@ export function signIn(profile) {
   }));
 }
 
+// The two steps of a sign-in that goes through (Phase 6b): the password is
+// answered "the code comes next" (nobody is signed in yet), each code with
+// the next of `profiles` (the last one repeats).
+export const LOGIN = "POST /api/v1/auth/login";
+export const CODE = "POST /api/v1/auth/login/code";
+export const inMinutes = (min) => new Date(Date.now() + min * 60_000).toISOString();
+export function signInSteps(...profiles) {
+  return {
+    [LOGIN]: (request) => ({ body: { next: "code", expires_at: inMinutes(5),
+                                     email: request.form().get("username") } }),
+    [CODE]: profiles.map((profile) => ({ body: profile })),
+  };
+}
+
+// At the code step: types the authenticator's code and sends it.
+export async function typeCode(user, code = "123456") {
+  await user.type(await screen.findByLabelText("Code from your authenticator app"), code);
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+}
+
 // A live region present from the start (role status / alert) that now says
 // `text` - or anything at all when no text is given.
 export function announced(role, text) {

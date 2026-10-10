@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { setupStatus } from "../api.js";
+import { hasUnfinishedSignIn, setupStatus, signInState } from "../api.js";
 import { useLatest } from "../hooks.js";
 import AuthCard from "./AuthCard.jsx";
+import CodeStep from "./CodeStep.jsx";
 import ForgotPassword from "./ForgotPassword.jsx";
 import Login from "./Login.jsx";
+import RecoveryCodes from "./RecoveryCodes.jsx";
+import SetUpTwoStep from "./SetUpTwoStep.jsx";
 import Setup from "./Setup.jsx";
 import SignedOut from "./SignedOut.jsx";
 
@@ -18,18 +21,42 @@ import SignedOut from "./SignedOut.jsx";
 // email}): the server ended the session - first say why (SignedOut); "Sign
 // in again" then asks the server as a first visit does (a recovery may need
 // setup again).
+//
+// A sign-in has two steps (Phase 6b): after a right password comes the
+// authenticator's code ("code"), or - for an account without an authenticator
+// - setting two-step sign-in up ("set_up") and then its recovery codes
+// ("codes"); only then `onSession(profile, {recoveryCodesLeft})` opens the
+// console. A browser that arrives in the middle of a sign-in (a reload) goes
+// on at its second step.
 export default function Entrance({ onSession, arrival = null, ended = null }) {
   const [mode, setMode] = useState(arrival ? "signin" : ended ? "ended" : "checking");
   const [email, setEmail] = useState(arrival?.email || ended?.email || "");
-  const [notice, setNotice] = useState(arrival?.notice || "");
+  const [notice, setNotice] = useState({ text: arrival?.notice || "", kind: "ok" });
   const [checkErr, setCheckErr] = useState("");
+  const [step, setStep] = useState(null);       // the unfinished sign-in: {next, email, expires_at}
+  const [setUp, setSetUp] = useState(null);     // {profile, codes}: set up - the codes still to be saved
   const latest = useLatest();
 
   const check = useCallback(() => {
     const current = latest();
     setMode("checking");
     setupStatus()
-      .then((s) => current() && setMode(s.needed ? "setup" : "signin"))
+      .then((s) => {
+        if (s.needed) return { mode: "setup" };
+        if (!hasUnfinishedSignIn()) return { mode: "signin" };
+        // in the middle of a sign-in: its second step - or, when it is over
+        // meanwhile, the password form saying why (a server that cannot say:
+        // just the form)
+        return signInState().then(
+          (unfinished) => ({ mode: unfinished.next, step: unfinished }),
+          (e) => ({ mode: "signin", why: e.code === "start_again" ? e.message : "" }));
+      })
+      .then((next) => {
+        if (!current()) return;
+        if (next.step) setStep(next.step);
+        if (next.why) setNotice({ text: next.why, kind: "info" });
+        setMode(next.mode);
+      })
       .catch((e) => {
         if (!current()) return;
         setCheckErr(e.message);
@@ -40,11 +67,14 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
   const startHere = !arrival && !ended;
   useEffect(() => { if (startHere) check(); }, [startHere, check]);
 
-  function show(next, address = email, note = "") {
+  function show(next, address = email, note = "", kind = "ok") {
     setEmail(address);
-    setNotice(note);
+    setNotice({ text: note, kind });
     setMode(next);
   }
+  // the second step said this sign-in is over: the password comes first again
+  const startAgain = (why) => show("signin", step.email, why, "info");
+  const anotherAccount = () => show("signin", "");
 
   // distinct titles: each change takes the focus to the new heading (AuthCard)
   if (mode === "ended") {
@@ -72,8 +102,28 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
   if (mode === "forgot") {
     return <ForgotPassword initialEmail={email} onBack={(a) => show("signin", a)} />;
   }
+  if (mode === "code") {
+    return <CodeStep step={step} onSignedIn={onSession} onStartAgain={startAgain} onCancel={anotherAccount} />;
+  }
+  if (mode === "set_up") {
+    return (
+      <SetUpTwoStep step={step} onStartAgain={startAgain} onCancel={anotherAccount}
+                    onSetUp={(profile, codes) => { setSetUp({ profile, codes }); setMode("codes"); }} />
+    );
+  }
+  if (mode === "codes") {
+    // signed in already (the session cookie is set) - the console opens once
+    // the codes are saved: they are never shown again
+    return (
+      <AuthCard title="Save your recovery codes"
+                sub="Two-step sign-in is set up. One more thing before the console opens:">
+        <RecoveryCodes codes={setUp.codes} email={setUp.profile.email} onDone={() => onSession(setUp.profile)} />
+      </AuthCard>
+    );
+  }
   return (
-    <Login onSession={onSession} initialEmail={email} notice={notice}
+    <Login initialEmail={email} notice={notice.text} noticeKind={notice.kind}
+           onStep={(next) => { setStep(next); setMode(next.next); }}
            onForgot={(a) => show("forgot", a)} />
   );
 }

@@ -3,11 +3,10 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import Entrance from "./Entrance.jsx";
-import { deferred, fakeServer } from "../test/server.js";
+import { LOGIN, deferred, fakeServer, inMinutes } from "../test/server.js";
 
-const PROFILE = { role: "operator", tenant_id: "t1", email: "op@example.test",
-                  department_scope: null };
-const LOGIN = "POST /api/v1/auth/login";
+// a right password's answer: nobody is signed in - the code comes next (Phase 6b)
+const STEP = { next: "code", expires_at: inMinutes(5), email: "op@example.test" };
 const FORGOT = "POST /api/v1/account/forgot";
 const FORGOT_ANSWER = "If that address has an account, an email with a reset link is on its way. "
   + "The link works for 1 hour.";
@@ -38,15 +37,26 @@ describe("sign-in", () => {
     expect(screen.getByLabelText("Password")).toBeRequired();
   });
 
-  test("a correct password opens the console with the profile", async () => {
-    const { server, onSession, user } = await signInScreen({
-      [LOGIN]: { body: { ...PROFILE } } });
+  test("a correct password signs nobody in yet: the second step comes next", async () => {
+    const { server, onSession, user } = await signInScreen({ [LOGIN]: { body: STEP } });
     await fillIn(user, "  op@example.test ", "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    await waitFor(() => expect(onSession).toHaveBeenCalledWith(PROFILE));
+    expect(await screen.findByRole("heading", { name: "Enter your code" })).toBeInTheDocument();
+    expect(onSession).not.toHaveBeenCalled();
     const sent = server.sent(LOGIN)[0].form();
     expect(sent.get("username")).toBe("op@example.test");
     expect(sent.get("password")).toBe("correct horse battery");
+  });
+
+  test("an answer that is not a step is never taken for a sign-in", async () => {
+    const { onSession, user } = await signInScreen({ [LOGIN]: { body: {
+      role: "operator", tenant_id: "t1", email: "op@example.test", department_scope: null } } });
+    await fillIn(user, "op@example.test", "correct horse battery");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The server did not answer properly (200) - try again in a moment.");
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(onSession).not.toHaveBeenCalled();
   });
 
   test("a refused sign-in says why and lets the person try again", async () => {
@@ -69,7 +79,7 @@ describe("sign-in", () => {
 
   test("while signing in, more clicks, Enter or a script submit send nothing more", async () => {
     const held = deferred();
-    const { server, onSession, user } = await signInScreen({ [LOGIN]: () => held.promise });
+    const { server, user } = await signInScreen({ [LOGIN]: () => held.promise });
     await fillIn(user, "op@example.test", "correct horse battery");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     const button = await screen.findByRole("button", { name: /Signing in/ });
@@ -79,8 +89,8 @@ describe("sign-in", () => {
     await user.type(screen.getByLabelText("Password"), "{Enter}");
     // a password manager submitting the form itself passes the disabled button
     act(() => { button.form.requestSubmit(); });
-    held.resolve({ body: { ...PROFILE } });
-    await waitFor(() => expect(onSession).toHaveBeenCalledTimes(1));
+    held.resolve({ body: STEP });
+    expect(await screen.findByRole("heading", { name: "Enter your code" })).toBeInTheDocument();
     expect(server.sent(LOGIN)).toHaveLength(1);
   });
 });

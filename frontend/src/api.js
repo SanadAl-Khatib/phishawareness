@@ -90,11 +90,16 @@ export function keepSessionDetails(session) {
 
 // The CSRF value bound to this browser's session (backend security.py
 // csrf_value): "__Host-pa_csrf" when the API runs in production (Secure
-// cookies), "pa_csrf" otherwise.
-function csrfHeaders(method) {
+// cookies), "pa_csrf" otherwise. A sign-in that is not finished yet has its
+// own (PENDING_CSRF - backend set_pending_cookies): its second step sends
+// that one, never the value of a session another tab is using.
+const SESSION_CSRF = "pa_csrf";
+const PENDING_CSRF = "pa_pending_csrf";
+const csrfCookie = (name) => readCookie(`__Host-${name}`) || readCookie(name);
+function csrfHeaders(method, cookie = SESSION_CSRF) {
   const m = (method || "GET").toUpperCase();
   if (m === "GET" || m === "HEAD") return {};
-  const csrf = readCookie("__Host-pa_csrf") || readCookie("pa_csrf");
+  const csrf = csrfCookie(cookie);
   return csrf ? { "X-CSRF-Token": csrf } : {};
 }
 
@@ -132,14 +137,21 @@ function handleUnauthorized(reason) {
 // A refused request. `message` is always one sentence to show as it is;
 // `problems` lists what is wrong with a new password (the backend's
 // PasswordProblems answer); `busy` marks the super admin's "try again" 503.
+// A refusal that says what it is carries its `code` - for a code of two-step
+// sign-in (the backend's StepRefusedOut): "wrong_code" with `triesLeft` at a
+// sign-in, "locked" with `until` (ISO), "start_again", "no_secret".
 export class ApiError extends Error {
-  constructor(status, message, { problems = [], retryAfter = null } = {}) {
+  constructor(status, message, { problems = [], retryAfter = null, code = null, triesLeft = null,
+                                 until = null } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.problems = problems;
     this.retryAfter = retryAfter;
     this.busy = status === 503 && retryAfter !== null;
+    this.code = code;
+    this.triesLeft = triesLeft;
+    this.until = until;
   }
 }
 
@@ -160,7 +172,8 @@ function toError(res, body) {
   const detail = body?.detail ?? null;
   const header = (res.headers.get("Retry-After") || "").trim();     // seconds; a date is ignored
   const retryAfter = /^\d+$/.test(header) ? Number(header) : null;
-  const extra = { retryAfter };
+  const extra = { retryAfter, code: textOrNull(body?.code), until: textOrNull(body?.until),
+                  triesLeft: Number.isInteger(body?.tries_left) ? body.tries_left : null };
   if (typeof detail === "string" && detail) return new ApiError(res.status, detail, extra);
   if (detail && Array.isArray(detail.password)) {
     return new ApiError(res.status, "This password cannot be used.",
@@ -226,28 +239,42 @@ async function call(path, opts, { retried = false, noSession = false } = {}) {
 
 // A success answer's JSON - one that is not JSON (e.g. a web server's own
 // page in place of the API) reads as a sentence, not a parser error.
+const notProper = (status) => new ApiError(status,
+  `The server did not answer properly (${status}) - try again in a moment.`);
 async function readJson(res) {
   if (res.status === 204) return null;
   try {
     return await res.json();
   } catch {
-    throw new ApiError(res.status,
-      `The server did not answer properly (${res.status}) - try again in a moment.`);
+    throw notProper(res.status);
   }
 }
 
-async function req(path, { noSession = false, ...opts } = {}) {
+// `csrf`: the cookie whose value proves the request is this page's own - the
+// session's, or an unfinished sign-in's (PENDING_CSRF).
+async function req(path, { noSession = false, csrf = SESSION_CSRF, ...opts } = {}) {
   return readJson(await call(path, {
     ...opts,
     headers: {
       "Content-Type": "application/json",
-      ...csrfHeaders(opts.method),
+      ...csrfHeaders(opts.method, csrf),
       ...(opts.headers || {}),
     },
   }, { noSession }));
 }
 
-// --- auth ---
+// --- auth: a sign-in has two steps (Phase 6b) ---
+// The password signs nobody in. Its answer says what this sign-in still
+// needs - `next`: "code" (the authenticator's code) or "set_up" (an account
+// without an authenticator sets two-step sign-in up) - for which account
+// (`email`) and until when it can be finished (`expires_at`); two cookies set
+// on it (httpOnly + its own CSRF value) carry the unfinished sign-in to the
+// second step. An answer that is not that is never taken for a sign-in.
+function signInStep(body, status = 200) {
+  if (!body || !["code", "set_up"].includes(body.next)) throw notProper(status);
+  return body;                  // { next, expires_at, email }
+}
+
 export async function login(email, password) {
   const body = new URLSearchParams({ username: email, password });
   const res = await send("/api/v1/auth/login", {
@@ -259,11 +286,74 @@ export async function login(email, password) {
   // unknown / invited / disabled / wrong password the same 401).
   if (res.status === 401) throw new ApiError(401, "Incorrect email or password.");
   if (!res.ok) throw toError(res, await bodyOf(res));
-  // The httpOnly cookie set on this response is what authenticates the
-  // requests that follow; the answer is only the profile (backend ProfileOut -
-  // no token in it to keep).
-  return readJson(res); // { role, tenant_id, email, department_scope, signed_in_until }
+  return signInStep(await readJson(res), res.status);
 }
+
+// The second step's calls: their proof is the unfinished sign-in's own
+// cookies, never a session's - they go whatever this browser is signed in to,
+// and a refusal (the backend's StepRefusedOut: ApiError `code`) says nothing
+// about a session.
+const second = (opts = {}) => ({ ...opts, noSession: true, csrf: PENDING_CSRF });
+// Is this browser in the middle of a sign-in? (Its CSRF cookie is readable
+// and lives exactly as long as the sign-in may.)
+export const hasUnfinishedSignIn = () => csrfCookie(PENDING_CSRF) !== null;
+// What that sign-in still needs - asked after a reload; it is not a try.
+export const signInState = async () => signInStep(await req("/api/v1/auth/login/state", second()));
+
+// Signed in: the profile to keep (backend ProfileOut - no token in it; the
+// httpOnly cookie set on the answer is what authenticates from here on) and,
+// apart from it, what is only to be said once.
+function signedIn(body, more) {
+  if (!body || typeof body.email !== "string" || typeof body.role !== "string") throw notProper(200);
+  const profile = { ...body };
+  delete profile[more];
+  return profile;               // { role, tenant_id, email, department_scope, signed_in_until }
+}
+// The authenticator's code - or one of the account's recovery codes (then
+// `recoveryCodesLeft` says how many remain).
+export async function sendCode(code) {
+  const body = await req("/api/v1/auth/login/code", second(post({ code })));
+  return { profile: signedIn(body, "recovery_codes_left"), recoveryCodesLeft: body.recovery_codes_left ?? null };
+}
+// Setting two-step sign-in up: the key for the authenticator app - `secret`
+// to type (in groups of four), `qr` as rows of modules to draw ("1" dark).
+function twoStepKey(key) {
+  const rows = key?.qr;
+  if (typeof key?.secret !== "string" || !Array.isArray(rows) || !rows.every((r) => typeof r === "string")) {
+    throw notProper(200);
+  }
+  return key;                   // { secret, uri, qr }
+}
+export const startTwoStep = async () => twoStepKey(await req("/api/v1/auth/totp/start", second({ method: "POST" })));
+// ... confirmed with a code the app made from it: signed in, and the recovery
+// codes - shown this once.
+function newCodes(body) {
+  if (!Array.isArray(body?.recovery_codes)) throw notProper(200);
+  return body.recovery_codes;
+}
+export async function confirmTwoStep(code) {
+  const body = await req("/api/v1/auth/totp/confirm", second(post({ code })));
+  return { recoveryCodes: newCodes(body), profile: signedIn(body, "recovery_codes") };
+}
+
+// --- the signed-in person's own two-step sign-in (the Account view). Each
+// change is behind a code: a refusal is a 403 / 429 with its `code` (ApiError
+// "wrong_code", "locked", "no_secret") - never an ended session.
+export async function getTwoStep() {
+  const body = await req("/api/v1/auth/two-step");
+  if (!Number.isInteger(body?.recovery_codes_left)) throw notProper(200);
+  return body.recovery_codes_left;
+}
+// Ten new recovery codes (the earlier ones stop working) - `code`: the authenticator's.
+export const renewRecoveryCodes = async (code) =>
+  newCodes(await req("/api/v1/auth/two-step/recovery-codes", post({ code })));
+// Another authenticator app: its key, once `code` (the current app's, or a
+// recovery code) shows who asks ...
+export const replaceStart = async (code) =>
+  twoStepKey(await req("/api/v1/auth/two-step/replace/start", post({ code })));
+// ... and a code the NEW app made finishes it: new recovery codes.
+export const replaceConfirm = async (code) =>
+  newCodes(await req("/api/v1/auth/two-step/replace/confirm", post({ code })));
 
 // How long this browser's session lasts: the profile + signed_in_until,
 // idle_until and now (the server's clock). Asking is NOT activity - it never
@@ -312,6 +402,28 @@ export async function logout() {
   if (generation !== leaving) return "signed_out";   // the account had left meanwhile (a 401)
   if (outcome !== "busy") setSession(null);
   return outcome;
+}
+
+// Gives this browser's unfinished sign-in up ("Use another account"). Never
+// throws, asks once and gives up after LOGOUT_WAIT_MS: a sign-in the server
+// did not hear about ends by itself within minutes. Callers wait for it
+// before offering the password form - its answer clears that sign-in's
+// cookies, and must not land after the next sign-in has set its own.
+export async function cancelSignIn() {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), LOGOUT_WAIT_MS);
+  try {
+    await fetch(BASE + "/api/v1/auth/login/cancel", {
+      method: "POST",
+      credentials: "include",
+      headers: csrfHeaders("POST", PENDING_CSRF),
+      signal: stop.signal,
+    });
+  } catch {
+    /* no connection, or no answer in time: that sign-in ends by itself */
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // --- first-run setup + account links (no session: the code / token is the proof) ---
@@ -389,6 +501,9 @@ export const updateUser = (tid, uid, body) =>
   req(`${mg(tid)}/users/${uid}`, { method: "PATCH", body: JSON.stringify(body) });
 export const deleteUser = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}`, { method: "DELETE" });
+// someone's lost two-step sign-in - `code`: the ADMINISTRATOR's own authenticator's (a step-up)
+export const resetTwoStep = (tid, uid, code) =>
+  req(`${mg(tid)}/users/${uid}/reset-two-step`, post({ code }));
 
 // --- management: service tokens for the organisation's scripts (org admins;
 // the token itself is in makeServiceToken's answer and nowhere else) ---

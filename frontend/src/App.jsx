@@ -17,6 +17,8 @@ import Overview from "./components/Overview.jsx";
 import People from "./components/People.jsx";
 import StillThere from "./components/StillThere.jsx";
 import Trends from "./components/Trends.jsx";
+import TwoStepPanel from "./components/TwoStepPanel.jsx";
+import { codesLeftText } from "./twoStep.js";
 
 // The super administrator belongs to no organisation: they choose one (the
 // header's picker or the Organisations tab - Gate 1 Q1). Its id - not a
@@ -65,6 +67,8 @@ export default function App({ initialLink = null }) {
   const [recomputing, setRecomputing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState("");
+  // this sign-in was made with a recovery code: how many the account has left (said once)
+  const [codesLeft, setCodesLeft] = useState(null);
   const latestOrgs = useLatest();
   const shownLink = useRef(link);     // the link page on screen now (read after an await)
   shownLink.current = link;
@@ -92,7 +96,9 @@ export default function App({ initialLink = null }) {
     setExporting(false);
   }
 
-  function handleSession(s) {
+  // A sign-in was finished (Entrance): `s` is the profile; what its second
+  // step said besides comes apart from it and is not kept.
+  function handleSession(s, { recoveryCodesLeft = null } = {}) {
     moveOn();
     setSession(s);
     setSess(s);
@@ -102,6 +108,7 @@ export default function App({ initialLink = null }) {
     setSampleOff(false);
     setTab("overview");
     setNotice("");     // never show the previous session's error
+    setCodesLeft(recoveryCodesLeft);
   }
 
   // A link was used: its account signs in next (Gate 1 Q2 - Phase 6 puts
@@ -270,7 +277,8 @@ export default function App({ initialLink = null }) {
   // once the list confirms it still exists (a stale id opens nothing).
   const org = isSuper ? (orgs || []).find((o) => o.id === orgId) || null : null;
   const tid = isSuper ? (org ? org.id : null) : session.tenant_id;
-  const view = tid ? tab : "organisations";
+  // "account" is the person's own (their two-step sign-in): it needs no organisation
+  const view = tab === "account" ? "account" : tid ? tab : "organisations";
   const canRecompute = ["super_admin", "org_admin", "operator"].includes(session.role);
   const canManage = ["super_admin", "org_admin", "operator"].includes(session.role);
 
@@ -383,6 +391,10 @@ export default function App({ initialLink = null }) {
               </div>
             )}
           </div>
+          <button className={`ghost-btn${view === "account" ? " active" : ""}`}
+                  aria-current={view === "account" ? "page" : undefined} onClick={() => setTab("account")}>
+            Account
+          </button>
           <button className="ghost-btn" onClick={signOut}>Sign out</button>
         </header>
 
@@ -393,6 +405,23 @@ export default function App({ initialLink = null }) {
               <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
             </div>
           )}
+          {/* a plain live region (a view's own status region stays the only one),
+              filled just after it is on screen; its buttons are not part of what is announced */}
+          <div className={codesLeft !== null ? "banner banner-info" : undefined}>
+            <Announce text={codesLeft !== null
+              ? `You signed in with a recovery code. ${codesLeftText(codesLeft)}` : ""} />
+            {codesLeft !== null && (
+              <>
+                {" "}
+                <button className="btn btn-xs" onClick={() => { setCodesLeft(null); setTab("account"); }}>
+                  Open two-step sign-in</button>
+                {" "}
+                <button className="btn-ghost btn-sm" onClick={() => setCodesLeft(null)}
+                        aria-label="Dismiss the note about recovery codes">Dismiss</button>
+              </>
+            )}
+          </div>
+          {view === "account" && <TwoStepPanel email={session.email} />}
           {view === "organisations" && isSuper && (
             <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
                            sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />

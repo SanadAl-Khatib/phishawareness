@@ -1,0 +1,74 @@
+import React, { useEffect, useId, useRef, useState } from "react";
+import { focusIsStill } from "../hooks.js";
+import { refusalText } from "../twoStep.js";
+
+// A form that asks for one code of two-step sign-in before something is
+// changed (Phase 6b): the "step-up" of a signed-in person's own changes
+// (TwoStepPanel). `work(code)` makes the change - it throws an ApiError when
+// refused: that is said here, and a wrong code is emptied for the next one.
+// `any`: the field takes a recovery code as well as the app's code (letter
+// keys, nothing offered by the browser). `said`: a refusal to open with.
+// `children` come above the field (the new app's key). The focus starts in
+// the field; `onCancel` is not heard while a code is being checked.
+export default function CodeForm({ title, intro, label, hint = "", any = false, submit, busyWith, work,
+                                   onCancel, said = "", children }) {
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState(said);
+  const [busy, setBusy] = useState(false);
+  const field = useRef(null);
+  const id = useId();
+  useEffect(() => { field.current?.focus(); }, []);
+
+  async function onSubmit(e) {
+    e.preventDefault();
+    if (busy || !code.trim()) return;
+    const from = document.activeElement;
+    setErr("");
+    setBusy(true);
+    try {
+      await work(code);             // done: the screen that asked moves on, and this form goes
+    } catch (ex) {
+      // (a 401 has already signed the console out, saying why - api.js)
+      setBusy(false);
+      setErr(refusalText(ex));
+      if (ex.code === "wrong_code") setCode("");       // each code works once: the next try is a new one
+      if (focusIsStill(from)) field.current?.focus();
+    }
+  }
+
+  const waiting = busy || undefined;
+  return (
+    <form className="code-form" aria-labelledby={`${id}-title`} onSubmit={onSubmit}>
+      <h3 id={`${id}-title`}>{title}</h3>
+      <p>{intro}</p>
+      {children}
+      <div className="field">
+        <label htmlFor={`${id}-code`}>{label}</label>
+        <input
+          id={`${id}-code`}
+          ref={field}
+          required
+          className="input mono"
+          maxLength={64}
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          {...(any
+            ? { autoComplete: "off", autoCapitalize: "characters", spellCheck: false }
+            : { autoComplete: "one-time-code", inputMode: "numeric" })}
+          aria-describedby={hint ? `${id}-hint ${id}-err` : `${id}-err`}
+        />
+        {hint && <div id={`${id}-hint`} className="field-hint">{hint}</div>}
+      </div>
+      {/* a live region present from the start: a refusal that appears in it is announced */}
+      <div role="alert" id={`${id}-err`} className={err ? "banner banner-error flush" : undefined}>{err}</div>
+      <div className="form-actions">
+        <button className="btn btn-primary" disabled={!code.trim()} aria-disabled={waiting}>
+          {busy ? busyWith : submit}
+        </button>
+        <button type="button" className="btn" onClick={() => { if (!busy) onCancel(); }} aria-disabled={waiting}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}

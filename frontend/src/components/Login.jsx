@@ -1,14 +1,21 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { login } from "../api.js";
 import AuthCard from "./AuthCard.jsx";
 
-// Sign-in. Accounts come from first-run setup and invitations only - there
-// are no demo logins any more (audit L8, decision F).
-export default function Login({ onSession, initialEmail = "", notice = "", onForgot }) {
+// Sign-in, first step: the password. A right one signs nobody in - it goes on
+// (`onStep`, api.js login) to the second step: the authenticator's code, or
+// setting two-step sign-in up (Phase 6b). Accounts come from first-run setup
+// and invitations only - there are no demo logins any more (audit L8,
+// decision F). `notice`: what to say above the form - good news ("ok") or
+// plain information ("info", e.g. why a sign-in has to start again).
+export default function Login({ onStep, initialEmail = "", notice = "", noticeKind = "ok", onForgot }) {
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  // filled just after the screen is up: a live region announces what APPEARS in it
+  const [said, setSaid] = useState("");
+  useEffect(() => { setSaid(notice); }, [notice]);
 
   async function submit(e) {
     e.preventDefault();
@@ -16,7 +23,7 @@ export default function Login({ onSession, initialEmail = "", notice = "", onFor
     setErr("");
     setBusy(true);
     try {
-      onSession(await login(email, password));
+      onStep(await login(email, password));
     } catch (ex) {
       setErr(ex.message);
     } finally {
@@ -26,7 +33,7 @@ export default function Login({ onSession, initialEmail = "", notice = "", onFor
 
   return (
     <AuthCard title="Sign in" sub="Operator console for phishing-simulation risk analytics.">
-      {notice && <div className="banner banner-ok flush" role="status">{notice}</div>}
+      <div role="status" className={said ? `banner banner-${noticeKind} flush` : undefined}>{said}</div>
       <form onSubmit={submit}>
         <div className="field">
           <label htmlFor="signin-email">Email</label>

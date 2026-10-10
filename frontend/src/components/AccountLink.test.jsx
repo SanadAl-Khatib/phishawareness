@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
 import { getSession } from "../api.js";
-import { deferred, fakeServer, signIn } from "../test/server.js";
+import { deferred, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
 
 const TOKEN = "Abc_def-0123456789abcdefghijklmnopqrstuvwxy";
 const INSPECT = "POST /api/v1/account/link/inspect";
@@ -289,15 +289,14 @@ describe("a link opened while someone is signed in", () => {
   });
 
   test("after signing in and out again, the 'password is set' note is gone", async () => {
-    const LOGIN = "POST /api/v1/auth/login";
     const { server, user } = openLink({
       [COMPLETE]: DONE, ...DASHBOARD, [LOGOUT]: { body: { status: "logged_out" } },
-      [LOGIN]: { body: { role: "operator", tenant_id: "t1",
-                         email: INVITE.email, department_scope: null } },
+      ...signInSteps({ role: "operator", tenant_id: "t1", email: INVITE.email, department_scope: null }),
       [STATUS]: { body: { needed: false } } });
     await choose(user, GOOD);
     await user.type(await screen.findByLabelText("Password"), GOOD);
     await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await typeCode(user);
     await user.click(await screen.findByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.queryByText("Your password is set - sign in with it.")).toBeNull();
