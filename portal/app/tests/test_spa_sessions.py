@@ -91,8 +91,10 @@ def test_a_page_load_asks_the_server_who_is_signed_in():
 def test_signing_out_asks_the_server_and_a_busy_one_keeps_the_session():
     logout = _fn("logout")
     assert "'/api/portal/admin/auth/logout'" in logout and "'/api/portal/auth/logout'" in logout
-    busy = logout.index("if(e.status===503){ say(e.message,'alert'); return; }")
-    assert busy < logout.index("stopWatch();") < logout.index("landing();")
+    # any failure keeps the tab signed in (behaviour: spa-tests/sign-out.test.js)
+    failed = logout.index("say(e.status===503 ? e.message : 'Could not sign out - try again.', 'alert');")
+    assert failed < logout.index("return;") < logout.index("stopWatch();") < logout.index("landing();")
+    assert "const mode=watch ? watch.mode : state.mode;" in logout
 
 
 def test_still_there_is_a_modal_alert_dialog_and_escape_stays():

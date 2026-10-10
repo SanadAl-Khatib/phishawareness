@@ -139,13 +139,18 @@ const App = (() => {
     setChrome(); startWatch(mode);
   }
 
+  // Only the server's yes signs this browser out (it says yes with no session
+  // too): otherwise the session and its cookie stay, and the next person at
+  // this computer would be let in as this one - so the tab stays signed in
+  // and says so (review CR-M1). The session signed out is the one watched: a
+  // link page shows the employee screens while an admin may be signed in.
   async function logout(){
-    const mode=state.mode;
+    const mode=watch ? watch.mode : state.mode;
     say('Signing out...');
     try{ await api(mode==='admin'?'/api/portal/admin/auth/logout':'/api/portal/auth/logout',{method:'POST',quiet:true}); }
     catch(e){
-      // busy: the session (and its cookies) stay - signed in, try again
-      if(e.status===503){ say(e.message,'alert'); return; }
+      say(e.status===503 ? e.message : 'Could not sign out - try again.', 'alert');
+      return;
     }
     stopWatch();
     if(mode==='employee'){ state.empUser=null; } else if(mode==='admin'){ state.admin=null; }
@@ -479,12 +484,15 @@ const Emp = (() => {
       const d=await App.api('/api/portal/account/link/complete',{method:'POST',body:{token:linkToken,password:pw}});
       linkToken=null; prefill=d.email;
       // a link wins over an open session: whoever was signed in here is signed
-      // out (the server already ended this account's sessions)
-      try{ await App.api('/api/portal/auth/logout',{method:'POST',quiet:true}); }catch(e){ /* gone already */ }
+      // out (the server already ended this account's sessions) - and when
+      // that could not be done, the page says so (review CR-M1)
+      let out=true;
+      try{ await App.api('/api/portal/auth/logout',{method:'POST',quiet:true}); }catch(e){ out=false; }
       App.stopWatch(); App.state.empUser=null;
       App.setChrome();                 // the header no longer names them (RF19)
       authScreen('login');
-      App.say('Your password is set - sign in with it.');
+      if(out){ App.say('Your password is set - sign in with it.'); }
+      else{ App.say('Your password is set. This browser may still be signed in to the account that was open here - sign in now, or close the browser before you leave.','alert'); }
     }catch(e){
       if(e.status===422 && e.detail && Array.isArray(e.detail.password)){
         for(const text of e.detail.password){ const li=document.createElement('li'); li.textContent=text; list.appendChild(li); }
