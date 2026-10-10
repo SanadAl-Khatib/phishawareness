@@ -56,7 +56,8 @@ def test_every_request_carries_the_cookie_the_csrf_value_and_the_tabs_account():
 def test_an_ended_session_or_another_account_is_shown_not_acted_on():
     api = _fn("api")
     assert "r.status===401 && err.code" in api and "ended(admin?'admin':'employee'" in api
-    assert "r.status===409 && err.code==='other_account'" in api and "otherAccount(admin?'admin':'employee');" in api
+    assert "r.status===409 && err.code==='other_account'" in api
+    assert "otherAccount(admin?'admin':'employee');" in api
     assert "err.handled=true;" in api and "if(!quiet" in api
     assert "if(!e.handled) toast(e.message);" in _fn("fail")
 
