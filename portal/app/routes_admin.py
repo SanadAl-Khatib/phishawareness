@@ -22,7 +22,6 @@ from fastapi import (
     UploadFile,
 )
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import models as m
@@ -123,11 +122,15 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
     # Signing in never changes it.
     base = (s.pa_base_url or settings.PA_BASE_URL).rstrip("/")
     email = body.email.strip()
+    service = pa.resolve_conn(db)
+    # nothing written yet: the connection goes back to the pool while
+    # PhishAwareness checks the password (re-review RR-4, as _recheck does)
+    db.rollback()
     try:
         info = pa.login_verify(base, email, body.password, settings.PA_VERIFY_TLS,
                                client_ip=client_ip(request),
                                user_agent=request.headers.get("user-agent"),
-                               service=pa.resolve_conn(db))
+                               service=service)
     # `from None`: the internal cause is logged in pa_client, never chained here
     except pa.PAUnavailable:
         raise HTTPException(503, "PhishAwareness is unavailable - try again shortly") from None
@@ -142,10 +145,10 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
     try:
         with short_wait(db):
             # decided under the write lock: another organisation's first
-            # sign-in may have claimed an unbound portal meanwhile (SEC-L4)
+            # sign-in may have claimed an unbound portal meanwhile (SEC-L4).
+            # `s` was expired by the rollback above, so its first read - here,
+            # after the lock - comes fresh from the database.
             sessions.lock_subject(db, sessions.ADMIN, info["user_id"])
-            s = db.execute(select(m.Setting).where(m.Setting.id == s.id)
-                           .execution_options(populate_existing=True)).scalar_one()
             bound = _bound_tenant(s)
             refused = admin_access(role, tenant_id, bound)
             if refused:

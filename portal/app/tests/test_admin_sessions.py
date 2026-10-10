@@ -221,6 +221,23 @@ def test_two_first_sign_ins_of_different_organisations_cannot_both_claim_the_por
         assert c.execute(text("SELECT count(*) FROM portal_sessions")).scalar() == 0
 
 
+def test_a_sign_in_lets_go_of_its_database_connection_while_phishawareness_checks_it(
+        client, fake_pa, file_db, monkeypatch):
+    """Re-review RR-4 (the SEC-M1 pattern): the sign-in held its pooled
+    connection during /auth/verify (up to 10 s) - ~15 sign-ins against a slow
+    PhishAwareness, anyone's, used the whole pool."""
+    from app import pa_client as pa
+    held, verify = [], pa.login_verify
+
+    def slow(*args, **kwargs):
+        held.append(file_db.pool.checkedout())
+        return verify(*args, **kwargs)
+    monkeypatch.setattr(pa, "login_verify", slow)
+    admin_sign_in(client)
+    assert held == [0]
+    assert client.get(OVERVIEW).status_code == 200
+
+
 def test_a_sign_in_the_busy_database_refuses_ends_the_backend_session_it_made(
         client, fake_pa, file_db, monkeypatch):
     """Review CR-L3 / PY-L1: /auth/verify had already started a portal admin
