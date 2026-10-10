@@ -27,7 +27,7 @@ in with regression tests (`backend/app/tests/test_security.py`,
 |---|---|---|
 | Console user (org_admin / operator / dept_viewer) | PhishAwareness sign-in -> server-side session (httpOnly cookie) | Their **own tenant** only (super_admin excepted) |
 | Portal employee | Native portal account (PBKDF2) with a server-side session: httpOnly cookie + session-bound CSRF, 30 min idle / 8 h, revocable | Their own training only |
-| Portal admin | **Delegated**: the portal server checks the password at the backend's `/auth/verify`, which starts a separate portal admin session; the portal keeps its token server-side (encrypted, never in the browser), re-checks it at most once a minute (ended there -> ended here; role and organisation from the answer) and refuses after 5 minutes without an answer | The single connected org |
+| Portal admin | **Delegated**: the portal server checks the password at the backend's `/auth/verify`, which starts a separate portal admin session; the portal keeps its token server-side (encrypted, never in the browser), re-checks it at most once a minute (ended there -> ended here; role and organisation from the answer, which must be about the same account) and refuses after 5 minutes without an answer; the token goes only to the PhishAwareness the session came from | The single connected org |
 | An organisation's scripts | Service token (`Authorization: Bearer pa_svc_...`) - per organisation, scoped, revocable | Only the endpoints of its scopes, for its own organisation |
 | GoPhish server | HMAC-signed webhook | Post event *metadata* for one tenant |
 | Landing page beacon | Shared ingest token | Post event *metadata* for one tenant |
@@ -70,18 +70,36 @@ endpoints actively reject credential-shaped fields.
   1-year default, revocable) - never a person's session. The portal's admin
   sign-in uses `/auth/verify`, which starts a separate portal admin session.
   The portal forwards the admin's own address and browser with its service
-  token, so that session records them and the admin's address pays the
-  sign-in budget (plus a per-organisation cap) - not the portal server's.
+  token, so that session records them and the admin's address pays - on a
+  sign-in budget of that portal's own, never that address's console budget
+  (plus a per-organisation cap) - not the portal server's. The proof (the
+  organisation's portal token, as its SHA-256) is remembered for 30 s per
+  organisation, so made-up tokens cost no database read each.
 - **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
   (`portal/app/sessions.py`): employees and administrators each get an httpOnly
   session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,
   SameSite=Strict, `__Host-` + Secure in production); 30 minutes idle, 8 hours at
   most, the newest sign-in wins (the old browser is told when / from which
   browser / network), a "Still there?" prompt two minutes before the idle end;
-  lesson heartbeats do not count as activity. A completed reset or confirmation
+  lesson heartbeats do not count as activity. Two minutes before the 8-hour
+  end the prompt only tells ("Your sign-in ends at HH:MM", "Keep working"
+  first): that end is a security limit nothing extends - WCAG 2.2.1's
+  exception for limits over 20 hours does not apply, its "essential"
+  exception does (a session must end), and the user is warned ahead and
+  loses nothing by staying on the page to save their work. A completed reset or confirmation
   link, and the sync seeing someone leave, end that employee's sessions. Each
-  tab names the account it shows; a request for another account is refused
-  (409) before anything happens. No token is ever kept in the browser.
+  tab names the account it shows; a request for another account - a sign-out
+  included - is refused (409) before anything happens. The page signs out only
+  on the server's yes (otherwise it stays signed in and says so); a sign-out
+  posted by another site (no cookie, no CSRF header) changes nothing; after
+  saying why a sign-in ended, the page forgets it (`?ended=1` - a newer
+  sign-in in another tab is left alone). An administrator's portal session
+  keeps which PhishAwareness it came from: its token goes nowhere else (a
+  changed address in Settings ends the session), the answer must be about
+  that same account, a check that got no answer is not repeated for 15 s
+  (the 5-minute rule still runs), and the request's database connection is
+  released while PhishAwareness answers (3 s at most). No token is ever kept
+  in the browser.
 - **AuthZ:** role dependencies (`require_roles`) + per-tenant enforcement +
   department scoping. Destructive actions (delete campaign, delete user) are
   admin-only.

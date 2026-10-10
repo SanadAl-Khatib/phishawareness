@@ -1,6 +1,8 @@
 """The portal SPA's Phase 5c pages (app/static): what pytest can pin down
 without a browser - the real-click checks are in the phase's browser run
-(Gate 1 Q2; a JS test harness comes with the app.js split in Phase 8b)."""
+(Gate 1 Q2). Since the 6a-2 review round a minimal jsdom harness runs the
+real app.js too (portal/spa-tests, `npm run test:portal` from frontend/ -
+D54); the app.js split stays in Phase 8b."""
 import re
 from pathlib import Path
 

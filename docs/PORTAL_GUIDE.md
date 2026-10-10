@@ -247,7 +247,7 @@ escalation fires.
 | `policies` / `policy_acks` | Published policies and per-user acknowledgements |
 | `ticket_config` / `ticket_log` | Outbound webhook config (singleton) and a log of every ticket attempt |
 | `settings` | Singleton: PA connection + escalation parameters (overrides `.env` defaults) |
-| `portal_sessions` | Server-side sign-ins (employee or admin): keyed hash of the token, idle / absolute times, where from, why ended; an admin's PhishAwareness session token (encrypted) |
+| `portal_sessions` | Server-side sign-ins (employee or admin): keyed hash of the token, idle / absolute times, where from, why ended; an admin's PhishAwareness session token (encrypted) and which PhishAwareness it is at (`pa_base_url` - the token goes nowhere else) |
 
 ---
 
