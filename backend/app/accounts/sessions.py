@@ -20,6 +20,12 @@
   newest sign-in wins. It takes the person's lock before it reads, so two
   sign-ins at the same moment wait for each other instead of both missing
   the other's new session (which the index would then refuse).
+* A sign-in has two steps (Phase 6b): after the password it is UNFINISHED - a
+  row in the pending stage (the code is still to come, PENDING_FOR) or the
+  enrol stage (two-step sign-in is still to be set up, ENROL_FOR). Such a
+  row opens nothing and ends nothing; it gets a few tries (miss) and is
+  completed (promote) into a new active session with a new token - only
+  then does the newest sign-in win.
 * Every way a token can be unusable that its owner did not cause -
   malformed, unknown (a new SECRET_KEY), another app's, a sign-in not
   finished - is the same "signed_out"; the reasons the owner should hear
@@ -36,7 +42,7 @@ import uuid
 from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import case, literal, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
@@ -51,6 +57,8 @@ log = get_logger(__name__)
 PREFIX = "pas_"
 IDLE = timedelta(minutes=30)
 ABSOLUTE = timedelta(hours=8)
+PENDING_FOR = timedelta(minutes=5)       # an unfinished sign-in waiting for its code
+ENROL_FOR = timedelta(minutes=30)        # ... or for two-step sign-in to be set up
 TOUCH_EVERY = timedelta(minutes=1)
 TOUCH_WAIT_MS = 500
 TOUCH_RETRY = timedelta(seconds=10)      # after a failed write, that session's requests skip it
@@ -66,8 +74,17 @@ SIGNED_IN_ELSEWHERE = "signed_in_elsewhere"
 PASSWORD_CHANGED = "password_changed"
 ACCESS_CHANGED = "access_changed"
 REMOVED = "removed"
+# how an UNFINISHED sign-in ended (told to the sign-in's own page, never a 401 "code")
+COMPLETED = "completed"                  # it became a session (promote)
+SUPERSEDED = "superseded"                # another sign-in of the person was completed
+TOO_MANY_CODES = "too_many_codes"        # it used up its tries (miss)
 
 ACTIVE_ONLY = (m.SessionStage.active,)
+# password right, the second step still to come (Phase 6b): a sign-in that
+# opens nothing yet - see promote()
+UNFINISHED = (m.SessionStage.pending, m.SessionStage.enrol)
+_LIFE = {m.SessionStage.active: ABSOLUTE, m.SessionStage.pending: PENDING_FOR,
+         m.SessionStage.enrol: ENROL_FOR}
 
 
 class Ended(Exception):
@@ -117,13 +134,67 @@ def issue(db: Session, user_id: str, app: m.SessionApp, *,
     row = m.AuthSession(
         id=str(uuid.uuid4()), user_id=user_id, app=app, stage=stage,
         token_hash=hash_token(token), created_at=now, last_seen_at=now,
-        expires_at=now + ABSOLUTE, ip=_short(ip, 45), ua=_short(ua, UA_MAX),
+        expires_at=now + _LIFE[stage], ip=_short(ip, 45), ua=_short(ua, UA_MAX),
         ua_family=ua_family(ua), ip_prefix=ip_prefix(ip))
     if stage == m.SessionStage.active:
         _end_earlier(db, user_id, app, row.id, now)
     db.add(row)
     db.flush()
     return token, row
+
+
+def promote(db: Session, session_id, *, ip: str | None = None, ua: str | None = None,
+            now: datetime | None = None) -> tuple[str, m.AuthSession]:
+    """Complete an unfinished sign-in - its code was right, or two-step
+    sign-in has just been set up: a NEW active session with a NEW token
+    (returned like issue()'s; the token that existed before the second step
+    never reaches a session), in the caller's transaction. Only now does the
+    newest sign-in win: the person's earlier session of the app ends, and so
+    does every other unfinished sign-in of theirs (someone else at the code
+    or set-up step of this account). Raises Ended unless `session_id` is an
+    unfinished sign-in that is still live; the person's lock comes first, so
+    of two completions of one sign-in exactly one gets the session."""
+    row = db.get(m.AuthSession, session_id)
+    if row is None:
+        raise Ended(SIGNED_OUT)
+    lock_person(db, row.user_id)
+    row = db.execute(select(m.AuthSession).where(m.AuthSession.id == session_id)
+                     .execution_options(populate_existing=True)).scalar_one_or_none()
+    now = now or _now()                  # after the lock, as issue() does
+    if row is None or row.stage not in UNFINISHED:
+        raise Ended(SIGNED_OUT)
+    if row.revoked_at is not None:
+        raise Ended(row.revoked_reason or SIGNED_OUT, row)
+    ran_out = _ran_out(row, now)
+    if ran_out:
+        raise Ended(ran_out, row)
+    token, session = issue(db, row.user_id, row.app, ip=ip, ua=ua, now=now)
+    db.execute(update(m.AuthSession)
+               .where(m.AuthSession.user_id == row.user_id, m.AuthSession.id != row.id,
+                      m.AuthSession.stage.in_(UNFINISHED), m.AuthSession.revoked_at.is_(None))
+               .values(revoked_at=now, revoked_reason=SUPERSEDED)
+               .execution_options(synchronize_session=False))
+    row.revoked_at, row.revoked_reason, row.replaced_by = now, COMPLETED, session.id
+    db.flush()
+    return token, session
+
+
+def miss(db: Session, session_id, limit: int, *, now: datetime | None = None) -> bool:
+    """A wrong code on an unfinished sign-in: counted, and with the `limit`th
+    the sign-in ends (TOO_MANY_CODES) - in ONE statement, so a burst of them
+    counts `limit` and no more. True: that sign-in is over (now, earlier, or
+    there is no such unfinished sign-in) - the person starts again with
+    their password."""
+    s = m.AuthSession
+    live = (s.id == session_id, s.stage.in_(UNFINISHED), s.revoked_at.is_(None))
+    last = s.mfa_failures + 1 >= limit
+    db.execute(update(s).where(*live).values(
+        mfa_failures=s.mfa_failures + 1,
+        revoked_at=case((last, literal(now or _now(), type_=s.revoked_at.type)),
+                        else_=s.revoked_at),
+        revoked_reason=case((last, TOO_MANY_CODES), else_=s.revoked_reason),
+    ).execution_options(synchronize_session=False))
+    return db.execute(select(s.id).where(*live)).scalar() is None
 
 
 def lock_person(db: Session, user_id: str) -> None:

@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import app.db.base as base
-from app.accounts import mfa, totp
+from app.accounts import mfa, sessions, totp
 from app.db import models as m
 from app.tests.accounts import make_user
 
@@ -55,6 +55,8 @@ def at_once(*calls):
                 out[n] = call(s)
             except mfa.Refused as refused:
                 out[n] = type(refused).__name__
+            except sessions.Ended as ended:
+                out[n] = f"Ended:{ended.code}"
             except Exception as exc:          # raised again below, on the test's thread
                 out[n] = exc
             s.commit()
@@ -180,6 +182,44 @@ def a_reset_racing_a_confirmation_never_fails(monkeypatch):
         assert s.query(m.UserTotp).filter_by(user_id=user["id"]).count() == 0
     assert _codes(user) == []
 
+
+def _unfinished(user):
+    with base.SessionLocal() as s:
+        _, row = sessions.issue(s, user["id"], m.SessionApp.console,
+                                stage=m.SessionStage.pending)
+        s.commit()
+        return row.id
+
+
+def of_two_completions_of_one_sign_in_exactly_one_gets_a_session(monkeypatch):
+    """A double submit of the right code must not start two sessions, the
+    second ending the first as "signed in elsewhere"."""
+    user = make_user(None, "super_admin")
+    pending = _unfinished(user)
+    pause(monkeypatch, sessions, "issue", 0.2)      # between checking the sign-in and ending it
+    answers = at_once(*[lambda s: sessions.promote(s, pending)[1].id] * 2)
+    assert sorted(a if a.startswith("Ended") else "session" for a in answers) == [
+        "Ended:completed", "session"]
+    with base.SessionLocal() as s:
+        active = s.query(m.AuthSession).filter_by(user_id=user["id"],
+                                                  stage=m.SessionStage.active).all()
+        assert [row.revoked_at for row in active] == [None]
+
+
+def a_burst_of_wrong_codes_on_one_sign_in_counts_its_tries_and_no_more(monkeypatch):
+    user = make_user(None, "super_admin")
+    pending = _unfinished(user)
+    answers = at_once(*[lambda s: sessions.miss(s, pending, 5)] * 8)
+    assert sorted(answers) == [False] * 4 + [True] * 4
+    with base.SessionLocal() as s:
+        row = s.get(m.AuthSession, pending)
+        assert (row.mfa_failures, row.revoked_reason) == (5, sessions.TOO_MANY_CODES)
+
+
+SIGN_INS_AT_ONCE = (
+    of_two_completions_of_one_sign_in_exactly_one_gets_a_session,
+    a_burst_of_wrong_codes_on_one_sign_in_counts_its_tries_and_no_more,
+)
 
 AT_ONCE = (
     a_reset_racing_a_confirmation_never_fails,

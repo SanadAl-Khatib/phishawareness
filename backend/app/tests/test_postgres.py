@@ -481,7 +481,8 @@ def test_the_accounts_migration_on_postgres(case):
         _drop_schema(eng, schema)
 
 
-@pytest.mark.parametrize("case", mfa_cases.AT_ONCE, ids=lambda case: case.__name__)
+@pytest.mark.parametrize("case", mfa_cases.AT_ONCE + mfa_cases.SIGN_INS_AT_ONCE,
+                         ids=lambda case: case.__name__)
 def test_two_step_at_the_same_moment_on_postgres(case, monkeypatch):
     """Phase 6b: READ COMMITTED shows a request nothing of another's
     unfinished work - the person's row FOR UPDATE makes one person's code
