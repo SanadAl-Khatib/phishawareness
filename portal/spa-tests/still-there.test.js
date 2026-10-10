@@ -42,6 +42,11 @@ test("a page load asks the server who is signed in and shows them", async () => 
   expect(document.querySelector("h2").textContent).toBe("My training dashboard");
 });
 
+test("the header says the 8-hour end is the latest one (review C5: idle ends it sooner)", async () => {
+  await signedIn();
+  expect(document.getElementById("until").textContent).toBe("Sign-in ends by 17:00 at the latest");
+});
+
 test("asking how long the session lasts is a GET and never a keepalive", async () => {
   await signedIn();
   await wait(20 * MIN);

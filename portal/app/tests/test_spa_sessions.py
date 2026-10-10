@@ -165,7 +165,7 @@ def test_signing_in_binds_the_tab_and_starts_the_watch():
 def test_the_header_says_until_when():
     assert 'id="until"' in INDEX
     chrome = _fn("setChrome")
-    assert "Signed in until" in chrome and "state.until" in chrome
+    assert "'Sign-in ends by '+clock(state.until)+' at the latest'" in chrome
 
 
 def test_a_used_link_signs_this_browser_out_at_the_server():

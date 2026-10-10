@@ -134,7 +134,8 @@ const App = (() => {
     $('logoutBtn').classList.toggle('hidden', !signedIn);
     $('who').textContent = state.mode==='employee'&&state.empUser ? state.empUser.email
       : state.mode==='admin'&&state.admin ? state.admin.email : '';
-    $('until').textContent = signedIn&&state.until ? 'Signed in until '+clock(state.until) : '';
+    // the 8-hour end: 30 idle minutes end a sign-in sooner (review C5)
+    $('until').textContent = signedIn&&state.until ? 'Sign-in ends by '+clock(state.until)+' at the latest' : '';
   }
 
   // The tab now shows this account (a sign-in, or the server's answer at load).
