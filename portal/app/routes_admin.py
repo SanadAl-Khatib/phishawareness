@@ -38,6 +38,7 @@ from app.security import (
     admin_access,
     admin_session,
     admin_view,
+    check_tab,
     clear_session_cookies,
     client_ip,
     csrf_value,
@@ -163,6 +164,7 @@ def admin_logout(request: Request, response: Response, db: Session = Depends(get
         session = None
     backend = None
     if session is not None:
+        check_tab(request, session)        # not another account's tab (review CR-L2)
         if by_cookie:
             verify_csrf(request, csrf_value(session.id))
         try:

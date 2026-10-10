@@ -457,6 +457,18 @@ def test_a_tab_never_acts_for_another_administrator(client, fake_pa):
     assert r.status_code == 409 and r.json()["code"] == "other_account"
 
 
+def test_a_tab_never_signs_out_another_administrator(client, fake_pa):
+    """Review CR-L2 / PY-L3: the sign-out too is refused for a tab that shows
+    another administrator - nothing ends here or at PhishAwareness."""
+    first = admin_sign_in(client)["admin"]["id"]
+    client.post(LOGOUT, headers=_csrf(client))
+    token = admin_sign_in(client, "other@acme.test")["session"]
+    r = client.post(LOGOUT, headers={**_csrf(client), security.AS_HEADER: first})
+    assert r.status_code == 409 and r.json()["code"] == "other_account"
+    assert r.headers.get_list("set-cookie") == []
+    assert _row(token).revoked_at is None and len(fake_pa.logouts) == 1
+
+
 # --- signing out ----------------------------------------------------------------------
 def test_signing_out_ends_both_sessions(client, fake_pa):
     token = admin_sign_in(client)["session"]

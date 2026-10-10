@@ -436,6 +436,24 @@ def test_a_tab_never_acts_for_another_account(client, fake_pa, clock):
     assert client.post(f"/api/portal/policies/{pid}/ack", headers=as_bob).status_code == 200
 
 
+def test_a_tab_never_signs_out_another_account(client, fake_pa):
+    """Review CR-L2 / PY-L3: tab A shows Ann, Bob signed in in tab B - "Sign
+    out" in A must not sign Bob out (409, like every other request). Without
+    the header (the link page: whoever is there) it signs out."""
+    make_employee(fake_pa, "ann@acme.test")
+    make_employee(fake_pa, "bob@acme.test")
+    ann = sign_in(client, "ann@acme.test")["user"]["id"]
+    client.post(LOGOUT, headers=_csrf(client))
+    bob = sign_in(client, "bob@acme.test")["session"]
+    r = client.post(LOGOUT, headers={**_csrf(client), security.AS_HEADER: ann})
+    assert r.status_code == 409 and r.json()["code"] == "other_account"
+    assert r.headers.get_list("set-cookie") == []            # Bob's cookies stay
+    assert _row(bob).revoked_at is None
+    assert client.get("/api/portal/me").status_code == 200
+    assert client.post(LOGOUT, headers=_csrf(client)).status_code == 200
+    assert _row(bob).revoked_reason == "signed_out"
+
+
 def test_a_signed_out_tab_is_told_signed_out_not_other_account(client, fake_pa):
     make_employee(fake_pa, "ann@acme.test")
     ann = sign_in(client, "ann@acme.test")["user"]["id"]

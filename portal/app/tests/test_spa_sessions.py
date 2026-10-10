@@ -93,7 +93,8 @@ def test_signing_out_asks_the_server_and_a_busy_one_keeps_the_session():
     assert "'/api/portal/admin/auth/logout'" in logout and "'/api/portal/auth/logout'" in logout
     # any failure keeps the tab signed in (behaviour: spa-tests/sign-out.test.js)
     failed = logout.index("problem(e.status===503 ? e.message : 'Could not sign out - try again.');")
-    assert failed < logout.index("return;") < logout.index("stopWatch();") < logout.index("landing();")
+    assert failed < logout.index("stopWatch();") < logout.index("landing();")
+    assert "if(e.status===409 && e.code==='other_account'){ otherAccount(); return; }" in logout
     assert "const mode=watch ? watch.mode : state.mode;" in logout
 
 
@@ -167,5 +168,6 @@ def test_the_header_says_until_when():
 def test_a_used_link_signs_this_browser_out_at_the_server():
     """A link wins over an open session: whoever was signed in here."""
     link = _fn("doLink")
-    assert "App.api('/api/portal/auth/logout',{method:'POST',quiet:true})" in link
+    # whoever is signed in here - not this tab's account (review CR-L2)
+    assert "App.api('/api/portal/auth/logout',{method:'POST',quiet:true,asTab:false})" in link
     assert link.index("/api/portal/auth/logout") < link.index("authScreen('login');")

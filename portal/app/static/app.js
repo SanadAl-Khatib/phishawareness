@@ -41,11 +41,12 @@ const App = (() => {
   // shows - the server refuses it (409) if the browser is now signed in to
   // another one. A 401 that says why shows the signed-out screen (unless
   // `quiet`: the caller handles it); the error comes back marked `handled`.
-  async function api(path, {method='GET', body=null, form=null, quiet=false}={}){
+  // `asTab:false` - for whoever is signed in here, not this tab's account.
+  async function api(path, {method='GET', body=null, form=null, quiet=false, asTab=true}={}){
     const admin=path.startsWith('/api/portal/admin/');
     const opt={ method, headers:{}, credentials:'same-origin' };
     if(method!=='GET'){ opt.headers['X-CSRF-Token']=cookie(admin?'portal_admin_csrf':'portal_csrf'); }
-    const who = admin ? (state.admin&&state.admin.id) : (state.empUser&&state.empUser.id);
+    const who = !asTab ? null : admin ? (state.admin&&state.admin.id) : (state.empUser&&state.empUser.id);
     if(who){ opt.headers['X-Portal-As']=who; }
     if(form){ opt.body=form; }
     else if(body!=null){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
@@ -149,6 +150,8 @@ const App = (() => {
     say('Signing out...');
     try{ await api(mode==='admin'?'/api/portal/admin/auth/logout':'/api/portal/auth/logout',{method:'POST',quiet:true}); }
     catch(e){
+      // the browser is now another account's: nothing was signed out (CR-L2)
+      if(e.status===409 && e.code==='other_account'){ otherAccount(); return; }
       problem(e.status===503 ? e.message : 'Could not sign out - try again.');
       return;
     }
@@ -504,7 +507,7 @@ const Emp = (() => {
       // out (the server already ended this account's sessions) - and when
       // that could not be done, the page says so (review CR-M1)
       let out=true;
-      try{ await App.api('/api/portal/auth/logout',{method:'POST',quiet:true}); }catch(e){ out=false; }
+      try{ await App.api('/api/portal/auth/logout',{method:'POST',quiet:true,asTab:false}); }catch(e){ out=false; }
       App.stopWatch(); App.state.empUser=null;
       App.setChrome();                 // the header no longer names them (RF19)
       authScreen('login');

@@ -212,6 +212,15 @@ def short_wait(db: Session):
 
 
 # --- dependencies: the employee ------------------------------------------------
+def check_tab(request: Request, row: m.PortalSession) -> None:
+    """409 when the tab names another account (X-Portal-As) than the one the
+    browser's session is now - before anything happens, a sign-out included
+    (review CR-L2). A request without the header is not refused."""
+    shown = request.headers.get(AS_HEADER)
+    if shown is not None and shown != row.subject:
+        raise OtherAccount()
+
+
 def _session(request: Request, db: Session, kind: str) -> m.PortalSession:
     """The request's session of `kind`, checked: unusable -> 401 with why;
     another account than the tab shows -> 409; by cookie, a state change must
@@ -223,9 +232,7 @@ def _session(request: Request, db: Session, kind: str) -> m.PortalSession:
         row = sessions.find(db, token, kind)
     except sessions.Ended as ended:
         raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session)) from None
-    shown = request.headers.get(AS_HEADER)
-    if shown is not None and shown != row.subject:
-        raise OtherAccount()
+    check_tab(request, row)
     if by_cookie:
         verify_csrf(request, csrf_value(row.id))
     return row

@@ -26,6 +26,7 @@ from app.db import get_db
 from app.sanitize import safe_video_embed
 from app.security import (
     BUSY,
+    check_tab,
     clear_session_cookies,
     client_ip,
     csrf_value,
@@ -176,6 +177,7 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     except sessions.Ended:
         session = None
     if session is not None:
+        check_tab(request, session)        # not another account's tab (review CR-L2)
         if by_cookie:
             verify_csrf(request, csrf_value(session.id))
         with short_wait(db):

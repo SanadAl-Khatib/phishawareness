@@ -116,7 +116,7 @@ export function session({ id = "u1", email = "ann@example.test", idleMin = 30, u
 // What the employee dashboard loads once signed in.
 export function employeePages(me = {}) {
   return {
-    "GET /api/portal/me": { body: { email: "ann@example.test", status: "active", outstanding_count: 0,
+    "GET /api/portal/me": { body: { id: "u1", email: "ann@example.test", status: "active", outstanding_count: 0,
                                     unacked_policies: 0, needs_inperson: false,
                                     risk: { band: "Low", hrs: 10 }, ...me } },
     "GET /api/portal/assignments": { body: [] },

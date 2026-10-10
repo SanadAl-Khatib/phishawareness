@@ -74,6 +74,16 @@ test.each([
   expect(server.sent(EMP_SESSION).length).toBeGreaterThan(asked);   // still watched
 });
 
+test("refused because this browser is now another account's: that screen, nothing else", async () => {
+  await employee({ [EMP_OUT]: { status: 409, body: {
+    detail: "This browser is now signed in to another account.", code: "other_account" } } });
+  await signOut();
+  expect(server.sent(EMP_OUT)[0].headers["X-Portal-As"]).toBe("u1");
+  expect(document.querySelector("h2").textContent).toBe("Signed in to another account");
+  expect(who()).toBe("");
+  expect(region("oops")).toBe("This browser is now signed in to another account.");
+});
+
 test("a busy server's own sentence is said, still signed in", async () => {
   await employee({ [EMP_OUT]: { status: 503, body: { detail: "The server is busy - try again in a moment." } } });
   await signOut();
@@ -122,5 +132,22 @@ describe("a used link signs this browser out", () => {
   test("a sign-out that failed is said, not hidden", async () => {
     await useLink(NETWORK);
     expect(region("oops")).toMatch(/^Your password is set\. This browser may still be signed in/);
+  });
+
+  test("whoever is signed in here: that sign-out goes without the tab's account", async () => {
+    await employee({
+      "POST /api/portal/account/link/inspect": { body: { purpose: "reset", email: "ann@example.test" } },
+      "POST /api/portal/account/link/complete": { body: { email: "ann@example.test" } },
+      [EMP_OUT]: { body: { status: "signed_out" } } });
+    window.history.replaceState(null, "", "/#link=reset-token");
+    window.dispatchEvent(new Event("hashchange"));
+    await wait(200);
+    document.getElementById("np1").value = "four unrelated words here";
+    document.getElementById("np2").value = "four unrelated words here";
+    document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    await wait(200);
+    expect(server.sent(EMP_OUT)).toHaveLength(1);
+    expect(server.sent(EMP_OUT)[0].headers).not.toHaveProperty("X-Portal-As");
+    expect(server.sent(EMP_OUT)[0].headers["X-CSRF-Token"]).toBe("csrf-emp");
   });
 });
