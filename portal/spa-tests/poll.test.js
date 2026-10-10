@@ -134,6 +134,25 @@ test("a Stay that fails after the user signed out says nothing over the new scre
   expect(dialog().open).toBe(false);
 });
 
+test("a Stay that fails after another tab's activity closed the dialog does not reopen it", async () => {
+  // re-review RR-1: the poll said "used in another tab" (the idle end 30 min
+  // away); the failed keepalive brought back a modal that no longer applied
+  const held = deferred();
+  await signedIn({ [SESSION]: session({ idleMin: 3 }),
+                   [KEEP]: async () => { await held.promise; return { status: 503, body: { detail: "busy" } }; } });
+  await wait(MIN + 1000);
+  button("Stay signed in", dialog()).click();
+  await wait(0);
+  server.on(SESSION, session({ idleMin: 30 }));      // another tab
+  await wait(30_000);
+  expect(dialog().open).toBe(false);
+  held.resolve();
+  await wait(200);
+  expect(dialog().open).toBe(false);
+  expect(region("say")).toBe("You are still signed in - the portal was used in another tab.");
+  expect(region("oops")).toBe("");
+});
+
 test("Stay signed in twice at once (Escape while it runs) sends one keepalive", async () => {
   const held = deferred();
   await signedIn({ [SESSION]: session({ idleMin: 3 }),

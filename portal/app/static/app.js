@@ -329,8 +329,12 @@ const App = (() => {
       if(watch!==w) return;
       if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
       if(e.status===409){ otherAccount(w.mode); return; }
-      // an Escape the browser did not hold closed the dialog: back, to say it
-      if(!$('still').open) openStill(w);
+      // an Escape the browser did not hold closed the dialog: back, to say it -
+      // unless an answer meanwhile closed it (another tab: nothing to stay for; RR-1)
+      if(!$('still').open){
+        if(Math.min(w.idleUntil, w.until) - (Date.now()+w.offset) > WARN_MS) return;
+        openStill(w);
+      }
       problem((e.status ? e.message : 'The portal did not answer.')+' Choose "Stay signed in" again.');
       return;
     }
