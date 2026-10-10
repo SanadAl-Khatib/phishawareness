@@ -122,30 +122,24 @@ def test_only_a_completed_sign_in_ends_the_earlier_session(db, user):
     assert old.replaced_by == active.id
 
 
-def test_completing_a_sign_in_ends_the_persons_other_unfinished_ones(db, user):
-    """Someone else who knows the password may have a sign-in waiting at the
-    code or the set-up step: when the owner finishes theirs, those are over -
-    in every app; other people's are not touched."""
+def test_completing_a_sign_in_leaves_other_unfinished_ones_to_finish(db, user):
+    """The same person signing in on two devices at once: both finish, and
+    the later one wins. (A sign-in still at the set-up step when the owner
+    has finished can change nothing: app/accounts/mfa.py refuses it.)"""
     other = make_user(None, "super_admin")
-    t_enrol, _ = _issue(db, user, ENROL)
-    t_pending, _ = _issue(db, user, PENDING)
-    t_portal, _ = _issue(db, user, PENDING, app=PORTAL)
+    t_second, second = _issue(db, user, PENDING)
     t_other, others = _issue(db, other, PENDING)
-    t_spent, spent = _issue(db, user, PENDING)
-    assert sessions.miss(db, spent.id, 1, now=T) is True     # over already, for its own reason
-    _, mine = _issue(db, user, ENROL)
+    _, first = _issue(db, user, PENDING)
     at = T + MIN
-    sessions.promote(db, mine.id, now=at)
+    first_token, _ = sessions.promote(db, first.id, now=at)
     db.commit()
-    assert _ended(db, t_spent, at) == sessions.TOO_MANY_CODES
-    db.refresh(spent)
-    assert as_utc(spent.revoked_at) == T
-    assert _ended(db, t_enrol, at) == sessions.SUPERSEDED
-    assert _ended(db, t_pending, at) == sessions.SUPERSEDED
-    assert _ended(db, t_portal, at, app=PORTAL) == sessions.SUPERSEDED
-    assert _live(db, t_other, at).id == others.id
-    ended = db.query(m.AuthSession).filter_by(revoked_reason=sessions.SUPERSEDED).all()
-    assert {as_utc(row.revoked_at) for row in ended} == {at} and len(ended) == 3
+    assert _live(db, t_second, at).id == second.id and _live(db, t_other, at).id == others.id
+    second_token, _ = sessions.promote(db, second.id, now=at + SEC)
+    db.commit()
+    assert sessions.find(db, second_token, CONSOLE, now=at + SEC)
+    with pytest.raises(sessions.Ended) as caught:
+        sessions.find(db, first_token, CONSOLE, now=at + SEC)
+    assert caught.value.code == sessions.SIGNED_IN_ELSEWHERE
 
 
 def test_only_a_live_unfinished_sign_in_can_be_completed(db, user):

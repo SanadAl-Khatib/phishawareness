@@ -26,7 +26,7 @@ from app.db import models as m  # noqa: E402
 from app.main import app  # noqa: E402
 from app.tests import link_cases, mfa_cases  # noqa: E402
 from app.tests import migration_cases as cases  # noqa: E402
-from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers, sign_in  # noqa: E402
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -556,8 +556,9 @@ def test_two_sign_ins_at_once_leave_exactly_one_session_on_postgres(monkeypatch)
     person = make_user(tid, "operator")
     assert sign_in_at_once(person, monkeypatch) == [200, 200]
     with base.engine.connect() as c:
-        reasons = c.execute(text("SELECT revoked_reason FROM auth_sessions WHERE user_id = :u"),
-                            {"u": person["id"]}).scalars().all()
+        reasons = c.execute(text("SELECT revoked_reason FROM auth_sessions WHERE user_id = :u "
+                                 "AND stage = :finished"),
+                            {"u": person["id"], "finished": "active"}).scalars().all()
     assert sorted(r or "live" for r in reasons) == ["live", "signed_in_elsewhere"]
 
 
@@ -599,7 +600,9 @@ def _reasons(user):
     from sqlalchemy import text
     with base.engine.connect() as c:
         return sorted(r or "live" for r in c.execute(text(
-            "SELECT revoked_reason FROM auth_sessions WHERE user_id = :u"), {"u": user["id"]}).scalars())
+            "SELECT revoked_reason FROM auth_sessions WHERE user_id = :u "
+            "AND coalesce(revoked_reason, :none) <> :done"),      # not the completed first steps
+            {"u": user["id"], "none": "", "done": "completed"}).scalars())
 
 
 def test_a_role_change_racing_a_sign_in_never_deadlocks_on_postgres(monkeypatch):
@@ -667,7 +670,7 @@ def test_a_last_seen_time_that_cannot_be_written_leaves_the_request_working_on_p
         tid = tenant.id
     op = make_user(tid, "operator")
     browser = TestClient(app, raise_server_exceptions=False)
-    browser.post("/api/v1/auth/login", data={"username": op["email"], "password": op["password"]})
+    sign_in(browser, op["email"], op["password"])
     later = datetime.now(timezone.utc) + timedelta(minutes=2)
     monkeypatch.setattr(sessions, "_now", lambda: later)
     with base.engine.connect() as holder:

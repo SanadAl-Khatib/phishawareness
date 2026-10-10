@@ -11,7 +11,11 @@ from app.main import app
 
 SIGN_IN = {"/api/v1/auth/login", "/api/v1/auth/verify"}       # a 401 there: wrong email or password
 PROFILE = {"role", "tenant_id", "email", "department_scope", "signed_in_until"}
-TIMES = ("signed_in_until", "idle_until", "now")
+TIMES = ("signed_in_until", "idle_until", "now", "expires_at")
+# the sign-in's second step (Phase 6b): a 401 there is about the unfinished sign-in
+STEPS = {"/api/v1/auth/login/state", "/api/v1/auth/login/code", "/api/v1/auth/totp/start",
+         "/api/v1/auth/totp/confirm"}
+STEP = {"next", "expires_at", "email"}
 
 
 def _answer(spec, path, method, code):
@@ -42,16 +46,21 @@ def test_every_401_that_means_an_ended_session_is_described_so():
     for path, ops in spec["paths"].items():
         for method, op in ops.items():
             if "401" in op["responses"]:
-                want = "ErrorOut" if path in SIGN_IN else "SessionEndedOut"
+                want = ("ErrorOut" if path in SIGN_IN else
+                        "StepRefusedOut" if path in STEPS else "SessionEndedOut")
                 assert _answer(spec, path, method, 401) == {"$ref": f"#/components/schemas/{want}"}, \
                     (method, path)
                 seen.add(path)
     assert {"/api/v1/auth/session", "/api/v1/auth/session/keepalive", "/api/v1/auth/portal-session",
-            "/api/v1/organisations", *SIGN_IN} <= seen
+            "/api/v1/organisations", *SIGN_IN, *STEPS} <= seen
 
 
 @pytest.mark.parametrize(("path", "method", "fields"), [
-    ("/api/v1/auth/login", "post", PROFILE),
+    ("/api/v1/auth/login", "post", STEP),
+    ("/api/v1/auth/login/state", "get", STEP),
+    ("/api/v1/auth/login/code", "post", PROFILE | {"recovery_codes_left"}),
+    ("/api/v1/auth/totp/start", "post", {"secret", "uri", "qr"}),
+    ("/api/v1/auth/totp/confirm", "post", PROFILE | {"recovery_codes"}),
     ("/api/v1/auth/session", "get", PROFILE | {"idle_until", "now"}),
     ("/api/v1/auth/session/keepalive", "post", PROFILE | {"idle_until", "now"}),
     ("/api/v1/auth/verify", "post", PROFILE | {"user_id", "session_token"}),
@@ -63,3 +72,23 @@ def test_the_session_answers_are_described_as_they_are_sent(path, method, fields
     assert set(out["properties"]) == fields
     for name in fields & set(TIMES):
         assert out["properties"][name]["format"] == "date-time", name
+
+
+def test_a_refused_second_step_is_described_with_its_code():
+    """Phase 6b: the code step and the set-up step answer {"detail", "code"}
+    plus what the page needs - never the 401 of an ended session."""
+    spec = app.openapi()
+    for path, method, status in (("/api/v1/auth/login/code", "post", 401),
+                                 ("/api/v1/auth/login/code", "post", 429),
+                                 ("/api/v1/auth/totp/confirm", "post", 409),
+                                 ("/api/v1/auth/verify", "post", 403)):
+        refused = _component(spec, _answer(spec, path, method, status))
+        assert set(refused["required"]) == {"detail", "code"}, (path, status)
+        assert sorted(refused["properties"]["code"]["enum"]) == [
+            "locked", "no_secret", "set_up_first", "start_again", "wrong_code"]
+        assert {"tries_left", "until"} <= set(refused["properties"])
+    step = _component(spec, _answer(spec, "/api/v1/auth/login", "post", 200))
+    assert step["properties"]["next"]["enum"] == ["code", "set_up"]
+    form = spec["paths"]["/api/v1/auth/verify"]["post"]["requestBody"]["content"]
+    body = _component(spec, form["application/x-www-form-urlencoded"]["schema"])
+    assert {"username", "password", "code"} <= set(body["properties"])

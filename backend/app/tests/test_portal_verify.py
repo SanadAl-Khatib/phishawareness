@@ -15,12 +15,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 import app.db.base as base
-from app.accounts import sessions
+from app.accounts import sessions, totp
 from app.api import ratelimit, security
 from app.config import settings
 from app.db import models as m
+from app.mail import mailer
 from app.main import app
-from app.tests.accounts import make_user
+from app.tests.accounts import code_for, make_user, recovery_codes_for, sent_mail, sign_in
 
 VERIFY = "/api/v1/auth/verify"
 CHECK, END = "/api/v1/auth/portal-session", "/api/v1/auth/portal-session/logout"
@@ -53,9 +54,16 @@ def _z(at):
     return at.isoformat().replace("+00:00", "Z")
 
 
-def _verify(portal, user, password=None):
-    return portal.post(VERIFY, data={"username": user["email"],
-                                     "password": password or user["password"]})
+def _form(user, password=None, code=None):
+    """What the portal sends: the address, the password and the code the
+    admin typed - by default the right password and a fresh code."""
+    secret = user.get("totp_secret")
+    return {"username": user["email"], "password": password or user["password"],
+            "code": code if code is not None else (code_for(secret) if secret else "")}
+
+
+def _verify(portal, user, password=None, code=None):
+    return portal.post(VERIFY, data=_form(user, password, code))
 
 
 def _bearer(token):
@@ -65,15 +73,15 @@ def _bearer(token):
 def _apps(user):
     with base.engine.connect() as c:
         return sorted((r.app, r.revoked_reason or "live") for r in c.execute(text(
-            "SELECT app, revoked_reason FROM auth_sessions WHERE user_id = :u"),
+            "SELECT app, revoked_reason FROM auth_sessions WHERE user_id = :u "
+            "AND stage = 'active'"),
             {"u": user["id"]}))
 
 
 def test_verify_starts_a_portal_admin_session_and_no_console_session(portal, tid, clock):
     admin = make_user(tid, "org_admin")
     console = TestClient(app)
-    console.post("/api/v1/auth/login", data={"username": admin["email"],
-                                             "password": admin["password"]})
+    sign_in(console, admin["email"], admin["password"])
     r = _verify(portal, admin)
     assert r.status_code == 200
     body = r.json()
@@ -96,8 +104,7 @@ def test_a_portal_admin_token_opens_nothing_in_the_console(portal, tid):
 
 def test_a_console_token_is_not_a_portal_admin_session(portal, tid):
     admin = make_user(tid, "org_admin")
-    console = TestClient(app).post("/api/v1/auth/login", data={
-        "username": admin["email"], "password": admin["password"]}).cookies["pa_session"]
+    console = sign_in(TestClient(app), admin["email"], admin["password"]).cookies["pa_session"]
     r = portal.get(CHECK, headers=_bearer(console))
     assert (r.status_code, r.json()["code"]) == (401, "signed_out")
 
@@ -126,7 +133,7 @@ def test_every_refusal_is_the_same_answer_at_the_same_cost(portal, tid, monkeypa
     monkeypatch.setattr(security.hashlib, "pbkdf2_hmac", counted)
     r = _verify(portal, user, "wrong-" + user["password"] if who == "wrong password" else None)
     assert (r.status_code, r.json(), len(calls)) == (
-        401, {"detail": "incorrect email or password"}, 1)
+        401, {"detail": "incorrect email, password or code"}, 1)
     assert _apps(user) == []
 
 
@@ -153,8 +160,7 @@ def test_a_change_here_reaches_the_portal_session(portal, tid):
     admin = make_user(tid, "org_admin")
     root = make_user(None, "super_admin")
     token = _verify(portal, admin).json()["session_token"]
-    root_token = TestClient(app).post("/api/v1/auth/login", data={
-        "username": root["email"], "password": root["password"]}).cookies["pa_session"]
+    root_token = sign_in(TestClient(app), root["email"], root["password"]).cookies["pa_session"]
     assert TestClient(app).patch(f"/api/v1/tenants/{tid}/manage/users/{admin['id']}",
                                  headers=_bearer(root_token),
                                  json={"role": "operator"}).status_code == 200
@@ -175,8 +181,7 @@ def test_a_disabled_account_is_shut_out_of_the_portal_at_once(portal, tid):
 def test_signing_in_to_the_portal_again_ends_only_the_earlier_portal_session(portal, tid):
     admin = make_user(tid, "org_admin")
     first = _verify(portal, admin).json()["session_token"]
-    TestClient(app).post("/api/v1/auth/login", data={"username": admin["email"],
-                                                     "password": admin["password"]})
+    sign_in(TestClient(app), admin["email"], admin["password"])
     _verify(portal, admin)
     assert portal.get(CHECK, headers=_bearer(first)).json()["code"] == "signed_in_elsewhere"
     assert _apps(admin) == [("console", "live"), ("portal_admin", "live"),
@@ -232,7 +237,7 @@ def test_the_portal_says_where_its_admin_signs_in_from(portal, tid):
     alerts show."""
     _portal_token(tid)
     admin = make_user(tid, "org_admin")
-    r = portal.post(VERIFY, data={"username": admin["email"], "password": admin["password"]},
+    r = portal.post(VERIFY, data=_form(admin),
                     headers=_forwarded(tid))
     assert r.status_code == 200
     assert _where(admin) == ("198.51.100.23", "Firefox on Windows", "198.51.100.0/24")
@@ -267,7 +272,7 @@ def test_only_the_organisations_own_portal_may_say_where(portal, tid, why):
     elif why == "non-ascii token":
         headers["X-Portal-Token"] = "é".encode()
     admin = make_user(tid, "org_admin")
-    r = portal.post(VERIFY, data={"username": admin["email"], "password": admin["password"]},
+    r = portal.post(VERIFY, data=_form(admin),
                     headers=headers)
     assert r.status_code == 200
     assert _where(admin) == ("testclient", "Unknown browser", None)
@@ -283,7 +288,7 @@ def test_a_token_without_an_organisation_is_no_proof_and_no_warning(portal, tid)
     admin = make_user(tid, "org_admin")
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        r = portal.post(VERIFY, data={"username": admin["email"], "password": admin["password"]},
+        r = portal.post(VERIFY, data=_form(admin),
                         headers=headers)
     assert r.status_code == 200
     assert _where(admin) == ("testclient", "Unknown browser", None)
@@ -298,7 +303,7 @@ def test_a_portal_token_this_server_cannot_read_is_no_proof(portal, tid):
         c.execute(text("UPDATE tenants SET portal_service_token = :v WHERE id = :i"),
                   {"v": foreign, "i": tid})
     admin = make_user(tid, "org_admin")
-    r = portal.post(VERIFY, data={"username": admin["email"], "password": admin["password"]},
+    r = portal.post(VERIFY, data=_form(admin),
                     headers=_forwarded(tid))
     assert r.status_code == 200
     assert _where(admin) == ("testclient", "Unknown browser", None)
@@ -557,3 +562,85 @@ def test_rechecking_never_spends_the_sign_in_budget(portal, tid, monkeypatch):
         assert {portal.get(CHECK, headers=_bearer(token)).status_code for _ in range(6)} == {200}
     finally:
         ratelimit._reset()
+
+
+# --- the second step, in the same call (Phase 6b; decision "2FA") ----------------
+REFUSED = {"detail": "incorrect email, password or code"}
+
+
+def _wrong_code(user):
+    near = {totp.code_at(user["totp_secret"], totp.step_at() + n) for n in (-1, 0, 1, 2)}
+    return next(c for c in ("000000", "111111", "222222", "333333", "444444") if c not in near)
+
+
+def _wrong_codes_counted(user):
+    with base.SessionLocal() as s:
+        return s.query(m.UserTotp).filter_by(user_id=user["id"]).one().failed_count
+
+
+def test_verify_needs_the_code_and_without_the_right_one_answers_like_a_wrong_password(
+        portal, tid):
+    admin = make_user(tid, "org_admin")
+    for code in ("", _wrong_code(admin), "not a code"):
+        r = _verify(portal, admin, code=code)
+        assert (r.status_code, r.json()) == (401, REFUSED)
+    assert _apps(admin) == []
+    assert _wrong_codes_counted(admin) == 3              # as at the console
+    assert _verify(portal, admin).status_code == 200
+
+
+def test_a_wrong_password_is_not_counted_as_a_wrong_code(portal, tid):
+    admin = make_user(tid, "org_admin")
+    r = _verify(portal, admin, "wrong-" + admin["password"], code=_wrong_code(admin))
+    assert (r.status_code, r.json()) == (401, REFUSED)
+    assert _wrong_codes_counted(admin) == 0
+
+
+def test_a_code_opens_one_portal_sign_in_only(portal, tid):
+    admin = make_user(tid, "org_admin")
+    form = _form(admin)
+    assert portal.post(VERIFY, data=form).status_code == 200
+    again = portal.post(VERIFY, data=form)
+    assert (again.status_code, again.json()) == (401, REFUSED)
+    assert _apps(admin) == [("portal_admin", "live")]
+
+
+def test_a_recovery_code_opens_the_portal_once_and_the_account_is_told(portal, tid, dev_mail):
+    admin = make_user(tid, "org_admin")
+    codes = recovery_codes_for(admin)
+    r = _verify(portal, admin, code=codes[0])
+    assert r.status_code == 200
+    with base.SessionLocal() as s:
+        [row] = s.query(m.AuditLog).filter_by(action="recovery_code_used").all()
+        signed_in = s.query(m.AuthSession).filter_by(user_id=admin["id"]).one()
+        assert (row.actor, row.detail, row.session_id, row.tenant_id) == (
+            admin["email"], {"app": "portal_admin", "left": 9}, signed_in.id, tid)
+    assert mailer.wait_until_sent()
+    [notice] = sent_mail(admin["email"])
+    assert "A recovery code was used to sign in to your account" in notice["subject"]
+    assert "Signed in to: the portal" in notice["body"] and "Recovery codes left: 9" in notice["body"]
+    assert "http" not in notice["body"]
+    again = _verify(portal, admin, code=codes[0])
+    assert (again.status_code, again.json()) == (401, REFUSED)
+
+
+def test_an_account_without_an_authenticator_is_sent_to_the_console_first(portal, tid):
+    admin = make_user(tid, "org_admin", two_step=False)
+    r = _verify(portal, admin, code="123456")
+    assert (r.status_code, r.json()) == (403, {
+        "detail": "This account has not set up two-step sign-in yet - sign in to the "
+                  "PhishAwareness console once to set it up, then sign in here.",
+        "code": "set_up_first"})
+    assert _apps(admin) == []
+    # only the right password is told so
+    wrong = _verify(portal, admin, "wrong-" + admin["password"], code="123456")
+    assert (wrong.status_code, wrong.json()) == (401, REFUSED)
+
+
+def test_a_locked_account_gets_the_same_401_with_the_right_code(portal, tid):
+    admin = make_user(tid, "org_admin")
+    for _ in range(10):
+        assert _verify(portal, admin, code=_wrong_code(admin)).status_code == 401
+    r = _verify(portal, admin)
+    assert (r.status_code, r.json()) == (401, REFUSED)
+    assert _apps(admin) == [] and _wrong_codes_counted(admin) == 10

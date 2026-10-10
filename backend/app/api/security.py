@@ -45,6 +45,7 @@ from app.api.csrf import verify_csrf
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
+from app.timeutil import as_utc
 
 _PBKDF2_ROUNDS = 200_000
 
@@ -233,6 +234,66 @@ def clear_session_cookies(response: Response) -> None:
                                samesite="lax")
     for name in LEGACY_COOKIES:
         response.delete_cookie(name, path="/")
+
+
+# --- an unfinished sign-in (Phase 6b): the password was right, the second step
+# - the authenticator's code, or setting two-step sign-in up - is still to come
+PENDING_COOKIE = "pa_pending"
+PENDING_CSRF_COOKIE = "pa_pending_csrf"
+START_AGAIN = "This sign-in has ended - sign in again with your password."
+
+
+class StepRefused(HTTPException):
+    """A refusal of a sign-in's second step, answered {"detail", "code"} plus
+    what the page needs (main.py). Never the 401 of an ended SESSION: there
+    is none yet - the console must not say "you were signed out". `forget`:
+    the sign-in is over, its cookies go with the answer."""
+
+    def __init__(self, status_code: int, detail: str, code: str, *,
+                 headers: dict | None = None, forget: bool = False, **more):
+        super().__init__(status_code, detail, headers=headers)
+        self.code = code
+        self.forget = forget
+        self.more = more
+
+
+def start_again() -> StepRefused:
+    return StepRefused(status.HTTP_401_UNAUTHORIZED, START_AGAIN, "start_again", forget=True)
+
+
+def set_pending_cookies(response: Response, token: str, session: m.AuthSession) -> None:
+    """The unfinished sign-in's OWN two cookies - never the session's: a
+    sign-in begun in one tab leaves the session another tab is using alone
+    until it is finished. They live as long as the sign-in may, and are
+    SameSite=Strict: only the console's own pages continue a sign-in."""
+    life = int((as_utc(session.expires_at) - as_utc(session.created_at)).total_seconds())
+    secure = settings.is_production()
+    for name, value, httponly in ((PENDING_COOKIE, token, True),
+                                  (PENDING_CSRF_COOKIE, csrf_value(session.id), False)):
+        response.set_cookie(cookie_name(name), value, max_age=life, httponly=httponly,
+                            secure=secure, samesite="strict", path="/")
+
+
+def clear_pending_cookies(response: Response) -> None:
+    secure = settings.is_production()
+    for name, httponly in ((PENDING_COOKIE, True), (PENDING_CSRF_COOKIE, False)):
+        response.delete_cookie(cookie_name(name), path="/", secure=secure, httponly=httponly,
+                               samesite="strict")
+
+
+def unfinished_sign_in(request: Request, db: Session,
+                       stages=sessions.UNFINISHED) -> m.AuthSession:
+    """The unfinished sign-in this browser is in the middle of (its cookie),
+    at one of `stages` - read fresh from the database; StepRefused
+    "start_again" when there is none (any more). A state change must carry
+    that sign-in's own CSRF value."""
+    try:
+        row = sessions.find(db, request.cookies.get(cookie_name(PENDING_COOKIE)),
+                            m.SessionApp.console, stages=stages)
+    except sessions.Ended:
+        raise start_again() from None
+    verify_csrf(request, csrf_value(row.id))
+    return row
 
 
 def presented_token(request: Request, header_token: Optional[str]) -> tuple[Optional[str], bool]:

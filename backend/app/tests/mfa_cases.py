@@ -34,7 +34,7 @@ def wrong(secret, at):
 
 def person(session="s-enrol", at=T):
     """A new account with a confirmed authenticator: (user, secret, codes)."""
-    user = make_user(None, "super_admin")
+    user = make_user(None, "super_admin", two_step=False)
     with base.SessionLocal() as s:
         secret = mfa.begin(s, user["id"], session)
         codes = mfa.confirm(s, user["id"], session, code(secret, at), now=at)
@@ -123,7 +123,7 @@ def a_burst_of_wrong_codes_gets_ten_checks_not_one_more(monkeypatch):
 def two_sign_ins_beginning_at_the_same_moment_leave_one_waiting_secret(monkeypatch):
     """Two unfinished sign-ins of an account that has no row yet: neither
     fails, and the secret that waits is the later one's alone."""
-    user = make_user(None, "super_admin")
+    user = make_user(None, "super_admin", two_step=False)
     pause(monkeypatch, totp, "new_secret", 0.2)
     first, second = at_once(lambda s: mfa.begin(s, user["id"], "s1"),
                             lambda s: mfa.begin(s, user["id"], "s2"))
@@ -135,7 +135,7 @@ def two_sign_ins_beginning_at_the_same_moment_leave_one_waiting_secret(monkeypat
 def of_two_confirmations_at_the_same_moment_exactly_one_gets_the_codes(monkeypatch):
     """A double click on "Confirm": the second must not make ten more codes
     and so kill the ten the first was just shown."""
-    user = make_user(None, "super_admin")
+    user = make_user(None, "super_admin", two_step=False)
     with base.SessionLocal() as s:
         secret = mfa.begin(s, user["id"], "s1")
         s.commit()
@@ -143,7 +143,7 @@ def of_two_confirmations_at_the_same_moment_exactly_one_gets_the_codes(monkeypat
     typed = code(secret)
     answers = at_once(*[lambda s: mfa.confirm(s, user["id"], "s1", typed, now=T)] * 2)
     shown = [a for a in answers if isinstance(a, list)]
-    assert len(shown) == 1 and [a for a in answers if not isinstance(a, list)] == ["NotSetUp"]
+    assert len(shown) == 1 and [a for a in answers if not isinstance(a, list)] == ["AlreadySetUp"]
     assert len(_codes(user)) == 10
     with base.SessionLocal() as s:
         assert mfa.check(s, user["id"], shown[0][0], now=T) == mfa.BY_RECOVERY_CODE
@@ -166,7 +166,7 @@ def a_reset_racing_a_confirmation_never_fails(monkeypatch):
     """An administrator resets the account while its owner is confirming a
     new authenticator: one waits for the other - whichever comes first, no
     request fails and the reset stands (nothing is set up afterwards)."""
-    user = make_user(None, "super_admin")
+    user = make_user(None, "super_admin", two_step=False)
     with base.SessionLocal() as s:
         secret = mfa.begin(s, user["id"], "s1")
         s.commit()
@@ -194,7 +194,7 @@ def _unfinished(user):
 def of_two_completions_of_one_sign_in_exactly_one_gets_a_session(monkeypatch):
     """A double submit of the right code must not start two sessions, the
     second ending the first as "signed in elsewhere"."""
-    user = make_user(None, "super_admin")
+    user = make_user(None, "super_admin", two_step=False)
     pending = _unfinished(user)
     pause(monkeypatch, sessions, "issue", 0.2)      # between checking the sign-in and ending it
     answers = at_once(*[lambda s: sessions.promote(s, pending)[1].id] * 2)
@@ -207,7 +207,7 @@ def of_two_completions_of_one_sign_in_exactly_one_gets_a_session(monkeypatch):
 
 
 def a_burst_of_wrong_codes_on_one_sign_in_counts_its_tries_and_no_more(monkeypatch):
-    user = make_user(None, "super_admin")
+    user = make_user(None, "super_admin", two_step=False)
     pending = _unfinished(user)
     answers = at_once(*[lambda s: sessions.miss(s, pending, 5)] * 8)
     assert sorted(answers) == [False] * 4 + [True] * 4

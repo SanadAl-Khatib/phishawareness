@@ -21,7 +21,7 @@ base.SessionLocal.configure(bind=base.engine)
 from app.config import settings  # noqa: E402
 from app.db.base import init_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import login, make_user, old_jwt, seed_headers  # noqa: E402
+from app.tests.accounts import login, make_user, old_jwt, seed_headers, sign_in  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -69,7 +69,7 @@ def test_login_sets_session_and_csrf_cookies(client):
     body = _seed(client)
     u = make_user(body["tenant_id"], "org_admin")
     email, pw = u["email"], u["password"]
-    r = client.post("/api/v1/auth/login", data={"username": email, "password": pw})
+    r = sign_in(client, email, pw)
     assert r.status_code == 200
     assert "pa_session" in r.cookies and "pa_csrf" in r.cookies
     # the session's token travels only in the httpOnly cookie (Phase 6a-1)
@@ -112,7 +112,7 @@ def test_cookie_alone_authenticates_a_get(client):
     tid = body["tenant_id"]
     u = make_user(body["tenant_id"], "operator")
     email, pw = u["email"], u["password"]
-    client.post("/api/v1/auth/login", data={"username": email, "password": pw})
+    sign_in(client, email, pw)
     # no Authorization header at all - only the cookie set by login above
     r = client.get(f"/api/v1/tenants/{tid}/dashboard/summary")
     assert r.status_code == 200
@@ -125,7 +125,7 @@ def test_csrf_required_for_cookie_authenticated_mutation(client):
     tid = body["tenant_id"]
     u = make_user(body["tenant_id"], "operator")
     email, pw = u["email"], u["password"]
-    client.post("/api/v1/auth/login", data={"username": email, "password": pw})
+    sign_in(client, email, pw)
 
     # cookie-authenticated POST with no CSRF header -> rejected
     r = client.post(f"/api/v1/tenants/{tid}/recompute")
@@ -159,7 +159,7 @@ def test_logout_clears_session_cookies(client):
     tid = body["tenant_id"]
     u = make_user(body["tenant_id"], "operator")
     email, pw = u["email"], u["password"]
-    client.post("/api/v1/auth/login", data={"username": email, "password": pw})
+    sign_in(client, email, pw)
     assert client.get(f"/api/v1/tenants/{tid}/dashboard/summary").status_code == 200
 
     r = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": client.cookies.get("pa_csrf")})

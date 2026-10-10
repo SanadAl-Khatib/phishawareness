@@ -12,14 +12,22 @@ from __future__ import annotations
 
 import re
 import secrets
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from itertools import count
 
+from sqlalchemy import func
+
 import app.db.base as base
+from app.accounts import totp
 from app.api.security import hash_password
 from app.db import models as m
 
+LOGIN = "/api/v1/auth/login"
+LOGIN_CODE = "/api/v1/auth/login/code"
+TOTP_START = "/api/v1/auth/totp/start"
+TOTP_CONFIRM = "/api/v1/auth/totp/confirm"
 PASSWORD = "test-account-password-0123"
 _hash: str | None = None  # PBKDF2 is slow on purpose: hash the shared password once
 _n = count(1)
@@ -28,11 +36,36 @@ _n = count(1)
 _RUN = secrets.token_hex(3)
 
 
+class _AuthenticatorClock:
+    """What app.accounts.totp reads as the time in tests (conftest.py puts it
+    in): the real time, plus one more 30-second step for every code a helper
+    has made. A code works once - and tests sign the same account in many
+    times within one step. Only the authenticator's clock moves; sessions and
+    the wrong-code lock keep their own."""
+    ahead = 0
+
+    def __call__(self) -> float:
+        return time.time() + self.ahead * totp.STEP
+
+
+CLOCK = _AuthenticatorClock()
+
+
+def code_for(secret: str) -> str:
+    """What the authenticator app shows for `secret` - a code no earlier call
+    returned (the authenticator's clock moves on one step)."""
+    CLOCK.ahead += 1
+    return totp.code_at(secret, totp.step_at())
+
+
 def make_user(tenant_id: str | None, role: str = "org_admin", *,
-              department_scope: str | None = None, email: str | None = None) -> dict:
-    """A console user of `role` in `tenant_id` (None for a super_admin).
-    A department viewer gets the seed's "Finance" unless told otherwise.
-    Returns the fields tests read: email, password, role, department_scope, id."""
+              department_scope: str | None = None, email: str | None = None,
+              two_step: bool = True) -> dict:
+    """A console user of `role` in `tenant_id` (None for a super_admin), with
+    two-step sign-in set up unless `two_step` is False (then its first
+    sign-in has to set it up). A department viewer gets the seed's "Finance"
+    unless told otherwise. Returns the fields tests read: email, password,
+    role, department_scope, id, totp_secret."""
     global _hash
     if _hash is None:
         _hash = hash_password(PASSWORD)
@@ -45,24 +78,81 @@ def make_user(tenant_id: str | None, role: str = "org_admin", *,
                       role=m.UserRole(role), department_scope=department_scope,
                       status=m.UserStatus.active, confirmed_at=datetime.now(timezone.utc))
         s.add(user)
+        s.flush()
+        secret = totp.new_secret() if two_step else None
+        if two_step:
+            s.add(m.UserTotp(user_id=user.id, secret=secret,
+                             confirmed_at=datetime.now(timezone.utc)))
         s.commit()
         uid = user.id
     finally:
         s.close()
     return {"id": uid, "email": email, "password": PASSWORD, "role": role,
-            "department_scope": department_scope}
+            "department_scope": department_scope, "totp_secret": secret}
+
+
+def secret_of(email: str) -> str | None:
+    """The authenticator secret of the account `email` (any case), if it has
+    one - read from the database, as only a test can."""
+    with base.SessionLocal() as s:
+        row = (s.query(m.UserTotp).join(m.User, m.User.id == m.UserTotp.user_id)
+               .filter(func.lower(m.User.email) == email.strip().lower()).one_or_none())
+        return row.secret if row is not None else None
+
+
+def recovery_codes_for(user: dict, n: int = 10) -> list[str]:
+    """`n` new recovery codes for `user` (in place of any it had), as shown."""
+    from app.accounts import mfa
+    codes = ["".join(secrets.choice(mfa.ALPHABET) for _ in range(mfa.LENGTH)) for _ in range(n)]
+    with base.SessionLocal() as s:
+        s.query(m.RecoveryCode).filter_by(user_id=user["id"]).delete()
+        s.add_all(m.RecoveryCode(user_id=user["id"], code_hash=mfa._hash(c)) for c in codes)
+        s.commit()
+    return [mfa._shown(c) for c in codes]
+
+
+def password_step(client, email: str, password: str):
+    """The sign-in's first step, through the real POST /auth/login."""
+    return client.post(LOGIN, data={"username": email, "password": password})
+
+
+def step_headers(response) -> dict:
+    """What an unfinished sign-in's next request carries: the two cookies the
+    password step set, and the CSRF value as a header. Sent explicitly - a
+    test client keeps no Secure cookie for http://testserver (production
+    mode), and must not send another sign-in's."""
+    from app.api.security import PENDING_CSRF_COOKIE, cookie_name
+    return {"Cookie": "; ".join(f"{name}={value}" for name, value in response.cookies.items()),
+            "X-CSRF-Token": response.cookies[cookie_name(PENDING_CSRF_COOKIE)]}
+
+
+def sign_in(client, email: str, password: str):
+    """Sign in through the real routes, both steps: the password, then the
+    authenticator's code - or, for an account without one yet, setting
+    two-step sign-in up. Returns the LAST response: the profile and the
+    session cookies (also kept on `client`)."""
+    r = password_step(client, email, password)
+    assert r.status_code == 200, r.text
+    step = step_headers(r)
+    if r.json()["next"] == "set_up":
+        begun = client.post(TOTP_START, headers=step)
+        assert begun.status_code == 200, begun.text
+        code = code_for(begun.json()["secret"].replace(" ", ""))
+        r = client.post(TOTP_CONFIRM, json={"code": code}, headers=step)
+    else:
+        r = client.post(LOGIN_CODE, json={"code": code_for(secret_of(email))}, headers=step)
+    assert r.status_code == 200, r.text
+    return r
 
 
 def session_for(client, email: str, password: str) -> str:
-    """Sign in through the real POST /auth/login; returns the credential a test
-    sends as `Authorization: Bearer`. The ONE place the tests know what a
-    sign-in hands back: since Phase 6a-1 a server-side session, whose token
-    only the httpOnly session cookie carries (a test client can read it).
-    The response also sets the session cookies on `client`."""
+    """Sign in through the real routes (sign_in); returns the credential a
+    test sends as `Authorization: Bearer`. The ONE place the tests know what a
+    sign-in hands back: a server-side session, whose token only the httpOnly
+    session cookie carries (a test client can read it). The last response
+    also sets the session cookies on `client`."""
     from app.api.security import SESSION_COOKIE, cookie_name
-    r = client.post("/api/v1/auth/login", data={"username": email, "password": password})
-    assert r.status_code == 200, r.text
-    return r.cookies[cookie_name(SESSION_COOKIE)]       # __Host- in production
+    return sign_in(client, email, password).cookies[cookie_name(SESSION_COOKIE)]   # __Host- in production
 
 
 def login(client, user: dict) -> str:
@@ -170,10 +260,13 @@ def forgot_at_once(email: str, n: int = 6) -> list[int]:
 
 
 def sign_in_at_once(user: dict, monkeypatch, n: int = 2, seconds: float = 0.4) -> list[int]:
-    """`n` sign-ins of one person at the same moment, each on its own client;
-    returns their status codes. Each one, once it has ended the person's
-    earlier sessions, waits `seconds` - inside the person lock, before its own
-    session is written - so the others reach the lock while it is held."""
+    """`n` sign-ins of one person completed at the same moment, each on its
+    own client; returns the status codes of their last step. Each has passed
+    the password step and types a recovery code of its own (an authenticator
+    code works once - two requests cannot both use it). Each one, once it has
+    ended the person's earlier sessions, waits `seconds` - inside the person
+    lock, before its own session is written - so the others reach the lock
+    while it is held."""
     import time
     from concurrent.futures import ThreadPoolExecutor
 
@@ -181,6 +274,13 @@ def sign_in_at_once(user: dict, monkeypatch, n: int = 2, seconds: float = 0.4) -
 
     from app.accounts import sessions
     from app.main import app
+    codes = recovery_codes_for(user, n)
+    clients = [TestClient(app, raise_server_exceptions=False) for _ in range(n)]
+    steps = []
+    for client in clients:
+        r = password_step(client, user["email"], user["password"])
+        assert r.status_code == 200, r.text
+        steps.append(step_headers(r))
     real = sessions._end_earlier
 
     def slow(*args, **kwargs):
@@ -188,10 +288,8 @@ def sign_in_at_once(user: dict, monkeypatch, n: int = 2, seconds: float = 0.4) -
         time.sleep(seconds)
     monkeypatch.setattr(sessions, "_end_earlier", slow)
 
-    def one(_):
-        return TestClient(app, raise_server_exceptions=False).post(
-            "/api/v1/auth/login",
-            data={"username": user["email"], "password": user["password"]}).status_code
+    def one(i):
+        return clients[i].post(LOGIN_CODE, json={"code": codes[i]}, headers=steps[i]).status_code
     with ThreadPoolExecutor(max_workers=n) as pool:
         return list(pool.map(one, range(n)))
 

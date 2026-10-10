@@ -25,6 +25,18 @@ import shutil  # noqa: E402
 import pytest  # noqa: E402
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _authenticator_clock():
+    """The authenticator's clock in tests is app.tests.accounts.CLOCK: every
+    code a helper makes is one step later than the last one (a code works
+    once, and tests sign one account in many times within 30 seconds)."""
+    from app.accounts import totp
+    from app.tests import accounts
+    real, totp._time = totp._time, accounts.CLOCK
+    yield
+    totp._time = real
+
+
 @pytest.fixture(scope="session")
 def _migrated_template(tmp_path_factory):
     """One migrated SQLite file, copied for every fresh_db (migrating is slow)."""

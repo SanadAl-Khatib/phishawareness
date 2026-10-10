@@ -16,7 +16,7 @@ from app.accounts import sessions
 from app.config import settings
 from app.db import models as m
 from app.main import app
-from app.tests.accounts import make_user, old_jwt, sign_in_at_once
+from app.tests.accounts import code_for, make_user, old_jwt, sign_in, sign_in_at_once
 
 LOGIN, LOGOUT = "/api/v1/auth/login", "/api/v1/auth/logout"
 SESSION, KEEPALIVE = "/api/v1/auth/session", "/api/v1/auth/session/keepalive"
@@ -48,9 +48,9 @@ def clock(monkeypatch):
 
 
 def _sign_in(client, user):
-    r = client.post(LOGIN, data={"username": user["email"], "password": user["password"]})
-    assert r.status_code == 200, r.text
-    return r
+    """Both steps (app.tests.accounts.sign_in): the last response - the
+    profile and the session cookies."""
+    return sign_in(client, user["email"], user["password"])
 
 
 def _set_cookies(r) -> dict[str, str]:
@@ -88,7 +88,7 @@ def test_signing_in_starts_a_server_side_session_kept_only_in_cookies(client, ti
     user = make_user(tid, "org_admin")
     r = _sign_in(client, user)
     assert r.json() == {"role": "org_admin", "tenant_id": tid, "email": user["email"],
-                        "department_scope": None,
+                        "department_scope": None, "recovery_codes_left": None,
                         "signed_in_until": _z(clock[0] + timedelta(hours=8))}
     token = r.cookies["pa_session"]
     assert token.startswith("pas_")
@@ -97,7 +97,8 @@ def test_signing_in_starts_a_server_side_session_kept_only_in_cookies(client, ti
     for part in ("httponly", "samesite=lax", "path=/", "max-age=30600"):
         assert part in session_cookie
     assert "httponly" not in csrf_cookie and "max-age=30600" in csrf_cookie
-    rows = _rows("SELECT user_id, app, stage, ip, ua_family, token_hash FROM auth_sessions")
+    rows = _rows("SELECT user_id, app, stage, ip, ua_family, token_hash FROM auth_sessions "
+                 "WHERE stage = :finished", finished="active")
     assert [tuple(row[:5]) for row in rows] == [
         (user["id"], "console", "active", "testclient", "Unknown browser")]
     assert token[4:] not in rows[0].token_hash
@@ -162,7 +163,8 @@ def test_signing_out_ends_the_session_on_the_server(client, tid):
     assert "max-age=0" in cookies["pa_session"] and "max-age=0" in cookies["pa_csrf"]
     # a copy of the token (anything that kept it) opens nothing any more
     _ended(TestClient(app).get(_summary(tid), headers=_bearer(token)), "signed_out")
-    assert [tuple(row) for row in _rows("SELECT revoked_reason FROM auth_sessions")] == [
+    assert [tuple(row) for row in _rows("SELECT revoked_reason FROM auth_sessions "
+                                        "WHERE stage = :finished", finished="active")] == [
         ("signed_out",)]
 
 
@@ -285,7 +287,8 @@ def test_a_request_notes_its_activity_without_a_second_connection(one_connection
     started = time.monotonic()
     assert client.get(_summary(tid)).status_code == 200
     assert time.monotonic() - started < 1.5
-    seen = _rows("SELECT last_seen_at FROM auth_sessions WHERE user_id = :u", u=user["id"])
+    seen = _rows("SELECT last_seen_at FROM auth_sessions WHERE user_id = :u "
+                 "AND stage = :finished", u=user["id"], finished="active")
     assert [str(at)[:16] for (at,) in seen] == ["2026-10-08 09:02"]
 
 
@@ -374,7 +377,8 @@ def test_two_sign_ins_at_once_leave_exactly_one_session(tid, monkeypatch):
     slowed so both sign-ins reach it before either has written."""
     user = make_user(tid, "operator")
     assert sign_in_at_once(user, monkeypatch) == [200, 200]
-    reasons = _rows("SELECT revoked_reason FROM auth_sessions WHERE user_id = :u", u=user["id"])
+    reasons = _rows("SELECT revoked_reason FROM auth_sessions WHERE user_id = :u "
+                    "AND stage = :finished", u=user["id"], finished="active")
     assert sorted(r[0] or "live" for r in reasons) == ["live", "signed_in_elsewhere"]
 
 
@@ -465,7 +469,9 @@ def test_a_session_starts_when_it_is_written_not_before_the_wait(client, tid, lo
 def test_the_portal_admins_sign_out_while_busy_says_so_and_keeps_the_session(client, tid, long_writer):
     hold, release = long_writer
     user = make_user(tid, "org_admin")
-    made = client.post("/api/v1/auth/verify", data={"username": user["email"], "password": user["password"]})
+    made = client.post("/api/v1/auth/verify", data={
+        "username": user["email"], "password": user["password"],
+        "code": code_for(user["totp_secret"])})
     bearer = _bearer(made.json()["session_token"])
     hold()
     try:

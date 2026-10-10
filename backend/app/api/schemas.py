@@ -635,6 +635,52 @@ class PortalSessionOut(ProfileOut):
     idle_until: datetime
 
 
+# --- the sign-in's two steps (Phase 6b; decision "2FA") -------------------------
+class SignInStep(BaseModel):
+    """The password was right - nobody is signed in yet. What this sign-in
+    still needs (the authenticator's code, or setting two-step sign-in up),
+    and until when it can be finished."""
+    next: Literal["code", "set_up"]
+    expires_at: datetime
+    email: str
+
+
+class CodeIn(BaseModel):
+    """The authenticator app's code (six digits) - or, at the sign-in's code
+    step, one of the account's recovery codes."""
+    code: str = Field(min_length=1, max_length=64)
+
+
+class SignedInOut(ProfileOut):
+    """Signed in. `recovery_codes_left` only when a recovery code was used."""
+    recovery_codes_left: Optional[int] = None
+
+
+class TwoStepSecret(BaseModel):
+    """What the person adds to their authenticator app: the QR code (rows of
+    modules, "1" dark, without the quiet zone - the page draws it) or the
+    same secret to type, in groups of four."""
+    secret: str
+    uri: str
+    qr: list[str]
+
+
+class TwoStepSetUp(ProfileOut):
+    """Two-step sign-in is set up and the person is signed in. The recovery
+    codes are shown this once - the server keeps only their hashes."""
+    recovery_codes: list[str]
+
+
+class StepRefusedOut(BaseModel):
+    """A refusal of the sign-in's second step (api/security.py StepRefused):
+    the sentence to show and what it is - `start_again`: this sign-in is
+    over, the password comes first again."""
+    detail: str
+    code: Literal["start_again", "wrong_code", "locked", "no_secret", "set_up_first"]
+    tries_left: Optional[int] = None         # wrong_code: tries this sign-in still has
+    until: Optional[datetime] = None         # locked: when codes are checked again
+
+
 class PasswordRules(BaseModel):
     password: list[str]
 
@@ -674,5 +720,19 @@ SIGN_IN_REFUSALS = {
     401: {"model": ErrorOut, "description": "Incorrect email or password - the same answer "
                                             "for every account that cannot sign in."},
     429: {"model": ErrorOut, "description": _REFUSALS[429]},
+    503: {"model": ErrorOut, "description": _REFUSALS[503]},
+}
+
+# the sign-in's second step (the code, setting two-step sign-in up)
+STEP_REFUSALS = {
+    401: {"model": StepRefusedOut,
+          "description": "The code is not right (`wrong_code`, with the tries this sign-in has "
+                         "left), or this sign-in is over (`start_again`)."},
+    403: {"model": ErrorOut, "description": "The request does not carry this sign-in's CSRF value."},
+    409: {"model": StepRefusedOut,
+          "description": "No secret is waiting for this sign-in (`no_secret`) - ask for it first."},
+    429: {"model": StepRefusedOut,
+          "description": "Too many attempts from this address - or too many wrong codes for this "
+                         "account (`locked`, with `until`)."},
     503: {"model": ErrorOut, "description": _REFUSALS[503]},
 }

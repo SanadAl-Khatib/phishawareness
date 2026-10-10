@@ -34,7 +34,7 @@ from app.api.routes_dev import router as dev_router
 from app.api.routes_organisations import router as organisations_router
 from app.api.routes_portal import router as portal_router
 from app.api.routes_setup import router as setup_router
-from app.api.security import SessionEnded
+from app.api.security import SessionEnded, StepRefused, clear_pending_cookies
 from app.api.security_headers import SecurityHeadersMiddleware
 from app.config import settings
 from app.integrations.beacon import router as beacon_router
@@ -162,6 +162,19 @@ async def _session_ended(request: Request, exc: SessionEnded):
     if exc.where is not None:
         content["where"] = exc.where
     return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
+
+
+@app.exception_handler(StepRefused)
+async def _step_refused(request: Request, exc: StepRefused):
+    """A refusal of a sign-in's second step, as {"detail", "code"} plus what
+    the page needs (tries left, a lock's end); the cookies of a sign-in that
+    is over go with it."""
+    from fastapi.responses import JSONResponse
+    response = JSONResponse(status_code=exc.status_code, headers=exc.headers,
+                            content={"detail": exc.detail, "code": exc.code, **exc.more})
+    if exc.forget:
+        clear_pending_cookies(response)
+    return response
 
 
 @app.get("/health")

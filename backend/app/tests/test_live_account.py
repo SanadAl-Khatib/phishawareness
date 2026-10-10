@@ -21,7 +21,17 @@ from app import admin_recovery  # noqa: E402
 from app.accounts import setup  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests.accounts import link_token, login, login_with, make_user, sent_mail  # noqa: E402
+from app.tests.accounts import (  # noqa: E402
+    LOGIN_CODE,
+    code_for,
+    link_token,
+    login,
+    login_with,
+    make_user,
+    sent_mail,
+    sign_in,
+    step_headers,
+)
 
 
 @pytest.fixture
@@ -73,9 +83,7 @@ def test_a_removed_account_is_shut_out_at_once(client, tenant):
 def _browser(user):
     """The person's own browser: a client signed in by cookie."""
     browser = TestClient(app)
-    r = browser.post("/api/v1/auth/login",
-                     data={"username": user["email"], "password": user["password"]})
-    assert r.status_code == 200, r.text
+    sign_in(browser, user["email"], user["password"])
     return browser
 
 
@@ -88,8 +96,9 @@ def _state(browser, tenant):
 def _session_reasons(user):
     with _db() as db:
         return sorted(r or "live" for r in db.execute(text(
-            "SELECT revoked_reason FROM auth_sessions WHERE user_id = :u"),
-            {"u": user["id"]}).scalars())
+            "SELECT revoked_reason FROM auth_sessions WHERE user_id = :u "
+            "AND stage = :finished"),
+            {"u": user["id"], "finished": "active"}).scalars())
 
 
 def test_a_new_role_ends_the_accounts_sessions(client, tenant):
@@ -190,7 +199,8 @@ def test_a_recovery_shuts_the_replaced_super_admin_out(client, tenant, capsys):
     assert (r.status_code, r.json()["code"]) == (401, "removed")
     with _db() as db:
         lost = db.query(m.User).filter_by(email="lost@pa.test").one()
-        ended = db.query(m.AuthSession).filter_by(user_id=lost.id).all()
+        ended = db.query(m.AuthSession).filter_by(user_id=lost.id,
+                                                  stage=m.SessionStage.active).all()
         assert [row.revoked_reason for row in ended] == ["removed"]
 
 
@@ -215,7 +225,8 @@ def _paused_sign_in(monkeypatch, user, meanwhile, *, path="/api/v1/auth/login"):
         return ok
     monkeypatch.setattr(routes_auth, "verify_password", paused)
     answer = {}
-    form = {"username": user["email"], "password": user["password"]}
+    form = {"username": user["email"], "password": user["password"],
+            "code": code_for(user["totp_secret"])}       # /verify takes the code with it
     worker = threading.Thread(target=lambda: answer.setdefault("r", TestClient(
         app, raise_server_exceptions=False).post(path, data=form)))
     worker.start()
@@ -263,7 +274,7 @@ def test_the_portal_admin_sign_in_does_not_outlive_a_reset_finished_meanwhile(cl
     op = make_user(tenant, "operator", email="op@northwind.test")
     reset = _reset_by_link(client, tenant, admin, op)
     r = _paused_sign_in(monkeypatch, op, reset, path="/api/v1/auth/verify")
-    assert (r.status_code, r.json()) == (401, {"detail": "incorrect email or password"})
+    assert (r.status_code, r.json()) == (401, {"detail": "incorrect email, password or code"})
     assert _live_sessions(op) == 0
 
 
@@ -305,5 +316,8 @@ def test_a_new_role_given_meanwhile_does_not_refuse_the_sign_in_it_carries_the_n
                             json={"role": "dept_viewer", "department_scope": "IT"}).status_code == 200
     r = _paused_sign_in(monkeypatch, op, promote)
     assert r.status_code == 200, r.text
-    assert r.json()["role"] == "dept_viewer"
+    done = TestClient(app).post(LOGIN_CODE, json={"code": code_for(op["totp_secret"])},
+                                headers=step_headers(r))
+    assert done.status_code == 200, done.text
+    assert done.json()["role"] == "dept_viewer"
     assert _live_sessions(op) == 1

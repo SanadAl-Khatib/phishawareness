@@ -2,14 +2,18 @@
 Auth routes: sign in, sign out, and "am I still signed in?" - for the
 console, and for the portal's administrators (verify).
 
-A console sign-in starts a server-side session (app/accounts/sessions.py);
-its token travels only in the httpOnly session cookie - the answer carries
-the profile and the time the session ends at the latest, never the token.
-Signing out ends the session on the server. See app/api/security.py's module
-docstring.
+A console sign-in has TWO steps (Phase 6b; decision "2FA": an authenticator
+app is required for every account). The password (/login) signs nobody in:
+it starts an UNFINISHED sign-in, kept in two cookies of its own, that opens
+nothing. The second step completes it - the authenticator's code or a
+recovery code (/login/code), or, for an account without an authenticator,
+setting one up (/totp/start, /totp/confirm) - into a server-side session
+(app/accounts/sessions.py) with a new token, which travels only in the
+httpOnly session cookie: no answer ever carries it. Signing out ends the
+session on the server. See app/api/security.py's module docstring.
 
 The portal's admin sign-in (Phase 6a-1, Gate 1 Q5 A) never touches the
-console session: /verify checks the password exactly as /login does and
+console session: /verify checks the password AND the code in one call and
 starts a PORTAL ADMIN session, whose token goes to the portal server only;
 the portal re-checks it (/portal-session) and ends it (/portal-session/logout).
 """
@@ -20,19 +24,22 @@ import secrets
 from contextlib import contextmanager
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.accounts import sessions
+from app.accounts import mfa, qr, sessions, totp
 from app.accounts.passwords import MAX_LENGTH, normalise
+from app.api import audit_context
 from app.api import schemas as s
 from app.api.csrf import verify_csrf
 from app.api.security import (
     CurrentUser,
+    StepRefused,
     bearer_token,
+    clear_pending_cookies,
     clear_session_cookies,
     client_ip,
     csrf_value,
@@ -43,17 +50,34 @@ from app.api.security import (
     is_password_hash,
     portal_forwarded,
     presented_token,
+    set_pending_cookies,
     set_session_cookies,
+    start_again,
+    unfinished_sign_in,
     verify_password,
 )
 from app.db import base
 from app.db import models as m
 from app.db.base import get_db
+from app.logging_config import get_logger
+from app.mail import mailer, templates
 from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+log = get_logger(__name__)
 
 _UNKNOWN_USER_HASH = hash_password(secrets.token_urlsafe(16))
+
+REFUSED = "incorrect email or password"
+# the portal's admin sign-in sends all three at once: one answer whichever is wrong
+VERIFY_REFUSED = "incorrect email, password or code"
+WRONG_CODE = "That code is not right. Type the code your authenticator app shows now."
+TOO_MANY_CODES = "Too many wrong codes - sign in again with your password."
+LOCKED = ("Too many wrong codes for this account - codes are not checked again for a few "
+          "minutes.")
+NO_SECRET = "There is nothing to confirm yet - show the QR code again and scan it first."
+SET_UP_FIRST = ("This account has not set up two-step sign-in yet - sign in to the "
+                "PhishAwareness console once to set it up, then sign in here.")
 
 
 def _profile(role, tenant_id, email, department_scope, session: m.AuthSession) -> dict:
@@ -62,7 +86,7 @@ def _profile(role, tenant_id, email, department_scope, session: m.AuthSession) -
             "signed_in_until": as_utc(session.expires_at).isoformat()}
 
 
-def _check_password(db: Session, form: OAuth2PasswordRequestForm) -> m.User:
+def _check_password(db: Session, form: OAuth2PasswordRequestForm, refused: str = REFUSED) -> m.User:
     """The account these credentials open, or 401. `username` is the user's
     email (any case)."""
     email = form.username.strip().lower()
@@ -77,7 +101,7 @@ def _check_password(db: Session, form: OAuth2PasswordRequestForm) -> m.User:
     stored = user.password_hash if usable else _UNKNOWN_USER_HASH
     typed = normalise(form.password) if len(form.password) <= 4 * MAX_LENGTH else ""
     if not verify_password(typed, stored) or not usable or not typed:
-        raise HTTPException(401, "incorrect email or password")
+        raise HTTPException(401, refused)
     return user
 
 
@@ -102,36 +126,226 @@ def _short_wait(db: Session):
         raise HTTPException(503, BUSY, headers={"Retry-After": "5"}) from None
 
 
-def _start_session(db: Session, user: m.User, app: m.SessionApp, *, ip: str | None,
-                   ua: str | None) -> tuple[m.User, str, m.AuthSession]:
-    """The session of a checked sign-in, signed in from `ip` with browser `ua`:
-    the person lock first, then the account read again under it - a reset, a
-    disabling or a removal written while the password was being checked
-    (~180 ms) refuses this sign-in like a wrong password. Else a sign-in that
-    checked the OLD password would outlive the reset that ended every other
-    session (review FX1). Returns the account as it is now (a new role applies
-    at once)."""
+def _checked_account(db: Session, user: m.User, refused: str) -> m.User:
+    """The account of a checked password as it is NOW, the person's lock
+    taken first: a reset, a disabling or a removal written while the password
+    was being checked (~180 ms) refuses this sign-in like a wrong password.
+    Else a sign-in that checked the OLD password would outlive the reset that
+    ended every other session (review FX1). A new role applies at once. Call
+    inside _short_wait."""
     checked = user.password_hash
-    with _short_wait(db):
-        sessions.lock_person(db, user.id)
-        now = db.execute(select(m.User).where(m.User.id == user.id)
-                         .execution_options(populate_existing=True)).scalar_one_or_none()
-        if now is None or now.status != m.UserStatus.active or now.password_hash != checked:
-            raise HTTPException(401, "incorrect email or password")     # get_db rolls the lock back
-        token, session = sessions.issue(db, now.id, app, ip=ip, ua=ua)
-    return now, token, session
+    sessions.lock_person(db, user.id)
+    now = db.execute(select(m.User).where(m.User.id == user.id)
+                     .execution_options(populate_existing=True)).scalar_one_or_none()
+    if now is None or now.status != m.UserStatus.active or now.password_hash != checked:
+        raise HTTPException(401, refused)        # get_db rolls the lock back
+    return now
 
 
-@router.post("/login", response_model=s.ProfileOut, responses=s.SIGN_IN_REFUSALS)
+# --- the console's sign-in: the password, then the second step -----------------
+def _step(user: m.User, session: m.AuthSession) -> dict:
+    return {"next": "code" if session.stage == m.SessionStage.pending else "set_up",
+            "expires_at": as_utc(session.expires_at).isoformat(), "email": user.email}
+
+
+@router.post("/login", response_model=s.SignInStep, responses=s.SIGN_IN_REFUSALS)
 def login(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends(),
           db: Session = Depends(get_db)):
-    """OAuth2 password form - the console's sign-in."""
-    user, token, session = _start_session(db, _check_password(db, form), m.SessionApp.console,
-                                          ip=client_ip(request),
-                                          ua=request.headers.get("user-agent"))
+    """The console's sign-in, first step: the password (OAuth2 password
+    form). It signs nobody in and ends no session - it starts an unfinished
+    sign-in, kept in two cookies of its own, and says what comes next: the
+    authenticator's `code`, or - for an account without one - to `set_up`
+    two-step sign-in."""
+    user = _check_password(db, form)
+    with _short_wait(db):
+        user = _checked_account(db, user, REFUSED)
+        stage = m.SessionStage.pending if mfa.is_set_up(db, user.id) else m.SessionStage.enrol
+        token, session = sessions.issue(db, user.id, m.SessionApp.console, stage=stage,
+                                        ip=client_ip(request),
+                                        ua=request.headers.get("user-agent"))
     db.commit()
+    set_pending_cookies(response, token, session)
+    return _step(user, session)
+
+
+@router.get("/login/state", response_model=s.SignInStep, responses=s.STEP_REFUSALS)
+def login_state(request: Request, db: Session = Depends(get_db)):
+    """The unfinished sign-in this browser is in the middle of - what a page
+    asks after a reload. It is not a try."""
+    row = unfinished_sign_in(request, db)
+    user = db.get(m.User, row.user_id)
+    if user is None or user.status != m.UserStatus.active:
+        raise start_again()
+    return _step(user, row)
+
+
+def _second_step(db: Session, request: Request, stage: m.SessionStage) -> tuple[m.AuthSession, m.User]:
+    """This browser's unfinished sign-in at `stage` and its account, both as
+    they are NOW - read again once the person's lock is held, so one person's
+    second steps run one at a time: a sign-in that was reset, used up its
+    tries or was completed by another request meanwhile is over. Call inside
+    _short_wait."""
+    row = unfinished_sign_in(request, db, (stage,))
+    sessions.lock_person(db, row.user_id)
+    row = unfinished_sign_in(request, db, (stage,))
+    user = db.execute(select(m.User).where(m.User.id == row.user_id)
+                      .execution_options(populate_existing=True)).scalar_one_or_none()
+    if user is None or user.status != m.UserStatus.active:
+        raise start_again()
+    return row, user
+
+
+def _refusal(db: Session, row: m.AuthSession, refused: mfa.Refused) -> StepRefused:
+    """What to answer a second step that app/accounts/mfa.py refused, with
+    this sign-in's own try counted. The caller commits, then raises it."""
+    if isinstance(refused, mfa.Locked):
+        wait = max(1, int((refused.until - mfa._now()).total_seconds()))
+        return StepRefused(429, LOCKED, "locked", headers={"Retry-After": str(wait)},
+                           until=refused.until.isoformat())
+    if isinstance(refused, mfa.WrongCode):
+        if sessions.miss(db, row.id, mfa.TRIES_PER_SIGN_IN):
+            return StepRefused(401, TOO_MANY_CODES, "start_again", forget=True)
+        used = db.execute(select(m.AuthSession.mfa_failures)
+                          .where(m.AuthSession.id == row.id)).scalar()
+        return StepRefused(401, WRONG_CODE, "wrong_code",
+                           tries_left=mfa.TRIES_PER_SIGN_IN - used)
+    # the account's two-step sign-in changed under this sign-in (set up or
+    # reset meanwhile): it is over
+    sessions.revoke(db, row.id, sessions.SIGNED_OUT)
+    return start_again()
+
+
+def _complete_sign_in(db: Session, request: Request, row: m.AuthSession) -> tuple[str, m.AuthSession]:
+    """The ONE place an unfinished console sign-in becomes a session: a new
+    token, the newest sign-in wins (sessions.promote). What happens when
+    someone has signed in - Phase 7's look at the device and the network -
+    belongs here. In the caller's transaction."""
+    try:
+        token, session = sessions.promote(db, row.id, ip=client_ip(request),
+                                          ua=request.headers.get("user-agent"))
+    except sessions.Ended:
+        raise start_again() from None
+    audit_context.note_session(session.id)       # the audit rows of this request say so
+    return token, session
+
+
+def _recovery_code_used(db: Session, user: m.User, session: m.AuthSession, app: str) -> mailer.Mail:
+    """A recovery code signed `user` in: on the record, and - once the caller
+    has committed - a notice to the account (no link; decision "Email")."""
+    left = mfa.recovery_codes_left(db, user.id)
+    db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email, action="recovery_code_used",
+                      detail={"app": app, "left": left}))
+    return templates.security_notice(
+        user.email, headline="A recovery code was used to sign in to your account",
+        facts=[("Signed in to", "the portal's admin pages" if app == "portal_admin"
+                else "the console"),
+               ("Browser", session.ua_family or "unknown"),
+               ("Network", session.ip_prefix or "unknown"),
+               ("Recovery codes left", str(left))])
+
+
+def _notify(mail: mailer.Mail | None) -> None:
+    """Queue a security notice. It never fails the request it reports."""
+    if mail is None:
+        return
+    try:
+        mailer.enqueue(mail)
+    except mailer.MailError as exc:
+        log.warning("security notice (%s) not queued: %s", mail.subject, exc)
+
+
+@router.post("/login/code", response_model=s.SignedInOut, responses=s.STEP_REFUSALS)
+def login_code(body: s.CodeIn, request: Request, response: Response,
+               db: Session = Depends(get_db)):
+    """The console's sign-in, second step: the code the authenticator app
+    shows now - each code works once - or one of the account's recovery
+    codes. Right: signed in (the session cookies; the newest sign-in wins).
+    Wrong: counted - this sign-in gets a few tries, and too many wrong codes
+    lock the account's code checks for a while."""
+    refusal = notice = left = None
+    with _short_wait(db):
+        row, user = _second_step(db, request, m.SessionStage.pending)
+        try:
+            how = mfa.check(db, user.id, body.code)
+        except mfa.Refused as refused:
+            refusal = _refusal(db, row, refused)
+        else:
+            token, session = _complete_sign_in(db, request, row)
+            if how == mfa.BY_RECOVERY_CODE:
+                notice = _recovery_code_used(db, user, session, "console")
+                left = mfa.recovery_codes_left(db, user.id)
+    db.commit()                          # a counted miss stays counted
+    if refusal is not None:
+        raise refusal
+    _notify(notice)
     set_session_cookies(response, token, session)
-    return _profile(user.role, user.tenant_id, user.email, user.department_scope, session)
+    clear_pending_cookies(response)
+    return {**_profile(user.role, user.tenant_id, user.email, user.department_scope, session),
+            "recovery_codes_left": left}
+
+
+@router.post("/login/cancel", responses=s.refusals(403, 503))
+def login_cancel(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Gives this browser's unfinished sign-in up ("Use another account").
+    Without one it only clears the cookies (idempotent)."""
+    try:
+        row = unfinished_sign_in(request, db)
+    except StepRefused:
+        row = None
+    if row is not None:
+        with _short_wait(db):
+            sessions.revoke(db, row.id, sessions.SIGNED_OUT)
+        db.commit()
+    clear_pending_cookies(response)
+    return {"status": "cancelled"}
+
+
+# --- setting two-step sign-in up (an account without an authenticator) ----------
+@router.post("/totp/start", response_model=s.TwoStepSecret, responses=s.STEP_REFUSALS)
+def totp_start(request: Request, db: Session = Depends(get_db)):
+    """The secret for the person's authenticator app - as a QR code to scan
+    and as text to type. It waits for THIS sign-in: asking again shows the
+    same one; nobody else's sign-in to the account is shown it."""
+    refusal = secret = None
+    with _short_wait(db):
+        row, user = _second_step(db, request, m.SessionStage.enrol)
+        try:
+            secret = mfa.begin(db, user.id, row.id)
+        except mfa.Refused as refused:           # set up meanwhile: this sign-in is over
+            refusal = _refusal(db, row, refused)
+    db.commit()
+    if refusal is not None:
+        raise refusal
+    address = totp.uri(secret, user.email)
+    return {"secret": totp.grouped(secret), "uri": address, "qr": qr.rows(address)}
+
+
+@router.post("/totp/confirm", response_model=s.TwoStepSetUp, responses=s.STEP_REFUSALS)
+def totp_confirm(body: s.CodeIn, request: Request, response: Response,
+                 db: Session = Depends(get_db)):
+    """The person types a code their app made from the secret: two-step
+    sign-in is set up, they are signed in, and the ten recovery codes are
+    shown - this once."""
+    refusal = None
+    with _short_wait(db):
+        row, user = _second_step(db, request, m.SessionStage.enrol)
+        try:
+            codes = mfa.confirm(db, user.id, row.id, body.code)
+        except mfa.NotSetUp:
+            refusal = StepRefused(409, NO_SECRET, "no_secret")
+        except mfa.Refused as refused:
+            refusal = _refusal(db, row, refused)
+        else:
+            token, session = _complete_sign_in(db, request, row)
+            db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email,
+                              action="two_step_set_up"))
+    db.commit()
+    if refusal is not None:
+        raise refusal
+    set_session_cookies(response, token, session)
+    clear_pending_cookies(response)
+    return {**_profile(user.role, user.tenant_id, user.email, user.department_scope, session),
+            "recovery_codes": codes}
 
 
 @router.post("/logout", responses=s.refusals(403, 503))
@@ -189,21 +403,43 @@ def _portal_answer(user_id, role, tenant_id, email, department_scope,
     return {"user_id": user_id, **_profile(role, tenant_id, email, department_scope, session)}
 
 
-@router.post("/verify", response_model=s.VerifyOut, responses=s.SIGN_IN_REFUSALS)
+@router.post("/verify", response_model=s.VerifyOut,
+             responses={**s.SIGN_IN_REFUSALS, 403: {"model": s.StepRefusedOut,
+                        "description": "The account has not set up two-step sign-in yet "
+                                       "(`set_up_first`) - that is done in the console."}})
 def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
-           db: Session = Depends(get_db)):
-    """The portal's admin sign-in: the same check (and answer, and cost) as
-    /login, then a PORTAL ADMIN session - never a console one, so it never
-    signs anyone out of the console. Its token is in the answer for the
-    portal server to keep; no cookie is set. The session records the admin's
-    own address and browser when the organisation's portal forwards them
-    (security.portal_forwarded - review S5); else the caller's."""
-    user = _check_password(db, form)
+           code: str = Form("", max_length=64), db: Session = Depends(get_db)):
+    """The portal's admin sign-in: the password AND the second step in one
+    call - `code` is the authenticator's code or a recovery code - checked as
+    the console checks them, then a PORTAL ADMIN session - never a console
+    one, so it never signs anyone out of the console. Its token is in the
+    answer for the portal server to keep; no cookie is set. Whichever of the
+    three is wrong: the same 401 (a wrong code is counted on the account, as
+    at the console). The session records the admin's own address and browser
+    when the organisation's portal forwards them (security.portal_forwarded -
+    review S5); else the caller's."""
+    user = _check_password(db, form, VERIFY_REFUSED)
     forwarded = portal_forwarded(request.headers, db)
     ip, ua = ((forwarded[0], forwarded[1]) if forwarded
               else (client_ip(request), request.headers.get("user-agent")))
-    user, token, session = _start_session(db, user, m.SessionApp.portal_admin, ip=ip, ua=ua)
-    db.commit()
+    refusal = notice = None
+    with _short_wait(db):
+        user = _checked_account(db, user, VERIFY_REFUSED)
+        try:
+            how = mfa.check(db, user.id, code)
+        except mfa.NotSetUp:
+            refusal = StepRefused(403, SET_UP_FIRST, "set_up_first")
+        except mfa.Refused:
+            refusal = HTTPException(401, VERIFY_REFUSED)
+        else:
+            token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin, ip=ip, ua=ua)
+            audit_context.note_session(session.id)
+            if how == mfa.BY_RECOVERY_CODE:
+                notice = _recovery_code_used(db, user, session, "portal_admin")
+    db.commit()                          # a counted miss stays counted
+    if refusal is not None:
+        raise refusal
+    _notify(notice)
     return {**_portal_answer(user.id, user.role, user.tenant_id, user.email,
                              user.department_scope, session), "session_token": token}
 

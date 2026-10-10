@@ -76,7 +76,6 @@ ACCESS_CHANGED = "access_changed"
 REMOVED = "removed"
 # how an UNFINISHED sign-in ended (told to the sign-in's own page, never a 401 "code")
 COMPLETED = "completed"                  # it became a session (promote)
-SUPERSEDED = "superseded"                # another sign-in of the person was completed
 TOO_MANY_CODES = "too_many_codes"        # it used up its tries (miss)
 
 ACTIVE_ONLY = (m.SessionStage.active,)
@@ -149,9 +148,9 @@ def promote(db: Session, session_id, *, ip: str | None = None, ua: str | None = 
     sign-in has just been set up: a NEW active session with a NEW token
     (returned like issue()'s; the token that existed before the second step
     never reaches a session), in the caller's transaction. Only now does the
-    newest sign-in win: the person's earlier session of the app ends, and so
-    does every other unfinished sign-in of theirs (someone else at the code
-    or set-up step of this account). Raises Ended unless `session_id` is an
+    newest sign-in win: the person's earlier session of the app ends. Their
+    other unfinished sign-ins go on (two devices signing in at once both
+    finish; the later one wins). Raises Ended unless `session_id` is an
     unfinished sign-in that is still live; the person's lock comes first, so
     of two completions of one sign-in exactly one gets the session."""
     row = db.get(m.AuthSession, session_id)
@@ -169,11 +168,6 @@ def promote(db: Session, session_id, *, ip: str | None = None, ua: str | None = 
     if ran_out:
         raise Ended(ran_out, row)
     token, session = issue(db, row.user_id, row.app, ip=ip, ua=ua, now=now)
-    db.execute(update(m.AuthSession)
-               .where(m.AuthSession.user_id == row.user_id, m.AuthSession.id != row.id,
-                      m.AuthSession.stage.in_(UNFINISHED), m.AuthSession.revoked_at.is_(None))
-               .values(revoked_at=now, revoked_reason=SUPERSEDED)
-               .execution_options(synchronize_session=False))
     row.revoked_at, row.revoked_reason, row.replaced_by = now, COMPLETED, session.id
     db.flush()
     return token, session

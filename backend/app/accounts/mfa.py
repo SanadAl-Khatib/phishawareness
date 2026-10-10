@@ -57,6 +57,12 @@ class NotSetUp(Refused):
     secret waiting for this sign-in)."""
 
 
+class AlreadySetUp(Refused):
+    """The account has an authenticator. Setting one up is for an account
+    without - or, as a replacement, for its owner who is signed in and has
+    just proved it (replace=True)."""
+
+
 class WrongCode(Refused):
     """Not a code of this account that can still be used - counted."""
 
@@ -94,14 +100,18 @@ def is_set_up(db: Session, user_id: str) -> bool:
 
 
 # --- setting up ---------------------------------------------------------------
-def begin(db: Session, user_id: str, session_id: str) -> str:
+def begin(db: Session, user_id: str, session_id: str, *, replace: bool = False) -> str:
     """The secret for the person to add to their authenticator app, waiting
     for the sign-in `session_id`: the same one when that sign-in asks again
     (a reload), a NEW one when another sign-in asks - which ends the earlier
-    sign-in's attempt. An authenticator already confirmed keeps working until
-    the new one is."""
+    sign-in's attempt. AlreadySetUp when the account has an authenticator,
+    unless this is its owner's replacement (`replace`): a sign-in that was
+    still at the set-up step when the owner finished theirs can change
+    nothing. A confirmed authenticator keeps working until the new one is."""
     sessions.lock_person(db, user_id)
     row = _row(db, user_id)
+    if _confirmed(row) and not replace:
+        raise AlreadySetUp()
     if row is None:
         row = m.UserTotp(user_id=user_id)
         db.add(row)
@@ -111,17 +121,20 @@ def begin(db: Session, user_id: str, session_id: str) -> str:
     return row.pending_secret
 
 
-def confirm(db: Session, user_id: str, session_id: str, typed, *,
+def confirm(db: Session, user_id: str, session_id: str, typed, *, replace: bool = False,
             now: datetime | None = None) -> list[str]:
     """The sign-in `session_id` proves its waiting secret works: from now on
     it is the account's authenticator (an earlier one, its recovery codes and
     its count of wrong codes are gone), and the code just typed is used up.
     Returns the ten new recovery codes - the only time they exist in the
-    clear. NotSetUp: no secret waits for this sign-in; WrongCode: not its
-    code (not counted here - the caller counts the sign-in's tries)."""
+    clear. AlreadySetUp: as begin(); NotSetUp: no secret waits for this
+    sign-in; WrongCode: not its code (not counted here - the caller counts
+    the sign-in's tries)."""
     sessions.lock_person(db, user_id)
     when, at = _clocks(now)
     row = _row(db, user_id)
+    if _confirmed(row) and not replace:
+        raise AlreadySetUp()
     if row is None or not row.pending_secret or row.pending_session_id != session_id:
         raise NotSetUp()
     step = totp.matching_step(row.pending_secret, typed, now=at)

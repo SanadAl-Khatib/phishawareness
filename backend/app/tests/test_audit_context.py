@@ -10,7 +10,7 @@ import app.db.base as base
 from app.api import audit_context
 from app.db import models as m
 from app.main import app
-from app.tests.accounts import link_token, make_user, sent_mail
+from app.tests.accounts import link_token, make_user, sent_mail, sign_in
 
 LOGIN = "/api/v1/auth/login"
 UA = "Custom-UA/1.0 (audit context test)"
@@ -33,8 +33,7 @@ def _rows(action):
 
 def _browser(user, ip="203.0.113.7", ua=UA):
     browser = TestClient(app, client=(ip, 4567), headers={"User-Agent": ua})
-    r = browser.post(LOGIN, data={"username": user["email"], "password": user["password"]})
-    assert r.status_code == 200, r.text
+    r = sign_in(browser, user["email"], user["password"])
     return browser, r.cookies["pa_csrf"]
 
 

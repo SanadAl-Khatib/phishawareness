@@ -32,7 +32,7 @@ def db(fresh_db):
 
 @pytest.fixture
 def user(fresh_db):
-    return make_user(None, "super_admin")
+    return make_user(None, "super_admin", two_step=False)
 
 
 def _code(secret, at=T, steps=0):
@@ -147,7 +147,7 @@ def test_an_earlier_code_never_counts_after_a_later_one(db, user):
 
 def test_another_accounts_code_does_not_count(db, user):
     secret, _ = _set_up(db, user)
-    other = make_user(None, "super_admin")
+    other = make_user(None, "super_admin", two_step=False)
     other_secret, _ = _set_up(db, other, session="s-other")
     later = T + 5 * MIN
     assert isinstance(_refused(db, user, _code(other_secret, later), later), mfa.WrongCode)
@@ -196,7 +196,7 @@ def test_a_recovery_code_signs_in_once_however_it_is_typed(db, user):
 
 def test_a_recovery_code_is_its_owners_only(db, user):
     _, codes = _set_up(db, user)
-    other = make_user(None, "super_admin")
+    other = make_user(None, "super_admin", two_step=False)
     _, other_codes = _set_up(db, other, session="s-other")
     later = T + 5 * MIN
     assert isinstance(_refused(db, user, other_codes[0], later), mfa.WrongCode)
@@ -319,7 +319,7 @@ def test_a_used_code_and_a_used_recovery_code_count_as_wrong(db, user):
 
 def test_one_accounts_wrong_codes_never_lock_another(db, user):
     secret, _ = _set_up(db, user)
-    other = make_user(None, "super_admin")
+    other = make_user(None, "super_admin", two_step=False)
     other_secret, _ = _set_up(db, other, session="s-other")
     later = T + 5 * MIN
     for n in range(10):
@@ -337,14 +337,14 @@ def test_a_new_authenticator_replaces_the_old_one_only_when_confirmed(db, user):
     later = T + 5 * MIN
     for n in range(3):
         _miss(db, user, old, later + n * SEC)
-    new = mfa.begin(db, user["id"], "s-replace")
+    new = mfa.begin(db, user["id"], "s-replace", replace=True)
     db.commit()
     assert new != old and mfa.is_set_up(db, user["id"])
     assert mfa.check(db, user["id"], _code(old, later), now=later) == mfa.BY_APP
     db.commit()
 
     at = later + 2 * MIN
-    new_codes = mfa.confirm(db, user["id"], "s-replace", _code(new, at), now=at)
+    new_codes = mfa.confirm(db, user["id"], "s-replace", _code(new, at), replace=True, now=at)
     db.commit()
     row = _row(db, user)
     assert (row.secret, as_utc(row.confirmed_at), row.failed_count, row.failed_since) == (
@@ -358,9 +358,35 @@ def test_a_new_authenticator_replaces_the_old_one_only_when_confirmed(db, user):
     assert mfa.check(db, user["id"], new_codes[0], now=after) == mfa.BY_RECOVERY_CODE
 
 
+def test_setting_up_is_for_an_account_without_an_authenticator(db, user):
+    """Two unfinished sign-ins at the set-up step (the owner's, and someone
+    else's who knows the password): once the owner has finished, the other
+    can neither confirm the secret it was shown nor begin again - only a
+    replacement asked for on purpose changes the authenticator."""
+    theirs = mfa.begin(db, user["id"], "s-other")
+    mine = mfa.begin(db, user["id"], "s-owner")
+    mfa.confirm(db, user["id"], "s-owner", _code(mine), now=T)
+    db.commit()
+    with pytest.raises(mfa.AlreadySetUp):
+        mfa.confirm(db, user["id"], "s-other", _code(theirs), now=T)
+    with pytest.raises(mfa.AlreadySetUp):
+        mfa.begin(db, user["id"], "s-other")
+    with pytest.raises(mfa.AlreadySetUp):
+        mfa.begin(db, user["id"], "s-owner")
+    waiting = mfa.begin(db, user["id"], "s-owner", replace=True)     # asked for on purpose
+    db.commit()
+    with pytest.raises(mfa.AlreadySetUp):                            # ... but not confirmed by chance
+        mfa.confirm(db, user["id"], "s-owner", _code(waiting), now=T)
+    db.rollback()
+    row = _row(db, user)
+    assert (row.secret, row.pending_secret) == (mine, waiting)
+    later = T + 5 * MIN
+    assert mfa.check(db, user["id"], _code(mine, later), now=later) == mfa.BY_APP
+
+
 def test_a_reset_removes_the_authenticator_and_every_code_of_that_account_only(db, user):
     _set_up(db, user)
-    other = make_user(None, "super_admin")
+    other = make_user(None, "super_admin", two_step=False)
     other_secret, _ = _set_up(db, other, session="s-other")
     assert mfa.reset(db, user["id"]) is True
     db.commit()
