@@ -10,6 +10,8 @@ the in-memory store for Redis - the middleware boundary stays the same.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import time
 from collections import defaultdict
 
@@ -45,6 +47,17 @@ GROUPS = (("/api/v1/auth/login", "login", 1),
 # stolen portal token buys no unlimited guessing by naming new addresses.
 VERIFY = "/api/v1/auth/verify"
 PORTAL_FACTOR = 10
+# Proving a forwarded sign-in reads the organisation's portal token (a
+# database read and a decryption, in the threadpool) - BEFORE any budget is
+# charged. So each organisation's token is remembered (as its SHA-256; an
+# organisation without one too) for PROOF_TTL seconds: junk calls with made-up
+# tokens cost no read each (review SEC-L5). A rotated token is believed
+# PROOF_TTL seconds later; until then those sign-ins pay on the portal
+# server's own address.
+PROOF_TTL = 30.0
+_PROOF_MAX = 1_000                     # remembered organisations before all are forgotten
+_proofs: dict[str, tuple[float, bytes | None]] = {}     # tenant id -> (read at, sha256 or None)
+_clock = time.monotonic
 _PRUNE_AT = 10_000                     # tracked addresses before idle ones are dropped
 _PRUNE_EVERY = 5.0                     # seconds; a flood can't make every request scan
 _last_prune = 0.0
@@ -53,8 +66,9 @@ _hits: dict[tuple[str, ...], list[float]] = defaultdict(list)
 
 
 def _reset() -> None:
-    """Clear the in-memory counters (used by tests)."""
+    """Clear the in-memory counters and remembered proofs (used by tests)."""
     _hits.clear()
+    _proofs.clear()
 
 
 def _prune(now: float) -> None:
@@ -65,15 +79,43 @@ def _prune(now: float) -> None:
         del _hits[key]
 
 
-def _forwarded(headers):
-    """security.portal_forwarded on a database session of its own."""
-    from app.api.security import portal_forwarded
+def _digest(token: str) -> bytes:
+    return hashlib.sha256(token.encode("utf-8", "surrogateescape")).digest()
+
+
+def _stored_digest(tenant_id: str) -> bytes | None:
+    """The organisation's portal token as SHA-256, read on a database session
+    of its own (None: no proof possible)."""
+    from app.api.security import portal_service_token
     from app.db import base
     db = base.SessionLocal()
     try:
-        return portal_forwarded(headers, db)
+        stored = portal_service_token(db, tenant_id)
     finally:
         db.close()
+    return _digest(stored) if stored else None
+
+
+def _remember(tenant_id: str, digest: bytes | None) -> tuple[float, bytes | None]:
+    if len(_proofs) >= _PROOF_MAX:       # many made-up organisations: start again
+        _proofs.clear()
+    _proofs[tenant_id] = hit = (_clock(), digest)
+    return hit
+
+
+async def _forwarded(headers):
+    """security.portal_forwarded, with the organisation's token remembered."""
+    from app.api.security import forwarded_claim
+    claim = forwarded_claim(headers)
+    if claim is None:
+        return None
+    ip, ua, tenant_id, token = claim
+    hit = _proofs.get(tenant_id)
+    if hit is None or _clock() - hit[0] >= PROOF_TTL:
+        hit = _remember(tenant_id, await run_in_threadpool(_stored_digest, tenant_id))
+    if hit[1] is None or not hmac.compare_digest(_digest(token), hit[1]):
+        return None
+    return ip, ua, tenant_id
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -88,7 +130,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             ip = request.client.host if request.client else "unknown"
             budgets = [((name, ip), base * factor)]
             if request.url.path == VERIFY and request.headers.get("x-portal-token"):
-                forwarded = await run_in_threadpool(_forwarded, request.headers)  # a DB read
+                forwarded = await _forwarded(request.headers)
                 if forwarded:
                     ip, _ua, tenant = forwarded
                     budgets = [(("portal-login", tenant, ip), base * factor),

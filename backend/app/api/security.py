@@ -164,7 +164,21 @@ def portal_forwarded(headers, db: Session) -> tuple[str, str | None, str] | None
     service token may name them (anyone can call /verify), with a real IP
     address. The token is compared as bytes (any header value, non-ASCII
     included, is simply no match)."""
-    from app.crypto import CryptoError
+    claim = forwarded_claim(headers)
+    if claim is None:
+        return None
+    ip, ua, tenant_id, token = claim
+    stored = portal_service_token(db, tenant_id)
+    if not stored or not hmac.compare_digest(token.encode("utf-8", "surrogateescape"),
+                                             stored.encode("utf-8")):
+        return None
+    return ip, ua, tenant_id
+
+
+def forwarded_claim(headers) -> tuple[str, str | None, str, str] | None:
+    """What a forwarded sign-in claims - (address, User-Agent, organisation,
+    portal token) - read from the headers alone, not yet proved. None when it
+    claims nothing usable (no token or organisation, no real IP address)."""
     token, tenant_id = headers.get(PORTAL_TOKEN_HEADER), headers.get(PORTAL_TENANT_HEADER)
     if not token or not tenant_id:
         return None
@@ -172,15 +186,19 @@ def portal_forwarded(headers, db: Session) -> tuple[str, str | None, str] | None
         ip = str(ipaddress.ip_address((headers.get(PORTAL_CLIENT_IP_HEADER) or "").strip()))
     except ValueError:
         return None
+    return ip, (headers.get(PORTAL_CLIENT_UA_HEADER) or "")[:512] or None, tenant_id, token
+
+
+def portal_service_token(db: Session, tenant_id: str) -> str | None:
+    """The organisation's portal service token (a database read and a
+    decryption) - None: no such organisation, no token, or unreadable under
+    this server's key (no proof)."""
+    from app.crypto import CryptoError
     try:
         tenant = db.get(m.Tenant, tenant_id)
-        stored = tenant.portal_service_token if tenant is not None else None
-    except CryptoError:                  # unreadable under this key: no proof
+        return tenant.portal_service_token if tenant is not None else None
+    except CryptoError:
         return None
-    if not stored or not hmac.compare_digest(token.encode("utf-8", "surrogateescape"),
-                                             stored.encode("utf-8")):
-        return None
-    return ip, (headers.get(PORTAL_CLIENT_UA_HEADER) or "")[:512] or None, tenant_id
 
 
 def set_session_cookies(response: Response, token: str, session: m.AuthSession) -> None:

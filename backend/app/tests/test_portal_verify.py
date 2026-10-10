@@ -380,6 +380,87 @@ def test_one_portal_cannot_guess_without_limit_by_naming_new_addresses(portal, t
         ratelimit._reset()
 
 
+class _TenantReads:
+    """Counts the SELECTs of the tenants table on the test engine."""
+    def __init__(self):
+        self.n = 0
+
+    def __call__(self, conn, cursor, statement, *args):
+        if "FROM tenants" in statement:
+            self.n += 1
+
+
+@pytest.fixture
+def tenant_reads():
+    from sqlalchemy import event
+    reads = _TenantReads()
+    event.listen(base.engine, "before_cursor_execute", reads)
+    yield reads
+    event.remove(base.engine, "before_cursor_execute", reads)
+
+
+def test_junk_portal_tokens_cost_no_database_read_before_the_budget(
+        portal, tid, monkeypatch, tenant_reads):
+    """Review SEC-L5: any /verify with ANY X-Portal-Token cost a threadpool
+    hop, a database read and a decryption BEFORE the budget check - junk
+    calls amplified. An organisation's portal token is remembered for
+    PROOF_TTL seconds (and an organisation without one too)."""
+    import secrets
+    _portal_token(tid)
+    ratelimit._reset()
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
+    try:
+        assert portal.post(VERIFY, data=WRONG, headers=_forwarded(
+            tid, token=secrets.token_hex(16))).status_code == 401      # the caller's own budget
+        before = tenant_reads.n
+        for _ in range(5):
+            r = portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, token=secrets.token_hex(16)))
+            assert r.status_code == 429
+        assert tenant_reads.n == before
+        unknown = {**_forwarded(tid), "X-Portal-Tenant": "no-such-tenant"}
+        for _ in range(3):
+            portal.post(VERIFY, data=WRONG, headers=unknown)
+        assert tenant_reads.n == before + 1
+    finally:
+        ratelimit._reset()
+
+
+def test_a_rotated_portal_token_is_believed_after_the_proof_time(portal, tid, monkeypatch):
+    """The organisation's token is remembered at most PROOF_TTL seconds: a
+    rotated one proves the forwarding after that (until then such sign-ins
+    pay on the portal server's own address)."""
+    rotated = "rotated-portal-token-0123456789abcdef"
+    _portal_token(tid)
+    ratelimit._reset()
+    now = [1000.0]
+    monkeypatch.setattr(ratelimit, "_clock", lambda: now[0], raising=False)
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
+    try:
+        assert portal.post(VERIFY, data=WRONG).status_code == 401        # the portal's own address
+        assert portal.post(VERIFY, data=WRONG, headers=_forwarded(tid, ip="198.51.100.1")
+                           ).status_code == 401                          # proved: that address pays
+        _portal_token(tid, rotated)
+        assert portal.post(VERIFY, data=WRONG, headers=_forwarded(
+            tid, ip="198.51.100.2", token=rotated)).status_code == 429   # remembered: not yet
+        now[0] += ratelimit.PROOF_TTL
+        assert portal.post(VERIFY, data=WRONG, headers=_forwarded(
+            tid, ip="198.51.100.3", token=rotated)).status_code == 401
+    finally:
+        ratelimit._reset()
+
+
+def test_the_remembered_proofs_cannot_grow_without_bound(monkeypatch):
+    monkeypatch.setattr(ratelimit, "_PROOF_MAX", 3)
+    ratelimit._reset()
+    try:
+        for i in range(10):
+            ratelimit._remember(f"tenant-{i}", None)
+            assert len(ratelimit._proofs) <= 3
+    finally:
+        ratelimit._reset()
+    assert ratelimit._proofs == {}                      # each test starts with none
+
+
 def test_rechecking_never_spends_the_sign_in_budget(portal, tid, monkeypatch):
     """Every admin's re-check comes from the one portal server: counted
     against the sign-in budget it would lock all of them out."""
