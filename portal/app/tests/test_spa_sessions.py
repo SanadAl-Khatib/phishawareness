@@ -101,8 +101,11 @@ def test_still_there_is_a_modal_alert_dialog_and_escape_stays():
     assert "setAttribute('role','alertdialog')" in dialog
     assert "setAttribute('aria-labelledby','still-h')" in dialog
     assert "setAttribute('aria-describedby','still-p')" in dialog
-    assert "addEventListener('cancel',(ev)=>{ ev.preventDefault(); stay(); })" in dialog
+    # Escape = the first choice (behaviour: spa-tests/still-there.test.js)
+    assert ("addEventListener('cancel',(ev)=>{ ev.preventDefault(); "
+            "if(d.dataset.end==='idle') stay(); else keepWorking(); })") in dialog
     assert 'data-act="App.stay"' in dialog and 'data-act="App.logout"' in dialog
+    assert 'data-act="App.keepWorking"' in dialog
     opened = _fn("openStill")
     assert "d.showModal()" in opened and "lastFocus=document.activeElement" in opened
     assert "lastFocus.focus()" in _fn("closeStill")

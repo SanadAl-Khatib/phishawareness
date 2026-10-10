@@ -212,7 +212,11 @@ const App = (() => {
     w.idleUntil=Date.parse(s.idle_until); w.until=Date.parse(s.signed_in_until);
     state.until=s.signed_in_until; setChrome();
     const left=Math.min(w.idleUntil, w.until) - (Date.now()+w.offset);
-    if(left<=WARN_MS){ openStill(w); w.timer=setTimeout(poll, Math.max(1000, Math.min(30000, left))); }
+    if(left<=WARN_MS){
+      // the 8-hour end, once the user was told, is not asked again (review A2)
+      if(w.idleUntil<=w.until || w.told!==w.until) openStill(w);
+      w.timer=setTimeout(poll, Math.max(1000, Math.min(30000, left)));
+    }
     else { closeStill(); w.timer=setTimeout(poll, Math.min(60000, left-WARN_MS)); }
   }
   function stillDialog(){
@@ -225,19 +229,34 @@ const App = (() => {
     d.setAttribute('aria-describedby','still-p');
     d.innerHTML=`<h2 id="still-h">Still there?</h2><p id="still-p"></p>
       <div class="row"><button class="primary" id="still-stay" data-n="${NONCE}" data-act="App.stay">Stay signed in</button>
+      <button class="primary" id="still-ok" data-n="${NONCE}" data-act="App.keepWorking">Keep working</button>
       <button class="ghost" data-n="${NONCE}" data-act="App.logout">Sign out</button></div>`;
-    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); stay(); });   // Escape = stay
+    // Escape = the first choice: stay signed in - or, at the 8-hour end that
+    // nothing extends, keep working
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); if(d.dataset.end==='idle') stay(); else keepWorking(); });
     document.body.appendChild(d);
     return d;
   }
+  // The idle end first: "Still there?" - staying extends it. The 8-hour end
+  // first: it only tells (nothing extends it), and the first, focused choice
+  // keeps the user working - never "Sign out" (review A2).
   function openStill(w){
     const d=stillDialog();
     const idleFirst=w.idleUntil<=w.until;
+    d.dataset.end = idleFirst ? 'idle' : 'absolute';
+    $('still-h').textContent = idleFirst ? 'Still there?' : 'Your sign-in ends at '+clock(w.until-w.offset);
     $('still-p').textContent = idleFirst
       ? 'You have not used the portal for a while. You will be signed out at '+clock(w.idleUntil-w.offset)+' unless you stay.'
-      : 'A sign-in lasts at most 8 hours: you will be signed out at '+clock(w.until-w.offset)+'. Save your work.';
+      : 'A sign-in lasts at most 8 hours and cannot be extended. Save your work - then sign in again to go on.';
     $('still-stay').classList.toggle('hidden', !idleFirst);
-    if(!d.open){ lastFocus=document.activeElement; d.showModal(); (idleFirst?$('still-stay'):d.querySelector('.ghost')).focus(); }
+    $('still-ok').classList.toggle('hidden', idleFirst);
+    if(!d.open){ lastFocus=document.activeElement; d.showModal(); $(idleFirst?'still-stay':'still-ok').focus(); }
+  }
+  // Told about the 8-hour end: the dialog goes and does not come back (no
+  // keepalive - it could not move that end).
+  function keepWorking(){
+    if(watch) watch.told=watch.until;
+    closeStill();
   }
   function closeStill(){
     const d=$('still');
@@ -300,7 +319,7 @@ const App = (() => {
   }
 
   return { state, api, fail, esc, toast, say, checkFields, title, focusHeading, view, setChrome, bind,
-           logout, landing, enter, boot, signInAgain, reload, stay, stopWatch };
+           logout, landing, enter, boot, signInAgain, reload, stay, keepWorking, stopWatch };
 })();
 
 

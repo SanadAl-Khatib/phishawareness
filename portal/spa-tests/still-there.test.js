@@ -83,3 +83,51 @@ describe("two minutes before the idle end", () => {
     expect(region("say")).toBe("You are still signed in.");
   });
 });
+
+// Review A2 / CR-M2: when the 8-hour end comes first, nothing can extend it -
+// the dialog only tells, its first (focused) choice keeps the user working
+// (never "Sign out"), and once told it does not come back.
+describe("two minutes before the 8-hour end", () => {
+  const ending = () => signedIn({ idleMin: 30, untilMin: 3 });
+  const visible = (d) => [...d.querySelectorAll("button")].filter((b) => !b.classList.contains("hidden"))
+    .map((b) => b.textContent.trim());
+
+  test("it says when the sign-in ends; Keep working is first and focused", async () => {
+    await ending();
+    await wait(MIN + 1000);
+    const d = dialog();
+    expect(d.open).toBe(true);
+    expect(document.getElementById("still-h").textContent).toMatch(/^Your sign-in ends at 09:03/);
+    expect(visible(d)).toEqual(["Keep working", "Sign out"]);
+    expect(document.activeElement).toBe(button("Keep working", d));
+  });
+
+  test("Keep working closes it - no keepalive, and the next polls do not reopen it", async () => {
+    await ending();
+    await wait(MIN + 1000);
+    button("Keep working", dialog()).click();
+    await wait(0);
+    expect(dialog().open).toBe(false);
+    expect(document.activeElement.textContent).toBe("My training dashboard");   // back where the user was
+    await wait(MIN);
+    expect(server.sent(SESSION).length).toBeGreaterThanOrEqual(3);
+    expect(dialog().open).toBe(false);
+    expect(server.sent(KEEP)).toHaveLength(0);
+  });
+
+  test("Escape does the same as Keep working", async () => {
+    await ending();
+    await wait(MIN + 1000);
+    pressEscape();
+    await wait(MIN);
+    expect(dialog().open).toBe(false);
+    expect(server.sent(KEEP)).toHaveLength(0);
+  });
+
+  test("the idle end first still asks Still there?", async () => {
+    await signedIn({ idleMin: 3, untilMin: 4 });
+    await wait(MIN + 1000);
+    expect(document.getElementById("still-h").textContent).toBe("Still there?");
+    expect(visible(dialog())).toEqual(["Stay signed in", "Sign out"]);
+  });
+});
