@@ -240,7 +240,11 @@ const App = (() => {
       if(w.idleUntil<=w.until || w.told!==w.until) openStill(w);
       later(w, Math.max(1000, Math.min(30000, left)));
     }
-    else { closeStill(); later(w, Math.min(60000, left-WARN_MS)); }
+    else {
+      // closed by an answer, not by the user: say why (review C1)
+      if(($('still')||{}).open){ closeStill(); say('You are still signed in - the portal was used in another tab.'); }
+      later(w, Math.min(60000, left-WARN_MS));
+    }
   }
   function stillDialog(){
     let d=$('still');
@@ -266,7 +270,7 @@ const App = (() => {
   // keeps the user working - never "Sign out" (review A2).
   function openStill(w){
     const d=stillDialog();
-    const idleFirst=w.idleUntil<=w.until;
+    const idleFirst=w.idleUntil<=w.until, was=d.dataset.end;
     d.dataset.end = idleFirst ? 'idle' : 'absolute';
     $('still-h').textContent = idleFirst ? 'Still there?' : 'Your sign-in ends at '+clock(w.until-w.offset);
     $('still-p').textContent = idleFirst
@@ -278,6 +282,8 @@ const App = (() => {
       clearTimeout(errLater); $('still-err').textContent='';     // a problem from last time is over
       lastFocus=document.activeElement; d.showModal(); $(idleFirst?'still-stay':'still-ok').focus();
     }
+    // the other case now (another tab's activity): its first choice, not a hidden button (C1)
+    else if(was!==d.dataset.end){ $(idleFirst?'still-stay':'still-ok').focus(); }
   }
   // A choice in "Still there?" that fails is said INSIDE the dialog while it
   // is open: the page behind a modal is inert, its live regions are not read

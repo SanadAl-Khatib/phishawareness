@@ -84,6 +84,39 @@ describe("two minutes before the idle end", () => {
   });
 });
 
+// Review C1: the dialog changing under the user - another tab's activity
+// closes it, or turns it into the 8-hour notice.
+describe("the dialog changes under the user", () => {
+  test("a poll that closes it says why", async () => {
+    await signedIn({ idleMin: 3 });
+    await wait(MIN + 1000);
+    expect(dialog().open).toBe(true);
+    server.on(SESSION, session({ idleMin: 30 }));          // used in another tab
+    await wait(30_000);
+    expect(dialog().open).toBe(false);
+    expect(region("say")).toBe("You are still signed in - the portal was used in another tab.");
+  });
+
+  test("turned into the 8-hour notice, the focus goes to its first choice", async () => {
+    await signedIn({ idleMin: 3, untilMin: 3.5 });          // the idle end first
+    await wait(MIN + 1000);
+    expect(document.activeElement).toBe(button("Stay signed in", dialog()));
+    server.on(SESSION, session({ idleMin: 30, untilMin: 3.5 - 61 / 60 }));   // used elsewhere
+    await wait(30_000);
+    expect(document.getElementById("still-h").textContent).toMatch(/^Your sign-in ends at/);
+    expect(document.activeElement).toBe(button("Keep working", dialog()));
+  });
+
+  test("a poll that changes nothing leaves the focus where the user put it", async () => {
+    await signedIn({ idleMin: 3 });
+    await wait(MIN + 1000);
+    button("Sign out", dialog()).focus();
+    await wait(30_000);
+    expect(dialog().open).toBe(true);
+    expect(document.activeElement).toBe(button("Sign out", dialog()));
+  });
+});
+
 // Review B1: the page behind a modal dialog is inert - its live regions are
 // not read. A choice in the dialog that fails says so INSIDE it.
 describe("a choice in the dialog that fails", () => {
