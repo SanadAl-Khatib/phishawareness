@@ -318,6 +318,7 @@ class UserOut(BaseModel):
     created_at: Optional[datetime] = None
     status: str = "active"           # invited | active | disabled
     confirmed: bool = False          # a link has proved the address
+    two_step: bool = False           # two-step sign-in is set up (an authenticator)
 
 
 
@@ -679,6 +680,11 @@ class StepRefusedOut(BaseModel):
     code: Literal["start_again", "wrong_code", "locked", "no_secret", "set_up_first"]
     tries_left: Optional[int] = None         # wrong_code: tries this sign-in still has
     until: Optional[datetime] = None         # locked: when codes are checked again
+
+
+class TwoStepReset(BaseModel):
+    """The account whose two-step sign-in was reset."""
+    reset: str
 
 
 class PasswordRules(BaseModel):

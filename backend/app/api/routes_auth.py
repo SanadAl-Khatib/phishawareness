@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts import mfa, qr, sessions, totp
 from app.accounts.passwords import MAX_LENGTH, normalise
-from app.api import audit_context
+from app.api import audit_context, two_step
 from app.api import schemas as s
 from app.api.csrf import verify_csrf
 from app.api.security import (
@@ -59,22 +59,17 @@ from app.api.security import (
 from app.db import base
 from app.db import models as m
 from app.db.base import get_db
-from app.logging_config import get_logger
 from app.mail import mailer, templates
 from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
-log = get_logger(__name__)
 
 _UNKNOWN_USER_HASH = hash_password(secrets.token_urlsafe(16))
 
 REFUSED = "incorrect email or password"
 # the portal's admin sign-in sends all three at once: one answer whichever is wrong
 VERIFY_REFUSED = "incorrect email, password or code"
-WRONG_CODE = "That code is not right. Type the code your authenticator app shows now."
 TOO_MANY_CODES = "Too many wrong codes - sign in again with your password."
-LOCKED = ("Too many wrong codes for this account - codes are not checked again for a few "
-          "minutes.")
 NO_SECRET = "There is nothing to confirm yet - show the QR code again and scan it first."
 SET_UP_FIRST = ("This account has not set up two-step sign-in yet - sign in to the "
                 "PhishAwareness console once to set it up, then sign in here.")
@@ -199,15 +194,13 @@ def _refusal(db: Session, row: m.AuthSession, refused: mfa.Refused) -> StepRefus
     """What to answer a second step that app/accounts/mfa.py refused, with
     this sign-in's own try counted. The caller commits, then raises it."""
     if isinstance(refused, mfa.Locked):
-        wait = max(1, int((refused.until - mfa._now()).total_seconds()))
-        return StepRefused(429, LOCKED, "locked", headers={"Retry-After": str(wait)},
-                           until=refused.until.isoformat())
+        return two_step.locked(refused)
     if isinstance(refused, mfa.WrongCode):
         if sessions.miss(db, row.id, mfa.TRIES_PER_SIGN_IN):
             return StepRefused(401, TOO_MANY_CODES, "start_again", forget=True)
         used = db.execute(select(m.AuthSession.mfa_failures)
                           .where(m.AuthSession.id == row.id)).scalar()
-        return StepRefused(401, WRONG_CODE, "wrong_code",
+        return StepRefused(401, two_step.WRONG_CODE, "wrong_code",
                            tries_left=mfa.TRIES_PER_SIGN_IN - used)
     # the account's two-step sign-in changed under this sign-in (set up or
     # reset meanwhile): it is over
@@ -244,16 +237,6 @@ def _recovery_code_used(db: Session, user: m.User, session: m.AuthSession, app: 
                ("Recovery codes left", str(left))])
 
 
-def _notify(mail: mailer.Mail | None) -> None:
-    """Queue a security notice. It never fails the request it reports."""
-    if mail is None:
-        return
-    try:
-        mailer.enqueue(mail)
-    except mailer.MailError as exc:
-        log.warning("security notice (%s) not queued: %s", mail.subject, exc)
-
-
 @router.post("/login/code", response_model=s.SignedInOut, responses=s.STEP_REFUSALS)
 def login_code(body: s.CodeIn, request: Request, response: Response,
                db: Session = Depends(get_db)):
@@ -277,7 +260,7 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
     db.commit()                          # a counted miss stays counted
     if refusal is not None:
         raise refusal
-    _notify(notice)
+    two_step.notify(notice)
     set_session_cookies(response, token, session)
     clear_pending_cookies(response)
     return {**_profile(user.role, user.tenant_id, user.email, user.department_scope, session),
@@ -439,7 +422,7 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     db.commit()                          # a counted miss stays counted
     if refusal is not None:
         raise refusal
-    _notify(notice)
+    two_step.notify(notice)
     return {**_portal_answer(user.id, user.role, user.tenant_id, user.email,
                              user.department_scope, session), "session_token": token}
 

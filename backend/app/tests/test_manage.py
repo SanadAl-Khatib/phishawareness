@@ -378,6 +378,7 @@ _MANAGE_ROUTES = {
     ("PATCH", "/users/{user_id}"): ("update_user", "200"),
     ("DELETE", "/users/{user_id}"): ("delete_user", "200"),
     ("POST", "/users/{user_id}/reset-password"): ("reset_password", "200"),
+    ("POST", "/users/{user_id}/reset-two-step"): ("reset_two_step", "200"),
     ("GET", "/integration"): ("get_integration", "200"),
     ("POST", "/integration/rotate"): ("rotate_integration_secret", "200"),
     ("GET", "/integration/status"): ("integration_status", "200"),

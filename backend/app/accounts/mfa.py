@@ -149,11 +149,14 @@ def confirm(db: Session, user_id: str, session_id: str, typed, *, replace: bool 
 
 
 # --- checking -----------------------------------------------------------------
-def check(db: Session, user_id: str, typed, *, now: datetime | None = None) -> str:
+def check(db: Session, user_id: str, typed, *, recovery: bool = True,
+          now: datetime | None = None) -> str:
     """Is `typed` the account's code right now? BY_APP or BY_RECOVERY_CODE -
     and that code is used up. Otherwise Refused: NotSetUp, Locked (nothing
     was looked at) or WrongCode (counted; Locked when this one made the
-    count full). The caller commits either way."""
+    count full). The caller commits either way. `recovery=False`: only the
+    authenticator's code counts - a recovery code is for getting in, and
+    one typed here is wrong and stays unused."""
     sessions.lock_person(db, user_id)
     when, at = _clocks(now)
     row = _row(db, user_id)
@@ -164,7 +167,7 @@ def check(db: Session, user_id: str, typed, *, now: datetime | None = None) -> s
     step = totp.matching_step(row.secret, typed, now=at)
     if step is not None and _use_step(db, row.id, step):
         return BY_APP
-    code = recovery_code(typed)
+    code = recovery_code(typed) if recovery else None
     if code is not None and _use_recovery_code(db, user_id, code, when):
         return BY_RECOVERY_CODE
     until = _count_miss(db, row.id, when)
