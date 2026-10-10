@@ -50,7 +50,9 @@ set PA_BASE_URL=http://127.0.0.1:8000
 Then open **http://localhost:8100**:
 
 * **Administrator** -> sign in with your **PhishAwareness** operator/admin login
-  (the portal verifies it against PhishAwareness and wires the connection).
+  and the code your authenticator app shows (the portal verifies both against
+  PhishAwareness and wires the connection). Two-step sign-in is set up in the
+  PhishAwareness console, at your first sign-in there - do that first.
 * **Employee** -> "Create account" and start training.
 
 `Start-PhishAwareness.bat` in the project root starts everything (API, web,

@@ -42,7 +42,7 @@ tool and never touches lure generation, delivery, or credential capture.
 | Runtime | FastAPI + Uvicorn, port **8100** | Separate process from PhishAwareness |
 | Storage | SQLAlchemy 2.0 + SQLite (`portal.db`) | Its **own** DB; no shared tables |
 | Employee auth | Native accounts, PBKDF2 (200k rounds); server-side sessions (httpOnly cookie + session-bound CSRF, 30 min idle / 8 h) | Roster-only sign-up with an emailed link |
-| Admin auth | **Delegated** to PhishAwareness `/auth/verify` | Admins reuse their PA login; it starts a portal admin session there (never a console one), whose token the portal keeps encrypted and re-checks at most once a minute |
+| Admin auth | **Delegated** to PhishAwareness `/auth/verify` (password + authenticator code, one call) | Admins reuse their PA login and two-step sign-in (set up in the console); it starts a portal admin session there (never a console one), whose token the portal keeps encrypted and re-checks at most once a minute |
 | PA client | `httpx`, per-tenant service token (header) | Section 7 |
 | Front end | Single-page app (vanilla JS), served by the portal | Employee + admin in one app, no build step |
 | Automation | Optional background sync loop (`PORTAL_AUTO_SYNC_SECONDS`) | Launcher sets 300s |
@@ -223,7 +223,10 @@ escalation fires.
   writes (floor, in-person mark, ensure) and reads only scores - all metadata.
 * **Auth separation.** Employees are the portal's own accounts (hashed with
   PBKDF2, never reversible); admins are verified against PhishAwareness on
-  login - the password is never persisted; the portal admin session's token
+  login - their password and the code of their authenticator app (or a
+  recovery code) in one call, with one answer whichever of them is wrong; an
+  account that has not set two-step sign-in up yet is told to do that in the
+  console first. Neither the password nor the code is ever persisted; the portal admin session's token
   that PhishAwareness hands back stays on this server (encrypted, never in the
   browser) so the portal can re-check and end it. Background automation
   authenticates separately with a narrowly-scoped, encrypted-at-rest service
@@ -257,7 +260,8 @@ escalation fires.
    GoPhish, and opens the console and the portal.
 2. In the **console** (`:5173`): create the demo org and sign in.
 3. In the **portal** (`:8100`) -> **Administrator**: sign in with the same
-   operator email/password. This wires which PhishAwareness backend/tenant
+   operator email/password and the code your authenticator app shows (the
+   console asked you to set that up at your first sign-in). This wires which PhishAwareness backend/tenant
    the portal points at. In PhishAwareness -> Manage -> Integration,
    generate a **Portal service token** and paste it into the portal's
    Settings screen - this is what background automation actually

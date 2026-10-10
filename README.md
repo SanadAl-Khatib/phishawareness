@@ -118,7 +118,13 @@ tree instead:
 
 ## API (v1)
 
-Auth: `POST /api/v1/auth/login` (OAuth2 password form; `username` = email) starts a
+Auth: a sign-in has **two steps**. `POST /api/v1/auth/login` (OAuth2 password
+form; `username` = email) signs nobody in - it answers what comes next: the
+code from the person's authenticator app (`POST /auth/login/code`; a recovery
+code works too) or, for an account without an authenticator, setting two-step
+sign-in up (`POST /auth/totp/start`, then `/auth/totp/confirm`, which also
+shows the ten recovery codes once). The unfinished sign-in travels in two
+cookies of its own and lasts minutes. The second step starts a
 **server-side session**: its random token lives only in an httpOnly cookie
 (`__Host-` prefixed in production) and the server keeps only a keyed hash of it.
 It ends after 30 minutes without a request, 8 hours after sign-in, on
@@ -128,13 +134,17 @@ account's password or access changes - a 401 then says why
 `X-CSRF-Token` value bound to that session. Scripts use **service tokens**
 (per organisation, scoped, shown once, 1-year default - see
 `docs/GoPhish_Integration.md` section 4). The portal's admin sign-in uses
-`POST /auth/verify` (a portal admin session, never a console one). All
+`POST /auth/verify` - password and code in one call (a portal admin session,
+never a console one). A signed-in person changes their own two-step sign-in
+under `/auth/two-step`, and an administrator resets a lost one with
+`POST /tenants/{t}/manage/users/{id}/reset-two-step`; both want a fresh code
+of the acting person's own authenticator (see `docs/Administration.md`). All
 `/tenants/{id}/...` routes are session + RBAC + tenant-scoped; the two public
 ingestion endpoints are secret-gated.
 
 | Group | Representative endpoints |
 |---|---|
-| Auth | `POST /auth/login` - `POST /auth/logout` - `GET /auth/session` - `POST /auth/session/keepalive` - `POST /auth/verify` (portal) |
+| Auth | `POST /auth/login` - `/auth/login/{state-code-cancel}` - `/auth/totp/{start-confirm}` - `POST /auth/logout` - `GET /auth/session` - `POST /auth/session/keepalive` - `/auth/two-step` (+ `/recovery-codes`, `/replace/{start-confirm}`) - `POST /auth/verify` (portal) |
 | Dashboards (read) | `GET /tenants/{t}/dashboard/{summary-departments-campaigns-employees-employees/{id}-trend}` |
 | Management | `/tenants/{t}/manage/{campaigns-employees-users}` - CSV import/export - `/settings` |
 | Directory sync | `/tenants/{t}/manage/integration/directory/{entra-ldap}` - test - preview - import |

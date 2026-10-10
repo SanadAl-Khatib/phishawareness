@@ -25,9 +25,9 @@ in with regression tests (`backend/app/tests/test_security.py`,
 
 | Actor | How they authenticate | Can reach |
 |---|---|---|
-| Console user (org_admin / operator / dept_viewer) | PhishAwareness sign-in -> server-side session (httpOnly cookie) | Their **own tenant** only (super_admin excepted) |
+| Console user (org_admin / operator / dept_viewer) | PhishAwareness sign-in in two steps - the password, then a code from the person's authenticator app (or a recovery code) -> server-side session (httpOnly cookie) | Their **own tenant** only (super_admin excepted) |
 | Portal employee | Native portal account (PBKDF2) with a server-side session: httpOnly cookie + session-bound CSRF, 30 min idle / 8 h, revocable | Their own training only |
-| Portal admin | **Delegated**: the portal server checks the password at the backend's `/auth/verify`, which starts a separate portal admin session; the portal keeps its token server-side (encrypted, never in the browser), re-checks it at most once a minute (ended there -> ended here; role and organisation from the answer, which must be about the same account) and refuses after 5 minutes without an answer; the token goes only to the PhishAwareness the session came from | The single connected org |
+| Portal admin | **Delegated**: the portal server checks the password and the authenticator's code (one call, one answer whichever is wrong) at the backend's `/auth/verify`, which starts a separate portal admin session; the portal keeps its token server-side (encrypted, never in the browser), re-checks it at most once a minute (ended there -> ended here; role and organisation from the answer, which must be about the same account) and refuses after 5 minutes without an answer; the token goes only to the PhishAwareness the session came from | The single connected org |
 | An organisation's scripts | Service token (`Authorization: Bearer pa_svc_...`) - per organisation, scoped, revocable | Only the endpoints of its scopes, for its own organisation |
 | GoPhish server | HMAC-signed webhook | Post event *metadata* for one tenant |
 | Landing page beacon | Shared ingest token | Post event *metadata* for one tenant |
@@ -79,6 +79,47 @@ endpoints actively reject credential-shaped fields.
   minute per caller address, on a count of their own - so made-up tokens or
   organisations cost no database read each beyond that, and a busy portal
   address never stops a real organisation's proof.
+- **Two-step sign-in (Phase 6b):** every console account signs in with its
+  password **and** a time-based one-time code from an authenticator app (TOTP,
+  RFC 6238: SHA-1, 6 digits, 30 s, one step either side; standard library,
+  pinned on the RFCs' test vectors) - there is no account without it and no
+  switch to turn it off. The password signs nobody in: `/auth/login` starts
+  an *unfinished* sign-in that opens nothing, kept in two cookies of its own
+  (`pa_pending` httpOnly + `pa_pending_csrf`; SameSite=Strict, `__Host-`
+  prefixed in production) - never the session's, so a sign-in begun in one
+  tab leaves the session another tab uses alone. It lasts 5 minutes (30 while
+  two-step sign-in is being set up) and gets 5 tries; the code completes it
+  into a session with a **new** token (no fixation; the newest sign-in wins).
+  An account without an authenticator sets one up at its first sign-in: the
+  key - shown as a QR code that the page draws from rows of modules (no
+  image, so any CSP allows it) and as text - belongs to that one sign-in and
+  counts only once a code made from it is confirmed. Then ten **recovery
+  codes** are shown once (80 random bits each, only their SHA-256 kept, each
+  works once; using one is audited and emailed to the account). The key is
+  stored Fernet-encrypted and takes part in key rotation. Each code is
+  accepted **once** (one conditional UPDATE on the last used time step - of
+  two requests with the same code exactly one wins, on SQLite and Postgres).
+  Ten wrong codes within 15 minutes pause the account's code checks for 15
+  minutes: a right code is then not even looked at; the password step and
+  running sessions are untouched, and the answer says until when. A person
+  changing their own two-step sign-in (new recovery codes, another
+  authenticator app) and an administrator **resetting** someone's lost one
+  (org admin -> operators and department viewers; super admin -> org admins;
+  nobody themselves) must each send a fresh code of their OWN authenticator -
+  a step-up: a session alone, left open or stolen, changes nothing. A wrong
+  one is a 403 counted on that account, never an ended session. A reset ends
+  every sign-in of the account, is audited and emailed to it; the super
+  administrator's own is reset on the server
+  (`python -m app.admin_recovery --reset-two-step`). Replacing the
+  authenticator ends the account's other sign-ins. A **password reset keeps
+  two-step sign-in** - control of the mailbox alone is not a takeover. The
+  portal's admin sign-in sends password and code in one `/auth/verify` call
+  and gets one answer whichever is wrong (a wrong code is counted on the
+  account as at the console). The upgrade that introduced all this ended
+  every running sign-in. In the console the second step never reads as "you
+  were signed out", a refused code says how many tries are left or until when
+  the account is paused, and the recovery codes must be acknowledged before
+  the console opens.
 - **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
   (`portal/app/sessions.py`): employees and administrators each get an httpOnly
   session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,
@@ -172,6 +213,10 @@ endpoints actively reject credential-shaped fields.
 - **No JWTs any more:** the console moved to server-side sessions in Phase 6a-1,
   the portal in Phase 6a-2; an old token - even one correctly signed - opens
   nothing, and PyJWT is no longer a dependency.
+- **Two-step sign-in for every console account and for the portal's
+  administrators** (Phase 6b; §3): an authenticator app's code after the
+  password, recovery codes, replay protection, a lock on repeated wrong
+  codes, and a step-up code before a reset or a change of one's own.
 - The portal now has a **production secret fail-fast** (mirrors the backend):
   it refuses to start under `PORTAL_ENV=production` on the dev secret.
 - Added a **per-IP rate limiter on the portal auth endpoints** (register / login
@@ -238,6 +283,18 @@ endpoints actively reject credential-shaped fields.
   skips) TLS against its own GoPhish server independently, so one tenant's
   self-signed cert can't force every other tenant sharing this deployment to
   also disable verification.
+- **Two-step sign-in - what remains.** (1) Until an account has set it up,
+  its password alone can set it up - inherent in enrolling at the first
+  sign-in; the Users table shows who has not yet, and invitation links expire.
+  (2) The first step tells whether the password was right (it goes on to the
+  code); what that is worth is limited by the second step - five tries per
+  sign-in, a pause after ten wrong codes - and by the sign-in rate limit.
+  (3) Recovery codes are kept as plain SHA-256 hashes: 80 random bits each
+  are not guessable, and without a pepper a key rotation locks nobody out.
+  (4) A one-time code can be relayed by a live look-alike page; sign-in that
+  resists that (passkeys) is out of scope - the product's training covers
+  the look-alike page itself. (5) Portal *employees* still sign in with a
+  password alone until Phase 6c.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the

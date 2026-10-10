@@ -34,6 +34,63 @@ created. Credential-like columns are rejected.
 | Manage users | Yes | Yes | - | - |
 | Export CSV | Yes | Yes | Yes | Yes (own dept) |
 
+## Two-step sign-in
+
+Every console account signs in with its password **and** a 6-digit code from
+an authenticator app (any app that does time-based codes - Google
+Authenticator, Microsoft Authenticator, Aegis, a password manager). There is
+no account without it, and no setting to turn it off.
+
+**First sign-in.** After the password, an account that has no authenticator
+yet is taken through setting one up: scan the QR code (or type the key shown
+under it), then type the code the app shows. The console then lists **ten
+recovery codes** - once. Copy or download them and keep them away from the
+phone; each one signs you in a single time when the app is not at hand ("Use
+a recovery code" at the code step). You have 30 minutes for this; the
+password's own step leaves 5 minutes for the code.
+
+**Every sign-in after that:** password, then the app's current code. Each
+code works once - if you are asked again within the same half minute, wait
+for the next code. Five wrong codes end that sign-in (start again with the
+password); ten wrong codes within 15 minutes pause code checks for the
+account for 15 minutes - the screen says until when. Sign-ins that are
+already running are not affected.
+
+**Your own account** (header -> **Account**):
+
+| You want to | Do this | You need |
+|---|---|---|
+| See how many recovery codes are left | Open **Account** | - |
+| Get ten new recovery codes (the old ones stop working) | **Make new recovery codes** | The app's current code |
+| Move to a new phone / another app | **Change authenticator app**, scan the new QR code, type the NEW app's code | The old app's code - or a recovery code if the old phone is gone |
+
+Changing the app ends the account's other sign-ins and replaces the recovery
+codes. Every such change - and every sign-in made with a recovery code - is
+written to the audit log and emailed to the account.
+
+**Someone lost the phone AND the recovery codes.** An administrator resets
+their two-step sign-in: **Manage -> Users**, the row's **Reset two-step
+sign-in**. The "Two-step sign-in" column shows who has it set up.
+
+| Who is locked out | Who resets |
+|---|---|
+| Operator, department viewer | An organisation administrator (or the super administrator) |
+| Organisation administrator | The super administrator |
+| Super administrator | On the server: `python -m app.admin_recovery --reset-two-step` (add `--email ADDRESS` when there are several) |
+
+The dialog asks for a code from **your own** authenticator app - proof that
+it is you, now, and not a console left open. A wrong code there is counted on
+your account like any other; it never signs you out. Nobody resets their own.
+The reset removes the person's authenticator and recovery codes, signs them
+out everywhere, is written to the audit log and emailed to them; at their
+next sign-in they set two-step sign-in up again. A **password reset does not
+touch two-step sign-in** - whoever controls the mailbox still needs the
+phone.
+
+The portal's **Administrator** sign-in asks for the same code next to the
+password (set two-step sign-in up in the console first). Portal employees
+get two-step sign-in in a later phase.
+
 ## CSV export
 
 The **⬇ Export** button (and `GET /api/v1/tenants/{tid}/manage/export/employees.csv`)
