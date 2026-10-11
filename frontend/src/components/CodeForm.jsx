@@ -1,11 +1,13 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { focusIsStill } from "../hooks.js";
-import { refusalText } from "../twoStep.js";
+import { looksLikeAppCode, refusalText } from "../twoStep.js";
 
 // A form that asks for one code of two-step sign-in before something is
 // changed (Phase 6b): the "step-up" of a signed-in person's own changes
 // (TwoStepPanel). `work(code)` makes the change - it throws an ApiError when
-// refused: that is said here, and a wrong code is emptied for the next one.
+// refused: that is said here, and a wrong code is emptied for the next one -
+// but a recovery code (typed where `any` kind is taken) stays to be corrected
+// and is refused in its own words, as at the sign-in (review FX3).
 // `any`: the field takes a recovery code as well as the app's code (letter
 // keys, nothing offered by the browser). `said`: a refusal to open with.
 // `children` come above the field (the new app's key). The focus starts in
@@ -30,8 +32,9 @@ export default function CodeForm({ title, intro, label, hint = "", any = false, 
     } catch (ex) {
       // (a 401 has already signed the console out, saying why - api.js)
       setBusy(false);
-      setErr(refusalText(ex));
-      if (ex.code === "wrong_code") setCode("");       // each code works once: the next try is a new one
+      const recovery = any && !looksLikeAppCode(code);
+      setErr(refusalText(ex, { recovery }));
+      if (ex.code === "wrong_code" && !recovery) setCode("");    // an app code works once: the next try is a new one
       if (focusIsStill(from)) field.current?.focus();
     }
   }

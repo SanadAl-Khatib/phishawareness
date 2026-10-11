@@ -401,6 +401,25 @@ describe("another authenticator app", () => {
     expect(formOf(WHAT)).toBeInTheDocument();
   });
 
+  test("a wrong RECOVERY code is said in its own words and stays to be corrected (review FX3)", async () => {
+    const { user, form } = await opened(WHAT, { [START]: wrong });
+    const field = within(form).getByLabelText(EITHER_CODE);
+    await user.type(field, "abcd-efgh-jklm-npqx");
+    await user.click(within(form).getByRole("button", { name: "Continue" }));
+    await saysIn(form, "That recovery code is not right - check it and type it again.");
+    expect(field).toHaveValue("abcd-efgh-jklm-npqx");           // sixteen characters: one typo to mend, not all again
+    expect(field).toHaveFocus();
+  });
+
+  test("where only the app's code is taken, six letters are still answered as an app code", async () => {
+    const { user, form } = await opened("Make new recovery codes", { [RENEW]: wrong });
+    const field = within(form).getByLabelText(APP_CODE);
+    await user.type(field, "abcdef");
+    await user.click(within(form).getByRole("button", { name: "Make new codes" }));
+    await saysIn(form, WRONG);
+    expect(field).toHaveValue("");
+  });
+
   test("an answer that is not a key reads as a sentence", async () => {
     const { user, form } = await opened(WHAT, { [START]: { body: { secret: "JBSW" } } });
     await user.type(within(form).getByLabelText(EITHER_CODE), "123456");

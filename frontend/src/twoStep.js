@@ -3,6 +3,11 @@ import { localTime } from "./time.js";
 
 const WRONG_RECOVERY_CODE = "That recovery code is not right - check it and type it again.";
 
+// Is what was typed an authenticator app's code - six digits (any script's,
+// spaces aside), as the server tells the two kinds apart? Anything else typed
+// where either kind is taken is a recovery code.
+export const looksLikeAppCode = (typed) => /^\p{Nd}{6}$/u.test(typed.replace(/\s/g, ""));
+
 // The sentence for a refused code (api.js ApiError with the backend's
 // StepRefusedOut): the server's own, plus what the page knows - how many
 // tries this sign-in still has, or from when (local time) a locked account's

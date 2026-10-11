@@ -3,7 +3,7 @@
 import { describe, expect, test } from "vitest";
 import { ApiError } from "./api.js";
 import { localTime } from "./time.js";
-import { codesLeftText, finishBy, refusalText } from "./twoStep.js";
+import { codesLeftText, finishBy, looksLikeAppCode, refusalText } from "./twoStep.js";
 
 const WRONG = "That code is not right. Type the code your authenticator app shows now.";
 const LOCKED = "Too many wrong codes for this account - codes are not checked again for a few minutes.";
@@ -53,6 +53,17 @@ describe("a refused code", () => {
     expect(refusalText(e)).toBe(e.message);
     expect(refusalText(e, { recovery: true })).toBe(e.message);
   });
+});
+
+describe("which kind of code was typed (review FX3)", () => {
+  test.each([["123456"], ["123 456"], [" 1 2 3 4 5 6 "], ["١٢٣٤٥٦"]])("%s is an authenticator app's code", (typed) => {
+    expect(looksLikeAppCode(typed)).toBe(true);
+  });
+
+  test.each([["12345"], ["1234567"], ["12345a"], ["abcdef"], ["ABCD-EFGH-JKLM-NPQR"], ["123-456"], [""], ["   "]])(
+    "'%s' is not - where either kind is taken, it is a recovery code", (typed) => {
+      expect(looksLikeAppCode(typed)).toBe(false);
+    });
 });
 
 describe("until when a sign-in can be finished", () => {
