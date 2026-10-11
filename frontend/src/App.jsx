@@ -69,6 +69,13 @@ export default function App({ initialLink = null }) {
   const [notice, setNotice] = useState("");
   // this sign-in was made with a recovery code: how many the account has left (said once)
   const [codesLeft, setCodesLeft] = useState(null);
+  // The Account view holds the page while new recovery codes are on screen
+  // or a change is on its way (TwoStepPanel): the earlier codes no longer
+  // work and the new ones are shown once - another view or organisation
+  // opens only afterwards, and the panel says why (review FX2). Signing out
+  // stays possible.
+  const [held, setHeld] = useState(false);
+  const [heldAsks, setHeldAsks] = useState(0);
   const latestOrgs = useLatest();
   const shownLink = useRef(link);     // the link page on screen now (read after an await)
   shownLink.current = link;
@@ -323,8 +330,15 @@ export default function App({ initialLink = null }) {
   // minute on): shown until then, the number never promises more (FX13)
   const minutesShown = Math.max(0, Math.floor((leftMs - POLL_MS) / 60_000));
 
+  // another view or organisation: not while the Account view holds the page
+  function unlessHeld(go) {
+    if (held) setHeldAsks((n) => n + 1);
+    else go();
+  }
   const tabButton = (id, label) => (
-    <button className={`tab ${view === id ? "active" : ""}`} onClick={() => setTab(id)}>{label}</button>
+    <button className={`tab ${view === id ? "active" : ""}`} onClick={() => unlessHeld(() => setTab(id))}>
+      {label}
+    </button>
   );
   return (
     <>
@@ -364,7 +378,9 @@ export default function App({ initialLink = null }) {
               {/* aria-disabled, not disabled: it is disabled right after use, while focused */}
               <button className="btn btn-xs" aria-label="Open organisation"
                       aria-disabled={!choice || choice === (org ? org.id : "") || undefined}
-                      onClick={() => { if (choice && choice !== (org ? org.id : "")) pick(choice); }}>
+                      onClick={() => {
+                        if (choice && choice !== (org ? org.id : "")) unlessHeld(() => pick(choice));
+                      }}>
                 Open</button>
               <span className="sr-only" aria-live="polite">{org ? `Showing ${org.name}` : ""}</span>
             </div>
@@ -421,7 +437,7 @@ export default function App({ initialLink = null }) {
               </>
             )}
           </div>
-          {view === "account" && <TwoStepPanel email={session.email} />}
+          {view === "account" && <TwoStepPanel email={session.email} onHold={setHeld} asked={heldAsks} />}
           {view === "organisations" && isSuper && (
             <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
                            sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />

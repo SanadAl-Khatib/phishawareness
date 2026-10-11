@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 // Stale-response guard (audit M9). Call it when a request starts; the
 // function it returns tells whether that request is still the latest one
@@ -16,6 +16,23 @@ export function useLatest() {
     const mine = ++seq.current;
     return () => alive.current && mine === seq.current;
   }, []);
+}
+
+// What a live region says. A region whose text does not change is not
+// announced - so the same sentence said twice would be heard once: the
+// region is emptied and filled a moment later (review A7). `say("")` empties
+// it.
+const SAY_AFTER_MS = 100;
+export function useSaid() {
+  const [text, setText] = useState("");
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const say = useCallback((next) => {
+    clearTimeout(timer.current);
+    setText("");
+    timer.current = setTimeout(() => setText(next), SAY_AFTER_MS);
+  }, []);
+  return [text, say];
 }
 
 // After a request, move the focus only if the person has not moved it

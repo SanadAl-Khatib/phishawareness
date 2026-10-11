@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getTwoStep, renewRecoveryCodes, replaceConfirm, replaceStart } from "../api.js";
-import { useLatest } from "../hooks.js";
+import { useLatest, useSaid } from "../hooks.js";
 import { codesLeftText } from "../twoStep.js";
 import CodeForm from "./CodeForm.jsx";
 import RecoveryCodes from "./RecoveryCodes.jsx";
@@ -14,11 +14,19 @@ import TwoStepKey from "./TwoStepKey.jsx";
 // it - the old app and the old recovery codes are gone, every other sign-in
 // of the account ends. Every change is behind a code (CodeForm): a session
 // alone - left open, or stolen - changes nothing. One change at a time.
+// While a change is on its way, and while new recovery codes are on screen,
+// the panel HOLDS the page (`onHold(true)`): the earlier codes stopped
+// working when the server answered and the new ones are shown this once, so
+// leaving now would throw them away (review FX2). `asked` counts how often
+// something else was asked for meanwhile - each time the panel says why not.
 const RENEWED = "Your new recovery codes are in use - the earlier ones no longer work.";
 const REPLACED = "Your new authenticator app is in use - the old one and the earlier recovery codes no longer "
   + "work. Your other sign-ins were ended.";
+const SAVE_FIRST = "Save your new recovery codes first - they are shown only this once. Then choose "
+  + "\"I have saved them\".";
+const WAIT = "Your two-step sign-in is being changed - wait for the answer.";
 
-export default function TwoStepPanel({ email }) {
+export default function TwoStepPanel({ email, onHold, asked = 0 }) {
   const [left, setLeft] = useState(null);       // recovery codes left; null: not known (yet)
   const [loadErr, setLoadErr] = useState("");
   const [view, setView] = useState("idle");     // idle | renew | replace | new-app | codes
@@ -26,6 +34,8 @@ export default function TwoStepPanel({ email }) {
   const [codes, setCodes] = useState(null);     // {list, then}: new recovery codes - and what to say once saved
   const [why, setWhy] = useState("");           // why "replace" asks for its first code again
   const [said, setSaid] = useState("");         // what was changed
+  const [working, setWorking] = useState(false);     // a change is on its way
+  const [held, sayHeld] = useSaid();            // why nothing else opens right now
   const latest = useLatest();
   const message = useRef(null);
   const codesTitle = useRef(null);
@@ -51,6 +61,28 @@ export default function TwoStepPanel({ email }) {
   }, [latest]);
   useEffect(() => { load(); }, [load]);
 
+  // the page is held while a change is on its way or its codes are unsaved
+  const holding = working ? WAIT : view === "codes" ? SAVE_FIRST : "";
+  useEffect(() => {
+    onHold?.(!!holding);
+    sayHeld("");                    // what was said about the last hold is over
+  }, [holding, onHold, sayHeld]);
+  useEffect(() => () => onHold?.(false), [onHold]);
+  const holdingNow = useRef(holding);
+  holdingNow.current = holding;
+  useEffect(() => {
+    sayHeld(holdingNow.current);
+  }, [asked, sayHeld]);
+  // a change: the page is held until its answer has been taken in
+  async function during(change) {
+    setWorking(true);
+    try {
+      return await change();
+    } finally {
+      setWorking(false);
+    }
+  }
+
   function open(next) {
     setSaid("");
     setWhy("");
@@ -75,12 +107,12 @@ export default function TwoStepPanel({ email }) {
     load();
   }
 
-  const renew = async (code) => show(await renewRecoveryCodes(code), RENEWED);
-  async function start(code) {
+  const renew = (code) => during(async () => show(await renewRecoveryCodes(code), RENEWED));
+  const start = (code) => during(async () => {
     setKey(await replaceStart(code));
     setView("new-app");
-  }
-  async function confirm(code) {
+  });
+  const confirm = (code) => during(async () => {
     let list;
     try {
       list = await replaceConfirm(code);
@@ -94,15 +126,15 @@ export default function TwoStepPanel({ email }) {
       return;
     }
     show(list, REPLACED);
-  }
+  });
 
   return (
     <div className="panel fade-in">
       <div className="panel-head"><h2>Two-step sign-in</h2></div>
       {/* live regions present from the start: what appears in them is announced */}
       <div role="status" ref={message} tabIndex={-1} className={said ? "banner banner-ok" : undefined}>{said}</div>
-      <div role="alert" className={loadErr ? "banner banner-error" : undefined}>
-        {loadErr && `Could not check your recovery codes: ${loadErr}`}
+      <div role="alert" className={held || loadErr ? "banner banner-error" : undefined}>
+        {held || (loadErr && `Could not check your recovery codes: ${loadErr}`)}
       </div>
       <div className="panel-body two-step">
         <p>
