@@ -137,6 +137,8 @@ describe("new recovery codes", () => {
     const { server, form } = await opened(WHAT);
     const field = within(form).getByLabelText(APP_CODE);
     expect(field).toHaveFocus();
+    // what the change does is read with the field (review FX5)
+    expect(field).toHaveAccessibleDescription(/^New codes replace the ones you have now - those stop working\.\s*$/);
     expect(field).toBeRequired();
     expect(field).toHaveAttribute("autocomplete", "one-time-code");
     expect(field).toHaveAttribute("inputmode", "numeric");
@@ -347,7 +349,7 @@ describe("another authenticator app", () => {
     expect(field).not.toHaveAttribute("inputmode");
     expect(field).toHaveAttribute("maxlength", "64");
     expect(field).toHaveAccessibleDescription(
-      /^Without the old phone, type one of your recovery codes - it is used up\.\s*$/);
+      /^First show that it is you\. Your current app keeps working until the new one is set up\. Without the old phone, type one of your recovery codes - it is used up\.\s*$/);
     expect(within(form).getByText("First show that it is you. Your current app keeps working until the new "
                                   + "one is set up.")).toBeInTheDocument();
     expect(within(form).getAllByRole("button").map((b) => b.textContent)).toEqual(["Continue", "Cancel"]);
@@ -363,7 +365,10 @@ describe("another authenticator app", () => {
     expect(within(form).getByText("In the new app, add an account and scan this QR code. Your current app "
                                   + "keeps working until you finish.")).toBeInTheDocument();
     const field = within(form).getByLabelText(NEW_CODE);
-    expect(field).toHaveFocus();
+    // the key comes before the field: the form opens on its heading, not past the key (review FX5)
+    expect(within(form).getByRole("heading", { level: 3, name: ADD })).toHaveFocus();
+    expect(field).toHaveAccessibleDescription(
+      /^In the new app, add an account and scan this QR code\. Your current app keeps working until you finish\.\s*$/);
     expect(field).toHaveValue("");                                          // not the first step's code
     expect(field).toHaveAttribute("autocomplete", "one-time-code");
     expect(field).toHaveAttribute("inputmode", "numeric");

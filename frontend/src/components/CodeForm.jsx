@@ -11,15 +11,21 @@ import { looksLikeAppCode, refusalText } from "../twoStep.js";
 // `any`: the field takes a recovery code as well as the app's code (letter
 // keys, nothing offered by the browser). `said`: a refusal to open with.
 // `children` come above the field (the new app's key). The focus starts in
-// the field; `onCancel` is not heard while a code is being checked.
+// the field, which is described by the intro (what the change does) - or,
+// when there are `children` to take in first, on the form's heading: in the
+// field a screen reader would have passed them by (review FX5). After a
+// refusal it goes to the field. `onCancel` is not heard while a code is
+// being checked.
 export default function CodeForm({ title, intro, label, hint = "", any = false, submit, busyWith, work,
                                    onCancel, said = "", children }) {
   const [code, setCode] = useState("");
   const [err, setErr] = useState(said);
   const [busy, setBusy] = useState(false);
   const field = useRef(null);
+  const heading = useRef(null);
   const id = useId();
-  useEffect(() => { field.current?.focus(); }, []);
+  const opensOnHeading = useRef(!!children);
+  useEffect(() => { (opensOnHeading.current ? heading : field).current?.focus(); }, []);
 
   async function onSubmit(e) {
     e.preventDefault();
@@ -42,8 +48,8 @@ export default function CodeForm({ title, intro, label, hint = "", any = false, 
   const waiting = busy || undefined;
   return (
     <form className="code-form" aria-labelledby={`${id}-title`} onSubmit={onSubmit}>
-      <h3 id={`${id}-title`}>{title}</h3>
-      <p>{intro}</p>
+      <h3 id={`${id}-title`} ref={heading} tabIndex={-1}>{title}</h3>
+      <p id={`${id}-intro`}>{intro}</p>
       {children}
       <div className="field">
         <label htmlFor={`${id}-code`}>{label}</label>
@@ -58,7 +64,7 @@ export default function CodeForm({ title, intro, label, hint = "", any = false, 
           {...(any
             ? { autoComplete: "off", autoCapitalize: "characters", spellCheck: false }
             : { autoComplete: "one-time-code", inputMode: "numeric" })}
-          aria-describedby={hint ? `${id}-hint ${id}-err` : `${id}-err`}
+          aria-describedby={hint ? `${id}-intro ${id}-hint ${id}-err` : `${id}-intro ${id}-err`}
         />
         {hint && <div id={`${id}-hint`} className="field-hint">{hint}</div>}
       </div>
