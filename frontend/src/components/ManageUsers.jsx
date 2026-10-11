@@ -290,7 +290,7 @@ export default function ManageUsers({ tenantId, currentEmail, role }) {
         )}
       </div>
       {resetting && (
-        <ResetTwoStep tenantId={tenantId} user={resetting} onDone={resetDone}
+        <ResetTwoStep key={resetting.id} tenantId={tenantId} user={resetting} onDone={resetDone}
                       onCancel={() => setResetting(null)} />
       )}
     </div>

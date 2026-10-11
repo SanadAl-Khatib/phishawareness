@@ -4,7 +4,7 @@
 import React, { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import Dialog from "./Dialog.jsx";
 
 function Page({ onCancel = () => {}, onOutside = () => {}, children }) {
@@ -136,4 +136,122 @@ test("works as main.jsx renders it (StrictMode): the focus ends inside", async (
   expect(screen.getByLabelText("Code")).toHaveFocus();
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(screen.getByRole("button", { name: "Open" })).toHaveFocus();
+});
+
+// Review FX1 (R1 + A1 + R3): a dialog is modal for the whole console - not only for the panel it was opened from.
+describe("in the console's shell", () => {
+  // As App renders it: a shell with a header, and the opener deep inside an animated panel.
+  function Shell({ onCancel = () => {}, children }) {
+    return (
+      <div className="shell">
+        <header><button>Sign out</button></header>
+        <main><div className="panel fade-in"><Page onCancel={onCancel}>{children}</Page></div></main>
+        <aside inert="">Drawer</aside>
+      </div>
+    );
+  }
+  async function inShell(props) {
+    const user = userEvent.setup();
+    const view = render(<Shell {...props} />);
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    const shell = view.container.querySelector(".shell");
+    return { user, shell, dialog: screen.getByRole("dialog") };
+  }
+  const outside = () => { document.activeElement?.blur(); return document.body; };
+
+  test("it sits at the top of the shell: no animated or transformed panel can shrink its backdrop", async () => {
+    const { shell, dialog } = await inShell();
+    const scrim = dialog.closest(".modal-scrim");
+    expect(scrim.parentElement).toBe(shell);
+    expect(scrim.closest(".fade-in")).toBeNull();
+    expect(scrim.closest(".panel")).toBeNull();
+  });
+
+  test("while it is open the rest of the shell is inert - and comes back as it was", async () => {
+    const { shell, dialog } = await inShell();
+    const [header, main, drawer] = [shell.querySelector("header"), shell.querySelector("main"), shell.querySelector("aside")];
+    expect(header).toHaveAttribute("inert");
+    expect(main).toHaveAttribute("inert");
+    expect(dialog.closest(".modal-scrim")).not.toHaveAttribute("inert");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(header).not.toHaveAttribute("inert");
+    expect(main).not.toHaveAttribute("inert");
+    expect(drawer).toHaveAttribute("inert");                 // it was inert before: not this dialog's to undo
+    expect(screen.getByRole("button", { name: "Open" })).toHaveFocus();     // and the focus is back (after the inert went)
+  });
+
+  test("Escape cancels wherever the focus is (a click on the backdrop leaves it on the page)", async () => {
+    const onCancel = vi.fn();
+    await inShell({ onCancel });
+    expect(fireEvent.keyDown(outside(), { key: "Escape" })).toBe(false);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fireEvent.keyDown(outside(), { key: "Escape" })).toBe(true);      // closed: it listens no more
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  test("a browser that does not focus a clicked button (Safari): still at the top of the shell", () => {
+    const view = render(<Shell />);
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));          // the focus stays on the page
+    expect(document.body).not.toBe(screen.getByRole("dialog").closest(".modal-scrim").parentElement);
+    expect(screen.getByRole("dialog").closest(".modal-scrim").parentElement).toBe(view.container.querySelector(".shell"));
+  });
+
+  test("anything given a place in the Tab order is a stop too", async () => {
+    const { dialog } = await inShell({ children: <><input aria-label="Code" /><div tabIndex={0}>More</div><div tabIndex={-1}>Not a stop</div></> });
+    const last = screen.getByText("More");
+    last.focus();
+    expect(fireEvent.keyDown(dialog, { key: "Tab" })).toBe(false);
+    expect(screen.getByLabelText("Code")).toHaveFocus();
+    expect(fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(last).toHaveFocus();
+  });
+
+  test("Tab from outside the box comes in: forwards to the first stop, backwards to the last", async () => {
+    await inShell();
+    expect(fireEvent.keyDown(outside(), { key: "Tab" })).toBe(false);
+    expect(screen.getByLabelText("Code")).toHaveFocus();
+    expect(fireEvent.keyDown(outside(), { key: "Tab", shiftKey: true })).toBe(false);
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+
+  test("the box itself takes the focus when its text is clicked - and Shift+Tab from it stays inside", async () => {
+    const { dialog } = await inShell();
+    expect(dialog).toHaveAttribute("tabindex", "-1");
+    dialog.focus();
+    expect(dialog).toHaveFocus();
+    expect(fireEvent.keyDown(dialog, { key: "Tab" })).toBe(true);            // forwards: the browser's own move
+    expect(fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  });
+
+  test("a disabled button is no stop: Tab wraps at the last control that can take the focus", async () => {
+    const { dialog } = await inShell({ children: <><input aria-label="Code" /><button>Do it</button><button disabled>Later</button></> });
+    const last = screen.getByRole("button", { name: "Do it" });
+    last.focus();
+    expect(fireEvent.keyDown(dialog, { key: "Tab" })).toBe(false);
+    expect(screen.getByLabelText("Code")).toHaveFocus();
+    expect(fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(last).toHaveFocus();
+  });
+
+  test("the first control that can take the focus gets it - not a disabled one before it", async () => {
+    await inShell({ children: <><button disabled>Not yet</button><button>Yes</button></> });
+    expect(screen.getByRole("button", { name: "Yes" })).toHaveFocus();
+  });
+
+  test("under 'Still there?' (the shell made inert) its keys are not its own", async () => {
+    const onCancel = vi.fn();
+    const { shell } = await inShell({ onCancel });
+    shell.setAttribute("inert", "");                       // App does this while "Still there?" shows
+    expect(fireEvent.keyDown(outside(), { key: "Escape" })).toBe(true);
+    expect(fireEvent.keyDown(outside(), { key: "Tab" })).toBe(true);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  test("without a shell (a component on its own) it sits in the page's body", async () => {
+    const { dialog } = await opened();
+    expect(dialog.closest(".modal-scrim").parentElement).toBe(document.body);
+  });
 });

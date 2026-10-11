@@ -183,6 +183,16 @@ describe("resetting someone's two-step sign-in", () => {
     expect(within(screen.getByRole("dialog")).getByLabelText("Code from your own authenticator app")).toHaveValue("");
   });
 
+  test("the dialog is one account's: opened for another row it starts fresh (review FX1)", async () => {
+    const { user, field } = await resetting({}, "super_admin");
+    await user.type(field, "123456");
+    // (a real browser makes the table inert meanwhile; nothing typed for one account may reach another)
+    await user.click(await resetButton("other.admin@example.test"));
+    const other = screen.getByRole("dialog", { name: "Reset two-step sign-in for other.admin@example.test?" });
+    expect(within(other).getByLabelText("Code from your own authenticator app")).toHaveValue("");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
   test("so does Escape", async () => {
     const { server, dialog } = await resetting();
     fireEvent.keyDown(dialog, { key: "Escape" });
