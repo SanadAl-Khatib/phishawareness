@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getTwoStep, renewRecoveryCodes, replaceConfirm, replaceStart } from "../api.js";
 import { useLatest, useSaid } from "../hooks.js";
-import { codesLeftText } from "../twoStep.js";
+import { KEY_GONE, codesLeftText } from "../twoStep.js";
 import CodeForm from "./CodeForm.jsx";
 import RecoveryCodes from "./RecoveryCodes.jsx";
 import TwoStepKey from "./TwoStepKey.jsx";
@@ -125,7 +125,7 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
       // the key on screen is not the one waiting any more (the account began
       // this elsewhere too): the first step again, saying why
       setKey(null);
-      setWhy(ex.message);
+      setWhy(KEY_GONE);
       setView("replace");
       return;
     }

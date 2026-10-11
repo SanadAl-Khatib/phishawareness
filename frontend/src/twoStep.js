@@ -35,6 +35,17 @@ export function checkedAgain(until, now = new Date()) {
   return today ? localTime(until) : localDateTime(until);
 }
 
+// A key that is no longer the one waiting (the backend's 409 `no_secret`), in
+// the console's own words: the server's sentence speaks of showing the QR
+// code again - a control these screens do not have (review FX6). At the
+// set-up of a sign-in the new key is shown at once; in the Account view the
+// change starts again.
+export const KEY_CHANGED = "This key is no longer the one waiting - another sign-in to this account asked for a "
+  + "new one. Delete the entry you just added in the app, scan the QR code shown now, and type the code the "
+  + "app then shows.";
+export const KEY_GONE = "The key you scanned is no longer waiting - this change was begun again somewhere else. "
+  + "Delete the entry you just added in the app, then start again here.";
+
 // Until when (local time) an unfinished sign-in can be finished - the server
 // ends it then (the backend's SignInStep `expires_at`).
 export function finishBy(step) {

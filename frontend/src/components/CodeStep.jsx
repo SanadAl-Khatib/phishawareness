@@ -87,13 +87,15 @@ export default function CodeStep({ step, onSignedIn, onStartAgain, onCancel }) {
             {...(recovery
               ? { autoComplete: "off", autoCapitalize: "characters", spellCheck: false }
               : { autoComplete: "one-time-code", inputMode: "numeric" })}
-            aria-describedby={recovery ? "signin-code-hint signin-code-err" : "signin-code-err"}
+            aria-describedby={`${recovery ? "signin-code-hint " : ""}signin-code-err signin-code-deadline`}
           />
           {recovery && (
             <div id="signin-code-hint" className="field-hint">
               One of the codes you saved when you set up two-step sign-in. Each works once.
             </div>
           )}
+          {/* until when: with the field, where it is read out - not the card's last line (review FX6) */}
+          <div id="signin-code-deadline" className="field-hint">{finishBy(step)}</div>
         </div>
         <button className="primary-btn" disabled={!code.trim()} aria-disabled={waiting}>
           {busy ? <><span className="spinner" />Checking...</> : "Sign in"}
@@ -109,7 +111,6 @@ export default function CodeStep({ step, onSignedIn, onStartAgain, onCancel }) {
           {leaving ? "Leaving..." : "Use another account"}
         </button>
       </div>
-      <div className="note">{finishBy(step)}</div>
     </AuthCard>
   );
 }

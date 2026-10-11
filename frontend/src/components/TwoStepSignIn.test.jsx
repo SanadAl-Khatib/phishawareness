@@ -31,6 +31,11 @@ const TOO_MANY = "Too many wrong codes - sign in again with your password.";
 const ENDED = "This sign-in has ended - sign in again with your password.";
 const LOCKED = "Too many wrong codes for this account - codes are not checked again for a while.";
 const NO_SECRET = "There is nothing to confirm yet - show the QR code again and scan it first.";
+// until when - said where it is read out (review FX6): with the code field, or straight after the heading
+const FINISH = `Finish by ${localTime(EXPIRES)} - after that, sign in again with your password.`;
+const KEY_CHANGED = "This key is no longer the one waiting - another sign-in to this account asked for a "
+  + "new one. Delete the entry you just added in the app, scan the QR code shown now, and type the code the "
+  + "app then shows.";
 const wrong = (tries_left) => ({ status: 401, body: { detail: WRONG, code: "wrong_code", tries_left } });
 const startAgain = (detail) => ({ status: 401, body: { detail, code: "start_again" } });
 const TITLES = { code: "Enter your code", set_up: "Set up two-step sign-in" };
@@ -49,6 +54,9 @@ async function atSecondStep(next, routes = {}) {
 }
 const said = (role, text) => waitFor(() => expect(screen.getByRole(role).textContent).toBe(text));
 const codeField = () => screen.getByLabelText("Code from your authenticator app");
+// what describes a field: the text of the elements it points at, in that order (an empty one says nothing)
+const describedBy = (field) => field.getAttribute("aria-describedby").split(" ")
+  .map((id) => document.getElementById(id).textContent).filter(Boolean).join(" ");
 
 describe("the code step", () => {
   test("a right password signs nobody in: the code comes next - for whom, and until when", async () => {
@@ -60,8 +68,8 @@ describe("the code step", () => {
     expect(codeField()).toHaveAttribute("inputmode", "numeric");
     expect(codeField()).toBeRequired();
     expect(codeField()).toHaveAttribute("maxlength", "64");            // the server takes no more
-    expect(screen.getByText(`Finish by ${localTime(EXPIRES)} - after that, sign in again with your password.`))
-      .toBeInTheDocument();
+    expect(describedBy(codeField())).toBe(FINISH);
+    expect(screen.getByText(FINISH)).toHaveClass("field-hint");
     expect(screen.queryByLabelText("Password")).toBeNull();
     expect(screen.getByRole("alert")).toBeEmptyDOMElement();            // there before any refusal
     expect(onSession).not.toHaveBeenCalled();
@@ -81,7 +89,7 @@ describe("the code step", () => {
     await said("alert", `${WRONG} 4 tries left.`);
     expect(codeField()).toHaveValue("");
     expect(codeField()).toHaveFocus();
-    expect(codeField()).toHaveAccessibleDescription(`${WRONG} 4 tries left.`);     // read with the field
+    expect(codeField()).toHaveAccessibleDescription(`${WRONG} 4 tries left. ${FINISH}`);     // read with the field
     expect(onSession).not.toHaveBeenCalled();
     await typeCode(user, "111111");
     await said("alert", `${WRONG} 1 try left.`);
@@ -155,8 +163,8 @@ describe("the code step", () => {
     expect(field).toHaveAttribute("autocapitalize", "characters");
     expect(field).toHaveAttribute("spellcheck", "false");
     expect(field).toHaveAttribute("maxlength", "64");
-    expect(field).toHaveAccessibleDescription(            // the hint, then the (empty) refusal
-      /^One of the codes you saved when you set up two-step sign-in\. Each works once\.\s*$/);
+    expect(describedBy(field)).toBe(                       // the hint, the (empty) refusal, until when
+      `One of the codes you saved when you set up two-step sign-in. Each works once. ${FINISH}`);
     expect(screen.queryByLabelText("Code from your authenticator app")).toBeNull();
     expect(screen.getByText("Signing in as op@example.test. Type one of your recovery codes instead of the "
                             + "code from your authenticator app.")).toBeInTheDocument();
@@ -353,8 +361,12 @@ describe("setting two-step sign-in up", () => {
     expect(appCode()).toHaveAttribute("inputmode", "numeric");
     expect(appCode()).toBeRequired();
     expect(appCode()).toHaveAttribute("maxlength", "64");
-    expect(screen.getByText(`Finish by ${localTime(EXPIRES)} - after that, sign in again with your password.`))
-      .toBeInTheDocument();
+    expect(screen.getByText(/^Signing in as op@example\.test\./)).toHaveTextContent(new RegExp(
+      `this account has none yet\\. ${FINISH.replace(/[.]/g, "\\.")}$`));
+    expect(screen.getAllByText(/Finish by/)).toHaveLength(1);
+    expect(screen.getByText(/^In the app, add an account and scan this QR code\./)).toHaveTextContent(
+      "If the app still has a PhishAwareness entry from an earlier try that was not finished, delete it "
+      + "first - its codes do not work.");
     expect(server.sent(START)).toHaveLength(1);
     expect(onSession).not.toHaveBeenCalled();
   });
@@ -433,8 +445,8 @@ describe("setting two-step sign-in up", () => {
       [CONFIRM]: { status: 409, body: { detail: NO_SECRET, code: "no_secret" } } });
     await user.type(await screen.findByLabelText("Code the app shows"), "123456");
     await user.click(screen.getByRole("button", { name: "Finish setting up" }));
-    await said("alert", NO_SECRET);
-    expect(await screen.findByText(KEY2.secret)).toBeInTheDocument();
+    await said("alert", KEY_CHANGED);                    // the console's own words: the server's speak of a
+    expect(await screen.findByText(KEY2.secret)).toBeInTheDocument();      // control this screen has not
     expect(screen.queryByText(KEY.secret)).toBeNull();
     expect(server.sent(START)).toHaveLength(2);
     expect(appCode()).toHaveValue("");

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { cancelSignIn, confirmTwoStep, startTwoStep } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
-import { finishBy, refusalText } from "../twoStep.js";
+import { KEY_CHANGED, finishBy, refusalText } from "../twoStep.js";
 import AuthCard from "./AuthCard.jsx";
 import TwoStepKey from "./TwoStepKey.jsx";
 
@@ -53,7 +53,7 @@ export default function SetUpTwoStep({ step, onSetUp, onStartAgain, onCancel }) 
         onStartAgain(ex.message);
         return;
       }
-      setErr(refusalText(ex));
+      setErr(ex.code === "no_secret" ? KEY_CHANGED : refusalText(ex));
       if (ex.code === "wrong_code" || ex.code === "no_secret") setCode("");
       // the key on screen is not the one waiting any more (another sign-in to
       // this account asked for one): show the one that is
@@ -74,12 +74,15 @@ export default function SetUpTwoStep({ step, onSetUp, onStartAgain, onCancel }) 
 
   const waiting = busy || leaving || undefined;
   const said = loadErr || err;
+  // until when: straight after the heading, before the work starts - not the
+  // card's last line (review FX6)
+  const until = finishBy(step);
   return (
     <AuthCard
       heading={heading}
       title="Set up two-step sign-in"
       sub={`Signing in as ${step.email}. Every account signs in with its password and a code from an `
-           + "authenticator app on your phone - this account has none yet."}
+           + `authenticator app on your phone - this account has none yet.${until && ` ${until}`}`}
     >
       {!key && !loadErr && (
         <div className="center-msg" role="status"><span className="spinner" />Loading...</div>
@@ -92,7 +95,8 @@ export default function SetUpTwoStep({ step, onSetUp, onStartAgain, onCancel }) 
               Authenticator, Microsoft Authenticator or Aegis).
             </li>
             <li>
-              In the app, add an account and scan this QR code.
+              In the app, add an account and scan this QR code. If the app still has a PhishAwareness
+              entry from an earlier try that was not finished, delete it first - its codes do not work.
               <TwoStepKey secret={key.secret} qr={key.qr} />
             </li>
             <li>Type the 6-digit code the app now shows for PhishAwareness.</li>
@@ -130,7 +134,6 @@ export default function SetUpTwoStep({ step, onSetUp, onStartAgain, onCancel }) 
           {leaving ? "Leaving..." : "Use another account"}
         </button>
       </div>
-      <div className="note">{finishBy(step)}</div>
     </AuthCard>
   );
 }

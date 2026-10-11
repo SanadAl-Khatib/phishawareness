@@ -451,7 +451,9 @@ describe("another authenticator app", () => {
     await user.type(within(form).getByLabelText(NEW_CODE), "123456");
     await user.click(within(form).getByRole("button", { name: "Use this app" }));
     const first = await screen.findByRole("form", { name: WHAT });
-    expect(alertIn(first).textContent).toBe(NO_SECRET);
+    expect(alertIn(first).textContent).toBe(                // the console's own words (review FX6)
+      "The key you scanned is no longer waiting - this change was begun again somewhere else. Delete the "
+      + "entry you just added in the app, then start again here.");
     const field = within(first).getByLabelText(EITHER_CODE);
     expect(field).toHaveFocus();
     expect(field).toHaveValue("");

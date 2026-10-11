@@ -88,7 +88,11 @@ endpoints actively reject credential-shaped fields.
   (`pa_pending` httpOnly + `pa_pending_csrf`; SameSite=Strict, `__Host-`
   prefixed in production) - never the session's, so a sign-in begun in one
   tab leaves the session another tab uses alone. It lasts 5 minutes (30 while
-  two-step sign-in is being set up) and gets 5 tries; the code completes it
+  two-step sign-in is being set up) and gets 5 tries; neither limit can be
+  extended on the page - an unfinished sign-in is a proved password and
+  nothing else, so it must not stay open (the "essential" exception of WCAG
+  2.2.1): when it runs out the cost is typing the password again, and the
+  pages say the deadline where it is read out. The code completes it
   into a session with a **new** token (no fixation; the newest sign-in wins).
   An account without an authenticator sets one up at its first sign-in: the
   key - shown as a QR code that the page draws from rows of modules (no
