@@ -8,7 +8,9 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app.accounts import mfa
+from app.api import audit_context
 from app.api.security import StepRefused
+from app.db import models as m
 from app.logging_config import get_logger
 from app.mail import mailer, templates
 
@@ -26,20 +28,43 @@ def locked(refused: mfa.Locked) -> StepRefused:
                        until=refused.until.isoformat())
 
 
-def step_up(db: Session, user_id: str, code, *, recovery: bool = False) -> StepRefused | None:
-    """Is `code` the code of `user_id`'s own authenticator right now? None
-    when it is - and it is used up, like every code. Otherwise the refusal
-    for the caller to raise AFTER committing: the miss is counted on that
-    person's account. Never a 401 (the console takes that for an ended
-    session). A recovery code is no step-up (those are for getting in; one
-    typed here is not used up) - unless `recovery`: replacing a lost
+def record(db: Session, user, action: str, *, ip: str | None = None,
+           user_agent: str | None = None, **detail) -> None:
+    """A wrong-code event on the record (review S1): whoever holds a password
+    and guesses at the second step leaves a trace. `user`: the account the
+    code was typed for. The row says which sign-in, address and browser by
+    itself (app/api/audit_context.py) - unless they are given here: the
+    portal's server calls for an admin who sits somewhere else."""
+    db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email, action=action, detail=detail,
+                      ip=ip, user_agent=user_agent[:audit_context.UA_MAX] if user_agent else None))
+
+
+def note_lock(db: Session, user, refused: mfa.Refused, at: str, **where) -> None:
+    """The wrong code that LOCKED an account's code checks goes on the record
+    - once: the refusals that follow checked nothing. `at`: what was being
+    done."""
+    if isinstance(refused, mfa.Locked) and refused.just_now:
+        record(db, user, "two_step_locked", at=at, until=refused.until.isoformat(), **where)
+
+
+def step_up(db: Session, user, code, at: str, *, recovery: bool = False,
+            **about) -> StepRefused | None:
+    """Is `code` the code of `user`'s own authenticator right now? None when
+    it is - and it is used up, like every code. Otherwise the refusal for the
+    caller to raise AFTER committing: the miss is counted on that person's
+    account and is on the record (`at`: what the code was asked for, `about`:
+    whom or what it concerned). Never a 401 (the console takes that for an
+    ended session). A recovery code is no step-up (those are for getting in;
+    one typed here is not used up) - unless `recovery`: replacing a lost
     authenticator, where a recovery code is all the person has (it is used
     up like any)."""
     try:
-        mfa.check(db, user_id, code, recovery=recovery)
+        mfa.check(db, user.id, code, recovery=recovery)
     except mfa.Locked as refused:
+        note_lock(db, user, refused, at)
         return locked(refused)
     except mfa.Refused:
+        record(db, user, "step_up_refused", at=at, **about)
         return StepRefused(403, WRONG_CODE, "wrong_code")
     return None
 

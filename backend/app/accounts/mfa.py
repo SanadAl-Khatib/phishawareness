@@ -68,11 +68,14 @@ class WrongCode(Refused):
 
 
 class Locked(Refused):
-    """Too many wrong codes: nothing is checked until `until`."""
+    """Too many wrong codes: nothing is checked until `until`. `just_now`:
+    the code this check refused is the one that locked the account - the
+    refusals that follow have checked nothing."""
 
-    def __init__(self, until: datetime):
+    def __init__(self, until: datetime, *, just_now: bool = False):
         super().__init__("locked")
         self.until = until
+        self.just_now = just_now
 
 
 def _now() -> datetime:
@@ -171,7 +174,7 @@ def check(db: Session, user_id: str, typed, *, recovery: bool = True,
     if code is not None and _use_recovery_code(db, user_id, code, when):
         return BY_RECOVERY_CODE
     until = _count_miss(db, row.id, when)
-    raise Locked(until) if until is not None else WrongCode()
+    raise Locked(until, just_now=True) if until is not None else WrongCode()
 
 
 def _use_step(db: Session, row_id: str, step: int) -> bool:

@@ -101,7 +101,12 @@ endpoints actively reject credential-shaped fields.
   two requests with the same code exactly one wins, on SQLite and Postgres).
   Ten wrong codes within 15 minutes pause the account's code checks for 15
   minutes: a right code is then not even looked at; the password step and
-  running sessions are untouched, and the answer says until when. A person
+  running sessions are untouched, and the answer says until when. Guessing
+  leaves a trace: a sign-in that used up its tries, the wrong code that
+  paused an account and a refused step-up are each written to the audit log
+  (`sign_in_tries_used_up`, `two_step_locked`, `step_up_refused`) with the
+  sign-in, the address and the browser they came from - for the portal's
+  admin sign-in the admin's own, as the portal forwards them. A person
   changing their own two-step sign-in (new recovery codes, another
   authenticator app) and an administrator **resetting** someone's lost one
   (org admin -> operators and department viewers; super admin -> org admins;

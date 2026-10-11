@@ -184,6 +184,7 @@ def _second_step(db: Session, request: Request, stage: m.SessionStage) -> tuple[
     row = unfinished_sign_in(request, db, (stage,))
     sessions.lock_person(db, row.user_id)
     row = unfinished_sign_in(request, db, (stage,))
+    audit_context.note_session(row.id)       # what this request puts on the record says which sign-in
     user = db.execute(select(m.User).where(m.User.id == row.user_id)
                       .execution_options(populate_existing=True)).scalar_one_or_none()
     if user is None or user.status != m.UserStatus.active:
@@ -191,13 +192,18 @@ def _second_step(db: Session, request: Request, stage: m.SessionStage) -> tuple[
     return row, user
 
 
-def _refusal(db: Session, row: m.AuthSession, refused: mfa.Refused) -> StepRefused:
+def _refusal(db: Session, row: m.AuthSession, user: m.User, refused: mfa.Refused) -> StepRefused:
     """What to answer a second step that app/accounts/mfa.py refused, with
-    this sign-in's own try counted. The caller commits, then raises it."""
+    this sign-in's own try counted - and, when that was its last or the code
+    locked the account, on the record (review S1). The caller commits, then
+    raises it."""
     if isinstance(refused, mfa.Locked):
+        two_step.note_lock(db, user, refused, "sign_in")
         return two_step.locked(refused)
     if isinstance(refused, mfa.WrongCode):
         if sessions.miss(db, row.id, mfa.TRIES_PER_SIGN_IN):
+            two_step.record(db, user, "sign_in_tries_used_up", app="console",
+                            step=_step(user, row)["next"])
             return StepRefused(401, TOO_MANY_CODES, "start_again", forget=True)
         used = db.execute(select(m.AuthSession.mfa_failures)
                           .where(m.AuthSession.id == row.id)).scalar()
@@ -252,7 +258,7 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
         try:
             how = mfa.check(db, user.id, body.code)
         except mfa.Refused as refused:
-            refusal = _refusal(db, row, refused)
+            refusal = _refusal(db, row, user, refused)
         else:
             token, session = _complete_sign_in(db, request, row)
             if how == mfa.BY_RECOVERY_CODE:
@@ -296,7 +302,7 @@ def totp_start(request: Request, db: Session = Depends(get_db)):
         try:
             secret = mfa.begin(db, user.id, row.id)
         except mfa.Refused as refused:           # set up meanwhile: this sign-in is over
-            refusal = _refusal(db, row, refused)
+            refusal = _refusal(db, row, user, refused)
     db.commit()
     if refusal is not None:
         raise refusal
@@ -318,7 +324,7 @@ def totp_confirm(body: s.CodeIn, request: Request, response: Response,
         except mfa.NotSetUp:
             refusal = StepRefused(409, NO_SECRET, "no_secret")
         except mfa.Refused as refused:
-            refusal = _refusal(db, row, refused)
+            refusal = _refusal(db, row, user, refused)
         else:
             token, session = _complete_sign_in(db, request, row)
             db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email,
@@ -355,7 +361,7 @@ def renew_recovery_codes(body: s.CodeIn, user: CurrentUser = Depends(get_current
     code your authenticator shows now."""
     codes = notice = None
     with _short_wait(db):
-        refusal = two_step.step_up(db, user.id, body.code)
+        refusal = two_step.step_up(db, user, body.code, "recovery_codes")
         if refusal is None:
             codes = mfa.new_recovery_codes(db, user.id)
             notice = _own_change(db, user, "recovery_codes_renewed",
@@ -377,7 +383,7 @@ def replace_start(body: s.CodeIn, user: CurrentUser = Depends(get_current_user),
     your recovery codes (used up)."""
     secret = None
     with _short_wait(db):
-        refusal = two_step.step_up(db, user.id, body.code, recovery=True)
+        refusal = two_step.step_up(db, user, body.code, "replace", recovery=True)
         if refusal is None:
             secret = mfa.begin(db, user.id, user.session.id, replace=True)
     db.commit()
@@ -494,7 +500,8 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
             how = mfa.check(db, user.id, code)
         except mfa.NotSetUp:
             refusal = StepRefused(403, SET_UP_FIRST, "set_up_first")
-        except mfa.Refused:
+        except mfa.Refused as refused:
+            two_step.note_lock(db, user, refused, "portal_sign_in", ip=ip, user_agent=ua)
             refusal = HTTPException(401, VERIFY_REFUSED)
         else:
             token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin, ip=ip, ua=ua)
