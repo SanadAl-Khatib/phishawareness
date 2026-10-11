@@ -5,9 +5,12 @@ import React, { useEffect, useRef } from "react";
 // page load, so each new title takes the focus to its heading - keyboard and
 // screen-reader users land on the new screen, not on the page body (WCAG
 // 2.4.3, review FX8).
-export default function AuthCard({ title, sub, children }) {
-  const heading = useRef(null);
-  useEffect(() => { heading.current?.focus(); }, [title]);
+// `heading`: a ref the screen keeps to the heading, to send the focus there
+// itself - before a control that has it removes itself (review FX4).
+export default function AuthCard({ title, sub, children, heading: given }) {
+  const own = useRef(null);
+  const heading = given || own;
+  useEffect(() => { heading.current?.focus(); }, [title, heading]);
   return (
     <div className="login-wrap">
       <main className="login-card panel fade-in">

@@ -21,6 +21,7 @@ export default function SetUpTwoStep({ step, onSetUp, onStartAgain, onCancel }) 
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const field = useRef(null);
+  const heading = useRef(null);
   const latest = useLatest();
   const over = useRef(onStartAgain);              // whatever render it is when an answer comes
   over.current = onStartAgain;
@@ -75,6 +76,7 @@ export default function SetUpTwoStep({ step, onSetUp, onStartAgain, onCancel }) 
   const said = loadErr || err;
   return (
     <AuthCard
+      heading={heading}
       title="Set up two-step sign-in"
       sub={`Signing in as ${step.email}. Every account signs in with its password and a code from an `
            + "authenticator app on your phone - this account has none yet."}
@@ -117,7 +119,12 @@ export default function SetUpTwoStep({ step, onSetUp, onStartAgain, onCancel }) 
       )}
       {/* one live region, present from the start, for whatever was refused */}
       <div className="err" role="alert" id="setup-code-err">{said}</div>
-      {loadErr && <button type="button" className="primary-btn" onClick={load}>Try again</button>}
+      {/* it goes when pressed: the focus is handed to the heading first (review FX4) */}
+      {loadErr && (
+        <button type="button" className="primary-btn" onClick={() => { heading.current?.focus(); load(); }}>
+          Try again
+        </button>
+      )}
       <div className="auth-links">
         <button type="button" className="link-btn" onClick={leave} aria-disabled={waiting}>
           {leaving ? "Leaving..." : "Use another account"}

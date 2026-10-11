@@ -26,7 +26,11 @@ const SAVE_FIRST = "Save your new recovery codes first - they are shown only thi
   + "\"I have saved them\".";
 const WAIT = "Your two-step sign-in is being changed - wait for the answer.";
 
-export default function TwoStepPanel({ email, onHold, asked = 0 }) {
+// `titleRef`: a ref the page keeps to the panel's heading, to send the focus
+// there when it opens the view for the person (review FX4).
+export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
+  const ownTitle = useRef(null);
+  const title = titleRef || ownTitle;
   const [left, setLeft] = useState(null);       // recovery codes left; null: not known (yet)
   const [loadErr, setLoadErr] = useState("");
   const [view, setView] = useState("idle");     // idle | renew | replace | new-app | codes
@@ -130,7 +134,7 @@ export default function TwoStepPanel({ email, onHold, asked = 0 }) {
 
   return (
     <div className="panel fade-in">
-      <div className="panel-head"><h2>Two-step sign-in</h2></div>
+      <div className="panel-head"><h2 ref={title} tabIndex={-1}>Two-step sign-in</h2></div>
       {/* live regions present from the start: what appears in them is announced */}
       <div role="status" ref={message} tabIndex={-1} className={said ? "banner banner-ok" : undefined}>{said}</div>
       <div role="alert" className={held || loadErr ? "banner banner-error" : undefined}>
@@ -149,7 +153,12 @@ export default function TwoStepPanel({ email, onHold, asked = 0 }) {
         ) : (
           <>
             <p>{left !== null ? codesLeftText(left) : loadErr ? "" : "Checking your recovery codes..."}</p>
-            {loadErr && <button type="button" className="btn btn-xs" onClick={load}>Try again</button>}
+            {/* it goes when pressed: the focus is handed to the heading first (review FX4) */}
+            {loadErr && (
+              <button type="button" className="btn btn-xs" onClick={() => { title.current?.focus(); load(); }}>
+                Try again
+              </button>
+            )}
             {view === "idle" && (
               <div className="form-actions">
                 <button type="button" className="btn" ref={(el) => { launchers.current.renew = el; }}

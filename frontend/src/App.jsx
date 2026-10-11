@@ -76,6 +76,19 @@ export default function App({ initialLink = null }) {
   // stays possible.
   const [held, setHeld] = useState(false);
   const [heldAsks, setHeldAsks] = useState(0);
+  // A focus move waiting for the next render: the buttons of the note about
+  // recovery codes remove themselves when used - the focus goes to what they
+  // were about, not to the page body (review FX4).
+  const accountTitle = useRef(null);
+  const accountButton = useRef(null);
+  const focusNext = useRef(null);
+  useEffect(() => {
+    const el = focusNext.current?.();
+    if (el) {
+      el.focus();
+      focusNext.current = null;
+    }
+  });
   const latestOrgs = useLatest();
   const shownLink = useRef(link);     // the link page on screen now (read after an await)
   shownLink.current = link;
@@ -407,7 +420,7 @@ export default function App({ initialLink = null }) {
               </div>
             )}
           </div>
-          <button className={`ghost-btn${view === "account" ? " active" : ""}`}
+          <button className={`ghost-btn${view === "account" ? " active" : ""}`} ref={accountButton}
                   aria-current={view === "account" ? "page" : undefined} onClick={() => setTab("account")}>
             Account
           </button>
@@ -429,15 +442,25 @@ export default function App({ initialLink = null }) {
             {codesLeft !== null && (
               <>
                 {" "}
-                <button className="btn btn-xs" onClick={() => { setCodesLeft(null); setTab("account"); }}>
+                <button className="btn btn-xs"
+                        onClick={() => {
+                          setCodesLeft(null);
+                          setTab("account");
+                          focusNext.current = () => accountTitle.current;
+                        }}>
                   Open two-step sign-in</button>
                 {" "}
-                <button className="btn-ghost btn-sm" onClick={() => setCodesLeft(null)}
-                        aria-label="Dismiss the note about recovery codes">Dismiss</button>
+                <button className="btn-ghost btn-sm" aria-label="Dismiss the note about recovery codes"
+                        onClick={() => {
+                          setCodesLeft(null);
+                          focusNext.current = () => accountButton.current;
+                        }}>
+                  Dismiss</button>
               </>
             )}
           </div>
-          {view === "account" && <TwoStepPanel email={session.email} onHold={setHeld} asked={heldAsks} />}
+          {view === "account" && <TwoStepPanel email={session.email} onHold={setHeld} asked={heldAsks}
+                                               titleRef={accountTitle} />}
           {view === "organisations" && isSuper && (
             <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
                            sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
