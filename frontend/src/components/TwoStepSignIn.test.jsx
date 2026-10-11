@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import Entrance from "./Entrance.jsx";
 import { localTime } from "../time.js";
+import { checkedAgain } from "../twoStep.js";
 import { CODE, LOGIN, announced, deferred, fakeServer, inMinutes, typeCode } from "../test/server.js";
 
 const STATUS = "GET /api/v1/setup/status";
@@ -28,7 +29,7 @@ const QR_NAME = "QR code with this account's key for the authenticator app - the
 const WRONG = "That code is not right. Type the code your authenticator app shows now.";
 const TOO_MANY = "Too many wrong codes - sign in again with your password.";
 const ENDED = "This sign-in has ended - sign in again with your password.";
-const LOCKED = "Too many wrong codes for this account - codes are not checked again for a few minutes.";
+const LOCKED = "Too many wrong codes for this account - codes are not checked again for a while.";
 const NO_SECRET = "There is nothing to confirm yet - show the QR code again and scan it first.";
 const wrong = (tries_left) => ({ status: 401, body: { detail: WRONG, code: "wrong_code", tries_left } });
 const startAgain = (detail) => ({ status: 401, body: { detail, code: "start_again" } });
@@ -125,7 +126,7 @@ describe("the code step", () => {
     const { user } = await atSecondStep("code", { [CODE]: {
       status: 429, headers: { "Retry-After": "840" }, body: { detail: LOCKED, code: "locked", until } } });
     await typeCode(user, "000000");
-    await said("alert", `${LOCKED} Try again after ${localTime(until)}.`);
+    await said("alert", `${LOCKED} Try again after ${checkedAgain(until)}.`);
     expect(screen.getByRole("heading", { name: "Enter your code" })).toBeInTheDocument();
   });
 

@@ -242,7 +242,7 @@ def _miss(db, user, secret, at):
 
 
 def test_ten_wrong_codes_in_fifteen_minutes_lock_checking_for_fifteen(db, user):
-    assert (mfa.LOCK_AFTER, mfa.LOCK_WINDOW, mfa.LOCK_FOR) == (10, 15 * MIN, 15 * MIN)
+    assert (mfa.LOCK_AFTER, mfa.LOCK_WINDOW, mfa.LOCK_FOR[0]) == (10, 15 * MIN, 15 * MIN)
     secret, codes = _set_up(db, user)
     start = T + 5 * MIN
     for n in range(9):
@@ -399,7 +399,7 @@ def test_a_reset_removes_the_authenticator_and_every_code_of_that_account_only(d
 
 
 # --- at the same moment ---------------------------------------------------------
-@pytest.mark.parametrize("case", mfa_cases.AT_ONCE, ids=lambda case: case.__name__)
+@pytest.mark.parametrize("case", mfa_cases.AT_ONCE + mfa_cases.IN_TURN, ids=lambda case: case.__name__)
 def test_at_the_same_moment(case, fresh_db, monkeypatch):
     """Two requests of one person racing each other (app/tests/mfa_cases.py;
     test_postgres.py runs the same cases on Postgres)."""

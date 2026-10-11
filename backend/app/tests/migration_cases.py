@@ -22,6 +22,7 @@ ADDRESSES = "d6e7f8a9b0c1"
 SESSIONS = "e7f8a9b0c1d2"
 SERVICE_TOKENS = "f8a9b0c1d2e3"
 TWO_STEP = "a9b0c1d2e3f4"
+LOCK_LADDER = "b0c1d2e3f4a5"
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -419,3 +420,41 @@ def an_upgrade_with_no_running_sign_in_says_nothing(eng):
     assert told.records == []
     with eng.connect() as c:
         assert _audit(c, "end_sign_ins_for_two_step") == []
+
+
+def the_lock_ladder_starts_every_account_at_zero(eng):
+    """Phase 6b review S1: wrong codes are also counted over a day, and a lock
+    that follows another lasts longer. Every account starts at zero; what
+    was counted before the upgrade - and a lock that is running - stays as
+    it is. The downgrade drops the three columns and keeps the rows."""
+    _upgrade(eng, TWO_STEP)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_totp(c, "k1", "u1", failed_count=10, failed_since=_NOW, locked_until=_NOW)
+        _add_totp(c, "k2", "u2")
+    _upgrade(eng, LOCK_LADDER)
+    with eng.connect() as c:
+        rows = c.execute(text(
+            "SELECT id, failed_count, failed_since IS NOT NULL, locked_until IS NOT NULL, "
+            "failed_day_count, failed_day_since, lock_level FROM user_totp ORDER BY id")).all()
+        assert [tuple(r) for r in rows] == [("k1", 10, True, True, 0, None, 0),
+                                            ("k2", 0, False, False, 0, None, 0)]
+    with eng.begin() as c:                              # a new row: the same zeros
+        _add_user(c, "u3", "three@acme.test", "x", status="active")
+        _add_totp(c, "k3", "u3")
+        c.execute(text("UPDATE user_totp SET failed_day_count = 7, lock_level = 2 WHERE id = 'k2'"))
+    with eng.connect() as c:
+        assert tuple(c.execute(text(
+            "SELECT failed_day_count, failed_day_since, lock_level FROM user_totp "
+            "WHERE id = 'k3'")).one()) == (0, None, 0)
+    _downgrade(eng, TWO_STEP)
+    with eng.connect() as c:
+        names = {col["name"] for col in inspect(c).get_columns("user_totp")}
+        assert not {"failed_day_count", "failed_day_since", "lock_level"} & names
+        assert c.execute(text("SELECT id, failed_count FROM user_totp ORDER BY id")).all() == [
+            ("k1", 10), ("k2", 0), ("k3", 0)]
+    _upgrade(eng, LOCK_LADDER)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT lock_level FROM user_totp WHERE id = 'k2'")).scalar() == 0

@@ -75,7 +75,7 @@ describe("a refused code", () => {
 
   test("a locked account says until when codes are not checked", async () => {
     fakeServer({ [CODE]: { status: 429, headers: { "Retry-After": "840" }, body: {
-      detail: "Too many wrong codes for this account - codes are not checked again for a few minutes.",
+      detail: "Too many wrong codes for this account - codes are not checked again for a while.",
       code: "locked", until: "2026-10-10T20:15:00+00:00" } } });
     const err = await sendCode("000000").catch((e) => e);
     expect(err.status).toBe(429);

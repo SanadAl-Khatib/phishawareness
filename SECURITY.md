@@ -99,9 +99,15 @@ endpoints actively reject credential-shaped fields.
   stored Fernet-encrypted and takes part in key rotation. Each code is
   accepted **once** (one conditional UPDATE on the last used time step - of
   two requests with the same code exactly one wins, on SQLite and Postgres).
-  Ten wrong codes within 15 minutes pause the account's code checks for 15
-  minutes: a right code is then not even looked at; the password step and
-  running sessions are untouched, and the answer says until when. Guessing
+  Ten wrong codes within 15 minutes - or thirty within a day, for a guesser
+  who stays under the quick count - pause the account's code checks: a right
+  code is then not even looked at; the password step and running sessions
+  are untouched, and the answer says until when. The first pause lasts 15
+  minutes; one that follows the end of the last within a day lasts longer -
+  1 hour, 4 hours, then 24 hours each time - and from a day's thirtieth
+  wrong code on every further one pauses again. Never for good: whoever
+  holds a password must not be able to lock the owner out until an
+  administrator steps in (an administrator's reset clears it). Guessing
   leaves a trace: a sign-in that used up its tries, the wrong code that
   paused an account and a refused step-up are each written to the audit log
   (`sign_in_tries_used_up`, `two_step_locked`, `step_up_refused`) with the
@@ -293,7 +299,12 @@ endpoints actively reject credential-shaped fields.
   sign-in; the Users table shows who has not yet, and invitation links expire.
   (2) The first step tells whether the password was right (it goes on to the
   code); what that is worth is limited by the second step - five tries per
-  sign-in, a pause after ten wrong codes - and by the sign-in rate limit.
+  sign-in, a pause after ten wrong codes in a quarter of an hour or thirty
+  in a day, each following pause longer - and by the sign-in rate limit.
+  Someone who holds a password can still try up to 29 codes a day without a
+  pause: about 1 chance in 11,500 a day (3 codes in a million are valid at
+  any moment). Every sign-in that used up its five tries is in the audit
+  log; telling the owner by email comes with the new-device alerts (Phase 7).
   (3) Recovery codes are kept as plain SHA-256 hashes: 80 random bits each
   are not guessable, and without a pepper a key rotation locks nobody out.
   (4) A one-time code can be relayed by a live look-alike page; sign-in that

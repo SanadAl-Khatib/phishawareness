@@ -52,9 +52,13 @@ password's own step leaves 5 minutes for the code.
 **Every sign-in after that:** password, then the app's current code. Each
 code works once - if you are asked again within the same half minute, wait
 for the next code. Five wrong codes end that sign-in (start again with the
-password); ten wrong codes within 15 minutes pause code checks for the
-account for 15 minutes - the screen says until when. Sign-ins that are
-already running are not affected.
+password); ten wrong codes within 15 minutes - or thirty within a day - pause
+code checks for the account: 15 minutes the first time, and longer each time
+it happens again within a day (1 hour, 4 hours, then 24 hours). The screen
+says until when. Sign-ins that are already running are not affected, and the
+pause always ends by itself; an administrator's reset of the person's
+two-step sign-in (below) ends it at once. Sign-ins that used up their tries,
+pauses and refused codes in the dialogs below are written to the audit log.
 
 **Your own account** (header -> **Account**):
 

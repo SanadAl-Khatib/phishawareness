@@ -2,11 +2,11 @@
 // when a sign-in can be finished (Phase 6b).
 import { describe, expect, test } from "vitest";
 import { ApiError } from "./api.js";
-import { localTime } from "./time.js";
-import { codesLeftText, finishBy, looksLikeAppCode, refusalText } from "./twoStep.js";
+import { localDateTime, localTime } from "./time.js";
+import { checkedAgain, codesLeftText, finishBy, looksLikeAppCode, refusalText } from "./twoStep.js";
 
 const WRONG = "That code is not right. Type the code your authenticator app shows now.";
-const LOCKED = "Too many wrong codes for this account - codes are not checked again for a few minutes.";
+const LOCKED = "Too many wrong codes for this account - codes are not checked again for a while.";
 const UNTIL = "2026-10-10T20:15:00+00:00";
 const refused = (status, message, more) => new ApiError(status, message, more);
 
@@ -31,8 +31,35 @@ describe("a refused code", () => {
   });
 
   test("a locked account says from when - local time - its codes are checked again", () => {
-    expect(refusalText(refused(429, LOCKED, { code: "locked", until: UNTIL })))
-      .toBe(`${LOCKED} Try again after ${localTime(UNTIL)}.`);
+    const soon = new Date(Date.now() + 60_000).toISOString();
+    expect(refusalText(refused(429, LOCKED, { code: "locked", until: soon })))
+      .toBe(`${LOCKED} Try again after ${checkedAgain(soon)}.`);
+    expect(checkedAgain(soon)).not.toBe("");
+  });
+
+  test("a lock that ends on another day says the date too", () => {
+    const later = new Date(Date.now() + 30 * 3600_000).toISOString();      // never today
+    expect(refusalText(refused(429, LOCKED, { code: "locked", until: later })))
+      .toBe(`${LOCKED} Try again after ${localDateTime(later)}.`);
+  });
+
+  // a lock can last a day (review S1): the time alone would not say which day
+  const on = (day, hour, minute) => new Date(2026, 9, day, hour, minute);      // local time
+  test("a lock that ends today is told by its time", () => {
+    const until = on(10, 20, 15).toISOString();
+    expect(checkedAgain(until, on(10, 0, 0))).toBe(localTime(until));
+    expect(checkedAgain(until, on(10, 20, 14))).toBe(localTime(until));
+  });
+
+  test("one that ends on another day is told with its date", () => {
+    const until = on(11, 0, 5).toISOString();
+    expect(checkedAgain(until, on(10, 23, 50))).toBe(localDateTime(until));
+    expect(localDateTime(until)).not.toBe(localTime(until));
+    expect(checkedAgain(on(10, 9, 0).toISOString(), on(9, 9, 0))).toBe(localDateTime(on(10, 9, 0).toISOString()));
+  });
+
+  test.each([[null], [undefined], [""], ["not a time"]])("no usable time (%s): nothing", (until) => {
+    expect(checkedAgain(until, on(10, 9, 0))).toBe("");
   });
 
   test.each([[null], ["not a time"]])("a lock without a usable time (%s) just says it", (until) => {
@@ -41,7 +68,7 @@ describe("a refused code", () => {
 
   test("the lock's sentence is the same whichever kind of code was typed", () => {
     expect(refusalText(refused(429, LOCKED, { code: "locked", until: UNTIL }), { recovery: true }))
-      .toBe(`${LOCKED} Try again after ${localTime(UNTIL)}.`);
+      .toBe(`${LOCKED} Try again after ${checkedAgain(UNTIL)}.`);
   });
 
   test.each([

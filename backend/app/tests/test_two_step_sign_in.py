@@ -295,7 +295,7 @@ def test_ten_wrong_codes_lock_the_accounts_code_checks_for_fifteen_minutes(clien
         assert _type(client, second, _wrong(secret)).json()["code"] == "wrong_code"
     tenth = _type(client, second, _wrong(secret))
     locked = {"detail": "Too many wrong codes for this account - codes are not checked again "
-                        "for a few minutes.",
+                        "for a while.",
               "code": "locked", "until": (clock[0] + 15 * MIN).isoformat()}
     assert (tenth.status_code, tenth.json(), tenth.headers["Retry-After"]) == (429, locked, "900")
     assert "set-cookie" not in tenth.headers              # the sign-in itself is not over

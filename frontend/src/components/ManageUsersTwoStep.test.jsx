@@ -8,7 +8,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import ManageUsers from "./ManageUsers.jsx";
-import { localTime } from "../time.js";
+import { checkedAgain } from "../twoStep.js";
 import { announced, deferred, fakeServer, inMinutes, signIn } from "../test/server.js";
 
 const USERS = "/api/v1/tenants/t1/manage/users";
@@ -27,7 +27,7 @@ const ROWS = [
 ];
 const AFTER = ROWS.map((u) => (u.id === "u3" ? { ...u, two_step: false } : u));
 const WRONG = "That code is not right. Type the code your authenticator app shows now.";
-const LOCKED = "Too many wrong codes for this account - codes are not checked again for a few minutes.";
+const LOCKED = "Too many wrong codes for this account - codes are not checked again for a while.";
 const TITLE = "Reset two-step sign-in for op@example.test?";
 const DONE = "Two-step sign-in was reset for op@example.test. They set it up again at their next sign-in.";
 
@@ -146,7 +146,7 @@ describe("resetting someone's two-step sign-in", () => {
     await user.type(field, "000000");
     await user.click(send(dialog));
     await waitFor(() => expect(within(dialog).getByRole("alert").textContent)
-      .toBe(`${LOCKED} Try again after ${localTime(until)}.`));
+      .toBe(`${LOCKED} Try again after ${checkedAgain(until)}.`));
     expect(field).toHaveValue("000000");
   });
 

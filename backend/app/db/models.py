@@ -571,7 +571,15 @@ class UserTotp(Base):
     failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
                                               server_default="0")
     failed_since: Mapped[datetime | None] = mapped_column(TZDateTime())
+    # the same count over a day: for a guesser who stays under the quick one (review S1)
+    failed_day_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                                  server_default="0")
+    failed_day_since: Mapped[datetime | None] = mapped_column(TZDateTime())
+    # the END of the last lock - kept once it is over: a lock that follows it
+    # within a day lasts longer (`lock_level`: how many have followed each other)
     locked_until: Mapped[datetime | None] = mapped_column(TZDateTime())
+    lock_level: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                            server_default="0")
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
 
 

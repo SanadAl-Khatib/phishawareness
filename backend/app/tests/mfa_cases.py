@@ -216,6 +216,45 @@ def a_burst_of_wrong_codes_on_one_sign_in_counts_its_tries_and_no_more(monkeypat
         assert (row.mfa_failures, row.revoked_reason) == (5, sessions.TOO_MANY_CODES)
 
 
+def a_lock_that_follows_another_lasts_longer_and_a_slow_guesser_is_locked_too(monkeypatch):
+    """Review S1, on whatever database (the times are compared by the
+    database): ten wrong codes lock for fifteen minutes, ten more within a
+    day of that lock's end for an hour - and nine every sixteen minutes,
+    never ten in a quarter of an hour, lock with the day's thirtieth."""
+    def miss(user, secret, at):
+        with base.SessionLocal() as s:
+            try:
+                mfa.check(s, user["id"], wrong(secret, at), now=at)
+            except mfa.Refused as refused:
+                s.commit()
+                return refused
+        raise AssertionError("a wrong code passed")
+
+    user, secret, _ = person()
+    start = T + timedelta(minutes=5)
+    for n in range(9):
+        assert type(miss(user, secret, start + timedelta(seconds=n))) is mfa.WrongCode
+    first = miss(user, secret, start + timedelta(seconds=9))
+    assert type(first) is mfa.Locked and first.until - start == timedelta(minutes=15, seconds=9)
+    again = first.until + timedelta(hours=24, seconds=-10)      # the tenth: a second inside the day
+    for n in range(9):
+        assert type(miss(user, secret, again + timedelta(seconds=n))) is mfa.WrongCode
+    second = miss(user, secret, again + timedelta(seconds=9))
+    assert type(second) is mfa.Locked and second.until - again == timedelta(hours=1, seconds=9)
+
+    slow, slow_secret, _ = person(session="s-slow")
+    times = [start + timedelta(minutes=16 * burst, seconds=n) for burst in range(4) for n in range(9)]
+    for at in times[:29]:
+        assert type(miss(slow, slow_secret, at)) is mfa.WrongCode
+    thirtieth = miss(slow, slow_secret, times[29])
+    assert type(thirtieth) is mfa.Locked and thirtieth.until == times[29] + timedelta(minutes=15)
+    assert (_row(slow).failed_day_count, _row(slow).lock_level) == (30, 1)
+
+
+IN_TURN = (
+    a_lock_that_follows_another_lasts_longer_and_a_slow_guesser_is_locked_too,
+)
+
 SIGN_INS_AT_ONCE = (
     of_two_completions_of_one_sign_in_exactly_one_gets_a_session,
     a_burst_of_wrong_codes_on_one_sign_in_counts_its_tries_and_no_more,

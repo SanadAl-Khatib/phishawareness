@@ -7,7 +7,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import TwoStepPanel from "./TwoStepPanel.jsx";
-import { localTime } from "../time.js";
+import { checkedAgain } from "../twoStep.js";
 import { announced, deferred, fakeServer, inMinutes, signIn } from "../test/server.js";
 
 const STATE = "GET /api/v1/auth/two-step";
@@ -18,7 +18,7 @@ const left = (n) => ({ body: { recovery_codes_left: n } });
 const KEY = { secret: "JBSW Y3DP EHPK 3PXP", uri: "otpauth://totp/x", qr: ["101", "010", "111"] };
 const CODES = ["AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH", "JJJJ-KKKK-LLLL-MMMM"];
 const WRONG = "That code is not right. Type the code your authenticator app shows now.";
-const LOCKED = "Too many wrong codes for this account - codes are not checked again for a few minutes.";
+const LOCKED = "Too many wrong codes for this account - codes are not checked again for a while.";
 const NO_SECRET = "There is nothing to confirm yet - show the QR code again and scan it first.";
 const wrong = { status: 403, body: { detail: WRONG, code: "wrong_code" } };
 const NUDGE = "Make new ones - without one, a lost phone locks you out until an administrator resets your "
@@ -228,7 +228,7 @@ describe("new recovery codes", () => {
       status: 429, headers: { "Retry-After": "840" }, body: { detail: LOCKED, code: "locked", until } } });
     await user.type(within(form).getByLabelText(APP_CODE), "000000");
     await user.click(within(form).getByRole("button", { name: "Make new codes" }));
-    await saysIn(form, `${LOCKED} Try again after ${localTime(until)}.`);
+    await saysIn(form, `${LOCKED} Try again after ${checkedAgain(until)}.`);
     expect(within(form).getByLabelText(APP_CODE)).toHaveValue("000000");
   });
 

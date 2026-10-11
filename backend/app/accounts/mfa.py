@@ -10,11 +10,16 @@ how many wrong codes are allowed (Phase 6b; decision "2FA"; Phase 6 Gate 1 Q6).
   conditional UPDATE moves last_used_step forward, so of two requests with
   one code exactly one wins - or an unused recovery code (one conditional
   UPDATE marks it used).
-* Wrong codes: each is counted on the account. LOCK_AFTER of them within
-  LOCK_WINDOW stop every check for LOCK_FOR - a right code is then not even
-  looked at. A lock stops CHECKING; it never ends a running sign-in. A right
-  code forgives nothing: the count runs out only with time. (How many tries
-  one unfinished sign-in gets is the sessions' and the routes' business.)
+* Wrong codes: each is counted on the account - LOCK_AFTER of them within
+  LOCK_WINDOW, or DAY_AFTER within DAY (a guesser who stays under the quick
+  count - review S1), stop every check: a right code is then not even looked
+  at. The first lock lasts LOCK_FOR[0]; one that follows the END of the last
+  within LOCK_AGAIN lasts longer, up to LOCK_FOR[-1] each time - never for
+  good: whoever holds a password must not be able to lock the owner out
+  until an administrator steps in. A lock stops CHECKING; it never ends a
+  running sign-in. A right code forgives nothing: the counts run out only
+  with time. (How many tries one unfinished sign-in gets is the sessions'
+  and the routes' business.)
 * Everything runs in the caller's transaction with the person's row locked
   first (sessions.lock_person): a person's checks happen one at a time, so a
   burst of guesses gets LOCK_AFTER checks and not one more. The caller
@@ -29,7 +34,7 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import case, delete, func, literal, or_, select, update
+from sqlalchemy import and_, case, delete, func, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.accounts import sessions, totp
@@ -40,7 +45,12 @@ from app.timeutil import as_utc
 TRIES_PER_SIGN_IN = 5                  # wrong codes one unfinished sign-in may see
 LOCK_AFTER = 10                        # wrong codes ...
 LOCK_WINDOW = timedelta(minutes=15)    # ... within this long ...
-LOCK_FOR = timedelta(minutes=15)       # ... stop every check for this long
+DAY_AFTER = 30                         # ... or this many ...
+DAY = timedelta(hours=24)              # ... within this long - stop every check:
+# for this long the first time, and one step longer each time a lock follows
+# the END of the last one within LOCK_AGAIN (the last step repeats)
+LOCK_FOR = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4), timedelta(hours=24))
+LOCK_AGAIN = timedelta(hours=24)
 RECOVERY_CODES = 10
 
 # how a check was passed
@@ -145,7 +155,8 @@ def confirm(db: Session, user_id: str, session_id: str, typed, *, replace: bool 
         raise WrongCode()
     row.secret, row.confirmed_at, row.last_used_step = row.pending_secret, when, step
     row.pending_secret = row.pending_session_id = None
-    row.failed_count, row.failed_since, row.locked_until = 0, None, None
+    row.failed_count, row.failed_since, row.failed_day_count, row.failed_day_since = 0, None, 0, None
+    row.locked_until, row.lock_level = None, 0
     codes = _replace_recovery_codes(db, user_id, when)
     db.flush()
     return codes
@@ -194,16 +205,28 @@ def _stamp(value: datetime):
 
 
 def _count_miss(db: Session, row_id: str, when: datetime) -> datetime | None:
-    """One more wrong code, in ONE statement: the count starts again when the
-    first of them is LOCK_WINDOW old; when it reaches LOCK_AFTER, checking is
-    locked for LOCK_FOR. Returns the lock's end if the account is now locked."""
+    """One more wrong code, in ONE statement. It is counted twice: the quick
+    count starts again when its first is LOCK_WINDOW old, the day's when its
+    first is DAY old. When the quick count is full - or the day's, and then
+    with every further one of that day - checking is locked: for LOCK_FOR[0],
+    or one step longer than the last lock when that one ended less than
+    LOCK_AGAIN ago. Returns the lock's end if the account is now locked."""
     t = m.UserTotp
     fresh = or_(t.failed_since.is_(None), t.failed_since <= when - LOCK_WINDOW)
     count = case((fresh, 1), else_=t.failed_count + 1)
+    new_day = or_(t.failed_day_since.is_(None), t.failed_day_since <= when - DAY)
+    day = case((new_day, 1), else_=t.failed_day_count + 1)
+    full = or_(count >= LOCK_AFTER, day >= DAY_AFTER)
+    level = case((t.locked_until > when - LOCK_AGAIN, t.lock_level + 1), else_=1)
+    steps = [(and_(full, level == n), _stamp(when + lasts))
+             for n, lasts in enumerate(LOCK_FOR[:-1], 1)]
     db.execute(update(t).where(t.id == row_id).values(
         failed_count=count,
         failed_since=case((fresh, _stamp(when)), else_=t.failed_since),
-        locked_until=case((count >= LOCK_AFTER, _stamp(when + LOCK_FOR)), else_=t.locked_until),
+        failed_day_count=day,
+        failed_day_since=case((new_day, _stamp(when)), else_=t.failed_day_since),
+        locked_until=case(*steps, (full, _stamp(when + LOCK_FOR[-1])), else_=t.locked_until),
+        lock_level=case((full, level), else_=t.lock_level),
     ).execution_options(synchronize_session=False))
     until = db.execute(select(t.locked_until).where(t.id == row_id)).scalar()
     return as_utc(until) if until is not None and as_utc(until) > when else None

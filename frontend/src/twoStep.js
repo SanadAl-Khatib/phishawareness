@@ -1,5 +1,5 @@
 // What the screens of two-step sign-in share (Phase 6b).
-import { localTime } from "./time.js";
+import { localDate, localDateTime, localTime } from "./time.js";
 
 const WRONG_RECOVERY_CODE = "That recovery code is not right - check it and type it again.";
 
@@ -10,8 +10,8 @@ export const looksLikeAppCode = (typed) => /^\p{Nd}{6}$/u.test(typed.replace(/\s
 
 // The sentence for a refused code (api.js ApiError with the backend's
 // StepRefusedOut): the server's own, plus what the page knows - how many
-// tries this sign-in still has, or from when (local time) a locked account's
-// codes are checked again. `recovery`: a recovery code was typed - the
+// tries this sign-in still has, or from when (checkedAgain) a locked
+// account's codes are checked again. `recovery`: a recovery code was typed - the
 // server's sentence speaks of the authenticator app. Any other refusal: its
 // sentence as it is.
 export function refusalText(e, { recovery = false } = {}) {
@@ -21,10 +21,18 @@ export function refusalText(e, { recovery = false } = {}) {
     return `${said} ${e.triesLeft === 1 ? "1 try" : `${e.triesLeft} tries`} left.`;
   }
   if (e.code === "locked") {
-    const at = localTime(e.until);
+    const at = checkedAgain(e.until);
     return at ? `${e.message} Try again after ${at}.` : e.message;
   }
   return e.message;
+}
+
+// From when a locked account's codes are checked again, in the viewer's own
+// time: the time - and the date too when that is not today (a lock can last
+// a day - review S1). Nothing usable -> "".
+export function checkedAgain(until, now = new Date()) {
+  const today = localDate(until) === localDate(now.toISOString());
+  return today ? localTime(until) : localDateTime(until);
 }
 
 // Until when (local time) an unfinished sign-in can be finished - the server

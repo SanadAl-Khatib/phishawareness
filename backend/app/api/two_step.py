@@ -17,8 +17,7 @@ from app.mail import mailer, templates
 log = get_logger(__name__)
 
 WRONG_CODE = "That code is not right. Type the code your authenticator app shows now."
-LOCKED = ("Too many wrong codes for this account - codes are not checked again for a few "
-          "minutes.")
+LOCKED = "Too many wrong codes for this account - codes are not checked again for a while."
 
 
 def locked(refused: mfa.Locked) -> StepRefused:

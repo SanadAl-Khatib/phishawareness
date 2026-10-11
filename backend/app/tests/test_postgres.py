@@ -465,6 +465,7 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.one_authenticator_per_person_and_each_recovery_code_once,
     cases.the_two_step_upgrade_ends_every_running_sign_in,
     cases.an_upgrade_with_no_running_sign_in_says_nothing,
+    cases.the_lock_ladder_starts_every_account_at_zero,
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a
@@ -481,7 +482,7 @@ def test_the_accounts_migration_on_postgres(case):
         _drop_schema(eng, schema)
 
 
-@pytest.mark.parametrize("case", mfa_cases.AT_ONCE + mfa_cases.SIGN_INS_AT_ONCE,
+@pytest.mark.parametrize("case", mfa_cases.AT_ONCE + mfa_cases.IN_TURN + mfa_cases.SIGN_INS_AT_ONCE,
                          ids=lambda case: case.__name__)
 def test_two_step_at_the_same_moment_on_postgres(case, monkeypatch):
     """Phase 6b: READ COMMITTED shows a request nothing of another's
