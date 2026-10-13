@@ -87,7 +87,16 @@ endpoints actively reject credential-shaped fields.
   an *unfinished* sign-in that opens nothing, kept in two cookies of its own
   (`pa_pending` httpOnly + `pa_pending_csrf`; SameSite=Strict, `__Host-`
   prefixed in production) - never the session's, so a sign-in begun in one
-  tab leaves the session another tab uses alone. It lasts 5 minutes (30 while
+  tab leaves the session another tab uses alone. A browser has one such
+  pair, and it belongs to the sign-in that set it: an answer removes a
+  cookie pair (this one, or the session's at sign-out) only for a request
+  that presented it, so another site's link or form can neither end a
+  sign-in nor sign anyone out; a second-step request must carry the CSRF
+  value of the sign-in the cookie holds - a page still showing an earlier
+  sign-in (another tab began a new one) is refused (`not_this_sign_in`) and
+  nothing is checked, counted or ended, and the console sends the value of
+  the sign-in the page itself began; a sign-in sent to the other step is
+  refused (`wrong_step`), not ended. It lasts 5 minutes (30 while
   two-step sign-in is being set up) and gets 5 tries; neither limit can be
   extended on the page - an unfinished sign-in is a proved password and
   nothing else, so it must not stay open (the "essential" exception of WCAG

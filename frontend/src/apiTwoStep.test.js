@@ -116,30 +116,70 @@ describe("the second step travels on the unfinished sign-in's own cookies", () =
     ["giving the sign-in up", () => cancelSignIn(), CANCEL, { body: { status: "cancelled" } }],
   ];
 
-  test.each(CALLS)("%s sends that sign-in's CSRF value, never the session's", async (_name, call, route, answer) => {
-    const server = fakeServer({ [route]: answer });
-    document.cookie = "pa_csrf=the-session-s; path=/";
-    document.cookie = "pa_pending_csrf=the-sign-in-s; path=/";
-    await call();
-    expect(server.sent(route)[0].headers["X-CSRF-Token"]).toBe("the-sign-in-s");
+  // One pending cookie pair per browser - but a page is in the middle of the ONE sign-in it began (the
+  // password step) or took up (after a reload). Its value is what the page sends (review FX14).
+  const BEGIN = [
+    ["began with the password", () => login("op@example.test", "a long passphrase here")],
+    ["took up after a reload", () => signInState()],
+  ];
+  const begun = { [LOGIN]: { body: STEP }, [STATE]: { body: STEP } };
+
+  describe.each(BEGIN)("a sign-in this page %s", (_how, begin) => {
+    test.each(CALLS)("%s sends that sign-in's CSRF value, never the session's", async (_name, call, route, answer) => {
+      const server = fakeServer({ ...begun, [route]: answer });
+      document.cookie = "pa_csrf=the-session-s; path=/";
+      document.cookie = "pa_pending_csrf=the-sign-in-s; path=/";
+      await begin();
+      await call();
+      expect(server.sent(route)[0].headers["X-CSRF-Token"]).toBe("the-sign-in-s");
+    });
+
+    test.each(CALLS)("%s still sends it when another tab's sign-in has taken the cookie", async (_name, call, route, answer) => {
+      const server = fakeServer({ ...begun, [route]: answer });
+      document.cookie = "pa_pending_csrf=the-sign-in-s; path=/";
+      await begin();
+      document.cookie = "pa_pending_csrf=another-tab-s; path=/";       // the browser's one pair is theirs now
+      await call();
+      expect(server.sent(route)[0].headers["X-CSRF-Token"]).toBe("the-sign-in-s");
+    });
   });
 
-  test.each(CALLS)("%s sends no CSRF value when there is no unfinished sign-in", async (_name, call, route, answer) => {
-    const server = fakeServer({ [route]: answer });
+  test("the sign-in a page began last is the one it is in", async () => {
+    const server = fakeServer({ ...begun, [CODE]: { body: PROFILE } });
+    document.cookie = "pa_pending_csrf=the-first-s; path=/";
+    await login("op@example.test", "a long passphrase here");
+    document.cookie = "pa_pending_csrf=the-second-s; path=/";
+    await login("op@example.test", "a long passphrase here");
+    await sendCode("123456");
+    expect(server.sent(CODE)[0].headers["X-CSRF-Token"]).toBe("the-second-s");
+  });
+
+  const refused = { status: 401, body: { detail: "This sign-in has ended.", code: "start_again" } };
+  test.each([
+    ["whose password was refused", () => login("op@example.test", "not the password"), LOGIN],
+    ["that found no sign-in to take up", () => signInState(), STATE],
+  ])("a page %s is in no sign-in: it sends no value, whatever cookie is there", async (_how, begin, route) => {
+    const server = fakeServer({ ...begun, [CODE]: { body: PROFILE } });
     document.cookie = "pa_csrf=the-session-s; path=/";
-    await call();
-    expect(server.sent(route)[0].headers["X-CSRF-Token"]).toBeUndefined();
+    document.cookie = "pa_pending_csrf=an-earlier-s; path=/";
+    await login("op@example.test", "a long passphrase here");          // in a sign-in ...
+    server.on(route, refused);
+    await begin().catch(() => {});                                     // ... and then in none
+    document.cookie = "pa_pending_csrf=another-tab-s; path=/";
+    await sendCode("123456");
+    expect(server.sent(CODE)[0].headers["X-CSRF-Token"]).toBeUndefined();
   });
 
   test("in production the __Host- cookie is the one sent", async () => {
-    const server = fakeServer({ [CODE]: { body: PROFILE } });
+    const server = fakeServer({ [STATE]: { body: STEP }, [CODE]: { body: PROFILE } });
     const jar = vi.spyOn(Document.prototype, "cookie", "get")
       .mockReturnValue("pa_pending_csrf=stale; __Host-pa_pending_csrf=prod-value; __Host-pa_csrf=the-session-s");
     try {
-      await sendCode("123456");
+      await signInState();
     } finally {
       jar.mockRestore();
     }
+    await sendCode("123456");
     expect(server.sent(CODE)[0].headers["X-CSRF-Token"]).toBe("prod-value");
   });
 

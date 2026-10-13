@@ -173,7 +173,7 @@ async def _step_refused(request: Request, exc: StepRefused):
     response = JSONResponse(status_code=exc.status_code, headers=exc.headers,
                             content={"detail": exc.detail, "code": exc.code, **exc.more})
     if exc.forget:
-        clear_pending_cookies(response)
+        clear_pending_cookies(request, response)
     return response
 
 

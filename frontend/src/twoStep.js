@@ -46,6 +46,18 @@ export const KEY_CHANGED = "This key is no longer the one waiting - another sign
 export const KEY_GONE = "The key you scanned is no longer waiting - this change was begun again somewhere else. "
   + "Delete the entry you just added in the app, then start again here.";
 
+// A second step that cannot go on: the sentence for the password form - the
+// server's own when the sign-in is over, the console's when this page's
+// sign-in is no longer the one this browser is in the middle of (another tab
+// began one since: the server answers `not_this_sign_in` and ends nothing -
+// review FX14). null: it can go on.
+const OTHER_SIGN_IN = "Another sign-in was started in this browser, so this one cannot go on - sign in again with your "
+  + "password.";
+export function signInOver(e) {
+  if (e.code === "start_again") return e.message;
+  return e.code === "not_this_sign_in" ? OTHER_SIGN_IN : null;
+}
+
 // Until when (local time) an unfinished sign-in can be finished - the server
 // ends it then (the backend's SignInStep `expires_at`).
 export function finishBy(step) {

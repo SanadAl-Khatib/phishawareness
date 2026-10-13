@@ -96,11 +96,11 @@ export function keepSessionDetails(session) {
 const SESSION_CSRF = "pa_csrf";
 const PENDING_CSRF = "pa_pending_csrf";
 const csrfCookie = (name) => readCookie(`__Host-${name}`) || readCookie(name);
-function csrfHeaders(method, cookie = SESSION_CSRF) {
+const proofHeader = (value) => (value ? { "X-CSRF-Token": value } : {});
+function csrfHeaders(method) {
   const m = (method || "GET").toUpperCase();
   if (m === "GET" || m === "HEAD") return {};
-  const csrf = csrfCookie(cookie);
-  return csrf ? { "X-CSRF-Token": csrf } : {};
+  return proofHeader(csrfCookie(SESSION_CSRF));
 }
 
 // Why the server ended a session (backend security.py SessionEnded): its
@@ -250,14 +250,15 @@ async function readJson(res) {
   }
 }
 
-// `csrf`: the cookie whose value proves the request is this page's own - the
-// session's, or an unfinished sign-in's (PENDING_CSRF).
-async function req(path, { noSession = false, csrf = SESSION_CSRF, ...opts } = {}) {
+// What proves the request is this page's own: the session's CSRF value, read
+// from its cookie - or `proof`, the value of the unfinished sign-in this page
+// is in (second-step calls; null: it is in none, and nothing is sent).
+async function req(path, { noSession = false, proof, ...opts } = {}) {
   return readJson(await call(path, {
     ...opts,
     headers: {
       "Content-Type": "application/json",
-      ...csrfHeaders(opts.method, csrf),
+      ...(proof === undefined ? csrfHeaders(opts.method) : proofHeader(proof)),
       ...(opts.headers || {}),
     },
   }, { noSession }));
@@ -275,7 +276,22 @@ function signInStep(body, status = 200) {
   return body;                  // { next, expires_at, email }
 }
 
+// One pending cookie pair per browser - but a page is in the middle of at most
+// ONE sign-in: the one whose password step it made (login) or took up after a
+// reload (signInState). Its CSRF value is kept here and goes with every
+// second-step call - not whatever the cookie holds when the call is made:
+// another tab may have begun another sign-in since, and a code typed here
+// would be checked and counted for THAT account. With the kept value the
+// server refuses such a call (403 `not_this_sign_in`) and nothing is checked,
+// counted or ended (review FX14).
+let signInProof = null;
+function began(step) {
+  signInProof = csrfCookie(PENDING_CSRF);
+  return step;
+}
+
 export async function login(email, password) {
+  signInProof = null;
   const body = new URLSearchParams({ username: email, password });
   const res = await send("/api/v1/auth/login", {
     method: "POST",
@@ -286,19 +302,22 @@ export async function login(email, password) {
   // unknown / invited / disabled / wrong password the same 401).
   if (res.status === 401) throw new ApiError(401, "Incorrect email or password.");
   if (!res.ok) throw toError(res, await bodyOf(res));
-  return signInStep(await readJson(res), res.status);
+  return began(signInStep(await readJson(res), res.status));
 }
 
 // The second step's calls: their proof is the unfinished sign-in's own
 // cookies, never a session's - they go whatever this browser is signed in to,
 // and a refusal (the backend's StepRefusedOut: ApiError `code`) says nothing
 // about a session.
-const second = (opts = {}) => ({ ...opts, noSession: true, csrf: PENDING_CSRF });
+const second = (opts = {}) => ({ ...opts, noSession: true, proof: signInProof });
 // Is this browser in the middle of a sign-in? (Its CSRF cookie is readable
 // and lives exactly as long as the sign-in may.)
 export const hasUnfinishedSignIn = () => csrfCookie(PENDING_CSRF) !== null;
 // What that sign-in still needs - asked after a reload; it is not a try.
-export const signInState = async () => signInStep(await req("/api/v1/auth/login/state", second()));
+export async function signInState() {
+  signInProof = null;
+  return began(signInStep(await req("/api/v1/auth/login/state", { noSession: true })));
+}
 
 // Signed in: the profile to keep (backend ProfileOut - no token in it; the
 // httpOnly cookie set on the answer is what authenticates from here on) and,
@@ -416,7 +435,7 @@ export async function cancelSignIn() {
     await fetch(BASE + "/api/v1/auth/login/cancel", {
       method: "POST",
       credentials: "include",
-      headers: csrfHeaders("POST", PENDING_CSRF),
+      headers: proofHeader(signInProof),
       signal: stop.signal,
     });
   } catch {

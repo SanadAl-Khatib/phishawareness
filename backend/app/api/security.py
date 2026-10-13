@@ -224,10 +224,15 @@ def set_session_cookies(response: Response, token: str, session: m.AuthSession) 
         response.delete_cookie(name, path="/")
 
 
-def clear_session_cookies(response: Response) -> None:
+def clear_session_cookies(request: Request, response: Response) -> None:
     """Called on logout. Only a server round-trip can clear an httpOnly
     cookie - JS cannot delete it itself, which is the point of httpOnly. (A
-    __Host- cookie is replaced only by one with the same attributes.)"""
+    __Host- cookie is replaced only by one with the same attributes.) Only
+    cookies the request presented are removed (see presented): another
+    site's form cannot sign anyone out."""
+    if not (presented(request, SESSION_COOKIE, CSRF_COOKIE)
+            or any(request.cookies.get(name) for name in LEGACY_COOKIES)):
+        return
     secure = settings.is_production()
     for name, httponly in ((SESSION_COOKIE, True), (CSRF_COOKIE, False)):
         response.delete_cookie(cookie_name(name), path="/", secure=secure, httponly=httponly,
@@ -241,6 +246,9 @@ def clear_session_cookies(response: Response) -> None:
 PENDING_COOKIE = "pa_pending"
 PENDING_CSRF_COOKIE = "pa_pending_csrf"
 START_AGAIN = "This sign-in has ended - sign in again with your password."
+NOT_THIS_SIGN_IN = ("This is not the sign-in this browser is in the middle of (missing or invalid CSRF "
+                    "token) - nothing was changed.")
+WRONG_STEP = "This sign-in is at another step - it goes on there."
 
 
 class StepRefused(HTTPException):
@@ -274,7 +282,19 @@ def set_pending_cookies(response: Response, token: str, session: m.AuthSession) 
                             secure=secure, samesite="strict", path="/")
 
 
-def clear_pending_cookies(response: Response) -> None:
+def presented(request: Request, *names: str) -> bool:
+    """Did the request bring one of these cookies? An answer removes a cookie
+    pair only then: another site's link or form arrives WITHOUT them (they
+    are SameSite) - its answer must not end the sign-in this browser is in
+    the middle of, nor sign anyone out (review S3)."""
+    return any(request.cookies.get(cookie_name(name)) for name in names)
+
+
+def clear_pending_cookies(request: Request, response: Response) -> None:
+    """Removes the unfinished sign-in's two cookies - if the request
+    presented them (see presented)."""
+    if not presented(request, PENDING_COOKIE, PENDING_CSRF_COOKIE):
+        return
     secure = settings.is_production()
     for name, httponly in ((PENDING_COOKIE, True), (PENDING_CSRF_COOKIE, False)):
         response.delete_cookie(cookie_name(name), path="/", secure=secure, httponly=httponly,
@@ -286,13 +306,22 @@ def unfinished_sign_in(request: Request, db: Session,
     """The unfinished sign-in this browser is in the middle of (its cookie),
     at one of `stages` - read fresh from the database; StepRefused
     "start_again" when there is none (any more). A state change must carry
-    that sign-in's own CSRF value."""
+    that sign-in's own CSRF value - else 403 "not_this_sign_in": the page
+    that asks shows an earlier sign-in (another tab began a new one since: a
+    browser has one cookie pair), or it is not the console's page at all. A
+    sign-in that is live at another step: 409 "wrong_step". Neither of the
+    two ends, checks or counts anything (review FX14)."""
     try:
         row = sessions.find(db, request.cookies.get(cookie_name(PENDING_COOKIE)),
-                            m.SessionApp.console, stages=stages)
+                            m.SessionApp.console, stages=sessions.UNFINISHED)
     except sessions.Ended:
         raise start_again() from None
-    verify_csrf(request, csrf_value(row.id))
+    try:
+        verify_csrf(request, csrf_value(row.id))
+    except HTTPException as refused:
+        raise StepRefused(refused.status_code, NOT_THIS_SIGN_IN, "not_this_sign_in") from None
+    if row.stage not in stages:
+        raise StepRefused(status.HTTP_409_CONFLICT, WRONG_STEP, "wrong_step")
     return row
 
 

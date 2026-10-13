@@ -180,9 +180,13 @@ def test_a_bearer_sign_out_ends_that_session(client, tid):
     _ended(TestClient(app).get(_summary(tid), headers=_bearer(token)), "signed_out")
 
 
-def test_signing_out_without_a_session_only_clears_cookies(client):
-    r = client.post(LOGOUT)
-    assert r.status_code == 200 and "max-age=0" in _set_cookies(r)["pa_session"]
+def test_signing_out_without_a_session_only_clears_the_cookies_it_was_sent(client):
+    """A stale session cookie goes. A request that brought none gets none removed: a form on
+    another site (its request comes without the SameSite cookies) signs nobody out - review S3."""
+    stale = client.post(LOGOUT, headers={"Cookie": "pa_session=pas_gone"})
+    assert stale.status_code == 200 and "max-age=0" in _set_cookies(stale)["pa_session"]
+    bare = TestClient(app).post(LOGOUT)
+    assert bare.status_code == 200 and "set-cookie" not in bare.headers
 
 
 def test_the_old_12_hour_tokens_open_nothing(client, tid):

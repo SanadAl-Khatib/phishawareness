@@ -31,6 +31,10 @@ const TOO_MANY = "Too many wrong codes - sign in again with your password.";
 const ENDED = "This sign-in has ended - sign in again with your password.";
 const LOCKED = "Too many wrong codes for this account - codes are not checked again for a while.";
 const NO_SECRET = "There is nothing to confirm yet - show the QR code again and scan it first.";
+// this page's sign-in is no longer the one the browser is in the middle of (review FX14)
+const replaced = { status: 403, body: { detail: "missing or invalid CSRF token", code: "not_this_sign_in" } };
+const OTHER_SIGN_IN = "Another sign-in was started in this browser, so this one cannot go on - sign in again with your "
+  + "password.";
 // until when - said where it is read out (review FX6): with the code field, or straight after the heading
 const FINISH = `Finish by ${localTime(EXPIRES)} - after that, sign in again with your password.`;
 const KEY_CHANGED = "This key is no longer the one waiting - another sign-in to this account asked for a "
@@ -57,6 +61,31 @@ const codeField = () => screen.getByLabelText("Code from your authenticator app"
 // what describes a field: the text of the elements it points at, in that order (an empty one says nothing)
 const describedBy = (field) => field.getAttribute("aria-describedby").split(" ")
   .map((id) => document.getElementById(id).textContent).filter(Boolean).join(" ");
+
+describe("a sign-in that another one replaced in this browser", () => {
+  test("at the code step: back to the password, told why - the other sign-in is left alone", async () => {
+    const { server, onSession, user } = await atSecondStep("code", { [CODE]: replaced });
+    await typeCode(user, "123456");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    await announced("status", OTHER_SIGN_IN);
+    expect(screen.getByLabelText("Email")).toHaveValue("op@example.test");
+    expect(server.requests.map((r) => r.path)).not.toContain("/api/v1/auth/login/cancel");
+    expect(onSession).not.toHaveBeenCalled();
+  });
+
+  test("at the set-up, asking for the key: the same", async () => {
+    await atSecondStepThatEnds({ [START]: replaced });
+    await announced("status", OTHER_SIGN_IN);
+  });
+
+  test("at the set-up, confirming the key: the same", async () => {
+    const { user } = await atSecondStep("set_up", { [START]: { body: KEY }, [CONFIRM]: replaced });
+    await user.type(await screen.findByLabelText("Code the app shows"), "123456");
+    await user.click(screen.getByRole("button", { name: "Finish setting up" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    await announced("status", OTHER_SIGN_IN);
+  });
+});
 
 describe("the code step", () => {
   test("a right password signs nobody in: the code comes next - for whom, and until when", async () => {
@@ -232,8 +261,11 @@ describe("the code step", () => {
 
   test("'Use another account' gives the sign-in up first, then offers an empty password form", async () => {
     const held = deferred();
-    const { server, user } = await atSecondStep("code", { [CANCEL]: () => held.promise });
-    document.cookie = "pa_pending_csrf=the-sign-in-s; path=/";
+    const password = () => {                                           // the password step leaves the cookie
+      document.cookie = "pa_pending_csrf=the-sign-in-s; path=/";
+      return step("code");
+    };
+    const { server, user } = await atSecondStep("code", { [LOGIN]: password, [CANCEL]: () => held.promise });
     await user.click(screen.getByRole("button", { name: "Use another account" }));
     const leaving = await screen.findByRole("button", { name: /Leaving/ });
     expect(leaving).toHaveAttribute("aria-disabled", "true");

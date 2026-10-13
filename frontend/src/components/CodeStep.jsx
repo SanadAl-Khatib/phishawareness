@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { cancelSignIn, sendCode } from "../api.js";
 import { focusIsStill } from "../hooks.js";
-import { finishBy, refusalText } from "../twoStep.js";
+import { finishBy, refusalText, signInOver } from "../twoStep.js";
 import AuthCard from "./AuthCard.jsx";
 
 // Sign-in, second step (Phase 6b): the code the person's authenticator app
@@ -34,8 +34,9 @@ export default function CodeStep({ step, onSignedIn, onStartAgain, onCancel }) {
       const { profile, recoveryCodesLeft } = await sendCode(code);
       onSignedIn(profile, { recoveryCodesLeft });
     } catch (ex) {
-      if (ex.code === "start_again") {
-        onStartAgain(ex.message);
+      const over = signInOver(ex);
+      if (over !== null) {
+        onStartAgain(over);
         return;
       }
       setErr(refusalText(ex, { recovery }));

@@ -744,9 +744,12 @@ STEP_REFUSALS = {
     401: {"model": StepRefusedOut,
           "description": "The code is not right (`wrong_code`, with the tries this sign-in has "
                          "left), or this sign-in is over (`start_again`)."},
-    403: {"model": ErrorOut, "description": "The request does not carry this sign-in's CSRF value."},
+    403: {"model": StepRefusedOut,
+          "description": "The request does not carry the CSRF value of the sign-in this browser is in "
+                         "the middle of (`not_this_sign_in`) - nothing was checked, counted or ended."},
     409: {"model": StepRefusedOut,
-          "description": "No secret is waiting for this sign-in (`no_secret`) - ask for it first."},
+          "description": "No secret is waiting for this sign-in (`no_secret`) - ask for it first; or "
+                         "the sign-in is at the other step (`wrong_step`) - it goes on there."},
     429: {"model": StepRefusedOut,
           "description": "Too many attempts from this address - or too many wrong codes for this "
                          "account (`locked`, with `until`)."},

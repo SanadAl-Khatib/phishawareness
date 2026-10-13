@@ -40,6 +40,8 @@ MIN = timedelta(minutes=1)
 FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
 OVER = {"detail": "This sign-in has ended - sign in again with your password.",
         "code": "start_again"}
+# live, but at the other step: refused - not ended, and its cookies stay (review FX14)
+OTHER_STEP = {"detail": "This sign-in is at another step - it goes on there.", "code": "wrong_step"}
 
 
 @pytest.fixture
@@ -535,8 +537,9 @@ def test_an_account_with_an_authenticator_cannot_be_set_up_through_a_sign_in(cli
     password of an account that HAS an authenticator shows no secret."""
     user = make_user(None, "super_admin")
     step = _password(client, user)
-    assert client.post(START, headers=step_headers(step)).json() == OVER
-    assert _type(client, step, _now_code(user["totp_secret"]), CONFIRM).json() == OVER
+    for r in (client.post(START, headers=step_headers(step)),
+              _type(client, step, _now_code(user["totp_secret"]), CONFIRM)):
+        assert (r.status_code, r.json(), "set-cookie" in r.headers) == (409, OTHER_STEP, False)
     assert _totp(user).pending_secret is None and _totp(user).secret == user["totp_secret"]
     # asking at the wrong step changed nothing: the sign-in still takes its code
     assert _sessions(user) == [("pending", None, 0)]
@@ -546,7 +549,8 @@ def test_an_account_with_an_authenticator_cannot_be_set_up_through_a_sign_in(cli
 def test_a_set_up_sign_in_has_no_code_step(client, clock):
     user = make_user(None, "super_admin", two_step=False)
     step = _password(client, user)
-    assert _type(client, step, "123456").json() == OVER
+    r = _type(client, step, "123456")
+    assert (r.status_code, r.json(), "set-cookie" in r.headers) == (409, OTHER_STEP, False)
     assert _sessions(user) == [("enrol", None, 0)]        # not a try, and not over
     assert client.post(START, headers=step_headers(step)).status_code == 200
 

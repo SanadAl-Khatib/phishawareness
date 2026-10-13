@@ -286,24 +286,31 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
         raise refusal
     two_step.notify(*notices)
     set_session_cookies(response, token, session)
-    clear_pending_cookies(response)
+    clear_pending_cookies(request, response)
     return {**_profile(user.role, user.tenant_id, user.email, user.department_scope, session),
             "recovery_codes_left": left}
 
 
-@router.post("/login/cancel", responses=s.refusals(403, 503))
+@router.post("/login/cancel", responses={
+    **s.refusals(503),
+    403: {"model": s.StepRefusedOut,
+          "description": "The request does not carry the CSRF value of the sign-in this browser is in "
+                         "the middle of (`not_this_sign_in`): nothing was given up."}})
 def login_cancel(request: Request, response: Response, db: Session = Depends(get_db)):
     """Gives this browser's unfinished sign-in up ("Use another account").
-    Without one it only clears the cookies (idempotent)."""
+    Without one it only removes the cookies it was presented with
+    (idempotent); a page that shows an earlier sign-in gives up nothing."""
     try:
         row = unfinished_sign_in(request, db)
-    except StepRefused:
+    except StepRefused as refused:
+        if refused.code != "start_again":    # not this page's sign-in to give up: nothing ends
+            raise
         row = None
     if row is not None:
         with _short_wait(db):
             sessions.revoke(db, row.id, sessions.SIGNED_OUT)
         db.commit()
-    clear_pending_cookies(response)
+    clear_pending_cookies(request, response)
     return {"status": "cancelled"}
 
 
@@ -352,7 +359,7 @@ def totp_confirm(body: s.CodeIn, request: Request, response: Response,
         raise refusal
     two_step.notify(*notices)
     set_session_cookies(response, token, session)
-    clear_pending_cookies(response)
+    clear_pending_cookies(request, response)
     return {**_profile(user.role, user.tenant_id, user.email, user.department_scope, session),
             "recovery_codes": codes}
 
@@ -443,8 +450,8 @@ def logout(request: Request, response: Response,
            header_token: Optional[str] = Depends(bearer_token), db: Session = Depends(get_db)):
     """Ends this browser's session on the server (audit H1) and clears its
     cookies. By cookie it needs the session's CSRF value - another site
-    cannot sign anyone out. Without a usable session it only clears the
-    cookies (idempotent)."""
+    cannot sign anyone out. Without a usable session it only removes the
+    cookies it was presented with (idempotent)."""
     token, by_cookie = presented_token(request, header_token)
     try:
         session = sessions.find(db, token, m.SessionApp.console)
@@ -456,7 +463,7 @@ def logout(request: Request, response: Response,
         with _short_wait(db):            # busy: 503, the session and its cookies stay - try again
             sessions.revoke(db, session.id, sessions.SIGNED_OUT)
         db.commit()
-    clear_session_cookies(response)
+    clear_session_cookies(request, response)
     return {"status": "logged_out"}
 
 

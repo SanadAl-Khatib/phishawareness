@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { cancelSignIn, confirmTwoStep, startTwoStep } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
-import { KEY_CHANGED, finishBy, refusalText } from "../twoStep.js";
+import { KEY_CHANGED, finishBy, refusalText, signInOver } from "../twoStep.js";
 import AuthCard from "./AuthCard.jsx";
 import TwoStepKey from "./TwoStepKey.jsx";
 
@@ -33,7 +33,8 @@ export default function SetUpTwoStep({ step, onSetUp, onStartAgain, onCancel }) 
       .then((k) => current() && setKey(k))
       .catch((e) => {
         if (!current()) return;
-        if (e.code === "start_again") over.current(e.message);
+        const ended = signInOver(e);
+        if (ended !== null) over.current(ended);
         else setLoadErr(e.message);
       });
   }, [latest]);
@@ -49,8 +50,9 @@ export default function SetUpTwoStep({ step, onSetUp, onStartAgain, onCancel }) 
       const { profile, recoveryCodes } = await confirmTwoStep(code);
       onSetUp(profile, recoveryCodes);
     } catch (ex) {
-      if (ex.code === "start_again") {
-        onStartAgain(ex.message);
+      const ended = signInOver(ex);
+      if (ended !== null) {
+        onStartAgain(ended);
         return;
       }
       setErr(ex.code === "no_secret" ? KEY_CHANGED : refusalText(ex));
