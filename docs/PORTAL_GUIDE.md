@@ -226,7 +226,11 @@ escalation fires.
   login - their password and the code of their authenticator app (or a
   recovery code) in one call, with one answer whichever of them is wrong; an
   account that has not set two-step sign-in up yet is told to do that in the
-  console first. Neither the password nor the code is ever persisted; the portal admin session's token
+  console first. **Upgrade the portal together with PhishAwareness:** a
+  portal from before two-step sign-in sends no code, so its administrators
+  are refused ("incorrect email, password or code") until it is upgraded -
+  a sign-in without a code is refused without being counted, so it locks
+  nobody out. Neither the password nor the code is ever persisted; the portal admin session's token
   that PhishAwareness hands back stays on this server (encrypted, never in the
   browser) so the portal can re-check and end it. Background automation
   authenticates separately with a narrowly-scoped, encrypted-at-rest service

@@ -585,8 +585,35 @@ def test_verify_needs_the_code_and_without_the_right_one_answers_like_a_wrong_pa
         r = _verify(portal, admin, code=code)
         assert (r.status_code, r.json()) == (401, REFUSED)
     assert _apps(admin) == []
-    assert _wrong_codes_counted(admin) == 3              # as at the console
+    assert _wrong_codes_counted(admin) == 2              # as at the console; nothing typed is no guess
     assert _verify(portal, admin).status_code == 200
+
+
+@pytest.mark.parametrize("nothing", ["", "   "])
+def test_a_portal_that_sends_no_code_locks_nobody_out(portal, tid, nothing):
+    """Review S4: a portal that is not upgraded yet sends no code (it is
+    deployed by itself), and a blank field is no guess either. Each such
+    sign-in with the right password gets the same 401 - and counts nothing:
+    ten of them used to lock the account's code checks, at the console too."""
+    admin = make_user(tid, "org_admin")
+    for _ in range(11):
+        r = _verify(portal, admin, code=nothing)
+        assert (r.status_code, r.json()) == (401, REFUSED)
+    assert _wrong_codes_counted(admin) == 0 and _apps(admin) == []
+    assert _verify(portal, admin).status_code == 200      # not locked: the right code opens
+
+
+def test_without_a_code_an_account_that_has_no_authenticator_is_still_sent_to_set_one_up(
+        portal, tid):
+    newcomer = make_user(tid, "org_admin", two_step=False)
+    r = _verify(portal, newcomer, code="")
+    assert (r.status_code, r.json()["code"]) == (403, "set_up_first")
+
+
+def test_without_a_code_a_wrong_password_gets_the_same_answer(portal, tid):
+    admin = make_user(tid, "org_admin")
+    r = _verify(portal, admin, "wrong-" + admin["password"], code="")
+    assert (r.status_code, r.json()) == (401, REFUSED)
 
 
 def test_a_wrong_password_is_not_counted_as_a_wrong_code(portal, tid):

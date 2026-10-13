@@ -523,6 +523,12 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     with _short_wait(db):
         user = _checked_account(db, user, VERIFY_REFUSED)
         try:
+            # no code at all - a portal that does not send one yet (it is
+            # upgraded with the backend), or a blank field: the same answer,
+            # and nothing is counted - that is no guess, and ten of them
+            # would lock the account's code checks everywhere (review S4)
+            if not code.strip() and mfa.is_set_up(db, user.id):
+                raise mfa.WrongCode()
             how = mfa.check(db, user.id, code)
         except mfa.NotSetUp:
             refusal = StepRefused(403, SET_UP_FIRST, "set_up_first")
