@@ -278,7 +278,7 @@ def reset_two_step(tenant_id: str, user_id: str, body: s.CodeIn,
         sessions.lock_person(db, person)         # resetting each other cannot deadlock
     if not mfa.is_set_up(db, u.id):
         raise HTTPException(409, NOTHING_TO_RESET)
-    refusal = two_step.step_up(db, user, body.code, "reset_two_step", id=u.id, email=u.email)
+    refusal, _ = two_step.step_up(db, user, body.code, "reset_two_step", id=u.id, email=u.email)
     notice = None
     if refusal is None:
         mfa.reset(db, u.id)

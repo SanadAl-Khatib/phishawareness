@@ -379,6 +379,23 @@ def _own_change(db: Session, user: CurrentUser, action: str, headline: str) -> m
     return two_step.changed_notice(user.email, headline, user.session)
 
 
+def _recovery_code_spent(db: Session, user: CurrentUser) -> mailer.Mail:
+    """A recovery code opened "Change authenticator app" (the old phone is
+    gone): on the record like one that signed in, and - once the caller has
+    committed - a notice to the account. Else a change that is then given up
+    leaves a spent code nobody can explain (review S5)."""
+    left = mfa.recovery_codes_left(db, user.id)
+    db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email, action="recovery_code_used",
+                      detail={"at": "replace", "left": left}))
+    return templates.security_notice(
+        user.email, headline="A recovery code was used to begin changing your authenticator app",
+        facts=[("Browser", user.session.ua_family or "unknown"),
+               ("Network", user.session.ip_prefix or "unknown"),
+               ("Recovery codes left", str(left)),
+               ("What happens now", "the new app takes over once you confirm it with a code - until "
+                                    "then the old one keeps working")])
+
+
 @router.post("/two-step/recovery-codes", response_model=s.RecoveryCodesOut,
              responses=s.STEP_UP_REFUSALS)
 def renew_recovery_codes(body: s.CodeIn, user: CurrentUser = Depends(get_current_user),
@@ -387,7 +404,7 @@ def renew_recovery_codes(body: s.CodeIn, user: CurrentUser = Depends(get_current
     code your authenticator shows now."""
     codes = notice = None
     with _short_wait(db):
-        refusal = two_step.step_up(db, user, body.code, "recovery_codes")
+        refusal, _ = two_step.step_up(db, user, body.code, "recovery_codes")
         if refusal is None:
             codes = mfa.new_recovery_codes(db, user.id)
             notice = _own_change(db, user, "recovery_codes_renewed",
@@ -407,14 +424,17 @@ def replace_start(body: s.CodeIn, user: CurrentUser = Depends(get_current_user),
     waiting for this session until it is confirmed - the old one works until
     then. `code`: the old authenticator's code, or - when it is gone - one of
     your recovery codes (used up)."""
-    secret = None
+    secret = notice = None
     with _short_wait(db):
-        refusal = two_step.step_up(db, user, body.code, "replace", recovery=True)
+        refusal, how = two_step.step_up(db, user, body.code, "replace", recovery=True)
         if refusal is None:
             secret = mfa.begin(db, user.id, user.session.id, replace=True)
+            if how == mfa.BY_RECOVERY_CODE:
+                notice = _recovery_code_spent(db, user)
     db.commit()
     if refusal is not None:
         raise refusal
+    two_step.notify(notice)
     address = totp.uri(secret, user.email)
     return {"secret": totp.grouped(secret), "uri": address, "qr": qr.rows(address)}
 

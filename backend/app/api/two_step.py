@@ -47,25 +47,25 @@ def note_lock(db: Session, user, refused: mfa.Refused, at: str, **where) -> None
 
 
 def step_up(db: Session, user, code, at: str, *, recovery: bool = False,
-            **about) -> StepRefused | None:
-    """Is `code` the code of `user`'s own authenticator right now? None when
-    it is - and it is used up, like every code. Otherwise the refusal for the
+            **about) -> tuple[StepRefused | None, str | None]:
+    """Is `code` the code of `user`'s own authenticator right now? (None,
+    how it passed - mfa.BY_APP or mfa.BY_RECOVERY_CODE) when it is - and it
+    is used up, like every code. Otherwise (the refusal, None), for the
     caller to raise AFTER committing: the miss is counted on that person's
     account and is on the record (`at`: what the code was asked for, `about`:
     whom or what it concerned). Never a 401 (the console takes that for an
     ended session). A recovery code is no step-up (those are for getting in;
     one typed here is not used up) - unless `recovery`: replacing a lost
     authenticator, where a recovery code is all the person has (it is used
-    up like any)."""
+    up like any - and the caller puts that on the record: review S5)."""
     try:
-        mfa.check(db, user.id, code, recovery=recovery)
+        return None, mfa.check(db, user.id, code, recovery=recovery)
     except mfa.Locked as refused:
         note_lock(db, user, refused, at)
-        return locked(refused)
+        return locked(refused), None
     except mfa.Refused:
         record(db, user, "step_up_refused", at=at, **about)
-        return StepRefused(403, WRONG_CODE, "wrong_code")
-    return None
+        return StepRefused(403, WRONG_CODE, "wrong_code"), None
 
 
 def reset_notice(to: str, by: str) -> mailer.Mail:
