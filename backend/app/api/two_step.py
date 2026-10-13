@@ -85,11 +85,14 @@ def changed_notice(to: str, headline: str, session) -> mailer.Mail:
                ("Network", session.ip_prefix or "unknown")])
 
 
-def notify(mail: mailer.Mail | None) -> None:
-    """Queue a security notice. It never fails the request it reports."""
-    if mail is None:
-        return
-    try:
-        mailer.enqueue(mail)
-    except mailer.MailError as exc:
-        log.warning("security notice (%s) not queued: %s", mail.subject, exc)
+def notify(*mails: mailer.Mail | None) -> None:
+    """Queue security notices (None: nothing to say). Call it once the
+    request has COMMITTED what they report - nothing is mailed for a change
+    that rolls back - and it never fails that request."""
+    for mail in mails:
+        if mail is None:
+            continue
+        try:
+            mailer.enqueue(mail)
+        except mailer.MailError as exc:
+            log.warning("security notice (%s) not queued: %s", mail.subject, exc)

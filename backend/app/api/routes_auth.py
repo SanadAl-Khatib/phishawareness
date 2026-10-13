@@ -215,18 +215,35 @@ def _refusal(db: Session, row: m.AuthSession, user: m.User, refused: mfa.Refused
     return start_again()
 
 
-def _complete_sign_in(db: Session, request: Request, row: m.AuthSession) -> tuple[str, m.AuthSession]:
-    """The ONE place an unfinished console sign-in becomes a session: a new
-    token, the newest sign-in wins (sessions.promote). What happens when
-    someone has signed in - Phase 7's look at the device and the network -
-    belongs here. In the caller's transaction."""
+def _promote(db: Session, request: Request, row: m.AuthSession) -> tuple[str, m.AuthSession]:
+    """An unfinished console sign-in becomes a session: a new token, the
+    newest sign-in wins (sessions.promote). In the caller's transaction; the
+    caller then passes the session to _signed_in."""
     try:
-        token, session = sessions.promote(db, row.id, ip=client_ip(request),
-                                          ua=request.headers.get("user-agent"))
+        return sessions.promote(db, row.id, ip=client_ip(request),
+                                ua=request.headers.get("user-agent"))
     except sessions.Ended:
         raise start_again() from None
+
+
+def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,
+               how: str | None = None) -> list[mailer.Mail]:
+    """Someone has signed in - the ONE place every completed sign-in passes:
+    the console's (login_code, totp_confirm) and the portal admin's (verify).
+    `session` is the session it made: its address and browser are the
+    person's own (for the portal's admin, as the portal forwarded them -
+    never read them from the request here). `how`: mfa.BY_APP,
+    mfa.BY_RECOVERY_CODE, or None when two-step sign-in was just set up.
+    Returns the notices for the caller to send (two_step.notify) once it has
+    COMMITTED: nothing is mailed for a sign-in that rolls back. In the
+    caller's transaction. Phase 7's look at the device and the network
+    belongs here - with sessions.completed_sign_ins for what came before (a
+    password alone leaves a row with an address too)."""
     audit_context.note_session(session.id)       # the audit rows of this request say so
-    return token, session
+    notices = []
+    if how == mfa.BY_RECOVERY_CODE:
+        notices.append(_recovery_code_used(db, user, session, app))
+    return notices
 
 
 def _recovery_code_used(db: Session, user: m.User, session: m.AuthSession, app: str) -> mailer.Mail:
@@ -252,7 +269,7 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
     codes. Right: signed in (the session cookies; the newest sign-in wins).
     Wrong: counted - this sign-in gets a few tries, and too many wrong codes
     lock the account's code checks for a while."""
-    refusal = notice = left = None
+    refusal = left = None
     with _short_wait(db):
         row, user = _second_step(db, request, m.SessionStage.pending)
         try:
@@ -260,14 +277,14 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
         except mfa.Refused as refused:
             refusal = _refusal(db, row, user, refused)
         else:
-            token, session = _complete_sign_in(db, request, row)
+            token, session = _promote(db, request, row)
+            notices = _signed_in(db, user, session, "console", how)
             if how == mfa.BY_RECOVERY_CODE:
-                notice = _recovery_code_used(db, user, session, "console")
                 left = mfa.recovery_codes_left(db, user.id)
     db.commit()                          # a counted miss stays counted
     if refusal is not None:
         raise refusal
-    two_step.notify(notice)
+    two_step.notify(*notices)
     set_session_cookies(response, token, session)
     clear_pending_cookies(response)
     return {**_profile(user.role, user.tenant_id, user.email, user.department_scope, session),
@@ -326,12 +343,14 @@ def totp_confirm(body: s.CodeIn, request: Request, response: Response,
         except mfa.Refused as refused:
             refusal = _refusal(db, row, user, refused)
         else:
-            token, session = _complete_sign_in(db, request, row)
+            token, session = _promote(db, request, row)
+            notices = _signed_in(db, user, session, "console")
             db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email,
                               action="two_step_set_up"))
     db.commit()
     if refusal is not None:
         raise refusal
+    two_step.notify(*notices)
     set_session_cookies(response, token, session)
     clear_pending_cookies(response)
     return {**_profile(user.role, user.tenant_id, user.email, user.department_scope, session),
@@ -493,7 +512,7 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     forwarded = portal_forwarded(request.headers, db)
     ip, ua = ((forwarded[0], forwarded[1]) if forwarded
               else (client_ip(request), request.headers.get("user-agent")))
-    refusal = notice = None
+    refusal = None
     with _short_wait(db):
         user = _checked_account(db, user, VERIFY_REFUSED)
         try:
@@ -505,13 +524,11 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
             refusal = HTTPException(401, VERIFY_REFUSED)
         else:
             token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin, ip=ip, ua=ua)
-            audit_context.note_session(session.id)
-            if how == mfa.BY_RECOVERY_CODE:
-                notice = _recovery_code_used(db, user, session, "portal_admin")
+            notices = _signed_in(db, user, session, "portal_admin", how)
     db.commit()                          # a counted miss stays counted
     if refusal is not None:
         raise refusal
-    two_step.notify(notice)
+    two_step.notify(*notices)
     return {**_portal_answer(user.id, user.role, user.tenant_id, user.email,
                              user.department_scope, session), "session_token": token}
 

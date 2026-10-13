@@ -173,6 +173,20 @@ def promote(db: Session, session_id, *, ip: str | None = None, ua: str | None = 
     return token, session
 
 
+def completed_sign_ins(db: Session, user_id: str, *,
+                       app: m.SessionApp | None = None) -> list[m.AuthSession]:
+    """The person's sign-ins that were COMPLETED - running or ended, newest
+    first (of `app`, or of every app). Never the unfinished ones: a password
+    alone starts a row that records an address and a browser too, and whoever
+    only knew the password must not count as a device the account has signed
+    in from (what Phase 7 asks - review FX19)."""
+    rows = select(m.AuthSession).where(m.AuthSession.user_id == user_id,
+                                       m.AuthSession.stage == m.SessionStage.active)
+    if app is not None:
+        rows = rows.where(m.AuthSession.app == app)
+    return list(db.execute(rows.order_by(m.AuthSession.created_at.desc())).scalars())
+
+
 def miss(db: Session, session_id, limit: int, *, now: datetime | None = None) -> bool:
     """A wrong code on an unfinished sign-in: counted, and with the `limit`th
     the sign-in ends (TOO_MANY_CODES) - in ONE statement, so a burst of them
