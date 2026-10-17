@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { getTwoStep, renewRecoveryCodes, replaceConfirm, replaceStart } from "../api.js";
+import { getTwoStep, renewRecoveryCodes, replaceCancel, replaceConfirm, replaceStart } from "../api.js";
 import { useLatest, useSaid } from "../hooks.js";
-import { KEY_GONE, codesLeftText } from "../twoStep.js";
+import { KEY_GONE, KEY_TRIED_OUT, codesLeftText, keyWaitsUntil } from "../twoStep.js";
 import CodeForm from "./CodeForm.jsx";
 import RecoveryCodes from "./RecoveryCodes.jsx";
 import TwoStepKey from "./TwoStepKey.jsx";
@@ -121,11 +121,14 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
     try {
       list = await replaceConfirm(code);
     } catch (ex) {
-      if (ex.code !== "no_secret") throw ex;
-      // the key on screen is not the one waiting any more (the account began
-      // this elsewhere too): the first step again, saying why
+      const gone = ex.code === "no_secret" ? KEY_GONE
+        : ex.code === "wrong_code" && ex.triesLeft === 0 ? KEY_TRIED_OUT : "";
+      if (!gone) throw ex;
+      // the key on screen is not waiting any more (its time is up, it took
+      // its last wrong code, the account began this elsewhere too): the
+      // first step again, saying why
       setKey(null);
-      setWhy(KEY_GONE);
+      setWhy(gone);
       setView("replace");
       return;
     }
@@ -183,8 +186,9 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
             {view === "new-app" && (
               <CodeForm title="Add the new app"
                         intro="In the new app, add an account and scan this QR code. Your current app keeps working until you finish."
-                        label="Code the new app shows" submit="Use this app" busyWith="Checking..."
-                        work={confirm} onCancel={() => close("replace")}>
+                        label="Code the new app shows" hint={keyWaitsUntil(key.until)}
+                        submit="Use this app" busyWith="Checking..."
+                        work={confirm} onCancel={() => { replaceCancel(); close("replace"); }}>
                 <TwoStepKey secret={key.secret} qr={key.qr} />
               </CodeForm>
             )}

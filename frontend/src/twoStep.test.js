@@ -3,7 +3,7 @@
 import { describe, expect, test } from "vitest";
 import { ApiError } from "./api.js";
 import { localDateTime, localTime } from "./time.js";
-import { checkedAgain, codesLeftText, finishBy, looksLikeAppCode, refusalText } from "./twoStep.js";
+import { checkedAgain, codesLeftText, finishBy, keyWaitsUntil, looksLikeAppCode, refusalText } from "./twoStep.js";
 
 const WRONG = "That code is not right. Type the code your authenticator app shows now.";
 const LOCKED = "Too many wrong codes for this account - codes are not checked again for a while.";
@@ -101,6 +101,17 @@ describe("until when a sign-in can be finished", () => {
 
   test.each([[undefined], [null], ["soon"]])("a step without a usable time (%s) says nothing", (expires_at) => {
     expect(finishBy({ expires_at })).toBe("");
+  });
+});
+
+describe("until when the new app's key waits (review FX15)", () => {
+  test("is said in local time", () => {
+    expect(keyWaitsUntil(UNTIL))
+      .toBe(`Finish by ${localTime(UNTIL)} - after that, the key no longer works and you start again.`);
+  });
+
+  test.each([[undefined], [null], ["soon"]])("a key without a usable time (%s) says nothing", (until) => {
+    expect(keyWaitsUntil(until)).toBe("");
   });
 });
 

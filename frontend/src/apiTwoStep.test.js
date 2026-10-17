@@ -4,7 +4,7 @@
 import { describe, expect, test, vi } from "vitest";
 import {
   ApiError, cancelSignIn, confirmTwoStep, getSession, getTwoStep, hasUnfinishedSignIn, login,
-  renewRecoveryCodes, replaceConfirm, replaceStart, resetTwoStep, sendCode, setSession, signInState, startTwoStep,
+  renewRecoveryCodes, replaceCancel, replaceConfirm, replaceStart, resetTwoStep, sendCode, setSession, signInState, startTwoStep,
 } from "./api.js";
 import { fakeServer, signIn } from "./test/server.js";
 
@@ -351,6 +351,18 @@ describe("a signed-in person's own two-step sign-in, and an administrator's rese
     const err = await call().catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err.message).toBe(NOT_PROPER);
+  });
+
+  test("giving the new app up tells the server as the session's own request - and never throws", async () => {
+    const RCANCEL = "POST /api/v1/auth/two-step/replace/cancel";
+    signIn({});
+    const server = fakeServer({ [RCANCEL]: { body: { status: "cancelled" } } });
+    document.cookie = "pa_csrf=the-session-s; path=/";
+    expect(await replaceCancel()).toBeUndefined();
+    expect(server.sent(RCANCEL)[0].headers["X-CSRF-Token"]).toBe("the-session-s");
+    server.on(RCANCEL, { status: 503, body: { detail: "Busy." } });
+    expect(await replaceCancel()).toBeUndefined();              // not heard: the key goes by itself
+    expect(server.sent(RCANCEL)).toHaveLength(2);
   });
 
   test("a wrong code there is a refusal that says what it is - the session stays", async () => {

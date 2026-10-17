@@ -39,12 +39,22 @@ export function checkedAgain(until, now = new Date()) {
 // the console's own words: the server's sentence speaks of showing the QR
 // code again - a control these screens do not have (review FX6). At the
 // set-up of a sign-in the new key is shown at once; in the Account view the
-// change starts again.
+// change starts again - as it does after the new app's key took its last
+// wrong code (review FX15).
 export const KEY_CHANGED = "This key is no longer the one waiting - another sign-in to this account asked for a "
   + "new one. Delete the entry you just added in the app, scan the QR code shown now, and type the code the "
   + "app then shows.";
-export const KEY_GONE = "The key you scanned is no longer waiting - this change was begun again somewhere else. "
-  + "Delete the entry you just added in the app, then start again here.";
+export const KEY_GONE = "The key you scanned is no longer waiting - its half hour is up, or this change was given "
+  + "up or begun again somewhere else. Delete the entry you just added in the app, then start again here.";
+export const KEY_TRIED_OUT = "That code is not right, and that was the last try for this key: it is no longer "
+  + "waiting. Delete the entry you just added in the app, then start again here.";
+
+// Until when the new app's key waits (the backend's `until`), said with the
+// code field like the sign-in's finishBy (review FX15). Nothing usable -> "".
+export function keyWaitsUntil(until) {
+  const at = localTime(until);
+  return at ? `Finish by ${at} - after that, the key no longer works and you start again.` : "";
+}
 
 // A second step that cannot go on: the sentence for the password form - the
 // server's own when the sign-in is over, the console's when this page's

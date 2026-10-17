@@ -666,6 +666,17 @@ class TwoStepSecret(BaseModel):
     qr: list[str]
 
 
+class NewAppKey(TwoStepSecret):
+    """The key of the new authenticator app (replacing one): it waits for this
+    session until `until` - then it is gone, and so it is after a few wrong
+    codes."""
+    until: datetime
+
+
+class CancelledOut(BaseModel):
+    status: Literal["cancelled"]
+
+
 class TwoStepSetUp(ProfileOut):
     """Two-step sign-in is set up and the person is signed in. The recovery
     codes are shown this once - the server keeps only their hashes."""
@@ -678,7 +689,7 @@ class StepRefusedOut(BaseModel):
     over, the password comes first again."""
     detail: str
     code: Literal["start_again", "wrong_code", "locked", "no_secret", "set_up_first"]
-    tries_left: Optional[int] = None         # wrong_code: tries this sign-in still has
+    tries_left: Optional[int] = None         # wrong_code: tries this sign-in (or new app's key) still has
     until: Optional[datetime] = None         # locked: when codes are checked again
 
 
@@ -761,10 +772,12 @@ STEP_UP_REFUSALS = {
     **refusals(401),
     403: {"model": StepRefusedOut,
           "description": "The code is not right (`wrong_code`) - nothing changed, and you stay "
-                         "signed in. (A 403 without `code`: the request does not carry the "
-                         "session's CSRF value.)"},
+                         "signed in. When confirming a new app: with the tries its key has left "
+                         "(`tries_left`; 0 - the key is gone, start again). (A 403 without `code`: "
+                         "the request does not carry the session's CSRF value.)"},
     409: {"model": StepRefusedOut,
-          "description": "No new authenticator is waiting to be confirmed (`no_secret`)."},
+          "description": "No new authenticator is waiting to be confirmed (`no_secret`) - none was "
+                         "begun, its time is up, or it was given up or begun again."},
     429: {"model": StepRefusedOut,
           "description": "Too many attempts from this address - or too many wrong codes for this "
                          "account (`locked`, with `until`)."},

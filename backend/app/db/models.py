@@ -568,6 +568,11 @@ class UserTotp(Base):
     # the one sign-in that was shown the waiting secret - only it may confirm it
     # (no foreign key: sessions are deleted after a while, like audit rows' ids)
     pending_session_id: Mapped[str | None] = mapped_column(String(36))
+    # since when it waits, and the wrong codes it took: it waits a while and
+    # takes a few (review S2)
+    pending_since: Mapped[datetime | None] = mapped_column(TZDateTime())
+    pending_misses: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                                server_default="0")
     failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
                                               server_default="0")
     failed_since: Mapped[datetime | None] = mapped_column(TZDateTime())

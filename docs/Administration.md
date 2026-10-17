@@ -69,7 +69,9 @@ pauses and refused codes in the dialogs below are written to the audit log.
 | Move to a new phone / another app | **Change authenticator app**, scan the new QR code, type the NEW app's code | The old app's code - or a recovery code if the old phone is gone |
 
 Changing the app ends the account's other sign-ins and replaces the recovery
-codes. Every such change - and every sign-in made with a recovery code - is
+codes. The new app's QR code works for half an hour and for five wrong codes;
+after that - or after **Cancel** - delete the half-added entry in the app and
+start the change again. Every such change - and every sign-in made with a recovery code - is
 written to the audit log and emailed to the account.
 
 **Someone lost the phone AND the recovery codes.** An administrator resets

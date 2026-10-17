@@ -8,14 +8,17 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import TwoStepPanel from "./TwoStepPanel.jsx";
 import { checkedAgain } from "../twoStep.js";
+import { localTime } from "../time.js";
 import { announced, deferred, fakeServer, inMinutes, signIn } from "../test/server.js";
 
 const STATE = "GET /api/v1/auth/two-step";
 const RENEW = "POST /api/v1/auth/two-step/recovery-codes";
 const START = "POST /api/v1/auth/two-step/replace/start";
 const CONFIRM = "POST /api/v1/auth/two-step/replace/confirm";
+const CANCEL = "POST /api/v1/auth/two-step/replace/cancel";
 const left = (n) => ({ body: { recovery_codes_left: n } });
-const KEY = { secret: "JBSW Y3DP EHPK 3PXP", uri: "otpauth://totp/x", qr: ["101", "010", "111"] };
+const KEY = { secret: "JBSW Y3DP EHPK 3PXP", uri: "otpauth://totp/x", qr: ["101", "010", "111"],
+              until: "2026-10-10T09:30:45+00:00" };
 const CODES = ["AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH", "JJJJ-KKKK-LLLL-MMMM"];
 const WRONG = "That code is not right. Type the code your authenticator app shows now.";
 const LOCKED = "Too many wrong codes for this account - codes are not checked again for a while.";
@@ -367,8 +370,11 @@ describe("another authenticator app", () => {
     const field = within(form).getByLabelText(NEW_CODE);
     // the key comes before the field: the form opens on its heading, not past the key (review FX5)
     expect(within(form).getByRole("heading", { level: 3, name: ADD })).toHaveFocus();
-    expect(field).toHaveAccessibleDescription(
-      /^In the new app, add an account and scan this QR code\. Your current app keeps working until you finish\.\s*$/);
+    // until when the key waits, with the field - where it is read out (review FX15, as FX6)
+    expect(field.getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent))
+      .toEqual(["In the new app, add an account and scan this QR code. Your current app keeps working until you "
+                + "finish.", `Finish by ${localTime(KEY.until)} - after that, the key no longer works and you start `
+                + "again.", ""]);
     expect(field).toHaveValue("");                                          // not the first step's code
     expect(field).toHaveAttribute("autocomplete", "one-time-code");
     expect(field).toHaveAttribute("inputmode", "numeric");
@@ -433,12 +439,13 @@ describe("another authenticator app", () => {
     expect(screen.queryByRole("heading", { name: ADD })).toBeNull();
   });
 
-  test("a wrong code of the new app is said, and the key stays to be scanned again", async () => {
-    const { server, user, form } = await atNewApp({ [CONFIRM]: wrong });
+  test("a wrong code of the new app is said with the tries its key has left, and the key stays", async () => {
+    const { server, user, form } = await atNewApp({
+      [CONFIRM]: { status: 403, body: { ...wrong.body, tries_left: 3 } } });
     const field = within(form).getByLabelText(NEW_CODE);
     await user.type(field, "000000");
     await user.click(within(form).getByRole("button", { name: "Use this app" }));
-    await saysIn(form, WRONG);
+    await saysIn(form, `${WRONG} 3 tries left.`);
     expect(field).toHaveValue("");
     expect(field).toHaveFocus();
     expect(within(form).getByText(KEY.secret)).toBeInTheDocument();
@@ -451,9 +458,9 @@ describe("another authenticator app", () => {
     await user.type(within(form).getByLabelText(NEW_CODE), "123456");
     await user.click(within(form).getByRole("button", { name: "Use this app" }));
     const first = await screen.findByRole("form", { name: WHAT });
-    expect(alertIn(first).textContent).toBe(                // the console's own words (review FX6)
-      "The key you scanned is no longer waiting - this change was begun again somewhere else. Delete the "
-      + "entry you just added in the app, then start again here.");
+    expect(alertIn(first).textContent).toBe(                // the console's own words (review FX6, FX15)
+      "The key you scanned is no longer waiting - its half hour is up, or this change was given up or begun "
+      + "again somewhere else. Delete the entry you just added in the app, then start again here.");
     const field = within(first).getByLabelText(EITHER_CODE);
     expect(field).toHaveFocus();
     expect(field).toHaveValue("");
@@ -464,16 +471,41 @@ describe("another authenticator app", () => {
     expect(alertIn(formOf(WHAT))).toBeEmptyDOMElement();
   });
 
+  test("the last wrong code of the new app: its key is gone - back to the first step, saying why", async () => {
+    const { user, form } = await atNewApp({ [CONFIRM]: { status: 403, body: {
+      detail: "That code is not right, and that was the last try for this key - start again.",
+      code: "wrong_code", tries_left: 0 } } });
+    await user.type(within(form).getByLabelText(NEW_CODE), "000000");
+    await user.click(within(form).getByRole("button", { name: "Use this app" }));
+    const first = await screen.findByRole("form", { name: WHAT });
+    expect(alertIn(first).textContent).toBe(
+      "That code is not right, and that was the last try for this key: it is no longer waiting. Delete the "
+      + "entry you just added in the app, then start again here.");
+    expect(within(first).getByLabelText(EITHER_CODE)).toHaveFocus();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
   test("Cancel at either step closes it, the focus back on what opened it - the current app stays", async () => {
-    const { server, user, form } = await atNewApp();
+    const { server, user, form } = await atNewApp({ [CANCEL]: { body: { status: "cancelled" } } });
     await user.click(within(form).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("form")).toBeNull();
     expect(screen.getByRole("button", { name: WHAT })).toHaveFocus();
     expect(server.sent(CONFIRM)).toHaveLength(0);
+    expect(server.sent(CANCEL)).toHaveLength(1);           // the new app's key stops waiting at once (review FX15)
     await user.click(screen.getByRole("button", { name: WHAT }));
     await user.click(within(formOf(WHAT)).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("form")).toBeNull();
     expect(screen.getByRole("button", { name: WHAT })).toHaveFocus();
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(server.sent(CANCEL)).toHaveLength(1);           // before a key is shown there is none to give up
+  });
+
+  test("a Cancel the server does not hear still closes - the key goes by itself", async () => {
+    const { server, user, form } = await atNewApp({ [CANCEL]: { status: 503, body: { detail: "Busy." } } });
+    await user.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("form")).toBeNull();
+    await waitFor(() => expect(server.sent(CANCEL)).toHaveLength(1));
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+    expect(screen.getByRole("button", { name: WHAT })).toHaveFocus();
   });
 });

@@ -135,7 +135,13 @@ endpoints actively reject credential-shaped fields.
   every sign-in of the account, is audited and emailed to it; the super
   administrator's own is reset on the server
   (`python -m app.admin_recovery --reset-two-step`). Replacing the
-  authenticator ends the account's other sign-ins. A **password reset keeps
+  authenticator ends the account's other sign-ins. The new app's key waits
+  for the session that began the change 30 minutes at most and takes 5 wrong
+  codes - counted on the key, not on the account; the last is audited
+  (`new_app_tries_used_up`) - and **Cancel** drops it at once: a session left
+  open or stolen later cannot guess at it for hours. The page says until when
+  it waits; like the sign-in's, the limit is not extended (starting again
+  costs one code). A **password reset keeps
   two-step sign-in** - control of the mailbox alone is not a takeover. The
   portal's admin sign-in sends password and code in one `/auth/verify` call
   and gets one answer whichever is wrong (a wrong code is counted on the

@@ -72,6 +72,7 @@ REFUSED = "incorrect email or password"
 VERIFY_REFUSED = "incorrect email, password or code"
 TOO_MANY_CODES = "Too many wrong codes - sign in again with your password."
 NO_SECRET = "There is nothing to confirm yet - show the QR code again and scan it first."
+LAST_TRY = "That code is not right, and that was the last try for this key - start again."
 SET_UP_FIRST = ("This account has not set up two-step sign-in yet - sign in to the "
                 "PhishAwareness console once to set it up, then sign in here.")
 
@@ -416,19 +417,20 @@ def renew_recovery_codes(body: s.CodeIn, user: CurrentUser = Depends(get_current
     return {"recovery_codes": codes}
 
 
-@router.post("/two-step/replace/start", response_model=s.TwoStepSecret,
+@router.post("/two-step/replace/start", response_model=s.NewAppKey,
              responses=s.STEP_UP_REFUSALS)
 def replace_start(body: s.CodeIn, user: CurrentUser = Depends(get_current_user),
                   db: Session = Depends(get_db)):
     """A new phone, or a lost one: the secret for the NEW authenticator app,
-    waiting for this session until it is confirmed - the old one works until
-    then. `code`: the old authenticator's code, or - when it is gone - one of
-    your recovery codes (used up)."""
-    secret = notice = None
+    waiting for this session until it is confirmed, `until` at the latest -
+    the old one works until then. `code`: the old authenticator's code, or -
+    when it is gone - one of your recovery codes (used up)."""
+    secret = until = notice = None
     with _short_wait(db):
         refusal, how = two_step.step_up(db, user, body.code, "replace", recovery=True)
         if refusal is None:
             secret = mfa.begin(db, user.id, user.session.id, replace=True)
+            until = mfa.waits_until(db, user.id)
             if how == mfa.BY_RECOVERY_CODE:
                 notice = _recovery_code_spent(db, user)
     db.commit()
@@ -436,7 +438,7 @@ def replace_start(body: s.CodeIn, user: CurrentUser = Depends(get_current_user),
         raise refusal
     two_step.notify(notice)
     address = totp.uri(secret, user.email)
-    return {"secret": totp.grouped(secret), "uri": address, "qr": qr.rows(address)}
+    return {"secret": totp.grouped(secret), "uri": address, "qr": qr.rows(address), "until": until}
 
 
 @router.post("/two-step/replace/confirm", response_model=s.RecoveryCodesOut,
@@ -452,8 +454,12 @@ def replace_confirm(body: s.CodeIn, user: CurrentUser = Depends(get_current_user
             codes = mfa.confirm(db, user.id, user.session.id, body.code, replace=True)
         except mfa.NotSetUp:
             refusal = StepRefused(409, NO_SECRET, "no_secret")
-        except mfa.Refused:              # a code of the new secret only this session was shown:
-            refusal = StepRefused(403, two_step.WRONG_CODE, "wrong_code")     # no guess to count
+        except mfa.WrongCode as wrong:   # a guess at the key only this session was shown, not at
+            if wrong.left:               # the account's code: counted on that key (review S2)
+                refusal = StepRefused(403, two_step.WRONG_CODE, "wrong_code", tries_left=wrong.left)
+            else:                        # ... which is gone now: on the record (review S1)
+                two_step.record(db, user, "new_app_tries_used_up")
+                refusal = StepRefused(403, LAST_TRY, "wrong_code", tries_left=0)
         else:
             sessions.revoke_others(db, user.id, user.session.id, sessions.ACCESS_CHANGED)
             notice = _own_change(db, user, "two_step_replaced",
@@ -463,6 +469,19 @@ def replace_confirm(body: s.CodeIn, user: CurrentUser = Depends(get_current_user
         raise refusal
     two_step.notify(notice)
     return {"recovery_codes": codes}
+
+
+@router.post("/two-step/replace/cancel", response_model=s.CancelledOut,
+             responses=s.refusals(401, 403, 503))
+def replace_cancel(user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Gives a change of authenticator app up: the new app's key stops
+    waiting at once - else it waits for this session until its `until`
+    (review S2). The current app is untouched. Nothing waiting: the same
+    answer."""
+    with _short_wait(db):
+        mfa.cancel(db, user.id, user.session.id)
+    db.commit()
+    return {"status": "cancelled"}
 
 
 @router.post("/logout", responses=s.refusals(403, 503))

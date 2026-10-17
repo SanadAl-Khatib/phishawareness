@@ -6,6 +6,10 @@ how many wrong codes are allowed (Phase 6b; decision "2FA"; Phase 6 Gate 1 Q6).
   (confirm). Only then is it the account's authenticator - and ten recovery
   codes are made: shown once, kept as SHA-256. Another unfinished sign-in to
   the same account is never shown a waiting secret, and cannot confirm it.
+  A secret waits WAITS_FOR at most and takes TRIES_PER_SIGN_IN wrong codes -
+  then it is gone - and cancel() drops it at once (review S2): whoever holds
+  a session later cannot guess at it for hours. A guess at it is no guess at
+  the account's code: the account's count is not touched.
 * Checking (check): the authenticator's code - each code ONCE: one
   conditional UPDATE moves last_used_step forward, so of two requests with
   one code exactly one wins - or an unused recovery code (one conditional
@@ -42,7 +46,8 @@ from app.accounts.setup import ALPHABET, LENGTH  # recovery codes look like setu
 from app.db import models as m
 from app.timeutil import as_utc
 
-TRIES_PER_SIGN_IN = 5                  # wrong codes one unfinished sign-in may see
+TRIES_PER_SIGN_IN = 5                  # wrong codes one unfinished sign-in - or waiting secret - may see
+WAITS_FOR = sessions.ENROL_FOR         # how long a secret waits for its first code
 LOCK_AFTER = 10                        # wrong codes ...
 LOCK_WINDOW = timedelta(minutes=15)    # ... within this long ...
 DAY_AFTER = 30                         # ... or this many ...
@@ -74,7 +79,13 @@ class AlreadySetUp(Refused):
 
 
 class WrongCode(Refused):
-    """Not a code of this account that can still be used - counted."""
+    """Not a code of this account that can still be used - counted. When
+    confirming: `left` wrong codes more are taken for the waiting secret (0:
+    it is gone)."""
+
+    def __init__(self, left: int | None = None):
+        super().__init__("wrong code")
+        self.left = left
 
 
 class Locked(Refused):
@@ -113,25 +124,67 @@ def is_set_up(db: Session, user_id: str) -> bool:
 
 
 # --- setting up ---------------------------------------------------------------
-def begin(db: Session, user_id: str, session_id: str, *, replace: bool = False) -> str:
+def _expired(row: m.UserTotp, when: datetime) -> bool:
+    """Has the waiting secret waited WAITS_FOR? (One without a start was
+    shown before the upgrade that gave it one: it waits no longer.)"""
+    return row.pending_since is None or as_utc(row.pending_since) <= when - WAITS_FOR
+
+
+def _waiting(row: m.UserTotp | None, session_id: str, when: datetime) -> bool:
+    """Does a secret wait for the sign-in (or session) `session_id`?"""
+    return (row is not None and bool(row.pending_secret) and row.pending_session_id == session_id
+            and not _expired(row, when))
+
+
+def _drop_waiting(row: m.UserTotp) -> None:
+    row.pending_secret = row.pending_session_id = row.pending_since = None
+    row.pending_misses = 0
+
+
+def begin(db: Session, user_id: str, session_id: str, *, replace: bool = False,
+          now: datetime | None = None) -> str:
     """The secret for the person to add to their authenticator app, waiting
     for the sign-in `session_id`: the same one when that sign-in asks again
-    (a reload), a NEW one when another sign-in asks - which ends the earlier
-    sign-in's attempt. AlreadySetUp when the account has an authenticator,
-    unless this is its owner's replacement (`replace`): a sign-in that was
-    still at the set-up step when the owner finished theirs can change
-    nothing. A confirmed authenticator keeps working until the new one is."""
+    (a reload) while it waits, a NEW one - with all its tries and WAITS_FOR
+    again - when another sign-in asks, which ends the earlier sign-in's
+    attempt, or once it has waited WAITS_FOR. AlreadySetUp when the account
+    has an authenticator, unless this is its owner's replacement
+    (`replace`): a sign-in that was still at the set-up step when the owner
+    finished theirs can change nothing. A confirmed authenticator keeps
+    working until the new one is."""
     sessions.lock_person(db, user_id)
+    when = _clocks(now)[0]
     row = _row(db, user_id)
     if _confirmed(row) and not replace:
         raise AlreadySetUp()
     if row is None:
         row = m.UserTotp(user_id=user_id)
         db.add(row)
-    if not row.pending_secret or row.pending_session_id != session_id:
+    if not _waiting(row, session_id, when):
         row.pending_secret, row.pending_session_id = totp.new_secret(), session_id
+        row.pending_since, row.pending_misses = when, 0
     db.flush()
     return row.pending_secret
+
+
+def waits_until(db: Session, user_id: str) -> datetime | None:
+    """Until when the account's secret waits for its first code (None: none
+    waits)."""
+    row = _row(db, user_id)
+    if row is None or row.pending_since is None:       # (set and cleared with the secret)
+        return None
+    return as_utc(row.pending_since) + WAITS_FOR
+
+
+def cancel(db: Session, user_id: str, session_id: str) -> None:
+    """The sign-in (or session) `session_id` gives its waiting secret up:
+    nobody can confirm it any more. A secret that waits for another one
+    stays."""
+    sessions.lock_person(db, user_id)
+    row = _row(db, user_id)
+    if row is not None and row.pending_secret and row.pending_session_id == session_id:
+        _drop_waiting(row)
+        db.flush()
 
 
 def confirm(db: Session, user_id: str, session_id: str, typed, *, replace: bool = False,
@@ -141,20 +194,30 @@ def confirm(db: Session, user_id: str, session_id: str, typed, *, replace: bool 
     its count of wrong codes are gone), and the code just typed is used up.
     Returns the ten new recovery codes - the only time they exist in the
     clear. AlreadySetUp: as begin(); NotSetUp: no secret waits for this
-    sign-in; WrongCode: not its code (not counted here - the caller counts
-    the sign-in's tries)."""
+    sign-in (any more - one whose time is up is dropped); WrongCode: not its
+    code - counted on the waiting secret, never on the account (a sign-in's
+    own tries are its caller's), with how many more it takes: after the
+    last, it is gone. The caller commits either way."""
     sessions.lock_person(db, user_id)
     when, at = _clocks(now)
     row = _row(db, user_id)
     if _confirmed(row) and not replace:
         raise AlreadySetUp()
-    if row is None or not row.pending_secret or row.pending_session_id != session_id:
+    if row is not None and row.pending_secret and _expired(row, when):
+        _drop_waiting(row)                  # its time is up: it is nobody's to confirm
+        db.flush()
+    if not _waiting(row, session_id, when):
         raise NotSetUp()
     step = totp.matching_step(row.pending_secret, typed, now=at)
     if step is None:
-        raise WrongCode()
+        row.pending_misses += 1
+        left = max(TRIES_PER_SIGN_IN - row.pending_misses, 0)
+        if not left:
+            _drop_waiting(row)
+        db.flush()
+        raise WrongCode(left)
     row.secret, row.confirmed_at, row.last_used_step = row.pending_secret, when, step
-    row.pending_secret = row.pending_session_id = None
+    _drop_waiting(row)
     row.failed_count, row.failed_since, row.failed_day_count, row.failed_day_since = 0, None, 0, None
     row.locked_until, row.lock_level = None, 0
     codes = _replace_recovery_codes(db, user_id, when)

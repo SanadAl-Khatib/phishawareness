@@ -238,7 +238,7 @@ def test_confirming_needs_the_new_apps_code_and_something_to_confirm(me):
     new_secret = _post(browser, START, _next_code(user["totp_secret"], clock)).json()[
         "secret"].replace(" ", "")
     old_code = _post(browser, CONFIRM, _next_code(user["totp_secret"], clock))   # the OLD app's
-    assert (old_code.status_code, old_code.json()) == (403, WRONG)
+    assert (old_code.status_code, old_code.json()) == (403, {**WRONG, "tries_left": 4})   # FX15
     assert (_row(user).secret, _row(user).pending_secret) == (user["totp_secret"], new_secret)
     assert _row(user).failed_count == 0                   # not a guess at the account's code
     assert _audit("two_step_replaced") == []

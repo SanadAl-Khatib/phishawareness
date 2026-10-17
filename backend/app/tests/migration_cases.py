@@ -23,6 +23,7 @@ SESSIONS = "e7f8a9b0c1d2"
 SERVICE_TOKENS = "f8a9b0c1d2e3"
 TWO_STEP = "a9b0c1d2e3f4"
 LOCK_LADDER = "b0c1d2e3f4a5"
+WAITING_KEY = "c1d2e3f4a5b6"
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -458,3 +459,40 @@ def the_lock_ladder_starts_every_account_at_zero(eng):
     _upgrade(eng, LOCK_LADDER)
     with eng.connect() as c:
         assert c.execute(text("SELECT lock_level FROM user_totp WHERE id = 'k2'")).scalar() == 0
+
+
+def a_secret_waiting_at_the_upgrade_gets_no_start(eng):
+    """Phase 6b review S2: a waiting secret waits half an hour and takes a few
+    wrong codes. One that waits at the upgrade gets no start - the code then
+    takes it for one whose time is up - and no wrong codes; everything else
+    stays. The downgrade drops the two columns and keeps the rows."""
+    _upgrade(eng, LOCK_LADDER)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_totp(c, "k1", "u1", pending_secret="sealed", pending_session_id="s1")
+        _add_totp(c, "k2", "u2", failed_count=3)
+    _upgrade(eng, WAITING_KEY)
+    with eng.connect() as c:
+        rows = c.execute(text(
+            "SELECT id, pending_secret, pending_session_id, pending_since, pending_misses, failed_count "
+            "FROM user_totp ORDER BY id")).all()
+        assert [tuple(r) for r in rows] == [("k1", "sealed", "s1", None, 0, 0),
+                                            ("k2", None, None, None, 0, 3)]
+    with eng.begin() as c:                              # a new row: the same
+        _add_user(c, "u3", "three@acme.test", "x", status="active")
+        _add_totp(c, "k3", "u3")
+        c.execute(text("UPDATE user_totp SET pending_misses = 4 WHERE id = 'k1'"))
+    with eng.connect() as c:
+        assert tuple(c.execute(text(
+            "SELECT pending_since, pending_misses FROM user_totp WHERE id = 'k3'")).one()) == (None, 0)
+    _downgrade(eng, LOCK_LADDER)
+    with eng.connect() as c:
+        names = {col["name"] for col in inspect(c).get_columns("user_totp")}
+        assert not {"pending_since", "pending_misses"} & names
+        assert c.execute(text("SELECT id, pending_session_id FROM user_totp ORDER BY id")).all() == [
+            ("k1", "s1"), ("k2", None), ("k3", None)]
+    _upgrade(eng, WAITING_KEY)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT pending_misses FROM user_totp WHERE id = 'k1'")).scalar() == 0

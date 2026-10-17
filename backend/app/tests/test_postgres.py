@@ -466,6 +466,7 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.the_two_step_upgrade_ends_every_running_sign_in,
     cases.an_upgrade_with_no_running_sign_in_says_nothing,
     cases.the_lock_ladder_starts_every_account_at_zero,
+    cases.a_secret_waiting_at_the_upgrade_gets_no_start,
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a

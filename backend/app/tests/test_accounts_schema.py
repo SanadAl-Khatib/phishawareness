@@ -94,6 +94,10 @@ def test_the_lock_ladder_starts_every_account_at_zero(eng):
     cases.the_lock_ladder_starts_every_account_at_zero(eng)
 
 
+def test_a_secret_waiting_at_the_upgrade_gets_no_start(eng):
+    cases.a_secret_waiting_at_the_upgrade_gets_no_start(eng)
+
+
 def test_the_models_and_the_migration_make_the_same_one_session_rule(eng, tmp_path):
     """`alembic check` compares an index's columns, not its WHERE clause: a
     database built from the models (create_all - tests and tools) must hold

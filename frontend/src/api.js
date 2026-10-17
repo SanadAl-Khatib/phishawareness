@@ -373,6 +373,16 @@ export const replaceStart = async (code) =>
 // ... and a code the NEW app made finishes it: new recovery codes.
 export const replaceConfirm = async (code) =>
   newCodes(await req("/api/v1/auth/two-step/replace/confirm", post({ code })));
+// ... or it is given up: the new app's key stops waiting at once - else it
+// waits for this session until its `until` (review FX15). Never throws: a key
+// the server did not hear about goes by itself then.
+export async function replaceCancel() {
+  try {
+    await req("/api/v1/auth/two-step/replace/cancel", { method: "POST" });
+  } catch {
+    /* not heard: the key goes by itself at its `until` */
+  }
+}
 
 // How long this browser's session lasts: the profile + signed_in_until,
 // idle_until and now (the server's clock). Asking is NOT activity - it never
