@@ -96,3 +96,5 @@ def notify(*mails: mailer.Mail | None) -> None:
             mailer.enqueue(mail)
         except mailer.MailError as exc:
             log.warning("security notice (%s) not queued: %s", mail.subject, exc)
+        except Exception as exc:   # deliberate: what it reports is committed - the log says
+            log.exception("security notice (%s) not queued: %s", mail.subject, exc)
