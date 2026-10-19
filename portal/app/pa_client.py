@@ -74,6 +74,19 @@ class PASetUpFirst(PAError):
     6b). Only a right password is told so."""
 
 
+class PANotForThePortal(PAError):
+    """PhishAwareness knows the account and its password, but this portal
+    could never admit it - said before the code was looked at, so none was
+    spent and no session started (review FX21). `why`: "role" (not an
+    administrator or operator) or "other_organisation"."""
+
+    REASONS = ("role", "other_organisation")
+
+    def __init__(self, why: str):
+        super().__init__("this account cannot sign in to this portal", status=403)
+        self.why = why
+
+
 class PASessionEnded(PAError):
     """PhishAwareness says the administrator's portal session there has
     ended: `code` says why (its 401's code), `where` the newer sign-in."""
@@ -166,6 +179,9 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
         raise PAUnavailable("PhishAwareness is unavailable") from e
     if r.status_code == 403 and _says(r, "set_up_first"):
         raise PASetUpFirst("two-step sign-in is not set up")
+    if r.status_code == 403 and _says(r, "not_for_the_portal") \
+            and r.json().get("why") in PANotForThePortal.REASONS:
+        raise PANotForThePortal(r.json()["why"])
     if r.status_code in (400, 401, 403, 422):
         raise PAError("incorrect email, password or code")
     if r.status_code != 200:

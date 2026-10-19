@@ -85,8 +85,8 @@ def test_a_refused_second_step_is_described_with_its_code():
         refused = _component(spec, _answer(spec, path, method, status))
         assert set(refused["required"]) == {"detail", "code"}, (path, status)
         assert sorted(refused["properties"]["code"]["enum"]) == [
-            "locked", "no_secret", "set_up_first", "start_again", "wrong_code"]
-        assert {"tries_left", "until"} <= set(refused["properties"])
+            "locked", "no_secret", "not_for_the_portal", "set_up_first", "start_again", "wrong_code"]
+        assert {"tries_left", "until", "why"} <= set(refused["properties"])
     step = _component(spec, _answer(spec, "/api/v1/auth/login", "post", 200))
     assert step["properties"]["next"]["enum"] == ["code", "set_up"]
     form = spec["paths"]["/api/v1/auth/verify"]["post"]["requestBody"]["content"]

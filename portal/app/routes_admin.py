@@ -88,6 +88,11 @@ def _bound_tenant(s: m.Setting) -> str | None:
 REFUSED = "incorrect email, password or code"
 SET_UP_FIRST = ("This account has not set up two-step sign-in yet. Sign in to the "
                 "PhishAwareness console once to set it up, then sign in here.")
+# a sign-in that may have used the typed code at PhishAwareness: typed again,
+# an app's code would be a replay, counted as a wrong one (review FX21)
+UNAVAILABLE = "PhishAwareness is unavailable - try again shortly, with a new code."
+BUSY_NEW_CODE = ("The server is busy - try again in a moment, with a new code: the one you typed has "
+                 "been used.")
 _REFUSED = {"role": "this PhishAwareness account is not an admin/operator",
             "no_organisation": "this PhishAwareness account has no organisation",
             "other_organisation": "this PhishAwareness account belongs to a different "
@@ -139,9 +144,12 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
                                service=service, code=body.code)
     # `from None`: the internal cause is logged in pa_client, never chained here
     except pa.PAUnavailable:
-        raise HTTPException(503, "PhishAwareness is unavailable - try again shortly") from None
+        raise HTTPException(503, UNAVAILABLE) from None
     except pa.PASetUpFirst:
         raise HTTPException(403, SET_UP_FIRST) from None
+    except pa.PANotForThePortal as refused:     # said before the code was looked at (review FX21)
+        log.info("admin login refused by PhishAwareness: %r (%s)", email, refused.why)
+        raise HTTPException(403, _REFUSED[refused.why]) from None
     except pa.PAError:
         raise HTTPException(401, REFUSED) from None
     backend_token = info["session_token"]
@@ -170,11 +178,13 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
                 role=role, tenant_id=tenant_id, backend_token=backend_token,
                 pa_base_url=base)
         db.commit()
-    except Exception:
+    except Exception as exc:
         # no sign-in here (refused, busy, or not saved): the session
         # PhishAwareness just started for it must not live on (D51, CR-L3)
         db.rollback()
         _tell_phishawareness(base, backend_token, "sign-in not completed")
+        if isinstance(exc, HTTPException) and exc.status_code == 503:
+            raise HTTPException(503, BUSY_NEW_CODE, headers=exc.headers) from None
         raise
     set_session_cookies(response, sessions.ADMIN, token, session)
     # who, exactly as /auth/session says it (review CR-L6: a super admin's

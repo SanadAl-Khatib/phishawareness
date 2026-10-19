@@ -74,6 +74,7 @@ VERIFY_REFUSED = "incorrect email, password or code"
 TOO_MANY_CODES = "Too many wrong codes - sign in again with your password."
 NO_SECRET = "There is nothing to confirm yet - show the QR code again and scan it first."
 LAST_TRY = "That code is not right, and that was the last try for this key - start again."
+NOT_FOR_THE_PORTAL = "This account cannot sign in to this portal's admin pages."
 FROM_ANOTHER_SITE = ("This sign-in did not come from the console's own page - open the console and sign in "
                      "there.")
 SET_UP_FIRST = ("This account has not set up two-step sign-in yet - sign in to the "
@@ -559,10 +560,35 @@ def _portal_answer(user_id, role, tenant_id, email, department_scope,
     return {"user_id": user_id, **_profile(role, tenant_id, email, department_scope, session)}
 
 
+PORTAL_ROLES = (m.UserRole.super_admin, m.UserRole.org_admin, m.UserRole.operator)
+
+
+class _NotForThePortal(Exception):
+    pass
+
+
+def _never_admitted(user: m.User, forwarded) -> str | None:
+    """Why the portal could never admit this account - None: it may (the
+    portal judges the rest). Told right after the password, before the code
+    is looked at: no code is spent, no session started and nothing mailed
+    for a sign-in that cannot happen (review P1). "role": not an
+    administrator or operator; "other_organisation": the request comes from
+    another organisation's portal, as its token proves (a super admin may
+    sign in at any). The portal says each in its own words."""
+    if user.role not in PORTAL_ROLES:
+        return "role"
+    if forwarded and user.role != m.UserRole.super_admin and user.tenant_id != forwarded[2]:
+        return "other_organisation"
+    return None
+
+
 @router.post("/verify", response_model=s.VerifyOut,
              responses={**s.SIGN_IN_REFUSALS, 403: {"model": s.StepRefusedOut,
                         "description": "The account has not set up two-step sign-in yet "
-                                       "(`set_up_first`) - that is done in the console."}})
+                                       "(`set_up_first`) - that is done in the console; or the "
+                                       "portal could never admit it (`not_for_the_portal`, with "
+                                       "`why`: `role` or `other_organisation`) - no code was "
+                                       "looked at."}})
 def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
            code: str = Form("", max_length=64), db: Session = Depends(get_db)):
     """The portal's admin sign-in: the password AND the second step in one
@@ -581,7 +607,10 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     refusal = None
     with _short_wait(db):
         user = _checked_account(db, user, VERIFY_REFUSED)
+        why = _never_admitted(user, forwarded)
         try:
+            if why is not None:
+                raise _NotForThePortal()
             # no code at all - a portal that does not send one yet (it is
             # upgraded with the backend), or a blank field: the same answer,
             # and nothing is counted - that is no guess, and ten of them
@@ -589,6 +618,8 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
             if not code.strip() and mfa.is_set_up(db, user.id):
                 raise mfa.WrongCode()
             how = mfa.check(db, user.id, code)
+        except _NotForThePortal:
+            refusal = StepRefused(403, NOT_FOR_THE_PORTAL, "not_for_the_portal", why=why)
         except mfa.NotSetUp:
             refusal = StepRefused(403, SET_UP_FIRST, "set_up_first")
         except mfa.Refused as refused:

@@ -55,6 +55,28 @@ def test_an_account_without_two_step_sign_in_is_sent_to_the_console(client, fake
     assert fake_pa.logouts == []                         # there is no session there to end
 
 
+@pytest.mark.parametrize("why, said", [
+    ("role", "this PhishAwareness account is not an admin/operator"),
+    ("other_organisation", "this PhishAwareness account belongs to a different organisation")])
+def test_an_account_this_portal_can_never_admit_hears_why(client, fake_pa, why, said):
+    """Review FX21: PhishAwareness refuses it before the code is looked at -
+    the portal says why in the words it always used."""
+    fake_pa.refuse = pa.PANotForThePortal(why)
+    r = client.post(LOGIN, json={**WHO, "code": "123456"})
+    assert (r.status_code, r.json()) == (403, {"detail": said})
+    assert _sessions() == 0 and "set-cookie" not in r.headers
+    assert fake_pa.logouts == []                         # PhishAwareness started no session to end
+
+
+def test_when_phishawareness_cannot_answer_the_next_try_takes_a_new_code(client, fake_pa):
+    """Review FX21 (P1): the code may have been used there before the answer
+    was lost - typed again, an app's code would be a replay, counted wrong."""
+    fake_pa.refuse = pa.PAUnavailable("PhishAwareness is unavailable")
+    r = client.post(LOGIN, json={**WHO, "code": "123456"})
+    assert (r.status_code, r.json()) == (503, {
+        "detail": "PhishAwareness is unavailable - try again shortly, with a new code."})
+
+
 # --- the call to PhishAwareness -------------------------------------------------------
 class _Answer:
     def __init__(self, status_code, body):
@@ -91,9 +113,20 @@ def test_not_set_up_is_told_apart_from_a_refusal(monkeypatch):
         pa.login_verify("https://pa.example", "ops@acme.test", "hunter2", code="123456")
 
 
+@pytest.mark.parametrize("why", ["role", "other_organisation"])
+def test_never_admitted_is_told_apart_with_its_reason(monkeypatch, why):
+    _answering(monkeypatch, 403, {"detail": "This account cannot sign in to this portal's admin pages.",
+                                  "code": "not_for_the_portal", "why": why})
+    with pytest.raises(pa.PANotForThePortal) as refused:
+        pa.login_verify("https://pa.example", "ops@acme.test", "hunter2", code="123456")
+    assert refused.value.why == why
+
+
 @pytest.mark.parametrize("status_code, body", [
     (401, {"detail": "incorrect email, password or code"}),
     (403, {"detail": "not allowed"}), (403, {"detail": "x", "code": "something_else"}),
+    (403, {"code": "not_for_the_portal"}), (403, {"code": "not_for_the_portal", "why": "anything"}),
+    (401, {"code": "not_for_the_portal", "why": "role"}),
     (403, ValueError("not JSON")), (403, ["set_up_first"]), (401, {"code": "set_up_first"})])
 def test_every_other_refusal_is_the_one_refusal(monkeypatch, status_code, body):
     _answering(monkeypatch, status_code, body)

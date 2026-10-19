@@ -149,7 +149,14 @@ endpoints actively reject credential-shaped fields.
   two-step sign-in** - control of the mailbox alone is not a takeover. The
   portal's admin sign-in sends password and code in one `/auth/verify` call
   and gets one answer whichever is wrong (a wrong code is counted on the
-  account as at the console). The upgrade that introduced all this ended
+  account as at the console). An account the portal could never admit (not
+  an administrator or operator, or another organisation's when the portal's
+  token proves whose portal asks) is refused right after its password,
+  before the code is looked at (`not_for_the_portal` with the reason, which
+  the portal says in its own words): no code is spent, no session started,
+  nothing mailed. When the portal cannot finish a sign-in after that call
+  (PhishAwareness unreachable, its own database busy) it asks for a new
+  code - the typed one may have been used. The upgrade that introduced all this ended
   every running sign-in. In the console the second step never reads as "you
   were signed out", a refused code says how many tries are left or until when
   the account is paused, and the recovery codes must be acknowledged before

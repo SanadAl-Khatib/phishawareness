@@ -251,7 +251,10 @@ def test_a_sign_in_the_busy_database_refuses_ends_the_backend_session_it_made(
     finally:
         holder.rollback()
         holder.close()
-    assert r.status_code == 503
+    assert r.status_code == 503 and r.headers["retry-after"]
+    # the code was used at PhishAwareness: the next try takes a new one (review FX21)
+    assert r.json() == {"detail": "The server is busy - try again in a moment, with a new code: the one "
+                                  "you typed has been used."}
     assert fake_pa.logouts == [fake_pa.last_token]
     with file_db.connect() as c:
         assert c.execute(text("SELECT count(*) FROM portal_sessions")).scalar() == 0
