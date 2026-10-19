@@ -13,7 +13,8 @@ account; Gate 1 Q4):
 * Every sign-in still running was made with a password alone: it ends here
   (finished or not, console and portal), so everyone signs in again and sets
   two-step sign-in up. The operator is told; the install's audit log says
-  how many.
+  how many. One whose time was already up keeps its row as it is and is not
+  counted.
 
 downgrade(): drops both tables - two-step sign-in is off again, and the
 sign-ins of that moment go on.
@@ -42,6 +43,7 @@ log = logging.getLogger("phishawareness.migrations")
 _auth_sessions = sa.table(
     "auth_sessions",
     sa.column("revoked_at", sa.DateTime(timezone=True)), sa.column("revoked_reason", sa.String),
+    sa.column("expires_at", sa.DateTime(timezone=True)),
 )
 _audit_log = sa.table(
     "audit_log",
@@ -53,8 +55,11 @@ _audit_log = sa.table(
 
 def _end_running_sign_ins() -> None:
     now = datetime.now(timezone.utc)
+    # only those still running: one whose time is up keeps its row as it is,
+    # and is not counted (review P7)
     ended = op.get_bind().execute(
-        _auth_sessions.update().where(_auth_sessions.c.revoked_at.is_(None))
+        _auth_sessions.update().where(_auth_sessions.c.revoked_at.is_(None),
+                                      _auth_sessions.c.expires_at > now)
         .values(revoked_at=now, revoked_reason="signed_out")).rowcount
     if not ended:
         return

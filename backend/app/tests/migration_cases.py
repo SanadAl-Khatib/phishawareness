@@ -32,6 +32,8 @@ DEMO = ("admin+1a2b3c4d@demo.local", "Operator+1a2b3c4d@Demo.Local", " viewer@DE
 KEPT = ("owner@acme.test", "someone@demo.local.example.com", "me@notdemo.local")
 
 _NOW = datetime(2026, 9, 27, 12, 0, tzinfo=timezone.utc)
+# the end of a sign-in still running when a migration runs (it reads the real clock)
+_LATER = datetime(2099, 1, 1, tzinfo=timezone.utc)
 
 
 def _upgrade(eng, revision):
@@ -371,18 +373,21 @@ def the_two_step_upgrade_ends_every_running_sign_in(eng):
     """Phase 6b Gate 1 Q4: from this upgrade on every account signs in with a
     code. The sign-ins made with a password alone end with it - finished or
     not, console or portal - so everyone signs in again and sets two-step
-    sign-in up; one that had ended keeps its own reason, time and successor.
-    The operator is told, and the install's audit log says how many."""
+    sign-in up; one that had ended keeps its own reason, time and successor,
+    and one whose time was up keeps its row as it is and is not counted
+    (review P7). The operator is told, and the install's audit log says how
+    many."""
     _upgrade(eng, SERVICE_TOKENS)
     with eng.begin() as c:
         _add_tenant(c)
         _add_user(c, "u1", "one@acme.test", "x", status="active")
         _add_user(c, "u2", "two@acme.test", "x", status="active")
-        _add_session(c, "s-console", "u1")
-        _add_session(c, "s-portal", "u1", app="portal_admin")
-        _add_session(c, "s-pending", "u2", stage="pending")
+        _add_session(c, "s-console", "u1", expires_at=_LATER)
+        _add_session(c, "s-portal", "u1", app="portal_admin", expires_at=_LATER)
+        _add_session(c, "s-pending", "u2", stage="pending", expires_at=_LATER)
+        _add_session(c, "s-expired", "u2")                 # its time was up: never revoked, not running
         _add_session(c, "s-old", "u2", revoked_at=_NOW, revoked_reason="signed_in_elsewhere",
-                     replaced_by="s-newer")
+                     replaced_by="s-newer", expires_at=_LATER)    # ended early: its time not up
     told = _Records()
     logger = logging.getLogger("phishawareness.migrations")
     logger.addHandler(told)
@@ -401,6 +406,8 @@ def the_two_step_upgrade_ends_every_running_sign_in(eng):
             "SELECT id FROM auth_sessions WHERE revoked_reason = 'signed_in_elsewhere' "
             "AND revoked_at = created_at AND replaced_by = 's-newer'")).scalars().all()
         assert kept == ["s-old"]
+        assert c.execute(text("SELECT revoked_at, revoked_reason FROM auth_sessions "
+                              "WHERE id = 's-expired'")).one() == (None, None)
         assert _audit(c, "end_sign_ins_for_two_step") == [
             (None, "system:migration", {"count": 3})]
 
@@ -411,6 +418,7 @@ def an_upgrade_with_no_running_sign_in_says_nothing(eng):
         _add_tenant(c)
         _add_user(c, "u1", "one@acme.test", "x", status="active")
         _add_session(c, "s-old", "u1", revoked_at=_NOW, revoked_reason="signed_out")
+        _add_session(c, "s-expired", "u1")                 # its time was up: nothing to end (review P7)
     told = _Records()
     logger = logging.getLogger("phishawareness.migrations")
     logger.addHandler(told)
