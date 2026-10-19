@@ -5,11 +5,16 @@ security notices.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+
+from fastapi import HTTPException
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.accounts import mfa
 from app.api import audit_context
 from app.api.security import StepRefused
+from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
 from app.mail import mailer, templates
@@ -25,6 +30,28 @@ def locked(refused: mfa.Locked) -> StepRefused:
     wait = max(1, int((refused.until - mfa._now()).total_seconds()))
     return StepRefused(429, LOCKED, "locked", headers={"Retry-After": str(wait)},
                        until=refused.until.isoformat())
+
+
+SIGN_IN_WAIT_MS = 5000          # a sign-in, a sign-out, a two-step change: at most this for the write lock
+BUSY = "The server is busy - try again in a moment."
+
+
+@contextmanager
+def short_wait(db: Session):
+    """At most SIGN_IN_WAIT_MS for the database's write lock: a sign-in, a
+    sign-out or a change of two-step sign-in (an administrator's reset -
+    review P2) must not hang behind a directory sync or a roster import (they
+    hold it for their whole run) and then fail with a 500 - busy is a 503
+    with Retry-After, nothing written (review FX3). Postgres: a lock wait or
+    a deadlock alike."""
+    try:
+        restore = base.short_lock_wait(db.connection(), SIGN_IN_WAIT_MS)
+        try:
+            yield
+        finally:
+            restore()
+    except OperationalError:
+        raise HTTPException(503, BUSY, headers={"Retry-After": "5"}) from None
 
 
 def record(db: Session, user, action: str, *, ip: str | None = None,

@@ -274,17 +274,18 @@ def reset_two_step(tenant_id: str, user_id: str, body: s.CodeIn,
     if u.id == user.id:
         raise HTTPException(400, SELF_RESET)
     _may_manage(user, u)
-    for person in sorted({user.id, u.id}):       # both, always in this order: two administrators
-        sessions.lock_person(db, person)         # resetting each other cannot deadlock
-    if not mfa.is_set_up(db, u.id):
-        raise HTTPException(409, NOTHING_TO_RESET)
-    refusal, _ = two_step.step_up(db, user, body.code, "reset_two_step", id=u.id, email=u.email)
     notice = None
-    if refusal is None:
-        mfa.reset(db, u.id)
-        sessions.revoke_all(db, u.id, sessions.ACCESS_CHANGED)
-        _audit(db, tenant_id, user.email, "reset_two_step", {"id": u.id, "email": u.email})
-        notice = two_step.reset_notice(u.email, user.email)
+    with two_step.short_wait(db):                # a busy database: 503, nothing done (review P2)
+        for person in sorted({user.id, u.id}):   # both, always in this order: two administrators
+            sessions.lock_person(db, person)     # resetting each other cannot deadlock
+        if not mfa.is_set_up(db, u.id):
+            raise HTTPException(409, NOTHING_TO_RESET)
+        refusal, _ = two_step.step_up(db, user, body.code, "reset_two_step", id=u.id, email=u.email)
+        if refusal is None:
+            mfa.reset(db, u.id)
+            sessions.revoke_all(db, u.id, sessions.ACCESS_CHANGED)
+            _audit(db, tenant_id, user.email, "reset_two_step", {"id": u.id, "email": u.email})
+            notice = two_step.reset_notice(u.email, user.email)
     db.commit()                                  # a counted miss stays counted
     if refusal is not None:
         raise refusal

@@ -18,7 +18,7 @@ from sqlalchemy import text
 
 import app.db.base as base
 from app.accounts import mfa, qr, sessions, setup, totp
-from app.api import ratelimit, routes_auth
+from app.api import ratelimit, two_step
 from app.config import settings
 from app.db import models as m
 from app.mail import mailer
@@ -355,7 +355,7 @@ def test_a_busy_database_is_said_so_and_costs_neither_the_code_nor_a_try(
     user = make_user(None, "super_admin")
     step = _password(client, user)
     code = {"code": totp.code_at(user["totp_secret"], totp.step_at())}
-    monkeypatch.setattr(routes_auth, "SIGN_IN_WAIT_MS", 300)
+    monkeypatch.setattr(two_step, "SIGN_IN_WAIT_MS", 300)
     with fresh_db.connect() as holder:
         holder.exec_driver_sql("BEGIN IMMEDIATE")         # a roster import holds the write lock
         r = client.post(CODE, json=code, headers=step_headers(step))

@@ -414,7 +414,7 @@ export const keepAlive = () => req("/api/v1/auth/session/keepalive", { method: "
 //   "other_account" - this browser now answers for another account: nothing
 //                     was sent (it would have signed THAT one out).
 // The server waits up to 5 s for the database before it answers busy
-// (backend routes_auth SIGN_IN_WAIT_MS): wait clearly longer, or "busy" could
+// (backend two_step.SIGN_IN_WAIT_MS): wait clearly longer, or "busy" could
 // never be heard (re-review M1).
 const LOGOUT_WAIT_MS = 8000;
 export async function logout() {

@@ -391,8 +391,8 @@ def test_two_sign_ins_at_once_leave_exactly_one_session(tid, monkeypatch):
 def long_writer(fresh_db, monkeypatch):
     """Another connection holds the database's write lock (a directory sync,
     a roster import) - and sign-in / sign-out wait only a short while for it."""
-    from app.api import routes_auth
-    monkeypatch.setattr(routes_auth, "SIGN_IN_WAIT_MS", 300, raising=False)
+    from app.api import two_step
+    monkeypatch.setattr(two_step, "SIGN_IN_WAIT_MS", 300)
     holder = fresh_db.connect()
 
     def hold():
@@ -452,9 +452,9 @@ def test_a_session_starts_when_it_is_written_not_before_the_wait(client, tid, lo
     for the lock does not start (and end) early."""
     from datetime import timedelta as td
 
-    from app.api import routes_auth
+    from app.api import two_step
     hold, release = long_writer
-    monkeypatch.setattr(routes_auth, "SIGN_IN_WAIT_MS", 5000, raising=False)
+    monkeypatch.setattr(two_step, "SIGN_IN_WAIT_MS", 5000)
     clock = [datetime(2026, 10, 8, 9, 0, tzinfo=timezone.utc)]
     monkeypatch.setattr(sessions, "_now", lambda: clock[0])
     real = sessions.lock_person

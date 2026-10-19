@@ -21,13 +21,11 @@ the portal re-checks it (/portal-session) and ends it (/portal-session/logout).
 from __future__ import annotations
 
 import secrets
-from contextlib import contextmanager
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
-from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.accounts import mfa, qr, sessions, totp
@@ -58,7 +56,6 @@ from app.api.security import (
     verify_password,
 )
 from app.config import settings
-from app.db import base
 from app.db import models as m
 from app.db.base import get_db
 from app.mail import mailer, templates
@@ -106,25 +103,10 @@ def _check_password(db: Session, form: OAuth2PasswordRequestForm, refused: str =
     return user
 
 
-SIGN_IN_WAIT_MS = 5000          # sign-in / sign-out wait at most this for the write lock
-BUSY = "The server is busy - try again in a moment."
-
-
-@contextmanager
-def _short_wait(db: Session):
-    """At most SIGN_IN_WAIT_MS for the database's write lock: a sign-in or a
-    sign-out must not hang behind a directory sync or a roster import (they
-    hold it for their whole run) and then fail with a 500 - busy is a 503
-    with Retry-After, nothing written (review FX3). Postgres: a lock wait or
-    a deadlock alike."""
-    try:
-        restore = base.short_lock_wait(db.connection(), SIGN_IN_WAIT_MS)
-        try:
-            yield
-        finally:
-            restore()
-    except OperationalError:
-        raise HTTPException(503, BUSY, headers={"Retry-After": "5"}) from None
+# a sign-in, a sign-out and a two-step change wait the same, at most
+# two_step.SIGN_IN_WAIT_MS (review P2)
+_short_wait = two_step.short_wait
+BUSY = two_step.BUSY
 
 
 def _checked_account(db: Session, user: m.User, refused: str) -> m.User:
