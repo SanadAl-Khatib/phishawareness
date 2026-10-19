@@ -276,6 +276,8 @@ def test_the_portal_admin_sign_in_does_not_outlive_a_reset_finished_meanwhile(cl
     r = _paused_sign_in(monkeypatch, op, reset, path="/api/v1/auth/verify")
     assert (r.status_code, r.json()) == (401, {"detail": "incorrect email, password or code"})
     assert _live_sessions(op) == 0
+    with base.SessionLocal() as s:          # refused for the new password, not counted as a wrong code
+        assert s.query(m.UserTotp).filter_by(user_id=op["id"]).one().failed_count == 0
 
 
 def test_an_account_disabled_meanwhile_is_refused_like_a_wrong_password(client, tenant, monkeypatch):

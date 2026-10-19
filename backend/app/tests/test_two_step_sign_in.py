@@ -584,7 +584,6 @@ def test_someone_elses_set_up_sign_in_never_sees_or_changes_the_owners_authentic
 # --- the budget per address ---------------------------------------------------------
 def test_the_second_step_spends_the_sign_in_budget_of_its_address(client, monkeypatch):
     """Guessing codes or confirming is counted per address with signing in."""
-    assert ("/api/v1/auth/totp/", "login", 1) in ratelimit.GROUPS
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 3)
     ratelimit._reset()
     try:

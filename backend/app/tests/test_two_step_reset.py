@@ -183,7 +183,8 @@ def test_nobody_resets_themselves(client, org, clock):
         r = browser.post(f"/api/v1/tenants/{tid}/manage/users/{org[who]['id']}/reset-two-step",
                          json={"code": _next_code(org[who], clock)},
                          headers={"X-CSRF-Token": browser.cookies["pa_csrf"]})
-        assert r.status_code in (400, 404), r.text        # root is in no organisation: not found
+        # the organisation's admin: not yourself; root is in no organisation: not found
+        assert r.status_code == {"boss": 400, "root": 404}[who], r.text
         assert _set_up(org[who])
     assert _audit("reset_two_step") == []
 

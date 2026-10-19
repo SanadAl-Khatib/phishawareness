@@ -14,10 +14,11 @@ from fastapi.testclient import TestClient
 import app.db.base as base
 from app.accounts import mfa, sessions, setup, totp
 from app.api import ratelimit
+from app.config import settings
 from app.db import models as m
 from app.mail import mailer
 from app.main import app
-from app.tests.accounts import code_for, make_user, recovery_codes_for, sent_mail, sign_in
+from app.tests.accounts import make_user, recovery_codes_for, sent_mail, sign_in
 
 STATE = "/api/v1/auth/two-step"
 CODES = "/api/v1/auth/two-step/recovery-codes"
@@ -245,11 +246,22 @@ def test_confirming_needs_the_new_apps_code_and_something_to_confirm(me):
     assert _post(browser, CONFIRM, _next_code(new_secret, clock)).status_code == 200
 
 
-def test_the_account_routes_spend_the_sign_in_budget_of_their_address():
-    assert ("/api/v1/auth/two-step/", "login", 1) in ratelimit.GROUPS
-
-
-def test_the_helper_clock_is_untouched_by_these_tests():
-    """(code_for is the other tests' way to a fresh code; this module uses
-    its own clock - make sure both still agree on what a code is.)"""
-    assert re.fullmatch(r"\d{6}", code_for(totp.new_secret()))
+def test_the_account_routes_spend_the_sign_in_budget_of_their_address(me, monkeypatch):
+    """Codes typed at the account routes are counted per address with
+    signing in - shown, not read off ratelimit.GROUPS (review FX27)."""
+    user, browser, clock = me
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 3)
+    ratelimit._reset()
+    try:
+        wrong = _wrong(user["totp_secret"])
+        answers = [_post(browser, url, wrong) for url in (CODES, START, CONFIRM, CODES)]
+        assert [r.status_code for r in answers] == [403, 403, 409, 429]
+        assert "code" not in answers[-1].json()                  # the address's budget, not a lock
+        here = TestClient(app, client=("203.0.113.9", 4567))
+        assert here.post("/api/v1/auth/login",
+                         data={"username": "x@y.test", "password": "n"}).status_code == 429
+        elsewhere = TestClient(app, client=("198.51.100.7", 4567))
+        assert elsewhere.post("/api/v1/auth/login",
+                              data={"username": "x@y.test", "password": "n"}).status_code == 401
+    finally:
+        ratelimit._reset()

@@ -164,8 +164,10 @@ def two_requests_for_new_recovery_codes_leave_ten(monkeypatch):
 
 def a_reset_racing_a_confirmation_never_fails(monkeypatch):
     """An administrator resets the account while its owner is confirming a
-    new authenticator: one waits for the other - whichever comes first, no
-    request fails and the reset stands (nothing is set up afterwards)."""
+    new authenticator: the reset waits for the confirmation, which holds the
+    person's lock first - no request fails, the confirmation gets its codes
+    and the reset stands (nothing is set up afterwards). The other order:
+    a_confirmation_after_a_reset_finds_nothing_to_confirm."""
     user = make_user(None, "super_admin", two_step=False)
     with base.SessionLocal() as s:
         secret = mfa.begin(s, user["id"], "s1")
@@ -176,11 +178,32 @@ def a_reset_racing_a_confirmation_never_fails(monkeypatch):
     confirmed, was_reset = at_once(lambda s: mfa.confirm(s, user["id"], "s1", typed, now=T),
                                    lambda s: mfa.reset(s, user["id"]))
     assert was_reset is True
-    assert confirmed == "NotSetUp" or len(confirmed) == 10
+    assert len(confirmed) == 10                         # (review FX27: the pauses force this order)
     with base.SessionLocal() as s:
         assert not mfa.is_set_up(s, user["id"])
         assert s.query(m.UserTotp).filter_by(user_id=user["id"]).count() == 0
     assert _codes(user) == []
+
+
+def a_confirmation_after_a_reset_finds_nothing_to_confirm(monkeypatch):
+    """The reset first, then the owner's confirmation: no secret waits any
+    more (NotSetUp) and nothing is set up (review FX27 - the race above
+    never ran this branch)."""
+    user = make_user(None, "super_admin", two_step=False)
+    with base.SessionLocal() as s:
+        secret = mfa.begin(s, user["id"], "s1", now=T)
+        s.commit()
+    with base.SessionLocal() as s:
+        assert mfa.reset(s, user["id"]) is True
+        s.commit()
+    with base.SessionLocal() as s:
+        try:
+            mfa.confirm(s, user["id"], "s1", code(secret), now=T)
+        except mfa.NotSetUp:
+            pass
+        else:
+            raise AssertionError("a reset secret was confirmed")
+        assert not mfa.is_set_up(s, user["id"])
 
 
 def _unfinished(user):
@@ -262,6 +285,7 @@ SIGN_INS_AT_ONCE = (
 
 AT_ONCE = (
     a_reset_racing_a_confirmation_never_fails,
+    a_confirmation_after_a_reset_finds_nothing_to_confirm,
     of_two_requests_with_one_code_exactly_one_signs_in,
     of_two_requests_with_one_recovery_code_exactly_one_signs_in,
     a_burst_of_wrong_codes_gets_ten_checks_not_one_more,
