@@ -821,7 +821,7 @@ const Adm = (() => {
         <label for="ap">Password</label><input id="ap" type="password" autocomplete="current-password" required data-missing="Enter your password." aria-describedby="ap-error">
         <p class="small field-error" id="ap-error"></p>
         <label for="ac">Code from your authenticator app</label><input id="ac" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required pattern=".*[^ ].*" data-missing="Enter the code from your authenticator app." aria-describedby="ac-hint ac-error">
-        <p class="muted small" id="ac-hint">The six digits it shows now - or one of your recovery codes. Two-step sign-in is set up in the PhishAwareness console.</p>
+        <p class="muted small" id="ac-hint">The six digits it shows now - or one of your recovery codes. Two-step sign-in is set up in the PhishAwareness console. Too many wrong codes pause the account for a while (15 minutes at first) - until then every sign-in here reads as incorrect.</p>
         <p class="small field-error" id="ac-error"></p>
         <div class="spacer"></div>
         <button type="submit" class="primary" style="width:100%">Sign in</button></form>

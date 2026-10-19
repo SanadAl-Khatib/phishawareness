@@ -119,7 +119,10 @@ endpoints actively reject credential-shaped fields.
   Ten wrong codes within 15 minutes - or thirty within a day, for a guesser
   who stays under the quick count - pause the account's code checks: a right
   code is then not even looked at; the password step and running sessions
-  are untouched, and the answer says until when. The first pause lasts 15
+  are untouched, and the console's answer says until when (the portal's
+  admin sign-in gives one answer whichever is wrong: a paused account reads
+  "incorrect email, password or code" there until the pause ends, and the
+  portal's sign-in page says so). The first pause lasts 15
   minutes; one that follows the end of the last within a day lasts longer -
   1 hour, 4 hours, then 24 hours each time - and from a day's thirtieth
   wrong code on every further one pauses again. Never for good: whoever
@@ -134,7 +137,9 @@ endpoints actively reject credential-shaped fields.
   authenticator app) and an administrator **resetting** someone's lost one
   (org admin -> operators and department viewers; super admin -> org admins;
   nobody themselves) must each send a fresh code of their OWN authenticator -
-  a step-up: a session alone, left open or stolen, changes nothing. A wrong
+  or, to change the app of a lost phone, one of their own recovery codes
+  (used up, audited and emailed) - a step-up: a session alone, left open or
+  stolen, changes nothing. A wrong
   one is a 403 counted on that account, never an ended session. A reset ends
   every sign-in of the account, is audited and emailed to it; the super
   administrator's own is reset on the server

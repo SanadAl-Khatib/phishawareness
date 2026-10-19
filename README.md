@@ -138,7 +138,8 @@ account's password or access changes - a 401 then says why
 never a console one). A signed-in person changes their own two-step sign-in
 under `/auth/two-step`, and an administrator resets a lost one with
 `POST /tenants/{t}/manage/users/{id}/reset-two-step`; both want a fresh code
-of the acting person's own authenticator (see `docs/Administration.md`). All
+of the acting person's own authenticator - changing the app of a lost phone also takes one of the
+person's own recovery codes (see `docs/Administration.md`). All
 `/tenants/{id}/...` routes are session + RBAC + tenant-scoped; the two public
 ingestion endpoints are secret-gated.
 

@@ -101,6 +101,7 @@ test("the code has a field of its own: named, hinted, filled in by the phone, no
   expect(code.getAttribute("aria-describedby")).toBe("ac-hint ac-error");
   expect(region("ac-hint")).toContain("recovery codes");
   expect(region("ac-hint")).toContain("PhishAwareness console");
+  expect(region("ac-hint")).toContain("pause the account for a while");     // review FX28
 });
 
 test("without a code nothing is sent and the field says what is missing", async () => {
