@@ -63,9 +63,12 @@ def _reset_two_step(db, email: str | None) -> int:
     """The super administrator lost their authenticator and their recovery
     codes, and nobody stands above them to reset it: being able to run this
     on the server is the proof. The password is still needed to sign in."""
+    if email is not None and not email.strip():        # an unset shell variable: not "no address"
+        return _refuse("--email is empty - name the super administrator whose two-step sign-in "
+                       "to reset.")
     found = db.query(m.User).filter(m.User.role == m.UserRole.super_admin,
                                     m.User.status == m.UserStatus.active)
-    if email:
+    if email is not None:
         found = found.filter(func.lower(m.User.email) == email.strip().lower())
     admins = found.order_by(m.User.email).all()
     if not admins:
@@ -76,16 +79,21 @@ def _reset_two_step(db, email: str | None) -> int:
                        "--email: " + ", ".join(u.email for u in admins))
     user = admins[0]
     sessions.lock_person(db, user.id)
-    if not mfa.reset(db, user.id):
+    # the one definition (review C4): a secret still waiting - half way through
+    # setting it up - is nothing to reset, as for the route
+    if not mfa.is_set_up(db, user.id):
         return _refuse(f"{user.email} has not set up two-step sign-in - there is "
                        "nothing to reset.")
+    mfa.reset(db, user.id)
     sessions.revoke_all(db, user.id, sessions.ACCESS_CHANGED)
     db.add(m.AuditLog(tenant_id=None, actor=ACTOR, action="reset_two_step",
                       detail={"id": user.id, "email": user.email}))
     address = user.email
     db.commit()
     two_step.notify(two_step.reset_notice(address, "the server console"))
-    mailer.wait_until_sent()             # this process ends right after
+    if not mailer.wait_until_sent():     # this process ends right after
+        print(f"Warning: the notice to {address} may not have gone out - check the mail "
+              "settings and tell them yourself.", file=sys.stderr)
     print(f"Two-step sign-in of {address} was reset: every sign-in of the account has "
           "ended, and its next sign-in sets it up again.")
     return 0
@@ -94,7 +102,7 @@ def _reset_two_step(db, email: str | None) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)        # --help and unknown arguments stop here
-    if args.email and not args.reset_two_step:
+    if args.email is not None and not args.reset_two_step:
         parser.error("--email goes with --reset-two-step")
     if args.cancel and args.reset_two_step:
         parser.error("--cancel and --reset-two-step are two different things")

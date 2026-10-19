@@ -15,7 +15,7 @@ mail server is talked to); if it cannot be sent, it is taken back
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.accounts import links, mfa, sessions
@@ -38,12 +38,6 @@ _ORG_ADMINS_ARE_THE_SUPER_ADMINS = (
 # ============================================================
 # Users (console accounts)
 # ============================================================
-def _with_two_step(db: Session, user_ids) -> set[str]:
-    """Which of these accounts have two-step sign-in set up."""
-    return set(db.execute(select(m.UserTotp.user_id).where(
-        m.UserTotp.user_id.in_(list(user_ids)), m.UserTotp.confirmed_at.isnot(None))).scalars())
-
-
 def _user_out(u, two_step: bool = False) -> s.UserOut:
     return s.UserOut(id=u.id, email=u.email, two_step=two_step,
                      role=u.role.value if hasattr(u.role, "value") else u.role,
@@ -104,7 +98,7 @@ def list_users(tenant_id: str, db: Session = Depends(get_db),
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
     users = db.query(m.User).filter_by(tenant_id=tenant_id).order_by(m.User.email).all()
-    set_up = _with_two_step(db, [u.id for u in users])
+    set_up = mfa.set_up_ids(db, [u.id for u in users])      # the one definition (review C4)
     return [_user_out(u, u.id in set_up) for u in users]
 
 
@@ -201,7 +195,7 @@ def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
     _audit(db, tenant_id, user.email, "update_user", detail)
     db.commit()
     db.refresh(u)
-    return _user_out(u, bool(_with_two_step(db, [u.id])))
+    return _user_out(u, mfa.is_set_up(db, u.id))
 
 
 @router.delete("/users/{user_id}", responses=s.refusals(400, 401, 403, 404))

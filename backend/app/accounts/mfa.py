@@ -119,8 +119,16 @@ def _confirmed(row: m.UserTotp | None) -> bool:
 
 
 def is_set_up(db: Session, user_id: str) -> bool:
-    """Does the account have a confirmed authenticator?"""
+    """Does the account have a confirmed authenticator? The ONE definition
+    of "set up" - lists ask set_up_ids (review C4)."""
     return _confirmed(_row(db, user_id))
+
+
+def set_up_ids(db: Session, user_ids) -> set[str]:
+    """Which of these accounts have a confirmed authenticator (is_set_up, for
+    a list in one query)."""
+    return set(db.execute(select(m.UserTotp.user_id).where(
+        m.UserTotp.user_id.in_(list(user_ids)), m.UserTotp.secret.isnot(None))).scalars())
 
 
 # --- setting up ---------------------------------------------------------------
