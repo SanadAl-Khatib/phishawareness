@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { anotherAccountStored, hasUnfinishedSignIn, setupStatus, signInState } from "../api.js";
+import { anotherAccountStored, getSession, hasUnfinishedSignIn, setupStatus, signInState } from "../api.js";
 import { useLatest } from "../hooks.js";
 import AuthCard from "./AuthCard.jsx";
 import CodeStep from "./CodeStep.jsx";
@@ -113,7 +113,11 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
   if (mode === "set_up") {
     return (
       <SetUpTwoStep step={step} onStartAgain={startAgain} onCancel={anotherAccount}
-                    onSetUp={(profile, codes) => { setSetUp({ profile, codes }); setMode("codes"); }} />
+                    onSetUp={(profile, codes) => {
+                      // who was stored when the set-up finished: only a sign-in stored after it is another tab's
+                      setSetUp({ profile, codes, before: getSession()?.email ?? null });
+                      setMode("codes");
+                    }} />
     );
   }
   if (mode === "codes") {
@@ -123,7 +127,7 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
       <AuthCard title="Save your recovery codes"
                 sub="Two-step sign-in is set up. One more thing before the console opens:">
         <RecoveryCodes codes={setUp.codes} email={setUp.profile.email} onDone={() => (
-          anotherAccountStored(setUp.profile.email)
+          anotherAccountStored(setUp.profile.email, setUp.before)
             ? show("signin", setUp.profile.email, OTHER_ACCOUNT, "info")
             : onSession(setUp.profile))} />
       </AuthCard>

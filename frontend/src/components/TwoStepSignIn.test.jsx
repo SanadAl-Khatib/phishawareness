@@ -458,6 +458,18 @@ describe("setting two-step sign-in up", () => {
       expect(JSON.parse(localStorage.getItem("phish_session"))).toEqual(theirs);   // left alone
     });
 
+  test("an account stored BEFORE the set-up is no reason to refuse - the newest sign-in opens (re-review RR2)",
+    async () => {
+      const { onSession, user } = await atSecondStep("set_up", {
+        [START]: { body: KEY }, [CONFIRM]: { body: { ...PROFILE, recovery_codes: CODES } } });
+      localStorage.setItem("phish_session", JSON.stringify({ ...PROFILE, email: "bob@example.test" }));   // before
+      await user.type(await screen.findByLabelText("Code the app shows"), "123456");
+      await user.click(screen.getByRole("button", { name: "Finish setting up" }));
+      await screen.findByRole("heading", { name: "Save your recovery codes" });
+      await user.click(screen.getByRole("button", { name: "I have saved them" }));
+      expect(onSession).toHaveBeenCalledWith(PROFILE);    // as the code step does in the same case
+    });
+
   test("the same account signed in again elsewhere still opens (review FX8)", async () => {
     const { onSession, user } = await atTheCodes();
     localStorage.setItem("phish_session", JSON.stringify({ ...PROFILE, email: PROFILE.email.toUpperCase() }));

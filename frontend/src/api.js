@@ -78,12 +78,15 @@ function thisTabsAccount() {
   return sameEmail(stored.email, shown) ? "mine" : "other";
 }
 
-// Is ANOTHER account's sign-in the stored one now - another tab signed in
+// Has ANOTHER account's sign-in been stored since `before` (the stored
+// account's address when this tab's set-up finished) - another tab signed in
 // while this one had stored nothing yet (the set-up's codes screen)? Then
-// the browser's session cookie is that account's (review FX8).
-export function anotherAccountStored(email) {
+// the browser's session cookie is that account's (review FX8). One stored
+// before is no reason: this tab's sign-in is the newer, as at the code step
+// (re-review RR2).
+export function anotherAccountStored(email, before = null) {
   const stored = getSession();
-  return stored !== null && !sameEmail(stored.email, email);
+  return stored !== null && !sameEmail(stored.email, email) && !sameEmail(stored.email, before);
 }
 
 // The SAME account's fresher details (a new department - no sign-out for it,
@@ -296,8 +299,8 @@ function signInStep(body, status = 200) {
 // server refuses such a call (403 `not_this_sign_in`) and nothing is checked,
 // counted or ended (review FX14).
 let signInProof = null;
-function began(step) {
-  signInProof = csrfCookie(PENDING_CSRF);
+function began(step, proof = csrfCookie(PENDING_CSRF)) {
+  signInProof = proof;
   return step;
 }
 
@@ -327,7 +330,12 @@ export const hasUnfinishedSignIn = () => csrfCookie(PENDING_CSRF) !== null;
 // What that sign-in still needs - asked after a reload; it is not a try.
 export async function signInState() {
   signInProof = null;
-  return began(signInStep(await req("/api/v1/auth/login/state", { noSession: true })));
+  // the proof is the cookie this question carries, read BEFORE asking: another
+  // tab's password step may replace it while the answer is on its way, and the
+  // answer is about the sign-in asked for - with the newer proof a code typed
+  // here would be counted on the other account (re-review RR3)
+  const asked = csrfCookie(PENDING_CSRF);
+  return began(signInStep(await req("/api/v1/auth/login/state", { noSession: true })), asked);
 }
 
 // Signed in: the profile to keep (backend ProfileOut - no token in it; the

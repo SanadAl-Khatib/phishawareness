@@ -154,6 +154,20 @@ describe("the second step travels on the unfinished sign-in's own cookies", () =
     expect(server.sent(CODE)[0].headers["X-CSRF-Token"]).toBe("the-second-s");
   });
 
+  test("after a reload its proof is the cookie the question carried - not one set while it was answered (re-review RR3)",
+    async () => {
+      document.cookie = "pa_pending_csrf=proof-of-a; path=/";
+      const server = fakeServer({
+        [STATE]: () => {                                    // another tab's password step lands meanwhile
+          document.cookie = "pa_pending_csrf=proof-of-b; path=/";
+          return { body: STEP };
+        },
+        [CODE]: { status: 403, body: { detail: "Another sign-in.", code: "not_this_sign_in" } } });
+      await signInState();
+      await sendCode("123456").catch(() => {});
+      expect(server.sent(CODE)[0].headers["X-CSRF-Token"]).toBe("proof-of-a");   // refused: nothing counted on B
+    });
+
   const refused = { status: 401, body: { detail: "This sign-in has ended.", code: "start_again" } };
   test.each([
     ["whose password was refused", () => login("op@example.test", "not the password"), LOGIN],
