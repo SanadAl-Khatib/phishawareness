@@ -1,10 +1,10 @@
 // The recovery codes of two-step sign-in, shown once (Phase 6b): listed,
 // copied or saved as a text file - and the person says when they have them.
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import RecoveryCodes from "./RecoveryCodes.jsx";
+import RecoveryCodes, { REVOKE_AFTER_MS } from "./RecoveryCodes.jsx";
 import { localDate } from "../time.js";
 import { announced } from "../test/server.js";
 
@@ -56,7 +56,7 @@ test("so does a browser without a clipboard (a page not served over HTTPS)", asy
 });
 
 test("Download saves them as a text file that says whose they are and when they were made", async () => {
-  const { user } = shown();
+  shown();
   const made = [];
   const clicked = [];
   const { createObjectURL, revokeObjectURL } = URL;
@@ -65,12 +65,19 @@ test("Download saves them as a text file that says whose they are and when they 
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function click() {
     clicked.push({ name: this.download, href: this.getAttribute("href"), inPage: this.isConnected });
   });
+  const button = screen.getByRole("button", { name: "Download as a text file" });
+  vi.useFakeTimers();
   try {
-    await user.click(screen.getByRole("button", { name: "Download as a text file" }));
+    fireEvent.click(button);
     expect(clicked).toEqual([{ name: "phishawareness-recovery-codes.txt", href: "blob:recovery-codes",
                                inPage: true }]);
+    // the file's address lives on a while: a browser may fetch it after the click (review FX9)
+    vi.advanceTimersByTime(REVOKE_AFTER_MS - 1);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:recovery-codes");
   } finally {
+    vi.useRealTimers();
     URL.createObjectURL = createObjectURL;
     URL.revokeObjectURL = revokeObjectURL;
   }
@@ -87,7 +94,8 @@ test("Download saves them as a text file that says whose they are and when they 
     "",
   ].join("\r\n"));
   expect(document.querySelector("a[download]")).toBeNull();           // nothing is left in the page
-  await announced("status", "Saved as phishawareness-recovery-codes.txt.");
+  // the page cannot know that the browser saved it (a blocked download): it says what it did (review FX9)
+  await announced("status", "Download started - check that phishawareness-recovery-codes.txt was saved.");
 });
 
 test("goes on only when the person says they have them", async () => {

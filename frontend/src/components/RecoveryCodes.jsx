@@ -6,6 +6,7 @@ import { localDate } from "../time.js";
 // keep them - listed, copied, or saved as a text file. The screen that shows
 // them goes on (`onDone`) only when the person says they have them.
 const FILE = "phishawareness-recovery-codes.txt";
+export const REVOKE_AFTER_MS = 60_000;      // how long the file's address outlives the click
 
 function asFile(codes, email) {
   return [
@@ -41,8 +42,10 @@ export default function RecoveryCodes({ codes, email, doneLabel = "I have saved 
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
-    setSaid(`Saved as ${FILE}.`);
+    // a browser may fetch the file after the click - and the page cannot know
+    // whether it was saved (a blocked download): it says what it did (review FX9)
+    setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS);
+    setSaid(`Download started - check that ${FILE} was saved.`);
   }
 
   return (
