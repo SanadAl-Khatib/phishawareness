@@ -106,10 +106,12 @@ def hash_token(token: str) -> str:
 
 
 def _ran_out(row: m.AuthSession, now: datetime) -> str | None:
-    """EXPIRED / IDLE_OUT when the session's time is up at `now`, else None."""
+    """EXPIRED / IDLE_OUT when the session's time is up at `now`, else None.
+    An unfinished sign-in is never touched - its own end (PENDING_FOR,
+    ENROL_FOR) is its only limit, not IDLE (review P5)."""
     if now >= as_utc(row.expires_at):
         return EXPIRED
-    if now >= as_utc(row.last_seen_at) + IDLE:
+    if row.stage not in UNFINISHED and now >= as_utc(row.last_seen_at) + IDLE:
         return IDLE_OUT
     return None
 
