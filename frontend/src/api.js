@@ -78,6 +78,14 @@ function thisTabsAccount() {
   return sameEmail(stored.email, shown) ? "mine" : "other";
 }
 
+// Is ANOTHER account's sign-in the stored one now - another tab signed in
+// while this one had stored nothing yet (the set-up's codes screen)? Then
+// the browser's session cookie is that account's (review FX8).
+export function anotherAccountStored(email) {
+  const stored = getSession();
+  return stored !== null && !sameEmail(stored.email, email);
+}
+
 // The SAME account's fresher details (a new department - no sign-out for it,
 // review FX10): kept for the next page load, without moving `generation` on -
 // work started for this account is still this account's.

@@ -434,6 +434,37 @@ describe("setting two-step sign-in up", () => {
     expect(onSession).toHaveBeenCalledWith(PROFILE);
   });
 
+  // at the codes screen this tab has stored nothing yet: another tab may sign in meanwhile (review FX8)
+  async function atTheCodes() {
+    const { onSession, user } = await atSecondStep("set_up", {
+      [START]: { body: KEY }, [CONFIRM]: { body: { ...PROFILE, recovery_codes: CODES } } });
+    await user.type(await screen.findByLabelText("Code the app shows"), "123456");
+    await user.click(screen.getByRole("button", { name: "Finish setting up" }));
+    await screen.findByRole("heading", { name: "Save your recovery codes" });
+    return { onSession, user };
+  }
+
+  test("another account signed in meanwhile keeps the browser: back to the password, told why (review FX8)",
+    async () => {
+      const { onSession, user } = await atTheCodes();
+      const theirs = { ...PROFILE, email: "someone.else@example.test" };
+      localStorage.setItem("phish_session", JSON.stringify(theirs));      // another tab signed in
+      await user.click(screen.getByRole("button", { name: "I have saved them" }));
+      expect(onSession).not.toHaveBeenCalled();
+      expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+      await said("status", "Another account was signed in in this browser meanwhile, so this one cannot open "
+                           + "here. Two-step sign-in is set up - sign in again with your password and a code.");
+      expect(screen.getByLabelText("Email")).toHaveValue(PROFILE.email);
+      expect(JSON.parse(localStorage.getItem("phish_session"))).toEqual(theirs);   // left alone
+    });
+
+  test("the same account signed in again elsewhere still opens (review FX8)", async () => {
+    const { onSession, user } = await atTheCodes();
+    localStorage.setItem("phish_session", JSON.stringify({ ...PROFILE, email: PROFILE.email.toUpperCase() }));
+    await user.click(screen.getByRole("button", { name: "I have saved them" }));
+    expect(onSession).toHaveBeenCalledWith(PROFILE);
+  });
+
   test("a wrong code says so with the tries left, and the key stays to be scanned again", async () => {
     const { server, onSession, user } = await atSecondStep("set_up", {
       [START]: { body: KEY }, [CONFIRM]: wrong(4) });

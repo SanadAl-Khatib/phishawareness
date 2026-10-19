@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { hasUnfinishedSignIn, setupStatus, signInState } from "../api.js";
+import { anotherAccountStored, hasUnfinishedSignIn, setupStatus, signInState } from "../api.js";
 import { useLatest } from "../hooks.js";
 import AuthCard from "./AuthCard.jsx";
 import CodeStep from "./CodeStep.jsx";
@@ -9,6 +9,11 @@ import RecoveryCodes from "./RecoveryCodes.jsx";
 import SetUpTwoStep from "./SetUpTwoStep.jsx";
 import Setup from "./Setup.jsx";
 import SignedOut from "./SignedOut.jsx";
+
+// the codes screen: another tab signed in to another account meanwhile - the
+// browser's session is that one now, and it is left alone (review FX8)
+const OTHER_ACCOUNT = "Another account was signed in in this browser meanwhile, so this one cannot open here. "
+  + "Two-step sign-in is set up - sign in again with your password and a code.";
 
 // Everything a signed-out visitor can reach. On arrival the server says
 // whether it still needs first-run setup (or a recovery is open): then the
@@ -117,7 +122,10 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
     return (
       <AuthCard title="Save your recovery codes"
                 sub="Two-step sign-in is set up. One more thing before the console opens:">
-        <RecoveryCodes codes={setUp.codes} email={setUp.profile.email} onDone={() => onSession(setUp.profile)} />
+        <RecoveryCodes codes={setUp.codes} email={setUp.profile.email} onDone={() => (
+          anotherAccountStored(setUp.profile.email)
+            ? show("signin", setUp.profile.email, OTHER_ACCOUNT, "info")
+            : onSession(setUp.profile))} />
       </AuthCard>
     );
   }
