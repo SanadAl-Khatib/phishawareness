@@ -158,3 +158,18 @@ describe("forgot password", () => {
     expect(screen.getByLabelText("Email")).toHaveValue("op@example.test");
   });
 });
+
+test("a password answer that comes after \"Forgot password?\" was chosen changes nothing (review FX11)", async () => {
+  const held = deferred();
+  const { user } = await signInScreen({ [LOGIN]: () => held.promise });
+  await fillIn(user, "op@example.test", "correct horse battery");
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await screen.findByRole("button", { name: /Signing in/ });
+  await user.click(screen.getByRole("button", { name: "Forgot password?" }));
+  await act(async () => {
+    held.resolve({ body: STEP });
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  expect(screen.getByRole("heading", { name: "Forgot your password?" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Enter your code" })).toBeNull();
+});

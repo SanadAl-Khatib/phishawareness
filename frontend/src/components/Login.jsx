@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { login } from "../api.js";
+import { useLatest } from "../hooks.js";
 import AuthCard from "./AuthCard.jsx";
 
 // Sign-in, first step: the password. A right one signs nobody in - it goes on
@@ -17,13 +18,19 @@ export default function Login({ onStep, initialEmail = "", notice = "", noticeKi
   const [said, setSaid] = useState("");
   useEffect(() => { setSaid(notice); }, [notice]);
 
+  // an answer that comes once this screen has gone ("Forgot password?" was
+  // chosen meanwhile) changes nothing (review FX11)
+  const latest = useLatest();
+
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
+    const current = latest();
     setErr("");
     setBusy(true);
     try {
-      onStep(await login(email, password));
+      const step = await login(email, password);
+      if (current()) onStep(step);
     } catch (ex) {
       setErr(ex.message);
     } finally {
