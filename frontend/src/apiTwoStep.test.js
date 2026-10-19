@@ -205,6 +205,15 @@ describe("the second step travels on the unfinished sign-in's own cookies", () =
     expect((await signInState().catch((e) => e)).message).toBe(NOT_PROPER);
   });
 
+  test.each([
+    ["without an address", { next: "code", expires_at: STEP.expires_at }],
+    ["with an empty address", { ...STEP, email: "" }],
+    ["with an address that is no text", { ...STEP, email: ["op@example.test"] }],
+  ])("a step %s reads as a sentence - never \"Signing in as undefined\" (review FX10)", async (_n, body) => {
+    fakeServer({ [STATE]: { body } });
+    expect((await signInState().catch((e) => e)).message).toBe(NOT_PROPER);
+  });
+
   test("a browser knows whether it is in the middle of a sign-in by that sign-in's CSRF cookie", () => {
     expect(hasUnfinishedSignIn()).toBe(false);
     document.cookie = "pa_csrf=the-session-s; path=/";
@@ -345,6 +354,12 @@ describe("a signed-in person's own two-step sign-in, and an administrator's rese
     ["a new key without its rows", () => replaceStart("123456"), RSTART, { secret: "JBSW" }],
     ["a new key without its text", () => replaceStart("123456"), RSTART, { qr: ["1"] }],
     ["a confirmation without codes", () => replaceConfirm("123456"), RCONFIRM, {}],
+    // review FX10: what the screens draw must be what they can draw
+    ["new codes that are not text", () => renewRecoveryCodes("123456"), RENEW, { recovery_codes: [{}] }],
+    ["new codes, one of them empty", () => renewRecoveryCodes("123456"), RENEW, { recovery_codes: ["AAAA", ""] }],
+    ["no new codes at all", () => renewRecoveryCodes("123456"), RENEW, { recovery_codes: [] }],
+    ["a new key without rows to draw", () => replaceStart("123456"), RSTART, { secret: "JBSW", qr: [] }],
+    ["a new key with empty text", () => replaceStart("123456"), RSTART, { secret: "", qr: ["1"] }],
   ])("%s reads as a sentence", async (_name, call, route, body) => {
     signIn({});
     fakeServer({ [route]: { body } });

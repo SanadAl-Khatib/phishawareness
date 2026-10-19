@@ -279,8 +279,11 @@ async function req(path, { noSession = false, proof, ...opts } = {}) {
 // (`email`) and until when it can be finished (`expires_at`); two cookies set
 // on it (httpOnly + its own CSRF value) carry the unfinished sign-in to the
 // second step. An answer that is not that is never taken for a sign-in.
+// a non-empty text - what a screen shows must be there (review FX10)
+const filled = (value) => typeof value === "string" && value !== "";
+
 function signInStep(body, status = 200) {
-  if (!body || !["code", "set_up"].includes(body.next)) throw notProper(status);
+  if (!body || !["code", "set_up"].includes(body.next) || !filled(body.email)) throw notProper(status);
   return body;                  // { next, expires_at, email }
 }
 
@@ -346,7 +349,7 @@ export async function sendCode(code) {
 // to type (in groups of four), `qr` as rows of modules to draw ("1" dark).
 function twoStepKey(key) {
   const rows = key?.qr;
-  if (typeof key?.secret !== "string" || !Array.isArray(rows) || !rows.every((r) => typeof r === "string")) {
+  if (!filled(key?.secret) || !Array.isArray(rows) || !rows.length || !rows.every((r) => typeof r === "string")) {
     throw notProper(200);
   }
   return key;                   // { secret, uri, qr }
@@ -355,7 +358,8 @@ export const startTwoStep = async () => twoStepKey(await req("/api/v1/auth/totp/
 // ... confirmed with a code the app made from it: signed in, and the recovery
 // codes - shown this once.
 function newCodes(body) {
-  if (!Array.isArray(body?.recovery_codes)) throw notProper(200);
+  const codes = body?.recovery_codes;
+  if (!Array.isArray(codes) || !codes.length || !codes.every(filled)) throw notProper(200);
   return body.recovery_codes;
 }
 export async function confirmTwoStep(code) {
