@@ -249,10 +249,10 @@ NOTHING_TO_RESET = "This account has not set up two-step sign-in - there is noth
 
 @router.post("/users/{user_id}/reset-two-step", response_model=s.TwoStepReset,
              responses={**s.refusals(400, 401, 404, 409),
-                        403: {"model": s.StepRefusedOut,
+                        403: {"model": s.ErrorOrStepRefused,
                               "description": "Not allowed - or the code is not right "
                                              "(`wrong_code`): nothing was reset."},
-                        429: {"model": s.StepRefusedOut,
+                        429: {"model": s.ErrorOrStepRefused,
                               "description": "Too many wrong codes for YOUR account "
                                              "(`locked`, with `until`)."}})
 def reset_two_step(tenant_id: str, user_id: str, body: s.CodeIn,

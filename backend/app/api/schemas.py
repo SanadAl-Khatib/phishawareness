@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import unicodedata
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -751,6 +751,10 @@ SIGN_IN_REFUSALS = {
     503: {"model": ErrorOut, "description": _REFUSALS[503]},
 }
 
+# a refusal that may come without `code` (review P6): the rate limiter's 429
+# ({"detail"} only), a 403 for a missing CSRF value or role - or a step's refusal
+ErrorOrStepRefused = Union[ErrorOut, StepRefusedOut]
+
 # the sign-in's second step (the code, setting two-step sign-in up)
 STEP_REFUSALS = {
     401: {"model": StepRefusedOut,
@@ -762,16 +766,16 @@ STEP_REFUSALS = {
     409: {"model": StepRefusedOut,
           "description": "No secret is waiting for this sign-in (`no_secret`) - ask for it first; or "
                          "the sign-in is at the other step (`wrong_step`) - it goes on there."},
-    429: {"model": StepRefusedOut,
-          "description": "Too many attempts from this address - or too many wrong codes for this "
-                         "account (`locked`, with `until`)."},
+    429: {"model": ErrorOrStepRefused,
+          "description": "Too many attempts from this address (`detail` only) - or too many wrong "
+                         "codes for this account (`locked`, with `until`)."},
     503: {"model": ErrorOut, "description": _REFUSALS[503]},
 }
 
 # a signed-in person changing their own two-step sign-in, behind a code (a step-up)
 STEP_UP_REFUSALS = {
     **refusals(401),
-    403: {"model": StepRefusedOut,
+    403: {"model": ErrorOrStepRefused,
           "description": "The code is not right (`wrong_code`) - nothing changed, and you stay "
                          "signed in. When confirming a new app: with the tries its key has left "
                          "(`tries_left`; 0 - the key is gone, start again). (A 403 without `code`: "
@@ -779,8 +783,8 @@ STEP_UP_REFUSALS = {
     409: {"model": StepRefusedOut,
           "description": "No new authenticator is waiting to be confirmed (`no_secret`) - none was "
                          "begun, its time is up, or it was given up or begun again."},
-    429: {"model": StepRefusedOut,
-          "description": "Too many attempts from this address - or too many wrong codes for this "
-                         "account (`locked`, with `until`)."},
+    429: {"model": ErrorOrStepRefused,
+          "description": "Too many attempts from this address (`detail` only) - or too many wrong "
+                         "codes for this account (`locked`, with `until`)."},
     503: {"model": ErrorOut, "description": _REFUSALS[503]},
 }

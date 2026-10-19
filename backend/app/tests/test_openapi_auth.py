@@ -78,8 +78,8 @@ def test_a_refused_second_step_is_described_with_its_code():
     """Phase 6b: the code step and the set-up step answer {"detail", "code"}
     plus what the page needs - never the 401 of an ended session."""
     spec = app.openapi()
+    # (a 429 may come without `code` - the rate limiter's: test_openapi_refusal_shapes.py)
     for path, method, status in (("/api/v1/auth/login/code", "post", 401),
-                                 ("/api/v1/auth/login/code", "post", 429),
                                  ("/api/v1/auth/totp/confirm", "post", 409),
                                  ("/api/v1/auth/verify", "post", 403)):
         refused = _component(spec, _answer(spec, path, method, status))
