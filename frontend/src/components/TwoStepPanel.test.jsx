@@ -471,6 +471,26 @@ describe("another authenticator app", () => {
     expect(alertIn(formOf(WHAT))).toBeEmptyDOMElement();
   });
 
+  test("a recovery code that begins the change is counted at once - Cancel or not (review FX7)", async () => {
+    const { server, user, form } = await atNewApp({ [STATE]: [left(7), left(6)],
+                                                    [CANCEL]: { body: { status: "cancelled" } } });
+    expect(await screen.findByText("You have 6 recovery codes left.")).toBeInTheDocument();
+    expect(server.sent(STATE)).toHaveLength(2);
+    await user.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("You have 6 recovery codes left.")).toBeInTheDocument();
+  });
+
+  test("a key that is no longer waiting: the count is asked again (review FX7)", async () => {
+    const { server, user, form } = await atNewApp({ [STATE]: [left(7), left(6), left(5)],
+      [CONFIRM]: { status: 409, body: { detail: NO_SECRET, code: "no_secret" } } });
+    await screen.findByText("You have 6 recovery codes left.");
+    await user.type(within(form).getByLabelText(NEW_CODE), "123456");
+    await user.click(within(form).getByRole("button", { name: "Use this app" }));
+    await screen.findByRole("form", { name: WHAT });
+    expect(await screen.findByText("You have 5 recovery codes left.")).toBeInTheDocument();
+    expect(server.sent(STATE)).toHaveLength(3);
+  });
+
   test("the last wrong code of the new app: its key is gone - back to the first step, saying why", async () => {
     const { user, form } = await atNewApp({ [CONFIRM]: { status: 403, body: {
       detail: "That code is not right, and that was the last try for this key - start again.",

@@ -115,6 +115,7 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
   const start = (code) => during(async () => {
     setKey(await replaceStart(code));
     setView("new-app");
+    load();                         // a recovery code may have begun it: one fewer (review FX7)
   });
   const confirm = (code) => during(async () => {
     let list;
@@ -130,6 +131,7 @@ export default function TwoStepPanel({ email, onHold, asked = 0, titleRef }) {
       setKey(null);
       setWhy(gone);
       setView("replace");
+      load();                       // ... and what began it elsewhere may have spent one
       return;
     }
     show(list, REPLACED);
