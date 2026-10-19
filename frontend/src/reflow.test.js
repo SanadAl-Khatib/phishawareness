@@ -19,3 +19,17 @@ test("the dialog's backdrop scrolls, and centring never cuts off the dialog's to
   expect(rule(".modal-scrim")).not.toMatch(/place-items:\s*center/);
   expect(rule(".modal")).toMatch(/margin:\s*auto/);
 });
+
+// every rule whose selector list names `selector` (review FX12)
+const rulesFor = (selector) => [...css.matchAll(/(^|\n)([^{}\n/][^{}]*)\{([^}]*)\}/g)]
+  .filter((m) => m[2].split(",").map((s) => s.trim()).includes(selector)).map((m) => m[3]).join("\n");
+
+test.each([".modal h2", ".modal p", ".login-sub"])("%s breaks a long email address anywhere (1.4.10, review FX12)",
+  (selector) => {
+    expect(rulesFor(selector)).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+test("a disabled button looks disabled - the danger button too (review FX12)", () => {
+  expect(rulesFor(".btn:disabled")).toMatch(/opacity:\s*0?\.6/);
+  expect(rulesFor(".btn:disabled")).toMatch(/cursor:\s*not-allowed/);
+});

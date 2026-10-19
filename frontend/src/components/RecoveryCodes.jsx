@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React from "react";
+import { useSaid } from "../hooks.js";
 import { localDate } from "../time.js";
 
 // The recovery codes of two-step sign-in (Phase 6b): the server shows them
@@ -22,15 +23,16 @@ function asFile(codes, email) {
 }
 
 export default function RecoveryCodes({ codes, email, doneLabel = "I have saved them", onDone }) {
-  const [said, setSaid] = useState("");
+  // said into an emptied region a moment later: the same sentence twice is heard twice (review FX12)
+  const [said, say] = useSaid();
 
   async function copy() {
     try {
       await navigator.clipboard.writeText(codes.join("\n"));
-      setSaid("Copied.");
+      say("Copied.");
     } catch {
       // no clipboard (a page not served over HTTPS), or the browser refused
-      setSaid("Could not copy them - select the codes and copy them yourself.");
+      say("Could not copy them - select the codes and copy them yourself.");
     }
   }
 
@@ -45,7 +47,7 @@ export default function RecoveryCodes({ codes, email, doneLabel = "I have saved 
     // a browser may fetch the file after the click - and the page cannot know
     // whether it was saved (a blocked download): it says what it did (review FX9)
     setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS);
-    setSaid(`Download started - check that ${FILE} was saved.`);
+    say(`Download started - check that ${FILE} was saved.`);
   }
 
   return (

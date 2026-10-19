@@ -1,7 +1,7 @@
 // The recovery codes of two-step sign-in, shown once (Phase 6b): listed,
 // copied or saved as a text file - and the person says when they have them.
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import RecoveryCodes, { REVOKE_AFTER_MS } from "./RecoveryCodes.jsx";
@@ -110,4 +110,13 @@ test("the button to go on can be named by the screen that shows the codes", () =
   shown({ doneLabel: "Done" });
   expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "I have saved them" })).toBeNull();
+});
+
+test("a second Copy is announced again: the region is emptied first (review FX12)", async () => {
+  const { user } = shown();
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  await announced("status", "Copied.");
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement());
+  await announced("status", "Copied.");
 });

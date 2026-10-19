@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React from "react";
+import { useSaid } from "../hooks.js";
 import QrCode from "./QrCode.jsx";
 
 // What a person adds to their authenticator app (the backend's
@@ -7,15 +8,16 @@ import QrCode from "./QrCode.jsx";
 const QR_NAME = "QR code with this account's key for the authenticator app - the same key is written below";
 
 export default function TwoStepKey({ secret, qr }) {
-  const [said, setSaid] = useState("");
+  // said into an emptied region a moment later: the same sentence twice is heard twice (review FX12)
+  const [said, say] = useSaid();
 
   async function copy() {
     try {
       await navigator.clipboard.writeText(secret.replace(/\s/g, ""));
-      setSaid("Key copied.");
+      say("Key copied.");
     } catch {
       // no clipboard (a page not served over HTTPS), or the browser refused
-      setSaid("Could not copy it - select the key and copy it yourself.");
+      say("Could not copy it - select the key and copy it yourself.");
     }
   }
 

@@ -471,6 +471,16 @@ describe("another authenticator app", () => {
     expect(alertIn(formOf(WHAT))).toBeEmptyDOMElement();
   });
 
+  test("a second \"Copy key\" is announced again: the region is emptied first (review FX12)", async () => {
+    const { user, form } = await atNewApp();
+    const region = within(form).getByRole("status");
+    await user.click(within(form).getByRole("button", { name: "Copy key" }));
+    await waitFor(() => expect(region).toHaveTextContent("Key copied."));
+    await user.click(within(form).getByRole("button", { name: "Copy key" }));
+    await waitFor(() => expect(region).toBeEmptyDOMElement());
+    await waitFor(() => expect(region).toHaveTextContent("Key copied."));
+  });
+
   test("a recovery code that begins the change is counted at once - Cancel or not (review FX7)", async () => {
     const { server, user, form } = await atNewApp({ [STATE]: [left(7), left(6)],
                                                     [CANCEL]: { body: { status: "cancelled" } } });

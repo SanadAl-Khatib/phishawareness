@@ -349,7 +349,8 @@ export default function App({ initialLink = null }) {
     else go();
   }
   const tabButton = (id, label) => (
-    <button className={`tab ${view === id ? "active" : ""}`} onClick={() => unlessHeld(() => setTab(id))}>
+    <button className={`tab ${view === id ? "active" : ""}`} aria-current={view === id ? "page" : undefined}
+            onClick={() => unlessHeld(() => setTab(id))}>
       {label}
     </button>
   );

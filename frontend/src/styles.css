@@ -231,8 +231,9 @@ a { color: var(--brand); }
   display: flex; padding: 16px; overflow-y: auto;   /* scrolls at 400 % zoom (1.4.10, FX14) */
 }
 .modal { width: min(440px, 100%); margin: auto; box-shadow: var(--shadow); }   /* centred, top never cut */
-.modal h2 { margin: 0 0 8px; font-size: 18px; letter-spacing: -0.01em; }
-.modal p { margin: 0 0 10px; line-height: 1.5; font-size: 13.5px; }
+/* an email address has no break point: at 320 px it would overflow (1.4.10, review FX12) */
+.modal h2 { margin: 0 0 8px; font-size: 18px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.modal p { margin: 0 0 10px; line-height: 1.5; font-size: 13.5px; overflow-wrap: anywhere; }
 .modal .banner { margin: 0 0 10px; }
 
 /* ---------------- drill-down drawer ---------------- */
@@ -290,7 +291,7 @@ a { color: var(--brand); }
 .login-title { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
 /* headings and message boxes take the focus by script only (screen changes): no ring */
 [tabindex="-1"]:focus { outline: none; }
-.login-sub { color: var(--text-dim); font-size: 13.5px; margin-top: 4px; margin-bottom: 20px; line-height: 1.5; }
+.login-sub { color: var(--text-dim); font-size: 13.5px; margin-top: 4px; margin-bottom: 20px; line-height: 1.5; overflow-wrap: anywhere; }
 .field { margin-bottom: 13px; }
 .field label { display: block; font-size: 11.5px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
 .field input { width: 100%; }
@@ -372,6 +373,7 @@ button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 
 .btn { border-radius: var(--radius-sm); padding: 8px 14px; font-size: 13px; font-weight: 550; border: 1px solid var(--line); background: var(--ink-700); color: var(--text-dim); }
 .btn:hover { color: var(--text); border-color: var(--brand-dim); }
+.btn:disabled { opacity: 0.6; cursor: not-allowed; }   /* the danger button too (review FX12) */
 .btn-primary { background: var(--brand); color: #0a0e15; border: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.14); }
 .btn-primary:hover { filter: brightness(1.06); color: #0a0e15; }
 .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }

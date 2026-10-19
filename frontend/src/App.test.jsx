@@ -312,3 +312,17 @@ describe("no asking how long a session lasts where no console shows (review FX24
     expect(server.sent(ASKED)).toHaveLength(0);
   });
 });
+
+test("the tab that is open says so to a screen reader, as Account does (review FX12)", async () => {
+  signIn({ role: "org_admin", tenant_id: "t1" });
+  fakeServer({ ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }),
+               "GET /api/v1/tenants/t1/manage/campaigns": { body: [] } });
+  render(<App />);
+  const user = userEvent.setup();
+  const overview = await screen.findByRole("button", { name: "Overview" });
+  expect(overview).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("button", { name: "Manage" })).not.toHaveAttribute("aria-current");
+  await user.click(screen.getByRole("button", { name: "Manage" }));
+  expect(screen.getByRole("button", { name: "Manage" })).toHaveAttribute("aria-current", "page");
+  expect(overview).not.toHaveAttribute("aria-current");
+});
