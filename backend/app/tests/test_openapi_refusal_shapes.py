@@ -69,3 +69,22 @@ def test_the_bodies_without_a_code_are_real(org):
                          json={"code": code_for(op["totp_secret"])},
                          headers={"X-CSRF-Token": browser.cookies["pa_csrf"]})
     assert reset.status_code == 403 and set(reset.json()) == {"detail"}
+
+
+def test_every_code_a_refusal_sends_is_in_the_description():
+    """Re-review RR1: FX14 added `not_this_sign_in` and `wrong_step` but not
+    to StepRefusedOut's enum - a client generated from the description
+    rejected those bodies. Every code a StepRefused is raised with (read from
+    the source, so the next new one cannot drift) is in the enum."""
+    import re
+    from pathlib import Path
+
+    import app as package
+    call = re.compile(r'StepRefused\(\s*[^,()]+(?:\([^()]*\))?\s*,\s*[^,]+,\s*"([a-z_]+)"')
+    sent = set()
+    for path in Path(package.__file__).parent.rglob("*.py"):
+        if "tests" not in path.parts:
+            sent |= set(call.findall(path.read_text(encoding="utf-8")))
+    enum = set(SPEC["components"]["schemas"]["StepRefusedOut"]["properties"]["code"]["enum"])
+    assert {"start_again", "wrong_code", "not_this_sign_in", "wrong_step"} <= sent    # the scan finds them
+    assert sent <= enum, sorted(sent - enum)

@@ -688,7 +688,8 @@ class StepRefusedOut(BaseModel):
     the sentence to show and what it is - `start_again`: this sign-in is
     over, the password comes first again."""
     detail: str
-    code: Literal["start_again", "wrong_code", "locked", "no_secret", "set_up_first", "not_for_the_portal"]
+    code: Literal["start_again", "wrong_code", "locked", "no_secret", "set_up_first", "not_for_the_portal",
+                  "not_this_sign_in", "wrong_step"]
     tries_left: Optional[int] = None         # wrong_code: tries this sign-in (or new app's key) still has
     until: Optional[datetime] = None         # locked: when codes are checked again
     why: Optional[Literal["role", "other_organisation"]] = None    # not_for_the_portal: what rules it out
