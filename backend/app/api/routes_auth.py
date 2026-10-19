@@ -57,6 +57,7 @@ from app.api.security import (
     unfinished_sign_in,
     verify_password,
 )
+from app.config import settings
 from app.db import base
 from app.db import models as m
 from app.db.base import get_db
@@ -73,6 +74,8 @@ VERIFY_REFUSED = "incorrect email, password or code"
 TOO_MANY_CODES = "Too many wrong codes - sign in again with your password."
 NO_SECRET = "There is nothing to confirm yet - show the QR code again and scan it first."
 LAST_TRY = "That code is not right, and that was the last try for this key - start again."
+FROM_ANOTHER_SITE = ("This sign-in did not come from the console's own page - open the console and sign in "
+                     "there.")
 SET_UP_FIRST = ("This account has not set up two-step sign-in yet - sign in to the "
                 "PhishAwareness console once to set it up, then sign in here.")
 
@@ -145,14 +148,31 @@ def _step(user: m.User, session: m.AuthSession) -> dict:
             "expires_at": as_utc(session.expires_at).isoformat(), "email": user.email}
 
 
-@router.post("/login", response_model=s.SignInStep, responses=s.SIGN_IN_REFUSALS)
+def _from_another_site(request: Request) -> bool:
+    """A browser request that another site's page made - a form it posted
+    (review S6): the browser says so in Sec-Fetch-Site, unless it comes from
+    an origin the console is served from (CORS_ORIGINS: a console on an
+    origin of its own). No Sec-Fetch-Site: not a browser, or one too old to
+    say - the console's own page still sends the proof of the sign-in it
+    began at every second step (review FX14)."""
+    if request.headers.get("sec-fetch-site", "same-origin") in ("same-origin", "none"):
+        return False
+    return request.headers.get("origin") not in settings.cors_origins_list()
+
+
+@router.post("/login", response_model=s.SignInStep, responses={
+    **s.SIGN_IN_REFUSALS,
+    403: {"model": s.ErrorOut, "description": "The request came from another site's page (as the browser "
+                                              "says) - no password was checked, nothing was set."}})
 def login(request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends(),
           db: Session = Depends(get_db)):
     """The console's sign-in, first step: the password (OAuth2 password
     form). It signs nobody in and ends no session - it starts an unfinished
     sign-in, kept in two cookies of its own, and says what comes next: the
     authenticator's `code`, or - for an account without one - to `set_up`
-    two-step sign-in."""
+    two-step sign-in. Another site's page cannot start one in your browser."""
+    if _from_another_site(request):
+        raise HTTPException(403, FROM_ANOTHER_SITE)
     user = _check_password(db, form)
     with _short_wait(db):
         user = _checked_account(db, user, REFUSED)

@@ -91,7 +91,11 @@ endpoints actively reject credential-shaped fields.
   pair, and it belongs to the sign-in that set it: an answer removes a
   cookie pair (this one, or the session's at sign-out) only for a request
   that presented it, so another site's link or form can neither end a
-  sign-in nor sign anyone out; a second-step request must carry the CSRF
+  sign-in nor sign anyone out - nor start one: `/auth/login` refuses (403,
+  before any password is checked) a browser request that the browser marks
+  as another site's (`Sec-Fetch-Site`) unless it comes from an origin in
+  `CORS_ORIGINS` (a console served from an origin of its own); a browser
+  too old to say is still held by the next rule. A second-step request must carry the CSRF
   value of the sign-in the cookie holds - a page still showing an earlier
   sign-in (another tab began a new one) is refused (`not_this_sign_in`) and
   nothing is checked, counted or ended, and the console sends the value of
