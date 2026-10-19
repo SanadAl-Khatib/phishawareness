@@ -6,7 +6,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
-import { CODE, fakeServer, signIn, signInSteps } from "./test/server.js";
+import { CODE, fakeServer, inMinutes, signIn, signInSteps } from "./test/server.js";
 
 const TWO_STEP = "GET /api/v1/auth/two-step";
 const dashboard = (tid) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
@@ -144,7 +144,10 @@ describe("after signing in with a recovery code", () => {
                  "POST /api/v1/auth/login": { body: { next: "set_up", expires_at: "2099-01-01T00:00:00Z",
                                                       email: "next@example.test" } },
                  "POST /api/v1/auth/totp/start": { body: { secret: "JBSW Y3DP", uri: "otpauth://totp/x", qr: ["1"] } },
-                 "POST /api/v1/auth/totp/confirm": { body: { ...NEXT, recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] } } });
+                 "POST /api/v1/auth/totp/confirm": { body: { ...NEXT, recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] } },
+                 // the browser's session is the new account's (the codes screen asks before it opens - final F1)
+                 "GET /api/v1/auth/session": () => ({ body: { ...NEXT, signed_in_until: inMinutes(480),
+                                                              idle_until: inMinutes(30), now: inMinutes(0) } }) });
     render(<App />);
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Email"), "next@example.test");

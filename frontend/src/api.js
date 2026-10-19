@@ -78,17 +78,6 @@ function thisTabsAccount() {
   return sameEmail(stored.email, shown) ? "mine" : "other";
 }
 
-// Has ANOTHER account's sign-in been stored since `before` (the stored
-// account's address when this tab's set-up finished) - another tab signed in
-// while this one had stored nothing yet (the set-up's codes screen)? Then
-// the browser's session cookie is that account's (review FX8). One stored
-// before is no reason: this tab's sign-in is the newer, as at the code step
-// (re-review RR2).
-export function anotherAccountStored(email, before = null) {
-  const stored = getSession();
-  return stored !== null && !sameEmail(stored.email, email) && !sameEmail(stored.email, before);
-}
-
 // The SAME account's fresher details (a new department - no sign-out for it,
 // review FX10): kept for the next page load, without moving `generation` on -
 // work started for this account is still this account's.
@@ -408,6 +397,21 @@ export async function replaceCancel() {
 // idle_until and now (the server's clock). Asking is NOT activity - it never
 // keeps the session alive; keepAlive() does ("Still there?" - Stay signed in).
 export const getSessionState = () => req("/api/v1/auth/session");
+// Whose is the browser's session now - asked at the set-up's codes screen
+// before the console opens, while this tab has stored nothing yet: another
+// tab may have signed in meanwhile, any account, before or after this
+// set-up, and only the server knows whose cookie the browser holds (review
+// FX8, re-review RR2, final review F1). "mine" | "other" | "none" (no session
+// any more). No usable answer counts as "mine": the console's session watch
+// asks again as soon as it opens. A plain question - nothing is signed out.
+export async function whoseSessionNow(email) {
+  try {
+    const now = await req("/api/v1/auth/session", { noSession: true });
+    return sameEmail(now?.email, email) ? "mine" : "other";
+  } catch (e) {
+    return e?.status === 401 ? "none" : "mine";
+  }
+}
 export const keepAlive = () => req("/api/v1/auth/session/keepalive", { method: "POST" });
 
 // Never throws, and gives up after LOGOUT_WAIT_MS. Callers wait for it before

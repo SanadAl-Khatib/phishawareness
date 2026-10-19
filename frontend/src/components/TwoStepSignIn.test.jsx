@@ -418,9 +418,15 @@ describe("setting two-step sign-in up", () => {
     await announced("status", "Could not copy it - select the key and copy it yourself.");
   });
 
+  // "I have saved them" asks the server whose session the browser holds now: another tab may have signed in
+  // meanwhile - any account, before or after this set-up (review FX8, re-review RR2, final review F1)
+  const NOW = "GET /api/v1/auth/session";
+  const sessionOf = (email) => ({ body: { ...PROFILE, email } });
+
   test("the app's code finishes it: the recovery codes are shown before the console opens", async () => {
     const { server, onSession, user } = await atSecondStep("set_up", {
-      [START]: { body: KEY }, [CONFIRM]: { body: { ...PROFILE, recovery_codes: CODES } } });
+      [START]: { body: KEY }, [CONFIRM]: { body: { ...PROFILE, recovery_codes: CODES } },
+      [NOW]: sessionOf(PROFILE.email) });
     await user.type(await screen.findByLabelText("Code the app shows"), "123456");
     await user.click(screen.getByRole("button", { name: "Finish setting up" }));
     expect(await screen.findByRole("heading", { name: "Save your recovery codes" })).toHaveFocus();
@@ -429,52 +435,81 @@ describe("setting two-step sign-in up", () => {
       .map((li) => li.textContent)).toEqual(CODES);
     expect(screen.queryByRole("img")).toBeNull();                       // the key is not shown any more
     expect(onSession).not.toHaveBeenCalled();
+    expect(server.sent(NOW)).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: "I have saved them" }));
-    expect(onSession).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onSession).toHaveBeenCalledTimes(1));
     expect(onSession).toHaveBeenCalledWith(PROFILE);
+    expect(server.sent(NOW)[0].headers["X-CSRF-Token"]).toBeUndefined();    // a plain question
   });
 
-  // at the codes screen this tab has stored nothing yet: another tab may sign in meanwhile (review FX8)
-  async function atTheCodes() {
-    const { onSession, user } = await atSecondStep("set_up", {
-      [START]: { body: KEY }, [CONFIRM]: { body: { ...PROFILE, recovery_codes: CODES } } });
+  async function atTheCodes(now, { storedBefore } = {}) {
+    const { server, onSession, user } = await atSecondStep("set_up", {
+      [START]: { body: KEY }, [CONFIRM]: { body: { ...PROFILE, recovery_codes: CODES } }, [NOW]: now });
+    if (storedBefore) localStorage.setItem("phish_session", JSON.stringify({ ...PROFILE, email: storedBefore }));
     await user.type(await screen.findByLabelText("Code the app shows"), "123456");
     await user.click(screen.getByRole("button", { name: "Finish setting up" }));
     await screen.findByRole("heading", { name: "Save your recovery codes" });
-    return { onSession, user };
+    return { server, onSession, user };
   }
+  const OTHER = "Another account was signed in in this browser meanwhile, so this one cannot open here. "
+    + "Two-step sign-in is set up - sign in again with your password and a code.";
 
   test("another account signed in meanwhile keeps the browser: back to the password, told why (review FX8)",
     async () => {
-      const { onSession, user } = await atTheCodes();
+      const { onSession, user } = await atTheCodes(sessionOf("someone.else@example.test"));
       const theirs = { ...PROFILE, email: "someone.else@example.test" };
       localStorage.setItem("phish_session", JSON.stringify(theirs));      // another tab signed in
       await user.click(screen.getByRole("button", { name: "I have saved them" }));
-      expect(onSession).not.toHaveBeenCalled();
       expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-      await said("status", "Another account was signed in in this browser meanwhile, so this one cannot open "
-                           + "here. Two-step sign-in is set up - sign in again with your password and a code.");
+      expect(onSession).not.toHaveBeenCalled();
+      await said("status", OTHER);
       expect(screen.getByLabelText("Email")).toHaveValue(PROFILE.email);
       expect(JSON.parse(localStorage.getItem("phish_session"))).toEqual(theirs);   // left alone
     });
 
-  test("an account stored BEFORE the set-up is no reason to refuse - the newest sign-in opens (re-review RR2)",
+  test("an account signed in BEFORE the set-up is no reason to refuse - the newest sign-in opens (re-review RR2)",
     async () => {
-      const { onSession, user } = await atSecondStep("set_up", {
-        [START]: { body: KEY }, [CONFIRM]: { body: { ...PROFILE, recovery_codes: CODES } } });
-      localStorage.setItem("phish_session", JSON.stringify({ ...PROFILE, email: "bob@example.test" }));   // before
-      await user.type(await screen.findByLabelText("Code the app shows"), "123456");
-      await user.click(screen.getByRole("button", { name: "Finish setting up" }));
-      await screen.findByRole("heading", { name: "Save your recovery codes" });
+      const { onSession, user } = await atTheCodes(sessionOf(PROFILE.email), { storedBefore: "bob@example.test" });
       await user.click(screen.getByRole("button", { name: "I have saved them" }));
-      expect(onSession).toHaveBeenCalledWith(PROFILE);    // as the code step does in the same case
+      await waitFor(() => expect(onSession).toHaveBeenCalledWith(PROFILE));    // as the code step does
     });
 
-  test("the same account signed in again elsewhere still opens (review FX8)", async () => {
-    const { onSession, user } = await atTheCodes();
-    localStorage.setItem("phish_session", JSON.stringify({ ...PROFILE, email: PROFILE.email.toUpperCase() }));
+  test("that account signing in AGAIN after the set-up is refused - the browser is its (final review F1)",
+    async () => {
+      const { onSession, user } = await atTheCodes(sessionOf("bob@example.test"), { storedBefore: "bob@example.test" });
+      await user.click(screen.getByRole("button", { name: "I have saved them" }));
+      expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+      await said("status", OTHER);
+      expect(onSession).not.toHaveBeenCalled();
+    });
+
+  test("the same account in other letters still opens (review FX8)", async () => {
+    const { onSession, user } = await atTheCodes(sessionOf(PROFILE.email.toUpperCase()));
     await user.click(screen.getByRole("button", { name: "I have saved them" }));
-    expect(onSession).toHaveBeenCalledWith(PROFILE);
+    await waitFor(() => expect(onSession).toHaveBeenCalledWith(PROFILE));
+  });
+
+  test("a sign-in that has ended meanwhile: back to the password, told that the set-up stands", async () => {
+    const { onSession, user } = await atTheCodes(
+      { status: 401, body: { detail: "You are signed out.", code: "signed_out" } });
+    const signedOut = vi.fn();
+    window.addEventListener("phish-unauthorized", signedOut);
+    try {
+      await user.click(screen.getByRole("button", { name: "I have saved them" }));
+      expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+      await said("status", "Two-step sign-in is set up, but this sign-in has ended - sign in again with your "
+                           + "password and a code.");
+      expect(onSession).not.toHaveBeenCalled();
+      expect(signedOut).not.toHaveBeenCalled();           // a plain question: it signs nothing out
+    } finally {
+      window.removeEventListener("phish-unauthorized", signedOut);
+    }
+  });
+
+  test("no usable answer: it opens - the console's session watch asks again at once", async () => {
+    const { onSession, user } = await atTheCodes({ status: 503, body: { detail: "Busy." } });
+    await user.click(screen.getByRole("button", { name: "I have saved them" }));
+    await waitFor(() => expect(onSession).toHaveBeenCalledWith(PROFILE));
   });
 
   test("a wrong code says so with the tries left, and the key stays to be scanned again", async () => {

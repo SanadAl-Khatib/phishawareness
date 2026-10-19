@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { anotherAccountStored, getSession, hasUnfinishedSignIn, setupStatus, signInState } from "../api.js";
+import { hasUnfinishedSignIn, setupStatus, signInState, whoseSessionNow } from "../api.js";
 import { useLatest } from "../hooks.js";
 import AuthCard from "./AuthCard.jsx";
 import CodeStep from "./CodeStep.jsx";
@@ -11,9 +11,12 @@ import Setup from "./Setup.jsx";
 import SignedOut from "./SignedOut.jsx";
 
 // the codes screen: another tab signed in to another account meanwhile - the
-// browser's session is that one now, and it is left alone (review FX8)
+// browser's session is that one now, and it is left alone (review FX8) - or
+// this sign-in has ended meanwhile
 const OTHER_ACCOUNT = "Another account was signed in in this browser meanwhile, so this one cannot open here. "
   + "Two-step sign-in is set up - sign in again with your password and a code.";
+const SET_UP_ENDED = "Two-step sign-in is set up, but this sign-in has ended - sign in again with your password "
+  + "and a code.";
 
 // Everything a signed-out visitor can reach. On arrival the server says
 // whether it still needs first-run setup (or a recovery is open): then the
@@ -77,6 +80,13 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
     setNotice({ text: note, kind });
     setMode(next);
   }
+  // "I have saved them": the console opens only on this account's own session
+  async function codesSaved() {
+    const { profile } = setUp;
+    const whose = await whoseSessionNow(profile.email);
+    if (whose === "mine") onSession(profile);
+    else show("signin", profile.email, whose === "other" ? OTHER_ACCOUNT : SET_UP_ENDED, "info");
+  }
   // the second step said this sign-in is over: the password comes first again
   const startAgain = (why) => show("signin", step.email, why, "info");
   const anotherAccount = () => show("signin", "");
@@ -113,11 +123,7 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
   if (mode === "set_up") {
     return (
       <SetUpTwoStep step={step} onStartAgain={startAgain} onCancel={anotherAccount}
-                    onSetUp={(profile, codes) => {
-                      // who was stored when the set-up finished: only a sign-in stored after it is another tab's
-                      setSetUp({ profile, codes, before: getSession()?.email ?? null });
-                      setMode("codes");
-                    }} />
+                    onSetUp={(profile, codes) => { setSetUp({ profile, codes }); setMode("codes"); }} />
     );
   }
   if (mode === "codes") {
@@ -126,10 +132,7 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
     return (
       <AuthCard title="Save your recovery codes"
                 sub="Two-step sign-in is set up. One more thing before the console opens:">
-        <RecoveryCodes codes={setUp.codes} email={setUp.profile.email} onDone={() => (
-          anotherAccountStored(setUp.profile.email, setUp.before)
-            ? show("signin", setUp.profile.email, OTHER_ACCOUNT, "info")
-            : onSession(setUp.profile))} />
+        <RecoveryCodes codes={setUp.codes} email={setUp.profile.email} onDone={codesSaved} />
       </AuthCard>
     );
   }
