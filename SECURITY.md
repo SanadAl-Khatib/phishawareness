@@ -95,7 +95,8 @@ endpoints actively reject credential-shaped fields.
   before any password is checked) a browser request that the browser marks
   as another site's (`Sec-Fetch-Site`) unless it comes from an origin in
   `CORS_ORIGINS` (a console served from an origin of its own); a browser
-  too old to say is still held by the next rule. A second-step request must carry the CSRF
+  too old to say is held by the next rule only while its page is already in
+  a sign-in of its own (section 5, two-step (6)). A second-step request must carry the CSRF
   value of the sign-in the cookie holds - a page still showing an earlier
   sign-in (another tab began a new one) is refused (`not_this_sign_in`) and
   nothing is checked, counted or ended, and the console sends the value of
@@ -345,7 +346,14 @@ endpoints actively reject credential-shaped fields.
   (4) A one-time code can be relayed by a live look-alike page; sign-in that
   resists that (passkeys) is out of scope - the product's training covers
   the look-alike page itself. (5) Portal *employees* still sign in with a
-  password alone until Phase 6c.
+  password alone until Phase 6c. (6) A browser without Fetch Metadata
+  (Safari before 16.4) does not say that a form came from another site, so
+  another site can still start a sign-in there for an account of its own
+  that has no authenticator. A console page already in its own sign-in
+  refuses to go on with it, but a console opened or reloaded afterwards takes
+  it up and shows "Signing in as" with that account's address - whoever sets
+  it up without reading the address works in the other account (re-review
+  RR4; accepted with G52: such browsers are rare, and the address is shown).
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
