@@ -16,3 +16,4 @@ httpx
 python-multipart
 cryptography
 python-dotenv      # portal/.env (this install's keys - scripts/make_local_secrets.py)
+segno              # the QR code an authenticator app scans (Phase 6c; pure Python, no dependencies)

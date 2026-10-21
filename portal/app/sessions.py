@@ -54,6 +54,7 @@ log = logging.getLogger(__name__)
 PREFIX = "pps_"
 IDLE = timedelta(minutes=30)
 ABSOLUTE = timedelta(hours=8)
+ENROL_FOR = timedelta(minutes=30)        # a sign-in that sets two-step up (6c), and its waiting key
 TOUCH_EVERY = timedelta(minutes=1)
 TOUCH_WAIT_MS = 500
 TOUCH_RETRY = timedelta(seconds=10)      # after a failed write, that session's requests skip it
