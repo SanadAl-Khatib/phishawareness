@@ -88,6 +88,7 @@ SIGNED_IN_ELSEWHERE = "signed_in_elsewhere"
 PASSWORD_CHANGED = "password_changed"
 ACCESS_CHANGED = "access_changed"
 REMOVED = "removed"
+TWO_STEP_REQUIRED = "two_step_required"  # the 6c upgrade ended it once (db.init_db)
 # how an unfinished sign-in ended (6c)
 COMPLETED = "completed"                  # it became a session (promote)
 TOO_MANY_CODES = "too_many_codes"        # it used up its tries (miss)

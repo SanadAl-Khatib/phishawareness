@@ -168,6 +168,8 @@ ENDED_SENTENCES = {
                                "changed.",
     sessions.ACCESS_CHANGED: "You were signed out because this account's access was changed.",
     sessions.REMOVED: "You were signed out because this account was closed.",
+    sessions.TWO_STEP_REQUIRED: "You were signed out because two-step sign-in is now required for "
+                                "every account - sign in again to set it up.",
 }
 OTHER_ACCOUNT = ("This browser is now signed in to another account. Reload the page to "
                  "continue as that account.")

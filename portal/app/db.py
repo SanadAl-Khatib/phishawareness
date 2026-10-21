@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, create_engine, event, inspect
+from sqlalchemy import DateTime, create_engine, event, inspect, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.types import TypeDecorator
@@ -105,8 +106,30 @@ def side_write(db, write, ms: int):
 def init_db() -> None:
     from app import models  # noqa: F401  (register mappers)
     _refuse_case_duplicates()      # before anything is created or changed
+    _end_sessions_before_two_step()   # before create_all makes the 6c tables (see there)
     Base.metadata.create_all(bind=engine)
     _patch_schema()
+
+
+def _end_sessions_before_two_step() -> None:
+    """Phase 6c (Gate 1 Q3): at the first start with two-step sign-in - its
+    portal_user_totp table is not there yet - every running employee session
+    ends once (two_step_required), so every employee meets the set-up at
+    their next sign-in, not up to 8 hours later. It runs BEFORE create_all
+    makes that table: a start that fails in between does it again.
+    Administrators' sessions stay (their second step is PhishAwareness's); a
+    new portal (no sessions table yet) has nothing to end."""
+    from app import models as m
+    from app import sessions
+    found = inspect(engine)
+    if found.has_table("portal_user_totp") or not found.has_table("portal_sessions"):
+        return
+    table = m.PortalSession.__table__
+    with engine.begin() as conn:
+        conn.execute(update(table)
+                     .where(table.c.kind == sessions.EMPLOYEE, table.c.revoked_at.is_(None))
+                     .values(revoked_at=datetime.now(timezone.utc),
+                             revoked_reason=sessions.TWO_STEP_REQUIRED))
 
 
 def _refuse_case_duplicates() -> None:
