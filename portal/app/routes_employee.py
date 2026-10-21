@@ -43,6 +43,7 @@ from app.security import (
     set_pending_cookies,
     set_session_cookies,
     short_wait,
+    signed_employee,
     start_again,
     staying_employee,
     unfinished_sign_in,
@@ -374,6 +375,117 @@ def totp_confirm(body: CodeIn, request: Request, response: Response,
     set_session_cookies(response, sessions.EMPLOYEE, token, session)
     clear_pending_cookies(request, response)
     return _signed_in_answer(db, user, session, recovery_codes=codes)
+
+
+# --- an employee's own two-step sign-in (6c step 4; 6c Gate 1 Q1) ----------------
+LAST_TRY = "That code is not right, and that was the last try for this key - start again."
+
+
+@router.get("/two-step")
+def two_step_state(user=Depends(current_employee), db: Session = Depends(get_db)):
+    """How many recovery codes the signed-in employee has left (whoever is
+    signed in has an authenticator - nobody signs in without)."""
+    return {"recovery_codes_left": mfa.recovery_codes_left(db, user.id)}
+
+
+def _own_change(db: Session, user: m.PortalUser, session: m.PortalSession, action: str,
+                headline: str):
+    """A change the employee made to their own two-step sign-in: on the
+    record, and - once the caller has committed - a notice to them."""
+    two_step.record(db, user, action, ip=session.ip, session_id=session.id)
+    return two_step.changed_notice(user, headline, session)
+
+
+@router.post("/two-step/recovery-codes")
+def renew_recovery_codes(body: CodeIn, signed=Depends(signed_employee),
+                         db: Session = Depends(get_db)):
+    """Ten new recovery codes - the earlier ones stop working. `code`: the
+    code the authenticator shows now (a recovery code is no step-up here)."""
+    user, session = signed
+    codes = notice = None
+    with short_wait(db):
+        refusal, _ = two_step.step_up(db, user, body.code, "recovery_codes", session=session)
+        if refusal is None:
+            codes = mfa.new_recovery_codes(db, user.id)
+            notice = _own_change(db, user, session, "recovery_codes_renewed",
+                                 "New recovery codes were made for your account")
+    db.commit()                          # a counted miss stays counted
+    if refusal is not None:
+        raise refusal
+    two_step.notify(notice)
+    return {"recovery_codes": codes}
+
+
+@router.post("/two-step/replace/start")
+def replace_start(body: CodeIn, signed=Depends(signed_employee), db: Session = Depends(get_db)):
+    """A new phone, or a lost one: the key for the NEW authenticator app,
+    waiting for this session until it is confirmed, `until` at the latest -
+    the old app works until then. `code`: the old app's code, or - when it is
+    gone - one of the recovery codes (used up)."""
+    user, session = signed
+    secret = until = notice = None
+    with short_wait(db):
+        refusal, how = two_step.step_up(db, user, body.code, "replace", recovery=True,
+                                        session=session)
+        if refusal is None:
+            secret = mfa.begin(db, user.id, session.id, replace=True)
+            until = mfa.waits_until(db, user.id)
+            if how == mfa.BY_RECOVERY_CODE:
+                left = mfa.recovery_codes_left(db, user.id)
+                two_step.record(db, user, "recovery_code_used", ip=session.ip,
+                                session_id=session.id, at="replace", left=left)
+                notice = two_step.replace_by_recovery_code_notice(user, session, left)
+    db.commit()
+    if refusal is not None:
+        raise refusal
+    two_step.notify(notice)
+    address = totp.uri(secret, user.email)
+    return {"secret": totp.grouped(secret), "uri": address, "qr": qr.rows(address),
+            "until": until.isoformat()}
+
+
+@router.post("/two-step/replace/confirm")
+def replace_confirm(body: CodeIn, signed=Depends(signed_employee), db: Session = Depends(get_db)):
+    """A code the NEW app made: it is the employee's authenticator from now
+    on. The old one and the old recovery codes are gone (ten new ones are
+    shown, this once), and every other sign-in of the account ends - this one
+    stays."""
+    user, session = signed
+    refusal = codes = notice = None
+    with short_wait(db):
+        try:
+            codes = mfa.confirm(db, user.id, session.id, body.code, replace=True)
+        except mfa.NotSetUp:
+            refusal = StepRefused(409, NO_SECRET, "no_secret")
+        except mfa.WrongCode as wrong:   # a guess at the key only this session was shown, not at
+            if wrong.left:               # the account's code: counted on that key (G51)
+                refusal = StepRefused(403, two_step.WRONG_CODE, "wrong_code", tries_left=wrong.left)
+            else:                        # ... which is gone now: on the record
+                two_step.record(db, user, "new_app_tries_used_up", ip=session.ip,
+                                session_id=session.id)
+                refusal = StepRefused(403, LAST_TRY, "wrong_code", tries_left=0)
+        else:
+            sessions.revoke_others(db, sessions.EMPLOYEE, user.id, session.id,
+                                   sessions.ACCESS_CHANGED)
+            notice = _own_change(db, user, session, "two_step_replaced",
+                                 "The authenticator app of your account was replaced")
+    db.commit()
+    if refusal is not None:
+        raise refusal
+    two_step.notify(notice)
+    return {"recovery_codes": codes}
+
+
+@router.post("/two-step/replace/cancel")
+def replace_cancel(signed=Depends(signed_employee), db: Session = Depends(get_db)):
+    """Gives a change of authenticator app up: the new app's key stops
+    waiting at once. The current app is untouched. Nothing waiting: the same
+    answer."""
+    user, session = signed
+    with short_wait(db):
+        mfa.cancel(db, user.id, session.id)
+    db.commit()
+    return {"status": "cancelled"}
 
 
 @router.post("/auth/logout")

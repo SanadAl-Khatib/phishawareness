@@ -47,6 +47,50 @@ def note_lock(db: Session, user: m.PortalUser, refused: mfa.Refused, at: str, **
         record(db, user, "two_step_locked", at=at, until=refused.until.isoformat(), **where)
 
 
+def step_up(db: Session, user: m.PortalUser, code, at: str, *, recovery: bool = False,
+            session: m.PortalSession | None = None) -> tuple[StepRefused | None, str | None]:
+    """Is `code` the code of `user`'s own authenticator right now? (None, how
+    it passed - mfa.BY_APP or mfa.BY_RECOVERY_CODE) when it is - and it is
+    used up, like every code. Otherwise (the refusal, None), for the caller to
+    raise AFTER committing: the miss is counted on the account and is on the
+    record (`at`: what the code was asked for). Never a 401 (the page takes
+    that for an ended session). A recovery code is no step-up - unless
+    `recovery`: replacing a lost authenticator, where a recovery code is all
+    the person has (used up like any; the caller puts that on the record)."""
+    where = {"ip": session.ip, "session_id": session.id} if session is not None else {}
+    try:
+        return None, mfa.check(db, user.id, code, recovery=recovery)
+    except mfa.Locked as refused:
+        note_lock(db, user, refused, at, **where)
+        return locked(refused), None
+    except mfa.Refused:
+        record(db, user, "step_up_refused", at=at, **where)
+        return StepRefused(403, WRONG_CODE, "wrong_code"), None
+
+
+def changed_notice(user: m.PortalUser, headline: str, session: m.PortalSession) -> mailer.Mail:
+    """Tells an employee what was changed on their account, from which
+    browser and network (no link)."""
+    return templates.security_notice(
+        user.email, headline=headline,
+        facts=[("Browser", session.ua_family or "unknown"),
+               ("Network", session.ip_prefix or "unknown")])
+
+
+def replace_by_recovery_code_notice(user: m.PortalUser, session: m.PortalSession,
+                                    left: int) -> mailer.Mail:
+    """A recovery code opened "Change authenticator app" (the old phone is
+    gone) - told like one that signed in: else a change that is then given up
+    leaves a spent code nobody can explain."""
+    return templates.security_notice(
+        user.email, headline="A recovery code was used to begin changing your authenticator app",
+        facts=[("Browser", session.ua_family or "unknown"),
+               ("Network", session.ip_prefix or "unknown"),
+               ("Recovery codes left", str(left)),
+               ("What happens now", "the new app takes over once you confirm it with a code - until "
+                                    "then the old one keeps working")])
+
+
 def notify(*mails: mailer.Mail | None) -> None:
     """Queue security notices (None: nothing to say). Call it once the
     request has COMMITTED what they report - nothing is mailed for a change

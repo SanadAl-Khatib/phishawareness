@@ -345,6 +345,24 @@ def revoke_all(db: Session, kind: str, subject: str, reason: str, *,
     return result.rowcount
 
 
+def revoke_others(db: Session, kind: str, subject: str, keep_id: str, reason: str, *,
+                  now: datetime | None = None) -> int:
+    """End every session of one person but `keep_id` - the one they are using
+    right now - in the caller's transaction; returns how many. For a change
+    the person made themselves (a new authenticator, 6c): whoever else is
+    signed in, or half-way through a sign-in, is out. Takes the person's
+    lock first."""
+    kind = _kind(kind)
+    lock_subject(db, kind, subject)
+    result = db.execute(
+        update(m.PortalSession)
+        .where(m.PortalSession.kind == kind, m.PortalSession.subject == subject,
+               m.PortalSession.id != keep_id, m.PortalSession.revoked_at.is_(None))
+        .values(revoked_at=now or _now(), revoked_reason=reason, backend_token=None)
+        .execution_options(synchronize_session=False))
+    return result.rowcount
+
+
 # --- where a session was signed in from (shown to its owner) -------------------
 def ip_prefix(ip) -> str | None:
     """The network, never a place: the /24 of an IPv4 address, the /48 of an

@@ -377,6 +377,13 @@ def employee_session(request: Request, db: Session = Depends(get_db)):
     return _employee(request, db, touch=False)
 
 
+def signed_employee(request: Request, db: Session = Depends(get_db)):
+    """(employee, session), counting as activity - for a change the person
+    makes to their own two-step sign-in (6c): a key waits for THIS session,
+    and the notice names its browser and network."""
+    return _employee(request, db, touch=True)
+
+
 def staying_employee(request: Request, db: Session = Depends(get_db)):
     """(employee, session) for "Stay signed in": activity that is ASKED for -
     the last-seen write is tried even while a failed one pauses the session's
