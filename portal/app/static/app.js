@@ -954,9 +954,15 @@ const Emp = (() => {
     return `<div class="banner ok"><b>You're in good standing.</b> No outstanding training. Thanks for staying sharp.</div>`;
   }
 
+  // The dashboard's pages - real buttons, the one shown marked (6c: the
+  // two-step page joined them; a div was not reachable by keyboard).
+  const PAGES=[['training','My training'],['policies','Policies'],['history','History'],
+               ['two-step','Two-step sign-in']];
   function render(tab){
-    App.title('My training'); App.say('');   // old messages stay behind (re-review A7)
+    App.title(tab==='two-step' ? 'Two-step sign-in' : 'My training');
+    App.say('');   // old messages stay behind (re-review A7)
     stopTimer();   // leaving a lesson: its dwell timer must not keep beating
+    ts={view:'idle', working:false, left:null, loadErr:'', then:''};
     const me=cache.me;
     App.view().innerHTML = `
       <h2>My training dashboard</h2>
@@ -966,14 +972,212 @@ const Emp = (() => {
         <div class="stat grow"><div class="l">Current risk (PhishAwareness)</div><div class="n" style="font-size:1.2rem"><span class="badge ${me.risk.band}">${me.risk.band}</span> <span class="muted small">HRS ${me.risk.hrs}</span></div></div>
         <div class="stat grow"><div class="l">Outstanding</div><div class="n">${me.outstanding_count}</div></div>
       </div>
-      <div class="tabs">
-        <div class="tab ${tab==='training'?'active':''}" data-n="${NONCE}" data-act="Emp.render" data-args='["training"]'>My training</div>
-        <div class="tab ${tab==='policies'?'active':''}" data-n="${NONCE}" data-act="Emp.render" data-args='["policies"]'>Policies ${me.unacked_policies?`<span class="pill">${me.unacked_policies}</span>`:''}</div>
-        <div class="tab ${tab==='history'?'active':''}" data-n="${NONCE}" data-act="Emp.showHistory">History</div>
+      <div class="tabs" role="group" aria-label="Your pages">
+        ${PAGES.map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Emp.tab" data-args='["${k}"]'>${l}${k==='policies'&&me.unacked_policies?` <span class="pill">${me.unacked_policies}</span>`:''}</button>`).join('')}
       </div>
       <div id="empbody"></div>`;
     if(tab==='training') renderTraining();
     else if(tab==='policies') renderPolicies();
+    else if(tab==='two-step') renderTwoStep();
+  }
+  // A page of the dashboard - unless the two-step page holds it: then it
+  // says why and stays. The button pressed went with the old page: the focus
+  // goes to the one now marked.
+  async function tab(name){
+    const why=held();
+    if(why){ App.say(why,'alert'); return; }
+    if(name==='history') await showHistory(); else render(name);
+    const on=document.querySelector('#view .tabs [aria-current="page"]');
+    if(on) on.focus();
+  }
+
+  // --- the employee's own two-step sign-in (6c step 4's API; 6c Gate 1 Q1) -----
+  // How many recovery codes are left; ten new ones (the earlier ones stop
+  // working); and moving to another authenticator app - a new phone, or a
+  // lost one: the new app's key is shown once a code proves who asks (the
+  // current app's, or a recovery code), and a code the NEW app makes finishes
+  // it. Every change is behind a code: a session alone - left open, or
+  // stolen - changes nothing. One change at a time (G33 / G42). While a change
+  // is on its way, and while new recovery codes are on screen, the page HOLDS
+  // the dashboard: the earlier codes stopped working when the server answered
+  // and the new ones are shown this once (the user's decision of 2026-10-11).
+  const RENEWED='Your new recovery codes are in use - the earlier ones no longer work.';
+  const REPLACED='Your new authenticator app is in use - the old one and the earlier recovery codes no longer work. Your other sign-ins were ended.';
+  const SAVE_FIRST='Save your new recovery codes first - they are shown only this once. Then choose "I have saved them".';
+  const WAIT='Your two-step sign-in is being changed - wait for the answer.';
+  // The key on screen is not waiting any more (its time is up, it took its
+  // last wrong code, or the change began again elsewhere): the first step
+  // again, saying why (the console's review FX15).
+  const KEY_GONE='The key you scanned is no longer waiting - its half hour is up, or this change was given up or begun again somewhere else. Delete the entry you just added in the app, then start again here.';
+  const KEY_TRIED_OUT='That code is not right, and that was the last try for this key: it is no longer waiting. Delete the entry you just added in the app, then start again here.';
+  // view: idle | renew | replace | new-app | codes
+  let ts={view:'idle', working:false, left:null, loadErr:'', then:''}, tsAsked=0;
+  const held=()=>ts.working ? WAIT : ts.view==='codes' ? SAVE_FIRST : '';
+
+  function renderTwoStep(){
+    $id('empbody').innerHTML = `
+      <div class="card">
+        <h3 id="ts-title" tabindex="-1">Two-step sign-in</h3>
+        <p>Signing in to this account takes your password and a code from your authenticator app. When the phone with the app is not at hand, a recovery code signs you in - each of them once.</p>
+        <div id="ts-count"></div>
+        <div id="ts-work"></div>
+      </div>`;
+    paintWork();
+    return loadLeft();
+  }
+  // How many recovery codes are left - read again after every change (one
+  // answer at a time: an older one is ignored).
+  async function loadLeft(){
+    const asked=++tsAsked;
+    ts.left=null; ts.loadErr=''; paintCount();
+    try{
+      const d=await api('/api/portal/two-step');
+      if(asked!==tsAsked) return;
+      ts.left=d.recovery_codes_left;
+    }catch(e){
+      if(e.handled || asked!==tsAsked) return;
+      ts.loadErr=e.status ? e.message : 'The portal did not answer.';
+      App.say('Could not check your recovery codes: '+ts.loadErr,'alert');
+    }
+    paintCount();
+  }
+  function paintCount(){
+    const box=$id('ts-count'); if(!box) return;
+    box.classList.toggle('hidden', ts.view==='codes');
+    const text = Number.isInteger(ts.left) ? App.codesLeftText(ts.left)
+      : ts.loadErr ? 'Could not check your recovery codes: '+ts.loadErr : 'Checking your recovery codes...';
+    box.innerHTML = `<p id="ts-left">${App.esc(text)}</p>`
+      +(ts.loadErr ? `<button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.tsReload">Try again</button>` : '');
+  }
+  // "Try again" goes when pressed: the focus is handed to the heading first
+  function tsReload(){ $id('ts-title').focus(); return loadLeft(); }
+
+  // A form that asks for one code before something is changed. `any`: a
+  // recovery code is taken too (letter keys, nothing offered by the
+  // browser). `keyArea`: the new app's key, above the field.
+  function codeForm(o){
+    const kind = o.any ? 'autocomplete="off" autocapitalize="characters" spellcheck="false"'
+                       : 'autocomplete="one-time-code" inputmode="numeric"';
+    return `<form data-n="${NONCE}" data-submit="${o.act}" novalidate aria-labelledby="${o.id}-title">
+      <h4 id="${o.id}-title" tabindex="-1">${o.title}</h4>
+      <p id="${o.id}-intro">${o.intro}</p>
+      ${o.keyArea||''}
+      <label for="${o.id}">${o.label}</label>
+      <input id="${o.id}" type="text" maxlength="64" required pattern=".*[^ ].*" ${kind} data-missing="${o.missing}" aria-describedby="${o.id}-intro ${o.hint?o.id+'-hint ':''}${o.id}-error">
+      <p class="small field-error" id="${o.id}-error"></p>
+      ${o.hint?`<p class="small muted" id="${o.id}-hint">${App.esc(o.hint)}</p>`:''}
+      <div class="row"><button type="submit" class="primary">${o.submit}</button>
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.tsCancel">Cancel</button></div>
+    </form>`;
+  }
+  function paintWork(){
+    const box=$id('ts-work'); if(!box) return;
+    paintCount();
+    if(ts.view==='idle'){
+      box.innerHTML = `<div class="row">
+        <button type="button" class="ghost" id="ts-open-renew" data-n="${NONCE}" data-act="Emp.tsOpen" data-args='["renew"]'>Make new recovery codes</button>
+        <button type="button" class="ghost" id="ts-open-replace" data-n="${NONCE}" data-act="Emp.tsOpen" data-args='["replace"]'>Change authenticator app</button></div>`;
+    } else if(ts.view==='renew'){
+      box.innerHTML = codeForm({id:'ts-renew', title:'Make new recovery codes', act:'Emp.tsRenew',
+        intro:'New codes replace the ones you have now - those stop working.',
+        label:'Code from your authenticator app', missing:'Enter the code from your authenticator app.',
+        submit:'Make new codes'});
+    } else if(ts.view==='replace'){
+      box.innerHTML = codeForm({id:'ts-replace', title:'Change authenticator app', act:'Emp.tsStart', any:true,
+        intro:'First show that it is you. Your current app keeps working until the new one is set up.',
+        label:'Code from your current authenticator app, or a recovery code',
+        missing:'Enter a code from your current app, or a recovery code.',
+        hint:'Without the old phone, type one of your recovery codes - it is used up.', submit:'Continue'});
+    } else if(ts.view==='new-app'){
+      box.innerHTML = codeForm({id:'ts-confirm', title:'Add the new app', act:'Emp.tsConfirm',
+        intro:'In the new app, add an account and scan this QR code. Your current app keeps working until you finish.',
+        keyArea:App.keyHtml(key,'ts-key','Emp.copyKey'),
+        label:'Code the new app shows', missing:'Enter the code the new app shows.',
+        hint:'Finish by '+App.clock(key.until)+' - after that, the key no longer works and you start again.',
+        submit:'Use this app'});
+    } else if(ts.view==='codes'){
+      box.innerHTML = `<h4 id="ts-codes" tabindex="-1">Save your new recovery codes</h4>
+        ${App.codesHtml(shown,'Emp')}
+        <div class="spacer"></div>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.tsSaved">I have saved them</button>`;
+    }
+  }
+  // A form opens with the focus in its field (its intro describes it).
+  function tsOpen(which){
+    if(ts.view!=='idle') return;
+    ts.view=which; App.say('');
+    paintWork();
+    $id(which==='renew' ? 'ts-renew' : 'ts-replace').focus();
+  }
+  // Not heard while a code is being checked. The new app's key is given up
+  // at once (else it waits for this session until its `until`; a cancel the
+  // server did not hear: the key goes by itself then).
+  function tsCancel(){
+    if(ts.working) return;
+    const from = ts.view==='renew' ? 'renew' : 'replace';
+    if(ts.view==='new-app'){ api('/api/portal/two-step/replace/cancel',{method:'POST'}).catch(()=>{}); key=null; }
+    ts.view='idle'; App.say('');
+    paintWork();
+    $id('ts-open-'+from).focus();
+  }
+  // A step-up the server refused (403 / 429 - never an ended session; a 401
+  // has already shown the signed-out screen): said at the field. An app's
+  // code works once - emptied; a recovery code (where one is taken) stays,
+  // to be corrected, and is refused in its own words.
+  function tsRefused(e, f, from, code, any){
+    const recovery = any && !App.looksLikeAppCode(code);
+    if(e.code==='wrong_code' && !recovery) f.value='';
+    App.fieldProblem(f, App.refusalText(e,{recovery}), from);
+  }
+  // A change: the dashboard is held until its answer has been taken in.
+  async function during(path, f){
+    const from=document.activeElement, code=f.value;
+    ts.working=true;
+    try{ return {d: await api(path,{method:'POST', body:{code}}), from, code}; }
+    catch(e){ return {e, from, code}; }
+    finally{ ts.working=false; }
+  }
+  async function tsRenew(){
+    const f=$id('ts-renew');
+    const {d, e, from, code}=await during('/api/portal/two-step/recovery-codes', f);
+    if(e){ if(!e.handled) tsRefused(e, f, from, code, false); return; }
+    showNewCodes(d.recovery_codes, RENEWED);
+  }
+  async function tsStart(){
+    const f=$id('ts-replace');
+    const {d, e, from, code}=await during('/api/portal/two-step/replace/start', f);
+    if(e){ if(!e.handled) tsRefused(e, f, from, code, true); return; }
+    key=d; ts.view='new-app'; App.say('');
+    paintWork();
+    $id('ts-confirm-title').focus();      // the key comes first: in the field it would be passed by (FX5)
+    loadLeft();                            // a recovery code may have begun it: one fewer (FX7)
+  }
+  async function tsConfirm(){
+    const f=$id('ts-confirm');
+    const {d, e, from, code}=await during('/api/portal/two-step/replace/confirm', f);
+    if(e){
+      if(e.handled) return;
+      const gone = e.code==='no_secret' ? KEY_GONE : e.code==='wrong_code' && e.triesLeft===0 ? KEY_TRIED_OUT : '';
+      if(!gone){ tsRefused(e, f, from, code, false); return; }
+      key=null; ts.view='replace';
+      paintWork();
+      App.fieldProblem($id('ts-replace'), gone);
+      loadLeft();                          // what began it elsewhere may have spent one
+      return;
+    }
+    showNewCodes(d.recovery_codes, REPLACED);
+  }
+  // New recovery codes: shown once, the dashboard held; then `then` is said.
+  function showNewCodes(list, then){
+    shown=list; ts.then=then; key=null; ts.view='codes';
+    paintWork();
+    $id('ts-codes').focus();
+  }
+  function tsSaved(){
+    shown=null; ts.view='idle';
+    paintWork();
+    $id('ts-title').focus(); App.say(ts.then);
+    loadLeft();
   }
 
   function renderTraining(){
@@ -1131,7 +1335,7 @@ const Emp = (() => {
 
   return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget,
            signIn, unfinished, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
-           downloadCodes, codesSaved,
+           downloadCodes, codesSaved, tab, tsReload, tsOpen, tsCancel, tsRenew, tsStart, tsConfirm, tsSaved,
            dashboard, retry, render, openModule, submitExam, ackPolicy, showHistory };
 })();
 

@@ -73,10 +73,10 @@ test("an employee's acknowledged policies and history - in English", async () =>
     "GET /api/portal/auth/session": session(),
     "GET /api/portal/history": { body: [{ module: "Phishing 101", score: 0.9, passed: true,
                                           attempted_at: AT }] } });
-  document.querySelector('[data-act="Emp.render"][data-args=\'["policies"]\']').click();
+  document.querySelector('[data-act="Emp.tab"][data-args=\'["policies"]\']').click();
   await wait(0);
   expect(text()).toContain("Acknowledged 9 October 2026 at 14:05");
-  document.querySelector('[data-act="Emp.showHistory"]').click();
+  document.querySelector('[data-act="Emp.tab"][data-args=\'["history"]\']').click();
   await wait(200);
   expect(text()).toContain("9 October 2026 at 14:05");
   expect(text()).not.toMatch(ARABIC_DIGITS);

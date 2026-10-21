@@ -152,7 +152,7 @@ def test_signing_in_lands_on_the_dashboard_heading():
     assert loaded < body.index("App.focusHeading();")
     assert loaded < body.index("App.say(left==null ? 'Signed in.'")
     render = _plain_function("render")
-    assert render.index("<h2") < render.index('<div class="tabs">')
+    assert render.index("<h2") < render.index('<div class="tabs"')
 
 
 def test_the_way_back_is_a_real_button():
@@ -219,7 +219,7 @@ def test_the_link_page_names_the_account_for_password_managers():
 
 @pytest.mark.parametrize("where,title", [
     ("landing", "title('');"), ("authScreen", "App.title(TITLES[tab]);"),
-    ("render", "App.title('My training');"),
+    ("render", "App.title(tab==='two-step' ? 'Two-step sign-in' : 'My training');"),
 ])
 def test_every_screen_has_its_own_title(where, title):
     """RF24 (a11y L-4): the tab title never changed, so a screen reader user
