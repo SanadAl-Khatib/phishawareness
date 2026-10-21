@@ -189,7 +189,8 @@ NO_SECRET = "There is nothing to confirm yet - show the QR code again and scan i
 
 
 class CodeIn(BaseModel):
-    code: str = Field(max_length=64)
+    # an empty code is no try: 422, nothing counted (review PY5; as the backend)
+    code: str = Field(min_length=1, max_length=64)
 
 
 def _step(user: m.PortalUser, session: m.PortalSession) -> dict:

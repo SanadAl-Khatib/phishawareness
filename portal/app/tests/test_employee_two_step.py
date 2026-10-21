@@ -130,6 +130,19 @@ def test_a_wrong_code_is_counted_and_the_fifth_ends_the_sign_in(client, fake_pa)
     assert (row.subject_email, row.detail["step"]) == (ANN, "code")
 
 
+def test_an_empty_code_is_no_try(client, fake_pa):
+    """Review PY5 (6c): `{"code": ""}` was checked - counted on the sign-in and
+    on the account (the backend answers 422 for it, as here now)."""
+    make_employee(fake_pa, ANN)
+    secret = secret_of(ANN)
+    h = step_headers(password_step(client, ANN))
+    assert client.post(CODE, json={"code": ""}, headers=h).status_code == 422
+    a = client.post(CODE, json={"code": _wrong(secret)}, headers=h)
+    assert a.json()["tries_left"] == 4
+    with dbm.SessionLocal() as db:
+        assert db.query(m.PortalUserTotp).one().failed_count == 1
+
+
 def test_ten_wrong_codes_lock_code_checking_for_a_while(client, fake_pa):
     make_employee(fake_pa, ANN)
     secret = secret_of(ANN)
