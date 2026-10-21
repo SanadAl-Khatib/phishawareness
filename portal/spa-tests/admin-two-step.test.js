@@ -82,6 +82,17 @@ describe("the administrator's pages", () => {
     expect(button("Employees", document.querySelector("#view .tabs")).getAttribute("aria-current")).toBe("page");
   });
 
+  test("an old message does not follow the administrator to the next page (as the employee's - re-review A7)", async () => {
+    await detail(BOSS, { [RESET]: { body: { id: "e1", email: ANN.email, two_step: false } },
+                         [DETAIL]: [{ body: ANN }, { body: { ...ANN, two_step: false } }],
+                         [ACTIVITY]: { body: [] } });
+    await tap("Reset two-step sign-in");
+    await submitReset("123456");
+    expect(region("say")).toContain("Two-step sign-in was reset");
+    await tap("Activity");
+    expect(region("say")).toBe("");
+  });
+
   test("an operator has no Activity page", async () => {
     await signedIn(OPERATOR);
     const tabs = [...document.querySelectorAll("#view .tabs button")].map((b) => b.textContent.trim());

@@ -1410,6 +1410,7 @@ const Adm = (() => {
   // divs no keyboard could reach).
   function home(tab='overview'){
     if(!canConfigure()&&ORG_ADMIN_TABS.includes(tab)) tab='overview';
+    App.say('');      // old messages stay behind (as the employee's - re-review A7)
     App.view().innerHTML = `
       <div class="tabs" role="group" aria-label="Administrator pages">${TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Adm.tab" data-args='["${k}"]'>${l}</button>`).join('')}</div>
       <div id="admbody"><div class="card muted">Loading...</div></div>`;
