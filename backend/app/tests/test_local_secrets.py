@@ -236,6 +236,26 @@ def test_secrets_under_the_development_keys_are_moved_to_the_new_ones(install):
     assert _copies(install.path) == []
 
 
+def test_every_portal_admin_sessions_token_is_moved_too(install):
+    """Phase 6c: the portal's walk covers every row of every secret column -
+    its signed-in administrators keep their sessions through the move."""
+    peng = _portal_db(_under(PORTAL_DEV, "svc"))
+    with peng.begin() as c:
+        c.execute(sa.text("CREATE TABLE portal_sessions (id VARCHAR(36) PRIMARY KEY, "
+                          "backend_token TEXT)"))
+        for sid in ("s1", "s2", "s3"):
+            c.execute(sa.text("INSERT INTO portal_sessions VALUES (:id, :v)"),
+                      {"id": sid, "v": _under(PORTAL_DEV, f"backend-{sid}")})
+    assert gen.main([]) == 0
+    p = _env(install.portal.env_file)
+    for sid in ("s1", "s2", "s3"):
+        stored = _one(peng, f"SELECT backend_token FROM portal_sessions WHERE id = '{sid}'")
+        assert _opens(p["PORTAL_ENCRYPTION_KEY"], stored) == f"backend-{sid}"
+        with pytest.raises(InvalidToken):
+            _opens(PORTAL_DEV, stored)
+    assert "PORTAL_ENCRYPTION_OLD_KEYS" not in p
+
+
 def test_an_operators_own_old_keys_are_kept(install):
     """Only the development key the generator listed is taken out again."""
     theirs = Fernet.generate_key().decode()

@@ -109,8 +109,8 @@ def test_unreadable_names_every_secret_the_new_key_alone_does_not_open(tmp_path,
     _, eng = _db(tmp_path)
     _store(eng, token=_under(OLD, "svc"), header="plain-header")
     with sa.orm.Session(eng) as db:
-        assert sorted(crypto.unreadable(db)) == ["settings.pa_service_token",
-                                                 "ticket_config.auth_header_value"]
+        assert sorted(crypto.unreadable(db)) == ["settings.pa_service_token (id singleton)",
+                                                 "ticket_config.auth_header_value (id singleton)"]
     _, eng2 = _db(tmp_path, "ok.db")
     _store(eng2, token=_under(NEW, "svc"), header="")
     with sa.orm.Session(eng2) as db:
