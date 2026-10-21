@@ -46,3 +46,10 @@ describe('"Still there?" (a <dialog> styled as a card) - review A1', () => {
     expect(rule("dialog::backdrop")).toMatch(/background:\s*rgba\(0,\s*0,\s*0,\s*\.6\)/);
   });
 });
+
+// Phase 6c: the QR code of two-step sign-in is an svg with only a viewBox -
+// without a size of its own it fills the card's width.
+test("the QR code has a size of its own", () => {
+  expect(rule(".qr")).toMatch(/width:\s*200px/);
+  expect(rule(".qr")).toMatch(/height:\s*200px/);
+});

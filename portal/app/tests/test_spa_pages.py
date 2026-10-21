@@ -145,10 +145,12 @@ def test_every_checked_field_has_its_error_element():
 def test_signing_in_lands_on_the_dashboard_heading():
     """RF13 (a11y M-4): after signing in the focus fell to the page body and
     the button stopped being busy before the dashboard had loaded."""
-    assert "await finishAuth(d);" in _function("doLogin")
-    body = re.search(r"async function finishAuth\(d\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
+    # 6c: the password is the first of two steps - the code step signs in
+    assert "await finishAuth(d, d.recovery_codes_left);" in _function("doCode")
+    body = _function("finishAuth")
     loaded = body.index("if(await dashboard() && App.state.empUser){")    # A3: only if it loaded
-    assert loaded < body.index("App.focusHeading();") and loaded < body.index("App.say('Signed in.');")
+    assert loaded < body.index("App.focusHeading();")
+    assert loaded < body.index("App.say(left==null ? 'Signed in.'")
     render = _plain_function("render")
     assert render.index("<h2") < render.index('<div class="tabs">')
 
@@ -327,7 +329,7 @@ def test_old_messages_do_not_follow_the_person_around_the_dashboard():
     render = _plain_function("render")
     assert render.index("App.say('');") < render.index("App.view().innerHTML")
     finish = _function("finishAuth")
-    assert finish.index("await dashboard()") < finish.index("App.say('Signed in.');")
+    assert finish.index("await dashboard()") < finish.index("App.say(left==null ? 'Signed in.'")
 
 
 def test_a_dashboard_retry_lands_on_the_tab_asked_for():

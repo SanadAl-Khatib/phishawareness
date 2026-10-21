@@ -42,10 +42,12 @@ const App = (() => {
   // another one. A 401 that says why shows the signed-out screen (unless
   // `quiet`: the caller handles it); the error comes back marked `handled`.
   // `asTab:false` - for whoever is signed in here, not this tab's account.
-  async function api(path, {method='GET', body=null, form=null, quiet=false, asTab=true}={}){
+  // `csrf`: the value to send instead of the session's (a sign-in's second
+  // step sends the proof of the sign-in this page began - Emp below).
+  async function api(path, {method='GET', body=null, form=null, quiet=false, asTab=true, csrf=null}={}){
     const admin=path.startsWith('/api/portal/admin/');
     const opt={ method, headers:{}, credentials:'same-origin' };
-    if(method!=='GET'){ opt.headers['X-CSRF-Token']=cookie(admin?'portal_admin_csrf':'portal_csrf'); }
+    if(method!=='GET'){ opt.headers['X-CSRF-Token']=csrf!=null ? csrf : cookie(admin?'portal_admin_csrf':'portal_csrf'); }
     const who = !asTab ? null : admin ? (state.admin&&state.admin.id) : (state.empUser&&state.empUser.id);
     if(who){ opt.headers['X-Portal-As']=who; }
     if(form){ opt.body=form; }
@@ -61,6 +63,10 @@ const App = (() => {
         : ('HTTP '+r.status);
       const err=new Error(msg); err.status=r.status; err.detail=d;
       err.code=data&&data.code; err.where=data&&data.where;
+      // a refused code (Phase 6c): the tries this sign-in has left, or until
+      // when a locked account's codes are not checked
+      err.triesLeft=data&&Number.isInteger(data.tries_left) ? data.tries_left : null;
+      err.until=data&&typeof data.until==='string' ? data.until : null;
       if(!quiet && r.status===401 && err.code){
         ended(admin?'admin':'employee', {detail:msg, code:err.code, where:err.where}); err.handled=true;
       }
@@ -108,6 +114,112 @@ const App = (() => {
     say(problemWith(first), 'alert');
     first.focus();
     return false;
+  }
+
+  // The server refused what a field holds (Phase 6c: a code): said in the
+  // field's #<id>-error, the field marked invalid, the sentence announced -
+  // and the focus back in the field, unless it was moved elsewhere while the
+  // answer was on its way (`from`: where it was when the request was sent).
+  function fieldProblem(f, text, from){
+    const box=document.getElementById(f.id+'-error');
+    if(box) box.textContent=text;
+    f.setAttribute('aria-invalid','true');
+    say(text,'alert');
+    const now=document.activeElement;
+    if(!from || now===from || now===document.body || now===null) f.focus();
+  }
+
+  // --- what the screens of two-step sign-in share (Phase 6c) -------------------
+  const WRONG_RECOVERY_CODE='That recovery code is not right - check it and type it again.';
+  // The sentence for a refused code: the server's own, plus what the page
+  // knows - how many tries this sign-in still has, or from when (the time,
+  // with the date when that is not today) a locked account's codes are checked
+  // again. `recovery`: a recovery code was typed - the server's sentence speaks
+  // of the authenticator app. No answer at all: said so.
+  function refusalText(e, {recovery=false}={}){
+    if(!e.status) return 'The portal did not answer - try again.';
+    if(e.code==='wrong_code'){
+      const said=recovery ? WRONG_RECOVERY_CODE : e.message;
+      if(e.triesLeft===null) return said;
+      return said+' '+(e.triesLeft===1 ? '1 try' : e.triesLeft+' tries')+' left.';
+    }
+    if(e.code==='locked' && e.until && !isNaN(Date.parse(e.until))){
+      const today=day(e.until)===day(new Date().toISOString());
+      return e.message+' Try again after '+(today ? clock(e.until) : when(e.until))+'.';
+    }
+    return e.message;
+  }
+  // Is what was typed an authenticator app's code - six digits (any script's,
+  // spaces aside), as the server tells the two kinds apart?
+  const looksLikeAppCode=(typed)=>/^\p{Nd}{6}$/u.test(typed.replace(/\s/g,''));
+  // How many recovery codes are left - from two down, with the advice.
+  function codesLeftText(n){
+    const count = n===0 ? 'no recovery codes' : n===1 ? '1 recovery code' : n+' recovery codes';
+    return 'You have '+count+' left.'+(n<=2 ? ' Make new ones under "Two-step sign-in" - without one, a lost '
+      +'phone locks you out until an administrator resets your two-step sign-in.' : '');
+  }
+  // A QR code drawn from the server's rows of modules ("1" = dark; app/
+  // accounts/qr.py): nothing is loaded, so the content security policy lets
+  // it show. Always dark on light, inside the light border of four modules a
+  // reader needs (the rows come without it) - G30.
+  const QR_NAME="QR code with this account's key for the authenticator app - the same key is written below";
+  function qrSvg(rows){
+    const B=4, size=rows.length+2*B;
+    let d='';                         // one rectangle per run of dark modules
+    rows.forEach((row,y)=>{
+      let x=0;
+      while(x<row.length){
+        if(row[x]!=='1'){ x+=1; continue; }
+        let w=1;
+        while(row[x+w]==='1') w+=1;
+        d+=`M${x+B} ${y+B}h${w}v1h-${w}z`;
+        x+=w;
+      }
+    });
+    return `<svg class="qr" role="img" aria-label="${esc(QR_NAME)}" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges">`
+      +`<rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  }
+  // The key as the authenticator app needs it: the QR code to scan, and the
+  // same key as text (in groups of four) with "Copy key" - `id`: the key's
+  // element, `act`: the copy action.
+  function keyHtml(k, id, act){
+    return `${qrSvg(k.qr)}
+      <p class="small muted">Cannot scan it? Type this key into the app instead (time-based, 6 digits):</p>
+      <p class="key-row"><code class="key" id="${id}">${esc(k.secret)}</code>
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="${act}">Copy key</button></p>`;
+  }
+  async function copyKey(secret){
+    try{ await navigator.clipboard.writeText(secret.replace(/\s/g,'')); say('Key copied.'); }
+    // no clipboard (a page not served over HTTPS), or the browser refused
+    catch(e){ say('Could not copy it - select the key and copy it yourself.'); }
+  }
+  // Recovery codes, shown once (the server keeps only their hashes): listed,
+  // copied, or saved as a text file.
+  const CODES_FILE='awareness-portal-recovery-codes.txt';
+  const REVOKE_AFTER_MS=60000;          // how long the file's address outlives the click
+  function codesHtml(codes, prefix){
+    return `<p>Each of these codes signs you in once when you cannot use your authenticator app. They are shown only now - keep them somewhere safe, not on the phone that has the app.</p>
+      <ul class="codes" role="list" aria-label="Recovery codes">${codes.map((c)=>`<li><code>${esc(c)}</code></li>`).join('')}</ul>
+      <div class="row"><button type="button" class="ghost" data-n="${NONCE}" data-act="${prefix}.copyCodes">Copy</button>
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="${prefix}.downloadCodes">Download as a text file</button></div>`;
+  }
+  async function copyCodes(codes){
+    try{ await navigator.clipboard.writeText(codes.join('\n')); say('Copied.'); }
+    catch(e){ say('Could not copy them - select the codes and copy them yourself.'); }
+  }
+  function downloadCodes(codes, email){
+    const text=[`Awareness Portal recovery codes for ${email}`,
+      `Made on ${day(new Date().toISOString())}. Earlier codes of this account no longer work.`, '',
+      ...codes, '', 'Each code signs you in once when you cannot use your authenticator app.',
+      'Keep this file somewhere safe - not on the phone that has the app.', ''].join('\r\n');
+    const url=URL.createObjectURL(new Blob([text],{type:'text/plain'}));
+    const a=document.createElement('a');
+    a.href=url; a.download=CODES_FILE;
+    document.body.appendChild(a); a.click(); a.remove();
+    // a browser may fetch the file after the click - and the page cannot know
+    // whether it was saved (a blocked download): it says what it did
+    setTimeout(()=>URL.revokeObjectURL(url), REVOKE_AFTER_MS);
+    say(`Download started - check that ${CODES_FILE} was saved.`);
   }
 
   // Each screen names itself in the tab title (review RF24).
@@ -377,7 +489,7 @@ const App = (() => {
       }
       if(e.status!==401){ notChecked(mode, e); return; }
     }
-    if(!s){ if(mode==='employee'){ Emp.authScreen(); } else { Adm.authScreen(); } return; }
+    if(!s){ if(mode==='employee'){ Emp.signIn(); } else { Adm.authScreen(); } return; }
     bind(mode, s);
     if(mode==='employee'){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); }
     else { Adm.home().then(()=>focusHeading()); }
@@ -400,11 +512,13 @@ const App = (() => {
 
   function boot(){
     for(const k of LEGACY){ try{ localStorage.removeItem(k); }catch(e){ /* storage blocked */ } }
-    if(Emp.takeLink()){ Emp.linkPage(); } else { landing(); }
+    // a reload in the middle of a sign-in takes it up where it was (Phase 6c)
+    if(Emp.takeLink()){ Emp.linkPage(); } else if(Emp.unfinished()){ Emp.resume(); } else { landing(); }
   }
 
-  return { state, api, fail, esc, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
-           logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch };
+  return { state, api, cookie, fail, esc, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
+           clock, fieldProblem, refusalText, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
+           downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch };
 })();
 
 
@@ -456,13 +570,226 @@ const Emp = (() => {
     <p class="small muted" id="fe-hint">We email a link to choose a new password if an account uses this address.</p>
     <button type="submit" class="primary" style="width:100%" aria-describedby="fe-hint">Email me a link</button></form>`;
 
+  // The password (Phase 6c: the first of two steps - it signs nobody in).
   async function doLogin(){
     prefill=$id('le').value.trim();
     App.say('Signing in...');            // announced while it runs (RF24)
+    let d;
     try{
-      const d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
-      await finishAuth(d);
-    }catch(e){ App.say(e.message,'alert'); }
+      d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
+    }catch(e){ App.say(e.message,'alert'); return; }
+    began(d, App.cookie(PENDING_CSRF));
+  }
+
+  // --- the second step of a sign-in (Phase 6c; decision "2FA") -----------------
+  // The password was right: the code the person's authenticator app shows
+  // comes next - or, for an account without one, setting it up. Nobody is
+  // signed in until the server accepts it. The unfinished sign-in lives in a
+  // cookie pair of its own; its CSRF value is kept here as the PROOF of the
+  // sign-in this page began and goes with every second step - not whatever
+  // the cookie holds when the call is made: another tab may have begun another
+  // sign-in since, and a code typed here would be counted on THAT account. The
+  // server refuses such a call (403 not_this_sign_in) and counts nothing (the
+  // console's review FX14).
+  const PENDING_CSRF='portal_pending_csrf';
+  const OTHER_SIGN_IN='Another sign-in was started in this browser, so this one cannot go on - sign in again with your password.';
+  const KEY_CHANGED='This key is no longer the one waiting - another sign-in to this account asked for a new one. '
+    +'Delete the entry you just added in the app, scan the QR code shown now, and type the code the app then shows.';
+  let step=null, proof=null, recovery=false, key=null, shown=null;
+  // Is this browser in the middle of a sign-in? (Its CSRF cookie is readable
+  // and lives exactly as long as the sign-in may.)
+  const unfinished=()=>!!App.cookie(PENDING_CSRF);
+  const second=(path, body=null)=>App.api(path,{method:'POST', body, quiet:true, asTab:false, csrf:proof||''});
+  function signIn(){ if(unfinished()) resume(); else authScreen('login'); }
+
+  // What the password step answered ({next, expires_at, email}) - or, after a
+  // reload, the server's word on the sign-in this browser is in the middle of.
+  function began(d, p){
+    step=d; proof=p; recovery=false; key=null;
+    App.say('');
+    if(d.next==='set_up') setUp(); else codeStep();
+  }
+  // Until when it can be finished - the server ends it then (G24 / G46).
+  const finishBy=()=>'Finish by '+App.clock(step.expires_at)+' - after that, sign in again with your password.';
+
+  function codeStep(){
+    App.title('Enter your code');
+    const field = recovery
+      ? `<label for="cs">Recovery code</label>
+         <input id="cs" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="off" autocapitalize="characters" spellcheck="false" data-missing="Enter one of your recovery codes." aria-describedby="cs-hint cs-error cs-deadline">
+         <p class="small field-error" id="cs-error"></p>
+         <p class="small muted" id="cs-hint">One of the codes you saved when you set up two-step sign-in. Each works once.</p>`
+      : `<label for="cs">Code from your authenticator app</label>
+         <input id="cs" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code from your authenticator app." aria-describedby="cs-error cs-deadline">
+         <p class="small field-error" id="cs-error"></p>`;
+    App.view().innerHTML = `
+      <div class="card" style="max-width:440px;margin:6vh auto">
+        <h2>Enter your code</h2>
+        <p id="cs-intro">Signing in as ${App.esc(step.email)}. ${recovery
+          ? 'Type one of your recovery codes instead of the code from your authenticator app.'
+          : 'Open your authenticator app and type the 6-digit code it shows for Awareness Portal.'}</p>
+        <form data-n="${NONCE}" data-submit="Emp.doCode" novalidate>
+          ${field}
+          <p class="small muted" id="cs-deadline">${App.esc(finishBy())}</p>
+          <button type="submit" class="primary" style="width:100%">Sign in</button>
+        </form>
+        <p class="small center step-links">
+          <button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.otherKind">${recovery?'Use your authenticator app':'Use a recovery code'}</button>
+          <button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.leave">Use another account</button></p>
+      </div>`;
+    App.focusHeading();
+  }
+  // The other kind of code: the focus goes to the field (the button pressed
+  // is gone with the screen it was on).
+  function otherKind(){
+    recovery=!recovery;
+    codeStep(); App.say(''); $id('cs').focus();
+  }
+  async function doCode(){
+    const f=$id('cs'), from=document.activeElement;
+    App.say('Checking...');
+    let d;
+    try{ d=await second('/api/portal/auth/login/code',{code:f.value}); }
+    catch(e){ refused(e, f, from); return; }
+    await finishAuth(d, d.recovery_codes_left);
+  }
+  // A second step the server refused. A sign-in that is over goes back to
+  // the password, saying why; anything else is said at the field - and an
+  // app's code is emptied (each works once: the next try is a new one), a
+  // recovery code stays, to be corrected.
+  function refused(e, f, from){
+    const over = e.code==='start_again' ? e.message : e.code==='not_this_sign_in' ? OTHER_SIGN_IN : null;
+    if(over!==null){ startAgain(over); return; }
+    const typedRecovery = recovery && f.id==='cs';
+    const text=App.refusalText(e,{recovery:typedRecovery});
+    if(e.code==='wrong_code' && !typedRecovery) f.value='';
+    App.fieldProblem(f, text, from);
+  }
+  function startAgain(why){
+    step=null; proof=null; recovery=false; key=null;
+    authScreen('login');
+    App.say(why,'alert');
+  }
+  // "Use another account": the sign-in is given up first - its answer clears
+  // the cookies, so the password form is offered only once it is in (a
+  // failure changes nothing: the sign-in ends by itself).
+  async function leave(){
+    try{ await App.api('/api/portal/auth/login/cancel',{method:'POST', quiet:true, asTab:false, csrf:proof||''}); }
+    catch(e){ /* not heard: the sign-in ends by itself */ }
+    step=null; proof=null; recovery=false; key=null; prefill='';
+    authScreen('login');
+  }
+
+  // An account without an authenticator (decision "2FA": every account must
+  // have one): the server gives the key - the same one however often this
+  // sign-in asks; the person adds it to their app and proves it with a code
+  // the app made. Then they are signed in and get their recovery codes.
+  function setUp(){
+    App.title('Set up two-step sign-in');
+    App.view().innerHTML = `
+      <div class="card" style="max-width:520px;margin:6vh auto">
+        <h2>Set up two-step sign-in</h2>
+        <p>Signing in as ${App.esc(step.email)}. Every account signs in with its password and a code from an authenticator app - this account has none yet. ${App.esc(finishBy())}</p>
+        <div id="su-body"><p class="muted">Loading...</p></div>
+        <p class="small center step-links"><button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.leave">Use another account</button></p>
+      </div>`;
+    App.focusHeading();
+    return loadKey();
+  }
+  async function loadKey(){
+    let k;
+    try{ k=await second('/api/portal/auth/totp/start'); }
+    catch(e){
+      const over = e.code==='start_again' ? e.message : e.code==='not_this_sign_in' ? OTHER_SIGN_IN : null;
+      if(over!==null){ startAgain(over); return; }
+      const text=e.status ? e.message : 'The portal did not answer - try again.';
+      $id('su-body').innerHTML = `<p>${App.esc(text)}</p>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.retryKey">Try again</button>`;
+      App.say(text,'alert');
+      return;
+    }
+    key=k;
+    // after a key that was no longer waiting: only the key changes - the
+    // field and what was said about it stay
+    if($id('su')){ $id('su-key-area').innerHTML=App.keyHtml(k,'su-key','Emp.copyKey'); return; }
+    $id('su-body').innerHTML = `
+      <ol class="steps">
+        <li>Install an authenticator app on your phone if you have none (for example Google Authenticator, Microsoft Authenticator or Aegis). Without a phone, a desktop authenticator app on your computer works too.</li>
+        <li>In the app, add an account and scan this QR code. If the app still has an Awareness Portal entry from an earlier try that was not finished, delete it first - its codes do not work.
+          <div id="su-key-area">${App.keyHtml(k,'su-key','Emp.copyKey')}</div></li>
+        <li>Type the 6-digit code the app now shows for Awareness Portal.</li>
+      </ol>
+      <form data-n="${NONCE}" data-submit="Emp.doSetUp" novalidate>
+        <label for="su">Code the app shows</label>
+        <input id="su" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code the app shows." aria-describedby="su-error">
+        <p class="small field-error" id="su-error"></p>
+        <button type="submit" class="primary" style="width:100%">Finish setting up</button>
+      </form>`;
+  }
+  // "Try again" goes when pressed: the focus is handed to the heading first
+  function retryKey(){ App.focusHeading(); return loadKey(); }
+  function copyKey(){ if(key) return App.copyKey(key.secret); }
+  async function doSetUp(){
+    const f=$id('su'), from=document.activeElement;
+    App.say('Checking...');
+    let d;
+    try{ d=await second('/api/portal/auth/totp/confirm',{code:f.value}); }
+    catch(e){
+      if(e.code==='no_secret'){            // another sign-in asked for a key: show the one waiting now
+        f.value=''; App.fieldProblem(f, KEY_CHANGED, from); loadKey(); return;
+      }
+      refused(e, f, from); return;
+    }
+    step=null; proof=null; key=null;
+    App.say('');
+    App.state.empUser=d.user;
+    App.bind('employee', {id:d.user.id, email:d.user.email, signed_in_until:d.signed_in_until});
+    // signed in - and the codes are shown this once: the dashboard waits
+    // until the person says they have them (the user's decision of 2026-10-11)
+    shown=d.recovery_codes;
+    App.title('Save your recovery codes');
+    App.view().innerHTML = `
+      <div class="card" style="max-width:520px;margin:6vh auto">
+        <h2>Save your recovery codes</h2>
+        <p>Two-step sign-in is set up for ${App.esc(d.user.email)}.</p>
+        ${App.codesHtml(shown,'Emp')}
+        <div class="spacer"></div>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.codesSaved">I have saved them</button>
+      </div>`;
+    App.focusHeading();
+  }
+  function copyCodes(){ if(shown) return App.copyCodes(shown); }
+  function downloadCodes(){ if(shown) App.downloadCodes(shown, (App.state.empUser||{}).email||''); }
+  async function codesSaved(){
+    shown=null;
+    if(await dashboard() && App.state.empUser){ App.focusHeading(); App.say('Signed in.'); }
+  }
+
+  // After a reload: the sign-in this browser is in the middle of - the proof
+  // is the cookie, read BEFORE asking (another tab's password step may
+  // replace it while the answer is on its way; the console's re-review RR3).
+  async function resume(){
+    App.state.mode='employee'; App.setChrome();
+    const asked=App.cookie(PENDING_CSRF);
+    App.say('Checking your sign-in...');
+    let d;
+    try{ d=await App.api('/api/portal/auth/login/state',{quiet:true, asTab:false}); }
+    catch(e){
+      if(e.code==='start_again' || e.code==='not_this_sign_in'){ startAgain(e.code==='start_again'?e.message:OTHER_SIGN_IN); return; }
+      const text=e.status ? e.message : 'The portal did not answer.';
+      App.title('Sign-in not checked');
+      App.view().innerHTML = `
+        <div class="card" style="max-width:440px;margin:6vh auto">
+          <h2>Your sign-in could not be checked</h2>
+          <p>${App.esc(text)}</p>
+          <button class="primary" data-n="${NONCE}" data-act="Emp.resume">Try again</button>
+          <button class="ghost" data-n="${NONCE}" data-act="Emp.leave">Sign in with your password</button>
+        </div>`;
+      App.focusHeading(); App.say(text,'alert');
+      return;
+    }
+    prefill=d.email||prefill;
+    began(d, asked);
   }
   async function doRegister(){
     prefill=$id('re').value.trim();
@@ -482,11 +809,16 @@ const Emp = (() => {
   }
   // Signed in: the button stays busy until the dashboard is there, then the
   // focus goes to its heading (it fell to the page body - review RF13).
-  async function finishAuth(d){
+  // `left`: signed in with a recovery code - how many remain (6c).
+  async function finishAuth(d, left=null){
+    step=null; proof=null; recovery=false;
     App.say('');
     App.state.empUser=d.user;
     App.bind('employee', {id:d.user.id, email:d.user.email, signed_in_until:d.signed_in_until});
-    if(await dashboard() && App.state.empUser){ App.focusHeading(); App.say('Signed in.'); }
+    if(await dashboard() && App.state.empUser){
+      App.focusHeading();
+      App.say(left==null ? 'Signed in.' : 'Signed in with a recovery code. '+App.codesLeftText(left));
+    }
   }
 
   // --- the account link page (activation, confirmation, reset) -------------
@@ -798,6 +1130,8 @@ const Emp = (() => {
   async function retry(tab='training'){ if(await dashboard(tab)) App.focusHeading(); }
 
   return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget,
+           signIn, unfinished, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
+           downloadCodes, codesSaved,
            dashboard, retry, render, openModule, submitExam, ackPolicy, showHistory };
 })();
 
