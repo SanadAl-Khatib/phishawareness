@@ -57,6 +57,7 @@ class FakePA:
         self.refuse = None                           # an exception the next sign-ins get
         self.last_token = None
         self.step_ups = []                           # (token, code, employee) of each step-up asked
+        self.step_up_bases = []                      # the PhishAwareness each one was sent to (review S1)
         self.step_up_refusal = None                  # an exception the next step-ups get (6c)
 
     def _new(self, email, full_name, department, job_title):
@@ -139,6 +140,7 @@ class FakePA:
         """The backend's step-up for its admin (6c): "123456" is the admin's
         code here; any other is wrong."""
         self.step_ups.append((token, code, employee))
+        self.step_up_bases.append(base)
         if self.step_up_refusal is not None:
             raise self.step_up_refusal
         if token in self.ended or token not in self.sessions:

@@ -32,6 +32,7 @@ from app.tests.conftest import auth
 
 ANN = "ann@acme.test"
 ADMIN = "boss@acme.test"
+EVIL = "https://evil.example.test"
 EMPLOYEES = "/api/portal/admin/employees"
 ACTIVITY = "/api/portal/admin/activity"
 
@@ -176,3 +177,88 @@ def test_the_activity_list_shows_the_newest_two_hundred(client, fake_pa):
         db.commit()
     rows = client.get(ACTIVITY, headers=h).json()
     assert len(rows) == 200
+
+
+# --- the 6c review round ---------------------------------------------------------
+def _admin_session_row():
+    from app import sessions
+    with dbm.SessionLocal() as db:
+        return db.query(m.PortalSession).filter_by(kind=sessions.ADMIN).one()
+
+
+def test_the_reset_asks_only_the_phishawareness_the_session_came_from(client, fake_pa):
+    """Review S1 / PY1: the step-up went to the PhishAwareness configured NOW -
+    an admin session left open or stolen could point the settings at a server
+    of its own (within the minute between checks) and reset anyone, sending
+    the session's token and a live code there. The session's own PhishAwareness
+    only: another one configured since ends the session (SEC-L2)."""
+    uid = make_employee(fake_pa, ANN)
+    recovery_codes_for(uid)
+    h = _admin(client, fake_pa)
+    with dbm.SessionLocal() as db:
+        db.query(m.Setting).first().pa_base_url = EVIL
+        db.commit()
+    r = _reset(client, h, uid)
+    assert (r.status_code, r.json()["code"]) == (401, "access_changed")
+    assert fake_pa.step_ups == []
+    assert _two_step_rows(uid) == (1, 10)                             # nothing reset
+    assert _admin_session_row().revoked_reason == "access_changed"
+
+
+def test_the_reset_sends_this_sessions_own_token_to_its_own_phishawareness(client, fake_pa):
+    """Review PY7: the tests never looked at which token, or which address, the
+    step-up used."""
+    uid = make_employee(fake_pa, ANN)
+    h = _admin(client, fake_pa)
+    mine = fake_pa.last_token
+    _admin(TestClient(app), fake_pa, "deputy@acme.test")               # another admin signs in after
+    assert _reset(client, h, uid).status_code == 200
+    assert fake_pa.step_ups[-1][0] == mine
+    assert fake_pa.step_up_bases[-1] == _admin_session_row_of(mine)
+
+
+def _admin_session_row_of(token):
+    """The PhishAwareness the admin session holding `token` came from."""
+    from app import sessions
+    with dbm.SessionLocal() as db:
+        rows = db.query(m.PortalSession).filter_by(kind=sessions.ADMIN).all()
+        return next(r.pa_base_url for r in rows if r.backend_token == token)
+
+
+def test_the_reset_asks_phishawareness_first_a_role_taken_away_counts_at_once(client, fake_pa):
+    """Review PY1: the reset's check was the once-a-minute one - an
+    administrator made an operator a moment ago still reset employees."""
+    uid = make_employee(fake_pa, ANN)
+    h = _admin(client, fake_pa)
+    fake_pa.sessions[fake_pa.last_token]["role"] = "operator"
+    r = _reset(client, h, uid)
+    assert r.status_code == 403
+    assert fake_pa.step_ups == []
+    assert _two_step_rows(uid)[0] == 1
+
+
+def test_the_reset_lets_go_of_its_database_connection_while_phishawareness_checks_the_code(
+        client, fake_pa, file_db, monkeypatch):
+    """Review S4 / PY3 (the SEC-M1 pattern): the reset held its pooled connection
+    for the whole step-up (up to 10 s)."""
+    uid = make_employee(fake_pa, ANN)
+    h = _admin(client, fake_pa)
+    held, step_up = [], pa.portal_step_up
+
+    def slow(*args, **kwargs):
+        held.append(file_db.pool.checkedout())
+        return step_up(*args, **kwargs)
+    monkeypatch.setattr(pa, "portal_step_up", slow)
+    assert _reset(client, h, uid).status_code == 200
+    assert held == [0]
+    assert _two_step_rows(uid)[0] == 0
+
+
+def test_an_unknown_reason_from_phishawareness_is_kept_as_signed_out(client, fake_pa):
+    """Review S4 / PY4: the reason PhishAwareness gave was stored as it came -
+    an unknown one too (the recheck keeps only the known ones)."""
+    uid = make_employee(fake_pa, ANN)
+    h = _admin(client, fake_pa)
+    fake_pa.step_up_refusal = pa.PASessionEnded("something_new")
+    assert _reset(client, h, uid).status_code == 401
+    assert _admin_session_row().revoked_reason == "signed_out"

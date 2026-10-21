@@ -388,9 +388,13 @@ def reset_two_step(user_id: str, body: TwoStepResetIn, request: Request,
         raise HTTPException(404, "user not found")
     if u.email.strip().lower() == (who.get("email") or "").strip().lower():
         raise HTTPException(403, NOT_YOURSELF)
-    conn = pa.resolve_conn(db)
+    # the PhishAwareness this session came from - never one configured since
+    # (acting_org_admin's check just ended the session if they differ; S1)
+    base, token, email = row.pa_base_url, row.backend_token, u.email
+    verify_tls = pa.resolve_conn(db).verify_tls
+    db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
     try:
-        pa.portal_step_up(conn.base_url, row.backend_token, body.code, u.email, conn.verify_tls)
+        pa.portal_step_up(base, token, body.code, email, verify_tls)
     except pa.PAStepRefused as refused:
         extra = {"until": refused.until} if refused.until else {}
         raise StepRefused(refused.status, refused.detail or "The code was refused.", refused.code,
@@ -401,6 +405,9 @@ def reset_two_step(user_id: str, body: TwoStepResetIn, request: Request,
     except pa.PAUnavailable:
         raise HTTPException(503, UNREACHABLE, headers={"Retry-After": "30"}) from None
     with short_wait(db):
+        u = db.get(m.PortalUser, user_id)           # read again: the answer took a while
+        if u is None:
+            raise HTTPException(404, "user not found")
         had = mfa.reset(db, u.id)
         ended = sessions.revoke_all(db, sessions.EMPLOYEE, u.id, sessions.ACCESS_CHANGED)
         two_step.record(db, u, "reset_two_step", actor_id=who.get("id"),

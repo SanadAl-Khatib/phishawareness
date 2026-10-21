@@ -436,8 +436,10 @@ def admin_session_ended(db: Session, row: m.PortalSession, code: str,
                         where: dict | None = None) -> SessionEnded:
     """PhishAwareness says the administrator's session there has ended (it
     answered a request made with it - 6c's step-up): it ends here too, in its
-    own short write; returns the 401 for the caller to raise."""
-    _end(db, row.id, code)
+    own short write; returns the 401 for the caller to raise. A reason this
+    portal does not know is kept as signed_out, as _recheck keeps it (review
+    S4 / PY4)."""
+    _end(db, row.id, code if code in ENDED_SENTENCES else sessions.SIGNED_OUT)
     return SessionEnded(code, where)
 
 
@@ -516,13 +518,14 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
 
 
 def _admin(request: Request, db: Session, *, touch: bool, recheck: bool = True,
-           stay: bool = False) -> tuple[m.PortalSession, dict]:
+           stay: bool = False, force: bool = False) -> tuple[m.PortalSession, dict]:
     """(session, who the admin is). Who is taken right after the check, before
     the activity write: a write the busy database refuses rolls the request's
-    database session back, which would forget the check's fresh answer."""
+    database session back, which would forget the check's fresh answer.
+    `force`: PhishAwareness is asked now, whenever it was last asked."""
     row = _session(request, db, sessions.ADMIN)
     if recheck:
-        _recheck(db, row, force=stay)
+        _recheck(db, row, force=stay or force)
     who = admin_view(row)
     if touch:
         sessions.touch(db, row, stay=stay)
@@ -575,9 +578,12 @@ def acting_org_admin(request: Request, db: Session = Depends(get_db)
                      ) -> tuple[m.PortalSession, dict]:
     """(session, who) for a change only an organisation administrator may
     make and PhishAwareness must vouch for (6c: an employee's two-step reset
-    - the session carries the token PhishAwareness is asked with). Re-checked,
-    counting as activity; an operator gets 403 (P3)."""
-    row, who = _admin(request, db, touch=True)
+    - the session carries the token PhishAwareness is asked with). Checked
+    with PhishAwareness NOW, not within the minute (review S1 / PY1): its role
+    as it is this moment, and a PhishAwareness configured since ends the
+    session before its token goes anywhere (SEC-L2). Counts as activity; an
+    operator gets 403 (P3)."""
+    row, who = _admin(request, db, touch=True, force=True)
     if who.get("role") not in _ORG_ADMIN_ROLES:
         raise HTTPException(403, "organisation administrators only")
     return row, who
