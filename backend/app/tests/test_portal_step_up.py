@@ -120,6 +120,26 @@ def test_the_portal_names_what_the_code_is_for(portal, tid):
     assert _ask(portal, h, "123456", employee="x" * 201).status_code == 422   # it goes on the record
 
 
+def test_the_code_that_locks_the_admin_is_on_the_record_with_the_admins_own_address(portal, tid):
+    """Review S3 / PY2 (6c): the lock's record lost the address, the browser and
+    the employee the step-up was about - it showed the portal SERVER's request
+    (the refused codes before it had them). The admin's portal session holds
+    where the admin is (forwarded at /verify, S5): here an address other than
+    the portal's own."""
+    admin, h = _admin_session(portal, tid)
+    with base.SessionLocal() as s:
+        session = s.query(m.AuthSession).filter_by(user_id=admin["id"]).one()
+        session.ip, session.ua = "203.0.113.9", "Firefox on Windows"
+        row = s.query(m.UserTotp).filter_by(user_id=admin["id"]).one()
+        row.failed_count, row.failed_since = 9, datetime.now(timezone.utc)
+        s.commit()
+    assert (_ask(portal, h, "000000").json()["code"]) == "locked"
+    with base.SessionLocal() as s:
+        lock = s.query(m.AuditLog).filter_by(actor=admin["email"], action="two_step_locked").one()
+        assert (lock.ip, lock.user_agent) == ("203.0.113.9", "Firefox on Windows")
+        assert lock.detail["employee"] == ANN
+
+
 def test_outside_the_per_address_budget(portal, tid, monkeypatch):
     """Every admin of the organisation reaches this from the portal's one
     address (G55): the admin's own lock limits the guessing."""

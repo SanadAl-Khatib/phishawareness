@@ -88,7 +88,7 @@ def step_up(db: Session, user, code, at: str, *, recovery: bool = False,
     try:
         return None, mfa.check(db, user.id, code, recovery=recovery)
     except mfa.Locked as refused:
-        note_lock(db, user, refused, at)
+        note_lock(db, user, refused, at, **about)        # whom and where, as the refusals (review S3)
         return locked(refused), None
     except mfa.Refused:
         record(db, user, "step_up_refused", at=at, **about)
