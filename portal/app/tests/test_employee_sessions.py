@@ -19,11 +19,21 @@ from app import models as m
 from app import security, sessions
 from app.config import settings
 from app.main import app
-from app.tests.accounts import PASSWORD, make_employee, old_portal_token, sign_in
+from app.tests.accounts import (
+    PASSWORD,
+    code_for,
+    make_employee,
+    old_portal_token,
+    password_step,
+    secret_of,
+    sign_in,
+    step_headers,
+)
 from app.tests.conftest import auth
 
 pytestmark = pytest.mark.usefixtures("file_db")
 LOGIN = "/api/portal/auth/login"
+CODE = "/api/portal/auth/login/code"
 LOGOUT = "/api/portal/auth/logout"
 SESSION = "/api/portal/auth/session"
 KEEPALIVE = "/api/portal/auth/session/keepalive"
@@ -76,7 +86,9 @@ def _csrf(client) -> dict:
 
 def test_signing_in_sets_the_session_cookies_and_answers_without_a_token(client, fake_pa):
     make_employee(fake_pa, "ann@acme.test")
-    r = client.post(LOGIN, json={"email": "ann@acme.test", "password": PASSWORD})
+    step = password_step(client, "ann@acme.test")                       # opens nothing (6c)
+    r = client.post(CODE, json={"code": code_for(secret_of("ann@acme.test"))},
+                    headers=step_headers(step))
     assert r.status_code == 200
     jar = _cookies(r)
     session_cookie = jar[security.EMPLOYEE_SESSION_COOKIE]
@@ -98,7 +110,15 @@ def test_signing_in_sets_the_session_cookies_and_answers_without_a_token(client,
 def test_in_production_the_cookies_are_host_only_and_secure(client, fake_pa, monkeypatch):
     make_employee(fake_pa, "ann@acme.test")
     monkeypatch.setattr(settings, "ENV", "production")
-    jar = _cookies(client.post(LOGIN, json={"email": "ann@acme.test", "password": PASSWORD}))
+    step = client.post(LOGIN, json={"email": "ann@acme.test", "password": PASSWORD})
+    pending = _cookies(step)
+    for name in (security.PENDING_COOKIE, security.PENDING_CSRF_COOKIE):   # 6c's pair too
+        assert pending[f"__Host-{name}"].get("secure") is True
+        assert name not in pending
+    # a test client keeps no Secure cookie for http://testserver: sent by hand
+    jar = _cookies(client.post(CODE, json={"code": code_for(secret_of("ann@acme.test"))}, headers={
+        "Cookie": f"__Host-{security.PENDING_COOKIE}={pending[f'__Host-{security.PENDING_COOKIE}']['value']}",
+        "X-CSRF-Token": pending[f"__Host-{security.PENDING_CSRF_COOKIE}"]["value"]}))
     for name in (security.EMPLOYEE_SESSION_COOKIE, security.EMPLOYEE_CSRF_COOKIE):
         assert jar[f"__Host-{name}"].get("secure") is True
         assert name not in jar

@@ -240,6 +240,15 @@ def _clock(monkeypatch):
     return CLOCK
 
 
+@pytest.fixture(autouse=True)
+def _authenticator_clock(monkeypatch):
+    """The authenticator's clock in tests is app.tests.accounts.CLOCK: every
+    code a helper makes is one step later, so each works once (6c)."""
+    from app.accounts import totp
+    from app.tests import accounts
+    monkeypatch.setattr(totp, "_time", accounts.CLOCK)
+
+
 def auth(tok):
     return {"Authorization": f"Bearer {tok}"}
 

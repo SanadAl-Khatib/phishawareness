@@ -58,6 +58,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 # one office NAT address would otherwise share a single budget (audit M14).
 _LOGIN = {"/api/portal/auth/login", "/api/portal/auth/register",
           "/api/portal/auth/forgot", "/api/portal/admin/auth/login",
+          # the second step of an employee's sign-in (6c): a guesser buys no fresh budget
+          "/api/portal/auth/login/code", "/api/portal/auth/totp/start",
+          "/api/portal/auth/totp/confirm",
           # the account link page shares the sign-in budget (as in the backend)
           "/api/portal/account/link/inspect", "/api/portal/account/link/complete"}
 _TRAINING = re.compile(r"^/api/portal/assignments/[^/]+/(heartbeat|exam)$")

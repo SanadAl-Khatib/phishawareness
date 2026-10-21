@@ -134,8 +134,11 @@ class AccountLink(Base):
 
 SESSION_EMPLOYEE = "employee"    # an employee: subject = portal_users.id
 SESSION_ADMIN = "admin"          # an administrator: subject = their PhishAwareness user id
-SESSION_ACTIVE = "active"        # signed in (6c adds the steps before it)
-SESSION_PENDING = "pending"      # the fail-safe default: not signed in
+SESSION_ACTIVE = "active"        # signed in
+# the fail-safe default - and, since 6c, a password-right sign-in whose code is
+# still to come; an "enrol" one sets two-step sign-in up first. Neither opens anything.
+SESSION_PENDING = "pending"
+SESSION_ENROL = "enrol"
 _ONE_ACTIVE = "stage = 'active' AND revoked_at IS NULL"
 
 
@@ -174,6 +177,9 @@ class PortalSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     revoked_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
     replaced_by: Mapped[str | None] = mapped_column(String(36), nullable=True)  # the one that won
+    # an unfinished sign-in's wrong codes (6c): it gets a few (sessions.miss)
+    mfa_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                              server_default="0")
     # administrators only: PhishAwareness's answer at the last check
     email: Mapped[str | None] = mapped_column(String(200), nullable=True)
     role: Mapped[str | None] = mapped_column(String(30), nullable=True)

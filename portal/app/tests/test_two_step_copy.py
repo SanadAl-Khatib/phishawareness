@@ -37,7 +37,14 @@ ALPHABET_LINES = ('ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"   # 32 symbols:
 
 # (portal path, backend path, [(backend text, portal text, how many times)])
 COPIES = [
-    ("app/accounts/totp.py", "app/accounts/totp.py", []),
+    # P8: the portal's entry in an authenticator app is not the console's - one
+    # person (an employee who also has a console account) may have both
+    ("app/accounts/totp.py", "app/accounts/totp.py", [
+        ('ISSUER = "PhishAwareness"  # the name the account is listed under in the app',
+         'ISSUER = "Awareness Portal"  # the name the account is listed under in the app (P8)', 1),
+        ('the account is listed as "PhishAwareness (account)"',
+         'the account is listed as "Awareness Portal (account)"', 1),
+    ]),
     ("app/accounts/qr.py", "app/accounts/qr.py", []),
     ("app/accounts/mfa.py", "app/accounts/mfa.py", [
         (_BACKEND_IMPORTS, _PORTAL_IMPORTS, 1),
@@ -49,7 +56,10 @@ COPIES = [
         ("m.UserTotp", "m.PortalUserTotp", 19),
         ("m.RecoveryCode", "m.PortalRecoveryCode", 12),
     ]),
-    ("app/tests/test_totp.py", "app/tests/test_totp.py", []),
+    ("app/tests/test_totp.py", "app/tests/test_totp.py", [
+        ("otpauth://totp/PhishAwareness:", "otpauth://totp/Awareness%20Portal:", 2),
+        ("issuer=PhishAwareness&", "issuer=Awareness%20Portal&", 1),
+    ]),
     ("app/tests/test_qr.py", "app/tests/test_qr.py", []),
 ]
 

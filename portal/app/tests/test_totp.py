@@ -97,11 +97,11 @@ def test_the_address_an_authenticator_app_reads():
     """otpauth://totp/<issuer>:<account>?... - the account's own characters
     (+, @, a space) are percent-encoded, so they can add no parameter."""
     assert totp.uri(RFC_SECRET, "Ada+Ops@Example.test") == (
-        "otpauth://totp/PhishAwareness:Ada%2BOps%40Example.test"
-        f"?secret={RFC_SECRET}&issuer=PhishAwareness&algorithm=SHA1&digits=6&period=30")
+        "otpauth://totp/Awareness%20Portal:Ada%2BOps%40Example.test"
+        f"?secret={RFC_SECRET}&issuer=Awareness%20Portal&algorithm=SHA1&digits=6&period=30")
     assert "&issuer=evil" not in totp.uri(RFC_SECRET, "a@b.test&issuer=evil")
     assert totp.uri(RFC_SECRET, "a b?c#d/e@x.test").startswith(
-        "otpauth://totp/PhishAwareness:a%20b%3Fc%23d%2Fe%40x.test?secret=")
+        "otpauth://totp/Awareness%20Portal:a%20b%3Fc%23d%2Fe%40x.test?secret=")
 
 
 def test_the_key_to_type_is_shown_in_groups_of_four():

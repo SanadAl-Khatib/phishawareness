@@ -28,6 +28,12 @@ M15's cookie half; decision "Sessions"). The rules are the backend's
 * Every way a token can be unusable that its owner did not cause - malformed,
   unknown (a new key), the other kind's, a JWT from before 6a-2 - is the same
   "signed_out"; the reasons the owner should hear are Ended.code.
+* An employee's sign-in has two steps (Phase 6c): the password starts an
+  UNFINISHED sign-in - PENDING (the authenticator's code still to come, for
+  PENDING_FOR) or ENROL (two-step sign-in still to be set up, ENROL_FOR) -
+  which opens nothing and is not subject to IDLE; promote() turns it into
+  an active session with a NEW token, and only then does the newest
+  sign-in win. An administrator's code is checked by PhishAwareness.
 """
 from __future__ import annotations
 
@@ -40,7 +46,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import case, literal, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
@@ -54,7 +60,8 @@ log = logging.getLogger(__name__)
 PREFIX = "pps_"
 IDLE = timedelta(minutes=30)
 ABSOLUTE = timedelta(hours=8)
-ENROL_FOR = timedelta(minutes=30)        # a sign-in that sets two-step up (6c), and its waiting key
+PENDING_FOR = timedelta(minutes=5)       # an unfinished sign-in waiting for its code (6c)
+ENROL_FOR = timedelta(minutes=30)        # ... or for two-step sign-in to be set up, and its key
 TOUCH_EVERY = timedelta(minutes=1)
 TOUCH_WAIT_MS = 500
 TOUCH_RETRY = timedelta(seconds=10)      # after a failed write, that session's requests skip it
@@ -66,6 +73,12 @@ EMPLOYEE = m.SESSION_EMPLOYEE
 ADMIN = m.SESSION_ADMIN
 KINDS = (EMPLOYEE, ADMIN)
 ACTIVE = m.SESSION_ACTIVE
+PENDING = m.SESSION_PENDING
+ENROL = m.SESSION_ENROL
+ACTIVE_ONLY = (ACTIVE,)
+# password right, the second step still to come (6c): opens nothing yet - see promote()
+UNFINISHED = (PENDING, ENROL)
+_LIFE = {ACTIVE: ABSOLUTE, PENDING: PENDING_FOR, ENROL: ENROL_FOR}
 
 # why a session ended - the 401's "code" (app/security.py)
 SIGNED_OUT = "signed_out"
@@ -75,6 +88,9 @@ SIGNED_IN_ELSEWHERE = "signed_in_elsewhere"
 PASSWORD_CHANGED = "password_changed"
 ACCESS_CHANGED = "access_changed"
 REMOVED = "removed"
+# how an unfinished sign-in ended (6c)
+COMPLETED = "completed"                  # it became a session (promote)
+TOO_MANY_CODES = "too_many_codes"        # it used up its tries (miss)
 
 
 class Ended(Exception):
@@ -103,10 +119,12 @@ def _kind(kind: str) -> str:
 
 
 def _ran_out(row: m.PortalSession, now: datetime) -> str | None:
-    """EXPIRED / IDLE_OUT when the session's time is up at `now`, else None."""
+    """EXPIRED / IDLE_OUT when the session's time is up at `now`, else None.
+    An unfinished sign-in is never touched - its own end (PENDING_FOR,
+    ENROL_FOR) is its only limit, not IDLE (G57)."""
     if now >= as_utc(row.expires_at):
         return EXPIRED
-    if now >= as_utc(row.last_seen_at) + IDLE:
+    if row.stage not in UNFINISHED and now >= as_utc(row.last_seen_at) + IDLE:
         return IDLE_OUT
     return None
 
@@ -115,12 +133,13 @@ def _short(value, limit: int) -> str | None:
     return value[:limit] if isinstance(value, str) and value else None
 
 
-def issue(db: Session, kind: str, subject: str, *, ip: str | None = None,
+def issue(db: Session, kind: str, subject: str, *, stage: str = ACTIVE, ip: str | None = None,
           ua: str | None = None, now: datetime | None = None, email: str | None = None,
           role: str | None = None, tenant_id: str | None = None,
           backend_token: str | None = None,
           pa_base_url: str | None = None) -> tuple[str, m.PortalSession]:
-    """A new, active session for `subject` of `kind`; returns (raw token, row),
+    """A new session for `subject` of `kind` - active, or (6c) an unfinished
+    sign-in at `stage`; returns (raw token, row),
     flushed in the caller's transaction. The raw token goes into the cookie
     and nowhere else - never log it or store it. The person's earlier active
     session of this kind ends first: SIGNED_IN_ELSEWHERE (pointing at the new
@@ -129,20 +148,72 @@ def issue(db: Session, kind: str, subject: str, *, ip: str | None = None,
     that PhishAwareness session's token (checked now) - and which
     PhishAwareness it is at."""
     kind = _kind(kind)
+    if stage not in _LIFE:
+        raise ValueError(f"unknown session stage {stage!r}")
     lock_subject(db, kind, subject)
     now = now or _now()                  # after the lock: a sign-in that waited starts now
     token = PREFIX + secrets.token_urlsafe(32)
     row = m.PortalSession(
-        id=str(uuid.uuid4()), kind=kind, subject=subject, stage=ACTIVE,
+        id=str(uuid.uuid4()), kind=kind, subject=subject, stage=stage,
         token_hash=hash_token(token), created_at=now, last_seen_at=now,
-        expires_at=now + ABSOLUTE, ip=_short(ip, 45), ua=_short(ua, UA_MAX),
+        expires_at=now + _LIFE[stage], ip=_short(ip, 45), ua=_short(ua, UA_MAX),
         ua_family=ua_family(ua), ip_prefix=ip_prefix(ip), email=email, role=role,
         tenant_id=tenant_id, backend_token=backend_token,
         backend_checked_at=now if backend_token else None, pa_base_url=pa_base_url)
-    _end_earlier(db, kind, subject, row.id, now)
+    if stage == ACTIVE:                  # an unfinished sign-in ends nothing (promote)
+        _end_earlier(db, kind, subject, row.id, now)
     db.add(row)
     db.flush()
     return token, row
+
+
+def promote(db: Session, session_id, *, ip: str | None = None, ua: str | None = None,
+            now: datetime | None = None) -> tuple[str, m.PortalSession]:
+    """Complete an unfinished sign-in - its code was right, or two-step
+    sign-in has just been set up: a NEW active session with a NEW token
+    (returned like issue()'s; the token that existed before the second step
+    never reaches a session), in the caller's transaction. Only now does the
+    newest sign-in win: the person's earlier session of the kind ends. Their
+    other unfinished sign-ins go on (two devices signing in at once both
+    finish; the later one wins). Raises Ended unless `session_id` is an
+    unfinished sign-in that is still live; the person's lock comes first, so
+    of two completions of one sign-in exactly one gets the session."""
+    row = db.get(m.PortalSession, session_id)
+    if row is None:
+        raise Ended(SIGNED_OUT)
+    lock_subject(db, row.kind, row.subject)
+    row = db.execute(select(m.PortalSession).where(m.PortalSession.id == session_id)
+                     .execution_options(populate_existing=True)).scalar_one_or_none()
+    now = now or _now()                  # after the lock, as issue() does
+    if row is None or row.stage not in UNFINISHED:
+        raise Ended(SIGNED_OUT)
+    if row.revoked_at is not None:
+        raise Ended(row.revoked_reason or SIGNED_OUT, row)
+    ran_out = _ran_out(row, now)
+    if ran_out:
+        raise Ended(ran_out, row)
+    token, session = issue(db, row.kind, row.subject, ip=ip, ua=ua, now=now)
+    row.revoked_at, row.revoked_reason, row.replaced_by = now, COMPLETED, session.id
+    db.flush()
+    return token, session
+
+
+def miss(db: Session, session_id, limit: int, *, now: datetime | None = None) -> bool:
+    """A wrong code on an unfinished sign-in: counted, and with the `limit`th
+    the sign-in ends (TOO_MANY_CODES) - in ONE statement, so a burst of them
+    counts `limit` and no more. True: that sign-in is over (now, earlier, or
+    there is no such unfinished sign-in) - the person starts again with
+    their password."""
+    s = m.PortalSession
+    live = (s.id == session_id, s.stage.in_(UNFINISHED), s.revoked_at.is_(None))
+    last = s.mfa_failures + 1 >= limit
+    db.execute(update(s).where(*live).values(
+        mfa_failures=s.mfa_failures + 1,
+        revoked_at=case((last, literal(now or _now(), type_=s.revoked_at.type)),
+                        else_=s.revoked_at),
+        revoked_reason=case((last, TOO_MANY_CODES), else_=s.revoked_reason),
+    ).execution_options(synchronize_session=False))
+    return db.execute(select(s.id).where(*live)).scalar() is None
 
 
 def lock_subject(db: Session, kind: str, subject: str) -> None:
@@ -174,14 +245,16 @@ def _end_earlier(db: Session, kind: str, subject: str, new_id: str, now: datetim
     db.flush()          # before the new row: the one-active-session index
 
 
-def find(db: Session, token, kind: str, *, now: datetime | None = None) -> m.PortalSession:
-    """The usable session for `token` of `kind`; raises Ended otherwise."""
+def find(db: Session, token, kind: str, *, now: datetime | None = None,
+         stages=ACTIVE_ONLY) -> m.PortalSession:
+    """The usable session for `token` of `kind`; raises Ended otherwise. Only
+    a session in one of `stages` counts (by default: fully signed in)."""
     if not isinstance(token, str) or not _TOKEN.fullmatch(token):
         raise Ended(SIGNED_OUT)
     row = db.execute(select(m.PortalSession)
                      .where(m.PortalSession.token_hash == hash_token(token))
                      .execution_options(populate_existing=True)).scalar_one_or_none()
-    if row is None or row.kind != _kind(kind) or row.stage != ACTIVE:
+    if row is None or row.kind != _kind(kind) or row.stage not in tuple(stages):
         raise Ended(SIGNED_OUT)
     if row.revoked_at is not None:
         raise Ended(row.revoked_reason or SIGNED_OUT, row)

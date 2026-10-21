@@ -18,27 +18,34 @@ from sqlalchemy.orm import Session
 
 from app import models as m
 from app import remediation as rem
-from app import sessions
-from app.accounts import signup
+from app import sessions, two_step
+from app.accounts import mfa, qr, signup, totp
 from app.accounts.passwords import normalise
 from app.config import settings
 from app.db import get_db
 from app.sanitize import safe_video_embed
 from app.security import (
     BUSY,
+    FROM_ANOTHER_SITE,
+    StepRefused,
     check_tab,
+    clear_pending_cookies,
     clear_session_cookies,
     client_ip,
     csrf_value,
     current_employee,
     employee_session,
+    from_another_site,
     from_this_page,
     hash_password,
     presented_token,
     quiet_employee,
+    set_pending_cookies,
     set_session_cookies,
     short_wait,
+    start_again,
     staying_employee,
+    unfinished_sign_in,
     verify_csrf,
     verify_password,
 )
@@ -114,7 +121,8 @@ CONFIRM_FIRST = ("Check your email: this account must confirm its address before
 
 
 def _start_session(db: Session, request: Request, user: m.PortalUser):
-    """The session of a checked sign-in: the person's lock first, then the
+    """The UNFINISHED sign-in a checked password starts (6c: the code - or
+    setting two-step sign-in up - is still to come): the person's lock first, then the
     account read again under it - a reset, a confirmation or a departure
     written while the password was being checked (~200 ms) refuses this
     sign-in as the first check would have. Else a sign-in that checked the
@@ -129,7 +137,9 @@ def _start_session(db: Session, request: Request, user: m.PortalUser):
             raise HTTPException(401, "incorrect email or password")   # get_db rolls back
         if now.status == m.STATUS_DEPARTED:
             raise HTTPException(403, "this account is closed")
-        token, session = sessions.issue(db, sessions.EMPLOYEE, now.id, ip=client_ip(request),
+        stage = sessions.PENDING if mfa.is_set_up(db, now.id) else sessions.ENROL
+        token, session = sessions.issue(db, sessions.EMPLOYEE, now.id, stage=stage,
+                                        ip=client_ip(request),
                                         ua=request.headers.get("user-agent"))
     db.commit()                   # the lock is held: no wait (and the connection's back)
     return now, token, session
@@ -138,8 +148,14 @@ def _start_session(db: Session, request: Request, user: m.PortalUser):
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, response: Response,
           db: Session = Depends(get_db)):
-    """Signs an employee in: the session's token goes into the httpOnly
-    cookie, never into the answer (app/security.py)."""
+    """An employee's sign-in, first step: the password. It signs nobody in
+    and ends no session (6c) - it starts an unfinished sign-in, kept in two
+    cookies of its own, and says what comes next: the authenticator's
+    `code`, or - for an employee without one (after an activation, or an
+    account older than 6c) - to `set_up` two-step sign-in. Another site's
+    page cannot start one in your browser."""
+    if from_another_site(request):
+        raise HTTPException(403, FROM_ANOTHER_SITE)
     email = body.email.strip().lower()
     user = (db.query(m.PortalUser)
             .filter(func.lower(m.PortalUser.email) == email).one_or_none())
@@ -162,8 +178,202 @@ def login(body: LoginIn, request: Request, response: Response,
         signup.confirm_after_sign_in(email)
         raise HTTPException(403, CONFIRM_FIRST)
     user, token, session = _start_session(db, request, user)
+    set_pending_cookies(response, token, session)
+    return _step(user, session)
+
+
+# --- the second step (Phase 6c; decision "2FA") --------------------------------
+TOO_MANY_CODES = "Too many wrong codes - sign in again with your password."
+NO_SECRET = "There is nothing to confirm yet - show the QR code again and scan it first."
+
+
+class CodeIn(BaseModel):
+    code: str = Field(max_length=64)
+
+
+def _step(user: m.PortalUser, session: m.PortalSession) -> dict:
+    return {"next": "code" if session.stage == sessions.PENDING else "set_up",
+            "expires_at": as_utc(session.expires_at).isoformat(), "email": user.email}
+
+
+def _may_sign_in(user: m.PortalUser | None) -> bool:
+    """Still an account that may sign in: there, confirmed, not departed."""
+    return user is not None and user.confirmed_at is not None and user.status != m.STATUS_DEPARTED
+
+
+@router.get("/auth/login/state")
+def login_state(request: Request, db: Session = Depends(get_db)):
+    """The unfinished sign-in this browser is in the middle of - what the
+    page asks after a reload. It is not a try."""
+    row = unfinished_sign_in(request, db)
+    if not _may_sign_in(db.get(m.PortalUser, row.subject)):
+        raise start_again()
+    return _step(db.get(m.PortalUser, row.subject), row)
+
+
+def _second_step(db: Session, request: Request, stage: str) -> tuple[m.PortalSession, m.PortalUser]:
+    """This browser's unfinished sign-in at `stage` and its account, both as
+    they are NOW - read again once the person's lock is held, so one person's
+    second steps run one at a time: a sign-in that was reset, used up its
+    tries or was completed by another request meanwhile is over. Call inside
+    short_wait."""
+    row = unfinished_sign_in(request, db, (stage,))
+    sessions.lock_subject(db, sessions.EMPLOYEE, row.subject)
+    row = unfinished_sign_in(request, db, (stage,))
+    user = db.execute(select(m.PortalUser).where(m.PortalUser.id == row.subject)
+                      .execution_options(populate_existing=True)).scalar_one_or_none()
+    if not _may_sign_in(user):
+        raise start_again()
+    return row, user
+
+
+def _refusal(db: Session, row: m.PortalSession, user: m.PortalUser,
+             refused: mfa.Refused) -> StepRefused:
+    """What to answer a second step that app/accounts/mfa.py refused, with
+    this sign-in's own try counted - and, when that was its last or the code
+    locked the account, on the record. The caller commits, then raises it."""
+    if isinstance(refused, mfa.Locked):
+        two_step.note_lock(db, user, refused, "sign_in", ip=row.ip, session_id=row.id)
+        return two_step.locked(refused)
+    if isinstance(refused, mfa.WrongCode):
+        if sessions.miss(db, row.id, mfa.TRIES_PER_SIGN_IN):
+            two_step.record(db, user, "sign_in_tries_used_up", ip=row.ip, session_id=row.id,
+                            step=_step(user, row)["next"])
+            return StepRefused(401, TOO_MANY_CODES, "start_again", forget=True)
+        used = db.execute(select(m.PortalSession.mfa_failures)
+                          .where(m.PortalSession.id == row.id)).scalar()
+        return StepRefused(401, two_step.WRONG_CODE, "wrong_code",
+                           tries_left=mfa.TRIES_PER_SIGN_IN - used)
+    # the account's two-step sign-in changed under this sign-in (set up or
+    # reset meanwhile): it is over
+    sessions.revoke(db, row.id, sessions.SIGNED_OUT)
+    return start_again()
+
+
+def _promote(db: Session, request: Request, row: m.PortalSession) -> tuple[str, m.PortalSession]:
+    """An unfinished sign-in becomes a session: a new token, the newest
+    sign-in wins (sessions.promote). In the caller's transaction."""
+    try:
+        return sessions.promote(db, row.id, ip=client_ip(request),
+                                ua=request.headers.get("user-agent"))
+    except sessions.Ended:
+        raise start_again() from None
+
+
+def _signed_in(db: Session, user: m.PortalUser, session: m.PortalSession,
+               how: str | None = None) -> list:
+    """An employee has signed in - the ONE place every completed sign-in
+    passes (the code step and the set-up; G47). `how`: mfa.BY_APP,
+    mfa.BY_RECOVERY_CODE, or None when two-step sign-in was just set up.
+    Returns the notices for the caller to send (two_step.notify) once it has
+    COMMITTED: nothing is mailed for a sign-in that rolls back. Phase 7's
+    look at the device and the network belongs here."""
+    notices = []
+    if how == mfa.BY_RECOVERY_CODE:
+        left = mfa.recovery_codes_left(db, user.id)
+        two_step.record(db, user, "recovery_code_used", ip=session.ip, session_id=session.id,
+                        left=left)
+        notices.append(two_step.recovery_code_notice(user, session, left))
+    return notices
+
+
+def _signed_in_answer(db: Session, user: m.PortalUser, session: m.PortalSession, **more) -> dict:
+    return {"user": _me(db, user), "signed_in_until": as_utc(session.expires_at).isoformat(), **more}
+
+
+@router.post("/auth/login/code")
+def login_code(body: CodeIn, request: Request, response: Response,
+               db: Session = Depends(get_db)):
+    """An employee's sign-in, second step: the code the authenticator app
+    shows now - each code works once - or one of their recovery codes. Right:
+    signed in (the session cookies; the newest sign-in wins). Wrong: counted -
+    this sign-in gets a few tries, and too many wrong codes lock the
+    account's code checks for a while."""
+    refusal = left = None
+    with short_wait(db):
+        row, user = _second_step(db, request, sessions.PENDING)
+        try:
+            how = mfa.check(db, user.id, body.code)
+        except mfa.Refused as refused:
+            refusal = _refusal(db, row, user, refused)
+        else:
+            token, session = _promote(db, request, row)
+            notices = _signed_in(db, user, session, how)
+            if how == mfa.BY_RECOVERY_CODE:
+                left = mfa.recovery_codes_left(db, user.id)
+    db.commit()                          # a counted miss stays counted
+    if refusal is not None:
+        raise refusal
+    two_step.notify(*notices)
     set_session_cookies(response, sessions.EMPLOYEE, token, session)
-    return {"user": _me(db, user), "signed_in_until": as_utc(session.expires_at).isoformat()}
+    clear_pending_cookies(request, response)
+    return _signed_in_answer(db, user, session, recovery_codes_left=left)
+
+
+@router.post("/auth/login/cancel")
+def login_cancel(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Gives this browser's unfinished sign-in up ("Use another account").
+    Without one it only removes the cookies it was presented with
+    (idempotent); a page that shows an earlier sign-in gives up nothing."""
+    try:
+        row = unfinished_sign_in(request, db)
+    except StepRefused as refused:
+        if refused.code != "start_again":    # not this page's sign-in to give up: nothing ends
+            raise
+        row = None
+    if row is not None:
+        with short_wait(db):
+            sessions.revoke(db, row.id, sessions.SIGNED_OUT)
+        db.commit()
+    clear_pending_cookies(request, response)
+    return {"status": "cancelled"}
+
+
+@router.post("/auth/totp/start")
+def totp_start(request: Request, db: Session = Depends(get_db)):
+    """The secret for the employee's authenticator app - as a QR code to scan
+    and as text to type. It waits for THIS sign-in: asking again shows the
+    same one; nobody else's sign-in to the account is shown it."""
+    refusal = secret = None
+    with short_wait(db):
+        row, user = _second_step(db, request, sessions.ENROL)
+        try:
+            secret = mfa.begin(db, user.id, row.id)
+        except mfa.Refused as refused:           # set up meanwhile: this sign-in is over
+            refusal = _refusal(db, row, user, refused)
+    db.commit()
+    if refusal is not None:
+        raise refusal
+    address = totp.uri(secret, user.email)
+    return {"secret": totp.grouped(secret), "uri": address, "qr": qr.rows(address)}
+
+
+@router.post("/auth/totp/confirm")
+def totp_confirm(body: CodeIn, request: Request, response: Response,
+                 db: Session = Depends(get_db)):
+    """The employee types a code their app made from the secret: two-step
+    sign-in is set up, they are signed in, and the ten recovery codes are
+    shown - this once."""
+    refusal = None
+    with short_wait(db):
+        row, user = _second_step(db, request, sessions.ENROL)
+        try:
+            codes = mfa.confirm(db, user.id, row.id, body.code)
+        except mfa.NotSetUp:
+            refusal = StepRefused(409, NO_SECRET, "no_secret")
+        except mfa.Refused as refused:
+            refusal = _refusal(db, row, user, refused)
+        else:
+            token, session = _promote(db, request, row)
+            notices = _signed_in(db, user, session)
+            two_step.record(db, user, "two_step_set_up", ip=session.ip, session_id=session.id)
+    db.commit()
+    if refusal is not None:
+        raise refusal
+    two_step.notify(*notices)
+    set_session_cookies(response, sessions.EMPLOYEE, token, session)
+    clear_pending_cookies(request, response)
+    return _signed_in_answer(db, user, session, recovery_codes=codes)
 
 
 @router.post("/auth/logout")

@@ -55,6 +55,30 @@ def test_an_employees_authenticator_and_codes_go_with_the_account_and_the_record
     assert kept[0] == alice and kept[1] == "alice@acme.test" and "admin" in kept[2]
 
 
+def test_a_portal_db_from_before_6c_gains_the_sign_ins_try_count(tmp_path, monkeypatch):
+    """portal_sessions as the 6a-2 build made it has no mfa_failures: the next
+    start adds it (db._patch_schema), every earlier row at 0 - and a second
+    start changes nothing."""
+    from sqlalchemy import create_engine
+    url = f"sqlite:///{(tmp_path / 'old.db').as_posix()}"
+    old = create_engine(url, future=True)
+    with old.begin() as c:
+        c.exec_driver_sql("CREATE TABLE settings (id TEXT PRIMARY KEY, pa_service_token TEXT)")
+        c.exec_driver_sql("CREATE TABLE portal_sessions (id VARCHAR(36) PRIMARY KEY, "
+                          "kind VARCHAR(20), subject VARCHAR(64), stage VARCHAR(20))")
+        c.exec_driver_sql("INSERT INTO portal_sessions VALUES ('s1', 'employee', 'u1', 'active')")
+    monkeypatch.setattr(dbm, "engine", old)
+    monkeypatch.setattr(settings, "DATABASE_URL", url)
+    dbm._patch_schema()
+    dbm._patch_schema()
+    with old.connect() as c:
+        assert c.exec_driver_sql("SELECT mfa_failures FROM portal_sessions").scalar() == 0
+        c.exec_driver_sql("INSERT INTO portal_sessions (id, kind, subject, stage) "
+                          "VALUES ('s2', 'employee', 'u1', 'pending')")
+        assert c.exec_driver_sql(
+            "SELECT mfa_failures FROM portal_sessions WHERE id = 's2'").scalar() == 0
+
+
 def test_one_authenticator_row_per_employee():
     with dbm.SessionLocal() as s:
         alice = _employee(s, "alice@acme.test")

@@ -28,7 +28,7 @@ STEP = 30                 # seconds one code is shown for
 DIGITS = 6
 WINDOW = 1                # steps before and after the current one that still count
 SECRET_BYTES = 20         # 160 bits
-ISSUER = "PhishAwareness"  # the name the account is listed under in the app
+ISSUER = "Awareness Portal"  # the name the account is listed under in the app (P8)
 
 
 def _time() -> float:
@@ -88,7 +88,7 @@ def matching_step(secret: str, typed, *, now: float | None = None) -> int | None
 
 def uri(secret: str, account: str) -> str:
     """The otpauth:// address an authenticator app reads from the QR code:
-    the account is listed as "PhishAwareness (account)". The account's own
+    the account is listed as "Awareness Portal (account)". The account's own
     characters are percent-encoded - an address can add no parameter."""
     label = f"{quote(ISSUER, safe='')}:{quote(account, safe='')}"
     return (f"otpauth://totp/{label}?secret={secret}&issuer={quote(ISSUER, safe='')}"

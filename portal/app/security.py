@@ -191,6 +191,101 @@ class OtherAccount(HTTPException):
         super().__init__(409, OTHER_ACCOUNT)
 
 
+# --- an employee's unfinished sign-in (Phase 6c): the password was right, the
+# second step - the authenticator's code, or setting two-step sign-in up - is
+# still to come. Its OWN cookie pair: a sign-in begun in one tab leaves the
+# session another tab is using alone until it is finished.
+PENDING_COOKIE = "portal_pending"
+PENDING_CSRF_COOKIE = "portal_pending_csrf"
+START_AGAIN = "This sign-in has ended - sign in again with your password."
+NOT_THIS_SIGN_IN = ("This is not the sign-in this browser is in the middle of (missing or invalid "
+                    "CSRF token) - nothing was changed.")
+WRONG_STEP = "This sign-in is at another step - it goes on there."
+FROM_ANOTHER_SITE = ("This sign-in did not come from the portal's own page - open the portal and "
+                     "sign in there.")
+
+
+class StepRefused(HTTPException):
+    """A refusal of a sign-in's second step, answered {"detail", "code"} plus
+    what the page needs (main.py). Never the 401 of an ended SESSION - there
+    is none yet: the page must not say "you were signed out". `forget`: the
+    sign-in is over, its cookies go with the answer."""
+
+    def __init__(self, status_code: int, detail: str, code: str, *,
+                 headers: dict | None = None, forget: bool = False, **more):
+        super().__init__(status_code, detail, headers=headers)
+        self.code = code
+        self.forget = forget
+        self.more = more
+
+
+def start_again() -> StepRefused:
+    return StepRefused(401, START_AGAIN, "start_again", forget=True)
+
+
+def from_another_site(request: Request) -> bool:
+    """A browser request that another site's page made (the browser says so
+    in Sec-Fetch-Site): the portal's pages are its own origin. No
+    Sec-Fetch-Site: not a browser, or one too old to say - the portal's own
+    page still sends the proof of the sign-in it began at every second step."""
+    return request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none")
+
+
+def set_pending_cookies(response: Response, token: str, session: m.PortalSession) -> None:
+    """The unfinished sign-in's two cookies - never the session's. They live
+    as long as the sign-in may, and are SameSite=Strict: only the portal's own
+    pages continue a sign-in."""
+    life = int((as_utc(session.expires_at) - as_utc(session.created_at)).total_seconds())
+    secure = settings.is_production()
+    for name, value, httponly in ((PENDING_COOKIE, token, True),
+                                  (PENDING_CSRF_COOKIE, csrf_value(session.id), False)):
+        response.set_cookie(cookie_name(name), value, max_age=life, httponly=httponly,
+                            secure=secure, samesite="strict", path="/")
+
+
+def presented(request: Request, *names: str) -> bool:
+    """Did the request bring one of these cookies? An answer removes a cookie
+    pair only then: another site's link or form arrives WITHOUT them (they
+    are SameSite) - its answer must not end the sign-in this browser is in
+    the middle of (G48)."""
+    return any(request.cookies.get(cookie_name(name)) for name in names)
+
+
+def clear_pending_cookies(request: Request, response: Response) -> None:
+    """Removes the unfinished sign-in's two cookies - if the request
+    presented them (see presented)."""
+    if not presented(request, PENDING_COOKIE, PENDING_CSRF_COOKIE):
+        return
+    secure = settings.is_production()
+    for name, httponly in ((PENDING_COOKIE, True), (PENDING_CSRF_COOKIE, False)):
+        response.delete_cookie(cookie_name(name), path="/", secure=secure, httponly=httponly,
+                               samesite="strict")
+
+
+def unfinished_sign_in(request: Request, db: Session,
+                       stages=sessions.UNFINISHED) -> m.PortalSession:
+    """The employee's unfinished sign-in this browser is in the middle of (its
+    cookie), at one of `stages` - read fresh from the database; StepRefused
+    "start_again" when there is none (any more). A state change must carry
+    that sign-in's own CSRF value - else 403 "not_this_sign_in": the page that
+    asks shows an earlier sign-in (another tab began a new one since: a
+    browser has one cookie pair), or it is not the portal's page at all. A
+    sign-in that is live at another step: 409 "wrong_step". Neither of the two
+    ends, checks or counts anything (the backend's review FX14)."""
+    try:
+        row = sessions.find(db, request.cookies.get(cookie_name(PENDING_COOKIE)),
+                            sessions.EMPLOYEE, stages=sessions.UNFINISHED)
+    except sessions.Ended:
+        raise start_again() from None
+    try:
+        verify_csrf(request, csrf_value(row.id))
+    except HTTPException as refused:
+        raise StepRefused(refused.status_code, NOT_THIS_SIGN_IN, "not_this_sign_in") from None
+    if row.stage not in stages:
+        raise StepRefused(409, WRONG_STEP, "wrong_step")
+    return row
+
+
 # --- signing in and out wait briefly for the database ----------------------------
 SIGN_IN_WAIT_MS = 5000          # sign-in / sign-out wait at most this for the write lock
 BUSY = "The server is busy - try again in a moment."

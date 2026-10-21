@@ -38,7 +38,7 @@ from app.routes_account import router as account_router
 from app.routes_admin import router as admin_router
 from app.routes_dev import router as dev_router
 from app.routes_employee import router as employee_router
-from app.security import OtherAccount, SessionEnded
+from app.security import OtherAccount, SessionEnded, StepRefused, clear_pending_cookies
 from app.seed import ensure_seed
 
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -171,6 +171,19 @@ async def _session_ended(request, exc: SessionEnded):
     if exc.where:
         body["where"] = exc.where
     return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
+
+
+@app.exception_handler(StepRefused)
+async def _step_refused(request, exc: StepRefused):
+    """A second step's refusal (6c): {"detail", "code"} and what the page
+    needs (tries_left, until); a sign-in that is over takes its cookies with
+    it - those the request presented."""
+    response = JSONResponse(status_code=exc.status_code,
+                            content={"detail": exc.detail, "code": exc.code, **exc.more},
+                            headers=exc.headers)
+    if exc.forget:
+        clear_pending_cookies(request, response)
+    return response
 
 
 @app.exception_handler(OtherAccount)

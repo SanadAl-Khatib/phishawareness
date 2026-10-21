@@ -9,12 +9,19 @@ the lifecycle does, and sign in through the real login route.
 """
 from __future__ import annotations
 
+import secrets
+import time
 from datetime import datetime, timezone
+
+from sqlalchemy import func
 
 import app.db as dbm
 from app import models as m
 from app import remediation as rem
+from app.accounts import mfa, totp
 from app.security import hash_password
+
+LOGIN = "/api/portal/auth/login"
 
 # Passes the portal's password rules (12+ characters, not a leaked password,
 # no name, organisation or product word, no repeats or runs).
@@ -29,19 +36,46 @@ def on_roster(fake_pa, email: str, *, full_name: str = "Alice A",
     return record
 
 
+class _AuthenticatorClock:
+    """What app.accounts.totp reads as the time in tests (conftest.py puts it
+    in): the real time, plus one more 30-second step for every code a helper
+    has made. A code works once - and tests sign the same employee in many
+    times within one step. Only the authenticator's clock moves; sessions and
+    the wrong-code lock keep their own. (As the backend's tests.)"""
+    ahead = 0
+
+    def __call__(self) -> float:
+        return time.time() + self.ahead * totp.STEP
+
+
+CLOCK = _AuthenticatorClock()
+
+
+def code_for(secret: str) -> str:
+    """What the authenticator app shows for `secret` - a code no earlier call
+    returned (the authenticator's clock moves on one step)."""
+    CLOCK.ahead += 1
+    return totp.code_at(secret, totp.step_at())
+
+
 def make_employee(fake_pa, email: str = "alice@acme.test", *, password: str = PASSWORD,
-                  **profile) -> str:
+                  two_step: bool = True, **profile) -> str:
     """A roster person with a ready portal account and their onboarding
-    assigned. Returns the portal user id."""
+    assigned - with two-step sign-in set up unless `two_step` is False (then
+    their first sign-in sets it up, as after an activation). Returns the
+    portal user id."""
     person = on_roster(fake_pa, email, **profile)
     db = dbm.SessionLocal()
     try:
+        now = datetime.now(timezone.utc)
         user = m.PortalUser(
             email=email, full_name=person["full_name"], department=person["department"],
             job_title=person["job_title"], password_hash=hash_password(password),
-            status=m.STATUS_ONBOARDING, confirmed_at=datetime.now(timezone.utc))
+            status=m.STATUS_ONBOARDING, confirmed_at=now)
         db.add(user)
         db.flush()
+        if two_step:
+            db.add(m.PortalUserTotp(user_id=user.id, secret=totp.new_secret(), confirmed_at=now))
         rem.on_activated(db, user, person)
         db.commit()
         return user.id
@@ -49,13 +83,56 @@ def make_employee(fake_pa, email: str = "alice@acme.test", *, password: str = PA
         db.close()
 
 
+def secret_of(email: str) -> str | None:
+    """The authenticator secret of the employee `email`, if they have one -
+    read from the database, as only a test can."""
+    with dbm.SessionLocal() as db:
+        row = (db.query(m.PortalUserTotp).join(m.PortalUser, m.PortalUser.id == m.PortalUserTotp.user_id)
+               .filter(func.lower(m.PortalUser.email) == email.strip().lower()).one_or_none())
+        return row.secret if row is not None else None
+
+
+def recovery_codes_for(user_id: str, n: int = 10) -> list[str]:
+    """`n` new recovery codes for the employee (in place of any they had), as shown."""
+    codes = ["".join(secrets.choice(mfa.ALPHABET) for _ in range(mfa.LENGTH)) for _ in range(n)]
+    with dbm.SessionLocal() as db:
+        db.query(m.PortalRecoveryCode).filter_by(user_id=user_id).delete()
+        db.add_all(m.PortalRecoveryCode(user_id=user_id, code_hash=mfa._hash(c)) for c in codes)
+        db.commit()
+    return [mfa._shown(c) for c in codes]
+
+
+def password_step(client, email: str, password: str = PASSWORD, **headers):
+    """The sign-in's first step, through the real POST /auth/login."""
+    return client.post(LOGIN, json={"email": email, "password": password}, headers=headers)
+
+
+def step_headers(response) -> dict:
+    """What an unfinished sign-in's next request carries: the CSRF value of
+    the cookie pair the password step set (the client keeps the cookies)."""
+    from app.security import PENDING_CSRF_COOKIE, cookie_name
+    return {"X-CSRF-Token": response.cookies[cookie_name(PENDING_CSRF_COOKIE)]}
+
+
 def sign_in(client, email: str, password: str = PASSWORD) -> dict:
-    """The login answer ({user, signed_in_until}) plus "session": the token
-    only the httpOnly session cookie carries (a test client can read it; use
-    it as a Bearer token). The response also sets the session cookies on
-    `client`. Asserts success."""
+    """Sign in through the real routes, both steps (6c): the password, then
+    the authenticator's code - or, for an employee without one yet, setting
+    two-step sign-in up. The last answer ({user, signed_in_until, ...}) plus
+    "session": the token only the httpOnly session cookie carries (a test
+    client can read it; use it as a Bearer token). The response also sets
+    the session cookies on `client`. Asserts success."""
     from app.security import EMPLOYEE_SESSION_COOKIE, cookie_name
-    r = client.post("/api/portal/auth/login", json={"email": email, "password": password})
+    r = password_step(client, email, password)
+    assert r.status_code == 200, r.text
+    step = step_headers(r)
+    if r.json()["next"] == "set_up":
+        begun = client.post("/api/portal/auth/totp/start", headers=step)
+        assert begun.status_code == 200, begun.text
+        r = client.post("/api/portal/auth/totp/confirm", headers=step,
+                        json={"code": code_for(begun.json()["secret"].replace(" ", ""))})
+    else:
+        r = client.post("/api/portal/auth/login/code", headers=step,
+                        json={"code": code_for(secret_of(email))})
     assert r.status_code == 200, r.text
     return {**r.json(), "session": r.cookies[cookie_name(EMPLOYEE_SESSION_COOKIE)]}
 

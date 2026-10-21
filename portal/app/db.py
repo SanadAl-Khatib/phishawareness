@@ -184,6 +184,10 @@ def _patch_schema() -> None:
         scols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_sessions)")}
         if scols and "pa_base_url" not in scols:
             conn.exec_driver_sql("ALTER TABLE portal_sessions ADD COLUMN pa_base_url VARCHAR(500)")
+        # Phase 6c: an unfinished sign-in counts its wrong codes
+        if scols and "mfa_failures" not in scols:
+            conn.exec_driver_sql(
+                "ALTER TABLE portal_sessions ADD COLUMN mfa_failures INTEGER NOT NULL DEFAULT 0")
 
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:

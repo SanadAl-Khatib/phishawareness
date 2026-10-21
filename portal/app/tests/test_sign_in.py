@@ -56,7 +56,9 @@ def _mail():
 def test_a_confirmed_account_signs_in(client, fake_pa):
     make_employee(fake_pa, "ann@acme.test")
     r = _login(client, "ann@acme.test", PASSWORD)
-    assert r.status_code == 200 and r.cookies.get(security.EMPLOYEE_SESSION_COOKIE)
+    assert r.status_code == 200 and r.json()["next"] == "code"        # the password step (6c)
+    assert not r.cookies.get(security.EMPLOYEE_SESSION_COOKIE)
+    assert sign_in(client, "ann@acme.test")["session"]
 
 
 def test_an_old_account_with_the_right_password_is_sent_its_confirmation(client, fake_pa):
