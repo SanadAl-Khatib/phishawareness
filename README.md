@@ -135,7 +135,9 @@ account's password or access changes - a 401 then says why
 (per organisation, scoped, shown once, 1-year default - see
 `docs/GoPhish_Integration.md` section 4). The portal's admin sign-in uses
 `POST /auth/verify` - password and code in one call (a portal admin session,
-never a console one). A signed-in person changes their own two-step sign-in
+never a console one) - and, before a portal administrator resets an
+employee's two-step sign-in, `POST /auth/portal-session/step-up` (the
+administrator's own code, checked on their account). A signed-in person changes their own two-step sign-in
 under `/auth/two-step`, and an administrator resets a lost one with
 `POST /tenants/{t}/manage/users/{id}/reset-two-step`; both want a fresh code
 of the acting person's own authenticator - changing the app of a lost phone also takes one of the
@@ -145,7 +147,7 @@ ingestion endpoints are secret-gated.
 
 | Group | Representative endpoints |
 |---|---|
-| Auth | `POST /auth/login` - `/auth/login/{state-code-cancel}` - `/auth/totp/{start-confirm}` - `POST /auth/logout` - `GET /auth/session` - `POST /auth/session/keepalive` - `/auth/two-step` (+ `/recovery-codes`, `/replace/{start-confirm}`) - `POST /auth/verify` (portal) |
+| Auth | `POST /auth/login` - `/auth/login/{state-code-cancel}` - `/auth/totp/{start-confirm}` - `POST /auth/logout` - `GET /auth/session` - `POST /auth/session/keepalive` - `/auth/two-step` (+ `/recovery-codes`, `/replace/{start-confirm}`) - `POST /auth/verify` and `POST /auth/portal-session/step-up` (portal) |
 | Dashboards (read) | `GET /tenants/{t}/dashboard/{summary-departments-campaigns-employees-employees/{id}-trend}` |
 | Management | `/tenants/{t}/manage/{campaigns-employees-users}` - CSV import/export - `/settings` |
 | Directory sync | `/tenants/{t}/manage/integration/directory/{entra-ldap}` - test - preview - import |

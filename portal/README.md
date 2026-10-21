@@ -53,7 +53,11 @@ Then open **http://localhost:8100**:
   and the code your authenticator app shows (the portal verifies both against
   PhishAwareness and wires the connection). Two-step sign-in is set up in the
   PhishAwareness console, at your first sign-in there - do that first.
-* **Employee** -> "Create account" and start training.
+* **Employee** -> "Create account" (a link to set the password arrives by
+  email), then sign in: the password, and at the first sign-in setting up
+  two-step sign-in with an authenticator app (save the ten recovery codes it
+  shows once). From then on every sign-in asks for the app's code. See
+  `docs/PORTAL_GUIDE.md` section 9a.
 
 `Start-PhishAwareness.bat` in the project root starts everything (API, web,
 portal, GoPhish) in one double-click.

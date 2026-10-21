@@ -26,7 +26,7 @@ in with regression tests (`backend/app/tests/test_security.py`,
 | Actor | How they authenticate | Can reach |
 |---|---|---|
 | Console user (org_admin / operator / dept_viewer) | PhishAwareness sign-in in two steps - the password, then a code from the person's authenticator app (or a recovery code) -> server-side session (httpOnly cookie) | Their **own tenant** only (super_admin excepted) |
-| Portal employee | Native portal account (PBKDF2) with a server-side session: httpOnly cookie + session-bound CSRF, 30 min idle / 8 h, revocable | Their own training only |
+| Portal employee | Native portal account (PBKDF2) + two-step sign-in (the password, then a code from the employee's authenticator app or a recovery code - Phase 6c) -> server-side session: httpOnly cookie + session-bound CSRF, 30 min idle / 8 h, revocable | Their own training only |
 | Portal admin | **Delegated**: the portal server checks the password and the authenticator's code (one call, one answer whichever is wrong) at the backend's `/auth/verify`, which starts a separate portal admin session; the portal keeps its token server-side (encrypted, never in the browser), re-checks it at most once a minute (ended there -> ended here; role and organisation from the answer, which must be about the same account) and refuses after 5 minutes without an answer; the token goes only to the PhishAwareness the session came from | The single connected org |
 | An organisation's scripts | Service token (`Authorization: Bearer pa_svc_...`) - per organisation, scoped, revocable | Only the endpoints of its scopes, for its own organisation |
 | GoPhish server | HMAC-signed webhook | Post event *metadata* for one tenant |
@@ -167,6 +167,50 @@ endpoints actively reject credential-shaped fields.
   were signed out", a refused code says how many tries are left or until when
   the account is paused, and the recovery codes must be acknowledged before
   the console opens.
+- **Two-step sign-in for portal employees (Phase 6c):** every employee signs
+  in to the portal with the password **and** a code from an authenticator app
+  (or one of ten recovery codes) - the same rules as the console's, from
+  pinned copies of the console's code (`portal/app/accounts/{totp,mfa,qr}.py`;
+  a test rebuilds each copy from the backend's file and fails on any drift):
+  the password starts an unfinished sign-in in a cookie pair of its own
+  (`portal_pending` httpOnly + `portal_pending_csrf`; SameSite=Strict,
+  `__Host-` in production) that opens nothing; 5 minutes for the code (30 while
+  setting two-step sign-in up), 5 tries, each code accepted once, the same
+  escalating pause after ten wrong codes in 15 minutes or thirty in a day,
+  the second step inside the sign-in rate limit, another site's page refused
+  (`Sec-Fetch-Site`), a refused second step never read as "signed out". The
+  page keeps the proof of the sign-in IT began and sends that - a newer
+  sign-in from another tab is never counted on from it - and takes an
+  unfinished sign-in up after a reload. An employee without an authenticator
+  sets one up at the next sign-in (the entry is named "Awareness Portal", apart
+  from a console entry the same person may have); the ten recovery codes are
+  shown once and the dashboard waits until the employee says they are saved.
+  The keys are Fernet-encrypted, and the portal's key rotation walks every
+  encrypted column of every row (so a rotation also keeps portal admins
+  signed in now). An employee's own changes - new recovery codes, another
+  authenticator app (with the old app's code, or a recovery code when the
+  phone is gone) - each need a fresh code of their own authenticator (403 /
+  429, counted on their account, never a 401); the new app's key waits 30
+  minutes / 5 wrong codes and **Cancel** drops it; replacing the app ends the
+  employee's other sign-ins. A portal **organisation administrator** (not an
+  operator) resets an employee's lost two-step sign-in - never an account with
+  their own address - with a code of the ADMINISTRATOR's own authenticator,
+  which PhishAwareness checks on the administrator's account
+  (`POST /api/v1/auth/portal-session/step-up` with the portal's stored token of
+  that admin session; counted and audited there like any step-up): the
+  portal holds no copy of an administrator's key, and a portal admin session
+  left open or stolen resets nobody. PhishAwareness not answering: nothing is
+  reset (503). A reset removes the employee's authenticator and recovery
+  codes and ends every sign-in of theirs. Using a recovery code, a change, a
+  reset (the administrator as the actor) and the guessing traces
+  (`sign_in_tries_used_up`, `two_step_locked`, `step_up_refused`,
+  `new_app_tries_used_up`) are written to the portal's own `portal_audit_log`
+  (no foreign keys: the record outlives the account), read-only for
+  organisation administrators as the **Activity** list (the newest 200); the
+  employee is emailed about recovery-code use, changes and a reset (no
+  links). The first start of the portal with 6c ended every running employee
+  session once (`two_step_required`), so everyone met the set-up at their next
+  sign-in instead of up to 8 hours later.
 - **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
   (`portal/app/sessions.py`): employees and administrators each get an httpOnly
   session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,
@@ -263,7 +307,10 @@ endpoints actively reject credential-shaped fields.
 - **Two-step sign-in for every console account and for the portal's
   administrators** (Phase 6b; §3): an authenticator app's code after the
   password, recovery codes, replay protection, a lock on repeated wrong
-  codes, and a step-up code before a reset or a change of one's own.
+  codes, and a step-up code before a reset or a change of one's own -
+  **and for every portal employee** (Phase 6c; §3), including the
+  employee's own page, an organisation administrator's reset behind the
+  administrator's own code, and the portal's Activity list.
 - The portal now has a **production secret fail-fast** (mirrors the backend):
   it refuses to start under `PORTAL_ENV=production` on the dev secret.
 - Added a **per-IP rate limiter on the portal auth endpoints** (register / login
@@ -345,8 +392,14 @@ endpoints actively reject credential-shaped fields.
   are not guessable, and without a pepper a key rotation locks nobody out.
   (4) A one-time code can be relayed by a live look-alike page; sign-in that
   resists that (passkeys) is out of scope - the product's training covers
-  the look-alike page itself. (5) Portal *employees* still sign in with a
-  password alone until Phase 6c. (6) A browser without Fetch Metadata
+  the look-alike page itself. (5) Portal *employees* (Phase 6c) share (1)-(4):
+  until an employee has set it up, the password alone sets it up (the
+  admin's Employees list shows who has not yet); the same 29 codes a day; the
+  same unpeppered recovery-code hashes; the same relayed code. An
+  organisation administrator's reset needs PhishAwareness to answer - while it
+  does not, nobody can be reset (it fails closed). The Activity list shows the
+  newest 200 entries; older ones stay in the database (no search or export
+  yet). (6) A browser without Fetch Metadata
   (Safari before 16.4) does not say that a form came from another site, so
   another site can still start a sign-in there for an account of its own
   that has no authenticator. A console page already in its own sign-in
@@ -354,6 +407,8 @@ endpoints actively reject credential-shaped fields.
   it up and shows "Signing in as" with that account's address - whoever sets
   it up without reading the address works in the other account (re-review
   RR4; accepted with G52: such browsers are rare, and the address is shown).
+  The portal's employee sign-in takes an unfinished sign-in up after a
+  reload in the same way and shares this.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the

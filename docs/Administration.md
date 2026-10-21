@@ -97,7 +97,8 @@ phone.
 
 The portal's **Administrator** sign-in asks for the same code next to the
 password (set two-step sign-in up in the console first). Portal employees
-get two-step sign-in in a later phase.
+have two-step sign-in of their own in the portal - see
+`docs/PORTAL_GUIDE.md`, "Two-step sign-in for employees".
 
 ## CSV export
 

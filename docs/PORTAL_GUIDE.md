@@ -41,7 +41,7 @@ tool and never touches lure generation, delivery, or credential capture.
 |---|---|---|
 | Runtime | FastAPI + Uvicorn, port **8100** | Separate process from PhishAwareness |
 | Storage | SQLAlchemy 2.0 + SQLite (`portal.db`) | Its **own** DB; no shared tables |
-| Employee auth | Native accounts, PBKDF2 (200k rounds); server-side sessions (httpOnly cookie + session-bound CSRF, 30 min idle / 8 h) | Roster-only sign-up with an emailed link |
+| Employee auth | Native accounts, PBKDF2 (200k rounds) + two-step sign-in (an authenticator app's code or a recovery code; section 9a); server-side sessions (httpOnly cookie + session-bound CSRF, 30 min idle / 8 h) | Roster-only sign-up with an emailed link |
 | Admin auth | **Delegated** to PhishAwareness `/auth/verify` (password + authenticator code, one call) | Admins reuse their PA login and two-step sign-in (set up in the console); it starts a portal admin session there (never a console one), whose token the portal keeps encrypted and re-checks at most once a minute |
 | PA client | `httpx`, per-tenant service token (header) | Section 7 |
 | Front end | Single-page app (vanilla JS), served by the portal | Employee + admin in one app, no build step |
@@ -246,6 +246,86 @@ escalation fires.
 
 ---
 
+## 9a. Two-step sign-in for employees (Phase 6c)
+
+Every employee signs in with their password **and** a 6-digit code from an
+authenticator app - there is no account without it and no switch to turn it
+off (the same rules as the console's; `SECURITY.md` section 3 has the
+details).
+
+**Which app.** Any app that makes time-based codes: Google Authenticator,
+Microsoft Authenticator, Aegis, a password manager that does codes. **Staff
+without a work phone** can use a desktop authenticator app on their computer
+(for example a password manager's code feature) - the portal only needs the
+code; ask the IT team which app the organisation prefers.
+
+**First sign-in (setting it up).** After the password the portal shows a QR
+code: in the app, add an account and scan it (or type the key shown under it -
+"Copy key" copies it without spaces), then type the code the app shows. The
+app's entry is called **Awareness Portal**. Then the portal shows **ten
+recovery codes**, once: copy them or download them as a text file and keep
+them away from the phone - each signs you in a single time when the app is not
+at hand. The training dashboard opens only after "I have saved them". Setting
+up must be finished within 30 minutes (the page says by when); otherwise sign
+in again with the password. If the app still has an "Awareness Portal" entry
+from an earlier try that was not finished, delete it - its codes do not work.
+
+**Every sign-in after that.** The password, then the app's current code (5
+minutes; the page says by when). "Use a recovery code" takes one of the saved
+codes instead - the page then says how many are left. Each code works once:
+asked again within the same half minute, wait for the next code. Five wrong
+codes end that sign-in; ten wrong codes in 15 minutes - or thirty in a day -
+pause code checks for the account (15 minutes, longer each time it happens
+again within a day); the page says until when. "Use another account" gives
+the sign-in up. Reloading the page in the middle of a sign-in takes it up
+where it was.
+
+**Your own two-step sign-in** (the dashboard's **Two-step sign-in** page):
+
+| You want to | Do this | You need |
+|---|---|---|
+| See how many recovery codes are left | Open the page | - |
+| Ten new recovery codes (the old ones stop working) | **Make new recovery codes** | The app's current code |
+| Move to a new phone / another app | **Change authenticator app**, scan the new QR code, type the NEW app's code | The old app's code - or a recovery code if the old phone is gone |
+
+The new app's QR code works for half an hour and five wrong codes; after
+that, or after **Cancel**, delete the half-added entry in the app and start
+again. Changing the app ends your other sign-ins and gives you new recovery
+codes. New codes are shown once - the other pages wait until "I have saved
+them". Each change, and each sign-in with a recovery code, is emailed to you.
+
+**Lost the phone AND the recovery codes.** An **organisation administrator**
+of the portal resets the employee's two-step sign-in: **Employees** -> the
+employee -> **Reset two-step sign-in**, and types a code from the
+**administrator's own** authenticator app (PhishAwareness checks it on the
+administrator's account - the proof that it is the administrator, now, and
+not a portal left open). Operators see who has two-step sign-in set up (the
+Employees list and page) but cannot reset it; nobody resets an account with
+their own address. The reset removes the employee's authenticator and
+recovery codes and signs them out everywhere; they are told by email, and at
+their next sign-in they set it up again. A **password reset does not touch
+two-step sign-in**.
+
+**Activity.** Organisation administrators have an **Activity** page: the
+newest 200 things that happened to employees' accounts - two-step sign-in set
+up, changed or reset (and by whom), recovery codes used, sign-ins that ran out
+of tries, code checks paused.
+
+**The upgrade.** The first start of a portal with this version signs every
+employee out once, so that everyone sets two-step sign-in up at their next
+sign-in instead of up to 8 hours later.
+
+**The API the page uses** (JSON; a refused code answers `{detail, code}` plus
+`tries_left` or `until`):
+
+| Who | Endpoints |
+|---|---|
+| Employee, signing in | `POST /api/portal/auth/login` -> `{next: code \| set_up, expires_at, email}` - `GET /auth/login/state` - `POST /auth/login/code` - `POST /auth/totp/start` - `POST /auth/totp/confirm` (-> the ten recovery codes) - `POST /auth/login/cancel` |
+| Employee, signed in | `GET /api/portal/two-step` - `POST /two-step/recovery-codes` - `POST /two-step/replace/{start,confirm,cancel}` |
+| Organisation administrator | `POST /api/portal/admin/employees/{id}/reset-two-step` (the admin's own code) - `GET /api/portal/admin/activity`; `two_step` on every employee row |
+
+---
+
 ## 10. Data model (portal database)
 
 | Table | Purpose |
@@ -257,7 +337,10 @@ escalation fires.
 | `policies` / `policy_acks` | Published policies and per-user acknowledgements |
 | `ticket_config` / `ticket_log` | Outbound webhook config (singleton) and a log of every ticket attempt |
 | `settings` | Singleton: PA connection + escalation parameters (overrides `.env` defaults) |
-| `portal_sessions` | Server-side sign-ins (employee or admin): keyed hash of the token, idle / absolute times, where from, why ended; an admin's PhishAwareness session token (encrypted) and which PhishAwareness it is at (`pa_base_url` - the token goes nowhere else) |
+| `portal_sessions` | Server-side sign-ins (employee or admin): keyed hash of the token, idle / absolute times, where from, why ended; an admin's PhishAwareness session token (encrypted) and which PhishAwareness it is at (`pa_base_url` - the token goes nowhere else); an employee's unfinished sign-in (its stage and wrong-code count) |
+| `portal_user_totp` | An employee's authenticator key (encrypted), the last code step used, a key waiting to replace it, wrong-code counts and pauses |
+| `portal_recovery_codes` | An employee's recovery codes - SHA-256 hashes only, each used once |
+| `portal_audit_log` | What happened to employees' accounts (two-step sign-in set up, changed, reset; recovery codes used; guessing traces) - no foreign keys, so it outlives the account; the Activity page |
 
 ---
 
@@ -273,7 +356,9 @@ escalation fires.
    generate a **Portal service token** and paste it into the portal's
    Settings screen - this is what background automation actually
    authenticates with (not the login above).
-4. Portal -> **Employee** -> *Create account*: you are placed in onboarding.
+4. Portal -> **Employee** -> *Create account* (the link to set the password
+   arrives by email - in development, in the dev outbox), then sign in and set
+   up two-step sign-in (section 9a): you are placed in onboarding.
    Complete the lesson (the exam unlocks after the dwell) and pass it - the
    portal pushes a Moderate baseline to PhishAwareness (visible on the console).
 5. Back as admin, configure the **Ticketing** webhook (a test sink is provided:
