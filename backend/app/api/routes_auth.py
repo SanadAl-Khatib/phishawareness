@@ -629,6 +629,29 @@ def portal_session(user: CurrentUser = Depends(get_portal_admin)):
     return out
 
 
+@router.post("/portal-session/step-up", response_model=s.StepUpOut, responses=s.STEP_UP_REFUSALS)
+def portal_step_up(body: s.PortalStepUpIn, user: CurrentUser = Depends(get_portal_admin),
+                   db: Session = Depends(get_db)):
+    """The portal asks before its administrator changes an employee's
+    two-step sign-in (Phase 6c: a reset - Phase 6 Gate 1 Q6, the acting admin
+    re-enters their own code): is `code` the code of THIS admin's own
+    authenticator now? Checked here - the portal keeps no copy of an admin's
+    key - and used up; a miss is counted on the admin's account (its
+    escalating lock) and is on the record with whom it was about (`employee`,
+    as the portal names it) and the admin's own address and browser (as the
+    portal forwarded them at /verify). A recovery code is no step-up. Outside
+    the per-address budget: an organisation's admins all come from the
+    portal's one address (G55)."""
+    with _short_wait(db):
+        refusal, _ = two_step.step_up(db, user, body.code, f"portal_{body.at}",
+                                      employee=body.employee, ip=user.session.ip,
+                                      user_agent=user.session.ua)
+    db.commit()                          # a counted miss stays counted
+    if refusal is not None:
+        raise refusal
+    return {"status": "ok"}
+
+
 @router.post("/portal-session/logout", responses=s.refusals(503))
 def portal_logout(header_token: Optional[str] = Depends(bearer_token),
                   db: Session = Depends(get_db)):

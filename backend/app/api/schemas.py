@@ -677,6 +677,19 @@ class CancelledOut(BaseModel):
     status: Literal["cancelled"]
 
 
+class PortalStepUpIn(CodeIn):
+    """What the portal asks before its administrator changes an employee's
+    two-step sign-in (Phase 6c): the admin's own code, what it is for, and
+    whose account it concerns - as the portal names it, for the record."""
+    at: Literal["reset_two_step"]
+    employee: str | None = Field(default=None, max_length=200)
+
+
+class StepUpOut(BaseModel):
+    """The code was the administrator's own, now - and it is used up."""
+    status: Literal["ok"]
+
+
 class TwoStepSetUp(ProfileOut):
     """Two-step sign-in is set up and the person is signed in. The recovery
     codes are shown this once - the server keeps only their hashes."""
