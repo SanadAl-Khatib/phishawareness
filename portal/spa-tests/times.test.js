@@ -96,7 +96,7 @@ test("the admin overview and the ticket log - in English", async () => {
   expect(text()).toContain("Last sync: 9 October 2026 at 14:05");
   expect(text()).toContain("9 Oct 2026");                     // the flagged person's date
   expect(text()).not.toMatch(ARABIC_DIGITS);
-  document.querySelector('[data-act="Adm.home"][data-args=\'["ticketing"]\']').click();
+  document.querySelector('[data-act="Adm.tab"][data-args=\'["ticketing"]\']').click();
   await wait(200);
   expect(document.querySelector("#admbody").textContent).toContain("9 October 2026 at 14:05");
   expect(text()).not.toMatch(ARABIC_DIGITS);

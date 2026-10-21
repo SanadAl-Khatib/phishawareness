@@ -129,8 +129,12 @@ def test_the_submit_listener_checks_before_it_sends():
     check = _plain_function("checkFields")
     for part in ("f.checkValidity()", "f.id+'-error'", "box.textContent = bad ? problemWith(f) : ''",
                  "setAttribute('aria-invalid','true')",
-                 "removeAttribute('aria-invalid')", "say(", "'alert'", "first.focus()"):
+                 "removeAttribute('aria-invalid')", "shout(problemWith(first));", "first.focus()"):
         assert part in check, part
+    # 6c: an alert goes into an open dialog's own region, else the page's
+    shout = _plain_function("shout")
+    assert "document.querySelector('dialog[open] [role=\"alert\"]')" in shout
+    assert "if(!box){ say(text,'alert'); return; }" in shout
 
 
 def test_every_checked_field_has_its_error_element():
@@ -296,7 +300,7 @@ def test_field_problems_are_our_own_english_sentences():
     assert ("if(f.validity.valueMissing || (f.required && !f.value.trim())) "
             "return f.dataset.missing || 'Fill in this field.';") in helper
     assert "'Enter an address like name@company.com.'" in helper
-    assert "say(problemWith(first), 'alert');" in _plain_function("checkFields")
+    assert "shout(problemWith(first));" in _plain_function("checkFields")
     for field, text in (("${id}", "Enter your work email."), ("lp", "Enter your password."),
                         ("np1", "Choose a new password."), ("np2", "Type the new password again.")):
         assert re.search(r'<input id="' + re.escape(field) + r'"[^>]*data-missing="'

@@ -111,9 +111,25 @@ const App = (() => {
       if(bad && !first) first=f;
     }
     if(!first) return true;
-    say(problemWith(first), 'alert');
+    shout(problemWith(first));
     first.focus();
     return false;
+  }
+  // An alert. While a modal dialog is open it goes into THAT dialog's alert
+  // region: the page behind a modal is inert, its live regions are not read
+  // (review B1) - emptied first, the text a moment later, like say().
+  let shoutLater=null;
+  function shout(text){
+    const box=document.querySelector('dialog[open] [role="alert"]');
+    if(!box){ say(text,'alert'); return; }
+    clearTimeout(shoutLater); box.textContent='';
+    shoutLater=setTimeout(()=>{ box.textContent=text; },100);
+  }
+  // Modal dialogs other than "Still there?" (the reset of an employee's
+  // two-step sign-in): closed when the screen behind them goes - a signed-
+  // out screen under a modal could not be reached.
+  function closeDialogs(){
+    for(const d of document.querySelectorAll('dialog[open]')) if(d.id!=='still') d.close();
   }
 
   // The server refused what a field holds (Phase 6c: a code): said in the
@@ -124,7 +140,7 @@ const App = (() => {
     const box=document.getElementById(f.id+'-error');
     if(box) box.textContent=text;
     f.setAttribute('aria-invalid','true');
-    say(text,'alert');
+    shout(text);
     const now=document.activeElement;
     if(!from || now===from || now===document.body || now===null) f.focus();
   }
@@ -286,7 +302,7 @@ const App = (() => {
       +(w.browser?' from '+w.browser:'')+(w.network?' (network '+w.network+')':'')+'.';
   }
   function ended(kind, body){
-    stopWatch();
+    stopWatch(); closeDialogs();
     if(kind==='admin'){ state.admin=null; } else { state.empUser=null; Emp.forget(); }
     state.mode=kind; setChrome(); title('Signed out');
     const w=body.where;
@@ -314,7 +330,7 @@ const App = (() => {
   // was done here; the way on is that account's own screens, where it signs
   // out (review C6) - asked as whoever it is now (the tab shows no one).
   function otherAccount(kind){
-    stopWatch();
+    stopWatch(); closeDialogs();
     state.empUser=null; state.admin=null; setChrome(); title('Another account');
     view().innerHTML = `
       <div class="card" style="max-width:440px;margin:6vh auto">
@@ -1383,19 +1399,31 @@ const Adm = (() => {
   }
 
   const TABS=[['overview','Overview'],['employees','Employees'],['policies','Policies'],
-              ['modules','Modules'],['ticketing','Ticketing'],['settings','Settings']];
+              ['modules','Modules'],['ticketing','Ticketing'],['settings','Settings'],['activity','Activity']];
   // Portal configuration and publishing are for organisation admins (H6);
   // operators run remediation. The server enforces it; this hides the controls.
+  // 6c: so is the Activity list, and the reset of an employee's two-step sign-in.
   const canConfigure=()=>['org_admin','super_admin'].includes((App.state.admin||{}).role);
-  const ORG_ADMIN_TABS=['ticketing','settings'];
+  const ORG_ADMIN_TABS=['ticketing','settings','activity'];
 
+  // The pages are real buttons, the one shown marked (6c, P9 - they were
+  // divs no keyboard could reach).
   function home(tab='overview'){
-    App.view().innerHTML = `
-      <div class="tabs">${TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<div class="tab ${tab===k?'active':''}" data-n="${NONCE}" data-act="Adm.home" data-args='["${k}"]'>${l}</div>`).join('')}</div>
-      <div id="admbody"><div class="card muted">Loading...</div></div>`;
     if(!canConfigure()&&ORG_ADMIN_TABS.includes(tab)) tab='overview';
+    App.view().innerHTML = `
+      <div class="tabs" role="group" aria-label="Administrator pages">${TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Adm.tab" data-args='["${k}"]'>${l}</button>`).join('')}</div>
+      <div id="admbody"><div class="card muted">Loading...</div></div>`;
     App.title((TABS.find(([k])=>k===tab)||[tab,'Overview'])[1]);
-    return ({overview,employees,policies,modules,ticketing,settings}[tab])();
+    return ({overview,employees,policies,modules,ticketing,settings,activity}[tab])();
+  }
+  // A page chosen: the button pressed went with the old page - the focus
+  // goes to the one now marked, unless the page put it somewhere (a card
+  // that says it could not load focuses its heading).
+  async function tab(k){
+    await home(k);
+    const now=document.activeElement;
+    const on=document.querySelector('#view .tabs [aria-current="page"]');
+    if(on && (!now || now===document.body)) on.focus();
   }
 
 
@@ -1473,13 +1501,14 @@ const Adm = (() => {
     const body=$id('admbody');
     body.innerHTML = `<div class="card">
       <h2>Employees</h2>
-      ${rows.length? `<table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th></th></tr></thead><tbody>
+      ${rows.length? `<table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th>Two-step sign-in</th><th></th></tr></thead><tbody>
         ${rows.map(u=>`<tr>
           <td><b>${App.esc(u.full_name)}</b><div class="small muted">${App.esc(u.email)} - ${App.esc(u.department)}</div></td>
           <td><span class="badge status ${u.status}">${u.status}</span></td>
           <td><span class="badge ${u.band}">${u.band}</span> <span class="small muted">${u.hrs}</span></td>
           <td>${u.outstanding}</td>
           <td>${u.needs_inperson?'<span class="badge Critical">yes</span>':'<span class="muted">-</span>'}</td>
+          <td>${u.two_step?'Set up':'Not set up'}</td>
           <td><button class="ghost" data-n="${NONCE}" data-act="Adm.employeeDetail" data-args='["${u.id}"]'>View</button></td>
         </tr>`).join('')}
         </tbody></table>` : `<p class="muted">No employees have signed up yet.</p>`}
@@ -1489,6 +1518,7 @@ const Adm = (() => {
   async function employeeDetail(id){
     let u, mods; try{ [u,mods]=await Promise.all([api('/api/portal/admin/employees/'+id), api('/api/portal/admin/modules')]); }
     catch(e){ App.fail(e); return; }
+    shownEmp=u;
     const body=$id('admbody');
     body.innerHTML = `
       <p><a data-n="${NONCE}" data-act="Adm.employees"><- All employees</a></p>
@@ -1500,7 +1530,9 @@ const Adm = (() => {
           <div class="stat grow"><div class="l">Campaigns scored</div><div class="n">${u.campaigns_scored}</div></div>
           <div class="stat grow"><div class="l">Onboarded</div><div class="n" style="font-size:1.1rem">${u.onboarded?'Yes':'No'}</div></div>
           <div class="stat grow"><div class="l">In-person flag</div><div class="n" style="font-size:1.1rem">${u.needs_inperson?'<span style="color:var(--critical)">Raised</span>':'-'}</div></div>
+          <div class="stat grow"><div class="l">Two-step sign-in</div><div class="n" style="font-size:1.1rem" id="emp-two-step">${u.two_step?'Set up':'Not set up'}</div></div>
         </div>
+        ${mayReset(u)?`<div class="spacer"></div><button type="button" class="danger ghost" id="emp-reset" data-n="${NONCE}" data-act="Adm.askReset" data-args='["${App.esc(u.id)}"]'>Reset two-step sign-in</button>`:''}
       </div>
       <div class="card">
         <h3>Assign a module</h3>
@@ -1514,6 +1546,132 @@ const Adm = (() => {
           </tbody></table>` : `<p class="muted">No assignments.</p>`}
       </div>`;
   }
+
+  // --- an employee's lost two-step sign-in (6c step 5b's API; Phase 6 Gate 1 Q6)
+  // An organisation administrator resets it: the employee's authenticator and
+  // recovery codes go, every sign-in of theirs ends, and they set it up again
+  // at their next sign-in. The ADMINISTRATOR's own code comes with it -
+  // checked by PhishAwareness on the admin's account (P2): a session alone,
+  // left open or stolen, resets nobody. Operators see the status, not the
+  // button; nobody resets an account with their own address (P3). A native
+  // <dialog> (P7): the portal's "Still there?" is one too, and a later
+  // showModal sits above it.
+  let shownEmp=null, resetting=null, resetBusy=false, resetFrom=null;
+  const sameAddress=(a)=>String(a||'').trim().toLowerCase()===String((App.state.admin||{}).email||'').trim().toLowerCase();
+  const mayReset=(u)=>canConfigure() && !!u.two_step && !sameAddress(u.email);
+  function resetDialog(){
+    let d=$id('reset-dlg');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='reset-dlg'; d.className='card';
+    d.setAttribute('aria-labelledby','reset-h');
+    d.setAttribute('aria-describedby','reset-p');
+    // Escape = Cancel - not while the code is being checked
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeReset(); });
+    document.body.appendChild(d);
+    return d;
+  }
+  function askReset(id){
+    if(!shownEmp || shownEmp.id!==id || !mayReset(shownEmp)) return;
+    resetting=shownEmp; resetBusy=false;
+    const d=resetDialog();
+    d.innerHTML = `<h2 id="reset-h">Reset two-step sign-in for ${App.esc(resetting.email)}?</h2>
+      <p id="reset-p"><b>${App.esc(resetting.email)}</b> can no longer use their authenticator app or recovery codes, and is signed out everywhere. At their next sign-in they set two-step sign-in up again. They are told by email that you did this.</p>
+      <form data-n="${NONCE}" data-submit="Adm.doReset" novalidate>
+        <label for="rc">Code from your own authenticator app</label>
+        <input id="rc" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code from your own authenticator app." aria-describedby="rc-hint rc-error">
+        <p class="small field-error" id="rc-error"></p>
+        <p class="small muted" id="rc-hint">It proves that it is you doing this - PhishAwareness checks it. A recovery code does not work here.</p>
+        <p class="small" id="reset-err" role="alert"></p>
+        <div class="row"><button type="submit" class="danger">Reset two-step sign-in</button>
+        <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeReset">Cancel</button></div>
+      </form>`;
+    resetFrom=document.activeElement;
+    d.showModal(); $id('rc').focus();
+  }
+  function closeReset(){
+    if(resetBusy) return;
+    const d=$id('reset-dlg');
+    if(d && d.open) d.close();
+    resetting=null;
+    if(resetFrom && resetFrom.isConnected) resetFrom.focus();
+  }
+  async function doReset(){
+    const who=resetting, f=$id('rc'), from=document.activeElement;
+    if(!who || resetBusy) return;
+    resetBusy=true;
+    try{ await api('/api/portal/admin/employees/'+encodeURIComponent(who.id)+'/reset-two-step',{method:'POST', body:{code:f.value}}); }
+    catch(e){
+      resetBusy=false;
+      if(e.handled) return;              // signed out / another account: that screen (the dialog went with it)
+      if(e.code==='wrong_code') f.value='';           // each code works once: the next try is a new one
+      App.fieldProblem(f, App.refusalText(e), from);
+      return;
+    }
+    resetBusy=false;
+    const d=$id('reset-dlg');
+    if(d && d.open) d.close();
+    resetting=null;
+    await employeeDetail(who.id);
+    App.focusHeading();
+    App.say('Two-step sign-in was reset for '+who.email+' - their sign-ins have ended, and they set it up again at their next sign-in.');
+  }
+
+  // --- the Activity list (6c Gate 1 Q2): what happened to employees' accounts
+  const HAPPENED={
+    two_step_set_up:'Set up two-step sign-in',
+    recovery_codes_renewed:'Made new recovery codes',
+    two_step_replaced:'Changed the authenticator app',
+    reset_two_step:'Two-step sign-in reset',
+    sign_in_tries_used_up:'A sign-in ended after too many wrong codes',
+    step_up_refused:'A wrong code when changing two-step sign-in',
+    new_app_tries_used_up:"A new app's key ended after too many wrong codes",
+    two_step_locked:'Codes not checked for a while after too many wrong codes',
+  };
+  function happened(r){
+    const d=(r.detail && typeof r.detail==='object') ? r.detail : {};
+    if(r.action==='recovery_code_used'){
+      return (d.at==='replace' ? 'Used a recovery code to begin changing the authenticator app'
+                               : 'Signed in with a recovery code')
+        +(Number.isInteger(d.left) ? ' - '+d.left+' left' : '');
+    }
+    let text=HAPPENED[r.action]||String(r.action);
+    if(r.action==='reset_two_step' && Number.isInteger(d.sessions_ended)){
+      text+=' - '+d.sessions_ended+' sign-in'+(d.sessions_ended===1?'':'s')+' ended';
+    }
+    if(r.action==='two_step_locked' && typeof d.until==='string' && !isNaN(Date.parse(d.until))){
+      const sameDay=App.day(d.until)===App.day(r.at);
+      text+=' - until '+(sameDay ? App.clock(d.until) : App.when(d.until));
+    }
+    return text;
+  }
+  // who did it: the employee themself, or (a reset) the administrator
+  const by=(r)=>r.actor_email && String(r.actor_email).toLowerCase()!==String(r.subject_email||'').toLowerCase()
+    ? r.actor_email : 'the employee';
+  async function activity(){
+    let rows; try{ rows=await api('/api/portal/admin/activity'); }
+    catch(e){
+      if(e.handled) return false;        // signed out (or another account): that screen says so
+      $id('admbody').innerHTML = `
+        <div class="card">
+          <h2>The activity could not be loaded</h2>
+          <p>${App.esc(e.message)}</p>
+          <button class="primary" data-n="${NONCE}" data-act="Adm.retryActivity">Try again</button>
+        </div>`;
+      App.focusHeading(); App.say(e.message,'alert');
+      return false;
+    }
+    $id('admbody').innerHTML = `
+      <div class="card">
+        <h2>Activity</h2>
+        <p class="muted small">What happened to employees' accounts - two-step sign-in set up, changed or reset, recovery codes used, codes not checked after too many wrong ones. The newest ${rows.length>=200?'200':'entries'} first.</p>
+        ${rows.length ? `<table><thead><tr><th>When</th><th>Account</th><th>What happened</th><th>By</th></tr></thead><tbody>
+          ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td>${App.esc(r.subject_email)}</td><td>${App.esc(happened(r))}</td><td>${App.esc(by(r))}</td></tr>`).join('')}
+          </tbody></table>` : `<p class="muted">Nothing has happened to employees' accounts yet.</p>`}
+      </div>`;
+  }
+  // "Try again": the button goes with the card - the focus to the new heading
+  async function retryActivity(){ await home('activity'); App.focusHeading(); }
 
   async function assign(id){
     const key=$id('asgMod').value;
@@ -1730,7 +1888,8 @@ const Adm = (() => {
     }catch(e){ App.fail(e); }
   }
 
-  return { authScreen, doLogin, home, overview, retry, sync, employees, employeeDetail,
+  return { authScreen, doLogin, home, tab, overview, retry, sync, employees, employeeDetail,
+           askReset, closeReset, doReset, activity, retryActivity,
            assign, policies, createPolicy, uploadPolicy, deactivatePolicy,
            modules, createModule, deactivateModule, ticketing, saveTicketConfig,
            testTicket, settings, saveSettings, testSettings };
