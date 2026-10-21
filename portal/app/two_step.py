@@ -91,6 +91,15 @@ def replace_by_recovery_code_notice(user: m.PortalUser, session: m.PortalSession
                                     "then the old one keeps working")])
 
 
+def reset_notice(user: m.PortalUser, by: str) -> mailer.Mail:
+    """Tells an employee that their two-step sign-in was reset, and by whom."""
+    return templates.security_notice(
+        user.email, headline="Two-step sign-in was reset for your account",
+        facts=[("Reset by", by),
+               ("What happens now", "every sign-in of your account has ended; at your next "
+                                    "sign-in you set it up again")])
+
+
 def notify(*mails: mailer.Mail | None) -> None:
     """Queue security notices (None: nothing to say). Call it once the
     request has COMMITTED what they report - nothing is mailed for a change

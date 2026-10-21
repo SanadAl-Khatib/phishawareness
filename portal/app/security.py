@@ -430,6 +430,15 @@ def _end(db: Session, session_id: str, code: str) -> None:
                     session_id, code, getattr(exc, "detail", type(exc).__name__))
 
 
+def admin_session_ended(db: Session, row: m.PortalSession, code: str,
+                        where: dict | None = None) -> SessionEnded:
+    """PhishAwareness says the administrator's session there has ended (it
+    answered a request made with it - 6c's step-up): it ends here too, in its
+    own short write; returns the 401 for the caller to raise."""
+    _end(db, row.id, code)
+    return SessionEnded(code, where)
+
+
 def _unanswered(last, now) -> None:
     """PhishAwareness gave no answer: carry on until TRUST_UNREACHABLE after
     the last good one, then 503 (fail closed - the session is kept for when
@@ -558,3 +567,15 @@ def current_org_admin(admin: dict = Depends(current_admin)) -> dict:
     if admin.get("role") not in _ORG_ADMIN_ROLES:
         raise HTTPException(403, "organisation administrators only")
     return admin
+
+
+def acting_org_admin(request: Request, db: Session = Depends(get_db)
+                     ) -> tuple[m.PortalSession, dict]:
+    """(session, who) for a change only an organisation administrator may
+    make and PhishAwareness must vouch for (6c: an employee's two-step reset
+    - the session carries the token PhishAwareness is asked with). Re-checked,
+    counting as activity; an operator gets 403 (P3)."""
+    row, who = _admin(request, db, touch=True)
+    if who.get("role") not in _ORG_ADMIN_ROLES:
+        raise HTTPException(403, "organisation administrators only")
+    return row, who

@@ -27,7 +27,8 @@ from sqlalchemy.orm import Session
 from app import models as m
 from app import pa_client as pa
 from app import remediation as rem
-from app import sessions, ticket
+from app import sessions, ticket, two_step
+from app.accounts import mfa
 from app.config import settings
 from app.crypto import CryptoError
 from app.db import get_db
@@ -35,8 +36,12 @@ from app.outbound import HostNotAllowed, check_webhook_url
 from app.sanitize import safe_video_embed, sanitize_html
 from app.security import (
     BUSY,
+    UNREACHABLE,
+    StepRefused,
+    acting_org_admin,
     admin_access,
     admin_session,
+    admin_session_ended,
     admin_view,
     check_tab,
     clear_session_cookies,
@@ -285,7 +290,10 @@ def overview(admin=Depends(current_admin), db: Session = Depends(get_db)):
 
 
 # --- employees ----------------------------------------------------------
-def _user_row(db, u) -> dict:
+def _user_row(db, u, two_step: bool | None = None) -> dict:
+    """An employee as the admin pages show them. `two_step`: whether they
+    have an authenticator (6c) - a list asks once for all (mfa.set_up_ids),
+    one employee is asked here."""
     outstanding = rem.outstanding_assignments(db, u)
     return {
         "id": u.id, "email": u.email, "full_name": u.full_name,
@@ -298,13 +306,15 @@ def _user_row(db, u) -> dict:
         "outstanding": len(outstanding),
         "onboarded": u.onboarded_at is not None,
         "last_synced_at": u.last_synced_at.isoformat() if u.last_synced_at else None,
+        "two_step": mfa.is_set_up(db, u.id) if two_step is None else two_step,
     }
 
 
 @router.get("/employees")
 def list_employees(admin=Depends(current_admin), db: Session = Depends(get_db)):
-    return [_user_row(db, u) for u in
-            db.query(m.PortalUser).order_by(m.PortalUser.created_at.desc()).all()]
+    users = db.query(m.PortalUser).order_by(m.PortalUser.created_at.desc()).all()
+    set_up = mfa.set_up_ids(db, [u.id for u in users])
+    return [_user_row(db, u, two_step=u.id in set_up) for u in users]
 
 
 @router.get("/employees/{user_id}")
@@ -350,6 +360,67 @@ def assign_module(user_id: str, body: AssignIn, admin=Depends(current_admin),
         u.status = m.STATUS_REMEDIATION
     db.commit()
     return _user_row(db, u)
+
+
+# --- an employee's two-step sign-in (6c step 5; Phase 6 Gate 1 Q6, 6c Gate 1 Q2) ---
+NOT_YOURSELF = ("This is your own address - your two-step sign-in is reset by another "
+                "administrator, never by yourself.")
+ACTIVITY_LIMIT = 200
+
+
+class TwoStepResetIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/employees/{user_id}/reset-two-step")
+def reset_two_step(user_id: str, body: TwoStepResetIn, request: Request,
+                   acting=Depends(acting_org_admin), db: Session = Depends(get_db)):
+    """An organisation administrator resets an employee's two-step sign-in:
+    the authenticator and every recovery code go, every sign-in of the
+    employee ends, and they set it up again at their next sign-in. First the
+    administrator's OWN code - checked by PhishAwareness on the admin's account
+    (P2: the portal keeps no copy of an admin's key). An operator may not, and
+    nobody resets an account with their own address (P3). On the record, the
+    administrator as the actor, and told to the employee."""
+    row, who = acting
+    u = db.get(m.PortalUser, user_id)
+    if u is None:
+        raise HTTPException(404, "user not found")
+    if u.email.strip().lower() == (who.get("email") or "").strip().lower():
+        raise HTTPException(403, NOT_YOURSELF)
+    conn = pa.resolve_conn(db)
+    try:
+        pa.portal_step_up(conn.base_url, row.backend_token, body.code, u.email, conn.verify_tls)
+    except pa.PAStepRefused as refused:
+        extra = {"until": refused.until} if refused.until else {}
+        raise StepRefused(refused.status, refused.detail or "The code was refused.", refused.code,
+                          headers={"Retry-After": refused.retry_after} if refused.retry_after
+                          else None, **extra) from None
+    except pa.PASessionEnded as ended:
+        raise admin_session_ended(db, row, ended.code, ended.where) from None
+    except pa.PAUnavailable:
+        raise HTTPException(503, UNREACHABLE, headers={"Retry-After": "30"}) from None
+    with short_wait(db):
+        had = mfa.reset(db, u.id)
+        ended = sessions.revoke_all(db, sessions.EMPLOYEE, u.id, sessions.ACCESS_CHANGED)
+        two_step.record(db, u, "reset_two_step", actor_id=who.get("id"),
+                        actor_email=who.get("email"), ip=client_ip(request), session_id=row.id,
+                        had_two_step=had, sessions_ended=ended)
+    db.commit()
+    two_step.notify(two_step.reset_notice(u, who.get("email") or "an administrator"))
+    return {"id": u.id, "email": u.email, "two_step": False}
+
+
+@router.get("/activity")
+def activity(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
+    """What happened to employees' accounts - read-only, for organisation
+    administrators: the newest ACTIVITY_LIMIT entries of portal_audit_log
+    (resets, locks, recovery codes used, new authenticators)."""
+    rows = (db.query(m.PortalAuditLog)
+            .order_by(m.PortalAuditLog.at.desc(), m.PortalAuditLog.id.desc())
+            .limit(ACTIVITY_LIMIT).all())
+    return [{"at": as_utc(r.at).isoformat(), "action": r.action, "actor_email": r.actor_email,
+             "subject_email": r.subject_email, "detail": r.detail} for r in rows]
 
 
 @router.post("/sync")

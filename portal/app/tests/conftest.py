@@ -56,6 +56,8 @@ class FakePA:
         self.codes = []                              # the second step each sign-in carried
         self.refuse = None                           # an exception the next sign-ins get
         self.last_token = None
+        self.step_ups = []                           # (token, code, employee) of each step-up asked
+        self.step_up_refusal = None                  # an exception the next step-ups get (6c)
 
     def _new(self, email, full_name, department, job_title):
         return {"employee_id": "pa-" + email, "email": email,
@@ -133,6 +135,17 @@ class FakePA:
             raise pa.PASessionEnded(code, where)
         return dict(self.sessions[token])
 
+    def portal_step_up(self, base, token, code, employee, verify=True):
+        """The backend's step-up for its admin (6c): "123456" is the admin's
+        code here; any other is wrong."""
+        self.step_ups.append((token, code, employee))
+        if self.step_up_refusal is not None:
+            raise self.step_up_refusal
+        if token in self.ended or token not in self.sessions:
+            raise pa.PASessionEnded(self.ended.get(token, ("signed_out", None))[0])
+        if code != "123456":
+            raise pa.PAStepRefused(403, "wrong_code", "That code is not right.")
+
     def portal_logout(self, base, token, verify=True):
         if not self.reachable:
             raise pa.PAUnavailable("PhishAwareness is unavailable")
@@ -209,7 +222,7 @@ def fake_pa(monkeypatch):
     fp = FakePA()
     for name in ("get_by_email", "set_risk_floor",
                  "set_inperson_flag", "list_signals", "test_connection",
-                 "login_verify", "portal_session", "portal_logout"):
+                 "login_verify", "portal_session", "portal_logout", "portal_step_up"):
         monkeypatch.setattr(pa, name, getattr(fp, name))
     return fp
 

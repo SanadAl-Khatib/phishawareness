@@ -265,6 +265,56 @@ def portal_logout(base_url: str, token: str, verify_tls=True) -> None:
         raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
 
 
+class PAStepRefused(PAError):
+    """PhishAwareness refused an administrator's own code (6c step-up): 403
+    `code` "wrong_code", or 429 "locked" - `retry_after` (seconds, as text)
+    and `until`. Passed on to the admin as it came."""
+
+    def __init__(self, status: int, code: str, detail: str, *, retry_after: str | None = None,
+                 until: str | None = None):
+        super().__init__("the code was refused", status=status, detail=detail)
+        self.code = code
+        self.retry_after = retry_after
+        self.until = until
+
+
+STEP_UP_TIMEOUT = 10.0
+
+
+def portal_step_up(base_url: str, token: str, code: str, employee: str | None,
+                   verify_tls=True) -> None:
+    """Ask PhishAwareness whether `code` is the administrator's own, now -
+    before the admin changes an employee's two-step sign-in (6c: a reset):
+    POST /api/v1/auth/portal-session/step-up with that admin's portal session
+    token. It is checked there, on the admin's account (the portal has no
+    copy of an admin's key), and used up. Raises PAStepRefused (403 / 429,
+    as it came), PASessionEnded (the session there has ended), PAUnavailable
+    (no usable answer). Neither the token nor the code is logged."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/step-up"
+    try:
+        r = httpx.post(url, json={"code": code, "at": "reset_two_step", "employee": employee},
+                       headers={"Authorization": f"Bearer {token}"}, timeout=STEP_UP_TIMEOUT,
+                       verify=verify_tls)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        log.warning("admin step-up: PhishAwareness unreachable at %s: %s", url, type(e).__name__)
+        raise PAUnavailable("PhishAwareness is unavailable") from None
+    try:
+        body = r.json()
+    except ValueError:
+        body = None
+    if r.status_code == 401:
+        body = body if isinstance(body, dict) else {}
+        raise PASessionEnded(body.get("code") if isinstance(body.get("code"), str) else "signed_out",
+                             body.get("where") if isinstance(body.get("where"), dict) else None)
+    if r.status_code in (403, 429) and isinstance(body, dict) and isinstance(body.get("code"), str):
+        until = body.get("until") if isinstance(body.get("until"), str) else None
+        raise PAStepRefused(r.status_code, body["code"], str(body.get("detail") or ""),
+                            retry_after=r.headers.get("Retry-After"), until=until)
+    if r.status_code != 200 or not (isinstance(body, dict) and body.get("status") == "ok"):
+        log.warning("admin step-up: PhishAwareness at %s answered HTTP %s", url, r.status_code)
+        raise PAUnavailable("PhishAwareness is unavailable", status=r.status_code)
+
+
 def _req(conn: PAConn, method: str, path: str, **kw):
     if not (conn.token and conn.tenant_id):
         raise PAError("PhishAwareness connection is not configured "
