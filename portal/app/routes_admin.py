@@ -36,7 +36,6 @@ from app.outbound import HostNotAllowed, check_webhook_url
 from app.sanitize import safe_video_embed, sanitize_html
 from app.security import (
     BUSY,
-    UNREACHABLE,
     StepRefused,
     acting_org_admin,
     admin_access,
@@ -98,6 +97,14 @@ SET_UP_FIRST = ("This account has not set up two-step sign-in yet. Sign in to th
 UNAVAILABLE = "PhishAwareness is unavailable - try again shortly, with a new code."
 BUSY_NEW_CODE = ("The server is busy - try again in a moment, with a new code: the one you typed has "
                  "been used.")
+# the same for the reset of an employee's two-step sign-in: PhishAwareness may
+# have used the admin's code before its answer was lost (no answer, busy), or
+# did use it and the database here was busy - typed again it is a replay,
+# counted as a wrong code on the admin's own account (review S2 / FX4)
+RESET_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was reset. Try again in a moment with a new "
+                     "code - the one you typed may have been used.")
+RESET_BUSY = ("The server is busy, so nothing was reset. Try again in a moment with a new code - the one "
+              "you typed has been used.")
 _REFUSED = {"role": "this PhishAwareness account is not an admin/operator",
             "no_organisation": "this PhishAwareness account has no organisation",
             "other_organisation": "this PhishAwareness account belongs to a different "
@@ -403,16 +410,21 @@ def reset_two_step(user_id: str, body: TwoStepResetIn, request: Request,
     except pa.PASessionEnded as ended:
         raise admin_session_ended(db, row, ended.code, ended.where) from None
     except pa.PAUnavailable:
-        raise HTTPException(503, UNREACHABLE, headers={"Retry-After": "30"}) from None
-    with short_wait(db):
-        u = db.get(m.PortalUser, user_id)           # read again: the answer took a while
-        if u is None:
-            raise HTTPException(404, "user not found")
-        had = mfa.reset(db, u.id)
-        ended = sessions.revoke_all(db, sessions.EMPLOYEE, u.id, sessions.ACCESS_CHANGED)
-        two_step.record(db, u, "reset_two_step", actor_id=who.get("id"),
-                        actor_email=who.get("email"), ip=client_ip(request), session_id=row.id,
-                        had_two_step=had, sessions_ended=ended)
+        raise HTTPException(503, RESET_UNAVAILABLE, headers={"Retry-After": "30"}) from None
+    try:
+        with short_wait(db):
+            u = db.get(m.PortalUser, user_id)           # read again: the answer took a while
+            if u is None:
+                raise HTTPException(404, "user not found")
+            had = mfa.reset(db, u.id)
+            ended = sessions.revoke_all(db, sessions.EMPLOYEE, u.id, sessions.ACCESS_CHANGED)
+            two_step.record(db, u, "reset_two_step", actor_id=who.get("id"),
+                            actor_email=who.get("email"), ip=client_ip(request), session_id=row.id,
+                            had_two_step=had, sessions_ended=ended)
+    except HTTPException as exc:
+        if exc.status_code == 503:                  # busy: the code was used at PhishAwareness (FX4)
+            raise HTTPException(503, RESET_BUSY, headers=exc.headers) from None
+        raise
     db.commit()
     two_step.notify(two_step.reset_notice(u, who.get("email") or "an administrator"))
     return {"id": u.id, "email": u.email, "two_step": False}

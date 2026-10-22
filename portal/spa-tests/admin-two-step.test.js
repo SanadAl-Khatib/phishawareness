@@ -4,7 +4,7 @@
 // PhishAwareness checks (P2) - in a native <dialog> (P7), and the read-only
 // Activity list of what happened to employees' accounts.
 import {
-  loadPortal, portalServer, pressEscape, region, session, signedOut, unloadPortal, wait,
+  NETWORK, loadPortal, portalServer, pressEscape, region, session, signedOut, unloadPortal, wait,
 } from "./harness.js";
 
 const T0 = Date.parse("2026-10-10T09:00:00Z");
@@ -199,6 +199,29 @@ describe("resetting an employee's two-step sign-in", () => {
     await submitReset("123456");
     expect(document.getElementById("reset-err").textContent).toBe(own);
     expect(code().value).toBe("123456");
+  });
+
+  // PhishAwareness may have used the code before the answer was lost (review
+  // S2 / FX4): the same code again would be a replay, counted as a wrong one
+  // on the administrator's own account - the field is emptied for a new one.
+  test("busy or PhishAwareness not answering: the server's sentence, the field emptied for a new code", async () => {
+    const busy = "PhishAwareness did not answer, so nothing was reset. Try again in a moment with a new code - "
+      + "the one you typed may have been used.";
+    await detail(BOSS, { [RESET]: { status: 503, body: { detail: busy } } });
+    await tap("Reset two-step sign-in");
+    await submitReset("123456");
+    expect(document.getElementById("reset-err").textContent).toBe(busy);
+    expect(code().value).toBe("");
+    expect(dlg().open).toBe(true);
+  });
+
+  test("no answer from the portal at all: a new code is asked for, the field emptied", async () => {
+    await detail(BOSS, { [RESET]: NETWORK });
+    await tap("Reset two-step sign-in");
+    await submitReset("123456");
+    expect(document.getElementById("reset-err").textContent).toBe("The portal did not answer - try again with a "
+      + "new code: the one you typed may have been used.");
+    expect(code().value).toBe("");
   });
 
   test("a refusal said twice is announced twice: the region is emptied first", async () => {

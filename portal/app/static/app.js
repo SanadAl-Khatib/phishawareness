@@ -1623,6 +1623,7 @@ const Adm = (() => {
   // <dialog> (P7): the portal's "Still there?" is one too, and a later
   // showModal sits above it.
   let shownEmp=null, resetting=null, resetBusy=false, resetFrom=null;
+  const RESET_NO_ANSWER='The portal did not answer - try again with a new code: the one you typed may have been used.';
   const sameAddress=(a)=>String(a||'').trim().toLowerCase()===String((App.state.admin||{}).email||'').trim().toLowerCase();
   const mayReset=(u)=>canConfigure() && !!u.two_step && !sameAddress(u.email);
   function resetDialog(){
@@ -1670,8 +1671,13 @@ const Adm = (() => {
     catch(e){
       resetBusy=false;
       if(e.handled) return;              // signed out / another account: that screen (the dialog went with it)
-      if(e.code==='wrong_code') f.value='';           // each code works once: the next try is a new one
-      App.fieldProblem(f, App.refusalText(e), from);
+      // each code works once: the next try is a new one - after a wrong
+      // code, and after a 503 or no answer too: PhishAwareness may have used
+      // it before the answer was lost, and the same code again would be a
+      // replay, counted as a wrong one on the admin's own account (S2 / FX4)
+      const spent = e.code==='wrong_code' || e.status===503 || !e.status;
+      if(spent) f.value='';
+      App.fieldProblem(f, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
       return;
     }
     resetBusy=false;

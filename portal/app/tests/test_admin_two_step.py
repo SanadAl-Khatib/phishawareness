@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 import app.db as dbm
 from app import models as m
 from app import pa_client as pa
+from app import security
 from app.config import settings
 from app.mail import mailer, outbox
 from app.main import app
@@ -36,6 +37,11 @@ ADMIN = "boss@acme.test"
 EVIL = "https://evil.example.test"
 EMPLOYEES = "/api/portal/admin/employees"
 ACTIVITY = "/api/portal/admin/activity"
+# the reset after PhishAwareness may have used the code (review S2 / FX4)
+RESET_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was reset. Try again in a moment with a new "
+                     "code - the one you typed may have been used.")
+RESET_BUSY = ("The server is busy, so nothing was reset. Try again in a moment with a new code - the one "
+              "you typed has been used.")
 
 
 @pytest.fixture(autouse=True)
@@ -131,7 +137,54 @@ def test_phishawareness_unreachable_changes_nothing(client, fake_pa):
     fake_pa.step_up_refusal = pa.PAUnavailable("PhishAwareness is unavailable")
     r = _reset(client, h, uid)
     assert r.status_code == 503 and r.headers.get("Retry-After")
+    # PhishAwareness may have used the code before its answer was lost: typed
+    # again it would be a replay - a wrong code on the admin's own account
+    # (review S2 / FX4): the next try takes a new one
+    assert r.json() == {"detail": RESET_UNAVAILABLE}
     assert _two_step_rows(uid) == (1, 0)
+
+
+def test_a_busy_database_after_phishawareness_took_the_code_asks_for_a_new_one(
+        client, fake_pa, file_db, monkeypatch):
+    """Review S2 / FX4: PhishAwareness said yes - the code is used there - and the
+    portal's database was busy: nothing reset, and "try again in a moment" invited
+    the same code, a replay counted as a wrong one on the admin's account."""
+    uid = make_employee(fake_pa, ANN)
+    h = _admin(client, fake_pa)
+    monkeypatch.setattr(security, "SIGN_IN_WAIT_MS", 200)
+    holder, step_up = file_db.connect(), pa.portal_step_up
+
+    def taken_then_busy(*args, **kwargs):
+        out = step_up(*args, **kwargs)
+        holder.exec_driver_sql("BEGIN IMMEDIATE")
+        return out
+    monkeypatch.setattr(pa, "portal_step_up", taken_then_busy)
+    try:
+        r = _reset(client, h, uid)
+    finally:
+        holder.rollback()
+        holder.close()
+    assert r.status_code == 503 and r.headers.get("Retry-After")
+    assert r.json() == {"detail": RESET_BUSY}
+    assert len(fake_pa.step_ups) == 1
+    assert _two_step_rows(uid) == (1, 0)
+
+
+def test_an_employee_gone_meanwhile_is_still_a_404(client, fake_pa, monkeypatch):
+    """The 503 above is the busy database's only: what else the reset refuses
+    after PhishAwareness answered stays as it was."""
+    uid = make_employee(fake_pa, ANN)
+    h = _admin(client, fake_pa)
+    step_up = pa.portal_step_up
+
+    def answered_then_gone(*args, **kwargs):
+        out = step_up(*args, **kwargs)
+        with dbm.SessionLocal() as db:
+            db.delete(db.get(m.PortalUser, uid))
+            db.commit()
+        return out
+    monkeypatch.setattr(pa, "portal_step_up", answered_then_gone)
+    assert _reset(client, h, uid).status_code == 404
 
 
 def test_an_admin_session_ended_there_is_ended_here(client, fake_pa):
