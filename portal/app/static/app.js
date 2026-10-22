@@ -16,6 +16,13 @@ const App = (() => {
 
   function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g,c=>(
     {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  // A value the page puts into a class name: one the style sheet knows, or
+  // none (6c review FX6 / S6) - a risk band is stored as PhishAwareness sent
+  // it; escaped, an unknown one could still add any class of this page.
+  const BANDS=['Low','Moderate','High','Critical'];
+  const STATUSES=['onboarding','active','remediation','flagged','departed'];
+  const bandClass=(b)=>BANDS.includes(b) ? b : '';
+  const statusClass=(s)=>STATUSES.includes(s) ? s : '';
 
   // The toast is a persistent live region too: it only fades (display:none would
   // take it out of the accessibility tree) and, like say(), gets its text a
@@ -534,7 +541,7 @@ const App = (() => {
     if(Emp.takeLink()){ Emp.linkPage(); } else if(Emp.unfinished()){ Emp.resume(); } else { landing(); }
   }
 
-  return { state, api, cookie, fail, esc, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
+  return { state, api, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
            clock, fieldProblem, refusalText, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch };
 })();
@@ -1049,8 +1056,8 @@ const Emp = (() => {
       <h2>My training dashboard</h2>
       ${statusBanner(me)}
       <div class="row" style="gap:14px;margin-bottom:8px">
-        <div class="stat grow"><div class="l">Status</div><div class="n" style="font-size:1.2rem"><span class="badge status ${me.status}">${me.status}</span></div></div>
-        <div class="stat grow"><div class="l">Current risk (PhishAwareness)</div><div class="n" style="font-size:1.2rem"><span class="badge ${me.risk.band}">${me.risk.band}</span> <span class="muted small">HRS ${me.risk.hrs}</span></div></div>
+        <div class="stat grow"><div class="l">Status</div><div class="n" style="font-size:1.2rem"><span class="badge status ${App.statusClass(me.status)}">${App.esc(me.status)}</span></div></div>
+        <div class="stat grow"><div class="l">Current risk (PhishAwareness)</div><div class="n" style="font-size:1.2rem"><span class="badge ${App.bandClass(me.risk.band)}">${App.esc(me.risk.band)}</span> <span class="muted small">HRS ${App.esc(me.risk.hrs)}</span></div></div>
         <div class="stat grow"><div class="l">Outstanding</div><div class="n">${me.outstanding_count}</div></div>
       </div>
       <div class="tabs" role="group" aria-label="Your pages">
@@ -1528,7 +1535,7 @@ const Adm = (() => {
           ${o.pending_escalations.map(p=>App.esc(p.email)).join(', ')}</p>`:''}
         <h3>Flagged for in-person awareness</h3>
         ${(o.flagged||[]).length? `<table><thead><tr><th>Name</th><th>Email</th><th>Band</th><th>Since</th></tr></thead><tbody>
-          ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${App.esc(f.band)}">${App.esc(f.band)}</span></td><td class="small muted">${f.elevated_since?App.day(f.elevated_since):'-'}</td></tr>`).join('')}
+          ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${App.bandClass(f.band)}">${App.esc(f.band)}</span></td><td class="small muted">${f.elevated_since?App.day(f.elevated_since):'-'}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">None - no one is stuck elevated. </p>`}
       </div>
       <div class="card">
@@ -1570,8 +1577,8 @@ const Adm = (() => {
       ${rows.length? `<table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th>Two-step sign-in</th><th></th></tr></thead><tbody>
         ${rows.map(u=>`<tr>
           <td><b>${App.esc(u.full_name)}</b><div class="small muted">${App.esc(u.email)} - ${App.esc(u.department)}</div></td>
-          <td><span class="badge status ${u.status}">${u.status}</span></td>
-          <td><span class="badge ${u.band}">${u.band}</span> <span class="small muted">${u.hrs}</span></td>
+          <td><span class="badge status ${App.statusClass(u.status)}">${App.esc(u.status)}</span></td>
+          <td><span class="badge ${App.bandClass(u.band)}">${App.esc(u.band)}</span> <span class="small muted">${App.esc(u.hrs)}</span></td>
           <td>${u.outstanding}</td>
           <td>${u.needs_inperson?'<span class="badge Critical">yes</span>':'<span class="muted">-</span>'}</td>
           <td>${u.two_step?'Set up':'Not set up'}</td>
@@ -1589,10 +1596,10 @@ const Adm = (() => {
     body.innerHTML = `
       <p><a data-n="${NONCE}" data-act="Adm.employees"><- All employees</a></p>
       <div class="card">
-        <div class="row between"><h2>${App.esc(u.full_name)}</h2><span class="badge status ${u.status}">${u.status}</span></div>
+        <div class="row between"><h2>${App.esc(u.full_name)}</h2><span class="badge status ${App.statusClass(u.status)}">${App.esc(u.status)}</span></div>
         <p class="muted">${App.esc(u.email)} - ${App.esc(u.job_title)} - ${App.esc(u.department)}</p>
         <div class="row">
-          <div class="stat grow"><div class="l">Risk</div><div class="n" style="font-size:1.1rem"><span class="badge ${u.band}">${u.band}</span> ${u.hrs}</div></div>
+          <div class="stat grow"><div class="l">Risk</div><div class="n" style="font-size:1.1rem"><span class="badge ${App.bandClass(u.band)}">${App.esc(u.band)}</span> ${App.esc(u.hrs)}</div></div>
           <div class="stat grow"><div class="l">Campaigns scored</div><div class="n">${u.campaigns_scored}</div></div>
           <div class="stat grow"><div class="l">Onboarded</div><div class="n" style="font-size:1.1rem">${u.onboarded?'Yes':'No'}</div></div>
           <div class="stat grow"><div class="l">In-person flag</div><div class="n" style="font-size:1.1rem">${u.needs_inperson?'<span style="color:var(--critical)">Raised</span>':'-'}</div></div>
@@ -1608,7 +1615,7 @@ const Adm = (() => {
       <div class="card">
         <h3>Training record</h3>
         ${(u.assignments||[]).length? `<table><thead><tr><th>Module</th><th>Reason</th><th>Status</th><th>Best</th></tr></thead><tbody>
-          ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${App.esc(a.reason)}</td><td>${a.status}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
+          ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${App.esc(a.reason)}</td><td>${App.esc(a.status)}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No assignments.</p>`}
       </div>`;
   }
