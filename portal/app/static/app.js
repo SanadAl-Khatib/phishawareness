@@ -1596,9 +1596,11 @@ const Adm = (() => {
     </div>`;
   }
 
+  // true: shown; false: not loaded (said); null: signed out, or another
+  // account - that screen is up (6c review C5: the reset needs to know)
   async function employeeDetail(id){
     let u, mods; try{ [u,mods]=await Promise.all([api('/api/portal/admin/employees/'+id), api('/api/portal/admin/modules')]); }
-    catch(e){ App.fail(e); return; }
+    catch(e){ App.fail(e); return e.handled ? null : false; }
     shownEmp=u;
     const body=$id('admbody');
     body.innerHTML = `
@@ -1626,6 +1628,7 @@ const Adm = (() => {
           ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${App.esc(a.reason)}</td><td>${App.esc(a.status)}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No assignments.</p>`}
       </div>`;
+    return true;
   }
 
   // --- an employee's lost two-step sign-in (6c step 5b's API; Phase 6 Gate 1 Q6)
@@ -1705,7 +1708,16 @@ const Adm = (() => {
     const d=$id('reset-dlg');
     if(d && d.open) d.close();
     resetting=null;
-    await employeeDetail(who.id);
+    // the page read again (6c review C5): signed out meanwhile - that screen
+    // says so, nothing is said over it; not read - the page says what is now
+    // true itself, and the reset button goes (no second reset of the same)
+    const read=await employeeDetail(who.id);
+    if(read===null) return;
+    if(!read){
+      who.two_step=false;
+      const now=$id('emp-two-step'); if(now) now.textContent='Not set up';
+      const again=$id('emp-reset'); if(again) again.remove();
+    }
     App.focusHeading();
     App.say('Two-step sign-in was reset for '+who.email+' - their sign-ins have ended, and they set it up again at their next sign-in.');
   }

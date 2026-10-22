@@ -169,6 +169,45 @@ describe("resetting an employee's two-step sign-in", () => {
       + "and they set it up again at their next sign-in.");
   });
 
+  // The reset was made - and the page read again after it did not come (6c
+  // review C5): it said success whatever that read did - over the signed-out
+  // screen too, and with "Set up" and the reset button left for a second one.
+  test("made, but the page not read again: it says Not set up, the button goes - and the success is said", async () => {
+    await detail(BOSS, { [RESET]: { body: { id: "e1", email: ANN.email, two_step: false } },
+                         [DETAIL]: [{ body: ANN }, { status: 503, body: { detail: "The server is busy - try again in a moment." } }] });
+    await tap("Reset two-step sign-in");
+    await submitReset("123456");
+    expect(dlg().open).toBe(false);
+    expect(document.getElementById("emp-two-step").textContent).toBe("Not set up");
+    expect(button("Reset two-step sign-in", document.getElementById("admbody"))).toBeUndefined();
+    expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
+    expect(region("say")).toBe("Two-step sign-in was reset for ann@example.test - their sign-ins have ended, "
+      + "and they set it up again at their next sign-in.");
+    page.Adm.askReset("e1");                                    // no second reset of the same
+    expect(dlg().open).toBe(false);
+  });
+
+  test("made, and the page read again: it shows what the server says - not the page's own guess", async () => {
+    // set up again at once (their next sign-in came first): the server's word stands
+    await detail(BOSS, { [RESET]: { body: { id: "e1", email: ANN.email, two_step: false } },
+                         [DETAIL]: [{ body: ANN }, { body: ANN }] });
+    await tap("Reset two-step sign-in");
+    await submitReset("123456");
+    expect(document.getElementById("emp-two-step").textContent).toBe("Set up");
+    expect(button("Reset two-step sign-in", document.getElementById("admbody"))).toBeDefined();
+  });
+
+  test("made, and the session ended before the page was read again: the signed-out screen, nothing said over it", async () => {
+    await detail(BOSS, { [RESET]: { body: { id: "e1", email: ANN.email, two_step: false } },
+                         [DETAIL]: [{ body: ANN }, signedOut("signed_out", "You were signed out.")],
+                         "POST /api/portal/admin/auth/logout": { status: 204 } });
+    await tap("Reset two-step sign-in");
+    await submitReset("123456");
+    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
+    expect(region("oops")).toBe("You were signed out.");
+    expect(region("say")).toBe("");
+  });
+
   test("a wrong code is said inside the dialog (the page behind it is inert) and emptied", async () => {
     await detail(BOSS, { [RESET]: { status: 403, body: { detail: WRONG, code: "wrong_code" } } });
     await tap("Reset two-step sign-in");
