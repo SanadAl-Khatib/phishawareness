@@ -152,11 +152,20 @@ code.key{background:var(--bg);border:1px solid var(--line);border-radius:6px;pad
 .key-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 ol.steps{padding-left:20px}
 ol.steps li{margin:8px 0}
-/* a list styled without bullets keeps role=list for every screen reader */
-ul.codes{list-style:none;padding:0;margin:12px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px}
+/* a list styled without bullets keeps role=list for every screen reader;
+   a code is never broken in two (it would be misread) and a column is as
+   wide as one - two at 520 px, one at 320 px (6c review FX12 / A2, 1.4.10) */
+ul.codes{list-style:none;padding:0;margin:12px 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(12em,1fr));gap:6px 18px}
+.codes code{white-space:nowrap}
 .step-links{display:flex;justify-content:center;gap:18px;margin-top:14px;flex-wrap:wrap}
 /* the reset dialog's own alert region (the page behind a modal is inert):
    always in the page, no space while empty - like #still-err */
 #reset-err{color:var(--bad)}
 #reset-err:empty{margin:0}
-#reset-dlg{max-width:480px}
+/* never wider than the screen: this max-width replaces the browser's own
+   limit for a modal dialog - and an address is one word no line breaks, so
+   it breaks anywhere (6c review FX12 / A1, 1.4.10 at 320 px) */
+#reset-dlg{max-width:min(480px,calc(100% - 2em))}
+#reset-dlg h2,#reset-dlg p{overflow-wrap:anywhere}
+/* the same for an address in the sign-in's lines and the Activity list */
+.addr{overflow-wrap:anywhere}

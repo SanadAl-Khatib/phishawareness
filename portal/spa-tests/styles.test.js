@@ -53,3 +53,22 @@ test("the QR code has a size of its own", () => {
   expect(rule(".qr")).toMatch(/width:\s*200px/);
   expect(rule(".qr")).toMatch(/height:\s*200px/);
 });
+
+// 6c review A1 + A2 (FX12; WCAG 1.4.10 - a 320 px wide screen needs no sideways
+// scroll): an address is one word no line breaks, and a recovery code broken
+// in two is misread.
+describe("at 320 px wide (6c review FX12)", () => {
+  test("the reset dialog is never wider than the screen - its own max-width replaced the browser's limit", () => {
+    expect(rule("#reset-dlg")).toMatch(/max-width:\s*min\(480px,\s*calc\(100% - 2em\)\)/);
+  });
+
+  test("a long address breaks anywhere rather than push its box past the screen", () => {
+    expect(rule("#reset-dlg h2,#reset-dlg p")).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(rule(".addr")).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+  test("a recovery code is never broken, and the columns are as wide as one - one column on a phone", () => {
+    expect(rule(".codes code")).toMatch(/white-space:\s*nowrap/);
+    expect(rule("ul.codes")).toMatch(/grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(12em,\s*1fr\)\)/);
+  });
+});

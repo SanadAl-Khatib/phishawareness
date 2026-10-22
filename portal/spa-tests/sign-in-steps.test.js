@@ -91,6 +91,7 @@ describe("the code step", () => {
     expect(field("cs").getAttribute("inputmode")).toBe("numeric");
     expect(page.App.state.empUser).toBeNull();            // nobody is signed in yet
     expect(region("say")).toBe("");                       // "Signing in..." is over
+    expect(field("cs-intro").classList.contains("addr")).toBe(true);   // breaks anywhere at 320 px (FX12)
   });
 
   test("sends the code with the proof of the sign-in this page began - not a newer one's", async () => {
@@ -253,6 +254,7 @@ describe("setting two-step sign-in up", () => {
     expect(document.querySelector("#view p").textContent).toBe(`Signing in as ${EMAIL}. Every account signs in `
       + "with its password and a code from an authenticator app - this account has none yet. Finish by 09:30 - "
       + "after that, sign in again with your password.");
+    expect(document.querySelector("#view p").classList.contains("addr")).toBe(true);   // FX12
     expect(document.body.textContent).toContain("desktop authenticator app");
     expect(document.body.textContent).toContain("If the app still has an Awareness Portal entry from an earlier try");
     expect(field("su-key").textContent).toBe("JBSW Y3DP EHPK 3PXP");
@@ -299,6 +301,7 @@ describe("setting two-step sign-in up", () => {
     expect(h2().textContent).toBe("Save your recovery codes");
     expect(document.activeElement).toBe(h2());
     expect(document.getElementById("who").textContent).toBe(EMAIL);     // signed in
+    expect(document.querySelector("#view h2 + p").classList.contains("addr")).toBe(true);   // FX12
     const list = document.querySelector("#view ul.codes");
     expect(list.getAttribute("aria-label")).toBe("Recovery codes");
     expect([...list.querySelectorAll("li")].map((li) => li.textContent)).toEqual(CODES);

@@ -691,7 +691,7 @@ const Emp = (() => {
     App.view().innerHTML = `
       <div class="card" style="max-width:440px;margin:6vh auto">
         <h2>Enter your code</h2>
-        <p id="cs-intro">Signing in as ${App.esc(step.email)}. ${recovery
+        <p id="cs-intro" class="addr">Signing in as ${App.esc(step.email)}. ${recovery
           ? 'Type one of your recovery codes instead of the code from your authenticator app.'
           : 'Open your authenticator app and type the 6-digit code it shows for Awareness Portal.'}</p>
         <form data-n="${NONCE}" data-submit="Emp.doCode" novalidate>
@@ -763,7 +763,7 @@ const Emp = (() => {
     App.view().innerHTML = `
       <div class="card" style="max-width:520px;margin:6vh auto">
         <h2>Set up two-step sign-in</h2>
-        <p>Signing in as ${App.esc(step.email)}. Every account signs in with its password and a code from an authenticator app - this account has none yet. ${App.esc(finishBy())}</p>
+        <p class="addr">Signing in as ${App.esc(step.email)}. Every account signs in with its password and a code from an authenticator app - this account has none yet. ${App.esc(finishBy())}</p>
         <div id="su-body"><p class="muted">Loading...</p></div>
         <p class="small center step-links"><button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.leave">Use another account</button></p>
       </div>`;
@@ -826,7 +826,7 @@ const Emp = (() => {
     App.view().innerHTML = `
       <div class="card" style="max-width:520px;margin:6vh auto">
         <h2>Save your recovery codes</h2>
-        <p>Two-step sign-in is set up for ${App.esc(d.user.email)}.</p>
+        <p class="addr">Two-step sign-in is set up for ${App.esc(d.user.email)}.</p>
         ${App.codesHtml(shown,'Emp')}
         <div class="spacer"></div>
         <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.codesSaved">I have saved them</button>
@@ -1732,7 +1732,7 @@ const Adm = (() => {
         <h2>Activity</h2>
         <p class="muted small">What happened to employees' accounts - two-step sign-in set up, changed or reset, recovery codes used, codes not checked after too many wrong ones. The newest ${rows.length>=200?'200':'entries'} first.</p>
         ${rows.length ? `<table><thead><tr><th>When</th><th>Account</th><th>What happened</th><th>By</th></tr></thead><tbody>
-          ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td>${App.esc(r.subject_email)}</td><td>${App.esc(happened(r))}</td><td>${App.esc(by(r))}</td></tr>`).join('')}
+          ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td class="addr">${App.esc(r.subject_email)}</td><td>${App.esc(happened(r))}</td><td class="addr">${App.esc(by(r))}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">Nothing has happened to employees' accounts yet.</p>`}
       </div>`;
   }

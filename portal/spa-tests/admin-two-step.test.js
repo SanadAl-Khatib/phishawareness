@@ -297,6 +297,9 @@ describe("the Activity list", () => {
     expect(cells[4][2]).toBe("Used a recovery code to begin changing the authenticator app - 6 left");
     // a lock that ends on another day than it began: the date too
     expect(cells[5][2]).toContain("until 10 October 2026");
+    // the addresses break anywhere at 320 px (6c review FX12 / A1)
+    const first = document.querySelector("#admbody tbody tr").children;
+    expect([...first].map((c) => c.classList.contains("addr"))).toEqual([false, true, false, true]);
   });
 
   test("nothing yet: says so", async () => {
