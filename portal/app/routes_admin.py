@@ -297,10 +297,11 @@ def overview(admin=Depends(current_admin), db: Session = Depends(get_db)):
 
 
 # --- employees ----------------------------------------------------------
-def _user_row(db, u, two_step: bool | None = None) -> dict:
-    """An employee as the admin pages show them. `two_step`: whether they
+def _user_row(db, u, has_two_step: bool | None = None) -> dict:
+    """An employee as the admin pages show them. `has_two_step`: whether they
     have an authenticator (6c) - a list asks once for all (mfa.set_up_ids),
-    one employee is asked here."""
+    one employee is asked here. (Not `two_step`: that is this module's
+    two_step module - review C7.)"""
     outstanding = rem.outstanding_assignments(db, u)
     return {
         "id": u.id, "email": u.email, "full_name": u.full_name,
@@ -313,7 +314,7 @@ def _user_row(db, u, two_step: bool | None = None) -> dict:
         "outstanding": len(outstanding),
         "onboarded": u.onboarded_at is not None,
         "last_synced_at": u.last_synced_at.isoformat() if u.last_synced_at else None,
-        "two_step": mfa.is_set_up(db, u.id) if two_step is None else two_step,
+        "two_step": mfa.is_set_up(db, u.id) if has_two_step is None else has_two_step,
     }
 
 
@@ -321,7 +322,7 @@ def _user_row(db, u, two_step: bool | None = None) -> dict:
 def list_employees(admin=Depends(current_admin), db: Session = Depends(get_db)):
     users = db.query(m.PortalUser).order_by(m.PortalUser.created_at.desc()).all()
     set_up = mfa.set_up_ids(db, [u.id for u in users])
-    return [_user_row(db, u, two_step=u.id in set_up) for u in users]
+    return [_user_row(db, u, has_two_step=u.id in set_up) for u in users]
 
 
 @router.get("/employees/{user_id}")

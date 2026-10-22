@@ -207,6 +207,17 @@ def test_the_list_and_the_detail_say_who_has_two_step_set_up(client, fake_pa):
     assert client.get(f"{EMPLOYEES}/{bo}", headers=h).json()["two_step"] is False
 
 
+def test_the_employee_row_does_not_shadow_the_two_step_module():
+    """Review C7: `_user_row(..., two_step=...)` hid routes_admin's own `two_step`
+    module inside it - a later two_step.record() there would have called a bool."""
+    import inspect
+
+    from app import routes_admin, two_step
+    assert routes_admin.two_step is two_step
+    params = inspect.signature(routes_admin._user_row).parameters
+    assert "two_step" not in params and "has_two_step" in params
+
+
 def test_the_activity_list_is_for_org_admins_newest_first(client, fake_pa):
     uid = make_employee(fake_pa, ANN)
     h = _admin(client, fake_pa)
