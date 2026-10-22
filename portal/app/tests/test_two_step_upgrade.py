@@ -33,14 +33,43 @@ def _ended(eng):
         return dict(c.execute(text("SELECT id, revoked_reason FROM portal_sessions")).all())
 
 
+def _columns(eng):
+    return {col["name"] for col in inspect(eng).get_columns("portal_sessions")}
+
+
+SIX_C_TABLES = ("portal_user_totp", "portal_recovery_codes", "portal_audit_log")
+# portal_sessions as the last build before 6c made it (950fa36: the 6a-2 table
+# plus pa_base_url, review SEC-L2), written out by hand: no mfa_failures - 6c
+# adds it (db._patch_schema)
+PRE_6C_SESSIONS = (
+    "CREATE TABLE portal_sessions (id VARCHAR(36) NOT NULL, kind VARCHAR(20) NOT NULL, "
+    "subject VARCHAR(64) NOT NULL, stage VARCHAR(20) NOT NULL, token_hash VARCHAR(64) NOT NULL, "
+    "created_at DATETIME NOT NULL, last_seen_at DATETIME NOT NULL, expires_at DATETIME NOT NULL, "
+    "ip VARCHAR(45), ua VARCHAR(300), ua_family VARCHAR(60), ip_prefix VARCHAR(50), "
+    "revoked_at DATETIME, revoked_reason VARCHAR(30), replaced_by VARCHAR(36), "
+    "email VARCHAR(200), role VARCHAR(30), tenant_id VARCHAR(36), backend_token TEXT, "
+    "backend_checked_at DATETIME, pa_base_url VARCHAR(500), PRIMARY KEY (id))",
+    "CREATE UNIQUE INDEX uq_portal_sessions_token_hash ON portal_sessions (token_hash)",
+    "CREATE INDEX ix_portal_sessions_kind_subject ON portal_sessions (kind, subject)",
+    "CREATE UNIQUE INDEX uq_portal_sessions_one_active ON portal_sessions (kind, subject) "
+    "WHERE stage = 'active' AND revoked_at IS NULL",
+)
+
+
 def _older_portal(tmp_path, monkeypatch, name="old.db"):
-    """A portal.db as the 6c step-3 build left it, minus the 6c tables."""
+    """A portal.db as the last build before 6c left it: no 6c tables, and
+    portal_sessions without the mfa_failures column; every other table as
+    today's models make it (6c changed none of them). Review PY8: this used to
+    be today's schema minus the three tables - its portal_sessions already had
+    mfa_failures, so an upgrade that needed the column before _patch_schema
+    adds it passed here and would stop a real portal's first start."""
     url = f"sqlite:///{(tmp_path / name).as_posix()}"
     eng = create_engine(url, future=True)
-    Base.metadata.create_all(eng)
+    Base.metadata.create_all(eng, tables=[t for t in Base.metadata.sorted_tables
+                                          if t.name not in ("portal_sessions", *SIX_C_TABLES)])
     with eng.begin() as c:
-        for t in ("portal_user_totp", "portal_recovery_codes", "portal_audit_log"):
-            c.execute(text(f"DROP TABLE {t}"))
+        for ddl in PRE_6C_SESSIONS:
+            c.exec_driver_sql(ddl)
         _session(c, "e1", "employee", "u1")
         _session(c, "a1", "admin", "pa-boss")
         _session(c, "e0", "employee", "u0")                    # ended before: keeps its reason
@@ -52,10 +81,17 @@ def _older_portal(tmp_path, monkeypatch, name="old.db"):
 
 
 def test_the_first_start_with_two_step_ends_every_employee_session_once(tmp_path, monkeypatch):
+    """On portal_sessions as it really was (review PY8): the employees'
+    running sessions end once, the administrators' stay, an ended one keeps
+    its reason - and the sign-in's try count is added, every earlier row at 0."""
     eng = _older_portal(tmp_path, monkeypatch)
+    assert "mfa_failures" not in _columns(eng)
     dbm.init_db()
     assert _ended(eng) == {"e1": sessions.TWO_STEP_REQUIRED, "a1": None, "e0": "signed_out"}
-    assert inspect(eng).has_table("portal_user_totp")
+    assert all(inspect(eng).has_table(t) for t in SIX_C_TABLES)
+    with eng.connect() as c:
+        tries = dict(c.execute(text("SELECT id, mfa_failures FROM portal_sessions")).all())
+    assert tries == {"e1": 0, "a1": 0, "e0": 0}
     with eng.begin() as c:
         _session(c, "e2", "employee", "u2")                    # signed in after the upgrade
     dbm.init_db()                                               # the next start
@@ -75,9 +111,11 @@ def test_a_start_that_failed_after_ending_them_does_it_again(tmp_path, monkeypat
         pass
     assert _ended(eng)["e1"] == sessions.TWO_STEP_REQUIRED
     assert not inspect(eng).has_table("portal_user_totp")
+    assert "mfa_failures" not in _columns(eng)
     monkeypatch.setattr(Base.metadata, "create_all", real)
     dbm.init_db()
     assert inspect(eng).has_table("portal_user_totp")
+    assert "mfa_failures" in _columns(eng)
 
 
 def test_a_new_portal_has_nothing_to_end(tmp_path, monkeypatch):
