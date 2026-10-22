@@ -354,8 +354,10 @@ sign-in instead of up to 8 hours later.
    console asked you to set that up at your first sign-in). This wires which PhishAwareness backend/tenant
    the portal points at. In PhishAwareness -> Manage -> Integration,
    generate a **Portal service token** and paste it into the portal's
-   Settings screen - this is what background automation actually
-   authenticates with (not the login above).
+   Settings screen, with the code your authenticator app shows in **Your
+   code** (a change of the URL, the tenant ID or the service token needs
+   your own code - PhishAwareness checks it) - this is what background
+   automation actually authenticates with (not the login above).
 4. Portal -> **Employee** -> *Create account* (the link to set the password
    arrives by email - in development, in the dev outbox), then sign in and set
    up two-step sign-in (section 9a): you are placed in onboarding.

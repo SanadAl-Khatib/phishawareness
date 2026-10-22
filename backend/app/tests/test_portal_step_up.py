@@ -113,6 +113,18 @@ def test_only_a_live_portal_admin_session_may_ask(portal, tid):
     assert _ask(portal, h, code_for(admin["totp_secret"])).status_code == 401
 
 
+def test_a_change_of_the_portals_connection_is_asked_for_too(portal, tid):
+    """P10 (6c review S1): before the portal's PhishAwareness connection
+    changes - admin sign-in goes where it points - the admin's own code, on
+    the record as what it was for (no employee)."""
+    admin, h = _admin_session(portal, tid)
+    r = _ask(portal, h, "000000", at="connection", employee=None)
+    assert (r.status_code, r.json()["code"]) == (403, "wrong_code")
+    assert _refused(admin) == [{"at": "portal_connection", "employee": None}]
+    ok = _ask(portal, h, code_for(admin["totp_secret"]), at="connection", employee=None)
+    assert ok.status_code == 200 and ok.json() == {"status": "ok"}
+
+
 def test_the_portal_names_what_the_code_is_for(portal, tid):
     _, h = _admin_session(portal, tid)
     assert _ask(portal, h, "123456", at="anything").status_code == 422

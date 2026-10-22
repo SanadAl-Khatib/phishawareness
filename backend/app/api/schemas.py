@@ -679,9 +679,10 @@ class CancelledOut(BaseModel):
 
 class PortalStepUpIn(CodeIn):
     """What the portal asks before its administrator changes an employee's
-    two-step sign-in (Phase 6c): the admin's own code, what it is for, and
-    whose account it concerns - as the portal names it, for the record."""
-    at: Literal["reset_two_step"]
+    two-step sign-in (Phase 6c) or the portal's PhishAwareness connection
+    (P10): the admin's own code, what it is for, and whose account it
+    concerns - as the portal names it, for the record."""
+    at: Literal["reset_two_step", "connection"]
     employee: str | None = Field(default=None, max_length=200)
 
 

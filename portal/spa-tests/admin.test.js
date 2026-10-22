@@ -127,3 +127,50 @@ test("an account without two-step sign-in is told where to set it up", async () 
   expect(region("oops")).toBe(where);
   expect(document.getElementById("ac")).not.toBeNull();
 });
+
+// P10 (6c review S1): changing the PhishAwareness connection needs the admin's own code
+const SETTINGS = { body: { pa_base_url: "https://pa.acme.test", pa_tenant_id: "T-1", pa_service_token_set: true,
+                           onboarding_floor: 25, inperson_after_days: 14 } };
+const PUT_SETTINGS = "PUT /api/portal/admin/settings";
+
+async function openSettings(routes = {}) {
+  await signIn({ "GET /api/portal/admin/settings": SETTINGS, ...routes });
+  [...document.querySelectorAll("button")].find((b) => b.textContent === "Settings").click();
+  await wait(200);
+}
+
+function saveConnection() {
+  [...document.querySelectorAll("button")].find((b) => b.textContent === "Save connection").click();
+}
+
+test("the connection has a field for the admin's own code: named, hinted, filled in by the phone (P10)", async () => {
+  await openSettings();
+  const code = document.getElementById("sCode");
+  expect(document.querySelector('label[for="sCode"]').textContent).toBe("Your code");
+  expect(code.getAttribute("autocomplete")).toBe("one-time-code");
+  expect(code.hasAttribute("inputmode")).toBe(false);
+  expect(code.getAttribute("aria-describedby")).toBe("sCode-hint");
+  expect(region("sCode-hint")).toContain("needs the code from your own authenticator app");
+});
+
+test("a code goes with one save only: the field is emptied, and focused after a refused code (P10)", async () => {
+  await openSettings({ [PUT_SETTINGS]: [
+    { status: 403, body: { detail: "That code is not right.", code: "wrong_code" } }, SETTINGS] });
+  document.getElementById("sTid").value = "T-2";
+  document.getElementById("sCode").value = " 123456 ";
+  saveConnection();
+  await wait(200);
+  expect(server.sent(PUT_SETTINGS)[0].json()).toMatchObject({ pa_tenant_id: "T-2", code: "123456" });
+  expect(document.getElementById("sCode").value).toBe("");
+  expect(document.activeElement).toBe(document.getElementById("sCode"));
+  saveConnection();                                     // again, without a new code: none is sent
+  await wait(200);
+  expect(server.sent(PUT_SETTINGS)[1].json()).not.toHaveProperty("code");
+});
+
+test("a save without a change of the connection sends no code (P10)", async () => {
+  await openSettings({ [PUT_SETTINGS]: SETTINGS });
+  saveConnection();
+  await wait(200);
+  expect(server.sent(PUT_SETTINGS)[0].json()).not.toHaveProperty("code");
+});

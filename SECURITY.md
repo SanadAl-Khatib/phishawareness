@@ -231,7 +231,11 @@ endpoints actively reject credential-shaped fields.
   saying why a sign-in ended, the page forgets it (`?ended=1` - a newer
   sign-in in another tab is left alone). An administrator's portal session
   keeps which PhishAwareness it came from: its token goes nowhere else (a
-  changed address in Settings ends the session), the answer must be about
+  changed address in Settings ends the session), changing the PhishAwareness
+  connection in Settings - its URL, organisation or service token - needs
+  the administrator's own code, which the PhishAwareness the session came
+  from checks (`at: "connection"`; a session left open or stolen cannot
+  point admin sign-in at a server of its own), the answer must be about
   that same account, a check that got no answer is not repeated for 15 s
   (the 5-minute rule still runs), and the request's database connection is
   released while PhishAwareness answers (3 s at most). No token is ever kept

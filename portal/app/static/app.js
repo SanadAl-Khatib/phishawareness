@@ -1975,7 +1975,9 @@ const Adm = (() => {
           <div><label>PhishAwareness URL</label><input id="sUrl" value="${App.esc(s.pa_base_url||'')}"></div>
           <div><label>Tenant ID</label><input id="sTid" value="${App.esc(s.pa_tenant_id||'')}"></div>
           <div><label>Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
+          <div><label for="sCode">Your code</label><input id="sCode" autocomplete="one-time-code" aria-describedby="sCode-hint"></div>
         </div>
+        <p class="muted small" id="sCode-hint">Changing the URL, the tenant ID or the service token needs the code from your own authenticator app - PhishAwareness checks it. Each code works once.</p>
         <div class="spacer"></div>
         <div class="row"><button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save connection</button>
         <button data-n="${NONCE}" data-act="Adm.testSettings">Test connection</button></div>
@@ -1995,8 +1997,12 @@ const Adm = (() => {
     const body={ pa_base_url:$id('sUrl').value.trim(), pa_tenant_id:$id('sTid').value.trim(),
       onboarding_floor:parseFloat($id('sFloor').value), inperson_after_days:parseInt($id('sDays').value) };
     const t=$id('sToken').value; if(t) body.pa_service_token=t;
+    // the admin's own code, for a change of the connection (P10): sent once -
+    // typed again after any answer it would be a replay, counted as wrong
+    const field=$id('sCode'), code=field.value.trim(); if(code) body.code=code;
+    field.value='';
     try{ await api('/api/portal/admin/settings',{method:'PUT',body}); App.toast('Settings saved.'); settings(); }
-    catch(e){ App.fail(e); }
+    catch(e){ App.fail(e); if(e.code==='code_needed'||e.code==='wrong_code') field.focus(); }
   }
   async function testSettings(){
     try{ const r=await api('/api/portal/admin/settings/test',{method:'POST'});

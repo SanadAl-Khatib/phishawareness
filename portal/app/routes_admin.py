@@ -105,6 +105,11 @@ RESET_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was reset. Try a
                      "code - the one you typed may have been used.")
 RESET_BUSY = ("The server is busy, so nothing was reset. Try again in a moment with a new code - the one "
               "you typed has been used.")
+# changing the PhishAwareness connection in Settings (P10)
+CONNECTION_CODE = ("Changing the PhishAwareness connection needs your own code - type the code from your "
+                   "authenticator app.")
+CONNECTION_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was changed. Try again in a moment with "
+                          "a new code - the one you typed may have been used.")
 _REFUSED = {"role": "this PhishAwareness account is not an admin/operator",
             "no_organisation": "this PhishAwareness account has no organisation",
             "other_organisation": "this PhishAwareness account belongs to a different "
@@ -380,6 +385,31 @@ class TwoStepResetIn(BaseModel):
     code: str = Field(min_length=1, max_length=64)
 
 
+def _own_code(db: Session, row: m.PortalSession, code: str, *, at: str, employee: str | None,
+              unavailable: str) -> None:
+    """The acting administrator's OWN code, before a change PhishAwareness
+    must vouch for (`at`: what for - an employee's reset, the connection):
+    checked by PhishAwareness on the admin's account (P2: the portal keeps no
+    copy of an admin's key), refused as it came. Asked of the PhishAwareness
+    this session came from - never one configured since (acting_org_admin's
+    check just ended the session if they differ; S1). No answer: 503
+    `unavailable`."""
+    base, token = row.pa_base_url, row.backend_token
+    verify_tls = pa.resolve_conn(db).verify_tls
+    db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
+    try:
+        pa.portal_step_up(base, token, code, employee, verify_tls, at=at)
+    except pa.PAStepRefused as refused:
+        extra = {"until": refused.until} if refused.until else {}
+        raise StepRefused(refused.status, refused.detail or "The code was refused.", refused.code,
+                          headers={"Retry-After": refused.retry_after} if refused.retry_after
+                          else None, **extra) from None
+    except pa.PASessionEnded as ended:
+        raise admin_session_ended(db, row, ended.code, ended.where) from None
+    except pa.PAUnavailable:
+        raise HTTPException(503, unavailable, headers={"Retry-After": "30"}) from None
+
+
 @router.post("/employees/{user_id}/reset-two-step")
 def reset_two_step(user_id: str, body: TwoStepResetIn, request: Request,
                    acting=Depends(acting_org_admin), db: Session = Depends(get_db)):
@@ -396,22 +426,8 @@ def reset_two_step(user_id: str, body: TwoStepResetIn, request: Request,
         raise HTTPException(404, "user not found")
     if u.email.strip().lower() == (who.get("email") or "").strip().lower():
         raise HTTPException(403, NOT_YOURSELF)
-    # the PhishAwareness this session came from - never one configured since
-    # (acting_org_admin's check just ended the session if they differ; S1)
-    base, token, email = row.pa_base_url, row.backend_token, u.email
-    verify_tls = pa.resolve_conn(db).verify_tls
-    db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
-    try:
-        pa.portal_step_up(base, token, body.code, email, verify_tls)
-    except pa.PAStepRefused as refused:
-        extra = {"until": refused.until} if refused.until else {}
-        raise StepRefused(refused.status, refused.detail or "The code was refused.", refused.code,
-                          headers={"Retry-After": refused.retry_after} if refused.retry_after
-                          else None, **extra) from None
-    except pa.PASessionEnded as ended:
-        raise admin_session_ended(db, row, ended.code, ended.where) from None
-    except pa.PAUnavailable:
-        raise HTTPException(503, RESET_UNAVAILABLE, headers={"Retry-After": "30"}) from None
+    _own_code(db, row, body.code, at="reset_two_step", employee=u.email,
+              unavailable=RESET_UNAVAILABLE)
     try:
         with short_wait(db):
             u = db.get(m.PortalUser, user_id)           # read again: the answer took a while
@@ -698,6 +714,29 @@ class SettingsIn(BaseModel):
     pa_service_token: str | None = None
     onboarding_floor: float | None = None
     inperson_after_days: int | None = None
+    # the administrator's own code - asked only when the connection changes (P10)
+    code: str | None = Field(default=None, max_length=64)
+
+
+def _connection_after(s, body: SettingsIn) -> dict:
+    """The connection's stored values as `body` leaves them (a field not
+    sent stays as it is)."""
+    out = {"pa_base_url": s.pa_base_url, "pa_tenant_id": s.pa_tenant_id,
+           "pa_service_token": s.pa_service_token}
+    if body.pa_base_url is not None:
+        u = body.pa_base_url.strip().rstrip("/")
+        if u and not u.lower().startswith(("http://", "https://")):
+            raise HTTPException(400, "pa_base_url must be an http(s) URL")
+        out["pa_base_url"] = u or None
+    if body.pa_tenant_id is not None:
+        out["pa_tenant_id"] = body.pa_tenant_id.strip() or None
+    if body.pa_service_token is not None:
+        out["pa_service_token"] = body.pa_service_token.strip() or None
+    return out
+
+
+def _same_connection(a: pa.PAConn, b: pa.PAConn) -> bool:
+    return (a.base_url, a.tenant_id, a.token) == (b.base_url, b.tenant_id, b.token)
 
 
 @router.get("/settings")
@@ -714,18 +753,27 @@ def get_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)
 
 
 @router.put("/settings")
-def update_settings(body: SettingsIn, admin=Depends(current_org_admin),
+def update_settings(body: SettingsIn, request: Request, admin=Depends(current_org_admin),
                     db: Session = Depends(get_db)):
+    """The PhishAwareness connection and the escalation policy. A change of
+    the connection - its URL, organisation or service token, as the portal
+    would then use it - needs the administrator's OWN code first, checked by
+    the PhishAwareness the session came from (P10): admin sign-in goes where
+    the connection points, so a session left open or stolen must not repoint
+    it (6c review S1)."""
     s = rem.ensure_setting(db)
-    if body.pa_base_url is not None:
-        u = body.pa_base_url.strip().rstrip("/")
-        if u and not u.lower().startswith(("http://", "https://")):
-            raise HTTPException(400, "pa_base_url must be an http(s) URL")
-        s.pa_base_url = u or None
-    if body.pa_tenant_id is not None:
-        s.pa_tenant_id = body.pa_tenant_id.strip() or None
-    if body.pa_service_token is not None:
-        s.pa_service_token = body.pa_service_token.strip() or None
+    new = _connection_after(s, body)
+    after = pa.connection(new["pa_base_url"], new["pa_tenant_id"], new["pa_service_token"])
+    if not _same_connection(after, pa.resolve_conn(db)):
+        code = (body.code or "").strip()
+        if not code:
+            raise StepRefused(403, CONNECTION_CODE, "code_needed")
+        row, _ = acting_org_admin(request, db)
+        _own_code(db, row, code, at="connection", employee=None, unavailable=CONNECTION_UNAVAILABLE)
+        s = rem.ensure_setting(db)                      # read again: the answer took a while
+    for field, value in new.items():
+        if getattr(body, field) is not None:
+            setattr(s, field, value)
     if body.onboarding_floor is not None:
         s.onboarding_floor = body.onboarding_floor
     if body.inperson_after_days is not None:

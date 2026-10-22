@@ -113,14 +113,22 @@ def _setting(db):
     return db.query(m.Setting).filter_by(id="singleton").first()
 
 
+def connection(base_url, tenant_id, token) -> PAConn:
+    """The PA connection these stored values make: each one unset falls back
+    to its config.py boot value."""
+    base = base_url or settings.PA_BASE_URL
+    tid = tenant_id or settings.PA_TENANT_ID
+    token = token or settings.PA_SERVICE_TOKEN
+    # a secret mounted from a file usually ends with a newline (re-review RR2)
+    return PAConn(base, (tid or "").strip(), (token or "").strip(), settings.PA_VERIFY_TLS)
+
+
 def resolve_conn(db) -> PAConn:
     """Effective PA connection: DB Setting overrides config.py boot values."""
     s = _setting(db)
-    base = (s.pa_base_url if s and s.pa_base_url else settings.PA_BASE_URL)
-    tid = (s.pa_tenant_id if s and s.pa_tenant_id else settings.PA_TENANT_ID)
-    token = (s.pa_service_token if s and s.pa_service_token else settings.PA_SERVICE_TOKEN)
-    # a secret mounted from a file usually ends with a newline (re-review RR2)
-    return PAConn(base, (tid or "").strip(), (token or "").strip(), settings.PA_VERIFY_TLS)
+    if s is None:
+        return connection(None, None, None)
+    return connection(s.pa_base_url, s.pa_tenant_id, s.pa_service_token)
 
 
 def forwarded_client(service: PAConn | None, client_ip: str | None,
@@ -282,9 +290,10 @@ STEP_UP_TIMEOUT = 10.0
 
 
 def portal_step_up(base_url: str, token: str, code: str, employee: str | None,
-                   verify_tls=True) -> None:
+                   verify_tls=True, *, at: str = "reset_two_step") -> None:
     """Ask PhishAwareness whether `code` is the administrator's own, now -
-    before the admin changes an employee's two-step sign-in (6c: a reset):
+    before the admin changes an employee's two-step sign-in (6c: a reset) or
+    this portal's PhishAwareness connection (`at="connection"`, P10):
     POST /api/v1/auth/portal-session/step-up with that admin's portal session
     token. It is checked there, on the admin's account (the portal has no
     copy of an admin's key), and used up. Raises PAStepRefused (403 / 429,
@@ -292,7 +301,7 @@ def portal_step_up(base_url: str, token: str, code: str, employee: str | None,
     (no usable answer). Neither the token nor the code is logged."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/step-up"
     try:
-        r = httpx.post(url, json={"code": code, "at": "reset_two_step", "employee": employee},
+        r = httpx.post(url, json={"code": code, "at": at, "employee": employee},
                        headers={"Authorization": f"Bearer {token}"}, timeout=STEP_UP_TIMEOUT,
                        verify=verify_tls)
     except (httpx.HTTPError, httpx.InvalidURL) as e:

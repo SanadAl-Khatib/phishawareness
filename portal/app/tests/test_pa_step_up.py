@@ -43,6 +43,14 @@ def test_the_portal_asks_with_the_admins_own_session(monkeypatch):
     assert asked["timeout"] is not None and 0 < asked["timeout"] <= 10
 
 
+def test_the_portal_says_what_the_code_is_for(monkeypatch):
+    """P10: a change of the portal's PhishAwareness connection - no employee."""
+    asked = {}
+    _answering(monkeypatch, _Answer(200, {"status": "ok"}), asked)
+    assert pa.portal_step_up(BASE, PAS, "123456", None, at="connection") is None
+    assert asked["json"] == {"code": "123456", "at": "connection", "employee": None}
+
+
 def test_a_wrong_code_is_passed_on(monkeypatch):
     _answering(monkeypatch, _Answer(403, {"detail": "That code is not right.", "code": "wrong_code"}))
     with pytest.raises(pa.PAStepRefused) as refused:

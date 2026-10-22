@@ -76,6 +76,7 @@ def test_an_org_admin_resets_an_employees_two_step_sign_in(client, fake_pa):
     assert r.status_code == 200, r.text
     assert r.json() == {"id": uid, "email": ANN, "two_step": False}
     assert fake_pa.step_ups[-1][1:] == ("123456", ANN)               # asked with the admin's code
+    assert fake_pa.step_up_ats == ["reset_two_step"]                 # ... for this (P10)
     assert _two_step_rows(uid) == (0, 0)
     ended = client.get("/api/portal/me", headers=employee)
     assert (ended.status_code, ended.json()["code"]) == (401, "access_changed")

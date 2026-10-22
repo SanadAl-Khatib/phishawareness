@@ -634,7 +634,8 @@ def portal_step_up(body: s.PortalStepUpIn, user: CurrentUser = Depends(get_porta
                    db: Session = Depends(get_db)):
     """The portal asks before its administrator changes an employee's
     two-step sign-in (Phase 6c: a reset - Phase 6 Gate 1 Q6, the acting admin
-    re-enters their own code): is `code` the code of THIS admin's own
+    re-enters their own code) or the portal's PhishAwareness connection (P10:
+    admin sign-in goes where it points): is `code` the code of THIS admin's own
     authenticator now? Checked here - the portal keeps no copy of an admin's
     key - and used up; a miss is counted on the admin's account (its
     escalating lock) and is on the record with whom it was about (`employee`,
