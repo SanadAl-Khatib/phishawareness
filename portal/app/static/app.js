@@ -1133,8 +1133,9 @@ const Emp = (() => {
     return loadLeft();
   }
   // How many recovery codes are left - read again after every change (one
-  // answer at a time: an older one is ignored).
-  async function loadLeft(){
+  // answer at a time: an older one is ignored). `quiet`: something was just
+  // said - an alert would cut it off; a failure is shown in #ts-count (A7).
+  async function loadLeft(quiet){
     const asked=++tsAsked;
     ts.left=null; ts.loadErr=''; paintCount();
     try{
@@ -1144,7 +1145,7 @@ const Emp = (() => {
     }catch(e){
       if(e.handled || asked!==tsAsked) return;
       ts.loadErr=e.status ? e.message : 'The portal did not answer.';
-      App.say('Could not check your recovery codes: '+ts.loadErr,'alert');
+      if(!quiet) App.say('Could not check your recovery codes: '+ts.loadErr,'alert');
     }
     paintCount();
   }
@@ -1271,7 +1272,7 @@ const Emp = (() => {
       key=null; ts.view='replace';
       paintWork();
       App.fieldProblem($id('ts-replace'), gone);
-      loadLeft();                          // what began it elsewhere may have spent one
+      loadLeft(true);                      // what began it elsewhere may have spent one
       return;
     }
     showNewCodes(d.recovery_codes, REPLACED);
@@ -1286,7 +1287,7 @@ const Emp = (() => {
     shown=null; ts.view='idle';
     paintWork();
     $id('ts-title').focus(); App.say(ts.then);
-    loadLeft();
+    loadLeft(true);
   }
 
   function renderTraining(){

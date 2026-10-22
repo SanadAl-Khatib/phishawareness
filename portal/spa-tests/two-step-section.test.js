@@ -111,6 +111,7 @@ describe("the page", () => {
                               left(4)] });
     expect(document.getElementById("ts-left").textContent)
       .toBe("Could not check your recovery codes: The server is busy - try again in a moment.");
+    expect(region("oops")).toBe("Could not check your recovery codes: The server is busy - try again in a moment.");   // nothing was said before it (A7)
     await tap("Try again");
     expect(document.getElementById("ts-left").textContent).toBe("You have 4 recovery codes left.");
     expect(document.activeElement).toBe(h3());          // the button went: the focus to the heading
@@ -153,6 +154,16 @@ describe("new recovery codes", () => {
     expect(document.activeElement).toBe(h3());
     await tap("My training");
     expect(document.querySelector("#view h2").textContent).toBe("My training dashboard");
+  });
+
+  test("a count that cannot be read after saving: what changed is still said, the failure in the count (review A7)", async () => {
+    await section({ [RENEW]: { body: { recovery_codes: CODES } }, [STATE]: [left(3), { status: 503, body: { detail: "The server is busy - try again in a moment." } }] });
+    await tap("Make new recovery codes");
+    await submit("123456");
+    await tap("I have saved them");
+    expect(region("say")).toBe(RENEWED);
+    expect(region("oops")).toBe("");
+    expect(document.getElementById("ts-left").textContent).toBe("Could not check your recovery codes: The server is busy - try again in a moment.");
   });
 
   test("the new codes can be copied", async () => {
@@ -338,6 +349,16 @@ describe("changing the authenticator app", () => {
     expect(fieldError().textContent).toBe(KEY_TRIED_OUT);
     expect(region("oops")).toBe(KEY_TRIED_OUT);
     expect(document.activeElement).toBe(field());
+  });
+
+  test("a key no longer waiting and a count that cannot be read: why is still said (review A7)", async () => {
+    await section({ [START]: { body: KEY }, [CONFIRM]: refused(409, "no_secret", "There is nothing to confirm yet ..."),
+                    [STATE]: [left(3), left(3), { status: 503, body: { detail: "The server is busy - try again in a moment." } }] });
+    await tap("Change authenticator app");
+    await submit("123456");
+    await submit("654321");
+    expect(region("oops")).toBe(KEY_GONE);
+    expect(document.getElementById("ts-left").textContent).toBe("Could not check your recovery codes: The server is busy - try again in a moment.");
   });
 
   test("a key no longer waiting: the first step again, saying why", async () => {
