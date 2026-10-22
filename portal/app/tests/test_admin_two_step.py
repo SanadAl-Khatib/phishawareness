@@ -21,6 +21,7 @@ from app import pa_client as pa
 from app.config import settings
 from app.mail import mailer, outbox
 from app.main import app
+from app.routes_admin import NOT_YOURSELF
 from app.tests.accounts import (
     admin_sign_in,
     make_employee,
@@ -262,3 +263,45 @@ def test_an_unknown_reason_from_phishawareness_is_kept_as_signed_out(client, fak
     fake_pa.step_up_refusal = pa.PASessionEnded("something_new")
     assert _reset(client, h, uid).status_code == 401
     assert _admin_session_row().revoked_reason == "signed_out"
+
+
+@pytest.mark.parametrize("employee,admin_says", [
+    ("Boss@ACME.test", ADMIN),                   # the employee's address in other capitals
+    ("  boss@acme.test\t", ADMIN),               # ... with spaces around it
+    (ADMIN, "BOSS@Acme.Test"),                   # the admin's, as PhishAwareness answers it
+    (ADMIN, " boss@acme.test "),
+], ids=["employee in capitals", "employee with spaces", "admin in capitals", "admin with spaces"])
+def test_nobody_resets_their_own_address_whatever_its_case_or_spaces(client, fake_pa, employee,
+                                                                    admin_says):
+    """Review PY7b: P3 compares the two addresses stripped and lower-cased, but
+    only the very same spelling was tested - a check that compared them as
+    they came would have let an administrator reset their own two-step
+    sign-in. Each side in turn: the employee row as stored, the admin as
+    PhishAwareness answers the reset's check (acting_org_admin asks it now)."""
+    uid = make_employee(fake_pa, ADMIN)                # the admin is also an employee here
+    recovery_codes_for(uid)
+    with dbm.SessionLocal() as db:
+        db.get(m.PortalUser, uid).email = employee
+        db.commit()
+    h = _admin(client, fake_pa)
+    fake_pa.sessions[fake_pa.last_token]["email"] = admin_says
+    r = _reset(client, h, uid)
+    assert (r.status_code, r.json()["detail"]) == (403, NOT_YOURSELF)
+    assert fake_pa.step_ups == []                      # the admin's code went nowhere
+    assert _two_step_rows(uid) == (1, 10)              # nothing reset
+
+
+def test_a_super_admin_resets_an_employees_two_step_sign_in(client, fake_pa):
+    """Review PY7b: P3 lets a super_admin reset as well as an org_admin - only
+    the org_admin's reset was tested."""
+    root = "root@platform.test"
+    uid = make_employee(fake_pa, ANN)
+    recovery_codes_for(uid)
+    h = _admin(client, fake_pa, root, role="super_admin")
+    r = _reset(client, h, uid)
+    assert r.status_code == 200, r.text
+    assert fake_pa.step_ups[-1][1:] == ("123456", ANN)
+    assert _two_step_rows(uid) == (0, 0)
+    with dbm.SessionLocal() as db:
+        [row] = db.query(m.PortalAuditLog).filter_by(action="reset_two_step").all()
+        assert (row.actor_email, row.actor_id, row.subject_email) == (root, "pa-" + root, ANN)
