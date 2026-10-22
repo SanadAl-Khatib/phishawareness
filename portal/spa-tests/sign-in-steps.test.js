@@ -372,11 +372,20 @@ describe("setting two-step sign-in up", () => {
     expect(field("su-error").textContent).toContain("no longer the one waiting");
   });
 
+  test("a waiting key that could not be fetched while the field had the focus: \"Try again\" gets it (review A6)", async () => {
+    await passwordStep("set_up", { [START]: [{ body: KEY }, { status: 503, body: { detail: "The server is busy - try again in a moment." } }],
+                                   [CONFIRM]: refused(409, "no_secret", "There is nothing to confirm yet ...") });
+    await submit({ su: "123456" });
+    expect(field("su")).toBeNull();
+    expect(document.activeElement).toBe(button("Try again"));
+  });
+
   test("a key that could not be fetched: said, and \"Try again\" asks again", async () => {
     await passwordStep("set_up", { [START]: [{ status: 503, body: { detail: "The server is busy - try again in a moment." } },
                                              { body: KEY }] });
     expect(region("oops")).toBe("The server is busy - try again in a moment.");
     expect(field("su")).toBeNull();
+    expect(document.activeElement).toBe(h2());          // the focus was not in the box: it stays (A6)
     button("Try again").focus();                          // as a real click does
     await tap("Try again");
     expect(field("su-key").textContent).toBe("JBSW Y3DP EHPK 3PXP");

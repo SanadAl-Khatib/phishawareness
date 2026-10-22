@@ -787,8 +787,10 @@ const Emp = (() => {
       const over = e.code==='start_again' ? e.message : e.code==='not_this_sign_in' ? OTHER_SIGN_IN : null;
       if(over!==null){ startAgain(over); return; }
       const text=e.status ? e.message : 'The portal did not answer - try again.';
-      $id('su-body').innerHTML = `<p>${App.esc(text)}</p>
+      const box=$id('su-body'), had=box.contains(document.activeElement);
+      box.innerHTML = `<p>${App.esc(text)}</p>
         <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.retryKey">Try again</button>`;
+      if(had) box.querySelector('button').focus();   // the focused field went with the box (review A6)
       App.say(text,'alert');
       return;
     }
