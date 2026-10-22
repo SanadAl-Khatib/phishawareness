@@ -11,6 +11,8 @@ its imports) and a header line: change the backend's, then the portal's - or
 this fails. The backend's own tests of totp.py and qr.py are copied the same
 way and run here against the portal's copies (the RFC 6238 vectors included).
 """
+import ast
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -93,8 +95,6 @@ def test_the_limits_are_the_backends():
     """The numbers a person meets (C10): 5 tries per sign-in and per waiting
     key, 10 wrong codes in 15 minutes or 30 in a day lock checking, the
     ladder, 30 minutes for a new key, ten recovery codes."""
-    from datetime import timedelta
-
     from app.accounts import mfa
     assert (mfa.TRIES_PER_SIGN_IN, mfa.LOCK_AFTER, mfa.DAY_AFTER, mfa.RECOVERY_CODES) == (5, 10, 30, 10)
     assert (mfa.LOCK_WINDOW, mfa.DAY, mfa.LOCK_AGAIN) == (
@@ -102,3 +102,63 @@ def test_the_limits_are_the_backends():
     assert mfa.LOCK_FOR == (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4),
                             timedelta(hours=24))
     assert mfa.WAITS_FOR == timedelta(minutes=30)
+
+
+# The limits the portal's own modules copy from the backend's (6c review PY6 /
+# FX8). mfa.py is pinned above line for line, but its `WAITS_FOR =
+# sessions.ENROL_FOR` resolves in each package's OWN sessions.py - and the rest
+# of the portal's sessions.py ("the rules are the backend's, copied") is no
+# pinned copy at all - so a backend PENDING_FOR or ENROL_FOR that moved (or an
+# IDLE, an ABSOLUTE...) passed every test here while an employee's sign-in, its
+# new key's wait and a console user's drifted apart. Compared with the BACKEND'S
+# values, read from its source: it cannot be imported (both packages are `app`,
+# so `import app.accounts.sessions` here is the portal's).
+SESSION_LIMITS = ("IDLE", "ABSOLUTE", "PENDING_FOR", "ENROL_FOR", "TOUCH_EVERY", "TOUCH_WAIT_MS",
+                  "TOUCH_RETRY", "UA_MAX")
+
+
+def _number(node: ast.expr, where: str):
+    """An int, or a timedelta(...) of int keywords - the only shapes a limit has."""
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return node.value
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "timedelta"
+            and not node.args and node.keywords
+            and all(k.arg and isinstance(k.value, ast.Constant) and type(k.value.value) is int
+                    for k in node.keywords)):
+        return timedelta(**{k.arg: k.value.value for k in node.keywords})
+    raise AssertionError(f"{where} = {ast.unparse(node)}: not a number or a timedelta of numbers - "
+                         "read it in test_two_step_copy.py some other way")
+
+
+def backend_limits(path: str, names) -> dict:
+    """The values the backend's module `path` gives `names` at its top level."""
+    tree = ast.parse((BACKEND / path).read_bytes().decode("utf-8"))
+    got = {}
+    for node in tree.body:
+        target = (node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1
+                  else node.target if isinstance(node, ast.AnnAssign) and node.value is not None
+                  else None)
+        if isinstance(target, ast.Name) and target.id in names:
+            got[target.id] = _number(node.value, f"backend/{path} {target.id}")
+    missing = sorted(set(names) - got.keys())
+    assert not missing, f"backend/{path} no longer sets {missing} - carry the change over to the portal"
+    return got
+
+
+def test_the_session_limits_are_the_backends():
+    """5 minutes for the code, 30 to set two-step sign-in up (and for a new
+    key's first code - mfa.WAITS_FOR), 30 idle, 8 hours at most, the touch
+    rules: the backend's numbers, whatever they are now."""
+    from app import sessions
+    from app.accounts import mfa
+    backend = backend_limits("app/accounts/sessions.py", SESSION_LIMITS)
+    assert {name: getattr(sessions, name) for name in SESSION_LIMITS} == backend
+    assert mfa.WAITS_FOR == backend["ENROL_FOR"]
+
+
+def test_the_sign_in_wait_is_the_backends():
+    """How long a sign-in waits for the database before "busy" (the backend's
+    review FX1, copied into the portal's security.py)."""
+    from app import security
+    backend = backend_limits("app/api/two_step.py", ("SIGN_IN_WAIT_MS",))
+    assert security.SIGN_IN_WAIT_MS == backend["SIGN_IN_WAIT_MS"]
