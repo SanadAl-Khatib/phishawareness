@@ -282,6 +282,27 @@ def test_the_reset_sends_this_sessions_own_token_to_its_own_phishawareness(clien
     assert fake_pa.step_up_bases[-1] == _admin_session_row_of(mine)
 
 
+def test_settings_changed_after_the_check_do_not_redirect_the_step_up(client, fake_pa, monkeypatch):
+    """Review C6: the address half of the test above compared two equal values.
+    Here the configured PhishAwareness changes AFTER the reset's check said
+    yes (between the check and the step-up): the step-up still goes to the
+    PhishAwareness the session came from."""
+    uid = make_employee(fake_pa, ANN)
+    h = _admin(client, fake_pa)
+    own = _admin_session_row_of(fake_pa.last_token)
+    checked = fake_pa.portal_session
+
+    def then_repointed(*args, **kwargs):
+        answer = checked(*args, **kwargs)
+        with dbm.SessionLocal() as db:
+            db.query(m.Setting).first().pa_base_url = EVIL
+            db.commit()
+        return answer
+    monkeypatch.setattr(pa, "portal_session", then_repointed)
+    assert _reset(client, h, uid).status_code == 200
+    assert fake_pa.step_up_bases == [own]
+
+
 def _admin_session_row_of(token):
     """The PhishAwareness the admin session holding `token` came from."""
     from app import sessions
