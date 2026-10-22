@@ -350,6 +350,25 @@ describe("changing the authenticator app", () => {
     expect(server.sent(STATE)).toHaveLength(3);
   });
 
+  // 6c review C2: leaving it by another page sent nothing - the key waited half
+  // an hour, and getting back to it took another code (for a lost phone, another
+  // recovery code). The page holds it: finished, or given up with Cancel.
+  test("the new app's key holds the page: another page waits until it is finished or given up", async () => {
+    await section({ [START]: { body: KEY }, [CANCEL]: { body: { status: "cancelled" } } });
+    await tap("Change authenticator app");
+    await submit("AAAA-BBBB-CC");
+    await tap("My training");
+    expect(region("oops")).toBe("Finish adding the new app, or choose \"Cancel\" to give it up - the key on screen "
+      + "is shown only here, and starting again takes another code.");
+    expect(h4().textContent).toBe("Add the new app");
+    expect(document.getElementById("ts-key").textContent).toBe("JBSW Y3DP EHPK 3PXP");
+    expect(server.sent(CANCEL)).toEqual([]);
+    await tap("Cancel");
+    await tap("My training");
+    expect(document.querySelector("#view h2").textContent).toBe("My training dashboard");
+    expect(document.querySelector("#empbody form")).toBeNull();
+  });
+
   test("Cancel gives the new key up at once - the focus back on the button that began it", async () => {
     await section({ [START]: { body: KEY }, [CANCEL]: { body: { status: "cancelled" } } });
     await tap("Change authenticator app");

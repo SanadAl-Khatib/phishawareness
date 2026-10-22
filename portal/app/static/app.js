@@ -1100,6 +1100,14 @@ const Emp = (() => {
   const REPLACED='Your new authenticator app is in use - the old one and the earlier recovery codes no longer work. Your other sign-ins were ended.';
   const SAVE_FIRST='Save your new recovery codes first - they are shown only this once. Then choose "I have saved them".';
   const WAIT='Your two-step sign-in is being changed - wait for the answer.';
+  // The new app's key on screen holds the page too (6c review C2): leaving it
+  // by another page sent nothing - the key waited half an hour for nobody,
+  // and getting back took another step-up code: for a lost phone, another
+  // recovery code (and its email). Holding loses nothing; giving it up
+  // there would have cost that code - so it is finished, or given up with
+  // Cancel (which tells the server at once).
+  const FINISH_NEW_APP='Finish adding the new app, or choose "Cancel" to give it up - the key on screen is shown '
+    +'only here, and starting again takes another code.';
   // The key on screen is not waiting any more (its time is up, it took its
   // last wrong code, or the change began again elsewhere): the first step
   // again, saying why (the console's review FX15).
@@ -1108,7 +1116,7 @@ const Emp = (() => {
   // view: idle | renew | replace | new-app | codes
   const idleTs=()=>({view:'idle', working:false, left:null, loadErr:'', then:''});
   let ts=idleTs(), tsAsked=0;
-  const held=()=>ts.working ? WAIT : ts.view==='codes' ? SAVE_FIRST : '';
+  const held=()=>ts.working ? WAIT : ts.view==='codes' ? SAVE_FIRST : ts.view==='new-app' ? FINISH_NEW_APP : '';
 
   function renderTwoStep(){
     $id('empbody').innerHTML = `
