@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 import app.db as dbm
 from app import middleware, sessions
@@ -329,18 +330,116 @@ def test_another_sites_page_cannot_start_a_sign_in(client, fake_pa):
     assert not r.cookies
 
 
-def test_the_second_step_shares_the_sign_in_budget(client, fake_pa, monkeypatch):
-    make_employee(fake_pa, ANN)
+# --- the second step's rate budget: the person's, not the address's (review S5) -------
+@pytest.fixture
+def budget(monkeypatch):
+    """A small rate budget per minute, counted from nothing."""
     middleware._reset()
-    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 3)
-    try:
-        r = password_step(client, ANN)
-        h = step_headers(r)
-        codes = [client.post(CODE, json={"code": _wrong(secret_of(ANN))}, headers=h).status_code
-                 for _ in range(3)]
-        assert codes == [401, 401, 429]
-    finally:
-        middleware._reset()
+
+    def per_minute(n):
+        monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", n)
+    yield per_minute
+    middleware._reset()
+
+
+def _limited(r):
+    """Refused by the rate limit - not a locked account's 429."""
+    return r.status_code == 429 and r.json()["detail"].startswith("rate limit")
+
+
+def test_an_offices_second_steps_do_not_spend_its_address_budget(fake_pa, budget):
+    """Review S5: the code step and the set-up were in the address's sign-in
+    budget - 2-4 more hits per sign-in - and the 6c upgrade signs every
+    employee out at once: an office behind one NAT address met 429s at the
+    code it had just been asked for. Each person's second step is their own;
+    the password step is still the address's."""
+    others = ("bo@acme.test", "cy@acme.test")
+    for email in (ANN, *others):
+        make_employee(fake_pa, email)
+    budget(3)
+    for email in (ANN, others[0]):                      # every TestClient is "testclient"
+        browser = TestClient(app)
+        r = password_step(browser, email)
+        assert r.status_code == 200, r.text
+        tried = [browser.post(CODE, json={"code": _wrong(secret_of(email))}, headers=step_headers(r))
+                 for _ in range(2)]
+        assert [t.status_code for t in tried] == [401, 401]
+    assert password_step(TestClient(app), others[1]).status_code == 200    # the third of three
+    assert _limited(password_step(TestClient(app), others[1]))
+
+
+def test_signing_in_again_buys_no_fresh_second_step_budget(client, fake_pa, budget):
+    """The person's budget, not the sign-in's: a guesser who starts another
+    sign-in with the password counts on where the last one stopped (the tries
+    per sign-in and the account's lock bound the guessing itself)."""
+    make_employee(fake_pa, ANN)
+    budget(3)
+    r = password_step(client, ANN)
+    tried = [client.post(CODE, json={"code": _wrong(secret_of(ANN))}, headers=step_headers(r))
+             for _ in range(4)]
+    assert [t.status_code for t in tried[:3]] == [401, 401, 401] and _limited(tried[3])
+    again = password_step(client, ANN)                  # the address's budget: 2 of 3
+    assert again.status_code == 200
+    assert _limited(client.post(CODE, json={"code": _wrong(secret_of(ANN))},
+                                headers=step_headers(again)))
+
+
+def test_the_set_up_is_counted_per_person_too(fake_pa, budget):
+    make_employee(fake_pa, "bo@acme.test", two_step=False)
+    make_employee(fake_pa, "cy@acme.test")
+    budget(2)
+    browser = TestClient(app)
+    r = password_step(browser, "bo@acme.test")
+    assert r.json()["next"] == "set_up"
+    h = step_headers(r)
+    assert [browser.post(START, headers=h).status_code for _ in range(2)] == [200, 200]
+    assert _limited(browser.post(CONFIRM, json={"code": "000000"}, headers=h))     # Bo's third
+    assert password_step(TestClient(app), "cy@acme.test").status_code == 200    # the address's 2nd
+
+
+def test_a_cookie_that_opens_no_sign_in_is_the_addresses(fake_pa, budget):
+    """None, made up or ended: no person's budget - the caller's address pays,
+    in the sign-in budget (and the request is refused anyway)."""
+    make_employee(fake_pa, ANN)
+    budget(2)
+    made_up = {"Cookie": f"{PENDING}=pps_{'x' * 43}", "X-CSRF-Token": "x"}
+    junk = [TestClient(app).post(CODE, json={"code": "123456"}, headers=made_up),
+            TestClient(app).post(START)]
+    assert [(j.status_code, j.json()["code"]) for j in junk] == [(401, "start_again")] * 2
+    assert _limited(password_step(TestClient(app), ANN))        # it was the address's budget
+
+
+def test_the_password_step_is_the_addresses_whatever_cookie_it_carries(client, fake_pa, budget):
+    """Unchanged by S5: a browser in the middle of a sign-in that sends the
+    password again pays from the address's budget, not the person's."""
+    make_employee(fake_pa, ANN)
+    budget(2)
+    assert [password_step(client, ANN).status_code for _ in range(2)] == [200, 200]
+    assert client.cookies.get(PENDING)                  # the third carries the sign-in's cookie
+    assert _limited(password_step(client, ANN))
+    assert _limited(password_step(TestClient(app), ANN))
+
+
+def test_when_the_database_cannot_say_whose_sign_in_it_is_the_address_pays(client, fake_pa,
+                                                                          budget, monkeypatch):
+    """The person is read before the request goes on. A database that cannot
+    answer then must not turn the sign-in into the middleware's 500 (the
+    route's own busy answer is a 503): the address pays, as before 6c's
+    review, and the route answers for itself."""
+    make_employee(fake_pa, ANN)
+    budget(5)
+    r = password_step(client, ANN)
+    real, calls = sessions.find, []
+
+    def first_one_fails(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+        return real(*args, **kwargs)
+    monkeypatch.setattr(sessions, "find", first_one_fails)
+    tried = client.post(CODE, json={"code": _wrong(secret_of(ANN))}, headers=step_headers(r))
+    assert (tried.status_code, tried.json()["code"]) == (401, "wrong_code")
+    assert len(middleware._hits[("login", "testclient")]) == 2      # the password step and this
 
 
 # --- what holds beneath (mutation checks of 6c step 3) ------------------------------
