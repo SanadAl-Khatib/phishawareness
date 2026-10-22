@@ -44,11 +44,13 @@ const App = (() => {
   // `asTab:false` - for whoever is signed in here, not this tab's account.
   // `csrf`: the value to send instead of the session's (a sign-in's second
   // step sends the proof of the sign-in this page began - Emp below).
-  async function api(path, {method='GET', body=null, form=null, quiet=false, asTab=true, csrf=null}={}){
+  // `as`: the account to name instead of this tab's (a sign-in the page had
+  // left, finished late, is signed out as itself - Emp.unwanted, review C1).
+  async function api(path, {method='GET', body=null, form=null, quiet=false, asTab=true, csrf=null, as=null}={}){
     const admin=path.startsWith('/api/portal/admin/');
     const opt={ method, headers:{}, credentials:'same-origin' };
     if(method!=='GET'){ opt.headers['X-CSRF-Token']=csrf!=null ? csrf : cookie(admin?'portal_admin_csrf':'portal_csrf'); }
-    const who = !asTab ? null : admin ? (state.admin&&state.admin.id) : (state.empUser&&state.empUser.id);
+    const who = as!=null ? as : !asTab ? null : admin ? (state.admin&&state.admin.id) : (state.empUser&&state.empUser.id);
     if(who){ opt.headers['X-Portal-As']=who; }
     if(form){ opt.body=form; }
     else if(body!=null){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
@@ -618,10 +620,58 @@ const Emp = (() => {
   const second=(path, body=null)=>App.api(path,{method:'POST', body, quiet:true, asTab:false, csrf:proof||''});
   function signIn(){ if(unfinished()) resume(); else authScreen('login'); }
 
+  // One sign-in at a time on this page (6c review C1). `run` is the sign-in
+  // on screen - a new one when a sign-in begins, is given up or begins again;
+  // each second step is sent for the run on screen then, and its answer is
+  // taken only while that run still is: an answer for a sign-in the page has
+  // left changes nothing here (a key that came after "Use another account"
+  // threw on the password form and was kept). `run.out`: its requests on
+  // their way - meanwhile nothing else is sent for it, and the other choices
+  // say to wait: "Use another account" while a right code was on its way
+  // showed the password form over a browser that code had just signed in
+  // (its cookie set, the header naming the employee - CR-M1's class), and
+  // "Use a recovery code" worded the code's refusal for the other kind.
+  let run={out:0};
+  const WAIT_ANSWER='Wait a moment - the portal has not answered yet.';
+  function busy(){
+    if(!run.out) return false;
+    App.say(WAIT_ANSWER,'alert');
+    return true;
+  }
+  // A second step for the sign-in on screen: {r, d} or {r, e} - `r` the run
+  // it was sent for (compared with `run` once the answer is in).
+  async function ask(path, body=null){
+    const r=run;
+    r.out+=1;
+    try{ return {r, d: await second(path, body)}; }
+    catch(e){ return {r, e}; }
+    finally{ r.out-=1; }
+  }
+  // The sign-in on screen is over (given up, or begun again): nothing of it
+  // stays, and an answer for it that comes later is not taken.
+  function drop(){ step=null; proof=null; recovery=false; key=null; run={out:0}; }
+  // A sign-in this page had left that the server finished after all (its
+  // answer came late): the browser is now signed in to it under whatever the
+  // page shows. It is signed out at once, quietly - the safer of the two: the
+  // person chose not to go on with it, and showing its dashboard instead
+  // would put an account they gave up in front of whoever uses this computer
+  // next. Asked as THAT account (X-Portal-As): a newer sign-in in this
+  // browser is never the one signed out (409 - nothing left to do). Only the
+  // server's yes signs out (CR-M1): without it, the account is shown as what
+  // it is - signed in, with its Sign out - and that is said.
+  const NOT_LEFT='The sign-in you left was finished after all, and it could not be undone: this browser is signed '
+    +'in to it. Choose "Sign out" if that is not what you want.';
+  async function unwanted(d){
+    try{ await App.api('/api/portal/auth/logout',{method:'POST', quiet:true, as:d.user.id}); return; }
+    catch(e){ if(e.status===409) return; }
+    await finishAuth(d, null, NOT_LEFT);
+  }
+
   // What the password step answered ({next, expires_at, email}) - or, after a
   // reload, the server's word on the sign-in this browser is in the middle of.
   function began(d, p){
-    step=d; proof=p; recovery=false; key=null;
+    drop();
+    step=d; proof=p;
     App.say('');
     if(d.next==='set_up') setUp(); else codeStep();
   }
@@ -658,15 +708,17 @@ const Emp = (() => {
   // The other kind of code: the focus goes to the field (the button pressed
   // is gone with the screen it was on).
   function otherKind(){
+    if(busy()) return;
     recovery=!recovery;
     codeStep(); App.say(''); $id('cs').focus();
   }
   async function doCode(){
+    if(busy()) return;
     const f=$id('cs'), from=document.activeElement;
     App.say('Checking...');
-    let d;
-    try{ d=await second('/api/portal/auth/login/code',{code:f.value}); }
-    catch(e){ refused(e, f, from); return; }
+    const {r, d, e}=await ask('/api/portal/auth/login/code',{code:f.value});
+    if(r!==run){ if(d) await unwanted(d); return; }
+    if(e){ refused(e, f, from); return; }
     await finishAuth(d, d.recovery_codes_left);
   }
   // A second step the server refused. A sign-in that is over goes back to
@@ -682,17 +734,23 @@ const Emp = (() => {
     App.fieldProblem(f, text, from);
   }
   function startAgain(why){
-    step=null; proof=null; recovery=false; key=null;
+    drop();
     authScreen('login');
     App.say(why,'alert');
   }
   // "Use another account": the sign-in is given up first - its answer clears
   // the cookies, so the password form is offered only once it is in (a
-  // failure changes nothing: the sign-in ends by itself).
+  // failure changes nothing: the sign-in ends by itself). Not while a step
+  // of it is on its way, and nothing is sent for it meanwhile (C1); another
+  // sign-in begun meanwhile is left on screen.
   async function leave(){
+    if(busy()) return;
+    const r=run;
+    r.out+=1;                             // this run is over either way: never counted down
     try{ await App.api('/api/portal/auth/login/cancel',{method:'POST', quiet:true, asTab:false, csrf:proof||''}); }
     catch(e){ /* not heard: the sign-in ends by itself */ }
-    step=null; proof=null; recovery=false; key=null; prefill='';
+    if(r!==run) return;
+    drop(); prefill='';
     authScreen('login');
   }
 
@@ -713,9 +771,9 @@ const Emp = (() => {
     return loadKey();
   }
   async function loadKey(){
-    let k;
-    try{ k=await second('/api/portal/auth/totp/start'); }
-    catch(e){
+    const {r, d:k, e}=await ask('/api/portal/auth/totp/start');
+    if(r!==run) return;                   // a sign-in the page has left (C1)
+    if(e){
       const over = e.code==='start_again' ? e.message : e.code==='not_this_sign_in' ? OTHER_SIGN_IN : null;
       if(over!==null){ startAgain(over); return; }
       const text=e.status ? e.message : 'The portal did not answer - try again.';
@@ -746,11 +804,12 @@ const Emp = (() => {
   function retryKey(){ App.focusHeading(); return loadKey(); }
   function copyKey(){ if(key) return App.copyKey(key.secret); }
   async function doSetUp(){
+    if(busy()) return;
     const f=$id('su'), from=document.activeElement;
     App.say('Checking...');
-    let d;
-    try{ d=await second('/api/portal/auth/totp/confirm',{code:f.value}); }
-    catch(e){
+    const {r, d, e}=await ask('/api/portal/auth/totp/confirm',{code:f.value});
+    if(r!==run){ if(d) await unwanted(d); return; }
+    if(e){
       if(e.code==='no_secret'){            // another sign-in asked for a key: show the one waiting now
         f.value=''; App.fieldProblem(f, KEY_CHANGED, from); loadKey(); return;
       }
@@ -784,13 +843,16 @@ const Emp = (() => {
   // After a reload: the sign-in this browser is in the middle of - the proof
   // is the cookie, read BEFORE asking (another tab's password step may
   // replace it while the answer is on its way; the console's re-review RR3).
+  // An answer that comes after "Sign in with your password" was chosen is
+  // not taken (C1: it put the code step over the password form).
   async function resume(){
     App.state.mode='employee'; App.setChrome();
-    const asked=App.cookie(PENDING_CSRF);
+    const asked=App.cookie(PENDING_CSRF), r=run;
     App.say('Checking your sign-in...');
     let d;
     try{ d=await App.api('/api/portal/auth/login/state',{quiet:true, asTab:false}); }
     catch(e){
+      if(r!==run) return;
       if(e.code==='start_again' || e.code==='not_this_sign_in'){ startAgain(e.code==='start_again'?e.message:OTHER_SIGN_IN); return; }
       const text=e.status ? e.message : 'The portal did not answer.';
       App.title('Sign-in not checked');
@@ -804,6 +866,7 @@ const Emp = (() => {
       App.focusHeading(); App.say(text,'alert');
       return;
     }
+    if(r!==run) return;
     prefill=d.email||prefill;
     began(d, asked);
   }
@@ -825,15 +888,17 @@ const Emp = (() => {
   }
   // Signed in: the button stays busy until the dashboard is there, then the
   // focus goes to its heading (it fell to the page body - review RF13).
-  // `left`: signed in with a recovery code - how many remain (6c).
-  async function finishAuth(d, left=null){
+  // `left`: signed in with a recovery code - how many remain (6c). `why`: a
+  // sign-in the page had left, not signed out (C1) - said instead.
+  async function finishAuth(d, left=null, why=''){
     step=null; proof=null; recovery=false;
     App.say('');
     App.state.empUser=d.user;
     App.bind('employee', {id:d.user.id, email:d.user.email, signed_in_until:d.signed_in_until});
     if(await dashboard() && App.state.empUser){
       App.focusHeading();
-      App.say(left==null ? 'Signed in.' : 'Signed in with a recovery code. '+App.codesLeftText(left));
+      if(why) App.say(why,'alert');
+      else App.say(left==null ? 'Signed in.' : 'Signed in with a recovery code. '+App.codesLeftText(left));
     }
   }
 

@@ -456,3 +456,240 @@ test("the upgrade's signed-out screen says the server's sentence", async () => {
   expect(h2().textContent).toBe("You are signed out");
   expect(region("oops")).toBe(why);
 });
+
+// One sign-in at a time on the page (6c review C1). While a second step is on
+// its way nothing else is sent for that sign-in - "Use another account" while
+// a right code is on its way showed the password form over a browser the code
+// had just signed in; and an answer for a sign-in the page has left (another
+// one begun meanwhile, or the person went back to the password) changes
+// nothing on screen. A late SUCCESS for such a sign-in is signed out at once.
+describe("one sign-in at a time on the page (6c review C1)", () => {
+  const WAIT_ANSWER = "Wait a moment - the portal has not answered yet.";
+  const LOGOUT = "POST /api/portal/auth/logout";
+  const NOT_LEFT = "The sign-in you left was finished after all, and it could not be undone: this browser is "
+    + "signed in to it. Choose \"Sign out\" if that is not what you want.";
+  const send = (id, code) => {
+    field(id).value = code;
+    document.querySelector("#view form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    return wait(200);
+  };
+  // the page is taken into another sign-in while an answer is on its way -
+  // here by resume() (the start page's "I'm an employee" with a sign-in
+  // another tab began; a link page's way back to the password does the same)
+  async function anotherSignIn() {
+    document.cookie = "portal_pending_csrf=proof-2; path=/";
+    page.Emp.resume();
+    await wait(200);
+  }
+
+  test("\"Use another account\" while a code is on its way waits for the answer - a right code then signs in", async () => {
+    const held = deferred();
+    await passwordStep("code", { [CODE]: () => held.promise, [CANCEL]: { body: { status: "cancelled" } } });
+    await send("cs", "123456");
+    await tap("Use another account");
+    expect(server.sent(CANCEL)).toEqual([]);
+    expect(h2().textContent).toBe("Enter your code");
+    expect(region("oops")).toBe(WAIT_ANSWER);
+    held.resolve(signedIn());
+    await wait(200);
+    expect(h2().textContent).toBe("My training dashboard");
+    expect(document.getElementById("who").textContent).toBe(EMAIL);
+  });
+
+  test("\"Use a recovery code\" while a code is on its way changes nothing - the refusal is the app code's", async () => {
+    const held = deferred();
+    await passwordStep("code", { [CODE]: () => held.promise });
+    await send("cs", "000000");
+    await tap("Use a recovery code");
+    expect(document.querySelector('label[for="cs"]').textContent).toBe("Code from your authenticator app");
+    expect(region("oops")).toBe(WAIT_ANSWER);
+    held.resolve(refused(401, "wrong_code", WRONG, { tries_left: 4 }));
+    await wait(200);
+    expect(region("oops")).toBe(`${WRONG} 4 tries left.`);
+    expect(field("cs").value).toBe("");                  // an app's code: emptied for the next one
+  });
+
+  test("\"Use another account\" while the key is being fetched waits for it too", async () => {
+    const held = deferred();
+    await passwordStep("set_up", { [START]: () => held.promise, [CANCEL]: { body: { status: "cancelled" } } });
+    await tap("Use another account");
+    expect(server.sent(CANCEL)).toEqual([]);
+    expect(region("oops")).toBe(WAIT_ANSWER);
+    held.resolve({ body: KEY });
+    await wait(200);
+    expect(field("su-key").textContent).toBe("JBSW Y3DP EHPK 3PXP");
+  });
+
+  test("while the sign-in is being given up, no code is sent", async () => {
+    const held = deferred();
+    await passwordStep("code", { [CANCEL]: () => held.promise, [CODE]: signedIn() });
+    await tap("Use another account");
+    await send("cs", "123456");
+    expect(server.sent(CODE)).toEqual([]);
+    expect(region("oops")).toBe(WAIT_ANSWER);
+    held.resolve({ body: { status: "cancelled" } });
+    await wait(200);
+    expect(h2().textContent).toBe("Sign in");
+  });
+
+  test("... nor a set-up code", async () => {
+    const held = deferred();
+    await passwordStep("set_up", { [START]: { body: KEY }, [CANCEL]: () => held.promise, [CONFIRM]: signedIn() });
+    await tap("Use another account");
+    await send("su", "123456");
+    expect(server.sent(CONFIRM)).toEqual([]);
+    expect(region("oops")).toBe(WAIT_ANSWER);
+    held.resolve({ body: { status: "cancelled" } });
+    await wait(200);
+  });
+
+  test("another sign-in begun while one is being given up stays on screen", async () => {
+    const held = deferred();
+    await passwordStep("code", { [CANCEL]: () => held.promise, [STATE]: { body: step("code") },
+                                 [CODE]: refused(401, "wrong_code", WRONG, { tries_left: 4 }) });
+    await tap("Use another account");
+    await anotherSignIn();
+    held.resolve({ body: { status: "cancelled" } });
+    await wait(200);
+    expect(h2().textContent).toBe("Enter your code");
+    await send("cs", "000000");                           // and it can be used
+    expect(server.sent(CODE)[0].headers["X-CSRF-Token"]).toBe("proof-2");
+  });
+
+  test("a sign-in that began again: an older check's answer does not bring the code step back", async () => {
+    const held = deferred();
+    await passwordStep("code", { [STATE]: () => held.promise, [CODE]: refused(401, "start_again", START_AGAIN) });
+    page.Emp.resume();                                    // asked, the answer on its way
+    await wait(0);
+    await send("cs", "000000");
+    expect(h2().textContent).toBe("Sign in");
+    held.resolve({ body: step("code") });
+    await wait(200);
+    expect(h2().textContent).toBe("Sign in");
+    expect(region("oops")).toBe(START_AGAIN);
+  });
+
+  test("once the answer is in, the other choices work again", async () => {
+    await passwordStep("code", { [CODE]: refused(401, "wrong_code", WRONG, { tries_left: 4 }),
+                                 [CANCEL]: { body: { status: "cancelled" } } });
+    await send("cs", "000000");
+    await tap("Use another account");
+    expect(server.sent(CANCEL)).toHaveLength(1);
+    expect(h2().textContent).toBe("Sign in");
+  });
+
+  test("a right code answered after the page began another sign-in: signed out at once, as that account", async () => {
+    const held = deferred();
+    await passwordStep("code", { [CODE]: () => held.promise, [STATE]: { body: step("code") },
+                                 [LOGOUT]: { body: { status: "signed_out" } } });
+    await send("cs", "123456");
+    await anotherSignIn();
+    expect(h2().textContent).toBe("Enter your code");
+    held.resolve(signedIn());
+    await wait(200);
+    const [out] = server.sent(LOGOUT);
+    expect(out.headers["X-Portal-As"]).toBe("u1");      // never a newer sign-in of this browser
+    expect(out.headers["X-CSRF-Token"]).toBe("csrf-emp");
+    expect(h2().textContent).toBe("Enter your code");     // the sign-in on screen goes on
+    expect(document.getElementById("who").textContent).toBe("");
+    expect(server.sent("GET /api/portal/me")).toEqual([]);
+    expect(region("say")).toBe("");
+  });
+
+  test("... and when the portal does not sign it out, it is shown signed in - and said so", async () => {
+    const held = deferred();
+    await passwordStep("code", { [CODE]: () => held.promise, [STATE]: { body: step("code") },
+                                 [LOGOUT]: { status: 503, body: { detail: "The server is busy - try again in a moment." } } });
+    await send("cs", "123456");
+    await anotherSignIn();
+    held.resolve(signedIn());
+    await wait(200);
+    expect(h2().textContent).toBe("My training dashboard");
+    expect(document.activeElement).toBe(h2());
+    expect(document.getElementById("who").textContent).toBe(EMAIL);
+    expect(region("oops")).toBe(NOT_LEFT);
+  });
+
+  test("... and when this browser is another account's by then, nothing more is done", async () => {
+    const held = deferred();
+    await passwordStep("code", { [CODE]: () => held.promise, [STATE]: { body: step("code") },
+                                 [LOGOUT]: refused(409, "other_account", "Another account ...") });
+    await send("cs", "123456");
+    await anotherSignIn();
+    held.resolve(signedIn());
+    await wait(200);
+    expect(h2().textContent).toBe("Enter your code");
+    expect(document.getElementById("who").textContent).toBe("");
+    expect(server.sent("GET /api/portal/me")).toEqual([]);
+  });
+
+  test("a set-up finished after the page began another sign-in is signed out at once too", async () => {
+    const held = deferred();
+    await passwordStep("set_up", { [START]: { body: KEY }, [CONFIRM]: () => held.promise,
+                                   [STATE]: { body: step("code") }, [LOGOUT]: { body: { status: "signed_out" } } });
+    await send("su", "123456");
+    await anotherSignIn();
+    held.resolve(signedIn({ recovery_codes: CODES }));
+    await wait(200);
+    expect(server.sent(LOGOUT)[0].headers["X-Portal-As"]).toBe("u1");
+    expect(h2().textContent).toBe("Enter your code");     // no recovery codes over it
+    expect(document.getElementById("who").textContent).toBe("");
+  });
+
+  test("a refusal for a sign-in the page has left is not said over the one on screen", async () => {
+    const held = deferred();
+    await passwordStep("code", { [CODE]: () => held.promise, [STATE]: { body: step("code") } });
+    await send("cs", "000000");
+    await anotherSignIn();
+    held.resolve(refused(401, "wrong_code", WRONG, { tries_left: 4 }));
+    await wait(200);
+    expect(region("oops")).toBe("");
+    expect(field("cs").getAttribute("aria-invalid")).toBeNull();
+    expect(field("cs-error").textContent).toBe("");
+  });
+
+  test("a key that comes after the page began another sign-in changes nothing (it threw a TypeError)", async () => {
+    const held = deferred();
+    await passwordStep("set_up", { [START]: () => held.promise, [STATE]: { body: step("code") } });
+    await anotherSignIn();
+    held.resolve({ body: KEY });
+    await wait(200);
+    expect(h2().textContent).toBe("Enter your code");
+    expect(field("su-key")).toBeNull();
+  });
+
+  test("a sign-in checked again after \"Sign in with your password\" was chosen does not come back over the form", async () => {
+    const held = deferred();
+    server = portalServer({ [STATE]: [{ status: 503, body: { detail: "The server is busy - try again in a moment." } },
+                                      () => held.promise],
+                            [CANCEL]: { body: { status: "cancelled" } }, ...employeePages() });
+    page = loadPortal({ cookies: { portal_csrf: "csrf-emp", portal_pending_csrf: "proof-9" } });
+    page.App.boot();
+    await wait(200);
+    expect(h2().textContent).toBe("Your sign-in could not be checked");
+    button("Try again").click();
+    await wait(200);
+    await tap("Sign in with your password");
+    expect(h2().textContent).toBe("Sign in");
+    held.resolve({ body: step("code") });
+    await wait(200);
+    expect(h2().textContent).toBe("Sign in");
+  });
+
+  test("... nor does its failure", async () => {
+    const held = deferred();
+    server = portalServer({ [STATE]: [{ status: 503, body: { detail: "The server is busy - try again in a moment." } },
+                                      () => held.promise],
+                            [CANCEL]: { body: { status: "cancelled" } }, ...employeePages() });
+    page = loadPortal({ cookies: { portal_csrf: "csrf-emp", portal_pending_csrf: "proof-9" } });
+    page.App.boot();
+    await wait(200);
+    button("Try again").click();
+    await wait(200);
+    await tap("Sign in with your password");
+    held.resolve({ status: 503, body: { detail: "The server is busy - try again in a moment." } });
+    await wait(200);
+    expect(h2().textContent).toBe("Sign in");
+    expect(region("oops")).toBe("");
+  });
+});
