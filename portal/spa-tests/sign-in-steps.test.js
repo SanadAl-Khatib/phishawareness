@@ -259,6 +259,9 @@ describe("setting two-step sign-in up", () => {
     expect(document.body.textContent).toContain("If the app still has an Awareness Portal entry from an earlier try");
     expect(field("su-key").textContent).toBe("JBSW Y3DP EHPK 3PXP");
     expect(document.querySelector('label[for="su"]').textContent).toBe("Code the app shows");
+    // the deadline with the field too - tabbing from "Copy key" to it, it is heard (6c review A8)
+    expect(field("su").getAttribute("aria-describedby")).toBe("su-error su-deadline");
+    expect(field("su-deadline").textContent).toBe("Finish by 09:30 - after that, sign in again with your password.");
   });
 
   test("the QR code is drawn from the rows: dark on light, inside a light border of four modules", async () => {

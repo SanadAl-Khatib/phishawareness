@@ -805,8 +805,9 @@ const Emp = (() => {
       </ol>
       <form data-n="${NONCE}" data-submit="Emp.doSetUp" novalidate>
         <label for="su">Code the app shows</label>
-        <input id="su" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code the app shows." aria-describedby="su-error">
+        <input id="su" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code the app shows." aria-describedby="su-error su-deadline">
         <p class="small field-error" id="su-error"></p>
+        <p class="small muted" id="su-deadline">${App.esc(finishBy())}</p>
         <button type="submit" class="primary" style="width:100%">Finish setting up</button>
       </form>`;
   }
@@ -1160,7 +1161,9 @@ const Emp = (() => {
   // recovery code is taken too (letter keys, nothing offered by the
   // browser). `keyArea`: the new app's key, above the field.
   function codeForm(o){
-    const kind = o.any ? 'autocomplete="off" autocapitalize="characters" spellcheck="false"'
+    // one-time-code for both: a password manager that keeps the app's codes may
+    // fill the field; a recovery code is typed or pasted (6c review A9)
+    const kind = o.any ? 'autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"'
                        : 'autocomplete="one-time-code" inputmode="numeric"';
     return `<form data-n="${NONCE}" data-submit="${o.act}" novalidate aria-labelledby="${o.id}-title">
       <h4 id="${o.id}-title" tabindex="-1">${o.title}</h4>

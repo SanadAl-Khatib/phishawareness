@@ -262,7 +262,8 @@ describe("changing the authenticator app", () => {
     expect(document.getElementById("ts-replace-hint").textContent)
       .toBe("Without the old phone, type one of your recovery codes - it is used up.");
     expect(field().getAttribute("aria-describedby")).toBe("ts-replace-intro ts-replace-hint ts-replace-error");
-    expect(field().getAttribute("autocomplete")).toBe("off");
+    // a password manager that keeps the app's codes may fill it (6c review A9)
+    expect(field().getAttribute("autocomplete")).toBe("one-time-code");
     expect(field().getAttribute("autocapitalize")).toBe("characters");
     expect(field().hasAttribute("inputmode")).toBe(false);
   });
