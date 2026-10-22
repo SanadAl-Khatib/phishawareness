@@ -299,9 +299,12 @@ const App = (() => {
       problem(e.status===503 ? e.message : 'Could not sign out - try again.');
       return;
     }
-    stopWatch();
+    // nothing of the account stays: no dialog over the start page (the reset
+    // of an employee's two-step sign-in, opened under "Still there?"), and
+    // nothing it held (6c review C3 / C4)
+    stopWatch(); closeDialogs();
     if(mode==='employee'){ state.empUser=null; } else if(mode==='admin'){ state.admin=null; }
-    Emp.forget();
+    Emp.forget(); Adm.forget();
     state.mode=null; setChrome(); landing(); say('Signed out.');
   }
 
@@ -312,7 +315,7 @@ const App = (() => {
   }
   function ended(kind, body){
     stopWatch(); closeDialogs();
-    if(kind==='admin'){ state.admin=null; } else { state.empUser=null; Emp.forget(); }
+    if(kind==='admin'){ state.admin=null; Adm.forget(); } else { state.empUser=null; Emp.forget(); }
     state.mode=kind; setChrome(); title('Signed out');
     const w=body.where;
     const said = body.code==='signed_in_elsewhere' && w ? whereText(w) : '';
@@ -1004,8 +1007,12 @@ const Emp = (() => {
   }
   const $id=(i)=>document.getElementById(i);
   // a sign-out leaves nothing typed here for the next person at this
-  // computer: the address and any link not used yet (review RF19)
-  function forget(){ prefill=''; linkToken=null; }
+  // computer: the address and any link not used yet (review RF19) - nor
+  // anything shown (6c review C4): a sign-in in the middle, the recovery
+  // codes shown once and the new app's key (Emp.downloadCodes() from the
+  // console still saved them), and the two-step page's state - a count
+  // still on its way is not taken
+  function forget(){ prefill=''; linkToken=null; drop(); shown=null; ts=idleTs(); tsAsked+=1; }
 
 
   let cache={me:null,assignments:[],policies:[]};
@@ -1050,7 +1057,7 @@ const Emp = (() => {
     App.title(tab==='two-step' ? 'Two-step sign-in' : 'My training');
     App.say('');   // old messages stay behind (re-review A7)
     stopTimer();   // leaving a lesson: its dwell timer must not keep beating
-    ts={view:'idle', working:false, left:null, loadErr:'', then:''};
+    ts=idleTs();
     const me=cache.me;
     App.view().innerHTML = `
       <h2>My training dashboard</h2>
@@ -1099,7 +1106,8 @@ const Emp = (() => {
   const KEY_GONE='The key you scanned is no longer waiting - its half hour is up, or this change was given up or begun again somewhere else. Delete the entry you just added in the app, then start again here.';
   const KEY_TRIED_OUT='That code is not right, and that was the last try for this key: it is no longer waiting. Delete the entry you just added in the app, then start again here.';
   // view: idle | renew | replace | new-app | codes
-  let ts={view:'idle', working:false, left:null, loadErr:'', then:''}, tsAsked=0;
+  const idleTs=()=>({view:'idle', working:false, left:null, loadErr:'', then:''});
+  let ts=idleTs(), tsAsked=0;
   const held=()=>ts.working ? WAIT : ts.view==='codes' ? SAVE_FIRST : '';
 
   function renderTwoStep(){
@@ -1630,6 +1638,10 @@ const Adm = (() => {
   // <dialog> (P7): the portal's "Still there?" is one too, and a later
   // showModal sits above it.
   let shownEmp=null, resetting=null, resetBusy=false, resetFrom=null;
+  // Signed out, or the session ended (6c review C3 / C4): the employee shown
+  // and the reset asked for are forgotten - nothing is sent for it, and an
+  // answer still on its way changes nothing (the dialog went with the page).
+  function forget(){ shownEmp=null; resetting=null; }
   const RESET_NO_ANSWER='The portal did not answer - try again with a new code: the one you typed may have been used.';
   const sameAddress=(a)=>String(a||'').trim().toLowerCase()===String((App.state.admin||{}).email||'').trim().toLowerCase();
   const mayReset=(u)=>canConfigure() && !!u.two_step && !sameAddress(u.email);
@@ -1676,6 +1688,7 @@ const Adm = (() => {
     resetBusy=true;
     try{ await api('/api/portal/admin/employees/'+encodeURIComponent(who.id)+'/reset-two-step',{method:'POST', body:{code:f.value}}); }
     catch(e){
+      if(resetting!==who) return;        // signed out meanwhile (C3)
       resetBusy=false;
       if(e.handled) return;              // signed out / another account: that screen (the dialog went with it)
       // each code works once: the next try is a new one - after a wrong
@@ -1687,6 +1700,7 @@ const Adm = (() => {
       App.fieldProblem(f, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
       return;
     }
+    if(resetting!==who) return;          // signed out meanwhile (C3)
     resetBusy=false;
     const d=$id('reset-dlg');
     if(d && d.open) d.close();
@@ -1968,7 +1982,7 @@ const Adm = (() => {
   }
 
   return { authScreen, doLogin, home, tab, overview, retry, sync, employees, employeeDetail,
-           askReset, closeReset, doReset, activity, retryActivity,
+           askReset, closeReset, doReset, activity, retryActivity, forget,
            assign, policies, createPolicy, uploadPolicy, deactivatePolicy,
            modules, createModule, deactivateModule, ticketing, saveTicketConfig,
            testTicket, settings, saveSettings, testSettings };
