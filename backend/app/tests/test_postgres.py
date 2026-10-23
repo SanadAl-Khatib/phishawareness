@@ -310,17 +310,23 @@ def test_the_command_line_waits_for_the_migration_lock():
 @pytest.mark.parametrize("filename", ["b4c5d6e7f8a9_drop_redundant_indexes.py",
                                       "c5d6e7f8a9b0_accounts.py",
                                       "d6e7f8a9b0c1_one_account_per_address.py",
-                                      "e7f8a9b0c1d2_auth_sessions.py"])
+                                      "e7f8a9b0c1d2_auth_sessions.py",
+                                      "d2e3f4a5b6c7_new_device_alerts.py"])
 def test_the_migration_puts_the_lock_limit_back(filename):
     """Database review: migration b4c5d6e7f8a9 sets a 5 s lock limit (SET
     LOCAL) for its own DDL, and it stayed in force for every later
     migration in the same transaction. Both directions restore the limit
-    that was set before (env.py's 10 s) - in every migration that sets one."""
+    that was set before (env.py's 10 s) - in every migration that sets one.
+    Each runs at its own revision (a later table may depend on one its
+    downgrade drops - Phase 7a's session_networks on auth_sessions)."""
     import importlib.util
     from pathlib import Path
 
+    from alembic import command
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
+
+    from app.db.migrate import alembic_config
     path = Path(__file__).resolve().parents[2] / "migrations" / "versions" / filename
     spec = importlib.util.spec_from_file_location("migration_under_test", path)
     migration = importlib.util.module_from_spec(spec)
@@ -328,6 +334,8 @@ def test_the_migration_puts_the_lock_limit_back(filename):
     with base.engine.connect() as c:
         c.exec_driver_sql("SET LOCAL lock_timeout = '10s'")     # as env.py leaves it
         try:
+            command.downgrade(alembic_config(c), migration.revision)     # in this transaction
+            assert c.exec_driver_sql("SHOW lock_timeout").scalar() == "10s"
             with Operations.context(MigrationContext.configure(c)):
                 migration.downgrade()                            # rolled back below
                 assert c.exec_driver_sql("SHOW lock_timeout").scalar() == "10s"
@@ -467,6 +475,10 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.an_upgrade_with_no_running_sign_in_says_nothing,
     cases.the_lock_ladder_starts_every_account_at_zero,
     cases.a_secret_waiting_at_the_upgrade_gets_no_start,
+    cases.one_device_row_per_person_app_and_cookie,
+    cases.sign_in_events_name_their_sign_in_without_a_link_and_go_with_their_person,
+    cases.session_networks_are_one_per_session_and_network_and_go_with_their_session,
+    cases.the_new_device_downgrade_drops_only_what_it_added,
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a

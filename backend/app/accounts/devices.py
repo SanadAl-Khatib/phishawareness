@@ -8,13 +8,22 @@
 * The database keeps the value's plain SHA-256, not an HMAC with SECRET_KEY:
   a new key must not make every device new (128 random bits need no pepper,
   like the recovery codes).
+* A device is one row per person, app and cookie (N2) - the same browser may
+  be another person's device too (a shared computer) - written only at a
+  completed sign-in, under the person's lock that the sign-in already holds
+  (sessions.issue / promote).
 """
 from __future__ import annotations
 
 import hashlib
 import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db import models as m
 
 PREFIX = "pad_"
 LIFE = timedelta(days=365)                    # the cookie's; renewed at every completed sign-in
@@ -34,3 +43,40 @@ def well_formed(value) -> str | None:
 def hash_value(value: str) -> str:
     """What the database keeps of a device cookie."""
     return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+
+def find(db: Session, user_id: str, app: m.SessionApp, value) -> m.Device | None:
+    """The person's device in `app` that carries this cookie - None when it
+    is no device cookie, or not one of theirs."""
+    value = well_formed(value)
+    if value is None:
+        return None
+    return db.execute(select(m.Device).where(
+        m.Device.user_id == user_id, m.Device.app == m.SessionApp(app),
+        m.Device.cookie_hash == hash_value(value))).scalar_one_or_none()
+
+
+def any_for(db: Session, user_id: str, app: m.SessionApp) -> bool:
+    """Has the person any device in `app` (yet)?"""
+    return db.execute(select(m.Device.id).where(
+        m.Device.user_id == user_id, m.Device.app == m.SessionApp(app)).limit(1)).first() is not None
+
+
+def remember(db: Session, user_id: str, app: m.SessionApp, value: str, *, family: str | None,
+             network: str | None, now: datetime) -> tuple[m.Device, bool]:
+    """A completed sign-in from the device with this cookie: its latest
+    sign-in and network; a new row the first time - (row, True). The browser
+    it was first seen as stays. In the caller's transaction, under the
+    person's lock. ValueError for anything that is no device cookie."""
+    if well_formed(value) is None:
+        raise ValueError("not a device cookie")
+    row = find(db, user_id, app, value)
+    if row is not None:
+        row.last_seen_at, row.ip_prefix = now, network
+        db.flush()
+        return row, False
+    row = m.Device(user_id=user_id, app=m.SessionApp(app), cookie_hash=hash_value(value),
+                   ua_family=family, ip_prefix=network, first_seen_at=now, last_seen_at=now)
+    db.add(row)
+    db.flush()
+    return row, True

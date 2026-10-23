@@ -14,14 +14,18 @@
 """
 import hashlib
 import re
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import Response
 from starlette.requests import Request
 
+import app.db.base as base
 from app.accounts import devices, sessions
 from app.api import security
 from app.config import settings
+from app.db import models as m
+from app.timeutil import as_utc
 
 FIREFOX_WIN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
 CHROME_WIN = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -181,3 +185,104 @@ def test_signing_out_keeps_the_device_cookie(monkeypatch):
     cleared = [_attributes(h)[0].split("=")[0] for h in response.headers.getlist("set-cookie")]
     assert {"pa_session", "pa_csrf", "pa_pending", "pa_pending_csrf"} <= set(cleared)
     assert "pa_device" not in cleared
+
+
+# --- the devices table (step 2): one row per person, app and cookie -------------------------
+T0 = datetime(2026, 10, 23, 9, 0, tzinfo=timezone.utc)
+FIREFOX, HOME, AWAY = "Firefox on Windows", "203.0.113.0/24", "198.51.100.0/24"
+
+
+@pytest.fixture
+def people(fresh_db):
+    with base.SessionLocal() as s:
+        tenant = m.Tenant(name="Northwind")
+        s.add(tenant)
+        s.flush()
+        ann, bob = (m.User(tenant_id=tenant.id, email=f"{name}@northwind.test", role=m.UserRole.org_admin,
+                           status=m.UserStatus.active) for name in ("ann", "bob"))
+        s.add_all([ann, bob])
+        s.commit()
+        return ann.id, bob.id
+
+
+def test_a_device_is_remembered_and_found_again(people):
+    ann, _ = people
+    value = devices.new_value()
+    with base.SessionLocal() as s:
+        assert devices.find(s, ann, m.SessionApp.console, value) is None
+        assert devices.any_for(s, ann, m.SessionApp.console) is False
+        row, new = devices.remember(s, ann, m.SessionApp.console, value, family=FIREFOX, network=HOME,
+                                    now=T0)
+        assert new is True
+        s.commit()
+    with base.SessionLocal() as s:
+        found = devices.find(s, ann, m.SessionApp.console, value)
+        assert (found.id, found.cookie_hash, found.ua_family, found.ip_prefix) == (
+            row.id, devices.hash_value(value), FIREFOX, HOME)
+        assert as_utc(found.first_seen_at) == as_utc(found.last_seen_at) == T0
+        assert devices.any_for(s, ann, m.SessionApp.console) is True
+        assert devices.any_for(s, ann, m.SessionApp.portal_admin) is False
+
+
+def test_signing_in_again_moves_its_last_sign_in_and_network_and_keeps_its_browser(people):
+    ann, _ = people
+    value = devices.new_value()
+    later = T0 + timedelta(days=3)
+    with base.SessionLocal() as s:
+        first, _ = devices.remember(s, ann, m.SessionApp.console, value, family="Safari on iOS",
+                                    network=HOME, now=T0)
+        s.commit()
+        again, new = devices.remember(s, ann, m.SessionApp.console, value, family="Safari on macOS",
+                                      network=AWAY, now=later)       # "desktop site" since
+        s.commit()
+        assert new is False and again.id == first.id
+    with base.SessionLocal() as s:
+        row = devices.find(s, ann, m.SessionApp.console, value)
+        assert (row.ua_family, row.ip_prefix) == ("Safari on iOS", AWAY)      # the browser it was first
+        assert (as_utc(row.first_seen_at), as_utc(row.last_seen_at)) == (T0, later)
+        assert s.query(m.Device).count() == 1
+
+
+def test_the_same_cookie_is_another_persons_device_and_the_other_apps_too(people):
+    ann, bob = people
+    value = devices.new_value()
+    with base.SessionLocal() as s:
+        for who, app in ((ann, m.SessionApp.console), (bob, m.SessionApp.console),
+                         (ann, m.SessionApp.portal_admin)):
+            assert devices.remember(s, who, app, value, family=FIREFOX, network=HOME, now=T0)[1] is True
+        s.commit()
+        assert s.query(m.Device).count() == 3
+        assert devices.find(s, bob, m.SessionApp.console, value).user_id == bob
+        assert devices.find(s, ann, m.SessionApp.portal_admin, value).app == m.SessionApp.portal_admin
+
+
+@pytest.mark.parametrize("value", [None, "", "pad_" + "a" * 21, "pas_" + "a" * 22])
+def test_no_device_cookie_finds_no_device(people, value):
+    ann, _ = people
+    with base.SessionLocal() as s:
+        devices.remember(s, ann, m.SessionApp.console, "pad_" + "a" * 22, family=FIREFOX, network=HOME,
+                         now=T0)
+        s.commit()
+        assert devices.find(s, ann, m.SessionApp.console, value) is None
+
+
+@pytest.mark.parametrize("value", [None, "", "pad_" + "a" * 21, "pas_" + "a" * 22])
+def test_only_a_device_cookie_is_remembered(people, value):
+    ann, _ = people
+    with base.SessionLocal() as s:
+        with pytest.raises(ValueError):
+            devices.remember(s, ann, m.SessionApp.console, value, family=FIREFOX, network=HOME, now=T0)
+        assert s.query(m.Device).count() == 0
+
+
+def test_each_cookie_finds_its_own_device(people):
+    ann, _ = people
+    firefox, chrome = devices.new_value(), devices.new_value()
+    with base.SessionLocal() as s:
+        devices.remember(s, ann, m.SessionApp.console, firefox, family=FIREFOX, network=HOME, now=T0)
+        devices.remember(s, ann, m.SessionApp.console, chrome, family="Chrome on Windows", network=AWAY,
+                         now=T0)
+        s.commit()
+        assert devices.find(s, ann, m.SessionApp.console, firefox).ua_family == FIREFOX
+        assert devices.find(s, ann, m.SessionApp.console, chrome).ua_family == "Chrome on Windows"
+        assert devices.find(s, ann, m.SessionApp.console, devices.new_value()) is None     # a new browser

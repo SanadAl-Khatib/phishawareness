@@ -606,6 +606,101 @@ class RecoveryCode(Base):
     used_at: Mapped[datetime | None] = mapped_column(TZDateTime())
 
 
+# --- new-device alerts (Phase 7a) -----------------------------------------
+class Device(Base):
+    """A browser a person completed a sign-in from (Phase 7a, N1/N2): one row
+    per person, app and device cookie - the same browser may be another
+    person's device too (a shared computer). The raw cookie exists only in
+    the browser; the row keeps its SHA-256 (app/accounts/devices.py).
+    `ua_family`: the browser it was first seen as; `ip_prefix` and
+    `last_seen_at`: its latest completed sign-in."""
+    __tablename__ = "devices"
+    __table_args__ = (
+        Index("uq_devices_user_app_cookie", "user_id", "app", "cookie_hash", unique=True),
+        Index("ix_devices_last_seen_at", "last_seen_at"),        # the 90-day cleanup
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    app: Mapped[SessionApp] = mapped_column(
+        Enum(SessionApp, native_enum=False, length=20), nullable=False)
+    cookie_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    ua_family: Mapped[str | None] = mapped_column(String(60))
+    ip_prefix: Mapped[str | None] = mapped_column(String(50))
+    first_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    last_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+
+
+class SignInEventKind(str, enum.Enum):
+    """What the sign-in watch noticed (app/accounts/sign_in_watch.py)."""
+    new_device = "new_device"          # a completed sign-in from a browser not seen before
+    new_network = "new_network"        # ... from a known one, on a network not used for 90 days
+    copied_device = "copied_device"    # ... with a device cookie another browser was given
+    tries_used_up = "tries_used_up"    # the password was right, then too many wrong codes
+    code_lock = "code_lock"            # wrong codes locked the account's code checks
+
+
+# the job's queue of emails still to send, and the administrators' "To review" list
+EVENT_DUE = "notified_at IS NULL AND notify_after IS NOT NULL"
+EVENT_TO_REVIEW = "listed_at IS NOT NULL AND reviewed_at IS NULL"
+
+
+class SignInEvent(Base):
+    """Something about a person's sign-ins worth telling them or their
+    administrators (Phase 7a, N7/N8/N14/N20): where it came from, when the
+    email about it is due (`notify_after`) and was sent (`notified_at` - the
+    throttles read these), when it went into the administrators' daily
+    summary, and when it was put on their "To review" list and reviewed - by
+    whom, with a note. `session_id` names the sign-in with no foreign key:
+    sessions are deleted after 90 days (like AuditLog's)."""
+    __tablename__ = "sign_in_events"
+    __table_args__ = (
+        Index("ix_sign_in_events_user_kind", "user_id", "kind", "created_at"),   # throttles, Security page
+        Index("ix_sign_in_events_created_at", "created_at"),                      # the 90-day cleanup
+        Index("ix_sign_in_events_due", "notify_after",
+              sqlite_where=text(EVENT_DUE), postgresql_where=text(EVENT_DUE)),
+        Index("ix_sign_in_events_to_review", "listed_at",
+              sqlite_where=text(EVENT_TO_REVIEW), postgresql_where=text(EVENT_TO_REVIEW)),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    app: Mapped[SessionApp] = mapped_column(
+        Enum(SessionApp, native_enum=False, length=20), nullable=False)
+    kind: Mapped[SignInEventKind] = mapped_column(
+        Enum(SignInEventKind, native_enum=False, length=30), nullable=False)
+    session_id: Mapped[str | None] = mapped_column(String(36))
+    ua_family: Mapped[str | None] = mapped_column(String(60))
+    ip_prefix: Mapped[str | None] = mapped_column(String(50))
+    count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    detail: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    notify_after: Mapped[datetime | None] = mapped_column(TZDateTime())
+    notified_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    summarised_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    listed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    reviewed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    reviewed_by: Mapped[str | None] = mapped_column(String(200))     # actor, like AuditLog.actor
+    review_note: Mapped[str | None] = mapped_column(String(500))
+
+
+class SessionNetwork(Base):
+    """A network (/24, /48 - sessions.ip_prefix) a running session was asked
+    about or confirmed on with a code (Phase 7a, N19), and the wrong codes
+    typed from it. Deleted with its session."""
+    __tablename__ = "session_networks"
+    __table_args__ = (
+        Index("uq_session_networks_session_prefix", "session_id", "ip_prefix", unique=True),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("auth_sessions.id", ondelete="CASCADE"), nullable=False)
+    ip_prefix: Mapped[str] = mapped_column(String(50), nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    confirmed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    misses: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
 # --- audit log (guardrail) ----------------------------------------------
 AUDIT_TENANT_FK = "fk_audit_log_tenant_id_tenants"
 
@@ -623,6 +718,7 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
     # which sign-in wrote the row (Phase 6a-1). No foreign key on session_id:
     # old sessions can be deleted (90-day retention) without touching history.
-    session_id: Mapped[str | None] = mapped_column(String(36))
+    # Indexed (Phase 7a): a person's Security page looks rows up by session.
+    session_id: Mapped[str | None] = mapped_column(String(36), index=True)
     ip: Mapped[str | None] = mapped_column(String(45))
     user_agent: Mapped[str | None] = mapped_column(String(300))

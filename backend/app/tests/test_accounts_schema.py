@@ -98,6 +98,61 @@ def test_a_secret_waiting_at_the_upgrade_gets_no_start(eng):
     cases.a_secret_waiting_at_the_upgrade_gets_no_start(eng)
 
 
+def test_one_device_row_per_person_app_and_cookie(eng):
+    cases.one_device_row_per_person_app_and_cookie(eng)
+
+
+def test_sign_in_events_name_their_sign_in_without_a_link_and_go_with_their_person(eng):
+    cases.sign_in_events_name_their_sign_in_without_a_link_and_go_with_their_person(eng)
+
+
+def test_session_networks_are_one_per_session_and_network_and_go_with_their_session(eng):
+    cases.session_networks_are_one_per_session_and_network_and_go_with_their_session(eng)
+
+
+def test_the_new_device_downgrade_drops_only_what_it_added(eng):
+    cases.the_new_device_downgrade_drops_only_what_it_added(eng)
+
+
+def test_the_models_and_the_migration_build_the_same_new_device_tables(eng, tmp_path):
+    """Phase 7a: a database built from the models (create_all - tests and
+    tools) holds the device, sign-in event and session network tables, and
+    the audit log's session index, exactly as a migrated one - the partial
+    indexes' WHERE clauses too, which `alembic check` does not compare."""
+    from sqlalchemy import inspect, text
+
+    from app.db.base import Base
+    migrate_to_head(eng)
+    built = create_engine(f"sqlite:///{tmp_path / 'built.db'}")
+    try:
+        Base.metadata.create_all(built)
+
+        def shape(engine, table):
+            found = inspect(engine)
+            columns = sorted((c["name"], str(c["type"]), c["nullable"], c["default"],
+                              bool(c["primary_key"])) for c in found.get_columns(table))
+            keys = sorted((tuple(k["constrained_columns"]), k["referred_table"],
+                           tuple(k["referred_columns"]), k["options"].get("ondelete"))
+                          for k in found.get_foreign_keys(table))
+            with engine.connect() as c:
+                indexes = sorted(" ".join(sql.split()) for sql in c.execute(text(
+                    "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = :t "
+                    "AND sql IS NOT NULL"), {"t": table}).scalars())
+            return columns, keys, indexes
+        for table in ("devices", "sign_in_events", "session_networks", "audit_log"):
+            assert shape(built, table) == shape(eng, table), table
+        assert shape(eng, "devices")[1] == [(("user_id",), "users", ("id",), "CASCADE")]
+        assert shape(eng, "sign_in_events")[1] == [(("user_id",), "users", ("id",), "CASCADE")]
+        assert shape(eng, "session_networks")[1] == [
+            (("session_id",), "auth_sessions", ("id",), "CASCADE")]
+        due, review = (next(sql for sql in shape(eng, "sign_in_events")[2] if name in sql)
+                       for name in ("ix_sign_in_events_due", "ix_sign_in_events_to_review"))
+        assert due.endswith("(notify_after) WHERE notified_at IS NULL AND notify_after IS NOT NULL")
+        assert review.endswith("(listed_at) WHERE listed_at IS NOT NULL AND reviewed_at IS NULL")
+    finally:
+        built.dispose()
+
+
 def test_the_models_and_the_migration_make_the_same_one_session_rule(eng, tmp_path):
     """`alembic check` compares an index's columns, not its WHERE clause: a
     database built from the models (create_all - tests and tools) must hold

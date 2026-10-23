@@ -24,6 +24,7 @@ SERVICE_TOKENS = "f8a9b0c1d2e3"
 TWO_STEP = "a9b0c1d2e3f4"
 LOCK_LADDER = "b0c1d2e3f4a5"
 WAITING_KEY = "c1d2e3f4a5b6"
+NEW_DEVICES = "d2e3f4a5b6c7"
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -504,3 +505,133 @@ def a_secret_waiting_at_the_upgrade_gets_no_start(eng):
     _upgrade(eng, WAITING_KEY)
     with eng.connect() as c:
         assert c.execute(text("SELECT pending_misses FROM user_totp WHERE id = 'k1'")).scalar() == 0
+
+
+# --- Phase 7a: new-device alerts -------------------------------------------------------
+def _add_device(c, did, user_id, app="console", cookie_hash="d" * 64, **extra):
+    _insert(c, "devices", {"id": did, "user_id": user_id, "app": app, "cookie_hash": cookie_hash,
+                           "first_seen_at": _NOW, "last_seen_at": _NOW, **extra})
+
+
+def _add_event(c, eid, user_id, kind="new_device", app="console", **extra):
+    _insert(c, "sign_in_events", {"id": eid, "user_id": user_id, "app": app, "kind": kind,
+                                  "created_at": _NOW, **extra})
+
+
+def _add_network(c, nid, session_id, ip_prefix="203.0.113.0/24", **extra):
+    _insert(c, "session_networks", {"id": nid, "session_id": session_id, "ip_prefix": ip_prefix,
+                                    "first_seen_at": _NOW, **extra})
+
+
+def _index_names(c, table):
+    return {ix["name"] for ix in inspect(c).get_indexes(table)}
+
+
+def one_device_row_per_person_app_and_cookie(eng):
+    """Phase 7a (N2): a device is one row per person, app and device cookie -
+    the same cookie may be another person's device too (a shared computer)
+    and the other app's. Devices go with their person."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, NEW_DEVICES)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_device(c, "d1", "u1", ua_family="Firefox on Windows", ip_prefix="203.0.113.0/24")
+        _add_device(c, "d2", "u1", app="portal_admin")          # the other app
+        _add_device(c, "d3", "u2")                              # another person, the same browser
+        _add_device(c, "d4", "u1", cookie_hash="e" * 64)        # another browser
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_device(c, "d5", "u1")
+    with eng.connect() as c:
+        assert {"uq_devices_user_app_cookie", "ix_devices_last_seen_at"} <= _index_names(c, "devices")
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM users WHERE id = 'u1'"))
+    with eng.connect() as c:
+        assert [r[0] for r in c.execute(text("SELECT id FROM devices ORDER BY id"))] == ["d3"]
+
+
+def sign_in_events_name_their_sign_in_without_a_link_and_go_with_their_person(eng):
+    """Phase 7a (N8, N14, N20): an event names the sign-in it is about with
+    no foreign key (sessions are deleted after 90 days); its count starts at
+    one; it is not mailed, summarised, listed or reviewed until that is
+    written. Events go with their person."""
+    _upgrade(eng, NEW_DEVICES)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_event(c, "e1", "u1", session_id="no-such-session", ua_family="Firefox on Windows",
+                   ip_prefix="203.0.113.0/24")
+        _add_event(c, "e2", "u2", kind="code_lock", app="portal_admin", detail='{"at": "sign_in"}',
+                   listed_at=_NOW, reviewed_at=_NOW, reviewed_by="admin@acme.test",
+                   review_note="asked them - it was them")
+    with eng.connect() as c:
+        row = c.execute(text("SELECT count, notify_after, notified_at, summarised_at, listed_at, "
+                             "reviewed_at, reviewed_by, review_note FROM sign_in_events "
+                             "WHERE id = 'e1'")).one()
+        assert tuple(row) == (1, None, None, None, None, None, None, None)
+        assert {"ix_sign_in_events_user_kind", "ix_sign_in_events_created_at", "ix_sign_in_events_due",
+                "ix_sign_in_events_to_review"} <= _index_names(c, "sign_in_events")
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM users WHERE id = 'u1'"))
+    with eng.connect() as c:
+        assert [r[0] for r in c.execute(text("SELECT id FROM sign_in_events"))] == ["e2"]
+
+
+def session_networks_are_one_per_session_and_network_and_go_with_their_session(eng):
+    """Phase 7a (N19): the networks a session was asked about or confirmed
+    on - one row per session and network, no wrong codes at first, only for
+    a session that exists; they go with their session."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, NEW_DEVICES)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_session(c, "s1", "u1")
+        _add_session(c, "s2", "u1", app="portal_admin")
+        _add_network(c, "n1", "s1")
+        _add_network(c, "n2", "s1", ip_prefix="2001:db8:1::/48", confirmed_at=_NOW)
+        _add_network(c, "n3", "s2")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_network(c, "n4", "s1")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_network(c, "n5", "no-such-session")
+    with eng.connect() as c:
+        assert c.execute(text("SELECT misses FROM session_networks WHERE id = 'n1'")).scalar() == 0
+        assert "uq_session_networks_session_prefix" in _index_names(c, "session_networks")
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM auth_sessions WHERE id = 's1'"))
+    with eng.connect() as c:
+        assert [r[0] for r in c.execute(text("SELECT id FROM session_networks"))] == ["n3"]
+
+
+def the_new_device_downgrade_drops_only_what_it_added(eng):
+    """Phase 7a: the audit log gets an index on session_id (a person's
+    Security page and the cleanup look rows up by session). downgrade():
+    the three tables and that index go; every account, session and audit
+    row stays - and it upgrades again."""
+    _upgrade(eng, NEW_DEVICES)
+    with eng.connect() as c:
+        assert "ix_audit_log_session_id" in _index_names(c, "audit_log")
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_session(c, "s1", "u1")
+        _add_audit(c, "a1", session_id="s1")
+        _add_device(c, "d1", "u1")
+        _add_event(c, "e1", "u1", session_id="s1")
+        _add_network(c, "n1", "s1")
+    _downgrade(eng, WAITING_KEY)
+    with eng.connect() as c:
+        assert not {"devices", "sign_in_events", "session_networks"} & set(inspect(c).get_table_names())
+        assert "ix_audit_log_session_id" not in _index_names(c, "audit_log")
+        assert c.execute(text("SELECT session_id FROM audit_log")).scalar() == "s1"
+        assert c.execute(text("SELECT count(*) FROM auth_sessions")).scalar() == 1
+        assert c.execute(text("SELECT count(*) FROM users")).scalar() == 1
+    _upgrade(eng, NEW_DEVICES)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM devices")).scalar() == 0
+        assert "ix_audit_log_session_id" in _index_names(c, "audit_log")
