@@ -68,6 +68,15 @@ describe("at 320 px wide (6c review FX12)", () => {
                         /clip:\s*rect\(0,?\s*0,?\s*0,?\s*0\)/, /white-space:\s*nowrap/]) expect(r).toMatch(decl);
   });
 
+  test("a row of page tabs wraps on a phone rather than widen the page (6c browser check)", () => {
+    // seven admin tabs in one row made the page 682 px wide at 320 px: a phone then widens its
+    // layout viewport, and the reset dialog (fixed, max 100% - 30px) is centred off the screen
+    expect(rule(".tabs")).toMatch(/flex-wrap:\s*wrap/);
+    // ... and so did the top bar: the account's address and the sign-in's end beside the name
+    expect(rule(".topbar")).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule(".topbar .who")).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
   test("a long address breaks anywhere rather than push its box past the screen", () => {
     expect(rule("#reset-dlg h2,#reset-dlg p")).toMatch(/overflow-wrap:\s*anywhere/);
     expect(rule(".addr")).toMatch(/overflow-wrap:\s*anywhere/);
