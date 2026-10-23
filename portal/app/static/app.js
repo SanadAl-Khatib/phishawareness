@@ -127,10 +127,13 @@ const App = (() => {
   // An alert. While a modal dialog is open it goes into THAT dialog's alert
   // region: the page behind a modal is inert, its live regions are not read
   // (review B1) - emptied first, the text a moment later, like say().
+  // `seen: false` - the dialog shows it already (a field's error): heard, not
+  // seen twice (6c review A3).
   let shoutLater=null;
-  function shout(text){
+  function shout(text, {seen=true}={}){
     const box=document.querySelector('dialog[open] [role="alert"]');
     if(!box){ say(text,'alert'); return; }
+    box.classList.toggle('sr-only', !seen);
     clearTimeout(shoutLater); box.textContent='';
     shoutLater=setTimeout(()=>{ box.textContent=text; },100);
   }
@@ -149,9 +152,22 @@ const App = (() => {
     const box=document.getElementById(f.id+'-error');
     if(box) box.textContent=text;
     f.setAttribute('aria-invalid','true');
-    shout(text);
+    shout(text, {seen:false});
+    backTo(f, from);
+  }
+  function backTo(f, from){
     const now=document.activeElement;
     if(!from || now===from || now===document.body || now===null) f.focus();
+  }
+  // A refused code: only a wrong one is a problem with what the field holds
+  // (fieldProblem). Anything else - no answer, busy, locked, an account that
+  // is not this administrator's to reset - is said in the alert line, and the
+  // field is not marked: nothing in it is wrong (6c review A3, WCAG 3.3.1; an
+  // earlier mark went when the form was sent - checkFields).
+  function refusedAt(f, e, text, from){
+    if(e.code==='wrong_code'){ fieldProblem(f, text, from); return; }
+    shout(text);
+    backTo(f, from);
   }
 
   // --- what the screens of two-step sign-in share (Phase 6c) -------------------
@@ -545,7 +561,7 @@ const App = (() => {
   }
 
   return { state, api, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
-           clock, fieldProblem, refusalText, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
+           clock, fieldProblem, refusedAt, refusalText, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch };
 })();
 
@@ -741,7 +757,7 @@ const Emp = (() => {
     const typedRecovery = recovery && f.id==='cs';
     const text=App.refusalText(e,{recovery:typedRecovery});
     if(e.code==='wrong_code' && !typedRecovery) f.value='';
-    App.fieldProblem(f, text, from);
+    App.refusedAt(f, e, text, from);
   }
   function startAgain(why){
     drop();
@@ -1237,7 +1253,7 @@ const Emp = (() => {
   function tsRefused(e, f, from, code, any){
     const recovery = any && !App.looksLikeAppCode(code);
     if(e.code==='wrong_code' && !recovery) f.value='';
-    App.fieldProblem(f, App.refusalText(e,{recovery}), from);
+    App.refusedAt(f, e, App.refusalText(e,{recovery}), from);
   }
   // A change: the dashboard is held until its answer has been taken in.
   async function during(path, f){
@@ -1271,7 +1287,9 @@ const Emp = (() => {
       if(!gone){ tsRefused(e, f, from, code, false); return; }
       key=null; ts.view='replace';
       paintWork();
-      App.fieldProblem($id('ts-replace'), gone);
+      // the first step again: its field is new and empty, nothing wrong in it -
+      // the heading first, then why (6c review A3)
+      $id('ts-replace-title').focus(); App.say(gone,'alert');
       loadLeft(true);                      // what began it elsewhere may have spent one
       return;
     }
@@ -1714,7 +1732,7 @@ const Adm = (() => {
       // replay, counted as a wrong one on the admin's own account (S2 / FX4)
       const spent = e.code==='wrong_code' || e.status===503 || !e.status;
       if(spent) f.value='';
-      App.fieldProblem(f, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
+      App.refusedAt(f, e, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
       return;
     }
     if(resetting!==who) return;          // signed out meanwhile (C3)

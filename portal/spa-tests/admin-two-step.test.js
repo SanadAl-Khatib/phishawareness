@@ -220,6 +220,7 @@ describe("resetting an employee's two-step sign-in", () => {
     expect(dlg().contains(alert)).toBe(true);
     expect(alert.getAttribute("role")).toBe("alert");
     expect(alert.textContent).toBe(WRONG);
+    expect(alert.classList.contains("sr-only")).toBe(true);        // seen at the field: heard, not seen twice (A3)
     expect(document.activeElement).toBe(code());
   });
 
@@ -229,6 +230,10 @@ describe("resetting an employee's two-step sign-in", () => {
     await tap("Reset two-step sign-in");
     await submitReset("000000");
     expect(document.getElementById("reset-err").textContent).toBe(`${LOCKED} Try again after 09:15.`);
+    expect(document.getElementById("reset-err").classList.contains("sr-only")).toBe(false);   // seen here (A3)
+    expect(document.getElementById("rc-error").textContent).toBe("");                        // not about what was typed (A3)
+    expect(code().hasAttribute("aria-invalid")).toBe(false);
+    expect(document.activeElement).toBe(code());
   });
 
   test("any other refusal is said as the server says it", async () => {
@@ -237,6 +242,8 @@ describe("resetting an employee's two-step sign-in", () => {
     await tap("Reset two-step sign-in");
     await submitReset("123456");
     expect(document.getElementById("reset-err").textContent).toBe(own);
+    expect(document.getElementById("rc-error").textContent).toBe("");                        // not about what was typed (A3)
+    expect(code().hasAttribute("aria-invalid")).toBe(false);
     expect(code().value).toBe("123456");
   });
 
@@ -250,6 +257,8 @@ describe("resetting an employee's two-step sign-in", () => {
     await tap("Reset two-step sign-in");
     await submitReset("123456");
     expect(document.getElementById("reset-err").textContent).toBe(busy);
+    expect(document.getElementById("rc-error").textContent).toBe("");                        // not about what was typed (A3)
+    expect(code().hasAttribute("aria-invalid")).toBe(false);
     expect(code().value).toBe("");
     expect(dlg().open).toBe(true);
   });
@@ -261,6 +270,21 @@ describe("resetting an employee's two-step sign-in", () => {
     expect(document.getElementById("reset-err").textContent).toBe("The portal did not answer - try again with a "
       + "new code: the one you typed may have been used.");
     expect(code().value).toBe("");
+    expect(document.getElementById("rc-error").textContent).toBe("");                        // not about what was typed (A3)
+    expect(code().hasAttribute("aria-invalid")).toBe(false);
+  });
+
+  test("a wrong code, then a lock: the field's error goes - the lock is not about what was typed (A3)", async () => {
+    await detail(BOSS, { [RESET]: [{ status: 403, body: { detail: WRONG, code: "wrong_code" } },
+                                   { status: 429, body: { detail: LOCKED, code: "locked" } }] });
+    await tap("Reset two-step sign-in");
+    await submitReset("000000");
+    expect(document.getElementById("rc-error").textContent).toBe(WRONG);
+    await submitReset("111111");
+    expect(document.getElementById("rc-error").textContent).toBe("");                        // not about what was typed (A3)
+    expect(code().hasAttribute("aria-invalid")).toBe(false);
+    expect(document.getElementById("reset-err").textContent).toBe(LOCKED);
+    expect(document.getElementById("reset-err").classList.contains("sr-only")).toBe(false);
   });
 
   test("a refusal said twice is announced twice: the region is emptied first", async () => {

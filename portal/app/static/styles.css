@@ -138,6 +138,7 @@ button.tab{background:none;border:0;border-bottom:2px solid transparent;border-r
 .problems:empty{display:none}
 .field-error{margin:4px 0 0}
 .field-error:empty{display:none}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 /* a read-only field (the link page's Account) must not look typeable (re-review A6) */
 input[readonly]{background:transparent;border-style:dashed}
 [aria-disabled="true"]{opacity:.6;cursor:progress}

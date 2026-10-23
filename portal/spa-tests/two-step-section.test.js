@@ -193,6 +193,9 @@ describe("new recovery codes", () => {
     await tap("Make new recovery codes");
     await submit("000000");
     expect(region("oops")).toBe(`${LOCKED} Try again after 10:00.`);
+    expect(fieldError().textContent).toBe("");                      // not about what was typed (A3)
+    expect(field().getAttribute("aria-invalid")).toBeNull();
+    expect(document.activeElement).toBe(field());
   });
 
   test("while the answer is on its way the other pages wait", async () => {
@@ -346,9 +349,12 @@ describe("changing the authenticator app", () => {
     await submit("123456");
     await submit("000000");
     expect(document.querySelector("#empbody form h4").textContent).toBe("Change authenticator app");
-    expect(fieldError().textContent).toBe(KEY_TRIED_OUT);
     expect(region("oops")).toBe(KEY_TRIED_OUT);
-    expect(document.activeElement).toBe(field());
+    // the first step again, its field empty and new: nothing wrong in it yet -
+    // the focus on the form's heading, the field next (A3)
+    expect(fieldError().textContent).toBe("");
+    expect(field().getAttribute("aria-invalid")).toBeNull();
+    expect(document.activeElement).toBe(h4());
   });
 
   test("a key no longer waiting and a count that cannot be read: why is still said (review A7)", async () => {
@@ -368,6 +374,8 @@ describe("changing the authenticator app", () => {
     await submit("654321");
     expect(document.querySelector("#empbody form h4").textContent).toBe("Change authenticator app");
     expect(region("oops")).toBe(KEY_GONE);
+    expect(field().getAttribute("aria-invalid")).toBeNull();        // the new field: nothing wrong in it (A3)
+    expect(document.activeElement).toBe(h4());
     // what began it elsewhere may have spent a recovery code: the count is read again
     expect(server.sent(STATE)).toHaveLength(3);
   });

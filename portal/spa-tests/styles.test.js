@@ -62,6 +62,12 @@ describe("at 320 px wide (6c review FX12)", () => {
     expect(rule("#reset-dlg")).toMatch(/max-width:\s*min\(480px,\s*calc\(100% - 2em\)\)/);
   });
 
+  test("sr-only: heard, not seen - nothing of it on screen (6c review A3)", () => {
+    const r = rule(".sr-only");
+    for (const decl of [/position:\s*absolute/, /width:\s*1px/, /height:\s*1px/, /overflow:\s*hidden/,
+                        /clip:\s*rect\(0,?\s*0,?\s*0,?\s*0\)/, /white-space:\s*nowrap/]) expect(r).toMatch(decl);
+  });
+
   test("a long address breaks anywhere rather than push its box past the screen", () => {
     expect(rule("#reset-dlg h2,#reset-dlg p")).toMatch(/overflow-wrap:\s*anywhere/);
     expect(rule(".addr")).toMatch(/overflow-wrap:\s*anywhere/);

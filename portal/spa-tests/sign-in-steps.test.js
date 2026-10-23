@@ -171,7 +171,9 @@ describe("the code step", () => {
     await passwordStep("code", { [CODE]: refused(429, "locked", LOCKED, { until: "2026-10-10T09:15:00+00:00" }) });
     await submit({ cs: "000000" });
     expect(region("oops")).toBe(`${LOCKED} Try again after 09:15.`);
-    expect(field("cs-error").textContent).toBe(`${LOCKED} Try again after 09:15.`);
+    expect(field("cs-error").textContent).toBe("");                 // not about what was typed (A3)
+    expect(field("cs").getAttribute("aria-invalid")).toBeNull();
+    expect(document.activeElement).toBe(field("cs"));
   });
 
   test("a lock that ends on another day says the date too", async () => {
