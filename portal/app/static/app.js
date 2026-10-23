@@ -1740,13 +1740,14 @@ const Adm = (() => {
   async function doReset(){
     const who=resetting, f=$id('rc'), from=document.activeElement;
     if(!who || resetBusy) return;
-    const cancel=$id('reset-dlg').querySelector('[data-act="Adm.closeReset"]');
-    resetBusy=true; cancel.setAttribute('aria-disabled','true');
+    // Cancel stays pressable: closeReset says to wait (an aria-disabled button's
+    // click is swallowed unheard by the page's click listener - re-review RR1)
+    resetBusy=true;
     App.say('Checking your code...');    // the dialog's own status line (A4)
     try{ await api('/api/portal/admin/employees/'+encodeURIComponent(who.id)+'/reset-two-step',{method:'POST', body:{code:f.value}}); }
     catch(e){
       if(resetting!==who) return;        // signed out meanwhile (C3)
-      resetBusy=false; cancel.removeAttribute('aria-disabled');
+      resetBusy=false;
       if(e.handled) return;              // signed out / another account: that screen (the dialog went with it)
       App.say('');
       // each code works once: the next try is a new one - after a wrong
@@ -2019,7 +2020,8 @@ const Adm = (() => {
           <div><label>PhishAwareness URL</label><input id="sUrl" value="${App.esc(s.pa_base_url||'')}"></div>
           <div><label>Tenant ID</label><input id="sTid" value="${App.esc(s.pa_tenant_id||'')}"></div>
           <div><label>Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
-          <div><label for="sCode">Your code</label><input id="sCode" autocomplete="one-time-code" aria-describedby="sCode-hint"></div>
+          <div><label for="sCode">Your code</label><input id="sCode" autocomplete="one-time-code" aria-describedby="sCode-hint sCode-error">
+            <p class="small field-error" id="sCode-error"></p></div>
         </div>
         <p class="muted small" id="sCode-hint">Changing the URL, the tenant ID or the service token needs the code from your own authenticator app - PhishAwareness checks it. Each code works once.</p>
         <div class="spacer"></div>
@@ -2043,10 +2045,19 @@ const Adm = (() => {
     const t=$id('sToken').value; if(t) body.pa_service_token=t;
     // the admin's own code, for a change of the connection (P10): sent once -
     // typed again after any answer it would be a replay, counted as wrong
-    const field=$id('sCode'), code=field.value.trim(); if(code) body.code=code;
-    field.value='';
+    const field=$id('sCode'), code=field.value.trim(), from=document.activeElement; if(code) body.code=code;
+    field.value=''; $id('sCode-error').textContent=''; field.removeAttribute('aria-invalid');
     try{ await api('/api/portal/admin/settings',{method:'PUT',body}); App.toast('Settings saved.'); settings(); }
-    catch(e){ App.fail(e); if(e.code==='code_needed'||e.code==='wrong_code') field.focus(); }
+    catch(e){
+      if(e.handled) return;
+      // a refused code is said as on every code form (re-review RR2, FX13): a
+      // missing or wrong one at the field, a lock or no answer in the alert
+      // line; anything else is not about the code - a notice, as before
+      if(e.code==='code_needed'){ App.fieldProblem(field, e.message, from); return; }
+      const aboutCode = code && (e.code==='wrong_code' || e.code==='locked' || e.status===503 || !e.status);
+      if(!aboutCode){ App.fail(e); return; }
+      App.refusedAt(field, e, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
+    }
   }
   async function testSettings(){
     try{ const r=await api('/api/portal/admin/settings/test',{method:'POST'});

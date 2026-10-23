@@ -357,7 +357,10 @@ sign-in instead of up to 8 hours later.
    Settings screen, with the code your authenticator app shows in **Your
    code** (a change of the URL, the tenant ID or the service token needs
    your own code - PhishAwareness checks it) - this is what background
-   automation actually authenticates with (not the login above).
+   automation actually authenticates with (not the login above). When the
+   PhishAwareness you signed in through no longer answers (it moved), Settings
+   cannot change the connection: the server operator sets the new one in the
+   portal database's `settings` row (or clears it and sets `PA_BASE_URL`).
 4. Portal -> **Employee** -> *Create account* (the link to set the password
    arrives by email - in development, in the dev outbox), then sign in and set
    up two-step sign-in (section 9a): you are placed in onboarding.

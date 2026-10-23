@@ -412,7 +412,17 @@ endpoints actively reject credential-shaped fields.
   it up without reading the address works in the other account (re-review
   RR4; accepted with G52: such browsers are rare, and the address is shown).
   The portal's employee sign-in takes an unfinished sign-in up after a
-  reload in the same way and shares this.
+  reload in the same way and shares this. (7) Changing the portal's
+  PhishAwareness connection in Settings needs the administrator's own code,
+  checked by the PhishAwareness the session came from (P10): while that
+  PhishAwareness does not answer - it moved, or is down - Settings cannot
+  change the connection (503), and the server operator changes it (the
+  portal database's `settings` row; an empty value falls back to
+  `PA_BASE_URL` / `PA_TENANT_ID` / `PA_SERVICE_TOKEN`). A tenant ID of
+  another organisation, saved with the code, binds the portal to that
+  organisation: its own organisation administrators are signed out and cannot
+  sign in again until a super administrator or the server operator sets it
+  back.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the

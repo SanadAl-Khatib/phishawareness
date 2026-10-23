@@ -1,7 +1,7 @@
 // The portal's administrator screens (Phase 6a-2 + the review round): the
 // sign-in binds the tab to exactly the account the server names; the
 // screens after it.
-import { MIN, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { MIN, NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
 
 const T0 = Date.parse("2026-10-10T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -149,7 +149,8 @@ test("the connection has a field for the admin's own code: named, hinted, filled
   expect(document.querySelector('label[for="sCode"]').textContent).toBe("Your code");
   expect(code.getAttribute("autocomplete")).toBe("one-time-code");
   expect(code.hasAttribute("inputmode")).toBe(false);
-  expect(code.getAttribute("aria-describedby")).toBe("sCode-hint");
+  expect(code.getAttribute("aria-describedby")).toBe("sCode-hint sCode-error");
+  expect(document.getElementById("sCode-error").classList.contains("field-error")).toBe(true);
   expect(region("sCode-hint")).toContain("needs the code from your own authenticator app");
 });
 
@@ -163,6 +164,9 @@ test("a code goes with one save only: the field is emptied, and focused after a 
   expect(server.sent(PUT_SETTINGS)[0].json()).toMatchObject({ pa_tenant_id: "T-2", code: "123456" });
   expect(document.getElementById("sCode").value).toBe("");
   expect(document.activeElement).toBe(document.getElementById("sCode"));
+  // a wrong code is a problem with the field: said there, marked (re-review RR2, as FX13)
+  expect(document.getElementById("sCode-error").textContent).toBe("That code is not right.");
+  expect(document.getElementById("sCode").getAttribute("aria-invalid")).toBe("true");
   saveConnection();                                     // again, without a new code: none is sent
   await wait(200);
   expect(server.sent(PUT_SETTINGS)[1].json()).not.toHaveProperty("code");
@@ -173,4 +177,67 @@ test("a save without a change of the connection sends no code (P10)", async () =
   saveConnection();
   await wait(200);
   expect(server.sent(PUT_SETTINGS)[0].json()).not.toHaveProperty("code");
+});
+
+test("a change of the connection without a code: said at the code field (re-review RR2)", async () => {
+  const need = "Changing the PhishAwareness connection needs your own code - type the code from your authenticator app.";
+  await openSettings({ [PUT_SETTINGS]: { status: 403, body: { detail: need, code: "code_needed" } } });
+  document.getElementById("sTid").value = "T-2";
+  saveConnection();
+  await wait(200);
+  expect(document.getElementById("sCode-error").textContent).toBe(need);
+  expect(document.getElementById("sCode").getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(document.getElementById("sCode"));
+});
+
+test("PhishAwareness not answering: said in the alert line, the code field not marked, the focus in it (RR2)", async () => {
+  const busy = "PhishAwareness did not answer, so nothing was changed. Try again in a moment with a new code - "
+    + "the one you typed may have been used.";
+  await openSettings({ [PUT_SETTINGS]: { status: 503, body: { detail: busy } } });
+  document.getElementById("sTid").value = "T-2";
+  document.getElementById("sCode").value = "123456";
+  saveConnection();
+  await wait(200);
+  expect(region("oops")).toBe(busy);
+  expect(document.getElementById("sCode-error").textContent).toBe("");
+  expect(document.getElementById("sCode").hasAttribute("aria-invalid")).toBe(false);
+  expect(document.activeElement).toBe(document.getElementById("sCode"));
+});
+
+test("a refusal that is not about the code stays a notice - the code field is left alone (RR2)", async () => {
+  await openSettings({ [PUT_SETTINGS]: { status: 400, body: { detail: "pa_base_url must be an http(s) URL" } } });
+  document.getElementById("sUrl").value = "ftp://pa.acme.test";
+  saveConnection();
+  await wait(200);
+  expect(document.getElementById("toast").textContent).toBe("pa_base_url must be an http(s) URL");
+  expect(document.getElementById("sCode-error").textContent).toBe("");
+  expect(document.getElementById("sCode").hasAttribute("aria-invalid")).toBe(false);
+});
+
+test("after a wrong code, the next save clears the field's mark - a busy answer is not about what was typed (RR2)", async () => {
+  const busy = "PhishAwareness did not answer, so nothing was changed. Try again in a moment with a new code - "
+    + "the one you typed may have been used.";
+  await openSettings({ [PUT_SETTINGS]: [{ status: 403, body: { detail: "That code is not right.", code: "wrong_code" } },
+                                       { status: 503, body: { detail: busy } }] });
+  document.getElementById("sTid").value = "T-2";
+  document.getElementById("sCode").value = "000000";
+  saveConnection();
+  await wait(200);
+  expect(document.getElementById("sCode-error").textContent).toBe("That code is not right.");
+  document.getElementById("sCode").value = "123456";
+  saveConnection();
+  await wait(200);
+  expect(region("oops")).toBe(busy);
+  expect(document.getElementById("sCode-error").textContent).toBe("");
+  expect(document.getElementById("sCode").hasAttribute("aria-invalid")).toBe(false);
+});
+
+test("no answer at all after a code was sent: a new code is asked for (RR2)", async () => {
+  await openSettings({ [PUT_SETTINGS]: NETWORK });
+  document.getElementById("sTid").value = "T-2";
+  document.getElementById("sCode").value = "123456";
+  saveConnection();
+  await wait(200);
+  expect(region("oops")).toBe("The portal did not answer - try again with a new code: the one you typed may have been used.");
+  expect(document.activeElement).toBe(document.getElementById("sCode"));
 });

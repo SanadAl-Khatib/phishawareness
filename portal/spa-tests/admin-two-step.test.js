@@ -337,15 +337,17 @@ describe("resetting an employee's two-step sign-in", () => {
     expect(dlg().contains(status)).toBe(true);
     expect(status.getAttribute("role")).toBe("status");
     expect(status.textContent).toBe("Checking your code...");
-    expect(button("Cancel", dlg()).getAttribute("aria-disabled")).toBe("true");
-    pressEscape();
-    await wait(200);
+    await tap("Cancel", dlg());                           // a click reaches it: said, not swallowed (RR1)
+    expect(dlg().open).toBe(true);
     expect(status.textContent).toBe("Wait a moment - your code is being checked.");
     expect(region("say")).toBe("");                     // the page behind the dialog is inert
+    pressEscape();
+    await wait(200);
+    expect(dlg().open).toBe(true);
+    expect(status.textContent).toBe("Wait a moment - your code is being checked.");
     answer({ status: 403, body: { detail: WRONG, code: "wrong_code" } });
     await wait(200);
     expect(status.textContent).toBe("");
-    expect(button("Cancel", dlg()).hasAttribute("aria-disabled")).toBe(false);
   });
 
   test("\"Still there?\" above the reset dialog: what is said goes to the dialog on top (A5)", async () => {
