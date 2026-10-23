@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.accounts import mfa
+from app.accounts import mfa, sign_in_watch
 from app.api import audit_context
 from app.api.security import StepRefused
 from app.db import base
@@ -25,10 +25,10 @@ WRONG_CODE = "That code is not right. Type the code your authenticator app shows
 LOCKED = "Too many wrong codes for this account - codes are not checked again for a while."
 
 
-def locked(refused: mfa.Locked) -> StepRefused:
+def locked(refused: mfa.Locked, notices=()) -> StepRefused:
     """429: nothing is checked until `until` (also as Retry-After)."""
     wait = max(1, int((refused.until - mfa._now()).total_seconds()))
-    return StepRefused(429, LOCKED, "locked", headers={"Retry-After": str(wait)},
+    return StepRefused(429, LOCKED, "locked", headers={"Retry-After": str(wait)}, notices=notices,
                        until=refused.until.isoformat())
 
 
@@ -65,12 +65,18 @@ def record(db: Session, user, action: str, *, ip: str | None = None,
                       ip=ip, user_agent=user_agent[:audit_context.UA_MAX] if user_agent else None))
 
 
-def note_lock(db: Session, user, refused: mfa.Refused, at: str, **where) -> None:
+def note_lock(db: Session, user, refused: mfa.Refused, at: str, *, family: str | None = None,
+              network: str | None = None, **where) -> list[mailer.Mail]:
     """The wrong code that LOCKED an account's code checks goes on the record
     - once: the refusals that follow checked nothing. `at`: what was being
-    done."""
-    if isinstance(refused, mfa.Locked) and refused.just_now:
-        record(db, user, "two_step_locked", at=at, until=refused.until.isoformat(), **where)
+    done; `family` / `network`: from which browser and network. Returns the
+    emails that tell the person and their administrators (Phase 7a, closes
+    6b's G5), for the caller to send once it has committed."""
+    if not (isinstance(refused, mfa.Locked) and refused.just_now):
+        return []
+    record(db, user, "two_step_locked", at=at, until=refused.until.isoformat(), **where)
+    return sign_in_watch.code_locked(db, user, at=at, until=refused.until, family=family,
+                                     network=network)
 
 
 def step_up(db: Session, user, code, at: str, *, recovery: bool = False,
@@ -88,8 +94,10 @@ def step_up(db: Session, user, code, at: str, *, recovery: bool = False,
     try:
         return None, mfa.check(db, user.id, code, recovery=recovery)
     except mfa.Locked as refused:
-        note_lock(db, user, refused, at, **about)        # whom and where, as the refusals (review S3)
-        return locked(refused), None
+        session = user.session                           # the person's own browser and network
+        notices = note_lock(db, user, refused, at, family=session.ua_family, network=session.ip_prefix,
+                            **about)                     # whom and where, as the refusals (review S3)
+        return locked(refused, notices), None
     except mfa.Refused:
         record(db, user, "step_up_refused", at=at, **about)
         return StepRefused(403, WRONG_CODE, "wrong_code"), None
@@ -110,6 +118,14 @@ def changed_notice(to: str, headline: str, session) -> mailer.Mail:
         to, headline=headline,
         facts=[("Browser", session.ua_family or "unknown"),
                ("Network", session.ip_prefix or "unknown")])
+
+
+def refuse(refusal):
+    """`refusal`, to raise once the request has COMMITTED what it counted:
+    the emails it carries (StepRefused.notices - a lock, too many wrong
+    codes) are queued first."""
+    notify(*getattr(refusal, "notices", ()))
+    return refusal
 
 
 def notify(*mails: mailer.Mail | None) -> None:

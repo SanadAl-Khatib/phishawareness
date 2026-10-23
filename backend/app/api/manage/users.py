@@ -282,6 +282,6 @@ def reset_two_step(tenant_id: str, user_id: str, body: s.CodeIn,
             notice = two_step.reset_notice(u.email, user.email)
     db.commit()                                  # a counted miss stays counted
     if refusal is not None:
-        raise refusal
+        raise two_step.refuse(refusal)
     two_step.notify(notice)
     return {"reset": user_id}

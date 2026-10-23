@@ -629,6 +629,9 @@ class VerifyOut(ProfileOut):
     """The portal admin's sign-in: the token is for the portal SERVER to keep."""
     user_id: str
     session_token: str
+    device: Optional[str] = Field(None, description=(
+        "The device cookie for the portal to set in the admin's browser (Phase 7a) - null when the "
+        "portal forwarded no X-Portal-Client-Device header."))
 
 
 class PortalSessionOut(ProfileOut):

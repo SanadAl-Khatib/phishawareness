@@ -1,0 +1,260 @@
+"""The sign-in watch (Phase 7a; design calls N1-N8, N13, N14, N22 and the Gate 1
+answers Q1, Q2, Q4 (b)): what a person is told about their sign-ins - and, when
+it is high risk, their administrators.
+
+* A completed sign-in (signed_in) gives its browser the device cookie, renewed
+  every time, and is recorded as that person's device in that app. Its
+  browser is a NEW DEVICE unless it carries the person's device cookie of
+  this app; its network (sessions.ip_prefix) is NEW when none of the person's
+  completed sign-ins - any app - used it in the last LOOK_BACK. The account's
+  first sign-in is quiet; so is - the upgrade day (N3) - the first one from a
+  browser and network that completed a sign-in in the last LOOK_BACK while the
+  person has no device in the app yet. A new device: an email, at most one per
+  NEW_DEVICE_EVERY per person, app and browser (a browser that refuses
+  cookies is told about once a day); a known device on a new network: an
+  email, at most one per NEW_NETWORK_EVERY per account (Q4 b); both at once:
+  ONE email. A known device cookie from another browser (sessions.same_browser)
+  was COPIED: the browser gets a fresh cookie, the sign-in stands (both steps
+  passed), and the person and their administrators are told at once.
+* The password right, then too many wrong codes (tries_used_up): the person is
+  told at once - at most once per TRIES_EVERY per app.
+* Wrong codes locked the account's code checks (code_locked): the person and
+  their administrators are told, once per lock (the lock ladder bounds them).
+* Copied cookies, too many wrong codes and locks wait on the administrators'
+  "To review" list (listed_at - N20); copied cookies and locks are the high
+  risk ones (Q2). Who else hears of those: admins_to_tell.
+
+Every event is a row of sign_in_events, and the throttles read those rows -
+not memory: a restart or a second worker must not send again (N14).
+Everything runs in the caller's transaction, under the person's lock, and
+RETURNS the emails: the caller sends them (two_step.notify) once it has
+COMMITTED - nothing is mailed for what rolls back. The User-Agent is the
+browser's own claim: this tells a different browser apart, it proves nothing.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import NamedTuple
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.accounts import devices, sessions
+from app.db import models as m
+from app.mail import mailer, templates
+from app.timeutil import as_utc
+
+K = m.SignInEventKind
+
+LOOK_BACK = timedelta(days=90)           # a network, a browser "seen before" (N3, N4)
+NEW_DEVICE_EVERY = timedelta(hours=24)   # per person, app and browser (N14)
+NEW_NETWORK_EVERY = timedelta(hours=24)  # per account (Q4 b)
+TRIES_EVERY = timedelta(hours=1)         # per person and app (N7)
+
+# the emails' headlines (their subjects carry them)
+NEW_DEVICE = "Your account was signed in from a new device"
+NEW_NETWORK = "Your account was signed in from a new network"
+COPIED = "Your account was signed in with a device cookie copied from another browser"
+TRIES_USED_UP = "Your password was typed, then too many wrong codes"
+LOCKED = "Code checks for your account are locked after too many wrong codes"
+COPIED_ADMIN = "A sign-in used a device cookie copied from another browser"
+LOCKED_ADMIN = "Code checks for an account were locked after too many wrong codes"
+
+_APP_WORDS = {m.SessionApp.console: "the console", m.SessionApp.portal_admin: "the portal's admin pages"}
+_STEP_WORDS = {"code": "the code from the authenticator app", "set_up": "setting up two-step sign-in"}
+_NEW_NETWORK_FACT = ("New network", "yes - your account had not used it in the last 90 days")
+_COPIED_FACT = ("What it means", "the browser that signed in carried the device cookie PhishAwareness "
+                                 "gave another of your browsers - unless you moved your browser data "
+                                 "yourself, someone may have copied it")
+
+
+class Watched(NamedTuple):
+    notices: list[mailer.Mail]       # to send once the caller has committed
+    device: str | None               # the device cookie for the browser to keep (None: not looked at)
+
+
+def _now() -> datetime:
+    return sessions._now()
+
+
+# --- a completed sign-in ------------------------------------------------------------
+def signed_in(db: Session, user, session: m.AuthSession, *, device, tracked: bool = True) -> Watched:
+    """Look at a completed sign-in: `session` is the session it made (its
+    address and browser are the person's own), `device` the device cookie
+    its browser presented (anything that is no device cookie counts as none).
+    `tracked=False`: this sign-in cannot carry a device cookie (a portal that
+    forwards none) - only the network is looked at, and no cookie is set."""
+    app = m.SessionApp(session.app)
+    now = as_utc(session.created_at)
+    family, network = session.ua_family, session.ip_prefix
+    before = _signed_in_before(db, user.id, session.id)
+    new_network = bool(before and network is not None
+                       and not _network_seen(db, user.id, network, session.id, now))
+    value = None
+    if not tracked:
+        kind = K.new_network if new_network else None
+    else:
+        value = devices.well_formed(device)
+        known = devices.find(db, user.id, app, value)
+        if known is not None and not sessions.same_browser(known.ua_family, family):
+            kind, value = K.copied_device, devices.new_value()
+        elif known is not None:
+            kind = K.new_network if new_network else None
+        else:
+            quiet = not before or (not devices.any_for(db, user.id, app)
+                                   and _seen_from(db, user.id, family, network, session.id, now))
+            kind = None if quiet else K.new_device
+            value = value or devices.new_value()
+        devices.remember(db, user.id, app, value, family=family, network=network, now=now)
+    notices = [] if kind is None else _tell(db, user, session, app, kind, new_network, now)
+    return Watched(notices, value)
+
+
+def _completed(user_id: str, exclude: str, column=m.AuthSession.id):
+    """The person's completed sign-ins (any app, running or ended) but `exclude`."""
+    s = m.AuthSession
+    return select(column).where(s.user_id == user_id, s.stage == m.SessionStage.active, s.id != exclude)
+
+
+def _signed_in_before(db: Session, user_id: str, exclude: str) -> bool:
+    return db.execute(_completed(user_id, exclude).limit(1)).first() is not None
+
+
+def _network_seen(db: Session, user_id: str, network: str, exclude: str, now: datetime) -> bool:
+    s = m.AuthSession
+    return db.execute(_completed(user_id, exclude).where(
+        s.ip_prefix == network, s.created_at >= now - LOOK_BACK).limit(1)).first() is not None
+
+
+def _seen_from(db: Session, user_id: str, family: str | None, network: str | None, exclude: str,
+               now: datetime) -> bool:
+    """Did this browser, on this network, complete a sign-in of the person in
+    the last LOOK_BACK? (The upgrade day - N3.)"""
+    if network is None:
+        return False
+    s = m.AuthSession
+    seen = db.execute(_completed(user_id, exclude, s.ua_family).where(
+        s.ip_prefix == network, s.created_at >= now - LOOK_BACK)).scalars()
+    return any(sessions.same_browser(earlier, family) for earlier in seen)
+
+
+def _tell(db: Session, user, session: m.AuthSession, app: m.SessionApp, kind: K, new_network: bool,
+          now: datetime) -> list[mailer.Mail]:
+    family, network = session.ua_family, session.ip_prefix
+    facts = _where(app, family, network)
+    if kind == K.copied_device:
+        _event(db, user.id, app, kind, session_id=session.id, family=family, network=network, now=now,
+               detail={"new_network": new_network}, mailed=True, listed=True)
+        facts.append(_COPIED_FACT)
+        return [templates.security_notice(user.email, headline=COPIED, facts=facts),
+                *_alert_admins(db, user, COPIED_ADMIN, facts)]
+    if kind == K.new_device:
+        mail = not _mailed_since(db, user.id, kind, now - NEW_DEVICE_EVERY, app=app, family=family)
+        _event(db, user.id, app, kind, session_id=session.id, family=family, network=network, now=now,
+               detail={"new_network": new_network}, mailed=mail)
+        if new_network:
+            facts.append(_NEW_NETWORK_FACT)
+        return [templates.security_notice(user.email, headline=NEW_DEVICE, facts=facts)] if mail else []
+    mail = not _mailed_since(db, user.id, kind, now - NEW_NETWORK_EVERY)       # per account (Q4 b)
+    _event(db, user.id, app, kind, session_id=session.id, family=family, network=network, now=now,
+           mailed=mail)
+    return [templates.security_notice(user.email, headline=NEW_NETWORK, facts=facts)] if mail else []
+
+
+# --- the password right, then too many wrong codes; a lock --------------------------
+def tries_used_up(db: Session, user, sign_in: m.AuthSession, step: str) -> list[mailer.Mail]:
+    """An unfinished sign-in used up its tries at `step` ("code" or
+    "set_up"): whoever typed the password knows it. On the "To review" list;
+    the person is told - at most once per TRIES_EVERY per app."""
+    app, now = m.SessionApp(sign_in.app), _now()
+    mail = not _mailed_since(db, user.id, K.tries_used_up, now - TRIES_EVERY, app=app)
+    _event(db, user.id, app, K.tries_used_up, session_id=sign_in.id, family=sign_in.ua_family,
+           network=sign_in.ip_prefix, now=now, detail={"step": step}, mailed=mail, listed=True)
+    if not mail:
+        return []
+    return [templates.security_notice(user.email, headline=TRIES_USED_UP, facts=[
+        ("Signing in to", _APP_WORDS[app]), ("Step", _STEP_WORDS[step]),
+        ("Browser", sign_in.ua_family or "unknown"), ("Network", sign_in.ip_prefix or "unknown"),
+        ("What it means", "whoever typed it knows your password - if it was not you, change it")])]
+
+
+def code_locked(db: Session, user, *, at: str, until: datetime, family: str | None,
+                network: str | None) -> list[mailer.Mail]:
+    """Wrong codes locked the account's code checks until `until` (once per
+    lock - the caller knows it locked just now). `at`: what was being done
+    (two_step.note_lock's), `family` / `network`: from where. High risk: on
+    the "To review" list, the person and their administrators told."""
+    app = m.SessionApp.portal_admin if at.startswith("portal_") else m.SessionApp.console
+    now = _now()
+    _event(db, user.id, app, K.code_lock, session_id=None, family=family, network=network, now=now,
+           detail={"at": at, "until": as_utc(until).isoformat()}, mailed=True, listed=True)
+    facts = [("While", _at_words(at)), ("Locked until", f"{as_utc(until):%Y-%m-%d %H:%M} UTC"),
+             ("Browser", family or "unknown"), ("Network", network or "unknown"),
+             ("What it means", "until then no code is checked, not even a right one")]
+    return [templates.security_notice(user.email, headline=LOCKED, facts=facts),
+            *_alert_admins(db, user, LOCKED_ADMIN, facts)]
+
+
+def _at_words(at: str) -> str:
+    if at == "sign_in":
+        return "signing in to the console"
+    if at == "portal_sign_in":
+        return "signing in to the portal's admin pages"
+    if at.startswith("portal_"):
+        return "a change on the portal's admin pages that asked for the account's code"
+    return "a change that asked for the account's code"
+
+
+# --- who else is told ---------------------------------------------------------------
+def admins_to_tell(db: Session, user) -> list[str]:
+    """Who else hears of a high-risk event on `user`'s account (N13): the
+    organisation's other active organisation administrators; for an
+    organisation administrator's own account the super administrator too -
+    and the super administrator also when nobody else would hear it (N22).
+    A super administrator's own: nobody else (there is one)."""
+    role = m.UserRole(user.role)
+    if role == m.UserRole.super_admin:
+        return []
+    u = m.User
+    told = [] if user.tenant_id is None else list(db.execute(select(u.email).where(
+        u.tenant_id == user.tenant_id, u.role == m.UserRole.org_admin, u.status == m.UserStatus.active,
+        u.id != user.id).order_by(u.email)).scalars())
+    if role == m.UserRole.org_admin or not told:
+        told += db.execute(select(u.email).where(
+            u.role == m.UserRole.super_admin, u.status == m.UserStatus.active, u.id != user.id)
+            .order_by(u.email)).scalars()
+    return told
+
+
+def _alert_admins(db: Session, user, headline: str, facts: list) -> list[mailer.Mail]:
+    about = [("Account", user.email), *facts]
+    return [templates.admin_alert(to, headline=headline, facts=about) for to in admins_to_tell(db, user)]
+
+
+# --- the rows -----------------------------------------------------------------------
+def _where(app: m.SessionApp, family: str | None, network: str | None) -> list[tuple[str, str]]:
+    return [("Signed in to", _APP_WORDS[app]), ("Browser", family or "unknown"),
+            ("Network", network or "unknown")]
+
+
+def _mailed_since(db: Session, user_id: str, kind: K, since: datetime, *, app=None,
+                  family=...) -> bool:
+    """Was the person told of a `kind` event since `since` (in `app`, from
+    `family` - when given)?"""
+    e = m.SignInEvent
+    q = select(e.id).where(e.user_id == user_id, e.kind == kind, e.notified_at >= since)
+    if app is not None:
+        q = q.where(e.app == app)
+    if family is not ...:
+        q = q.where(e.ua_family.is_(None) if family is None else e.ua_family == family)
+    return db.execute(q.limit(1)).first() is not None
+
+
+def _event(db: Session, user_id: str, app: m.SessionApp, kind: K, *, session_id: str | None,
+           family: str | None, network: str | None, now: datetime, detail: dict | None = None,
+           mailed: bool = False, listed: bool = False) -> m.SignInEvent:
+    row = m.SignInEvent(user_id=user_id, app=app, kind=kind, session_id=session_id, ua_family=family,
+                        ip_prefix=network, detail=detail, created_at=now,
+                        notified_at=now if mailed else None, listed_at=now if listed else None)
+    db.add(row)
+    return row

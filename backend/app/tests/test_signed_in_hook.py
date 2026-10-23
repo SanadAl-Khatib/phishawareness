@@ -113,9 +113,9 @@ def passed(monkeypatch):
     seen = []
     real = getattr(routes_auth, "_signed_in", None)
 
-    def spy(db, user, session, app, how=None):
+    def spy(db, user, session, app, how=None, device=None, tracked=True):
         seen.append((user.email, session.id, session.stage, app, session.ip, how))
-        return real(db, user, session, app, how) if real else []
+        return real(db, user, session, app, how, device, tracked) if real else ([], None)
     monkeypatch.setattr(routes_auth, "_signed_in", spy, raising=False)
     return seen
 
@@ -154,6 +154,11 @@ def _notice(user):
     return templates.security_notice(user.email, headline="Someone signed in", facts=[("Where", "here")])
 
 
+def _returns_a_notice(db, user, session, app, how=None, device=None, tracked=True):
+    """A stand-in for the one place: one notice, no device cookie."""
+    return [_notice(user)], None
+
+
 @pytest.mark.parametrize("way", WAYS)
 def test_what_it_returns_is_mailed_once_the_sign_in_is_committed(tid, clock, monkeypatch, way):
     sent = []
@@ -166,7 +171,7 @@ def test_what_it_returns_is_mailed_once_the_sign_in_is_committed(tid, clock, mon
         sent.extend((mail.to, mail.subject, running) for mail in mails)
     monkeypatch.setattr(two_step, "notify", notify)
     monkeypatch.setattr(routes_auth, "_signed_in",
-                        lambda db, user, session, app, how=None: [_notice(user)], raising=False)
+                        _returns_a_notice, raising=False)
     user, r = _sign_in(way, tid, clock)
     assert r.status_code == 200, r.text
     assert sent == [(user["email"], "PhishAwareness security notice: Someone signed in", 1)]
@@ -177,7 +182,7 @@ def test_nothing_is_mailed_for_a_sign_in_that_was_not_committed(tid, clock, monk
     sent = []
     monkeypatch.setattr(two_step, "notify", lambda *mails: sent.extend(mails))
     monkeypatch.setattr(routes_auth, "_signed_in",
-                        lambda db, user, session, app, how=None: [_notice(user)], raising=False)
+                        _returns_a_notice, raising=False)
     commit = Session.commit
 
     def full_disk(self):

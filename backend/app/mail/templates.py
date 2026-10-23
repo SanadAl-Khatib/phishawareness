@@ -131,9 +131,8 @@ def security_notice(to: str, *, headline: str,
     """Something happened to the account (a sign-in, a password change...).
     `facts` are (label, value) lines such as ("Browser", "Chrome on Windows")."""
     head = _value(headline, 120)
-    lines = [f"{_value(label, 40)}: {_value(value, 200)}" for label, value in facts]
     body = (
-        f"{head}\n\n" + "".join(f"{line}\n" for line in lines) + ("\n" if lines else "") +
+        f"{head}\n\n" + _lines(facts) +
         "If this was you, there is nothing to do. If it was not, open PhishAwareness "
         "yourself - type its address or use your own bookmark, not a link in an email - "
         "go to Security, and tell your administrator.\n\n"
@@ -142,3 +141,26 @@ def security_notice(to: str, *, headline: str,
         "from us.\n\n" + FOOTER)
     return Mail(to=to, subject=f"PhishAwareness security notice: {head}", body=body,
                 kind="notice")
+
+
+def admin_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] = ()) -> Mail:
+    """An administrator is told of a high-risk event on an account of their
+    organisation (Phase 7a: a copied device cookie, a lock of its code
+    checks). No link, like every security notice; `facts` name the account."""
+    head = _value(headline, 120)
+    body = (
+        f"{head}\n\n" + _lines(facts) +
+        "The account's owner was told too. Open PhishAwareness yourself - type its address "
+        "or use your own bookmark, not a link in an email - and look at it under To review. "
+        "If you cannot reach the owner, you can reset their password or two-step sign-in "
+        "there.\n\n"
+        "This alert has no links on purpose: PhishAwareness never puts links in security "
+        "notices, so a message like this one that asks you to click something is not "
+        "from us.\n\n" + FOOTER)
+    return Mail(to=to, subject=f"PhishAwareness security alert: {head}", body=body, kind="notice")
+
+
+def _lines(facts: Iterable[tuple[str, str]]) -> str:
+    """(label, value) facts as one "Label: value" line each, then a blank line."""
+    lines = [f"{_value(label, 40)}: {_value(value, 200)}" for label, value in facts]
+    return "".join(f"{line}\n" for line in lines) + ("\n" if lines else "")

@@ -286,3 +286,9 @@ def test_each_cookie_finds_its_own_device(people):
         assert devices.find(s, ann, m.SessionApp.console, firefox).ua_family == FIREFOX
         assert devices.find(s, ann, m.SessionApp.console, chrome).ua_family == "Chrome on Windows"
         assert devices.find(s, ann, m.SessionApp.console, devices.new_value()) is None     # a new browser
+
+
+def test_no_device_value_sets_no_cookie():
+    response = Response()
+    security.set_device_cookie(response, None)            # nothing was looked at
+    assert response.headers.getlist("set-cookie") == []

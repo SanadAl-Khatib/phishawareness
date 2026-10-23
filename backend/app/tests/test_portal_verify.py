@@ -89,7 +89,8 @@ def test_verify_starts_a_portal_admin_session_and_no_console_session(portal, tid
     assert token.startswith("pas_")
     assert body == {"user_id": admin["id"], "email": admin["email"], "role": "org_admin",
                     "tenant_id": tid, "department_scope": None,
-                    "signed_in_until": _z(clock[0] + timedelta(hours=8))}
+                    "signed_in_until": _z(clock[0] + timedelta(hours=8)),
+                    "device": None}                       # no portal forwarded a device (Phase 7a)
     assert not r.cookies                                  # nothing for a browser
     assert _apps(admin) == [("console", "live"), ("portal_admin", "live")]
     assert console.get(f"/api/v1/tenants/{tid}/dashboard/summary").status_code == 200

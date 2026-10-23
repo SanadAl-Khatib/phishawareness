@@ -156,6 +156,16 @@ PORTAL_TOKEN_HEADER = "X-Portal-Token"
 PORTAL_TENANT_HEADER = "X-Portal-Tenant"
 PORTAL_CLIENT_IP_HEADER = "X-Portal-Client-IP"
 PORTAL_CLIENT_UA_HEADER = "X-Portal-Client-UA"
+PORTAL_CLIENT_DEVICE_HEADER = "X-Portal-Client-Device"
+
+
+def forwarded_device(headers) -> str | None:
+    """The admin's device cookie as the portal forwards it with a sign-in
+    (Phase 7a, N5): its value, "" when the admin's browser has none yet -
+    None when the portal sends no such header (one older than Phase 7: no
+    device is looked at, only the network). Trust it only for a sign-in
+    whose forwarding portal_forwarded proved."""
+    return headers.get(PORTAL_CLIENT_DEVICE_HEADER)
 
 
 def portal_forwarded(headers, db: Session) -> tuple[str, str | None, str] | None:
@@ -237,10 +247,13 @@ def device_value(request: Request) -> str | None:
     return devices.well_formed(request.cookies.get(cookie_name(DEVICE_COOKIE)))
 
 
-def set_device_cookie(response: Response, value: str) -> None:
+def set_device_cookie(response: Response, value: str | None) -> None:
     """Set (or renew) the device cookie - at a completed sign-in. httpOnly,
     SameSite=Lax like the session's; kept devices.LIFE. Signing out keeps it
-    (clear_session_cookies leaves it alone): it opens nothing."""
+    (clear_session_cookies leaves it alone): it opens nothing. None: no
+    device was looked at - nothing is set."""
+    if value is None:
+        return
     response.set_cookie(cookie_name(DEVICE_COOKIE), value, max_age=_DEVICE_MAX_AGE, httponly=True,
                         secure=settings.is_production(), samesite="lax", path="/")
 
@@ -276,13 +289,16 @@ class StepRefused(HTTPException):
     """A refusal of a sign-in's second step, answered {"detail", "code"} plus
     what the page needs (main.py). Never the 401 of an ended SESSION: there
     is none yet - the console must not say "you were signed out". `forget`:
-    the sign-in is over, its cookies go with the answer."""
+    the sign-in is over, its cookies go with the answer. `notices`: the
+    emails the refusal causes (a lock, too many wrong codes - Phase 7a), for
+    the caller to send once it has committed (two_step.refuse)."""
 
     def __init__(self, status_code: int, detail: str, code: str, *,
-                 headers: dict | None = None, forget: bool = False, **more):
+                 headers: dict | None = None, forget: bool = False, notices=(), **more):
         super().__init__(status_code, detail, headers=headers)
         self.code = code
         self.forget = forget
+        self.notices = tuple(notices)
         self.more = more
 
 
