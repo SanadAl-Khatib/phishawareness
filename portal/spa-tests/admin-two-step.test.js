@@ -4,7 +4,7 @@
 // PhishAwareness checks (P2) - in a native <dialog> (P7), and the read-only
 // Activity list of what happened to employees' accounts.
 import {
-  NETWORK, loadPortal, portalServer, pressEscape, region, session, signedOut, unloadPortal, wait,
+  MIN, NETWORK, loadPortal, portalServer, pressEscape, region, session, signedOut, unloadPortal, wait,
 } from "./harness.js";
 
 const T0 = Date.parse("2026-10-10T09:00:00Z");
@@ -326,6 +326,50 @@ describe("resetting an employee's two-step sign-in", () => {
     await wait(200);
     await tap("Cancel", dlg());
     expect(dlg().open).toBe(false);
+  });
+
+  test("while the code is being checked: said in the dialog; Escape and Cancel say to wait (A4)", async () => {
+    let answer;
+    await detail(BOSS, { [RESET]: () => new Promise((r) => { answer = r; }) });
+    await tap("Reset two-step sign-in");
+    await submitReset("123456");
+    const status = document.getElementById("reset-status");
+    expect(dlg().contains(status)).toBe(true);
+    expect(status.getAttribute("role")).toBe("status");
+    expect(status.textContent).toBe("Checking your code...");
+    expect(button("Cancel", dlg()).getAttribute("aria-disabled")).toBe("true");
+    pressEscape();
+    await wait(200);
+    expect(status.textContent).toBe("Wait a moment - your code is being checked.");
+    expect(region("say")).toBe("");                     // the page behind the dialog is inert
+    answer({ status: 403, body: { detail: WRONG, code: "wrong_code" } });
+    await wait(200);
+    expect(status.textContent).toBe("");
+    expect(button("Cancel", dlg()).hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  test("\"Still there?\" above the reset dialog: what is said goes to the dialog on top (A5)", async () => {
+    let answer;
+    await detail(BOSS, { [ADM_SESSION]: session({ ...BOSS, idleMin: 4 }),
+                         "POST /api/portal/admin/auth/session/keepalive": [NETWORK, session({ ...BOSS, idleMin: 30 })],
+                         [RESET]: () => new Promise((r) => { answer = r; }) });
+    await tap("Reset two-step sign-in");
+    await submitReset("123456");
+    await wait(3 * MIN);                                  // the idle end is near: "Still there?" opens above
+    const still = document.getElementById("still");
+    expect(still.open).toBe(true);
+    answer({ status: 403, body: { detail: WRONG, code: "wrong_code" } });
+    await wait(200);
+    expect(document.getElementById("still-err").textContent).toBe(WRONG);   // heard where it can be
+    expect(document.getElementById("reset-err").textContent).toBe("");      // not in the dialog beneath
+    expect(document.getElementById("rc-error").textContent).toBe(WRONG);    // seen there once back
+    await tap("Stay signed in", still);                   // not heard: said in "Still there?" - and seen
+    expect(document.getElementById("still-err").textContent).toBe('The portal did not answer. Choose "Stay signed in" again.');
+    expect(document.getElementById("still-err").classList.contains("sr-only")).toBe(false);
+    await tap("Stay signed in", still);
+    expect(still.open).toBe(false);
+    expect(document.getElementById("reset-status").textContent).toBe("You are still signed in.");
+    expect(region("say")).toBe("");                     // the page is still behind the reset dialog
   });
 
   test("a session that ended meanwhile: the dialog goes, the signed-out screen shows - nothing said over it", async () => {

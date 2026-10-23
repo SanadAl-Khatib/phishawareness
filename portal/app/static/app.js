@@ -96,7 +96,23 @@ const App = (() => {
   function say(text, kind='status'){
     clearTimeout(sayLater);
     $('say').textContent=''; $('oops').textContent='';
-    if(text){ sayLater=setTimeout(()=>{ $(kind==='alert'?'oops':'say').textContent=text; },100); }
+    // a status while a modal dialog is open: in that dialog's own status line
+    // (the page behind it is inert - 6c review A5)
+    const top=topModal(), box=kind==='status' && top ? top.querySelector('[role="status"]') : null;
+    if(box) box.textContent='';
+    if(text){ sayLater=setTimeout(()=>{ (box || $(kind==='alert'?'oops':'say')).textContent=text; },100); }
+  }
+  // The modal dialogs in the order they were opened: showModal puts each above
+  // the ones before it, and only the top one is read (6c review A5).
+  const modals=[];
+  function modal(d){
+    d.showModal();
+    const i=modals.indexOf(d); if(i>=0) modals.splice(i,1);
+    modals.push(d);
+  }
+  function topModal(){
+    for(let i=modals.length-1; i>=0; i--) if(modals[i].open) return modals[i];
+    return null;
   }
 
   // A form's fields, checked before it is sent (the forms are novalidate: the
@@ -124,14 +140,14 @@ const App = (() => {
     first.focus();
     return false;
   }
-  // An alert. While a modal dialog is open it goes into THAT dialog's alert
+  // An alert. While a modal dialog is open it goes into the TOP dialog's alert
   // region: the page behind a modal is inert, its live regions are not read
-  // (review B1) - emptied first, the text a moment later, like say().
-  // `seen: false` - the dialog shows it already (a field's error): heard, not
-  // seen twice (6c review A3).
+  // (review B1, 6c review A5) - emptied first, the text a moment later, like
+  // say(). `seen: false` - shown already (a field's error): heard, not seen
+  // twice (6c review A3).
   let shoutLater=null;
   function shout(text, {seen=true}={}){
-    const box=document.querySelector('dialog[open] [role="alert"]');
+    const top=topModal(), box=top && top.querySelector('[role="alert"]');
     if(!box){ say(text,'alert'); return; }
     box.classList.toggle('sr-only', !seen);
     clearTimeout(shoutLater); box.textContent='';
@@ -446,7 +462,7 @@ const App = (() => {
     $('still-ok').classList.toggle('hidden', idleFirst);
     if(!d.open){
       clearTimeout(errLater); $('still-err').textContent='';     // a problem from last time is over
-      lastFocus=document.activeElement; d.showModal(); $(idleFirst?'still-stay':'still-ok').focus();
+      lastFocus=document.activeElement; modal(d); $(idleFirst?'still-stay':'still-ok').focus();
     }
     // the other case now (another tab's activity): its first choice, not a hidden button (C1)
     else if(was!==d.dataset.end){ $(idleFirst?'still-stay':'still-ok').focus(); }
@@ -459,6 +475,7 @@ const App = (() => {
     const d=$('still');
     if(!(d&&d.open)){ say(text,'alert'); return; }
     const p=$('still-err');
+    p.classList.remove('sr-only');        // a field's refusal heard here before is not this (A3 / A5)
     clearTimeout(errLater); p.textContent='';
     errLater=setTimeout(()=>{ p.textContent=text; },100);
   }
@@ -561,7 +578,7 @@ const App = (() => {
   }
 
   return { state, api, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
-           clock, fieldProblem, refusedAt, refusalText, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
+           clock, fieldProblem, refusedAt, refusalText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch };
 })();
 
@@ -1239,7 +1256,7 @@ const Emp = (() => {
   // at once (else it waits for this session until its `until`; a cancel the
   // server did not hear: the key goes by itself then).
   function tsCancel(){
-    if(ts.working) return;
+    if(ts.working){ App.say(WAIT,'alert'); return; }      // said, not silently ignored (A4)
     const from = ts.view==='renew' ? 'renew' : 'replace';
     if(ts.view==='new-app'){ api('/api/portal/two-step/replace/cancel',{method:'POST'}).catch(()=>{}); key=null; }
     ts.view='idle'; App.say('');
@@ -1258,8 +1275,8 @@ const Emp = (() => {
   // A change: the dashboard is held until its answer has been taken in.
   async function during(path, f){
     const from=document.activeElement, code=f.value;
-    ts.working=true;
-    try{ return {d: await api(path,{method:'POST', body:{code}}), from, code}; }
+    ts.working=true; App.say('Checking your code...');      // A4
+    try{ const d=await api(path,{method:'POST', body:{code}}); App.say(''); return {d, from, code}; }
     catch(e){ return {e, from, code}; }
     finally{ ts.working=false; }
   }
@@ -1678,6 +1695,7 @@ const Adm = (() => {
   // answer still on its way changes nothing (the dialog went with the page).
   function forget(){ shownEmp=null; resetting=null; }
   const RESET_NO_ANSWER='The portal did not answer - try again with a new code: the one you typed may have been used.';
+  const RESET_WAIT='Wait a moment - your code is being checked.';
   const sameAddress=(a)=>String(a||'').trim().toLowerCase()===String((App.state.admin||{}).email||'').trim().toLowerCase();
   const mayReset=(u)=>canConfigure() && !!u.two_step && !sameAddress(u.email);
   function resetDialog(){
@@ -1703,15 +1721,17 @@ const Adm = (() => {
         <input id="rc" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code from your own authenticator app." aria-describedby="rc-hint rc-error">
         <p class="small field-error" id="rc-error"></p>
         <p class="small muted" id="rc-hint">It proves that it is you doing this - PhishAwareness checks it. A recovery code does not work here.</p>
+        <p class="small muted" id="reset-status" role="status"></p>
         <p class="small" id="reset-err" role="alert"></p>
         <div class="row"><button type="submit" class="danger">Reset two-step sign-in</button>
         <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeReset">Cancel</button></div>
       </form>`;
     resetFrom=document.activeElement;
-    d.showModal(); $id('rc').focus();
+    App.modal(d); $id('rc').focus();
   }
+  // Cancel / Escape: not while the code is being checked - and said so (A4)
   function closeReset(){
-    if(resetBusy) return;
+    if(resetBusy){ App.say(RESET_WAIT); return; }
     const d=$id('reset-dlg');
     if(d && d.open) d.close();
     resetting=null;
@@ -1720,12 +1740,15 @@ const Adm = (() => {
   async function doReset(){
     const who=resetting, f=$id('rc'), from=document.activeElement;
     if(!who || resetBusy) return;
-    resetBusy=true;
+    const cancel=$id('reset-dlg').querySelector('[data-act="Adm.closeReset"]');
+    resetBusy=true; cancel.setAttribute('aria-disabled','true');
+    App.say('Checking your code...');    // the dialog's own status line (A4)
     try{ await api('/api/portal/admin/employees/'+encodeURIComponent(who.id)+'/reset-two-step',{method:'POST', body:{code:f.value}}); }
     catch(e){
       if(resetting!==who) return;        // signed out meanwhile (C3)
-      resetBusy=false;
+      resetBusy=false; cancel.removeAttribute('aria-disabled');
       if(e.handled) return;              // signed out / another account: that screen (the dialog went with it)
+      App.say('');
       // each code works once: the next try is a new one - after a wrong
       // code, and after a 503 or no answer too: PhishAwareness may have used
       // it before the answer was lost, and the same code again would be a

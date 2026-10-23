@@ -144,6 +144,7 @@ describe("new recovery codes", () => {
     expect(h4().textContent).toBe("Save your new recovery codes");
     expect(document.activeElement).toBe(h4());
     expect([...document.querySelectorAll("#empbody ul.codes li")].map((li) => li.textContent)).toEqual(CODES);
+    expect(region("say")).toBe("");                                   // "Checking your code..." is over (A4)
     // the other pages wait
     await tap("My training");
     expect(region("oops")).toBe(SAVE_FIRST);
@@ -229,8 +230,10 @@ describe("new recovery codes", () => {
     await section({ [RENEW]: () => held.promise });
     await tap("Make new recovery codes");
     await submit("123456");
+    expect(region("say")).toBe("Checking your code...");             // A4
     await tap("Cancel");
     expect(document.querySelector("#empbody form")).not.toBeNull();
+    expect(region("oops")).toBe(WAIT);                                // said, not silently ignored (A4)
     held.resolve(refused(403, "wrong_code", WRONG));
     await wait(200);
     expect(region("oops")).toBe(WRONG);

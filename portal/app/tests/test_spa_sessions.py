@@ -118,7 +118,8 @@ def test_still_there_is_a_modal_alert_dialog_and_escape_stays():
     assert 'data-act="App.stay"' in dialog and 'data-act="App.logout"' in dialog
     assert 'data-act="App.keepWorking"' in dialog
     opened = _fn("openStill")
-    assert "d.showModal()" in opened and "lastFocus=document.activeElement" in opened
+    # opened through modal(), which keeps the order modals were opened in (6c review A5)
+    assert "modal(d);" in opened and "lastFocus=document.activeElement" in opened
     assert "lastFocus.focus()" in _fn("closeStill")
 
 

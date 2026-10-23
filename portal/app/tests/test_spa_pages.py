@@ -60,7 +60,8 @@ def test_a_repeated_message_is_announced_again():
     empty = max(body.index("$('say').textContent=''"), body.index("$('oops').textContent=''"))
     later = body.index("sayLater=setTimeout(")
     assert cancel < empty < later
-    assert "$(kind==='alert'?'oops':'say').textContent=text; },100)" in body[later:]
+    # 6c review A5: into the top open dialog's status line when it has one
+    assert "(box || $(kind==='alert'?'oops':'say')).textContent=text; },100)" in body[later:]
     toast = _plain_function("toast")
     assert toast.index("t.textContent=''") < toast.index("t._s=setTimeout(()=>{ t.textContent=msg;")
 
@@ -131,9 +132,9 @@ def test_the_submit_listener_checks_before_it_sends():
                  "setAttribute('aria-invalid','true')",
                  "removeAttribute('aria-invalid')", "shout(problemWith(first));", "first.focus()"):
         assert part in check, part
-    # 6c: an alert goes into an open dialog's own region, else the page's
+    # 6c: an alert goes into the TOP open dialog's own region (review A5), else the page's
     shout = _plain_function("shout")
-    assert "document.querySelector('dialog[open] [role=\"alert\"]')" in shout
+    assert "const top=topModal(), box=top && top.querySelector('[role=\"alert\"]');" in shout
     assert "if(!box){ say(text,'alert'); return; }" in shout
 
 
