@@ -110,6 +110,11 @@ CONNECTION_CODE = ("Changing the PhishAwareness connection needs your own code -
                    "authenticator app.")
 CONNECTION_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was changed. Try again in a moment with "
                           "a new code - the one you typed may have been used.")
+# P14 (6c Gate 2): another organisation's tenant binds the portal there - and
+# signs every administrator of this one out
+NOT_YOUR_ORGANISATION = ("An organisation administrator can set only their own organisation's tenant ID "
+                         "({tenant}) - another one would sign this organisation's administrators out of the "
+                         "portal.")
 _REFUSED = {"role": "this PhishAwareness account is not an admin/operator",
             "no_organisation": "this PhishAwareness account has no organisation",
             "other_organisation": "this PhishAwareness account belongs to a different "
@@ -760,15 +765,20 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
     would then use it - needs the administrator's OWN code first, checked by
     the PhishAwareness the session came from (P10): admin sign-in goes where
     the connection points, so a session left open or stolen must not repoint
-    it (6c review S1)."""
+    it (6c review S1). An organisation administrator keeps the tenant their
+    own organisation - another one, or none, would hand the portal to another
+    organisation and sign theirs out (P14); a super administrator may set any."""
     s = rem.ensure_setting(db)
     new = _connection_after(s, body)
     after = pa.connection(new["pa_base_url"], new["pa_tenant_id"], new["pa_service_token"])
     if not _same_connection(after, pa.resolve_conn(db)):
+        row, who = acting_org_admin(request, db)        # role and organisation as they are now
+        own = who.get("tenant_id") or ""
+        if who.get("role") != "super_admin" and after.tenant_id != own:
+            raise HTTPException(403, NOT_YOUR_ORGANISATION.format(tenant=own))
         code = (body.code or "").strip()
         if not code:
             raise StepRefused(403, CONNECTION_CODE, "code_needed")
-        row, _ = acting_org_admin(request, db)
         _own_code(db, row, code, at="connection", employee=None, unavailable=CONNECTION_UNAVAILABLE)
         s = rem.ensure_setting(db)                      # read again: the answer took a while
     for field, value in new.items():

@@ -235,7 +235,8 @@ endpoints actively reject credential-shaped fields.
   connection in Settings - its URL, organisation or service token - needs
   the administrator's own code, which the PhishAwareness the session came
   from checks (`at: "connection"`; a session left open or stolen cannot
-  point admin sign-in at a server of its own), the answer must be about
+  point admin sign-in at a server of its own; an organisation administrator
+  can set only their own organisation as the tenant - P14), the answer must be about
   that same account, a check that got no answer is not repeated for 15 s
   (the 5-minute rule still runs), and the request's database connection is
   released while PhishAwareness answers (3 s at most). No token is ever kept
@@ -418,11 +419,11 @@ endpoints actively reject credential-shaped fields.
   PhishAwareness does not answer - it moved, or is down - Settings cannot
   change the connection (503), and the server operator changes it (the
   portal database's `settings` row; an empty value falls back to
-  `PA_BASE_URL` / `PA_TENANT_ID` / `PA_SERVICE_TOKEN`). A tenant ID of
-  another organisation, saved with the code, binds the portal to that
-  organisation: its own organisation administrators are signed out and cannot
-  sign in again until a super administrator or the server operator sets it
-  back.
+  `PA_BASE_URL` / `PA_TENANT_ID` / `PA_SERVICE_TOKEN`). An organisation
+  administrator can set only their own organisation's tenant ID (P14 - another
+  one, or none, would hand the portal to another organisation and sign theirs
+  out); a super administrator may set any, and setting another organisation's
+  signs the old one's administrators out until it is set back.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the

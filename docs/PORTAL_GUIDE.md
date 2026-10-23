@@ -356,7 +356,8 @@ sign-in instead of up to 8 hours later.
    generate a **Portal service token** and paste it into the portal's
    Settings screen, with the code your authenticator app shows in **Your
    code** (a change of the URL, the tenant ID or the service token needs
-   your own code - PhishAwareness checks it) - this is what background
+   your own code - PhishAwareness checks it; an organisation administrator
+   can set only their own organisation's tenant ID) - this is what background
    automation actually authenticates with (not the login above). When the
    PhishAwareness you signed in through no longer answers (it moved), Settings
    cannot change the connection: the server operator sets the new one in the
