@@ -398,3 +398,22 @@ def ua_family(ua) -> str | None:
         return "Unknown browser"
     system = next((name for name, rx in _SYSTEMS if rx.search(ua)), None)
     return f"{browser} on {system}" if system else browser
+
+
+# a "desktop site" switch makes a phone's browser name another system: an
+# iPhone's or iPad's then says macOS, an Android phone's Linux
+_DESKTOP_SITE = {"iOS": "macOS", "Android": "Linux"}
+
+
+def same_browser(a: str | None, b: str | None) -> bool:
+    """Do two browser families (ua_family's) name the same browser? The
+    browser exactly, and the system too - except that a "desktop site"
+    switch makes iOS say macOS and Android say Linux (Phase 7, N6). None (no
+    User-Agent) matches only None. The User-Agent is the browser's own
+    claim: this tells a different browser apart, it proves nothing."""
+    if a is None or b is None:
+        return a is b
+    browser_a, _, system_a = a.partition(" on ")
+    browser_b, _, system_b = b.partition(" on ")
+    return (browser_a == browser_b
+            and _DESKTOP_SITE.get(system_a, system_a) == _DESKTOP_SITE.get(system_b, system_b))

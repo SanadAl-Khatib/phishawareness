@@ -39,7 +39,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.accounts import service_tokens, sessions
+from app.accounts import devices, service_tokens, sessions
 from app.api import audit_context
 from app.api.csrf import verify_csrf
 from app.config import settings
@@ -222,6 +222,27 @@ def set_session_cookies(response: Response, token: str, session: m.AuthSession) 
                             httponly=httponly, secure=secure, samesite="lax", path="/")
     for name in LEGACY_COOKIES:
         response.delete_cookie(name, path="/")
+
+
+# --- the device cookie (Phase 7a, N1): which browser signed in before ----------
+DEVICE_COOKIE = "pa_device"
+_DEVICE_MAX_AGE = int(devices.LIFE.total_seconds())
+
+
+def device_value(request: Request) -> str | None:
+    """This browser's device cookie - None when it has none, or one that is
+    not ours (app/accounts/devices.py: then it is a new device). In
+    production only the __Host- cookie counts: one without the prefix could
+    have been set by another subdomain."""
+    return devices.well_formed(request.cookies.get(cookie_name(DEVICE_COOKIE)))
+
+
+def set_device_cookie(response: Response, value: str) -> None:
+    """Set (or renew) the device cookie - at a completed sign-in. httpOnly,
+    SameSite=Lax like the session's; kept devices.LIFE. Signing out keeps it
+    (clear_session_cookies leaves it alone): it opens nothing."""
+    response.set_cookie(cookie_name(DEVICE_COOKIE), value, max_age=_DEVICE_MAX_AGE, httponly=True,
+                        secure=settings.is_production(), samesite="lax", path="/")
 
 
 def clear_session_cookies(request: Request, response: Response) -> None:
