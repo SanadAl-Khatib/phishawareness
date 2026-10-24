@@ -74,6 +74,9 @@ SIGNED_IN_ELSEWHERE = "signed_in_elsewhere"
 PASSWORD_CHANGED = "password_changed"
 ACCESS_CHANGED = "access_changed"
 REMOVED = "removed"
+DIFFERENT_BROWSER = "different_browser"  # used from another browser (Phase 7a, N6 (i))
+REPORTED = "reported"                    # its owner said "This wasn't me" (N9)
+ENDED_BY_OWNER = "ended_by_owner"        # its owner ended it on their Security page (N17)
 # how an UNFINISHED sign-in ended (told to the sign-in's own page, never a 401 "code")
 COMPLETED = "completed"                  # it became a session (promote)
 TOO_MANY_CODES = "too_many_codes"        # it used up its tries (miss)

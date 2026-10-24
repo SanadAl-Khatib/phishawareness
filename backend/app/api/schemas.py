@@ -606,7 +606,7 @@ class SessionEndedOut(BaseModel):
     why it ended - the sentence to show, and its code for the screen."""
     detail: str
     code: Literal["signed_out", "idle", "expired", "signed_in_elsewhere", "password_changed",
-                  "access_changed", "removed"]
+                  "access_changed", "removed", "different_browser", "reported", "ended_by_owner"]
     where: Optional[EndedWhere] = None       # signed in elsewhere: when, which browser, which network
 
 

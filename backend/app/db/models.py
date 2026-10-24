@@ -638,6 +638,7 @@ class SignInEventKind(str, enum.Enum):
     copied_device = "copied_device"    # ... with a device cookie another browser was given
     tries_used_up = "tries_used_up"    # the password was right, then too many wrong codes
     code_lock = "code_lock"            # wrong codes locked the account's code checks
+    different_browser = "different_browser"   # a session was used from another browser - ended
 
 
 # the job's queue of emails still to send, and the administrators' "To review" list

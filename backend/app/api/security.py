@@ -32,7 +32,7 @@ import hmac
 import ipaddress
 import os
 from base64 import urlsafe_b64decode, urlsafe_b64encode
-from typing import Optional
+from typing import NoReturn, Optional
 
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -85,6 +85,13 @@ ENDED_SENTENCES = {
                                "changed.",
     sessions.ACCESS_CHANGED: "You were signed out because this account's access was changed.",
     sessions.REMOVED: "You were signed out because this account was disabled or removed.",
+    sessions.DIFFERENT_BROWSER: "You were signed out because this sign-in was used from another "
+                                "browser. If that wasn't you, sign in again and look at your "
+                                "account's Security page.",
+    sessions.REPORTED: "You were signed out because this account's owner said a sign-in wasn't "
+                       "them. Check your email for the link to choose a new password.",
+    sessions.ENDED_BY_OWNER: "You were signed out because this sign-in was ended from the "
+                             "account's Security page.",
 }
 
 
@@ -388,8 +395,9 @@ class CurrentUser:
 def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
                   touch: bool, stay: bool = False) -> CurrentUser:
     """The request's console session, checked (audit H1): unusable -> 401
-    with why. By cookie, a state change must carry the session's CSRF value.
-    The account is re-read every time: missing or not active -> 401; role,
+    with why. Used from another browser than the one that signed in, it
+    ends (require_same_browser). By cookie, a state change must carry the
+    session's CSRF value. The account is re-read every time: missing or not active -> 401; role,
     organisation and department come from the database, so disabling,
     removing or demoting someone takes effect at once. A super administrator
     opening an organisation's data is noted in that organisation's audit log
@@ -404,6 +412,7 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
     except sessions.Ended as ended:
         raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session)) from None
     audit_context.note_session(row.id)        # the audit rows this request writes say so
+    require_same_browser(request, db, row)
     if by_cookie:
         verify_csrf(request, csrf_value(row.id))
     account = db.get(m.User, row.user_id)
@@ -429,6 +438,35 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
     return CurrentUser({"sub": account.id, "email": account.email, "role": account.role.value,
                         "tenant_id": account.tenant_id, "dept": account.department_scope},
                        session=row)
+
+
+def require_same_browser(request: Request, db: Session, row: m.AuthSession) -> None:
+    """A console session used from another browser than the one it signed in
+    with (Phase 7a, N6 (i); sessions.same_browser) - its token was copied -
+    ends at once, before the request does anything (CSRF included), for the
+    owner too: 401 `different_browser`. The person and their administrators
+    are told once - by the request that ended it - and only after the
+    commit. Not for the portal's admin sessions: the backend sees only the
+    portal server, the portal checks its admins' browsers itself."""
+    family = sessions.ua_family(request.headers.get("user-agent"))
+    if sessions.same_browser(row.ua_family, family):
+        return
+    _end_in_another_browser(db, row, family, client_ip(request))
+
+
+def _end_in_another_browser(db: Session, row: m.AuthSession, family: str | None,
+                            ip: str | None) -> NoReturn:
+    from app.accounts import sign_in_watch
+    from app.api import two_step
+    notices = []
+    if sessions.revoke(db, row.id, sessions.DIFFERENT_BROWSER):
+        account = db.get(m.User, row.user_id)
+        if account is not None:
+            notices = sign_in_watch.different_browser(db, account, row, family=family,
+                                                      network=sessions.ip_prefix(ip))
+    db.commit()
+    two_step.notify(*notices)
+    raise SessionEnded(sessions.DIFFERENT_BROWSER)
 
 
 def get_current_user(request: Request, header_token: Optional[str] = Depends(bearer_token),

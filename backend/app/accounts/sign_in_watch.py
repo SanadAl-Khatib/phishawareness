@@ -59,6 +59,11 @@ TRIES_USED_UP = "Your password was typed, then too many wrong codes"
 LOCKED = "Code checks for your account are locked after too many wrong codes"
 COPIED_ADMIN = "A sign-in used a device cookie copied from another browser"
 LOCKED_ADMIN = "Code checks for an account were locked after too many wrong codes"
+DIFFERENT_BROWSER = "Your sign-in was used from another browser and was ended"
+DIFFERENT_BROWSER_ADMIN = "A sign-in was used from another browser and was ended"
+_DIFFERENT_BROWSER_FACT = ("What it means", "the sign-in's cookie was probably copied to another browser - "
+                           "it was ended at once; if you did not switch browsers, check that "
+                           "computer and look at your account's Security page")
 
 _APP_WORDS = {m.SessionApp.console: "the console", m.SessionApp.portal_admin: "the portal's admin pages"}
 _STEP_WORDS = {"code": "the code from the authenticator app", "set_up": "setting up two-step sign-in"}
@@ -193,6 +198,22 @@ def code_locked(db: Session, user, *, at: str, until: datetime, family: str | No
              ("What it means", "until then no code is checked, not even a right one")]
     return [templates.security_notice(user.email, headline=LOCKED, facts=facts),
             *_alert_admins(db, user, LOCKED_ADMIN, facts)]
+
+
+def different_browser(db: Session, user, session: m.AuthSession, *, family: str | None,
+                      network: str | None) -> list[mailer.Mail]:
+    """`session` - just ended - was used from another browser (`family`,
+    from `network`) than the one it signed in with (N6 (i)): its token was
+    copied. High risk: on the "To review" list, the person and their
+    administrators told. Once per session - the caller ended it just now."""
+    app = m.SessionApp(session.app)
+    _event(db, user.id, app, K.different_browser, session_id=session.id, family=family, network=network,
+           now=_now(), detail={"signed_in_with": session.ua_family}, mailed=True, listed=True)
+    facts = [("Signed in to", _APP_WORDS[app]), ("Signed in with", session.ua_family or "unknown"),
+             ("Used from", family or "unknown"), ("Network", network or "unknown"),
+             _DIFFERENT_BROWSER_FACT]
+    return [templates.security_notice(user.email, headline=DIFFERENT_BROWSER, facts=facts),
+            *_alert_admins(db, user, DIFFERENT_BROWSER_ADMIN, facts)]
 
 
 def _at_words(at: str) -> str:

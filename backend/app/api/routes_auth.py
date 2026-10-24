@@ -51,6 +51,7 @@ from app.api.security import (
     is_password_hash,
     portal_forwarded,
     presented_token,
+    require_same_browser,
     set_device_cookie,
     set_pending_cookies,
     set_session_cookies,
@@ -499,7 +500,7 @@ def replace_cancel(user: CurrentUser = Depends(get_current_user), db: Session = 
     return {"status": "cancelled"}
 
 
-@router.post("/logout", responses=s.refusals(403, 503))
+@router.post("/logout", responses=s.refusals(401, 403, 503))
 def logout(request: Request, response: Response,
            header_token: Optional[str] = Depends(bearer_token), db: Session = Depends(get_db)):
     """Ends this browser's session on the server (audit H1) and clears its
@@ -512,6 +513,7 @@ def logout(request: Request, response: Response,
     except sessions.Ended:
         session = None
     if session is not None:
+        require_same_browser(request, db, session)   # a copied token's sign-out is told (N6 (i))
         if by_cookie:
             verify_csrf(request, csrf_value(session.id))
         with _short_wait(db):            # busy: 503, the session and its cookies stay - try again
