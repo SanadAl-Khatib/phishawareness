@@ -150,6 +150,10 @@ class Settings:
     # The outbox viewer (/dev/outbox) is off unless switched on here, and
     # even then answers only in development, to a browser on this machine.
     DEV_OUTBOX_VIEWER: bool = os.getenv("DEV_OUTBOX_VIEWER", "").lower() in ("1", "true", "yes")
+    # The upkeep job (app/accounts/upkeep.py): the 90-day cleanup of sign-in
+    # records, in the app's own background thread. Off only where something
+    # else must not run it - the tests.
+    UPKEEP: bool = os.getenv("UPKEEP", "1").lower() not in ("0", "false", "no")
 
     _DEV_SECRET = "dev-only-change-me"
     _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="

@@ -15,6 +15,9 @@ os.environ.setdefault("SECRET_KEY", "test-only-jwt-signing-key-0123456789abcdef"
 # Tests never reach the internet: the password policy checks the bundled
 # list only; test_passwords.py fakes Have I Been Pwned at the network call.
 os.environ.setdefault("PASSWORD_BREACH_CHECK", "local")
+# No upkeep thread cleaning up behind a test's back: test_upkeep.py runs the
+# job itself, with its own clock.
+os.environ["UPKEEP"] = "0"
 
 
 # --- fixtures for the account flows (Phase 5b-1) ----------------------------

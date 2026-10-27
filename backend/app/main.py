@@ -20,7 +20,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.accounts import passwords
+from app.accounts import passwords, upkeep
 from app.accounts.passwords import log_configuration as log_password_configuration
 from app.accounts.passwords import preload as preload_password_list
 from app.api.audit_context import AuditContextMiddleware
@@ -82,7 +82,11 @@ async def lifespan(app: FastAPI):
     # console (app/accounts/setup.py); otherwise retire any leftover code
     from app.accounts.setup import on_startup as setup_on_startup
     setup_on_startup()
+    # the upkeep job (the 90-day cleanup of sign-in records) - after the
+    # migration, in its own thread
+    upkeep.start()
     yield
+    await run_in_threadpool(upkeep.stop)
     # queued account email (forgot-password notes) would die with the
     # process: give the background sender a moment to finish
     await run_in_threadpool(wait_for_queued_mail, 25)
