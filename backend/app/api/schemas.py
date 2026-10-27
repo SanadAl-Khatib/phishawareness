@@ -606,7 +606,8 @@ class SessionEndedOut(BaseModel):
     why it ended - the sentence to show, and its code for the screen."""
     detail: str
     code: Literal["signed_out", "idle", "expired", "signed_in_elsewhere", "password_changed",
-                  "access_changed", "removed", "different_browser", "reported", "ended_by_owner"]
+                  "access_changed", "removed", "different_browser", "reported", "ended_by_owner",
+                  "network_code_failed", "confirm_again"]
     where: Optional[EndedWhere] = None       # signed in elsewhere: when, which browser, which network
 
 
@@ -791,6 +792,23 @@ STEP_REFUSALS = {
 }
 
 # a signed-in person changing their own two-step sign-in, behind a code (a step-up)
+# POST /auth/session/confirm (Phase 7a, N19): the code for a network the sign-in has not used
+NETWORK_CONFIRM_REFUSALS = {
+    401: {"model": SessionEndedOut,
+          "description": "No usable session (why, in `code`) - or this wrong code was the 5th from "
+                         "this network, and the sign-in has ended (`network_code_failed`)."},
+    403: {"model": ErrorOrStepRefused,
+          "description": "The code is not right (`wrong_code`) - this network stays paused; the 5th "
+                         "wrong code from it ends the sign-in. (A 403 without `code`: the request "
+                         "does not carry the session's CSRF value.)"},
+    409: {"model": StepRefusedOut,
+          "description": "Two-step sign-in is not set up for this account (`set_up_first`) - "
+                         "sign in again."},
+    429: {"model": StepRefusedOut,
+          "description": "Too many wrong codes for this account (`locked`, with `until`)."},
+    503: {"model": ErrorOut, "description": _REFUSALS[503]},
+}
+
 STEP_UP_REFUSALS = {
     **refusals(401),
     403: {"model": ErrorOrStepRefused,

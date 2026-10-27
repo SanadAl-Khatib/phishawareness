@@ -92,6 +92,12 @@ ENDED_SENTENCES = {
                        "them. Check your email for the link to choose a new password.",
     sessions.ENDED_BY_OWNER: "You were signed out because this sign-in was ended from the "
                              "account's Security page.",
+    sessions.NETWORK_CODE_FAILED: "You were signed out because wrong codes were typed for this "
+                                  "sign-in from a network it had not used. If that wasn't you, "
+                                  "sign in again and look at your account's Security page.",
+    # not an end - the session waits for the owner's code (Phase 7a, N19)
+    sessions.CONFIRM_AGAIN: "This sign-in is being used from a network it has not used before. "
+                            "Type the code from your authenticator app to go on.",
 }
 
 
@@ -393,11 +399,13 @@ class CurrentUser:
 
 
 def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
-                  touch: bool, stay: bool = False) -> CurrentUser:
+                  touch: bool, stay: bool = False, network: bool = True) -> CurrentUser:
     """The request's console session, checked (audit H1): unusable -> 401
     with why. Used from another browser than the one that signed in, it
-    ends (require_same_browser). By cookie, a state change must carry the
-    session's CSRF value. The account is re-read every time: missing or not active -> 401; role,
+    ends (require_same_browser); from a network it has not used, it waits
+    for the owner's code (require_known_network - unless `network` is False:
+    the request that brings that code). By cookie, a state change must carry
+    the session's CSRF value. The account is re-read every time: missing or not active -> 401; role,
     organisation and department come from the database, so disabling,
     removing or demoting someone takes effect at once. A super administrator
     opening an organisation's data is noted in that organisation's audit log
@@ -422,6 +430,8 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
         # fail closed: a blank department would mean "every department"
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This account has no department yet - "
                                                        "ask your administrator to set one.")
+    if network:
+        require_known_network(request, db, row)
     tenant_id = request.path_params.get("tenant_id")
     if account.role == m.UserRole.super_admin and isinstance(tenant_id, str):
         from app.accounts import oversight
@@ -452,6 +462,20 @@ def require_same_browser(request: Request, db: Session, row: m.AuthSession) -> N
     if sessions.same_browser(row.ua_family, family):
         return
     _end_in_another_browser(db, row, family, client_ip(request))
+
+
+def require_known_network(request: Request, db: Session, row: m.AuthSession) -> None:
+    """A console session used from a network it does not know (Phase 7a,
+    N19; accounts/networks.py) waits for the owner's code: 401
+    `confirm_again` - not an end - before the request does anything, and it
+    is no activity. The network is noted for the session. Not for the
+    sign-out, nor the portal's admin sessions (the portal checks those)."""
+    from app.accounts import networks
+    network = sessions.ip_prefix(client_ip(request))
+    if networks.known(db, row, network):
+        return
+    networks.note_pause(db, row, network)
+    raise SessionEnded(sessions.CONFIRM_AGAIN)
 
 
 def _end_in_another_browser(db: Session, row: m.AuthSession, family: str | None,
@@ -488,6 +512,14 @@ def get_session_user(request: Request, header_token: Optional[str] = Depends(bea
     """The same check WITHOUT counting as activity: asking "am I still signed
     in?" must not keep a session alive (GET /auth/session)."""
     return _authenticate(request, header_token, db, touch=False)
+
+
+def get_confirming_user(request: Request, header_token: Optional[str] = Depends(bearer_token),
+                        db: Session = Depends(get_db)) -> CurrentUser:
+    """The session that brings the owner's code for a network it has not used
+    (POST /auth/session/confirm, N19): every check but that one, and no
+    activity."""
+    return _authenticate(request, header_token, db, touch=False, network=False)
 
 
 def get_portal_admin(header_token: Optional[str] = Depends(bearer_token),

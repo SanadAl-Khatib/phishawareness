@@ -26,11 +26,27 @@ from app.accounts import sessions, sign_in_watch
 from app.api import security
 from app.db import models as m
 from app.main import app
+from app.tests import test_sign_in_watch as watch
 from app.tests.accounts import make_user
-from app.tests.test_sign_in_watch import (ALERT, AWAY, CHROME, FIREFOX, IOS_DESKTOP_SITE, IPHONE, NOTICE,
-                                          _bodies, _browser, _commit_fails_with, _events, _org,
-                                          _portal, _sign_in, _subjects, clock, tid)  # noqa: F401 (fixtures)
+from app.tests.test_sign_in_watch import (
+    ALERT,
+    AWAY,
+    CHROME,
+    FIREFOX,
+    IOS_DESKTOP_SITE,
+    IPHONE,
+    NOTICE,
+    _bodies,
+    _browser,
+    _commit_fails_with,
+    _events,
+    _org,
+    _portal,
+    _sign_in,
+    _subjects,
+)
 
+tid, clock = watch.tid, watch.clock      # its fixtures: an organisation with a portal token, a set clock
 A = "/api/v1/auth"
 FIREFOX_NEXT = FIREFOX.replace("131.0", "132.0")
 

@@ -28,13 +28,14 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.accounts import mfa, qr, sessions, sign_in_watch, totp
+from app.accounts import mfa, networks, qr, sessions, sign_in_watch, totp
 from app.accounts.passwords import MAX_LENGTH, normalise
 from app.api import audit_context, two_step
 from app.api import schemas as s
 from app.api.csrf import verify_csrf
 from app.api.security import (
     CurrentUser,
+    SessionEnded,
     StepRefused,
     bearer_token,
     clear_pending_cookies,
@@ -43,6 +44,7 @@ from app.api.security import (
     csrf_value,
     device_value,
     forwarded_device,
+    get_confirming_user,
     get_current_user,
     get_portal_admin,
     get_session_user,
@@ -548,6 +550,55 @@ def keepalive(user: CurrentUser = Depends(get_staying_user)):
     if sessions.touch_due(user.session):
         raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
     return _session_answer(user)
+
+
+NOT_SET_UP = "Two-step sign-in is not set up for this account - sign in again."
+
+
+@router.post("/session/confirm", response_model=s.StepUpOut, responses=s.NETWORK_CONFIRM_REFUSALS)
+def confirm_network(body: s.CodeIn, request: Request, user: CurrentUser = Depends(get_confirming_user),
+                    db: Session = Depends(get_db)):
+    """The owner's code for the network this request comes from, which the
+    sign-in has not used (Phase 7a, N19 - its requests from there are paused:
+    401 `confirm_again`). Right: the sign-in may be used from that network.
+    A network already known goes on at once - no code is looked at, so a
+    code typed elsewhere confirms nothing there. Only the authenticator's
+    code (a recovery code is for signing in). A wrong one is on the record
+    and counted twice - for that network, and on the account's escalating
+    lock; the 5th from one network ends the sign-in (`network_code_failed`)
+    and tells the person and their administrators."""
+    session, network = user.session, sessions.ip_prefix(client_ip(request))
+    refusal, notices = None, []
+    with _short_wait(db):
+        if networks.known(db, session, network):
+            return {"status": "ok"}
+        try:
+            mfa.check(db, user.id, body.code, recovery=False)
+        except mfa.NotSetUp:
+            refusal = StepRefused(409, NOT_SET_UP, "set_up_first")
+        except mfa.Refused as refused:
+            if isinstance(refused, mfa.Locked) and not refused.just_now:
+                refusal = two_step.locked(refused)                  # nothing was checked
+            else:
+                misses = networks.missed(db, session.id, network)
+                two_step.record(db, user, "network_code_refused", network=network)
+                notices = two_step.note_lock(db, user, refused, "network", family=session.ua_family,
+                                             network=network)
+                refusal = (two_step.locked(refused) if isinstance(refused, mfa.Locked)
+                           else StepRefused(403, two_step.WRONG_CODE, "wrong_code"))
+                if misses >= networks.TRIES and sessions.revoke(db, session.id,
+                                                                 sessions.NETWORK_CODE_FAILED):
+                    notices += sign_in_watch.network_code_failed(db, user, session,
+                                                                 family=session.ua_family,
+                                                                 network=network)
+                    refusal = SessionEnded(sessions.NETWORK_CODE_FAILED)
+        else:
+            networks.confirmed(db, session.id, network)
+    db.commit()                          # a counted miss stays counted
+    two_step.notify(*notices)
+    if refusal is not None:
+        raise refusal
+    return {"status": "ok"}
 
 
 # --- the portal's administrators (called by the portal SERVER) ----------------

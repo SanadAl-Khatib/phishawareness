@@ -61,6 +61,11 @@ COPIED_ADMIN = "A sign-in used a device cookie copied from another browser"
 LOCKED_ADMIN = "Code checks for an account were locked after too many wrong codes"
 DIFFERENT_BROWSER = "Your sign-in was used from another browser and was ended"
 DIFFERENT_BROWSER_ADMIN = "A sign-in was used from another browser and was ended"
+NETWORK_CODES = "Wrong codes were typed for your sign-in from a new network - it was ended"
+NETWORK_CODES_ADMIN = "Wrong codes were typed for a sign-in from a new network - it was ended"
+_NETWORK_CODES_FACT = ("What it means", "your sign-in was used from a network it had not used, and the "
+                       "code asked for there was wrong too often - it was ended at once; if it was not "
+                       "you, look at your account's Security page")
 _DIFFERENT_BROWSER_FACT = ("What it means", "the sign-in's cookie was probably copied to another browser - "
                            "it was ended at once; if you did not switch browsers, check that "
                            "computer and look at your account's Security page")
@@ -94,7 +99,7 @@ def signed_in(db: Session, user, session: m.AuthSession, *, device, tracked: boo
     family, network = session.ua_family, session.ip_prefix
     before = _signed_in_before(db, user.id, session.id)
     new_network = bool(before and network is not None
-                       and not _network_seen(db, user.id, network, session.id, now))
+                       and not network_seen(db, user.id, network, session.id, now))
     value = None
     if not tracked:
         kind = K.new_network if new_network else None
@@ -125,7 +130,9 @@ def _signed_in_before(db: Session, user_id: str, exclude: str) -> bool:
     return db.execute(_completed(user_id, exclude).limit(1)).first() is not None
 
 
-def _network_seen(db: Session, user_id: str, network: str, exclude: str, now: datetime) -> bool:
+def network_seen(db: Session, user_id: str, network: str, exclude: str, now: datetime) -> bool:
+    """Did a completed sign-in of the person (any app, but `exclude`) come
+    from `network` in the last LOOK_BACK? (N4 - and N19's known network.)"""
     s = m.AuthSession
     return db.execute(_completed(user_id, exclude).where(
         s.ip_prefix == network, s.created_at >= now - LOOK_BACK).limit(1)).first() is not None
@@ -216,9 +223,29 @@ def different_browser(db: Session, user, session: m.AuthSession, *, family: str 
             *_alert_admins(db, user, DIFFERENT_BROWSER_ADMIN, facts)]
 
 
+def network_code_failed(db: Session, user, session: m.AuthSession, *, family: str | None,
+                        network: str | None) -> list[mailer.Mail]:
+    """`session` - just ended - was used from `network`, one it had not used,
+    and the code asked for there was wrong too often (N19): whoever has it
+    does not have the owner's authenticator. High risk: on the "To review"
+    list, the person and their administrators told. Once per session - the
+    caller ended it just now."""
+    app = m.SessionApp(session.app)
+    _event(db, user.id, app, K.network_code_failed, session_id=session.id, family=family,
+           network=network, now=_now(), detail={"signed_in_from": session.ip_prefix},
+           mailed=True, listed=True)
+    facts = [("Signed in to", _APP_WORDS[app]), ("Signed in from", session.ip_prefix or "unknown"),
+             ("Used from", network or "unknown"), ("Browser", family or "unknown"),
+             _NETWORK_CODES_FACT]
+    return [templates.security_notice(user.email, headline=NETWORK_CODES, facts=facts),
+            *_alert_admins(db, user, NETWORK_CODES_ADMIN, facts)]
+
+
 def _at_words(at: str) -> str:
     if at == "sign_in":
         return "signing in to the console"
+    if at == "network":
+        return "going on with a sign-in from a new network"
     if at == "portal_sign_in":
         return "signing in to the portal's admin pages"
     if at.startswith("portal_"):

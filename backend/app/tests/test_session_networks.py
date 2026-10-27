@@ -1,0 +1,339 @@
+"""The code again on an unknown network (Phase 7a, design call N19 - the user's
+Gate 1 answer Q1 - and N33-N37).
+
+* A console request from a network (sessions.ip_prefix: /24, /48) that is not
+  the session's own (the sign-in's), that THIS session has not confirmed, and
+  that none of the person's completed sign-ins (any app) used in the last 90
+  days is PAUSED: a 401 `confirm_again` - the session is not ended and the
+  request did nothing (no activity either). The first paused request notes the
+  network for the session (the upkeep job tells the owner of a pause nobody
+  answered).
+* POST /auth/session/confirm with the owner's code, typed FROM that network,
+  lets that network in for this session. A code typed elsewhere confirms nothing
+  there - a network already known is let through at once, no code looked at. A
+  recovery code does not confirm (it is for signing in).
+* A wrong code is refused, on the record, counted for that network AND on the
+  account's lock ladder; the 5th wrong code from one network ends the WHOLE
+  session (the owner too, on purpose) and tells the person and their
+  administrators (high risk - Q2).
+* Not paused: the sign-out, and the portal's admin sessions (the backend sees
+  only the portal server - the portal checks its admins).
+"""
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
+
+import app.db.base as base
+from app.accounts import sessions, sign_in_watch
+from app.api import security
+from app.db import models as m
+from app.main import app
+from app.tests import test_sign_in_watch as watch
+from app.tests.accounts import make_user, password_step, recovery_codes_for
+from app.tests.test_session_browser import _session_row, _thief
+from app.tests.test_sign_in_watch import (
+    ALERT,
+    AWAY,
+    CHROME,
+    FIREFOX,
+    HOME,
+    HOME_TOO,
+    NOTICE,
+    TRAVEL,
+    _bodies,
+    _browser,
+    _code,
+    _commit_fails_with,
+    _events,
+    _org,
+    _portal,
+    _sign_in,
+    _subjects,
+)
+
+tid, clock = watch.tid, watch.clock      # its fixtures: an organisation with a portal token, a set clock
+A = "/api/v1/auth"
+CONFIRM = f"{A}/session/confirm"
+V6_HOME, V6_HOME_TOO, V6_AWAY = "2001:db8:1:2::5", "2001:db8:1:ffff::9", "2001:db8:2::1"
+
+
+def _from(browser, ip, ua=FIREFOX):
+    """The same browser - its User-Agent and cookies - on another network."""
+    other = _thief(browser.cookies.get("pa_session"), ua=ua, ip=ip)
+    other.cookies.set("pa_csrf", browser.cookies.get("pa_csrf"))
+    return other
+
+
+def _confirm(client, code, csrf=True):
+    headers = {"X-CSRF-Token": client.cookies.get("pa_csrf")} if csrf else {}
+    return client.post(CONFIRM, json={"code": code}, headers=headers)
+
+
+def _newest(user):
+    with base.SessionLocal() as s:
+        return s.query(m.AuthSession).filter_by(user_id=user["id"], stage=m.SessionStage.active) \
+            .order_by(m.AuthSession.created_at.desc()).first()
+
+
+def _networks(user):
+    row = _newest(user)
+    with base.SessionLocal() as s:
+        return sorted((n.ip_prefix, n.confirmed_at is not None, n.misses)
+                      for n in s.query(m.SessionNetwork).filter_by(session_id=row.id))
+
+
+def _actions(user, action):
+    with base.SessionLocal() as s:
+        return [row.detail for row in s.query(m.AuditLog).filter_by(actor=user["email"], action=action)]
+
+
+def _paused(r):
+    return (r.status_code, r.json().get("code")) == (401, "confirm_again")
+
+
+# --- what is known, what pauses ----------------------------------------------------------------
+def test_the_sign_ins_own_network_goes_on_and_notes_nothing(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    assert browser.get(f"{A}/session").status_code == 200
+    assert _from(browser, HOME_TOO).get(f"{A}/session").status_code == 200      # the same /24
+    assert _networks(user) == []
+
+
+def test_a_new_network_pauses_the_session_without_ending_it(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    before = len(_subjects(user["email"]))
+    away = _from(browser, AWAY)
+    r = away.get(f"{A}/session")
+    assert _paused(r)
+    assert r.json()["detail"] == security.ENDED_SENTENCES[sessions.CONFIRM_AGAIN]
+    assert _paused(away.get(f"{A}/session"))                                   # still, and noted once
+    assert _networks(user) == [("198.51.100.0/24", False, 0)]
+    assert _session_row(user).revoked_at is None
+    assert browser.get(f"{A}/session").status_code == 200                      # the owner goes on
+    assert len(_subjects(user["email"])) == before                             # nobody told yet
+    assert _events(user) == []
+
+
+def test_a_paused_request_does_nothing_and_is_no_activity(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    last_seen = _session_row(user).last_seen_at
+    clock[0] += timedelta(minutes=5)
+    away = _from(browser, AWAY)
+    assert _paused(away.post(f"{A}/session/keepalive",
+                             headers={"X-CSRF-Token": away.cookies.get("pa_csrf")}))
+    assert _session_row(user).last_seen_at == last_seen
+
+
+def test_a_network_a_completed_sign_in_used_goes_on(tid, clock):
+    user = make_user(tid, "operator")
+    _sign_in(user, clock, _browser(ip=AWAY))                       # an earlier sign-in from AWAY
+    clock[0] += timedelta(hours=1)
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    assert _from(browser, AWAY).get(f"{A}/session").status_code == 200
+    assert _networks(user) == []
+
+
+def test_a_network_only_the_password_reached_is_still_new(tid, clock):
+    user = make_user(tid, "operator")
+    away = _browser(ip=AWAY)
+    password_step(away, user["email"], user["password"])          # the password, never the code
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    assert _paused(_from(browser, AWAY).get(f"{A}/session"))
+
+
+def test_a_network_last_used_more_than_90_days_ago_is_new_again(tid, clock):
+    user = make_user(tid, "operator")
+    _sign_in(user, clock, _browser(ip=AWAY))
+    clock[0] += timedelta(days=91)
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    assert _paused(_from(browser, AWAY).get(f"{A}/session"))
+
+
+def test_ipv6_is_compared_by_its_48(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser(ip=V6_HOME)
+    _sign_in(user, clock, browser)
+    assert _from(browser, V6_HOME_TOO).get(f"{A}/session").status_code == 200
+    assert _paused(_from(browser, V6_AWAY).get(f"{A}/session"))
+
+
+def test_the_sign_out_is_never_paused(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    away = _from(browser, AWAY)
+    r = away.post(f"{A}/logout", headers={"X-CSRF-Token": away.cookies.get("pa_csrf")})
+    assert r.json() == {"status": "logged_out"}
+    assert _session_row(user).revoked_reason == "signed_out"
+
+
+def test_the_portals_admin_sessions_are_left_to_the_portal(tid, clock):
+    admin = make_user(tid, "org_admin")
+    token = _portal(admin, clock, tid=tid).json()["session_token"]
+    for ip in (HOME, TRAVEL, "100.64.7.7"):
+        r = TestClient(app, client=(ip, 4567)).get(f"{A}/portal-session",
+                                                   headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == 200, r.text
+
+
+# --- the code from that network ------------------------------------------------------------------
+def test_the_right_code_from_that_network_lets_it_in(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    before = len(_subjects(user["email"]))
+    away = _from(browser, AWAY)
+    assert _paused(away.get(f"{A}/session"))
+    r = _confirm(away, _code(user["totp_secret"], clock))
+    assert (r.status_code, r.json()) == (200, {"status": "ok"})
+    assert away.get(f"{A}/session").status_code == 200
+    assert _networks(user) == [("198.51.100.0/24", True, 0)]
+    assert len(_subjects(user["email"])) == before and _events(user) == []      # the owner moved
+
+
+def test_a_code_typed_elsewhere_confirms_nothing_there(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    away = _from(browser, AWAY)
+    assert _paused(away.get(f"{A}/session"))
+    code = _code(user["totp_secret"], clock)
+    assert _confirm(browser, code).json() == {"status": "ok"}      # at home: known, nothing looked at
+    assert _paused(away.get(f"{A}/session"))
+    assert _confirm(away, code).status_code == 200                 # so the code is still unused
+
+
+def test_a_wrong_code_is_refused_counted_and_on_the_record(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    away = _from(browser, AWAY)
+    r = _confirm(away, "000000")
+    assert (r.status_code, r.json()["code"]) == (403, "wrong_code")
+    assert _networks(user) == [("198.51.100.0/24", False, 1)]
+    assert _actions(user, "network_code_refused") == [{"network": "198.51.100.0/24"}]
+    with base.SessionLocal() as s:                                 # on the account's lock ladder
+        assert s.query(m.UserTotp).filter_by(user_id=user["id"]).one().failed_count == 1
+    assert _paused(away.get(f"{A}/session"))
+    assert _session_row(user).revoked_at is None
+
+
+def test_a_recovery_code_does_not_confirm(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    code = recovery_codes_for(user, 1)[0]
+    away = _from(browser, AWAY)
+    assert _confirm(away, code).json()["code"] == "wrong_code"
+    with base.SessionLocal() as s:
+        assert s.query(m.RecoveryCode).filter_by(user_id=user["id"]).one().used_at is None
+
+
+def test_five_wrong_codes_from_one_network_end_the_whole_session(tid, clock):
+    people = _org(tid)
+    victim = people["operator"]
+    browser = _browser()
+    _sign_in(victim, clock, browser)
+    away = _from(browser, AWAY)
+    for _ in range(4):
+        assert _confirm(away, "000000").json()["code"] == "wrong_code"
+    r = _confirm(away, "000000")
+    assert (r.status_code, r.json()["code"]) == (401, "network_code_failed")
+    assert r.json()["detail"] == security.ENDED_SENTENCES[sessions.NETWORK_CODE_FAILED]
+    assert _session_row(victim).revoked_reason == "network_code_failed"
+    assert browser.get(f"{A}/session").json()["code"] == "network_code_failed"   # the owner too
+    assert _events(victim) == [("network_code_failed", "console", True, True)]    # mailed, listed
+    assert _subjects(victim["email"])[-1] == NOTICE + sign_in_watch.NETWORK_CODES
+    body = _bodies(victim["email"])[-1]
+    assert "198[.]51[.]100[.]0/24" in body or "198.51.100.0/24" in body
+    for admin in ("admin", "admin2"):
+        assert _subjects(people[admin]["email"]) == [ALERT + sign_in_watch.NETWORK_CODES_ADMIN]
+    for nobody in ("gone", "invited", "foreign", "boss", "old_boss"):
+        assert _subjects(people[nobody]["email"]) == []
+
+
+def test_nothing_ends_and_nobody_is_told_when_the_end_is_not_committed(tid, clock, monkeypatch):
+    people = _org(tid)
+    victim = people["operator"]
+    browser = _browser()
+    _sign_in(victim, clock, browser)
+    before = len(_subjects(victim["email"]))
+    away = _from(browser, AWAY)
+    for _ in range(4):
+        _confirm(away, "000000")
+    _commit_fails_with(m.SignInEventKind.network_code_failed, monkeypatch)
+    with pytest.raises(OperationalError):
+        _confirm(away, "000000")
+    assert _session_row(victim).revoked_at is None
+    assert len(_subjects(victim["email"])) == before
+    assert _subjects(people["admin"]["email"]) == []
+
+
+def test_the_wrong_codes_are_counted_per_network(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    away, travel = _from(browser, AWAY), _from(browser, TRAVEL)
+    for _ in range(4):
+        assert _confirm(away, "000000").status_code == 403
+        assert _confirm(travel, "000000").status_code == 403
+    assert _session_row(user).revoked_at is None
+    assert _networks(user) == [("192.0.2.0/24", False, 4), ("198.51.100.0/24", False, 4)]
+
+
+def test_a_lock_is_refused_and_told(tid, clock):
+    people = _org(tid)
+    victim = people["operator"]
+    browser = _browser()
+    _sign_in(victim, clock, browser)
+    with base.SessionLocal() as s:                                 # nine wrong codes a moment ago
+        totp_row = s.query(m.UserTotp).filter_by(user_id=victim["id"]).one()
+        totp_row.failed_count, totp_row.failed_since = 9, clock[0]
+        s.commit()
+    away = _from(browser, AWAY)
+    r = _confirm(away, "000000")                                   # the tenth locks the account
+    assert (r.status_code, r.json()["code"]) == (429, "locked")
+    assert _networks(victim) == [("198.51.100.0/24", False, 1)]    # a wrong code from there
+    assert _subjects(victim["email"])[-1] == NOTICE + sign_in_watch.LOCKED
+    assert "a sign-in from a new network" in _bodies(victim["email"])[-1]
+    assert _subjects(people["admin"]["email"]) == [ALERT + sign_in_watch.LOCKED_ADMIN]
+    assert _confirm(away, _code(victim["totp_secret"], clock)).status_code == 429  # nothing checked
+    assert _networks(victim) == [("198.51.100.0/24", False, 1)]
+
+
+def test_confirming_needs_the_same_browser_and_the_csrf_value(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    away = _from(browser, AWAY)
+    r = _confirm(away, _code(user["totp_secret"], clock), csrf=False)
+    assert r.status_code == 403 and "code" not in r.json()
+    r = _confirm(_from(browser, AWAY, ua=CHROME), _code(user["totp_secret"], clock))
+    assert (r.status_code, r.json()["code"]) == (401, "different_browser")
+
+
+def test_an_ended_session_cannot_confirm(tid, clock):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    away = _from(browser, AWAY)
+    browser.post(f"{A}/logout", headers={"X-CSRF-Token": browser.cookies.get("pa_csrf")})
+    r = _confirm(away, _code(user["totp_secret"], clock))
+    assert (r.status_code, r.json()["code"]) == (401, "signed_out")
+
+
+@pytest.mark.parametrize("reason", ["confirm_again", "network_code_failed"])
+def test_the_new_codes_have_their_sentences(reason):
+    assert reason in (sessions.CONFIRM_AGAIN, sessions.NETWORK_CODE_FAILED)
+    assert security.SessionEnded(reason).detail == security.ENDED_SENTENCES[reason]
