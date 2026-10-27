@@ -177,6 +177,23 @@ def admin_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] = ()
     return Mail(to=to, subject=f"PhishAwareness security alert: {head}", body=body, kind="notice")
 
 
+def employee_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] = ()) -> Mail:
+    """An administrator is told of a high-risk event on an employee's portal
+    sign-in, as the organisation's portal reported it (Phase 7a, N12). No
+    link, like every security notice; `facts` name the employee."""
+    head = _value(headline, 120)
+    body = (
+        f"{head}\n\n" + _lines(facts) +
+        "The organisation's portal reported it. Open the portal's admin pages yourself - type "
+        "their address or use your own bookmark, not a link in an email - and look at the "
+        "employee's sign-ins under Activity. If someone else may have their sign-in, you can "
+        "reset the employee's two-step sign-in there.\n\n"
+        "This alert has no links on purpose: PhishAwareness never puts links in security "
+        "notices, so a message like this one that asks you to click something is not "
+        "from us.\n\n" + FOOTER)
+    return Mail(to=to, subject=f"PhishAwareness security alert: {head}", body=body, kind="notice")
+
+
 def _lines(facts: Iterable[tuple[str, str]]) -> str:
     """(label, value) facts as one "Label: value" line each, then a blank line."""
     lines = [f"{_value(label, 40)}: {_value(value, 200)}" for label, value in facts]

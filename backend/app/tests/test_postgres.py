@@ -576,6 +576,22 @@ def test_two_sign_ins_at_once_leave_exactly_one_session_on_postgres(monkeypatch)
     assert sorted(r or "live" for r in reasons) == ["live", "signed_in_elsewhere"]
 
 
+def test_two_employee_alerts_at_once_send_one_on_postgres(monkeypatch, dev_mail):
+    """Phase 7a, N65: READ COMMITTED does not show one alert the other's
+    uncommitted record - the organisation's row FOR UPDATE makes the second
+    wait, then find the first on the record: throttled."""
+    from app.tests.test_portal_security_alerts import RITA, _employees, alerts_at_once
+    from app.tests.test_sign_in_watch import PORTAL_TOKEN
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Alerts at once", portal_service_token=PORTAL_TOKEN)
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    _employees(tid, (RITA, True))
+    make_user(tid, "org_admin")
+    assert alerts_at_once(tid, monkeypatch) == ["sent", "throttled"]
+
+
 def _sign_in_while_held(monkeypatch, user, change, *, wait_s=1.0):
     """`change()` (an admin's request, on its own thread) is held just after it
     ended the person's sessions - inside its transaction - while the person

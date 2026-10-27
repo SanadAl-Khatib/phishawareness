@@ -5,7 +5,7 @@ Remediation Portal uses to sync with PhishAwareness over REST.
 The remediation portal is an independent service (its own database, its own
 employee logins). It authenticates here with a per-tenant SERVICE TOKEN
 (header X-Portal-Token, see require_portal_token below) scoped to exactly
-this router's 4 endpoints - not the full operator/admin JWT the human
+this router's endpoints - not the full operator/admin JWT the human
 console uses. Previously the portal held a real operator/admin login and
 authenticated the same way a human does, which meant a leaked portal
 credential carried the full operator blast radius (campaign launch, roster,
@@ -14,7 +14,11 @@ user management), not just this narrow signal surface. It then:
   * pushes a baseline risk FLOOR after onboarding (new hire -> Moderate),
   * raises / clears the "needs in-person awareness" mark when a user is
     stuck High/Critical for too long (which the org's ticketing system
-    then picks up).
+    then picks up),
+  * reports a high-risk event on an employee's portal sign-in, which
+    PhishAwareness words and mails to the organisation's administrators
+    (Phase 7a, N12 - at most one per employee and kind an hour, ALERTS_A_DAY
+    per organisation a day).
 
 It never adds anyone to the roster (Phase 5c, audit H3: the old
 `POST .../employees/ensure` created a record for any address the portal's
@@ -31,17 +35,24 @@ tenant_id than the one in the URL and must be checked).
 from __future__ import annotations
 
 import hmac
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.accounts import sessions
+from app.api import two_step
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
+from app.logging_config import get_logger
+from app.mail import templates
 from app.scoring.persist import persist_scores
 from app.scoring.service import score_tenant_from_db
+from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
 
@@ -49,6 +60,8 @@ router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
 # machine identity, matching the "gophish-webhook" / "landing-beacon"
 # convention already used by the other machine-to-machine endpoints.
 _SERVICE_ACTOR = "portal-service"
+
+log = get_logger(__name__)
 
 
 def require_portal_token(
@@ -195,3 +208,111 @@ def portal_set_inperson_flag(tenant_id: str, employee_id: str,
     db.commit()
     db.refresh(e)
     return _signal(db, tenant_id, e)
+
+
+# --- write: a high-risk event on an employee's portal sign-in (Phase 7a, N12) --------
+EmployeeAlertKind = Literal["copied_device", "code_lock", "different_browser", "network_code_failed",
+                            "wasnt_me"]          # Q2's five - sign_in_watch.HIGH_RISK
+EMPLOYEE_ALERTS = {
+    "copied_device": "An employee's portal sign-in used a device cookie copied from another browser",
+    "code_lock": "Code checks for an employee's portal sign-in were locked after too many wrong codes",
+    "different_browser": "An employee's portal sign-in was used from another browser and was ended",
+    "network_code_failed": ("Wrong codes were typed for an employee's portal sign-in from a new network "
+                            "- it was ended"),
+    "wasnt_me": "An employee said a portal sign-in wasn't them",
+}
+ALERT_ACTION = "portal_security_alert"
+ALERT_EVERY = timedelta(hours=1)         # per organisation, employee and kind
+ALERTS_A_DAY = 50                        # per organisation: a stolen service token cannot flood admins
+FUTURE_SKEW = timedelta(minutes=5)       # the portal's clock may run a little ahead
+NOT_ON_ROSTER = "No active employee with that address is on this organisation's roster."
+IN_THE_FUTURE = "`at` is in the future."
+
+
+class SecurityAlertIn(BaseModel):
+    """A high-risk event on an employee's portal sign-in: what, whose (their
+    address), from which browser and network (the portal's own words for
+    them), and when - the portal may tell it late."""
+    kind: EmployeeAlertKind
+    email: str = Field(max_length=200)
+    browser: str | None = Field(default=None, max_length=60)
+    network: str | None = Field(default=None, max_length=50)
+    at: datetime | None = None
+
+
+class SecurityAlertOut(BaseModel):
+    """`sent` to `admins` administrators - or `throttled`: not sent (this
+    employee and kind within the hour, or the organisation's day is full).
+    Either way the portal is done with it."""
+    status: Literal["sent", "throttled"]
+    admins: int
+
+
+def _lock_organisation(db, tenant_id: str) -> None:
+    """One alert decision per organisation at a time (as sessions.lock_person):
+    SQLite - a no-op UPDATE of its row takes the write lock as the first
+    write; Postgres - its row FOR UPDATE."""
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(id=m.Tenant.id)
+                   .execution_options(synchronize_session=False))
+    else:
+        db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update())
+
+
+def _throttled(db, tenant_id: str, email: str, kind: str, now: datetime) -> bool:
+    """Sent ALERTS_A_DAY in the last day already - or about this employee and
+    kind within ALERT_EVERY? The record of what was sent is the audit log."""
+    a = m.AuditLog
+    sent = db.execute(select(a.detail, a.created_at).where(
+        a.tenant_id == tenant_id, a.action == ALERT_ACTION, a.created_at > now - timedelta(days=1))
+        .limit(ALERTS_A_DAY)).all()
+    if len(sent) >= ALERTS_A_DAY:
+        return True
+    return any((detail or {}).get("email") == email and (detail or {}).get("kind") == kind
+               and as_utc(at) > now - ALERT_EVERY for detail, at in sent)
+
+
+def _employee_admins(db, tenant_id: str) -> list[str]:
+    """Who is told (N13, N22): the organisation's active organisation
+    administrators - the active super administrator when there is none."""
+    u = m.User
+    told = list(db.execute(select(u.email).where(
+        u.tenant_id == tenant_id, u.role == m.UserRole.org_admin, u.status == m.UserStatus.active)
+        .order_by(u.email)).scalars())
+    return told or list(db.execute(select(u.email).where(
+        u.role == m.UserRole.super_admin, u.status == m.UserStatus.active).order_by(u.email)).scalars())
+
+
+@router.post("/security-alerts", response_model=SecurityAlertOut, responses={
+    422: {"description": "Not one of the five kinds, a value too long, `at` in the future, or no active "
+                         "employee with that address on this organisation's roster - nothing sent."}})
+def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = Depends(get_db),
+                          tenant: m.Tenant = Depends(require_portal_token)):
+    """A high-risk event on an employee's portal sign-in (Phase 7a, N12; Q2's
+    five kinds): PhishAwareness words it and tells the organisation's active
+    administrators - no link. At most one per employee and kind an hour and
+    ALERTS_A_DAY per organisation a day: more is `throttled` - not sent, not
+    on the record."""
+    now = sessions._now()
+    at = as_utc(body.at) if body.at is not None else now
+    if at > now + FUTURE_SKEW:
+        raise HTTPException(422, IN_THE_FUTURE)
+    email = normalise_email(body.email)
+    employee = _employee_by_email(db, tenant_id, email)
+    if employee is None or not employee.active:
+        raise HTTPException(422, NOT_ON_ROSTER)
+    _lock_organisation(db, tenant_id)
+    if _throttled(db, tenant_id, email, body.kind, now):
+        db.rollback()
+        log.warning("portal security alert (%s) for organisation %s throttled", body.kind, tenant_id)
+        return {"status": "throttled", "admins": 0}
+    admins = _employee_admins(db, tenant_id)
+    facts = [("Employee", email), ("Organisation", tenant.name), ("Browser", body.browser or "unknown"),
+             ("Network", body.network or "unknown"), ("When", f"{at:%Y-%m-%d %H:%M} UTC")]
+    mails = [templates.employee_alert(to, headline=EMPLOYEE_ALERTS[body.kind], facts=facts) for to in admins]
+    db.add(m.AuditLog(tenant_id=tenant_id, actor=_SERVICE_ACTOR, action=ALERT_ACTION, created_at=now,
+                      detail={"email": email, "kind": body.kind, "browser": body.browser,
+                              "network": body.network, "at": at.isoformat(), "admins": len(admins)}))
+    db.commit()                          # on the record first: nothing is mailed for what rolls back
+    two_step.notify(*mails)
+    return {"status": "sent", "admins": len(admins)}
