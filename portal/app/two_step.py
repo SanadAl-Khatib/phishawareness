@@ -10,7 +10,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from app import models as m
-from app.accounts import mfa
+from app.accounts import mfa, sign_in_watch
 from app.mail import mailer, templates
 from app.security import StepRefused
 
@@ -20,11 +20,21 @@ WRONG_CODE = "That code is not right. Type the code your authenticator app shows
 LOCKED = "Too many wrong codes for this account - codes are not checked again for a while."
 
 
-def locked(refused: mfa.Locked) -> StepRefused:
-    """429: nothing is checked until `until` (also as Retry-After)."""
+def locked(refused: mfa.Locked, notices=()) -> StepRefused:
+    """429: nothing is checked until `until` (also as Retry-After). `notices`:
+    the emails of the lock (note_lock's), sent once the caller has committed
+    (refuse)."""
     wait = max(1, int((refused.until - mfa._now()).total_seconds()))
-    return StepRefused(429, LOCKED, "locked", headers={"Retry-After": str(wait)},
+    return StepRefused(429, LOCKED, "locked", headers={"Retry-After": str(wait)}, notices=notices,
                        until=refused.until.isoformat())
+
+
+def refuse(refusal: StepRefused) -> StepRefused:
+    """`refusal`, to raise once the request has COMMITTED what it counted:
+    the emails it carries (StepRefused.notices - a lock, too many wrong
+    codes; Phase 7a) are queued first."""
+    notify(*refusal.notices)
+    return refusal
 
 
 def record(db: Session, user: m.PortalUser, action: str, *, actor_id: str | None = None,
@@ -39,12 +49,18 @@ def record(db: Session, user: m.PortalUser, action: str, *, actor_id: str | None
         session_id=session_id))
 
 
-def note_lock(db: Session, user: m.PortalUser, refused: mfa.Refused, at: str, **where) -> None:
+def note_lock(db: Session, user: m.PortalUser, refused: mfa.Refused, at: str, *,
+              family: str | None = None, network: str | None = None, **where) -> list[mailer.Mail]:
     """The wrong code that LOCKED an account's code checks goes on the record
     - once: the refusals that follow checked nothing. `at`: what was being
-    done."""
-    if isinstance(refused, mfa.Locked) and refused.just_now:
-        record(db, user, "two_step_locked", at=at, until=refused.until.isoformat(), **where)
+    done; `family` / `network`: from which browser and network. Returns the
+    email that tells the employee (Phase 7a, N27 - the administrators hear of
+    it through PhishAwareness), for the caller to send once it has committed."""
+    if not (isinstance(refused, mfa.Locked) and refused.just_now):
+        return []
+    record(db, user, "two_step_locked", at=at, until=refused.until.isoformat(), **where)
+    return sign_in_watch.code_locked(db, user, at=at, until=refused.until, family=family,
+                                     network=network)
 
 
 def step_up(db: Session, user: m.PortalUser, code, at: str, *, recovery: bool = False,
@@ -61,8 +77,9 @@ def step_up(db: Session, user: m.PortalUser, code, at: str, *, recovery: bool = 
     try:
         return None, mfa.check(db, user.id, code, recovery=recovery)
     except mfa.Locked as refused:
-        note_lock(db, user, refused, at, **where)
-        return locked(refused), None
+        notices = note_lock(db, user, refused, at, family=session and session.ua_family,
+                            network=session and session.ip_prefix, **where)
+        return locked(refused, notices), None
     except mfa.Refused:
         record(db, user, "step_up_refused", at=at, **where)
         return StepRefused(403, WRONG_CODE, "wrong_code"), None

@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app import models as m
 from app import remediation as rem
 from app import sessions, two_step
-from app.accounts import devices, mfa, qr, signup, totp
+from app.accounts import mfa, qr, sign_in_watch, signup, totp
 from app.accounts.passwords import normalise
 from app.config import settings
 from app.db import get_db
@@ -237,13 +237,17 @@ def _refusal(db: Session, row: m.PortalSession, user: m.PortalUser,
     this sign-in's own try counted - and, when that was its last or the code
     locked the account, on the record. The caller commits, then raises it."""
     if isinstance(refused, mfa.Locked):
-        two_step.note_lock(db, user, refused, "sign_in", ip=row.ip, session_id=row.id)
-        return two_step.locked(refused)
+        notices = two_step.note_lock(db, user, refused, "sign_in", family=row.ua_family,
+                                     network=row.ip_prefix, ip=row.ip, session_id=row.id)
+        return two_step.locked(refused, notices)
     if isinstance(refused, mfa.WrongCode):
         if sessions.miss(db, row.id, mfa.TRIES_PER_SIGN_IN):
+            step = _step(user, row)["next"]
             two_step.record(db, user, "sign_in_tries_used_up", ip=row.ip, session_id=row.id,
-                            step=_step(user, row)["next"])
-            return StepRefused(401, TOO_MANY_CODES, "start_again", forget=True)
+                            step=step)
+            # whoever typed the password knows it: told now (Phase 7a, N7)
+            return StepRefused(401, TOO_MANY_CODES, "start_again", forget=True,
+                               notices=sign_in_watch.tries_used_up(db, user, row, step))
         used = db.execute(select(m.PortalSession.mfa_failures)
                           .where(m.PortalSession.id == row.id)).scalar()
         return StepRefused(401, two_step.WRONG_CODE, "wrong_code",
@@ -270,21 +274,19 @@ def _signed_in(db: Session, user: m.PortalUser, session: m.PortalSession,
     passes (the code step and the set-up; G47). `how`: mfa.BY_APP,
     mfa.BY_RECOVERY_CODE, or None when two-step sign-in was just set up.
     `device`: the device cookie the browser presented (security.device_value)
-    - its browser is recorded as the employee's device (Phase 7a, N2), with
-    the cookie it brought or, without one of ours, a new one. Returns (the
-    notices for the caller to send - two_step.notify - once it has
-    COMMITTED: nothing is mailed for a sign-in that rolls back; the device
-    cookie for the browser to keep). Under the person's lock (_second_step)."""
-    value = devices.well_formed(device) or devices.new_value()
-    devices.remember(db, user.id, value, family=session.ua_family, network=session.ip_prefix,
-                     now=as_utc(session.created_at))
-    notices = []
+    - Phase 7a's watch looks at it and the network (app/accounts/
+    sign_in_watch.py). Returns (the notices for the caller to send -
+    two_step.notify - once it has COMMITTED: nothing is mailed for a sign-in
+    that rolls back; the device cookie for the browser to keep). Under the
+    person's lock (_second_step)."""
+    watched = sign_in_watch.signed_in(db, user, session, device=device)
+    notices = list(watched.notices)
     if how == mfa.BY_RECOVERY_CODE:
         left = mfa.recovery_codes_left(db, user.id)
         two_step.record(db, user, "recovery_code_used", ip=session.ip, session_id=session.id,
                         left=left)
         notices.append(two_step.recovery_code_notice(user, session, left))
-    return notices, value
+    return notices, watched.device
 
 
 def _signed_in_answer(db: Session, user: m.PortalUser, session: m.PortalSession, **more) -> dict:
@@ -313,7 +315,7 @@ def login_code(body: CodeIn, request: Request, response: Response,
                 left = mfa.recovery_codes_left(db, user.id)
     db.commit()                          # a counted miss stays counted
     if refusal is not None:
-        raise refusal
+        raise two_step.refuse(refusal)
     two_step.notify(*notices)
     set_session_cookies(response, sessions.EMPLOYEE, token, session)
     set_device_cookie(response, device)
@@ -354,7 +356,7 @@ def totp_start(request: Request, db: Session = Depends(get_db)):
             refusal = _refusal(db, row, user, refused)
     db.commit()
     if refusal is not None:
-        raise refusal
+        raise two_step.refuse(refusal)
     address = totp.uri(secret, user.email)
     return {"secret": totp.grouped(secret), "uri": address, "qr": qr.rows(address)}
 
@@ -380,7 +382,7 @@ def totp_confirm(body: CodeIn, request: Request, response: Response,
             two_step.record(db, user, "two_step_set_up", ip=session.ip, session_id=session.id)
     db.commit()
     if refusal is not None:
-        raise refusal
+        raise two_step.refuse(refusal)
     two_step.notify(*notices)
     set_session_cookies(response, sessions.EMPLOYEE, token, session)
     set_device_cookie(response, device)
@@ -422,7 +424,7 @@ def renew_recovery_codes(body: CodeIn, signed=Depends(signed_employee),
                                  "New recovery codes were made for your account")
     db.commit()                          # a counted miss stays counted
     if refusal is not None:
-        raise refusal
+        raise two_step.refuse(refusal)
     two_step.notify(notice)
     return {"recovery_codes": codes}
 
@@ -448,7 +450,7 @@ def replace_start(body: CodeIn, signed=Depends(signed_employee), db: Session = D
                 notice = two_step.replace_by_recovery_code_notice(user, session, left)
     db.commit()
     if refusal is not None:
-        raise refusal
+        raise two_step.refuse(refusal)
     two_step.notify(notice)
     address = totp.uri(secret, user.email)
     return {"secret": totp.grouped(secret), "uri": address, "qr": qr.rows(address),
@@ -482,7 +484,7 @@ def replace_confirm(body: CodeIn, signed=Depends(signed_employee), db: Session =
                                  "The authenticator app of your account was replaced")
     db.commit()
     if refusal is not None:
-        raise refusal
+        raise two_step.refuse(refusal)
     two_step.notify(notice)
     return {"recovery_codes": codes}
 

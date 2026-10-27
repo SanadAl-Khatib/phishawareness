@@ -1,0 +1,225 @@
+"""The sign-in watch for employees (Phase 7a; design calls N2-N4, N7, N14, N25-N27
+and the Gate 1 answers Q2, Q4 (b)) - the backend's rules (backend
+app/accounts/sign_in_watch.py), for the portal: what an employee is told about
+their sign-ins - and, when it is high risk, their administrators.
+
+* A completed sign-in (signed_in) gives its browser the device cookie, renewed
+  every time, and is recorded as that employee's device. Its browser is a NEW
+  DEVICE unless it carries the employee's device cookie; its network
+  (sessions.ip_prefix) is NEW when none of the employee's completed sign-ins
+  used it in the last LOOK_BACK. The account's first sign-in is quiet; so is -
+  the upgrade day (N3) - the first one from a browser and network that
+  completed a sign-in in the last LOOK_BACK while the employee has no device
+  yet. A new device: an email, at most one per NEW_DEVICE_EVERY per employee
+  and browser (a browser that refuses cookies is told about once a day); a
+  known device on a new network: an email, at most one per NEW_NETWORK_EVERY
+  per account (Q4 b); both at once: ONE email. The employee's device cookie
+  from another browser (sessions.same_browser) was COPIED: the browser gets a
+  fresh cookie, the sign-in stands (both steps passed), and the employee is
+  told at once.
+* The password right, then too many wrong codes (tries_used_up): the employee
+  is told at once - at most once per TRIES_EVERY.
+* Wrong codes locked the account's code checks (code_locked): the employee is
+  told, once per lock (the lock ladder bounds them).
+* Copied cookies, too many wrong codes and locks wait on the administrators'
+  list (listed_at - N20, the Activity list). The high-risk ones (HIGH_RISK,
+  Q2) are also for the organisation's administrators: the portal does not
+  know who they are - PhishAwareness does - so such an event waits
+  (`admins_after`) until the upkeep job has given it to PhishAwareness's
+  alert endpoint (N12; `admins_told_at`): an outbox.
+
+Every event is a row of portal_sign_in_events, and the throttles read those
+rows - not memory: a restart or a second worker must not send again (N14).
+Everything runs in the caller's transaction, under the person's lock, and
+RETURNS the emails: the caller sends them (two_step.notify) once it has
+COMMITTED - nothing is mailed for what rolls back. The User-Agent is the
+browser's own claim: this tells a different browser apart, it proves nothing.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import NamedTuple
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import models as m
+from app import sessions
+from app.accounts import devices
+from app.mail import mailer, templates
+from app.timeutil import as_utc
+
+# the kinds of event (portal_sign_in_events.kind) this module writes
+NEW_DEVICE_KIND = "new_device"          # a completed sign-in from a browser not seen before
+NEW_NETWORK_KIND = "new_network"        # ... from a known one, on a network not used for 90 days
+COPIED_KIND = "copied_device"           # ... with a device cookie another browser was given
+TRIES_KIND = "tries_used_up"            # the password was right, then too many wrong codes
+LOCK_KIND = "code_lock"                 # wrong codes locked the account's code checks
+# what the organisation's administrators hear of too, through PhishAwareness (Q2) -
+# exactly the kinds its alert endpoint takes (N12; a test reads them from its source)
+HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, "different_browser", "network_code_failed", "wasnt_me"})
+
+LOOK_BACK = timedelta(days=90)           # a network, a browser "seen before" (N3, N4)
+NEW_DEVICE_EVERY = timedelta(hours=24)   # per employee and browser (N14)
+NEW_NETWORK_EVERY = timedelta(hours=24)  # per account (Q4 b)
+TRIES_EVERY = timedelta(hours=1)         # per employee (N7)
+
+# the emails' headlines - the backend's words
+NEW_DEVICE = "Your account was signed in from a new device"
+NEW_NETWORK = "Your account was signed in from a new network"
+COPIED = "Your account was signed in with a device cookie copied from another browser"
+TRIES_USED_UP = "Your password was typed, then too many wrong codes"
+LOCKED = "Code checks for your account are locked after too many wrong codes"
+
+_NEW_NETWORK_FACT = ("New network", "yes - your account had not used it in the last 90 days")
+_COPIED_FACT = ("What it means", "the browser that signed in carried the device cookie the portal "
+                                 "gave another browser - it was probably copied; your administrators "
+                                 "are told too")
+_TRIES_FACT = ("What it means", "whoever typed it knows your password - if it was not you, change it")
+_LOCKED_FACT = ("What it means", "until then no code is checked, not even a right one")
+_AT_WORDS = {"sign_in": "signing in to the portal"}
+_AT_OTHER = "a change that asked for the account's code"
+
+
+class Watched(NamedTuple):
+    notices: list[mailer.Mail]       # to send once the caller has committed
+    device: str                      # the device cookie for the browser to keep
+
+
+def _now() -> datetime:
+    return sessions._now()
+
+
+# --- a completed sign-in ------------------------------------------------------------
+def signed_in(db: Session, user: m.PortalUser, session: m.PortalSession, *, device) -> Watched:
+    """Look at a completed sign-in: `session` is the session it made (its
+    address and browser are the employee's own), `device` the device cookie
+    its browser presented (anything that is no device cookie counts as none)."""
+    now = as_utc(session.created_at)
+    family, network = session.ua_family, session.ip_prefix
+    before = _signed_in_before(db, user.id, session.id)
+    new_network = bool(before and network is not None
+                       and not network_seen(db, user.id, network, session.id, now))
+    value = devices.well_formed(device)
+    known = devices.find(db, user.id, value)
+    if known is not None and not sessions.same_browser(known.ua_family, family):
+        kind, value = COPIED_KIND, devices.new_value()
+    elif known is not None:
+        kind = NEW_NETWORK_KIND if new_network else None
+    else:
+        quiet = not before or (not devices.any_for(db, user.id)
+                               and _seen_from(db, user.id, family, network, session.id, now))
+        kind = None if quiet else NEW_DEVICE_KIND
+        value = value or devices.new_value()
+    devices.remember(db, user.id, value, family=family, network=network, now=now)
+    notices = [] if kind is None else _tell(db, user, session, kind, new_network, now)
+    return Watched(notices, value)
+
+
+def _completed(user_id: str, exclude: str, column=m.PortalSession.id):
+    """The employee's completed sign-ins (running or ended) but `exclude`."""
+    s = m.PortalSession
+    return select(column).where(s.kind == sessions.EMPLOYEE, s.subject == user_id,
+                                s.stage == sessions.ACTIVE, s.id != exclude)
+
+
+def _signed_in_before(db: Session, user_id: str, exclude: str) -> bool:
+    return db.execute(_completed(user_id, exclude).limit(1)).first() is not None
+
+
+def network_seen(db: Session, user_id: str, network: str, exclude: str, now: datetime) -> bool:
+    """Did a completed sign-in of the employee (but `exclude`) come from
+    `network` in the last LOOK_BACK? (N4 - and N19's known network.)"""
+    s = m.PortalSession
+    return db.execute(_completed(user_id, exclude).where(
+        s.ip_prefix == network, s.created_at >= now - LOOK_BACK).limit(1)).first() is not None
+
+
+def _seen_from(db: Session, user_id: str, family: str | None, network: str | None, exclude: str,
+               now: datetime) -> bool:
+    """Did this browser, on this network, complete a sign-in of the employee
+    in the last LOOK_BACK? (The upgrade day - N3.)"""
+    if network is None:
+        return False
+    s = m.PortalSession
+    seen = db.execute(_completed(user_id, exclude, s.ua_family).where(
+        s.ip_prefix == network, s.created_at >= now - LOOK_BACK)).scalars()
+    return any(sessions.same_browser(earlier, family) for earlier in seen)
+
+
+def _tell(db: Session, user: m.PortalUser, session: m.PortalSession, kind: str, new_network: bool,
+          now: datetime) -> list[mailer.Mail]:
+    family, network = session.ua_family, session.ip_prefix
+    facts = _where(family, network)
+    if kind == COPIED_KIND:
+        _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
+               detail={"new_network": new_network}, mailed=True, listed=True)
+        return [templates.security_notice(user.email, headline=COPIED, facts=[*facts, _COPIED_FACT])]
+    if kind == NEW_DEVICE_KIND:
+        mail = not _mailed_since(db, user.id, kind, now - NEW_DEVICE_EVERY, family=family)
+        _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
+               detail={"new_network": new_network}, mailed=mail)
+        if new_network:
+            facts.append(_NEW_NETWORK_FACT)
+        return [templates.security_notice(user.email, headline=NEW_DEVICE, facts=facts)] if mail else []
+    mail = not _mailed_since(db, user.id, kind, now - NEW_NETWORK_EVERY)       # per account (Q4 b)
+    _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
+           mailed=mail)
+    return [templates.security_notice(user.email, headline=NEW_NETWORK, facts=facts)] if mail else []
+
+
+# --- the password right, then too many wrong codes; a lock --------------------------
+def tries_used_up(db: Session, user: m.PortalUser, sign_in: m.PortalSession,
+                  step: str) -> list[mailer.Mail]:
+    """An unfinished sign-in used up its tries at `step` ("code" or
+    "set_up"): whoever typed the password knows it. On the administrators'
+    list; the employee is told - at most once per TRIES_EVERY."""
+    now = _now()
+    mail = not _mailed_since(db, user.id, TRIES_KIND, now - TRIES_EVERY)
+    _event(db, user.id, TRIES_KIND, session_id=sign_in.id, family=sign_in.ua_family,
+           network=sign_in.ip_prefix, now=now, detail={"step": step}, mailed=mail, listed=True)
+    if not mail:
+        return []
+    return [templates.security_notice(user.email, headline=TRIES_USED_UP,
+                                      facts=[*_where(sign_in.ua_family, sign_in.ip_prefix), _TRIES_FACT])]
+
+
+def code_locked(db: Session, user: m.PortalUser, *, at: str, until: datetime, family: str | None,
+                network: str | None) -> list[mailer.Mail]:
+    """Wrong codes locked the account's code checks until `until` (once per
+    lock - the caller knows it locked just now). `at`: what was being done
+    (two_step.note_lock's), `family` / `network`: from where. High risk: on
+    the administrators' list, the employee told now, the administrators
+    through PhishAwareness (admins_after)."""
+    _event(db, user.id, LOCK_KIND, session_id=None, family=family, network=network, now=_now(),
+           detail={"at": at, "until": as_utc(until).isoformat()}, mailed=True, listed=True)
+    facts = [("While", _AT_WORDS.get(at, _AT_OTHER)),
+             ("Locked until", f"{as_utc(until):%Y-%m-%d %H:%M} UTC"), *_where(family, network),
+             _LOCKED_FACT]
+    return [templates.security_notice(user.email, headline=LOCKED, facts=facts)]
+
+
+# --- the rows -----------------------------------------------------------------------
+def _where(family: str | None, network: str | None) -> list[tuple[str, str]]:
+    return [("Browser", family or "unknown"), ("Network", network or "unknown")]
+
+
+def _mailed_since(db: Session, user_id: str, kind: str, since: datetime, *, family=...) -> bool:
+    """Was the employee told of a `kind` event since `since` (from `family` -
+    when given)?"""
+    e = m.PortalSignInEvent
+    q = select(e.id).where(e.user_id == user_id, e.kind == kind, e.notified_at >= since)
+    if family is not ...:
+        q = q.where(e.ua_family.is_(None) if family is None else e.ua_family == family)
+    return db.execute(q.limit(1)).first() is not None
+
+
+def _event(db: Session, user_id: str, kind: str, *, session_id: str | None, family: str | None,
+           network: str | None, now: datetime, detail: dict | None = None, mailed: bool = False,
+           listed: bool = False) -> None:
+    """One event row; a high-risk kind also waits for the administrators
+    (admins_after = now: the upkeep job gives it to PhishAwareness)."""
+    db.add(m.PortalSignInEvent(user_id=user_id, kind=kind, session_id=session_id, ua_family=family,
+                               ip_prefix=network, detail=detail, created_at=now,
+                               notified_at=now if mailed else None, listed_at=now if listed else None,
+                               admins_after=now if kind in HIGH_RISK else None))

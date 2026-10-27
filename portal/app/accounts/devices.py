@@ -61,6 +61,12 @@ def find(db: Session, user_id: str, value) -> m.PortalDevice | None:
         m.PortalDevice.cookie_hash == hash_value(value))).scalar_one_or_none()
 
 
+def any_for(db: Session, user_id: str) -> bool:
+    """Has the employee any device (yet)?"""
+    return db.execute(select(m.PortalDevice.id).where(
+        m.PortalDevice.user_id == user_id).limit(1)).first() is not None
+
+
 def remember(db: Session, user_id: str, value: str, *, family: str | None, network: str | None,
              now: datetime) -> None:
     """A completed sign-in from the device with this cookie: its latest

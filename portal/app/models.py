@@ -280,6 +280,55 @@ class PortalDevice(Base):
     last_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
 
 
+# the job's queue of emails still to send, the administrators' list, and what
+# still waits to be told to the administrators through PhishAwareness (N12)
+EVENT_DUE = "notified_at IS NULL AND notify_after IS NOT NULL"
+EVENT_TO_REVIEW = "listed_at IS NOT NULL AND reviewed_at IS NULL"
+EVENT_ADMINS_DUE = "admins_told_at IS NULL AND admins_after IS NOT NULL"
+
+
+class PortalSignInEvent(Base):
+    """Something about an employee's sign-ins worth telling them or their
+    administrators (Phase 7a, N7/N8/N14/N20; app/accounts/sign_in_watch.py):
+    where it came from, when the email about it is due (`notify_after`) and
+    was sent (`notified_at` - the throttles read these), when it was put on
+    the administrators' list (the Activity list) and reviewed - by whom,
+    with a note - and, for the high-risk ones (Q2), since when the
+    administrators are to hear of it through PhishAwareness (`admins_after`)
+    and when PhishAwareness took it (`admins_told_at`): an outbox (N12).
+    `kind` is a plain string (the watch's names). `session_id` names the
+    sign-in with no foreign key: sessions are deleted after 90 days."""
+    __tablename__ = "portal_sign_in_events"
+    __table_args__ = (
+        Index("ix_portal_sign_in_events_user_kind", "user_id", "kind", "created_at"),
+        Index("ix_portal_sign_in_events_created_at", "created_at"),          # the 90-day cleanup
+        Index("ix_portal_sign_in_events_due", "notify_after",
+              sqlite_where=text(EVENT_DUE), postgresql_where=text(EVENT_DUE)),
+        Index("ix_portal_sign_in_events_to_review", "listed_at",
+              sqlite_where=text(EVENT_TO_REVIEW), postgresql_where=text(EVENT_TO_REVIEW)),
+        Index("ix_portal_sign_in_events_admins_due", "admins_after",
+              sqlite_where=text(EVENT_ADMINS_DUE), postgresql_where=text(EVENT_ADMINS_DUE)),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("portal_users.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    session_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    ua_family: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    ip_prefix: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    notify_after: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    notified_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    listed_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    admins_after: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    admins_told_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+
+
 class PortalAuditLog(Base):
     """What was done to an employee's account, by whom and from where (Phase
     6c; Phase 6 Gate 1 Q6: resets must be audited) - an administrator's reset

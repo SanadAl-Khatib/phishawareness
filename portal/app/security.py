@@ -237,13 +237,16 @@ class StepRefused(HTTPException):
     """A refusal of a sign-in's second step, answered {"detail", "code"} plus
     what the page needs (main.py). Never the 401 of an ended SESSION - there
     is none yet: the page must not say "you were signed out". `forget`: the
-    sign-in is over, its cookies go with the answer."""
+    sign-in is over, its cookies go with the answer. `notices`: the emails the
+    refusal causes (a lock, too many wrong codes - Phase 7a), for the caller
+    to send once it has committed (two_step.refuse)."""
 
     def __init__(self, status_code: int, detail: str, code: str, *,
-                 headers: dict | None = None, forget: bool = False, **more):
+                 headers: dict | None = None, forget: bool = False, notices=(), **more):
         super().__init__(status_code, detail, headers=headers)
         self.code = code
         self.forget = forget
+        self.notices = tuple(notices)
         self.more = more
 
 
