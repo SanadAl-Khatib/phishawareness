@@ -640,6 +640,8 @@ class SignInEventKind(str, enum.Enum):
     code_lock = "code_lock"            # wrong codes locked the account's code checks
     different_browser = "different_browser"   # a session was used from another browser - ended
     network_code_failed = "network_code_failed"   # ... wrong codes from a network it had not used - ended
+    wasnt_me = "wasnt_me"              # the person said a sign-in wasn't them (the Security page)
+    device_forgotten = "device_forgotten"   # the person forgot one of their devices (the Security page)
 
 
 # the job's queue of emails still to send, and the administrators' "To review" list

@@ -61,6 +61,14 @@ COPIED_ADMIN = "A sign-in used a device cookie copied from another browser"
 LOCKED_ADMIN = "Code checks for an account were locked after too many wrong codes"
 DIFFERENT_BROWSER = "Your sign-in was used from another browser and was ended"
 DIFFERENT_BROWSER_ADMIN = "A sign-in was used from another browser and was ended"
+WASNT_ME = "You said a sign-in to your account wasn't you - it waits for a new password"
+WASNT_ME_ADMIN = "Someone said a sign-in to their account wasn't them"
+_WASNT_ME_DONE = ("What happened", "every sign-in of the account ended, its password stopped working (a "
+                  "link to choose a new one went to the account's address), its devices were forgotten "
+                  "and its unused recovery codes were cancelled")
+_WASNT_ME_APP = ("The authenticator app", "it still works - if someone may know its key, replace it in "
+                 "the Account view after signing in; without it, an administrator must reset two-step "
+                 "sign-in")
 NETWORK_CODES = "Wrong codes were typed for your sign-in from a new network - it was ended"
 NETWORK_CODES_ADMIN = "Wrong codes were typed for a sign-in from a new network - it was ended"
 _NETWORK_CODES_FACT = ("What it means", "your sign-in was used from a network it had not used, and the "
@@ -112,6 +120,7 @@ def signed_in(db: Session, user, session: m.AuthSession, *, device, tracked: boo
             kind = K.new_network if new_network else None
         else:
             quiet = not before or (not devices.any_for(db, user.id, app)
+                                   and not _devices_forgotten(db, user.id, now)
                                    and _seen_from(db, user.id, family, network, session.id, now))
             kind = None if quiet else K.new_device
             value = value or devices.new_value()
@@ -148,6 +157,23 @@ def _seen_from(db: Session, user_id: str, family: str | None, network: str | Non
     seen = db.execute(_completed(user_id, exclude, s.ua_family).where(
         s.ip_prefix == network, s.created_at >= now - LOOK_BACK)).scalars()
     return any(sessions.same_browser(earlier, family) for earlier in seen)
+
+
+def _devices_forgotten(db: Session, user_id: str, now: datetime) -> bool:
+    """Were devices of the person forgotten in the last LOOK_BACK - one by
+    them, or all by "This wasn't me"? Then no first sign-in in an app is quiet:
+    the upgrade day (N3) is for accounts that never had a device there yet, and
+    a forgotten browser must be a stranger again (N40)."""
+    e = m.SignInEvent
+    return db.execute(select(e.id).where(e.user_id == user_id, e.kind.in_((K.device_forgotten, K.wasnt_me)),
+                                         e.created_at >= now - LOOK_BACK).limit(1)).first() is not None
+
+
+def device_forgotten(db: Session, user_id: str, device: m.Device) -> None:
+    """The person forgot `device` (the Security page): on their list, and the
+    upgrade day's quiet sign-in is over for them (_devices_forgotten)."""
+    _event(db, user_id, m.SessionApp(device.app), K.device_forgotten, session_id=None,
+           family=device.ua_family, network=device.ip_prefix, now=_now())
 
 
 def _tell(db: Session, user, session: m.AuthSession, app: m.SessionApp, kind: K, new_network: bool,
@@ -239,6 +265,20 @@ def network_code_failed(db: Session, user, session: m.AuthSession, *, family: st
              _NETWORK_CODES_FACT]
     return [templates.security_notice(user.email, headline=NETWORK_CODES, facts=facts),
             *_alert_admins(db, user, NETWORK_CODES_ADMIN, facts)]
+
+
+def wasnt_me(db: Session, user, session: m.AuthSession) -> list[mailer.Mail]:
+    """The person said a sign-in wasn't them, from `session` (N9, Q3) - the
+    caller has ended every sign-in, locked the password and forgotten the
+    devices. High risk: on the "To review" list, the person and their
+    administrators told."""
+    app, family, network = m.SessionApp(session.app), session.ua_family, session.ip_prefix
+    _event(db, user.id, app, K.wasnt_me, session_id=session.id, family=family, network=network,
+           now=_now(), mailed=True, listed=True)
+    facts = [("Said in", _APP_WORDS[app]), ("Browser", family or "unknown"),
+             ("Network", network or "unknown"), _WASNT_ME_DONE, _WASNT_ME_APP]
+    return [templates.security_notice(user.email, headline=WASNT_ME, facts=facts),
+            *_alert_admins(db, user, WASNT_ME_ADMIN, facts)]
 
 
 def _at_words(at: str) -> str:

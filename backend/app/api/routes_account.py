@@ -32,7 +32,7 @@ from app.accounts import links, sessions, setup
 from app.accounts import passwords as policy
 from app.api import schemas as s
 from app.api.manage.common import _audit
-from app.api.security import hash_password, is_password_hash
+from app.api.security import RESET_BY_OWNER, hash_password, is_password_hash
 from app.db import models as m
 from app.db.base import get_db
 from app.logging_config import get_logger
@@ -195,7 +195,8 @@ def _send_reset_link(db: Session, email: str) -> None:
     _hold(db, email)
     user = db.query(m.User).filter(func.lower(m.User.email) == email).first()
     if (user is None or user.status != m.UserStatus.active
-            or not is_password_hash(user.password_hash)):
+            or not (is_password_hash(user.password_hash)
+                    or user.password_hash == RESET_BY_OWNER)):   # "This wasn't me" (Phase 7a, N9)
         return
     if user.confirmed_at is None:        # never confirmed: an administrator sends its reset
         log.info("forgot password: account %s has an unconfirmed address - no self-service "

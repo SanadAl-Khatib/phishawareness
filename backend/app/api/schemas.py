@@ -792,6 +792,81 @@ STEP_REFUSALS = {
 }
 
 # a signed-in person changing their own two-step sign-in, behind a code (a step-up)
+# --- a person's own Security page (Phase 7a, N17; api/routes_security.py) ------------------
+SignInApp = Literal["console", "portal_admin"]
+
+
+class SecuritySession(BaseModel):
+    """A running sign-in of the person - `this_one`: the one asking."""
+    id: str
+    app: SignInApp
+    this_one: bool
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    signed_in_at: datetime
+    last_seen_at: datetime
+
+
+class SecurityUnfinished(BaseModel):
+    """A sign-in that got the password and waits for the code (or the set-up)."""
+    id: str
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    started_at: datetime
+
+
+class SecurityDevice(BaseModel):
+    """A browser a sign-in of the person completed from (its first browser,
+    its latest network)."""
+    id: str
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class SecuritySignIn(BaseModel):
+    """A completed sign-in - `ended`: why it no longer works (None: it does)."""
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    at: datetime
+    ended: Optional[str] = None
+
+
+class SecurityEvent(BaseModel):
+    """Something the sign-in watch noticed (accounts/sign_in_watch.py)."""
+    kind: str
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    at: datetime
+    count: int
+
+
+class SecurityPage(BaseModel):
+    """What signed in to the account, from where - the last 90 days, newest
+    100 of each list."""
+    sessions: list[SecuritySession]
+    unfinished: list[SecurityUnfinished]
+    devices: list[SecurityDevice]
+    sign_ins: list[SecuritySignIn]
+    events: list[SecurityEvent]
+
+
+class SecurityDone(BaseModel):
+    """It was done: a sign-in ended, a device forgotten, "This wasn't me"."""
+    status: Literal["ended", "forgotten", "reported"]
+
+
+SECURITY_END_REFUSALS = {
+    **refusals(401, 404, 503),
+    409: {"model": ErrorOut, "description": "That is the sign-in asking - it ends by signing out."},
+}
+
+
 # POST /auth/session/confirm (Phase 7a, N19): the code for a network the sign-in has not used
 NETWORK_CONFIRM_REFUSALS = {
     401: {"model": SessionEndedOut,

@@ -125,6 +125,11 @@ def hash_password(password: str) -> str:
     return f"pbkdf2${_PBKDF2_ROUNDS}${urlsafe_b64encode(salt).decode()}${urlsafe_b64encode(dk).decode()}"
 
 
+# the password of an account whose owner said a sign-in wasn't them (Phase 7a,
+# N9): it opens nothing until the owner sets a new one with a reset link
+RESET_BY_OWNER = "!reset-by-owner"
+
+
 def is_password_hash(stored: str | None) -> bool:
     """A real password hash (not None, not a lock such as the downgrade's
     "!locked-by-downgrade")."""

@@ -180,6 +180,25 @@ def promote(db: Session, session_id, *, ip: str | None = None, ua: str | None = 
     return token, session
 
 
+def why_ended(row: m.AuthSession, now: datetime | None = None) -> str | None:
+    """Why `row` can no longer be used (its revoked reason, or IDLE_OUT /
+    EXPIRED) - None while it can."""
+    if row.revoked_at is not None:
+        return row.revoked_reason or SIGNED_OUT
+    return _ran_out(row, now or _now())
+
+
+def live(db: Session, user_id: str, stages: Iterable[m.SessionStage], *,
+         now: datetime | None = None) -> list[m.AuthSession]:
+    """The person's sessions in `stages` that can still be used, newest first
+    (the Security page - Phase 7a, N17)."""
+    now = now or _now()
+    rows = db.execute(select(m.AuthSession).where(
+        m.AuthSession.user_id == user_id, m.AuthSession.stage.in_(tuple(stages)),
+        m.AuthSession.revoked_at.is_(None)).order_by(m.AuthSession.created_at.desc())).scalars()
+    return [row for row in rows if _ran_out(row, now) is None]
+
+
 def completed_sign_ins(db: Session, user_id: str, *,
                        app: m.SessionApp | None = None) -> list[m.AuthSession]:
     """The person's sign-ins that were COMPLETED - running or ended, newest
