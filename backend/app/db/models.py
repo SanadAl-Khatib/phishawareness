@@ -645,6 +645,8 @@ class SignInEventKind(str, enum.Enum):
     unfinished = "unfinished"          # the password was right - the second step may never come (N7)
     bad_code = "bad_code"              # the portal's one-call sign-in: the password right, the code wrong
     network_paused = "network_paused"  # a session was asked for the code on a new network (N19)
+    wrong_password = "wrong_password"  # wrong passwords for the account in one minute - `count` (Q5)
+    heavy_guessing = "heavy_guessing"  # wrong_passwords.HEAVY of them within an hour (Q5) - listed
 
 
 # the job's queue of emails still to send, and the administrators' "To review" list

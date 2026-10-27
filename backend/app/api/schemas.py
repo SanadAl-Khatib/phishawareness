@@ -846,6 +846,16 @@ class SecurityEvent(BaseModel):
     count: int
 
 
+class SecurityWrongPasswords(BaseModel):
+    """The wrong passwords typed for the account in one minute (Q5): how many,
+    and the first one's browser and network."""
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    at: datetime
+    count: int
+
+
 class SecurityPage(BaseModel):
     """What signed in to the account, from where - the last 90 days, newest
     100 of each list."""
@@ -854,6 +864,7 @@ class SecurityPage(BaseModel):
     devices: list[SecurityDevice]
     sign_ins: list[SecuritySignIn]
     events: list[SecurityEvent]
+    wrong_passwords: list[SecurityWrongPasswords]
 
 
 class SecurityDone(BaseModel):

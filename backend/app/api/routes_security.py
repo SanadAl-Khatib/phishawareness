@@ -5,8 +5,10 @@ their own account only.
 
 * GET: the running sign-ins in each app (this one marked), the unfinished
   ones (the password typed, the code not yet), the devices of the last
-  sign_in_watch.LOOK_BACK, the completed sign-ins of that time and the sign-in
-  watch's events - the newest LIST_MAX of each.
+  sign_in_watch.LOOK_BACK, the completed sign-ins of that time, the sign-in
+  watch's events and - a list of their own, so they never crowd those out -
+  the wrong passwords typed for the account, per minute (Q5): the newest
+  LIST_MAX of each.
 * End another running sign-in or an unfinished one (`ended_by_owner`); forget
   a device (its next sign-in is a new device again). This sign-in ends by
   signing out.
@@ -63,8 +65,12 @@ def security_page(user: CurrentUser = Depends(get_current_user), db: Session = D
     sign_ins = db.execute(select(a).where(a.user_id == user.id, a.stage == m.SessionStage.active,
                                           a.created_at >= since)
                           .order_by(a.created_at.desc()).limit(LIST_MAX)).scalars()
-    events = db.execute(select(e).where(e.user_id == user.id, e.created_at >= since)
+    events = db.execute(select(e).where(e.user_id == user.id, e.kind != m.SignInEventKind.wrong_password,
+                                        e.created_at >= since)
                         .order_by(e.created_at.desc()).limit(LIST_MAX)).scalars()
+    wrong = db.execute(select(e).where(e.user_id == user.id, e.kind == m.SignInEventKind.wrong_password,
+                                       e.created_at >= since)
+                       .order_by(e.created_at.desc()).limit(LIST_MAX)).scalars()
     return {
         "sessions": [{"id": row.id, "app": row.app.value, "this_one": row.id == user.session.id,
                       "browser": row.ua_family, "network": row.ip_prefix, "signed_in_at": row.created_at,
@@ -80,6 +86,8 @@ def security_page(user: CurrentUser = Depends(get_current_user), db: Session = D
                       "at": row.created_at, "ended": sessions.why_ended(row, now)} for row in sign_ins],
         "events": [{"kind": row.kind.value, "app": row.app.value, "browser": row.ua_family,
                     "network": row.ip_prefix, "at": row.created_at, "count": row.count} for row in events],
+        "wrong_passwords": [{"app": row.app.value, "browser": row.ua_family, "network": row.ip_prefix,
+                             "at": row.created_at, "count": row.count} for row in wrong],
     }
 
 

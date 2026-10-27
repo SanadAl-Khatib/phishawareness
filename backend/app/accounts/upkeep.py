@@ -13,6 +13,9 @@ from starting (the tests turn it off).
   every batch went through.
 * Several processes (workers on Postgres) each clean up - deleting what is
   gone already is harmless.
+* The wrong passwords noted since the last run (wrong_passwords.write, Q5), at
+  every run, first: one row per person, app and minute; heavy guessing goes on
+  the "To review" list. A busy database keeps them for the next run.
 * The delayed emails (deliver), at every run: the sign-in watch's events that
   came due (sign_in_watch.DELAY after a sign-in stopped part-way, N7 / N19) -
   each claimed by an UPDATE first, so of several processes exactly one tells
@@ -33,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import OperationalError
 
-from app.accounts import sign_in_watch
+from app.accounts import sign_in_watch, wrong_passwords
 from app.config import settings
 from app.db import base
 from app.db import models as m
@@ -208,6 +211,11 @@ class Job:
 
     def run_once(self, now: datetime | None = None) -> None:
         now = now or _now()
+        try:
+            wrong_passwords.write(now)
+        except OperationalError as exc:
+            log.warning("upkeep: the wrong passwords noted wait for the next run - the database was "
+                        "busy (%s)", exc)
         try:
             deliver(now)
         except OperationalError as exc:

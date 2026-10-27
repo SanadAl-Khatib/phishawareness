@@ -40,6 +40,14 @@ def _authenticator_clock():
     totp._time = real
 
 
+@pytest.fixture(autouse=True)
+def _no_wrong_passwords_waiting():
+    """The wrong passwords one test noted (accounts/wrong_passwords.py) are not
+    another's to write."""
+    from app.accounts import wrong_passwords
+    wrong_passwords.clear()
+
+
 @pytest.fixture(scope="session")
 def _migrated_template(tmp_path_factory):
     """One migrated SQLite file, copied for every fresh_db (migrating is slow)."""

@@ -28,7 +28,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.accounts import mfa, networks, qr, sessions, sign_in_watch, totp
+from app.accounts import mfa, networks, qr, sessions, sign_in_watch, totp, wrong_passwords
 from app.accounts.passwords import MAX_LENGTH, normalise
 from app.api import audit_context, two_step
 from app.api import schemas as s
@@ -43,6 +43,7 @@ from app.api.security import (
     client_ip,
     csrf_value,
     device_value,
+    forwarded_claim,
     forwarded_device,
     get_confirming_user,
     get_current_user,
@@ -90,9 +91,16 @@ def _profile(role, tenant_id, email, department_scope, session: m.AuthSession) -
             "signed_in_until": as_utc(session.expires_at).isoformat()}
 
 
-def _check_password(db: Session, form: OAuth2PasswordRequestForm, refused: str = REFUSED) -> m.User:
+def _check_password(db: Session, form: OAuth2PasswordRequestForm, refused: str = REFUSED, *,
+                    app: m.SessionApp = m.SessionApp.console, ip: str | None = None,
+                    ua: str | None = None, claim=None) -> m.User:
     """The account these credentials open, or 401. `username` is the user's
-    email (any case)."""
+    email (any case). A wrong password typed for an existing, active account
+    is noted - in memory, for the upkeep job to write (Q5): it lists on the
+    person's Security page, and heavy guessing goes on their administrators'
+    "To review" list. `claim`: what a portal forwarding claims (security.
+    forwarded_claim) - the job believes it only if it carried the
+    organisation's portal token."""
     email = form.username.strip().lower()
     user = db.query(m.User).filter(func.lower(m.User.email) == email).first()
     # Only an ACTIVE account with a password can sign in. Every other case -
@@ -105,6 +113,10 @@ def _check_password(db: Session, form: OAuth2PasswordRequestForm, refused: str =
     stored = user.password_hash if usable else _UNKNOWN_USER_HASH
     typed = normalise(form.password) if len(form.password) <= 4 * MAX_LENGTH else ""
     if not verify_password(typed, stored) or not usable or not typed:
+        if typed and user is not None and user.status == m.UserStatus.active:
+            # memory only - no write, no wait: the answer and its time stay the same
+            wrong_passwords.note(user.id, app, family=sessions.ua_family(ua), network=sessions.ip_prefix(ip),
+                                 claim=claim)
         raise HTTPException(401, refused)
     return user
 
@@ -162,7 +174,7 @@ def login(request: Request, response: Response, form: OAuth2PasswordRequestForm 
     two-step sign-in. Another site's page cannot start one in your browser."""
     if _from_another_site(request):
         raise HTTPException(403, FROM_ANOTHER_SITE)
-    user = _check_password(db, form)
+    user = _check_password(db, form, ip=client_ip(request), ua=request.headers.get("user-agent"))
     with _short_wait(db):
         user = _checked_account(db, user, REFUSED)
         stage = m.SessionStage.pending if mfa.is_set_up(db, user.id) else m.SessionStage.enrol
@@ -651,7 +663,10 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     device cookie (X-Portal-Client-Device: its value, empty when the browser
     has none - Phase 7a, N5): `device` is the one for the portal to set; null
     when it forwarded none (then only the network is looked at)."""
-    user = _check_password(db, form, VERIFY_REFUSED)
+    # the forwarding is proved only once the password is right (a wrong one costs no database read
+    # of the organisation's token); a wrong one notes the claim, for the upkeep job to prove
+    user = _check_password(db, form, VERIFY_REFUSED, app=m.SessionApp.portal_admin, ip=client_ip(request),
+                           ua=request.headers.get("user-agent"), claim=forwarded_claim(request.headers))
     forwarded = portal_forwarded(request.headers, db)
     ip, ua = ((forwarded[0], forwarded[1]) if forwarded
               else (client_ip(request), request.headers.get("user-agent")))
