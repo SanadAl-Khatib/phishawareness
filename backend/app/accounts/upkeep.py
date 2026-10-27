@@ -1,10 +1,10 @@
-"""The upkeep job (Phase 7a, design calls N15 and N46-N48): one daemon thread
+"""The upkeep job (Phase 7a, design calls N15 and N46-N54): one daemon thread
 that wakes every EVERY - or at once when woken - and runs Job.run_once(now).
 Tests call run_once with their own clock; the UPKEEP setting keeps the thread
 from starting (the tests turn it off).
 
 * The 90-day cleanup (cleanup), once every CLEANUP_EVERY - the first
-  FIRST_CLEANUP after the start: sign-in events and devices older than KEEP,
+  FIRST_DAILY after the start: sign-in events and devices older than KEEP,
   sessions that ended more than KEEP ago with their networks, account links
   used, revoked or expired more than KEEP ago. Nothing else - never the audit
   log, the two-step tables or any other record. In batches of BATCH rows,
@@ -19,6 +19,10 @@ from starting (the tests turn it off).
   it; what still_news says is old news is dropped; the rest goes to the person
   as ONE email - at most one per sign_in_watch.DELAYED_EVERY: what comes due
   within that time waits for the next one and is told with it.
+* The administrators' summary (summarise), once every SUMMARY_EVERY - the
+  first FIRST_DAILY after the start: each administrator who sees entries new
+  on the "To review" list gets ONE email of how many (N20) - every entry, claimed
+  by an UPDATE, in one summary only.
 """
 from __future__ import annotations
 
@@ -34,7 +38,7 @@ from app.config import settings
 from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
-from app.mail import mailer
+from app.mail import mailer, templates
 from app.timeutil import as_utc
 
 log = get_logger(__name__)
@@ -43,7 +47,8 @@ KEEP = timedelta(days=90)
 BATCH = 500
 EVERY = timedelta(minutes=5)
 CLEANUP_EVERY = timedelta(days=1)
-FIRST_CLEANUP = timedelta(minutes=1)
+SUMMARY_EVERY = timedelta(days=1)
+FIRST_DAILY = timedelta(minutes=1)       # the first cleanup and summary: this long after the start
 
 
 def _now() -> datetime:
@@ -144,11 +149,50 @@ def _deliver_to(user_id: str, ids: list[str], now: datetime) -> int:
         db.commit()
     if mail is None:
         return 0
+    _send(mail)
+    return 1
+
+
+# --- the administrators' daily summary ---------------------------------------------------
+def _claim_for_summary(db, now: datetime) -> list[str]:
+    """The entries new on the "To review" list that this process summarises -
+    each taken in ONE statement: one another process took is not among them."""
+    e = m.SignInEvent
+    ids = db.execute(select(e.id).where(e.listed_at.is_not(None), e.reviewed_at.is_(None),
+                                        e.summarised_at.is_(None),
+                                        e.created_at >= now - sign_in_watch.LOOK_BACK)).scalars().all()
+    return [i for i in ids if db.execute(
+        update(e).where(e.id == i, e.summarised_at.is_(None)).values(summarised_at=now)
+        .execution_options(synchronize_session=False)).rowcount == 1]
+
+
+def summarise(now: datetime) -> int:
+    """Tell each administrator, in ONE email, how much is new on their "To
+    review" list (N20) - the list's own audience (admins_to_tell); every entry
+    in one summary only. How many emails went."""
+    e = m.SignInEvent
+    with base.SessionLocal() as db:
+        seen: dict[str, dict] = {}
+        for row in db.execute(select(e).where(e.id.in_(_claim_for_summary(db, now)))).scalars():
+            account = db.get(m.User, row.user_id)
+            for admin in sign_in_watch.admins_to_tell(db, account) if account is not None else ():
+                theirs = seen.setdefault(admin, {"accounts": set(), "events": 0, "high": 0})
+                theirs["accounts"].add(account.id)
+                theirs["events"] += 1
+                theirs["high"] += row.kind in sign_in_watch.HIGH_RISK
+        mails = [templates.review_summary(to, accounts=len(t["accounts"]), events=t["events"], high=t["high"])
+                 for to, t in sorted(seen.items())]
+        db.commit()
+    for mail in mails:
+        _send(mail)
+    return len(mails)
+
+
+def _send(mail) -> None:
     try:
         mailer.enqueue(mail)
     except Exception as exc:       # deliberate: what it reports is committed - the log says what was lost
-        log.warning("upkeep: a delayed sign-in email (%s) was not queued: %s", mail.subject, exc)
-    return 1
+        log.warning("upkeep: an email (%s) was not queued: %s", mail.subject, exc)
 
 
 # --- one process's job -----------------------------------------------------------------
@@ -157,6 +201,10 @@ class Job:
     """What one process's upkeep remembers between runs."""
     started: datetime = field(default_factory=_now)
     cleaned: datetime | None = None
+    summarised: datetime | None = None
+
+    def _due(self, last: datetime | None, every: timedelta) -> datetime:
+        return self.started + FIRST_DAILY if last is None else last + every
 
     def run_once(self, now: datetime | None = None) -> None:
         now = now or _now()
@@ -165,18 +213,24 @@ class Job:
         except OperationalError as exc:
             log.warning("upkeep: the delayed sign-in emails wait for the next run - the database was "
                         "busy (%s)", exc)
-        due = self.started + FIRST_CLEANUP if self.cleaned is None else self.cleaned + CLEANUP_EVERY
-        if now < due:
-            return
-        try:
-            done = cleanup(now)
-        except OperationalError as exc:
-            log.warning("upkeep: the 90-day cleanup did not finish - the database was busy (%s); "
-                        "the next run tries again", exc)
-            return
-        self.cleaned = now
-        if any(done.values()):
-            log.info("upkeep: the 90-day cleanup deleted %s", done)
+        if now >= self._due(self.cleaned, CLEANUP_EVERY):
+            try:
+                done = cleanup(now)
+            except OperationalError as exc:
+                log.warning("upkeep: the 90-day cleanup did not finish - the database was busy (%s); "
+                            "the next run tries again", exc)
+            else:
+                self.cleaned = now
+                if any(done.values()):
+                    log.info("upkeep: the 90-day cleanup deleted %s", done)
+        if now >= self._due(self.summarised, SUMMARY_EVERY):
+            try:
+                summarise(now)
+            except OperationalError as exc:
+                log.warning("upkeep: the administrators' summary waits for the next run - the database "
+                            "was busy (%s)", exc)
+            else:
+                self.summarised = now
 
 
 # --- the thread ----------------------------------------------------------------------------

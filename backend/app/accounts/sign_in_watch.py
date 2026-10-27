@@ -61,6 +61,8 @@ COPIED_ADMIN = "A sign-in used a device cookie copied from another browser"
 LOCKED_ADMIN = "Code checks for an account were locked after too many wrong codes"
 DIFFERENT_BROWSER = "Your sign-in was used from another browser and was ended"
 DIFFERENT_BROWSER_ADMIN = "A sign-in was used from another browser and was ended"
+# the high-risk kinds (Q2): told to the administrators at once, marked on their "To review" list
+HIGH_RISK = frozenset({K.copied_device, K.code_lock, K.different_browser, K.network_code_failed, K.wasnt_me})
 DELAY = timedelta(minutes=15)            # a sign-in that stopped part-way: told this long after (N7)
 DELAYED_EVERY = timedelta(hours=1)       # at most one such email per person
 DELAYED_KINDS = (K.unfinished, K.bad_code, K.network_paused)

@@ -33,7 +33,6 @@ router = APIRouter(prefix="/api/v1/review", tags=["review"])
 
 K = m.SignInEventKind
 LIST_MAX = 100
-HIGH = frozenset({K.copied_device, K.code_lock, K.different_browser, K.network_code_failed, K.wasnt_me})
 NOT_FOUND = "No such entry waits for your review."
 _ADMINS = require_roles("org_admin")          # and the super administrator
 
@@ -61,9 +60,9 @@ def review_list(state: Literal["open", "reviewed"] = "open", user: CurrentUser =
          .order_by(e.created_at.desc()).limit(LIST_MAX))
     return {"entries": [
         {"id": row.id, "account": email, "role": role.value, "organisation": organisation,
-         "kind": row.kind.value, "high": row.kind in HIGH, "app": row.app.value, "browser": row.ua_family,
-         "network": row.ip_prefix, "at": row.created_at, "count": row.count, "reviewed_at": row.reviewed_at,
-         "reviewed_by": row.reviewed_by, "note": row.review_note}
+         "kind": row.kind.value, "high": row.kind in sign_in_watch.HIGH_RISK, "app": row.app.value,
+         "browser": row.ua_family, "network": row.ip_prefix, "at": row.created_at, "count": row.count,
+         "reviewed_at": row.reviewed_at, "reviewed_by": row.reviewed_by, "note": row.review_note}
         for row, email, role, organisation in db.execute(q)]}
 
 

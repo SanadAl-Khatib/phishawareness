@@ -143,6 +143,23 @@ def security_notice(to: str, *, headline: str,
                 kind="notice")
 
 
+def review_summary(to: str, *, accounts: int, events: int, high: int) -> Mail:
+    """The administrators' daily summary of what is new on their "To review"
+    list (Phase 7a, N20): how much - never what, and no link."""
+    what = (f"{events} {'entry' if events == 1 else 'entries'} about {accounts} "
+            f"{'account' if accounts == 1 else 'accounts'}")
+    body = (
+        f"New on your To review list in PhishAwareness since the last summary: {what} - {high} of "
+        "them high risk.\n\n"
+        "Open PhishAwareness yourself - type its address or use your own bookmark, not a link in an "
+        "email - and look under To review: each entry says what happened, and you mark it reviewed "
+        "there.\n\n"
+        "This summary has no links on purpose: PhishAwareness never puts links in security notices, "
+        "so a message like this one that asks you to click something is not from us.\n\n" + FOOTER)
+    return Mail(to=to, subject="PhishAwareness: sign-in events wait for your review", body=body,
+                kind="notice")
+
+
 def admin_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] = ()) -> Mail:
     """An administrator is told of a high-risk event on an account of their
     organisation (Phase 7a: a copied device cookie, a lock of its code
