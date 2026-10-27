@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app import models as m
 from app import remediation as rem
 from app import sessions, two_step
-from app.accounts import mfa, qr, signup, totp
+from app.accounts import devices, mfa, qr, signup, totp
 from app.accounts.passwords import normalise
 from app.config import settings
 from app.db import get_db
@@ -34,12 +34,14 @@ from app.security import (
     client_ip,
     csrf_value,
     current_employee,
+    device_value,
     employee_session,
     from_another_site,
     from_this_page,
     hash_password,
     presented_token,
     quiet_employee,
+    set_device_cookie,
     set_pending_cookies,
     set_session_cookies,
     short_wait,
@@ -263,20 +265,26 @@ def _promote(db: Session, request: Request, row: m.PortalSession) -> tuple[str, 
 
 
 def _signed_in(db: Session, user: m.PortalUser, session: m.PortalSession,
-               how: str | None = None) -> list:
+               how: str | None = None, device: str | None = None) -> tuple[list, str]:
     """An employee has signed in - the ONE place every completed sign-in
     passes (the code step and the set-up; G47). `how`: mfa.BY_APP,
     mfa.BY_RECOVERY_CODE, or None when two-step sign-in was just set up.
-    Returns the notices for the caller to send (two_step.notify) once it has
-    COMMITTED: nothing is mailed for a sign-in that rolls back. Phase 7's
-    look at the device and the network belongs here."""
+    `device`: the device cookie the browser presented (security.device_value)
+    - its browser is recorded as the employee's device (Phase 7a, N2), with
+    the cookie it brought or, without one of ours, a new one. Returns (the
+    notices for the caller to send - two_step.notify - once it has
+    COMMITTED: nothing is mailed for a sign-in that rolls back; the device
+    cookie for the browser to keep). Under the person's lock (_second_step)."""
+    value = devices.well_formed(device) or devices.new_value()
+    devices.remember(db, user.id, value, family=session.ua_family, network=session.ip_prefix,
+                     now=as_utc(session.created_at))
     notices = []
     if how == mfa.BY_RECOVERY_CODE:
         left = mfa.recovery_codes_left(db, user.id)
         two_step.record(db, user, "recovery_code_used", ip=session.ip, session_id=session.id,
                         left=left)
         notices.append(two_step.recovery_code_notice(user, session, left))
-    return notices
+    return notices, value
 
 
 def _signed_in_answer(db: Session, user: m.PortalUser, session: m.PortalSession, **more) -> dict:
@@ -300,7 +308,7 @@ def login_code(body: CodeIn, request: Request, response: Response,
             refusal = _refusal(db, row, user, refused)
         else:
             token, session = _promote(db, request, row)
-            notices = _signed_in(db, user, session, how)
+            notices, device = _signed_in(db, user, session, how, device_value(request))
             if how == mfa.BY_RECOVERY_CODE:
                 left = mfa.recovery_codes_left(db, user.id)
     db.commit()                          # a counted miss stays counted
@@ -308,6 +316,7 @@ def login_code(body: CodeIn, request: Request, response: Response,
         raise refusal
     two_step.notify(*notices)
     set_session_cookies(response, sessions.EMPLOYEE, token, session)
+    set_device_cookie(response, device)
     clear_pending_cookies(request, response)
     return _signed_in_answer(db, user, session, recovery_codes_left=left)
 
@@ -367,13 +376,14 @@ def totp_confirm(body: CodeIn, request: Request, response: Response,
             refusal = _refusal(db, row, user, refused)
         else:
             token, session = _promote(db, request, row)
-            notices = _signed_in(db, user, session)
+            notices, device = _signed_in(db, user, session, device=device_value(request))
             two_step.record(db, user, "two_step_set_up", ip=session.ip, session_id=session.id)
     db.commit()
     if refusal is not None:
         raise refusal
     two_step.notify(*notices)
     set_session_cookies(response, sessions.EMPLOYEE, token, session)
+    set_device_cookie(response, device)
     clear_pending_cookies(request, response)
     return _signed_in_answer(db, user, session, recovery_codes=codes)
 

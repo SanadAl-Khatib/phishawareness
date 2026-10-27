@@ -257,6 +257,29 @@ class PortalRecoveryCode(Base):
     used_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
 
+class PortalDevice(Base):
+    """A browser an employee completed a sign-in from (Phase 7a, N1/N2): one
+    row per employee and device cookie - the same browser may be another
+    employee's device too (a shared computer). The raw cookie exists only in
+    the browser; the row keeps its SHA-256 (app/accounts/devices.py).
+    `ua_family`: the browser it was first seen as; `ip_prefix` and
+    `last_seen_at`: its latest completed sign-in. An administrator's devices
+    are PhishAwareness's (N5) - none here."""
+    __tablename__ = "portal_devices"
+    __table_args__ = (
+        Index("uq_portal_devices_user_cookie", "user_id", "cookie_hash", unique=True),
+        Index("ix_portal_devices_last_seen_at", "last_seen_at"),        # the 90-day cleanup
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("portal_users.id", ondelete="CASCADE"), nullable=False)
+    cookie_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    ua_family: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    ip_prefix: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    last_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+
+
 class PortalAuditLog(Base):
     """What was done to an employee's account, by whom and from where (Phase
     6c; Phase 6 Gate 1 Q6: resets must be audited) - an administrator's reset
