@@ -422,3 +422,27 @@ def test_connection(db) -> dict:
     except PAError as e:
         out.update(ok=False, error=str(e))
     return out
+
+
+ALERT_DONE = ("sent", "throttled")
+
+
+def security_alert(db, *, kind: str, email: str, browser: str | None, network: str | None,
+                   at) -> str:
+    """Tell the organisation's administrators of a high-risk event on an
+    employee's sign-in (Phase 7a, N12) - through PhishAwareness, which knows
+    who they are and words the email: POST .../portal/security-alerts with
+    the service token. `kind`: one of sign_in_watch.HIGH_RISK; `browser` and
+    `network`: the portal's own words for them; `at`: when it happened.
+    Returns PhishAwareness's "status" - "sent", or "throttled" (either way
+    it is done with); PAError otherwise (422: no active employee with that
+    address on the roster)."""
+    conn = _conn(db)
+    answer = _req(conn, "POST", f"{conn.portal_base}/security-alerts",
+                  json={"kind": kind, "email": email, "browser": browser, "network": network,
+                        "at": at.isoformat()})
+    status = answer.get("status") if isinstance(answer, dict) else None
+    if status not in ALERT_DONE:
+        raise PAError("POST security-alerts: PhishAwareness did not say sent or throttled",
+                      status=200, detail="security-alerts: no status", kind="answer")
+    return status
