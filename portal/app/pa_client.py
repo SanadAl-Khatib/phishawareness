@@ -14,6 +14,7 @@ import logging
 import httpx
 
 from app import models as m
+from app.accounts import devices
 from app.config import settings
 from app.logging_config import one_line
 
@@ -132,12 +133,14 @@ def resolve_conn(db) -> PAConn:
 
 
 def forwarded_client(service: PAConn | None, client_ip: str | None,
-                     user_agent: str | None) -> dict:
+                     user_agent: str | None, device: str | None = None) -> dict:
     """The headers that tell /auth/verify where the ADMIN signs in from - the
     portal server's own address and browser say nothing about them (backend
     review S5): their address and User-Agent, proved by this portal's service
-    token and organisation. None without a token, an organisation or a real
-    IP address (the backend would not believe them anyway)."""
+    token and organisation - and their browser's device cookie (Phase 7a,
+    N5): its value, "" when the browser has none of ours (PhishAwareness then
+    makes one). None without a token, an organisation or a real IP address
+    (the backend would not believe them anyway)."""
     if service is None or not (service.token and service.tenant_id):
         return {}
     try:
@@ -149,12 +152,14 @@ def forwarded_client(service: PAConn | None, client_ip: str | None,
     return {"X-Portal-Token": service.token.encode("utf-8"),
             "X-Portal-Tenant": service.tenant_id.encode("utf-8"),
             "X-Portal-Client-IP": ip,
-            "X-Portal-Client-UA": (user_agent or "")[:512].strip().encode("latin-1", "replace")}
+            "X-Portal-Client-UA": (user_agent or "")[:512].strip().encode("latin-1", "replace"),
+            # only a value in the strict format goes: plain ASCII, nothing else rides along
+            "X-Portal-Client-Device": devices.well_formed(device) or ""}
 
 
 def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
                  client_ip: str | None = None, user_agent: str | None = None,
-                 service: PAConn | None = None, code: str = "") -> dict:
+                 service: PAConn | None = None, code: str = "", device: str | None = None) -> dict:
     """Verify a human admin's PhishAwareness credentials (delegated login).
     This is unrelated to the service token above: it's a check against
     PhishAwareness's /auth/verify, used only to authenticate an admin into
@@ -165,7 +170,9 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
     (`session_token`) and the account's id (`user_id`) for the portal's own
     admin session (Phase 6a-2) - an answer without them is unusable. The
     password is never persisted. With `service` (this portal's connection),
-    the admin's own address and browser go along (forwarded_client).
+    the admin's own address and browser go along (forwarded_client) - and
+    `device`, their browser's device cookie (Phase 7a): the answer's
+    `device` is the one to set (null: none was looked at).
     `code` is what the admin typed as their second step - the authenticator
     app's code or a recovery code (Phase 6b): PhishAwareness checks it with
     the password, in this one call; the portal never judges a code.
@@ -180,7 +187,7 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
     url = f"{base_url.rstrip('/')}/api/v1/auth/verify"
     try:
         r = httpx.post(url, data={"username": email, "password": password, "code": code},
-                       headers=forwarded_client(service, client_ip, user_agent),
+                       headers=forwarded_client(service, client_ip, user_agent, device),
                        timeout=10.0, verify=verify_tls)
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         log.warning("admin login: PhishAwareness unreachable at %s: %s", url, e)

@@ -104,7 +104,7 @@ class FakePA:
         return {"ok": True, "employees": len(self.emps)}
 
     def login_verify(self, base, email, password, verify=True, *, client_ip=None,
-                     user_agent=None, service=None, code=""):
+                     user_agent=None, service=None, code="", device=None):
         """The backend's /auth/verify answer (Phase 6a-1): by default an
         organisation admin of T1 (operators may not configure the portal -
         H6), with a new portal admin session token each time."""
@@ -119,8 +119,8 @@ class FakePA:
         self.sessions[token] = dict(who)
         self.verified.append((email, client_ip, user_agent))
         self.login_bases.append(base)
-        # the S5 headers the real call would send (review PY-M3)
-        self.forwarded.append(pa.forwarded_client(service, client_ip, user_agent))
+        # the S5 headers the real call would send (review PY-M3), the device cookie too (7a, N5)
+        self.forwarded.append(pa.forwarded_client(service, client_ip, user_agent, device))
         self.last_token = token
         return {**who, "session_token": token}
 

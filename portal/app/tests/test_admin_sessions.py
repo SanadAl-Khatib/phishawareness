@@ -118,7 +118,8 @@ def test_the_portal_proves_it_is_the_organisations_own_when_it_forwards(fake_pa)
         LOGIN, json={"email": "ops@acme.test", "password": "x", "code": "123456"})
     assert fake_pa.forwarded[-1] == {
         "X-Portal-Token": b"svc-token-of-this-portal", "X-Portal-Tenant": b"T1",
-        "X-Portal-Client-IP": "198.51.100.7", "X-Portal-Client-UA": FIREFOX.encode("latin-1")}
+        "X-Portal-Client-IP": "198.51.100.7", "X-Portal-Client-UA": FIREFOX.encode("latin-1"),
+        "X-Portal-Client-Device": ""}                 # no device cookie yet (Phase 7a, N5)
 
 
 def test_the_admin_cookie_opens_the_admin_pages_and_nothing_else(client, fake_pa):

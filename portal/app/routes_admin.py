@@ -48,8 +48,10 @@ from app.security import (
     csrf_value,
     current_admin,
     current_org_admin,
+    device_value,
     from_this_page,
     presented_token,
+    set_device_cookie,
     set_session_cookies,
     short_wait,
     staying_admin,
@@ -163,7 +165,7 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
         info = pa.login_verify(base, email, body.password, settings.PA_VERIFY_TLS,
                                client_ip=client_ip(request),
                                user_agent=request.headers.get("user-agent"),
-                               service=service, code=body.code)
+                               service=service, code=body.code, device=device_value(request))
     # `from None`: the internal cause is logged in pa_client, never chained here
     except pa.PAUnavailable:
         raise HTTPException(503, UNAVAILABLE) from None
@@ -209,6 +211,9 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
             raise HTTPException(503, BUSY_NEW_CODE, headers=exc.headers) from None
         raise
     set_session_cookies(response, sessions.ADMIN, token, session)
+    # the device cookie PhishAwareness keeps for this admin (Phase 7a, N23) -
+    # only for a sign-in completed here: a refused one leaves the browser's as it was
+    set_device_cookie(response, info.get("device"))
     # who, exactly as /auth/session says it (review CR-L6: a super admin's
     # organisation is theirs - none - not the portal's)
     return {"admin": admin_view(session),

@@ -48,6 +48,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app import models as m
 from app import pa_client as pa
 from app import sessions
+from app.accounts import devices
 from app.config import settings
 from app.crypto import CryptoError
 from app.db import get_db, short_lock_wait, side_write
@@ -129,6 +130,31 @@ def clear_session_cookies(response: Response, kind: str) -> None:
     for name, httponly in zip(_COOKIES[kind], (True, False), strict=True):
         response.delete_cookie(cookie_name(name), path="/", secure=secure, httponly=httponly,
                                samesite="strict")
+
+
+# --- the device cookie (Phase 7a, N1): which browser signed in before -------------
+DEVICE_COOKIE = "portal_device"              # one for both kinds; the console's is `pa_device`
+_DEVICE_MAX_AGE = int(devices.LIFE.total_seconds())
+
+
+def device_value(request: Request) -> str | None:
+    """This browser's device cookie - None when it has none, or one that is
+    not ours (app/accounts/devices.py: then it is a new device). In
+    production only the __Host- cookie counts: one without the prefix could
+    have been set by another subdomain."""
+    return devices.well_formed(request.cookies.get(cookie_name(DEVICE_COOKIE)))
+
+
+def set_device_cookie(response: Response, value) -> None:
+    """Set (or renew) the device cookie - at a completed sign-in. httpOnly,
+    SameSite=Lax (N1), kept devices.LIFE. Signing out keeps it
+    (clear_session_cookies leaves it alone): it opens nothing. A value that
+    is no device cookie of ours - None: none was looked at - sets nothing."""
+    value = devices.well_formed(value)
+    if value is None:
+        return
+    response.set_cookie(cookie_name(DEVICE_COOKIE), value, max_age=_DEVICE_MAX_AGE, httponly=True,
+                        secure=settings.is_production(), samesite="lax", path="/")
 
 
 def presented_token(request: Request, kind: str) -> tuple[str | None, bool]:
