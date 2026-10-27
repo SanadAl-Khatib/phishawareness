@@ -33,6 +33,7 @@ from app.api.routes_dashboard import router as dashboard_router
 from app.api.routes_dev import router as dev_router
 from app.api.routes_organisations import router as organisations_router
 from app.api.routes_portal import router as portal_router
+from app.api.routes_review import router as review_router
 from app.api.routes_security import router as security_router
 from app.api.routes_setup import router as setup_router
 from app.api.security import SessionEnded, StepRefused, clear_pending_cookies
@@ -191,6 +192,7 @@ app.include_router(auth_router)
 app.include_router(setup_router)
 app.include_router(account_router)
 app.include_router(security_router)
+app.include_router(review_router)
 app.include_router(organisations_router)
 app.include_router(api_router)
 app.include_router(dashboard_router)

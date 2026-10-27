@@ -861,6 +861,41 @@ class SecurityDone(BaseModel):
     status: Literal["ended", "forgotten", "reported"]
 
 
+# --- the administrators' "To review" list (Phase 7a, N20; api/routes_review.py) ----------
+class ReviewEntry(BaseModel):
+    """Something the sign-in watch noticed about an account the administrator
+    looks after - `high`: one of the high-risk kinds."""
+    id: str
+    account: str
+    role: str
+    organisation: Optional[str] = None
+    kind: str
+    high: bool
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    at: datetime
+    count: int
+    reviewed_at: Optional[datetime] = None
+    reviewed_by: Optional[str] = None
+    note: Optional[str] = None
+
+
+class ReviewList(BaseModel):
+    """The last 90 days' entries - open, or reviewed - newest 100."""
+    entries: list[ReviewEntry]
+
+
+class ReviewIn(BaseModel):
+    """What the administrator found, if they say (optional)."""
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class ReviewDone(BaseModel):
+    """The entry is off the list."""
+    status: Literal["reviewed"]
+
+
 SECURITY_END_REFUSALS = {
     **refusals(401, 404, 503),
     409: {"model": ErrorOut, "description": "That is the sign-in asking - it ends by signing out."},
