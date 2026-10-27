@@ -169,6 +169,7 @@ def login(request: Request, response: Response, form: OAuth2PasswordRequestForm 
         token, session = sessions.issue(db, user.id, m.SessionApp.console, stage=stage,
                                         ip=client_ip(request),
                                         ua=request.headers.get("user-agent"))
+        sign_in_watch.unfinished(db, user, session)    # told later if it stops here (Phase 7a, N7)
     db.commit()
     set_pending_cookies(response, token, session)
     return _step(user, session)
@@ -678,6 +679,10 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
             notices = two_step.note_lock(db, user, refused, "portal_sign_in",
                                          family=sessions.ua_family(ua), network=sessions.ip_prefix(ip),
                                          ip=ip, user_agent=ua)
+            if code.strip() and not (isinstance(refused, mfa.Locked) and not refused.just_now):
+                # the right password and a typed code that was wrong: told later (Phase 7a, N7)
+                sign_in_watch.bad_code(db, user, family=sessions.ua_family(ua),
+                                       network=sessions.ip_prefix(ip))
             refusal = HTTPException(401, VERIFY_REFUSED)
         else:
             token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin, ip=ip, ua=ua)

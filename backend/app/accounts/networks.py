@@ -48,9 +48,11 @@ def known(db: Session, session: m.AuthSession, network: str | None, *,
 def note_pause(db: Session, session: m.AuthSession, network: str, *,
                now: datetime | None = None) -> None:
     """`session` was asked for the code on `network` - noted once, as a side
-    write (base.side_write) of the paused request, which writes nothing else.
-    Only the upkeep job's email needs it: when the database is busy, or two
-    paused requests note it at once, it is skipped (logged)."""
+    write (base.side_write) of the paused request, which writes nothing else:
+    the network for the session, and the event the upkeep job tells the owner
+    of when nobody answers (sign_in_watch.DELAY, still_news). Only that email
+    needs it: when the database is busy, or two paused requests note it at
+    once, it is skipped (logged)."""
     n = m.SessionNetwork
     when = now or sessions._now()
 
@@ -59,6 +61,10 @@ def note_pause(db: Session, session: m.AuthSession, network: str, *,
                                            n.ip_prefix == network)).first() is None:
             conn.execute(insert(n).values(session_id=session.id, ip_prefix=network,
                                           first_seen_at=when, misses=0))
+            conn.execute(insert(m.SignInEvent).values(
+                user_id=session.user_id, app=session.app, kind=m.SignInEventKind.network_paused,
+                session_id=session.id, ua_family=session.ua_family, ip_prefix=network, created_at=when,
+                notify_after=when + sign_in_watch.DELAY))
     try:
         base.side_write(db, write, sessions.TOUCH_WAIT_MS)
     except SQLAlchemyError as exc:

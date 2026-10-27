@@ -36,7 +36,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.accounts import devices, sessions
@@ -61,6 +61,21 @@ COPIED_ADMIN = "A sign-in used a device cookie copied from another browser"
 LOCKED_ADMIN = "Code checks for an account were locked after too many wrong codes"
 DIFFERENT_BROWSER = "Your sign-in was used from another browser and was ended"
 DIFFERENT_BROWSER_ADMIN = "A sign-in was used from another browser and was ended"
+DELAY = timedelta(minutes=15)            # a sign-in that stopped part-way: told this long after (N7)
+DELAYED_EVERY = timedelta(hours=1)       # at most one such email per person
+DELAYED_KINDS = (K.unfinished, K.bad_code, K.network_paused)
+LISTED_WHEN_TOLD = (K.unfinished, K.bad_code)           # the password was right (N20) - on the list
+_TOLD_OR_DONE = (sessions.COMPLETED, sessions.TOO_MANY_CODES, sessions.ENDED_BY_OWNER, sessions.REPORTED)
+STOPPED = "A sign-in to your account stopped part-way"
+_STOPPED_WORDS = {
+    (K.unfinished, "code"): "the password was typed - then no code",
+    (K.unfinished, "set_up"): "the password was typed - then the set-up of two-step sign-in was not finished",
+    K.bad_code: "the password was typed - then a wrong code",
+    K.network_paused: "your sign-in was used from a new network - and the code asked for there was not typed",
+}
+_STOPPED_FACT = ("What it means", "whoever did it knows your password - or, on a new network, has your "
+                 "sign-in; if it was not you, change your password or say \"This wasn't me\" on your "
+                 "Security page")
 WASNT_ME = "You said a sign-in to your account wasn't you - it waits for a new password"
 WASNT_ME_ADMIN = "Someone said a sign-in to their account wasn't them"
 _WASNT_ME_DONE = ("What happened", "every sign-in of the account ended, its password stopped working (a "
@@ -125,6 +140,7 @@ def signed_in(db: Session, user, session: m.AuthSession, *, device, tracked: boo
             kind = None if quiet else K.new_device
             value = value or devices.new_value()
         devices.remember(db, user.id, app, value, family=family, network=network, now=now)
+    _forget_unfinished(db, select(m.AuthSession.id).where(m.AuthSession.replaced_by == session.id))
     notices = [] if kind is None else _tell(db, user, session, app, kind, new_network, now)
     return Watched(notices, value)
 
@@ -205,6 +221,7 @@ def tries_used_up(db: Session, user, sign_in: m.AuthSession, step: str) -> list[
     "set_up"): whoever typed the password knows it. On the "To review" list;
     the person is told - at most once per TRIES_EVERY per app."""
     app, now = m.SessionApp(sign_in.app), _now()
+    _forget_unfinished(db, [sign_in.id])                           # told now, not later
     mail = not _mailed_since(db, user.id, K.tries_used_up, now - TRIES_EVERY, app=app)
     _event(db, user.id, app, K.tries_used_up, session_id=sign_in.id, family=sign_in.ua_family,
            network=sign_in.ip_prefix, now=now, detail={"step": step}, mailed=mail, listed=True)
@@ -281,6 +298,69 @@ def wasnt_me(db: Session, user, session: m.AuthSession) -> list[mailer.Mail]:
             *_alert_admins(db, user, WASNT_ME_ADMIN, facts)]
 
 
+# --- what is told later: a sign-in that stopped part-way (N7, N19) -------------------
+def unfinished(db: Session, user, sign_in: m.AuthSession) -> None:
+    """The password was right: `sign_in` waits for its second step. Should it
+    stop there, the person hears of it DELAY after it ended (the upkeep job;
+    still_news says when not)."""
+    step = "set_up" if m.SessionStage(sign_in.stage) == m.SessionStage.enrol else "code"
+    _event(db, user.id, m.SessionApp(sign_in.app), K.unfinished, session_id=sign_in.id,
+           family=sign_in.ua_family, network=sign_in.ip_prefix, now=_now(), detail={"step": step},
+           notify_after=as_utc(sign_in.expires_at) + DELAY)
+
+
+def _forget_unfinished(db: Session, sign_ins) -> None:
+    """The `unfinished` events of `sign_ins` (ids, or a select of them) are no
+    news: the sign-in was completed, or its tries were used up and told."""
+    e = m.SignInEvent
+    db.execute(delete(e).where(e.kind == K.unfinished, e.session_id.in_(sign_ins))
+               .execution_options(synchronize_session=False))
+
+
+def bad_code(db: Session, user, *, family: str | None, network: str | None) -> None:
+    """The portal's one-call sign-in had the right password and a wrong code:
+    the person hears of it DELAY later, unless a sign-in of the portal's admin
+    pages completes meanwhile (still_news)."""
+    now = _now()
+    _event(db, user.id, m.SessionApp.portal_admin, K.bad_code, session_id=None, family=family,
+           network=network, now=now, notify_after=now + DELAY)
+
+
+def still_news(db: Session, row: m.SignInEvent) -> bool:
+    """Is a delayed event that came due still worth telling? Not when the
+    code was typed on that network after all (N19), nor when the sign-in was
+    completed, told at once already (tries used up), or ended by the owner -
+    nor when a completed sign-in of that app followed: it was the owner."""
+    s, n = m.AuthSession, m.SessionNetwork
+    if row.kind == K.network_paused:
+        confirmed = db.execute(select(n.id).where(n.session_id == row.session_id,
+                                                  n.ip_prefix == row.ip_prefix,
+                                                  n.confirmed_at.is_not(None))).first()
+        session = db.get(s, row.session_id)
+        return confirmed is None and not (session is not None and session.revoked_reason in
+                                          (sessions.NETWORK_CODE_FAILED, sessions.REPORTED))
+    if row.kind == K.unfinished:
+        sign_in = db.get(s, row.session_id)
+        if sign_in is None or sign_in.revoked_reason in _TOLD_OR_DONE:
+            return False
+    later = db.execute(_completed(row.user_id, "").where(s.app == row.app, s.created_at > row.created_at)
+                       .limit(1)).first()
+    return later is None
+
+
+def stopped_notice(to: str, rows: list[m.SignInEvent]) -> mailer.Mail:
+    """ONE email for the sign-ins of the person that stopped part-way."""
+    facts = []
+    for row in rows:
+        what = _STOPPED_WORDS[(row.kind, (row.detail or {}).get("step"))
+                              if row.kind == K.unfinished else row.kind]
+        where = _APP_WORDS[m.SessionApp(row.app)].capitalize()
+        facts.append((f"{where}, {as_utc(row.created_at):%Y-%m-%d %H:%M} UTC",
+                      f"{what} ({row.ua_family or 'unknown browser'}, {row.ip_prefix or 'unknown network'})"))
+    facts.append(_STOPPED_FACT)
+    return templates.security_notice(to, headline=STOPPED, facts=facts)
+
+
 def _at_words(at: str) -> str:
     if at == "sign_in":
         return "signing in to the console"
@@ -340,9 +420,11 @@ def _mailed_since(db: Session, user_id: str, kind: K, since: datetime, *, app=No
 
 def _event(db: Session, user_id: str, app: m.SessionApp, kind: K, *, session_id: str | None,
            family: str | None, network: str | None, now: datetime, detail: dict | None = None,
-           mailed: bool = False, listed: bool = False) -> m.SignInEvent:
+           mailed: bool = False, listed: bool = False,
+           notify_after: datetime | None = None) -> m.SignInEvent:
     row = m.SignInEvent(user_id=user_id, app=app, kind=kind, session_id=session_id, ua_family=family,
                         ip_prefix=network, detail=detail, created_at=now,
-                        notified_at=now if mailed else None, listed_at=now if listed else None)
+                        notified_at=now if mailed else None, listed_at=now if listed else None,
+                        notify_after=notify_after)
     db.add(row)
     return row

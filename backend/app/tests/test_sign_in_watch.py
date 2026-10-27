@@ -138,6 +138,14 @@ def _events(user):
                 for row in rows]
 
 
+DELAYED = {"unfinished", "bad_code", "network_paused"}       # the upkeep job tells these later, if at all
+
+
+def _told(user):
+    """_events without those the upkeep job tells later (test_delayed_emails.py)."""
+    return [event for event in _events(user) if event[0] not in DELAYED]
+
+
 def _devices(user, app_name="console"):
     with base.SessionLocal() as s:
         return [(row.ua_family, row.ip_prefix) for row in s.query(m.Device).filter_by(
@@ -484,8 +492,8 @@ def test_a_lock_is_told_to_the_person_and_their_administrators_once(tid, clock):
     assert r.status_code == 429
     clock[0] += timedelta(minutes=1)
     _wrong_codes(user, _browser(ip=AWAY), 2)                                # while locked: nothing new
-    assert [e[0] for e in _events(user)] == ["tries_used_up", "code_lock"]
-    assert _events(user)[1] == ("code_lock", "console", True, True)
+    assert [e[0] for e in _told(user)] == ["tries_used_up", "code_lock"]
+    assert _told(user)[1] == ("code_lock", "console", True, True)
     assert _subjects(user["email"]) == [NOTICE + sign_in_watch.LOCKED, NOTICE + sign_in_watch.TRIES_USED_UP]
     lock_mail = _bodies(user["email"])[0]
     assert "signing in to the console" in lock_mail and "198[.]51[.]100[.]0/24" in lock_mail
@@ -501,7 +509,7 @@ def test_a_lock_at_the_portals_admin_sign_in(tid, clock):
     for _ in range(mfa.LOCK_AFTER):
         r = _portal(user, clock, code="000000", tid=tid)
     assert r.status_code == 401
-    assert _events(user) == [("code_lock", "portal_admin", True, True)]
+    assert _told(user) == [("code_lock", "portal_admin", True, True)]
     assert _subjects(user["email"]) == [NOTICE + sign_in_watch.LOCKED]
     body = _bodies(user["email"])[0]
     assert "While: signing in to the portal's admin pages" in body
@@ -597,7 +605,7 @@ def test_nothing_is_mailed_for_a_sign_in_that_was_not_committed(tid, clock, monk
     headers = _second_step(browser, password_step(browser, user["email"], user["password"]))
     r = browser.post(f"{A}/login/code", headers=headers, json={"code": _code(user["totp_secret"], clock)})
     assert r.status_code == 500 and "pa_device" not in r.cookies
-    assert _subjects(user["email"]) == [] and _events(user) == []
+    assert _subjects(user["email"]) == [] and _told(user) == []
 
 
 def test_nothing_is_mailed_for_a_lock_that_was_not_committed(tid, clock, monkeypatch):
@@ -607,4 +615,4 @@ def test_nothing_is_mailed_for_a_lock_that_was_not_committed(tid, clock, monkeyp
         r = TestClient(app, raise_server_exceptions=False).post(f"{A}/verify", data={
             "username": user["email"], "password": user["password"], "code": "000000"})
     assert r.status_code == 500
-    assert _subjects(user["email"]) == [] and _events(user) == []
+    assert _subjects(user["email"]) == [] and _told(user) == []

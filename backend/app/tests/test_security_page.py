@@ -95,7 +95,7 @@ def test_the_page_lists_the_persons_sign_ins_devices_and_events(tid, clock):
         ("portal_admin", "Firefox on Windows", "198.51.100.0/24")]
     assert [(i["app"], i["network"], i["ended"]) for i in page["sign_ins"]] == [
         ("portal_admin", "198.51.100.0/24", None), ("console", "203.0.113.0/24", None)]  # newest first
-    assert [e["kind"] for e in page["events"]] == ["new_device"]                         # the portal's
+    assert [e["kind"] for e in page["events"]] == ["new_device", "unfinished"]   # the portal's; elsewhere's
     for listed in (page["sessions"], page["unfinished"], page["devices"]):
         assert all(row["id"] for row in listed)
     assert "hash" not in str(page)

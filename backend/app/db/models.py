@@ -642,6 +642,9 @@ class SignInEventKind(str, enum.Enum):
     network_code_failed = "network_code_failed"   # ... wrong codes from a network it had not used - ended
     wasnt_me = "wasnt_me"              # the person said a sign-in wasn't them (the Security page)
     device_forgotten = "device_forgotten"   # the person forgot one of their devices (the Security page)
+    unfinished = "unfinished"          # the password was right - the second step may never come (N7)
+    bad_code = "bad_code"              # the portal's one-call sign-in: the password right, the code wrong
+    network_paused = "network_paused"  # a session was asked for the code on a new network (N19)
 
 
 # the job's queue of emails still to send, and the administrators' "To review" list

@@ -13,6 +13,12 @@ from starting (the tests turn it off).
   every batch went through.
 * Several processes (workers on Postgres) each clean up - deleting what is
   gone already is harmless.
+* The delayed emails (deliver), at every run: the sign-in watch's events that
+  came due (sign_in_watch.DELAY after a sign-in stopped part-way, N7 / N19) -
+  each claimed by an UPDATE first, so of several processes exactly one tells
+  it; what still_news says is old news is dropped; the rest goes to the person
+  as ONE email - at most one per sign_in_watch.DELAYED_EVERY: what comes due
+  within that time waits for the next one and is told with it.
 """
 from __future__ import annotations
 
@@ -20,13 +26,16 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import OperationalError
 
+from app.accounts import sign_in_watch
 from app.config import settings
 from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
+from app.mail import mailer
+from app.timeutil import as_utc
 
 log = get_logger(__name__)
 
@@ -80,6 +89,68 @@ def cleanup(now: datetime) -> dict[str, int]:
     return done
 
 
+# --- the delayed emails ------------------------------------------------------------------
+def deliver(now: datetime) -> int:
+    """Tell what came due by `now`; how many emails went."""
+    e = m.SignInEvent
+    with base.SessionLocal() as db:
+        due = db.execute(select(e.user_id, e.id).where(e.notify_after <= now, e.notified_at.is_(None))
+                         .order_by(e.created_at)).all()
+    people: dict[str, list[str]] = {}
+    for user_id, event_id in due:
+        people.setdefault(user_id, []).append(event_id)
+    sent = 0
+    for user_id, ids in people.items():
+        try:
+            sent += _deliver_to(user_id, ids, now)
+        except OperationalError as exc:
+            log.warning("upkeep: a delayed sign-in email waits for the next run - the database was busy (%s)",
+                        exc)
+    return sent
+
+
+def _claim(db, ids: list[str]) -> list[str]:
+    """The rows of `ids` this process tells - each taken by clearing its due
+    time in ONE statement: one another process took first is not among them."""
+    e = m.SignInEvent
+    return [i for i in ids if db.execute(
+        update(e).where(e.id == i, e.notify_after.is_not(None), e.notified_at.is_(None))
+        .values(notify_after=None).execution_options(synchronize_session=False)).rowcount == 1]
+
+
+def _deliver_to(user_id: str, ids: list[str], now: datetime) -> int:
+    e = m.SignInEvent
+    with base.SessionLocal() as db:
+        last = db.execute(select(func.max(e.notified_at)).where(
+            e.user_id == user_id, e.kind.in_(sign_in_watch.DELAYED_KINDS),
+            e.notified_at > now - sign_in_watch.DELAYED_EVERY)).scalar()
+        if last is not None:                 # told lately: these wait, and go with the next email
+            db.execute(update(e).where(e.id.in_(ids), e.notify_after.is_not(None), e.notified_at.is_(None))
+                       .values(notify_after=as_utc(last) + sign_in_watch.DELAYED_EVERY)
+                       .execution_options(synchronize_session=False))
+            db.commit()
+            return 0
+        claimed = _claim(db, ids)
+        rows = db.execute(select(e).where(e.id.in_(claimed)).order_by(e.created_at)).scalars().all()
+        news = [row for row in rows if sign_in_watch.still_news(db, row)]
+        user = db.get(m.User, user_id)
+        mail = None
+        if news and user is not None and user.status == m.UserStatus.active:
+            for row in news:
+                row.notified_at = now
+                if row.kind in sign_in_watch.LISTED_WHEN_TOLD:
+                    row.listed_at = now
+            mail = sign_in_watch.stopped_notice(user.email, news)
+        db.commit()
+    if mail is None:
+        return 0
+    try:
+        mailer.enqueue(mail)
+    except Exception as exc:       # deliberate: what it reports is committed - the log says what was lost
+        log.warning("upkeep: a delayed sign-in email (%s) was not queued: %s", mail.subject, exc)
+    return 1
+
+
 # --- one process's job -----------------------------------------------------------------
 @dataclass
 class Job:
@@ -89,6 +160,11 @@ class Job:
 
     def run_once(self, now: datetime | None = None) -> None:
         now = now or _now()
+        try:
+            deliver(now)
+        except OperationalError as exc:
+            log.warning("upkeep: the delayed sign-in emails wait for the next run - the database was "
+                        "busy (%s)", exc)
         due = self.started + FIRST_CLEANUP if self.cleaned is None else self.cleaned + CLEANUP_EVERY
         if now < due:
             return

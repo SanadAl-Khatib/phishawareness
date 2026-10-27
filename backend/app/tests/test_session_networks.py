@@ -117,7 +117,7 @@ def test_a_new_network_pauses_the_session_without_ending_it(tid, clock):
     assert _session_row(user).revoked_at is None
     assert browser.get(f"{A}/session").status_code == 200                      # the owner goes on
     assert len(_subjects(user["email"])) == before                             # nobody told yet
-    assert _events(user) == []
+    assert _events(user) == [("network_paused", "console", False, False)]      # the job's, later
 
 
 def test_a_paused_request_does_nothing_and_is_no_activity(tid, clock):
@@ -199,7 +199,8 @@ def test_the_right_code_from_that_network_lets_it_in(tid, clock):
     assert (r.status_code, r.json()) == (200, {"status": "ok"})
     assert away.get(f"{A}/session").status_code == 200
     assert _networks(user) == [("198.51.100.0/24", True, 0)]
-    assert len(_subjects(user["email"])) == before and _events(user) == []      # the owner moved
+    assert len(_subjects(user["email"])) == before                             # the owner moved
+    assert _events(user) == [("network_paused", "console", False, False)]      # the job drops it
 
 
 def test_a_code_typed_elsewhere_confirms_nothing_there(tid, clock):
