@@ -264,15 +264,20 @@ def portal_session(base_url: str, token: str, verify_tls=True) -> dict:
     return body
 
 
-def portal_logout(base_url: str, token: str, verify_tls=True) -> None:
+def portal_logout(base_url: str, token: str, verify_tls=True, *, why: str | None = None,
+                  browser: str | None = None, network: str | None = None) -> None:
     """Tell PhishAwareness the admin signed out of the portal (or was not
     let in): POST /api/v1/auth/portal-session/logout with that session's
-    token. Raises PAUnavailable when it could not be told - the caller logs
-    it; that session then ends on its own (idle, at most 30 minutes)."""
+    token. `why` (Phase 7a, N6 (i)): the portal ended the session itself -
+    "different_browser" - with the browser and network it saw; then
+    PhishAwareness tells the admin and their administrators. Raises
+    PAUnavailable when it could not be told - the caller logs it; that
+    session then ends on its own (idle, at most 30 minutes)."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/logout"
+    reason = {"json": {"why": why, "browser": browser, "network": network}} if why else {}
     try:
         r = httpx.post(url, headers={"Authorization": f"Bearer {token}"}, timeout=10.0,
-                       verify=verify_tls)
+                       verify=verify_tls, **reason)
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         raise PAUnavailable(f"no answer ({type(e).__name__})") from None
     if r.status_code != 200:

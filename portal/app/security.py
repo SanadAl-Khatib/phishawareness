@@ -378,9 +378,9 @@ def check_tab(request: Request, row: m.PortalSession) -> None:
 
 def _session(request: Request, db: Session, kind: str) -> m.PortalSession:
     """The request's session of `kind`, checked: unusable -> 401 with why;
-    an employee's used from another browser ends (require_same_browser) -
-    before anything else; another account than the tab shows -> 409; by
-    cookie, a state change must carry the session's CSRF value."""
+    used from another browser it ends (require_same_browser) - before
+    anything else; another account than the tab shows -> 409; by cookie, a
+    state change must carry the session's CSRF value."""
     token, by_cookie = presented_token(request, kind)
     if not token:
         raise SessionEnded(sessions.SIGNED_OUT)
@@ -388,8 +388,7 @@ def _session(request: Request, db: Session, kind: str) -> m.PortalSession:
         row = sessions.find(db, token, kind)
     except sessions.Ended as ended:
         raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session)) from None
-    if kind == sessions.EMPLOYEE:
-        require_same_browser(request, db, row)
+    require_same_browser(request, db, row)
     check_tab(request, row)
     if by_cookie:
         verify_csrf(request, csrf_value(row.id))
@@ -397,19 +396,49 @@ def _session(request: Request, db: Session, kind: str) -> m.PortalSession:
 
 
 def require_same_browser(request: Request, db: Session, row: m.PortalSession) -> None:
-    """An employee's session used from another browser than the one it signed
-    in with (Phase 7a, N6 (i); sessions.same_browser) - its token was copied -
-    ends at once, before the request does anything (the tab check, the CSRF
-    check and the activity write included), for the owner too: 401
-    `different_browser`. By Bearer as well: a session token is the session,
-    whoever presents it. The employee is told once - by the request that
-    ended it - and only after the commit; their administrators through
-    PhishAwareness (the outbox, N12). A busy database: 503, nothing ended -
-    the next request tries again."""
+    """A session used from another browser than the one it signed in with
+    (Phase 7a, N6 (i); sessions.same_browser) - its token was copied - ends
+    at once, before the request does anything (the tab check, the CSRF check,
+    an administrator's re-check with PhishAwareness and the activity write
+    included), for the owner too: 401 `different_browser`. By Bearer as
+    well: a session token is the session, whoever presents it. Told once - by
+    the request that ended it - and only after the commit: an employee (and
+    their administrators through PhishAwareness - the outbox, N12); for an
+    administrator PhishAwareness is told why (it sees only this server) and
+    tells them. A busy database: 503, nothing ended - the next request tries
+    again."""
     family = sessions.ua_family(request.headers.get("user-agent"))
     if sessions.same_browser(row.ua_family, family):
         return
+    if row.kind == sessions.ADMIN:
+        _end_admin_in_another_browser(db, row, family, client_ip(request))
     _end_in_another_browser(db, row, family, client_ip(request))
+
+
+def _end_admin_in_another_browser(db: Session, row: m.PortalSession, family: str | None,
+                                  ip: str | None) -> NoReturn:
+    """The administrator's session ends here; then - only when this request
+    ended it - PhishAwareness's portal sign-out with the reason, the browser
+    and the network: it ends its session too and tells the admin and their
+    administrators. When it cannot be told, its session ends on its own
+    (idle) and nobody is told - logged."""
+    try:
+        backend = row.backend_token          # read before the end clears it
+    except CryptoError:
+        backend = None
+    came_from = row.pa_base_url              # told there only - never a new address (SEC-L2)
+    with short_wait(db):
+        ended = sessions.revoke(db, row.id, sessions.DIFFERENT_BROWSER)
+    db.commit()
+    if ended and backend and came_from:
+        try:
+            pa.portal_logout(came_from, backend, settings.PA_VERIFY_TLS, why=sessions.DIFFERENT_BROWSER,
+                             browser=family, network=sessions.ip_prefix(ip))
+        except pa.PAError as exc:
+            log.warning("admin session %s was used from another browser and ended - PhishAwareness "
+                        "could not be told (%s), so nobody was told; its session there ends on its own",
+                        row.id, pa.describe(exc))
+    raise SessionEnded(sessions.DIFFERENT_BROWSER)
 
 
 def _end_in_another_browser(db: Session, row: m.PortalSession, family: str | None,

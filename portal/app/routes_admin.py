@@ -51,6 +51,7 @@ from app.security import (
     device_value,
     from_this_page,
     presented_token,
+    require_same_browser,
     set_device_cookie,
     set_session_cookies,
     short_wait,
@@ -233,6 +234,8 @@ def admin_logout(request: Request, response: Response, ended: bool = False,
         session = sessions.find(db, token, sessions.ADMIN)
     except sessions.Ended:
         session = None
+    if session is not None:
+        require_same_browser(request, db, session)      # a copied cookie's sign-out is told too (N6 i)
     if (session is None and not from_this_page(request)) or (session is not None and ended):
         return Response(status_code=204)
     backend = came_from = None

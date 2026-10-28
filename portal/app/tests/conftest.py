@@ -60,6 +60,7 @@ class FakePA:
         self.step_up_bases = []                      # the PhishAwareness each one was sent to (review S1)
         self.step_up_ats = []                        # what each one was for (P10)
         self.step_up_refusal = None                  # an exception the next step-ups get (6c)
+        self.whys = []                               # (token, why, browser, network) of each sign-out (7a)
 
     def _new(self, email, full_name, department, job_title):
         return {"employee_id": "pa-" + email, "email": email,
@@ -150,12 +151,13 @@ class FakePA:
         if code != "123456":
             raise pa.PAStepRefused(403, "wrong_code", "That code is not right.")
 
-    def portal_logout(self, base, token, verify=True):
+    def portal_logout(self, base, token, verify=True, *, why=None, browser=None, network=None):
         if not self.reachable:
             raise pa.PAUnavailable("PhishAwareness is unavailable")
         self.logouts.append(token)
         self.told.append((base, token))
-        self.ended[token] = ("signed_out", None)
+        self.whys.append((token, why, browser, network))
+        self.ended[token] = (why or "signed_out", None)
 
     # test-only mutation
     def set_state(self, email, hrs, band=None, campaigns=None):

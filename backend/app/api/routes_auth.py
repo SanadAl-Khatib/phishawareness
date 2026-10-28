@@ -23,7 +23,7 @@ from __future__ import annotations
 import secrets
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, Form, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -748,15 +748,29 @@ def portal_step_up(body: s.PortalStepUpIn, user: CurrentUser = Depends(get_porta
 
 
 @router.post("/portal-session/logout", responses=s.refusals(503))
-def portal_logout(header_token: Optional[str] = Depends(bearer_token),
+def portal_logout(body: Optional[s.PortalLogoutIn] = Body(None),
+                  header_token: Optional[str] = Depends(bearer_token),
                   db: Session = Depends(get_db)):
-    """The portal signs its admin out here too. Idempotent."""
+    """The portal signs its admin out here too. Idempotent. With a reason
+    (Phase 7a, N6 (i)): the portal ended the session because it was used
+    from another browser - only the portal can see that, the backend sees
+    the portal server - so it ends with that reason here too, and the
+    request that ended it tells the admin and their administrators (the
+    browser and network the portal saw; high risk: on the "To review"
+    list), after the commit. Only the portal server holds the token."""
     try:
         session = sessions.find(db, header_token, m.SessionApp.portal_admin)
     except sessions.Ended:
         session = None
+    notices = []
     if session is not None:
+        reason = sessions.DIFFERENT_BROWSER if body is not None else sessions.SIGNED_OUT
         with _short_wait(db):
-            sessions.revoke(db, session.id, sessions.SIGNED_OUT)
+            if sessions.revoke(db, session.id, reason) and body is not None:
+                account = db.get(m.User, session.user_id)
+                if account is not None:
+                    notices = sign_in_watch.different_browser(db, account, session, family=body.browser,
+                                                              network=body.network)
         db.commit()
+    two_step.notify(*notices)
     return {"status": "logged_out"}

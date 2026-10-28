@@ -690,6 +690,16 @@ class PortalStepUpIn(CodeIn):
     employee: str | None = Field(default=None, max_length=200)
 
 
+class PortalLogoutIn(BaseModel):
+    """Why the portal ended its administrator's session (Phase 7a, N6 (i) -
+    the portal checks its admins' browsers): it saw the session used from
+    another browser - that browser and its network, as the portal names
+    them (a browser family, a /24 or /48)."""
+    why: Literal["different_browser"]
+    browser: str | None = Field(default=None, max_length=60)
+    network: str | None = Field(default=None, max_length=50)
+
+
 class StepUpOut(BaseModel):
     """The code was the administrator's own, now - and it is used up."""
     status: Literal["ok"]
