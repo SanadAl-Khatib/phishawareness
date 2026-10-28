@@ -77,6 +77,13 @@ describe("at 320 px wide (6c review FX12)", () => {
     expect(rule(".topbar .who")).toMatch(/overflow-wrap:\s*anywhere/);
   });
 
+  test("the 7a dialogs are never wider than the screen; a row's words break and its button wraps (Phase 7a)", () => {
+    expect(rule("#confirm-dlg,#wasnt-dlg,#review-dlg")).toMatch(/max-width:\s*min\(480px,\s*calc\(100% - 2em\)\)/);
+    expect(rule(".sec-item")).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule(".sec-what")).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(rule(".sec-what")).toMatch(/min-width:\s*0/);
+  });
+
   test("a long address breaks anywhere rather than push its box past the screen", () => {
     expect(rule("#reset-dlg h2,#reset-dlg p")).toMatch(/overflow-wrap:\s*anywhere/);
     expect(rule(".addr")).toMatch(/overflow-wrap:\s*anywhere/);

@@ -4,7 +4,7 @@
 // End for a sign-in waiting for its code, Forget for a device, and "This wasn't
 // me". Nothing asks for a code (N11). The server's words go in as text only.
 import {
-  employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
+  deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
 } from "./harness.js";
 
 const T0 = Date.parse("2026-10-28T09:00:00Z");
@@ -190,6 +190,18 @@ describe("End and Forget", () => {
     expect(server.sent(PAGE)).toHaveLength(2);
     expect(items("Waiting for a code")).toEqual([]);
     expect(document.activeElement).toBe(document.getElementById("sec-title"));
+  });
+
+  test("one action at a time: while one is on its way, another waits", async () => {
+    const held = deferred();
+    await securityPage({ [END("s2")]: () => held.promise.then(() => ({ body: { status: "ended" } })),
+                         [FORGET("d1")]: { body: { status: "forgotten" } } });
+    await tap("End");
+    await tap("Forget");
+    expect(server.sent(FORGET("d1"))).toHaveLength(0);
+    held.resolve();
+    await wait(200);
+    expect(region("say")).toBe("That sign-in has ended.");
   });
 
   test("Forget forgets a device and says what that means", async () => {

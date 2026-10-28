@@ -115,7 +115,8 @@ describe("what waits for review", () => {
 
   test("what the server sends is shown as text - never as markup", async () => {
     const evil = "<img src=x onerror=alert(1)>";
-    await activityPage({ [REVIEW]: entries(entry("e1", { account: evil, browser: evil, note: evil })) });
+    await activityPage({ [REVIEW]: entries(entry("e1", { account: evil, browser: evil, note: evil, reviewed_at: LATER,
+                                                         reviewed_by: evil })) });
     expect(document.querySelector("#rv img")).toBeNull();
     expect(items()[0]).toContain(evil);
   });

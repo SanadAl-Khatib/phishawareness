@@ -5,7 +5,7 @@
 // one is said at the field; the 5th from that network ends the sign-in. For
 // employees the portal checks the code; for administrators PhishAwareness does.
 import {
-  employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
+  deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
 } from "./harness.js";
 
 const T0 = Date.parse("2026-10-28T09:00:00Z");
@@ -168,6 +168,41 @@ describe("an employee's sign-in on a new network", () => {
     expect(heading().textContent).toBe("How would you like to continue?");
     expect(server.sent(ME)).toHaveLength(1);
     expect(region("toast")).toBe("");
+  });
+
+  test("the server's sentence is shown as text - never as markup", async () => {
+    const pages = employeePages();
+    const evil = "<img src=x onerror=alert(1)>";
+    await employee({ [ME]: [{ status: 401, body: { detail: evil, code: "confirm_again" } }, pages[ME]] });
+    expect(asked().querySelector("img")).toBeNull();
+    expect(document.getElementById("confirm-p").textContent).toBe(evil);
+  });
+
+  test("a pause heard after the sign-out asks nothing", async () => {
+    const held = deferred();
+    await employee({ [ME]: () => held.promise.then(() => paused),
+                     "POST /api/portal/auth/logout": { body: { status: "signed_out" } } });
+    page.App.logout();
+    await wait(200);
+    expect(heading().textContent).toBe("How would you like to continue?");
+    held.resolve();
+    await wait(200);
+    expect(asked()).toBeNull();
+    expect(heading().textContent).toBe("How would you like to continue?");
+    expect(region("toast")).toBe("");
+  });
+
+  test("signed out while the page's first question waits: the start page stays", async () => {
+    server = portalServer({ [EMP_SESSION]: paused, "POST /api/portal/auth/logout": { body: { status: "signed_out" } } });
+    page = loadPortal();
+    page.App.boot();
+    page.App.enter("employee");
+    await wait(200);
+    expect(asked().open).toBe(true);
+    [...asked().querySelectorAll("button")].find((b) => b.textContent === "Sign out").click();
+    await wait(200);
+    expect(asked().open).toBe(false);
+    expect(heading().textContent).toBe("How would you like to continue?");
   });
 
   test("a later pause is a new question", async () => {
