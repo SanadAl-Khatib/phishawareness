@@ -109,6 +109,14 @@ describe("what waits for review", () => {
     expect(server.sent(LIST)).toHaveLength(3);
   });
 
+  test("the list already shown is not asked for again", async () => {
+    const { server, user } = list();
+    await rowOf("ana@example.test");
+    await user.click(screen.getByRole("button", { name: "Waiting for review" }));
+    expect(await rowOf("ana@example.test")).toBeInTheDocument();
+    expect(server.sent(LIST)).toHaveLength(1);
+  });
+
   test("an empty reviewed list says so", async () => {
     const { user } = list({ [LIST]: [open(ANA), open()] });
     await rowOf("ana@example.test");
@@ -265,6 +273,15 @@ describe("in the console", () => {
     expect(tab()).toHaveAttribute("aria-current", "page");
     expect(await rowOf("ana@example.test")).toBeInTheDocument();
     expect(server.sent(LIST)).toHaveLength(1);
+  });
+
+  test("the super administrator's list says whose organisation each entry is", async () => {
+    signIn({ role: "super_admin", tenant_id: null, email: "root@example.test" });
+    fakeServer({ "GET /api/v1/organisations": { body: [] }, [LIST]: open(ANA) });
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "To review" }));
+    expect((await rowOf("ana@example.test")).textContent).toContain("Contoso, Operator.");
   });
 
   test.each([["operator"], ["dept_viewer"]])("%s has no such tab", async (role) => {
