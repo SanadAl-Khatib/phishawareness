@@ -22,6 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app import upkeep
 from app.accounts import passwords, signup
 from app.accounts.passwords import log_configuration as log_password_configuration
 from app.accounts.passwords import preload as preload_password_list
@@ -124,9 +125,14 @@ async def lifespan(app: FastAPI):
     task = None
     if settings.AUTO_SYNC_SECONDS and settings.AUTO_SYNC_SECONDS > 0:
         task = asyncio.create_task(_auto_sync_loop())
+    # the upkeep job (Phase 7a: delayed sign-in emails, the administrators'
+    # alerts, the 90-day cleanup) - once the database is ready, in its own thread
+    upkeep.start()
     yield
     if task:
         task.cancel()
+    # before the mail wait below: what its last run queued is waited for too
+    await asyncio.to_thread(upkeep.stop)
     # the sign-up worker and the mail sender are daemon threads: a restart
     # must not drop sign-ups or activation / reset emails still queued
     # - and a wait that runs out says what it left behind (review SF-6)

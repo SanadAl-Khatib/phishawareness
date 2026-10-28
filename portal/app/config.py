@@ -78,6 +78,12 @@ class Settings:
 
     # Background auto-sync loop (0 = disabled; the launcher sets e.g. 300).
     AUTO_SYNC_SECONDS = int(os.getenv("PORTAL_AUTO_SYNC_SECONDS", "0"))
+    # The upkeep job (app/upkeep.py, Phase 7a): the employees' delayed sign-in
+    # emails, the administrators' alerts through PhishAwareness and the 90-day
+    # cleanup of sign-in records, in the app's own background thread. On unless
+    # it says "0", "false", "no" or "off" - only where something else must not
+    # run it (the tests).
+    UPKEEP = os.getenv("PORTAL_UPKEEP", "1").strip().lower() not in ("0", "false", "no", "off")
 
     ENV = os.getenv("PORTAL_ENV", os.getenv("ENV", "development"))
     # Public URL of THIS portal (its single-page app). Account links in
