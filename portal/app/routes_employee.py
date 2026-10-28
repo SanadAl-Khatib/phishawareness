@@ -148,6 +148,7 @@ def _start_session(db: Session, request: Request, user: m.PortalUser):
         token, session = sessions.issue(db, sessions.EMPLOYEE, now.id, stage=stage,
                                         ip=client_ip(request),
                                         ua=request.headers.get("user-agent"))
+        sign_in_watch.unfinished(db, now, session)     # told later if it stops here (Phase 7a, N7)
     db.commit()                   # the lock is held: no wait (and the connection's back)
     return now, token, session
 

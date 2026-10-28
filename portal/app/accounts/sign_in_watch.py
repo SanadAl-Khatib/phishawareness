@@ -28,6 +28,11 @@ their sign-ins - and, when it is high risk, their administrators.
   app/accounts/networks.py writes the network_paused event, which the upkeep
   job tells DELAY later unless the code came); the code wrong too often
   there ended it (network_code_failed): the employee is told at once.
+* The password right, then the sign-in stopped part-way (unfinished - no
+  code, or the set-up of two-step sign-in not finished): told DELAY after
+  that unfinished sign-in ran out, by the upkeep job (still_news says when
+  not; stopped_notice is the one email) - its event is deleted when the
+  sign-in is completed or its tries are used up (told at once then).
 * Copied cookies, too many wrong codes, locks and the ended sessions wait on the administrators'
   list (listed_at - N20, the Activity list). The high-risk ones (HIGH_RISK,
   Q2) are also for the organisation's administrators: the portal does not
@@ -47,7 +52,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app import models as m
@@ -68,10 +73,15 @@ NETWORK_CODES_KIND = "network_code_failed"   # ... and the code was wrong too of
 DEVICE_FORGOTTEN_KIND = "device_forgotten"   # the employee forgot a device (the Security page, N40)
 WASNT_ME_KIND = "wasnt_me"               # the employee said a sign-in wasn't them (N9, Q3)
 WRONG_PASSWORD_KIND = "wrong_password"   # wrong passwords typed for the account, per minute (Q5)
+UNFINISHED_KIND = "unfinished"           # the password was right, the second step still to come - told later
 # what the organisation's administrators hear of too, through PhishAwareness (Q2) -
 # exactly the kinds its alert endpoint takes (N12; a test reads them from its source)
 HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, NETWORK_CODES_KIND, WASNT_ME_KIND})
 DELAY = timedelta(minutes=15)            # a sign-in that stopped part-way: told this long after (N7)
+DELAYED_EVERY = timedelta(hours=1)       # at most one such email per employee
+DELAYED_KINDS = (UNFINISHED_KIND, NETWORK_PAUSED_KIND)
+LISTED_WHEN_TOLD = (UNFINISHED_KIND,)    # the password was right (N20) - on the administrators' list
+_TOLD_OR_DONE = (sessions.COMPLETED, sessions.TOO_MANY_CODES, sessions.ENDED_BY_OWNER, sessions.REPORTED)
 
 LOOK_BACK = timedelta(days=90)           # a network, a browser "seen before" (N3, N4)
 NEW_DEVICE_EVERY = timedelta(hours=24)   # per employee and browser (N14)
@@ -87,6 +97,16 @@ LOCKED = "Code checks for your account are locked after too many wrong codes"
 DIFFERENT_BROWSER = "Your sign-in was used from another browser and was ended"
 NETWORK_CODES = "Wrong codes were typed for your sign-in from a new network - it was ended"
 WASNT_ME = "You said a sign-in to your account wasn't you - it waits for a new password"
+STOPPED = "A sign-in to your account stopped part-way"
+_STOPPED_WORDS = {
+    (UNFINISHED_KIND, "code"): "the password was typed - then no code",
+    (UNFINISHED_KIND, "set_up"): ("the password was typed - then the set-up of two-step sign-in was not "
+                                  "finished"),
+    NETWORK_PAUSED_KIND: "your sign-in was used from a new network - and no code was typed there",
+}
+_STOPPED_FACT = ("What it means", "whoever did it knows your password - or, on a new network, has your "
+                                  "sign-in; if it was not you, change your password or say \"This wasn't "
+                                  "me\" on your Security page")
 
 _NEW_NETWORK_FACT = ("New network", "yes - your account had not used it in the last 90 days")
 _COPIED_FACT = ("What it means", "the browser that signed in carried the device cookie the portal "
@@ -143,6 +163,8 @@ def signed_in(db: Session, user: m.PortalUser, session: m.PortalSession, *, devi
         kind = None if quiet else NEW_DEVICE_KIND
         value = value or devices.new_value()
     devices.remember(db, user.id, value, family=family, network=network, now=now)
+    # the unfinished sign-in this one completed is no news (N50)
+    _forget_unfinished(db, select(m.PortalSession.id).where(m.PortalSession.replaced_by == session.id))
     notices = [] if kind is None else _tell(db, user, session, kind, new_network, now)
     return Watched(notices, value)
 
@@ -229,6 +251,7 @@ def tries_used_up(db: Session, user: m.PortalUser, sign_in: m.PortalSession,
     mail = not _mailed_since(db, user.id, TRIES_KIND, now - TRIES_EVERY)
     _event(db, user.id, TRIES_KIND, session_id=sign_in.id, family=sign_in.ua_family,
            network=sign_in.ip_prefix, now=now, detail={"step": step}, mailed=mail, listed=True)
+    _forget_unfinished(db, [sign_in.id])                           # told now, not later
     if not mail:
         return []
     return [templates.security_notice(user.email, headline=TRIES_USED_UP,
@@ -292,6 +315,63 @@ def wasnt_me(db: Session, user: m.PortalUser, session: m.PortalSession) -> list[
     return [templates.security_notice(user.email, headline=WASNT_ME, facts=facts)]
 
 
+# --- what is told later: a sign-in that stopped part-way (N7, N19) -------------------
+def unfinished(db: Session, user: m.PortalUser, sign_in: m.PortalSession) -> None:
+    """The password was right: `sign_in` waits for its second step. Should it
+    stop there, the employee hears of it DELAY after it ran out (the upkeep
+    job; still_news says when not). No `bad_code` kind as the backend's
+    one-call portal sign-in has: an employee's password step always starts
+    such a sign-in, and this event covers a wrong code too."""
+    step = "set_up" if sign_in.stage == sessions.ENROL else "code"
+    _event(db, user.id, UNFINISHED_KIND, session_id=sign_in.id, family=sign_in.ua_family,
+           network=sign_in.ip_prefix, now=as_utc(sign_in.created_at), detail={"step": step},
+           notify_after=as_utc(sign_in.expires_at) + DELAY)
+
+
+def _forget_unfinished(db: Session, sign_ins) -> None:
+    """The `unfinished` events of `sign_ins` (ids, or a select of them) are no
+    news: the sign-in was completed, or its tries were used up and told."""
+    e = m.PortalSignInEvent
+    db.execute(delete(e).where(e.kind == UNFINISHED_KIND, e.session_id.in_(sign_ins))
+               .execution_options(synchronize_session=False))
+
+
+def still_news(db: Session, row: m.PortalSignInEvent) -> bool:
+    """Is a delayed event that came due still worth telling? Not when the
+    code was typed on that network after all (N19) or the session ended for
+    it - wrong codes there, "This wasn't me" (told already) -, nor when the
+    sign-in was completed, told at once already (tries used up), ended by the
+    employee or reported - nor when a completed sign-in of theirs followed:
+    it was them."""
+    s, n = m.PortalSession, m.PortalSessionNetwork
+    if row.kind == NETWORK_PAUSED_KIND:
+        confirmed = db.execute(select(n.id).where(n.session_id == row.session_id,
+                                                  n.ip_prefix == row.ip_prefix,
+                                                  n.confirmed_at.is_not(None))).first()
+        session = db.get(s, row.session_id)
+        return confirmed is None and not (session is not None and session.revoked_reason in
+                                          (sessions.NETWORK_CODE_FAILED, sessions.REPORTED))
+    if row.kind == UNFINISHED_KIND:
+        sign_in = db.get(s, row.session_id)
+        if sign_in is None or sign_in.revoked_reason in _TOLD_OR_DONE:
+            return False
+    later = db.execute(_completed(row.user_id, "").where(s.created_at > row.created_at).limit(1)).first()
+    return later is None
+
+
+def stopped_notice(to: str, rows: list[m.PortalSignInEvent]) -> mailer.Mail:
+    """ONE email for the employee's sign-ins that stopped part-way: when,
+    what, from which browser and network."""
+    facts = []
+    for row in rows:
+        what = _STOPPED_WORDS[(row.kind, (row.detail or {}).get("step"))
+                              if row.kind == UNFINISHED_KIND else row.kind]
+        facts.append((f"{as_utc(row.created_at):%Y-%m-%d %H:%M} UTC",
+                      f"{what} ({row.ua_family or 'unknown browser'}, {row.ip_prefix or 'unknown network'})"))
+    facts.append(_STOPPED_FACT)
+    return templates.security_notice(to, headline=STOPPED, facts=facts)
+
+
 # --- the rows -----------------------------------------------------------------------
 def _where(family: str | None, network: str | None) -> list[tuple[str, str]]:
     return [("Browser", family or "unknown"), ("Network", network or "unknown")]
@@ -309,10 +389,11 @@ def _mailed_since(db: Session, user_id: str, kind: str, since: datetime, *, fami
 
 def _event(db: Session, user_id: str, kind: str, *, session_id: str | None, family: str | None,
            network: str | None, now: datetime, detail: dict | None = None, mailed: bool = False,
-           listed: bool = False) -> None:
+           listed: bool = False, notify_after: datetime | None = None) -> None:
     """One event row; a high-risk kind also waits for the administrators
-    (admins_after = now: the upkeep job gives it to PhishAwareness)."""
+    (admins_after = now: the upkeep job gives it to PhishAwareness);
+    `notify_after`: when the upkeep job is to tell the employee of it."""
     db.add(m.PortalSignInEvent(user_id=user_id, kind=kind, session_id=session_id, ua_family=family,
-                               ip_prefix=network, detail=detail, created_at=now,
+                               ip_prefix=network, detail=detail, created_at=now, notify_after=notify_after,
                                notified_at=now if mailed else None, listed_at=now if listed else None,
                                admins_after=now if kind in HIGH_RISK else None))

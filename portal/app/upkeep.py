@@ -14,6 +14,13 @@ turn it off). A failed run is logged and the next one comes.
   the log says so at most once a FAILURE_LOG_EVERY per kind of failure (a run
   every five minutes would say it 288 times a day), with how many it left out;
   once it works again, the next failure is news at once.
+* The delayed emails (deliver), at every run, first: the sign-in watch's
+  events that came due (sign_in_watch.DELAY after a sign-in stopped part-way -
+  N7 - or a session paused on a new network - N19) - each claimed by an UPDATE
+  first, so of several processes exactly one tells it; what still_news says
+  is old news is dropped; the rest goes to the employee as ONE email - at most
+  one per sign_in_watch.DELAYED_EVERY: what comes due within that time waits
+  for the next one and is told with it. A busy database: the next run.
 * The 90-day cleanup (cleanup), once every CLEANUP_EVERY - the first
   FIRST_CLEANUP after the start: the employees' sign-in events and devices
   older than KEEP, sessions of both kinds that ended more than KEEP ago (their
@@ -31,14 +38,16 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app import models as m
 from app import pa_client as pa
-from app import sessions
+from app import sessions, two_step
+from app.accounts import sign_in_watch
 from app.config import settings
 from app.db import SessionLocal
+from app.timeutil import as_utc
 
 log = logging.getLogger(__name__)
 
@@ -173,6 +182,65 @@ def _told(event_id: str, now: datetime) -> int:
     return changed
 
 
+# --- the delayed emails (N7, N19, N51) ---------------------------------------------------------
+def deliver(now: datetime) -> int:
+    """Tell what came due by `now`; how many emails went."""
+    e = m.PortalSignInEvent
+    with SessionLocal() as db:
+        due = db.execute(select(e.user_id, e.id).where(e.notify_after <= now, e.notified_at.is_(None))
+                         .order_by(e.created_at)).all()
+    people: dict[str, list[str]] = {}
+    for user_id, event_id in due:
+        people.setdefault(user_id, []).append(event_id)
+    sent = 0
+    for user_id, ids in people.items():
+        try:
+            sent += _deliver_to(user_id, ids, now)
+        except OperationalError as exc:
+            log.warning("upkeep: a delayed sign-in email waits for the next run - the database was busy (%s)",
+                        type(exc).__name__)
+    return sent
+
+
+def _claim_emails(db, ids: list[str]) -> list[str]:
+    """The rows of `ids` this process tells - each taken by clearing its due
+    time in ONE statement: one another process took first is not among them."""
+    e = m.PortalSignInEvent
+    return [i for i in ids if db.execute(
+        update(e).where(e.id == i, e.notify_after.is_not(None), e.notified_at.is_(None))
+        .values(notify_after=None).execution_options(synchronize_session=False)).rowcount == 1]
+
+
+def _deliver_to(user_id: str, ids: list[str], now: datetime) -> int:
+    e = m.PortalSignInEvent
+    with SessionLocal() as db:
+        last = db.execute(select(func.max(e.notified_at)).where(
+            e.user_id == user_id, e.kind.in_(sign_in_watch.DELAYED_KINDS),
+            e.notified_at > now - sign_in_watch.DELAYED_EVERY)).scalar()
+        if last is not None:                 # told lately: these wait, and go with the next email
+            db.execute(update(e).where(e.id.in_(ids), e.notify_after.is_not(None), e.notified_at.is_(None))
+                       .values(notify_after=as_utc(last) + sign_in_watch.DELAYED_EVERY)
+                       .execution_options(synchronize_session=False))
+            db.commit()
+            return 0
+        claimed = _claim_emails(db, ids)
+        rows = db.execute(select(e).where(e.id.in_(claimed)).order_by(e.created_at)).scalars().all()
+        news = [row for row in rows if sign_in_watch.still_news(db, row)]
+        user = db.get(m.PortalUser, user_id)
+        mail = None
+        if news and user is not None and user.confirmed_at is not None and user.status != m.STATUS_DEPARTED:
+            for row in news:
+                row.notified_at = now
+                if row.kind in sign_in_watch.LISTED_WHEN_TOLD:
+                    row.listed_at = now
+            mail = sign_in_watch.stopped_notice(user.email, news)
+        db.commit()
+    if mail is None:
+        return 0
+    two_step.notify(mail)                    # after the commit; it never fails the run
+    return 1
+
+
 # --- the 90-day cleanup (N47) ----------------------------------------------------------------
 def _old(cutoff: datetime):
     """What the cleanup deletes: (name, model, which rows)."""
@@ -223,6 +291,11 @@ class Job:
 
     def run_once(self, now: datetime | None = None) -> None:
         now = now or _now()
+        try:
+            deliver(now)
+        except OperationalError as exc:
+            log.warning("upkeep: the delayed sign-in emails wait for the next run - the database was "
+                        "busy (%s)", type(exc).__name__)
         tell_administrators(now)
         if now >= self._cleanup_due():
             try:

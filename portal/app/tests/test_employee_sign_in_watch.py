@@ -316,7 +316,8 @@ def test_too_many_wrong_codes_tell_the_employee_at_once(ann):
 
 def test_four_wrong_codes_tell_nothing(ann):
     _wrong_codes(_browser(), 4)
-    assert _told() == [] and _events(ann) == []
+    # nothing now: the sign-in is unfinished - the upkeep job tells it later (Phase 7a, N7)
+    assert _told() == [] and [e.kind for e in _events(ann)] == ["unfinished"]
 
 
 def test_tries_used_up_emails_come_once_an_hour(ann, clock):
