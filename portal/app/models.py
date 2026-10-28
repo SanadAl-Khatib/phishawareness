@@ -195,6 +195,26 @@ class PortalSession(Base):
     pa_base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
+class PortalSessionNetwork(Base):
+    """A network a session was used from that it had not used (Phase 7a, N19;
+    app/accounts/networks.py): noted at the first request it paused, confirmed
+    by the owner's code typed from there (`confirmed_at` - from then on this
+    session may be used from it), or refused: `misses` wrong codes from it -
+    TRIES end the session. The session's own network (its sign-in's) needs no
+    row. Goes with its session (ON DELETE CASCADE)."""
+    __tablename__ = "portal_session_networks"
+    __table_args__ = (
+        Index("uq_portal_session_networks_session_network", "session_id", "ip_prefix", unique=True),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("portal_sessions.id", ondelete="CASCADE"), nullable=False)
+    ip_prefix: Mapped[str] = mapped_column(String(50), nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    confirmed_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    misses: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
 class PortalUserTotp(Base):
     """An employee's authenticator app (Phase 6c; decision "2FA": required for
     every account) - the portal's twin of the backend's user_totp, read and

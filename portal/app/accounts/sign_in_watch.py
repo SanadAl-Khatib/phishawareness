@@ -24,6 +24,10 @@ their sign-ins - and, when it is high risk, their administrators.
 * A session used from another browser than it signed in with ended
   (different_browser - security.require_same_browser, N6 (i)): the employee
   is told at once - once: a session ends once.
+* A session asked for the code on a network it had not used (N19 -
+  app/accounts/networks.py writes the network_paused event, which the upkeep
+  job tells DELAY later unless the code came); the code wrong too often
+  there ended it (network_code_failed): the employee is told at once.
 * Copied cookies, too many wrong codes, locks and the ended sessions wait on the administrators'
   list (listed_at - N20, the Activity list). The high-risk ones (HIGH_RISK,
   Q2) are also for the organisation's administrators: the portal does not
@@ -59,9 +63,12 @@ COPIED_KIND = "copied_device"           # ... with a device cookie another brows
 TRIES_KIND = "tries_used_up"            # the password was right, then too many wrong codes
 LOCK_KIND = "code_lock"                 # wrong codes locked the account's code checks
 DIFFERENT_BROWSER_KIND = "different_browser"   # a session used from another browser - it ended (N6 i)
+NETWORK_PAUSED_KIND = "network_paused"   # a session asked for the code on a new network (N19) - told later
+NETWORK_CODES_KIND = "network_code_failed"   # ... and the code was wrong too often there - it ended
 # what the organisation's administrators hear of too, through PhishAwareness (Q2) -
 # exactly the kinds its alert endpoint takes (N12; a test reads them from its source)
-HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, "network_code_failed", "wasnt_me"})
+HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, NETWORK_CODES_KIND, "wasnt_me"})
+DELAY = timedelta(minutes=15)            # a sign-in that stopped part-way: told this long after (N7)
 
 LOOK_BACK = timedelta(days=90)           # a network, a browser "seen before" (N3, N4)
 NEW_DEVICE_EVERY = timedelta(hours=24)   # per employee and browser (N14)
@@ -75,6 +82,7 @@ COPIED = "Your account was signed in with a device cookie copied from another br
 TRIES_USED_UP = "Your password was typed, then too many wrong codes"
 LOCKED = "Code checks for your account are locked after too many wrong codes"
 DIFFERENT_BROWSER = "Your sign-in was used from another browser and was ended"
+NETWORK_CODES = "Wrong codes were typed for your sign-in from a new network - it was ended"
 
 _NEW_NETWORK_FACT = ("New network", "yes - your account had not used it in the last 90 days")
 _COPIED_FACT = ("What it means", "the browser that signed in carried the device cookie the portal "
@@ -86,7 +94,11 @@ _DIFFERENT_BROWSER_FACT = ("What it means", "the sign-in's cookie was probably c
                                             "it was ended at once and your administrators are told; if "
                                             "you did not switch browsers, check that computer and look "
                                             "at your account's Security page")
-_AT_WORDS = {"sign_in": "signing in to the portal"}
+_NETWORK_CODES_FACT = ("What it means", "your sign-in was used from a network it had not used, and the code "
+                                        "asked for there was wrong too often - it was ended at once and "
+                                        "your administrators are told; if it was not you, look at your "
+                                        "account's Security page")
+_AT_WORDS = {"sign_in": "signing in to the portal", "network": "going on with a sign-in from a new network"}
 _AT_OTHER = "a change that asked for the account's code"
 
 
@@ -125,10 +137,10 @@ def signed_in(db: Session, user: m.PortalUser, session: m.PortalSession, *, devi
     return Watched(notices, value)
 
 
-def _completed(user_id: str, exclude: str, column=m.PortalSession.id):
-    """The employee's completed sign-ins (running or ended) but `exclude`."""
+def _completed(user_id: str, exclude: str, column=m.PortalSession.id, kind: str = sessions.EMPLOYEE):
+    """The person's completed sign-ins of `kind` (running or ended) but `exclude`."""
     s = m.PortalSession
-    return select(column).where(s.kind == sessions.EMPLOYEE, s.subject == user_id,
+    return select(column).where(s.kind == kind, s.subject == user_id,
                                 s.stage == sessions.ACTIVE, s.id != exclude)
 
 
@@ -136,11 +148,13 @@ def _signed_in_before(db: Session, user_id: str, exclude: str) -> bool:
     return db.execute(_completed(user_id, exclude).limit(1)).first() is not None
 
 
-def network_seen(db: Session, user_id: str, network: str, exclude: str, now: datetime) -> bool:
-    """Did a completed sign-in of the employee (but `exclude`) come from
-    `network` in the last LOOK_BACK? (N4 - and N19's known network.)"""
+def network_seen(db: Session, user_id: str, network: str, exclude: str, now: datetime, *,
+                 kind: str = sessions.EMPLOYEE) -> bool:
+    """Did a completed sign-in of the person (`kind`: an employee, or an
+    administrator's here) but `exclude` come from `network` in the last
+    LOOK_BACK? (N4 - and N19's known network.)"""
     s = m.PortalSession
-    return db.execute(_completed(user_id, exclude).where(
+    return db.execute(_completed(user_id, exclude, kind=kind).where(
         s.ip_prefix == network, s.created_at >= now - LOOK_BACK).limit(1)).first() is not None
 
 
@@ -221,6 +235,21 @@ def different_browser(db: Session, user: m.PortalUser, session: m.PortalSession,
     facts = [("Signed in with", session.ua_family or "unknown"), ("Used from", family or "unknown"),
              ("Network", network or "unknown"), _DIFFERENT_BROWSER_FACT]
     return [templates.security_notice(user.email, headline=DIFFERENT_BROWSER, facts=facts)]
+
+
+def network_code_failed(db: Session, user: m.PortalUser, session: m.PortalSession, *, family: str | None,
+                        network: str | None) -> list[mailer.Mail]:
+    """`session` - just ended - was used from `network`, one it had not used,
+    and the code asked for there was wrong too often (N19): whoever has it
+    does not have the employee's authenticator. High risk: on the
+    administrators' list, the employee told now, the administrators through
+    PhishAwareness (admins_after). Once per session - the caller ended it
+    just now."""
+    _event(db, user.id, NETWORK_CODES_KIND, session_id=session.id, family=family, network=network,
+           now=_now(), detail={"signed_in_from": session.ip_prefix}, mailed=True, listed=True)
+    facts = [("Signed in from", session.ip_prefix or "unknown"), ("Used from", network or "unknown"),
+             ("Browser", family or "unknown"), _NETWORK_CODES_FACT]
+    return [templates.security_notice(user.email, headline=NETWORK_CODES, facts=facts)]
 
 
 # --- the rows -----------------------------------------------------------------------

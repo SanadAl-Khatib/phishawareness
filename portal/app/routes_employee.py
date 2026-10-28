@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app import models as m
 from app import remediation as rem
 from app import sessions, two_step
-from app.accounts import mfa, qr, sign_in_watch, signup, totp
+from app.accounts import mfa, networks, qr, sign_in_watch, signup, totp
 from app.accounts.passwords import normalise
 from app.config import settings
 from app.db import get_db
@@ -27,11 +27,13 @@ from app.sanitize import safe_video_embed
 from app.security import (
     BUSY,
     FROM_ANOTHER_SITE,
+    SessionEnded,
     StepRefused,
     check_tab,
     clear_pending_cookies,
     clear_session_cookies,
     client_ip,
+    confirming_employee,
     csrf_value,
     current_employee,
     device_value,
@@ -557,6 +559,59 @@ def keepalive(signed=Depends(staying_employee)):
     if sessions.touch_due(session):
         raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
     return _session_answer(user, session)
+
+
+NOT_SET_UP = "Two-step sign-in is not set up for this account - sign in again."
+
+
+@router.post("/auth/session/confirm")
+def confirm_network(body: CodeIn, request: Request, signed=Depends(confirming_employee),
+                    db: Session = Depends(get_db)):
+    """The employee's code for the network this request comes from, which the
+    sign-in has not used (Phase 7a, N19 - its requests from there are paused:
+    401 `confirm_again`). Right: the sign-in may be used from that network.
+    A network already known goes on at once - no code is looked at, so a
+    code typed elsewhere confirms nothing there. Only the authenticator's
+    code (a recovery code is for signing in). A wrong one is on the record
+    and counted twice - for that network, and on the account's escalating
+    lock; the 5th from one network ends the sign-in (`network_code_failed`)
+    and tells the employee - and, through PhishAwareness, their
+    administrators."""
+    user, session = signed
+    ip = client_ip(request)
+    network = sessions.ip_prefix(ip)
+    refusal, notices = None, []
+    with short_wait(db):
+        if networks.known(db, session, network):
+            return {"status": "ok"}
+        try:
+            mfa.check(db, user.id, body.code, recovery=False)
+        except mfa.NotSetUp:
+            refusal = StepRefused(409, NOT_SET_UP, "set_up_first")
+        except mfa.Refused as refused:
+            if isinstance(refused, mfa.Locked) and not refused.just_now:
+                refusal = two_step.locked(refused)                  # nothing was checked
+            else:
+                misses = networks.missed(db, session.id, network)
+                two_step.record(db, user, "network_code_refused", ip=ip, session_id=session.id,
+                                network=network)
+                notices = two_step.note_lock(db, user, refused, "network", family=session.ua_family,
+                                             network=network, ip=ip, session_id=session.id)
+                refusal = (two_step.locked(refused) if isinstance(refused, mfa.Locked)
+                           else StepRefused(403, two_step.WRONG_CODE, "wrong_code"))
+                if misses >= networks.TRIES and sessions.revoke(db, session.id,
+                                                                 sessions.NETWORK_CODE_FAILED):
+                    notices += sign_in_watch.network_code_failed(db, user, session,
+                                                                 family=session.ua_family,
+                                                                 network=network)
+                    refusal = SessionEnded(sessions.NETWORK_CODE_FAILED)
+        else:
+            networks.confirmed(db, session.id, network)
+    db.commit()                          # a counted miss stays counted
+    two_step.notify(*notices)
+    if refusal is not None:
+        raise refusal
+    return {"status": "ok"}
 
 
 def _me(db, user) -> dict:

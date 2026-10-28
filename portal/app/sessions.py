@@ -90,6 +90,9 @@ ACCESS_CHANGED = "access_changed"
 REMOVED = "removed"
 TWO_STEP_REQUIRED = "two_step_required"  # the 6c upgrade ended it once (db.init_db)
 DIFFERENT_BROWSER = "different_browser"  # used from another browser than it signed in with (7a, N6 i)
+NETWORK_CODE_FAILED = "network_code_failed"  # wrong codes typed for it from a network it had not used (N19)
+# not an end - the session waits for the owner's code on a network it has not used (7a, N19)
+CONFIRM_AGAIN = "confirm_again"
 # how an unfinished sign-in ended (6c)
 COMPLETED = "completed"                  # it became a session (promote)
 TOO_MANY_CODES = "too_many_codes"        # it used up its tries (miss)

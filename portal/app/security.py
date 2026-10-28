@@ -200,6 +200,12 @@ ENDED_SENTENCES = {
     sessions.DIFFERENT_BROWSER: "You were signed out because this sign-in was used from another "
                                 "browser. If that wasn't you, sign in again and look at your "
                                 "account's Security page.",
+    sessions.NETWORK_CODE_FAILED: "You were signed out because wrong codes were typed for this "
+                                  "sign-in from a network it had not used. If that wasn't you, "
+                                  "sign in again and look at your account's Security page.",
+    # not an end - the session waits for the owner's code (Phase 7a, N19)
+    sessions.CONFIRM_AGAIN: "This sign-in is being used from a network it has not used before. "
+                            "Type the code from your authenticator app to go on.",
 }
 OTHER_ACCOUNT = ("This browser is now signed in to another account. Reload the page to "
                  "continue as that account.")
@@ -411,12 +417,15 @@ def _end_in_another_browser(db: Session, row: m.PortalSession, family: str | Non
     raise SessionEnded(sessions.DIFFERENT_BROWSER)
 
 
-def _employee(request: Request, db: Session, *, touch: bool,
-              stay: bool = False) -> tuple[m.PortalUser, m.PortalSession]:
+def _employee(request: Request, db: Session, *, touch: bool, stay: bool = False,
+              network: bool = True) -> tuple[m.PortalUser, m.PortalSession]:
     """The signed-in employee and their session. The account is read on
     every request: gone -> 401 removed; never confirmed -> 401; left the
     organisation -> 403 (a sync that marks someone departed also ends their
-    sessions). `touch`: the request counts as activity."""
+    sessions). From a network the session has not used it waits for the
+    employee's code (require_known_network - unless `network` is False: the
+    request that brings that code). `touch`: the request counts as
+    activity."""
     row = _session(request, db, sessions.EMPLOYEE)
     user = db.get(m.PortalUser, row.subject)
     if user is None:
@@ -425,9 +434,25 @@ def _employee(request: Request, db: Session, *, touch: bool,
         raise SessionEnded(sessions.SIGNED_OUT)
     if user.status == m.STATUS_DEPARTED:  # left the organisation (M6)
         raise HTTPException(403, "this account is closed")
+    if network:
+        require_known_network(request, db, row)
     if touch:
         sessions.touch(db, row, stay=stay)
     return user, row
+
+
+def require_known_network(request: Request, db: Session, row: m.PortalSession) -> None:
+    """A session used from a network it does not know (Phase 7a, N19;
+    app/accounts/networks.py) waits for the owner's code: 401
+    `confirm_again` - not an end - before the request does anything, and it
+    is no activity. The network is noted for the session. Not for the
+    sign-out."""
+    from app.accounts import networks
+    network = sessions.ip_prefix(client_ip(request))
+    if networks.known(db, row, network):
+        return
+    networks.note_pause(db, row, network)
+    raise SessionEnded(sessions.CONFIRM_AGAIN)
 
 
 def current_employee(request: Request, db: Session = Depends(get_db)) -> m.PortalUser:
@@ -459,6 +484,13 @@ def staying_employee(request: Request, db: Session = Depends(get_db)):
     the last-seen write is tried even while a failed one pauses the session's
     ordinary requests."""
     return _employee(request, db, touch=True, stay=True)
+
+
+def confirming_employee(request: Request, db: Session = Depends(get_db)):
+    """(employee, session) for the request that brings the employee's code
+    for a network the session has not used (N19): every check but that one,
+    and no activity."""
+    return _employee(request, db, touch=False, network=False)
 
 
 # --- dependencies: the administrator (Gate 1 Q5 A) ------------------------------
