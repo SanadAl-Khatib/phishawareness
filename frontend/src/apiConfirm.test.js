@@ -1,0 +1,235 @@
+// The code again on a network the sign-in has not used (Phase 7a, N19): the
+// backend pauses such a request - a 401 `confirm_again`, which is NOT an end -
+// until the owner's code comes. api.js asks once for every request paused
+// meanwhile ("phish-confirm-again"), confirmNetwork() sends the code, and each
+// paused request is sent again; a session that ends meanwhile settles them all.
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { ApiError, confirmNetwork, forgotPassword, getCampaigns, getSession, getSummary, logout, setSession } from "./api.js";
+import { deferred, fakeServer } from "./test/server.js";
+
+const SUMMARY = "GET /api/v1/tenants/t1/dashboard/summary";
+const CAMPAIGNS = "GET /api/v1/tenants/t1/dashboard/campaigns";
+const CONFIRM = "POST /api/v1/auth/session/confirm";
+const LOGOUT = "POST /api/v1/auth/logout";
+const PAUSED_SAID = "This sign-in is being used from a network it has not used before. Type the code from your "
+  + "authenticator app to go on.";
+const PAUSED = { status: 401, body: { detail: PAUSED_SAID, code: "confirm_again" } };
+const WRONG_SAID = "That code is not right. Type the code your authenticator app shows now.";
+const WRONG = { status: 403, body: { detail: WRONG_SAID, code: "wrong_code" } };
+const ENDED_SAID = "You were signed out because wrong codes were typed for this sign-in from a network it had not "
+  + "used. If that wasn't you, sign in again and look at your account's Security page.";
+const OK = { body: { status: "ok" } };
+const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
+
+let listening = [];
+function heard(name) {
+  const fn = vi.fn();
+  window.addEventListener(name, fn);
+  listening.push([name, fn]);
+  return fn;
+}
+afterEach(() => {
+  listening.forEach(([name, fn]) => window.removeEventListener(name, fn));
+  listening = [];
+});
+
+// Has the promise settled (either way) by the time pending work has run?
+async function settled(promise) {
+  let done = false;
+  promise.then(() => { done = true; }, () => { done = true; });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  return done;
+}
+
+describe("a request from a network the sign-in has not used", () => {
+  test("waits for the code - nobody is signed out - and the question is asked once, in the server's words",
+    async () => {
+      setSession(ANA);
+      const ended = heard("phish-unauthorized");
+      const asked = heard("phish-confirm-again");
+      fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 3 } }] });
+      const answer = getSummary("t1");
+      await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+      expect(asked.mock.calls[0][0].detail).toEqual({ sentence: PAUSED_SAID });
+      expect(await settled(answer)).toBe(false);
+      expect(ended).not.toHaveBeenCalled();
+      expect(getSession()).toEqual(ANA);
+    });
+
+  test("the right code sends it on: the paused request is asked again and its answer comes back", async () => {
+    setSession(ANA);
+    document.cookie = "pa_csrf=the-session-proof; path=/";
+    heard("phish-confirm-again");
+    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 3 } }], [CONFIRM]: OK });
+    const answer = getSummary("t1");
+    await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
+    await confirmNetwork("123456");
+    expect(await answer).toEqual({ scored: 3 });
+    expect(server.sent(SUMMARY)).toHaveLength(2);
+    const sent = server.sent(CONFIRM);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].json()).toEqual({ code: "123456" });
+    expect(sent[0].headers["X-CSRF-Token"]).toBe("the-session-proof");
+  });
+
+  test("requests paused together hear ONE question, and one code sends them all on", async () => {
+    setSession(ANA);
+    const asked = heard("phish-confirm-again");
+    const server = fakeServer({
+      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+      [CAMPAIGNS]: [PAUSED, { body: [{ id: "c1" }] }],
+      [CONFIRM]: OK,
+    });
+    const both = Promise.all([getSummary("t1"), getCampaigns("t1")]);
+    await vi.waitFor(() => expect(server.sent(CAMPAIGNS)).toHaveLength(1));
+    await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
+    await settled(both);
+    expect(asked).toHaveBeenCalledTimes(1);
+    await confirmNetwork("123456");
+    expect(await both).toEqual([{ scored: 3 }, [{ id: "c1" }]]);
+    expect(server.sent(CONFIRM)).toHaveLength(1);
+  });
+
+  test("a wrong code is refused in the server's words and the requests keep waiting for the next one", async () => {
+    setSession(ANA);
+    heard("phish-confirm-again");
+    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 3 } }], [CONFIRM]: [WRONG, OK] });
+    const answer = getSummary("t1");
+    await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
+    const err = await confirmNetwork("000000").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect([err.status, err.code, err.message]).toEqual([403, "wrong_code", WRONG_SAID]);
+    expect(await settled(answer)).toBe(false);
+    expect(server.sent(SUMMARY)).toHaveLength(1);
+    expect(getSession()).toEqual(ANA);
+    await confirmNetwork("123456");
+    expect(await answer).toEqual({ scored: 3 });
+  });
+
+  test("the 5th wrong code ends the sign-in: the console is signed out saying why, and the paused requests end "
+       + "with it - never asked again", async () => {
+    setSession(ANA);
+    heard("phish-confirm-again");
+    const ended = heard("phish-unauthorized");
+    const server = fakeServer({
+      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+      [CONFIRM]: { status: 401, body: { detail: ENDED_SAID, code: "network_code_failed" } },
+    });
+    const answer = getSummary("t1");
+    await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
+    const err = await confirmNetwork("000000").catch((e) => e);
+    expect(err.status).toBe(401);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(ended.mock.calls[0][0].detail).toEqual({ code: "network_code_failed", detail: ENDED_SAID, where: null });
+    const late = await answer.catch((e) => e);
+    expect(late).toBeInstanceOf(ApiError);
+    expect(late.status).toBe(401);
+    expect(server.sent(SUMMARY)).toHaveLength(1);
+    expect(getSession()).toBeNull();
+  });
+
+  test("signing out settles the paused requests - nothing is asked again; a later pause is a new question",
+    async () => {
+      setSession(ANA);
+      const asked = heard("phish-confirm-again");
+      const server = fakeServer({ [SUMMARY]: PAUSED, [LOGOUT]: { status: 204 }, [CONFIRM]: OK });
+      const answer = getSummary("t1");
+      await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+      expect(await logout()).toBe("signed_out");
+      const late = await answer.catch((e) => e);
+      expect(late).toBeInstanceOf(ApiError);
+      expect(late.status).toBe(401);
+      expect(server.sent(SUMMARY)).toHaveLength(1);
+      // the next account's paused request asks again - the old question is over
+      setSession(ANA);
+      const next = getSummary("t1");
+      await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+      expect(await settled(next)).toBe(false);
+    });
+
+  test("after the code, a later pause is a new question - it waits for its own code", async () => {
+    setSession(ANA);
+    const asked = heard("phish-confirm-again");
+    const server = fakeServer({
+      [SUMMARY]: [PAUSED, { body: { scored: 3 } }, PAUSED, { body: { scored: 4 } }],
+      [CONFIRM]: OK,
+    });
+    const first = getSummary("t1");
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    await confirmNetwork("123456");
+    expect(await first).toEqual({ scored: 3 });
+    const second = getSummary("t1");
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+    expect(await settled(second)).toBe(false);
+    expect(server.sent(SUMMARY)).toHaveLength(3);
+    await confirmNetwork("654321");
+    expect(await second).toEqual({ scored: 4 });
+  });
+
+  test("a pause heard after the account has left asks nothing - the next account is never asked for a code",
+    async () => {
+      setSession(ANA);
+      const asked = heard("phish-confirm-again");
+      const held = deferred();
+      fakeServer({ [SUMMARY]: () => held.promise.then(() => PAUSED) });
+      const answer = getSummary("t1");
+      setSession({ ...ANA, email: "bo@example.test" });         // another account signed in meanwhile
+      held.resolve();
+      const err = await answer.catch((e) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err.code).toBe("confirm_again");
+      expect(asked).not.toHaveBeenCalled();
+      expect(getSession().email).toBe("bo@example.test");
+    });
+
+  test("a pause without the server's sentence is asked in the console's own copy of it", async () => {
+    setSession(ANA);
+    const asked = heard("phish-confirm-again");
+    fakeServer({ [SUMMARY]: { status: 401, body: { code: "confirm_again" } } });
+    const answer = getSummary("t1");
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    expect(asked.mock.calls[0][0].detail).toEqual({ sentence: PAUSED_SAID });
+    await settled(answer);
+  });
+
+  test("a code typed when no request waits sends nothing on, and does no harm", async () => {
+    setSession(ANA);
+    const server = fakeServer({ [CONFIRM]: OK });
+    await confirmNetwork("123456");
+    expect(server.sent(CONFIRM)).toHaveLength(1);
+    expect(getSession()).toEqual(ANA);
+  });
+
+  test("the code's own request is never paused - it is the answer: a pause for it reads as signed out", async () => {
+    setSession(ANA);
+    const asked = heard("phish-confirm-again");
+    const ended = heard("phish-unauthorized");
+    fakeServer({ [CONFIRM]: PAUSED });
+    const err = await confirmNetwork("123456").catch((e) => e);
+    expect(err.status).toBe(401);
+    expect(asked).not.toHaveBeenCalled();
+    expect(ended.mock.calls[0][0].detail.code).toBe("signed_out");
+  });
+
+  test("a call whose proof is not the session (an emailed link, 'Forgot password?') is never paused", async () => {
+    setSession(ANA);
+    const asked = heard("phish-confirm-again");
+    fakeServer({ "POST /api/v1/account/forgot": PAUSED });
+    const err = await forgotPassword("ana@example.test").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(401);
+    expect(asked).not.toHaveBeenCalled();
+    expect(getSession()).toEqual(ANA);
+  });
+});
+
+describe("the end reasons of Phase 7a sign the console out in the server's words", () => {
+  test.each(["different_browser", "reported", "ended_by_owner", "network_code_failed"])("%s", async (code) => {
+    setSession(ANA);
+    const ended = heard("phish-unauthorized");
+    fakeServer({ [SUMMARY]: { status: 401, body: { detail: `Said for ${code}.`, code } } });
+    expect((await getSummary("t1").catch((e) => e)).status).toBe(401);
+    expect(ended.mock.calls[0][0].detail).toEqual({ code, detail: `Said for ${code}.`, where: null });
+    expect(getSession()).toBeNull();
+  });
+});

@@ -9,6 +9,7 @@ import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
+import ConfirmNetwork from "./components/ConfirmNetwork.jsx";
 import Entrance from "./components/Entrance.jsx";
 import EmployeeDrawer from "./components/EmployeeDrawer.jsx";
 import Manage from "./components/Manage.jsx";
@@ -76,6 +77,10 @@ export default function App({ initialLink = null }) {
   // stays possible.
   const [held, setHeld] = useState(false);
   const [heldAsks, setHeldAsks] = useState(0);
+  // The server holds this sign-in's requests until the owner's code for the
+  // network they come from (Phase 7a, N19 - api.js paused()): its sentence
+  // while the code is asked for, else null.
+  const [confirming, setConfirming] = useState(null);
   // A focus move waiting for the next render: the buttons of the note about
   // recovery codes remove themselves when used - the focus goes to what they
   // were about, not to the page body (review FX4).
@@ -129,6 +134,7 @@ export default function App({ initialLink = null }) {
     setTab("overview");
     setNotice("");     // never show the previous session's error
     setCodesLeft(recoveryCodesLeft);
+    setConfirming(null);   // a question for the last session's code is over (api.js ended it)
   }
 
   // A link was used: its account signs in next (Gate 1 Q2 - Phase 6 puts
@@ -210,6 +216,16 @@ export default function App({ initialLink = null }) {
     };
     window.addEventListener("phish-unauthorized", onExpire);
     return () => window.removeEventListener("phish-unauthorized", onExpire);
+  }, []);
+
+  // A request waits for the owner's code (api.js paused()): asked for over
+  // the console until it comes - or the session ends.
+  useEffect(() => {
+    const onPause = (e) => {
+      if (signedIn.current) setConfirming(e.detail?.sentence || "");
+    };
+    window.addEventListener("phish-confirm-again", onPause);
+    return () => window.removeEventListener("phish-confirm-again", onPause);
   }, []);
 
   // This browser now answers for another account (signed in in another tab -
@@ -348,6 +364,7 @@ export default function App({ initialLink = null }) {
     if (held) setHeldAsks((n) => n + 1);
     else go();
   }
+  const stillThere = watch.warning && confirming === null;
   const tabButton = (id, label) => (
     <button className={`tab ${view === id ? "active" : ""}`} aria-current={view === id ? "page" : undefined}
             onClick={() => unlessHeld(() => setTab(id))}>
@@ -357,8 +374,9 @@ export default function App({ initialLink = null }) {
   return (
     <>
       {/* "Still there?" is modal: nothing behind it is reachable (React 18 has no
-          `inert` prop - "" sets the attribute) */}
-      <div className="shell" inert={watch.warning ? "" : undefined}>
+          `inert` prop - "" sets the attribute). It waits while the code to go on
+          is asked for: its "Stay" would wait for that code too, behind it. */}
+      <div className="shell" inert={stillThere ? "" : undefined}>
         <header className="topbar">
           <div className="brandmark">
             <div className="glyph">◇</div>
@@ -479,13 +497,16 @@ export default function App({ initialLink = null }) {
             onClose={() => setSelected(null)}
           />
         )}
+        {confirming !== null && (
+          <ConfirmNetwork sentence={confirming} onConfirmed={() => setConfirming(null)} onSignOut={signOut} />
+        )}
       </div>
       {/* said once as the last quarter of an hour starts - not every minute (a
           plain live region: a view's own status region stays the only one) */}
       <Announce className="sr-only still-signed-in" text={stillNote} />
       <Announce className="sr-only ends-soon"
                 text={endsSoon ? `This sign-in ends at ${localTime(until)} - then you need to sign in again.` : ""} />
-      {watch.warning && (
+      {stillThere && (
         <StillThere idleUntil={watch.times.idleUntil} deadline={watch.times.idle - watch.times.skew}
                     signedInUntil={watch.times.signedInUntil} endsAt={watch.times.end - watch.times.skew}
                     onStay={stayHere} onSignOut={signOut} />

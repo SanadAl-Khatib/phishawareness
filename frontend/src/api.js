@@ -34,6 +34,16 @@ export function getSession() {
 // a sign-out or a 401 forgotten): work started for one account - a busy
 // retry, a slow sign-out - never lands on the next one (review FX3).
 let generation = 0;
+// The question for the owner's code that paused requests wait on (Phase 7a,
+// N19 - see paused()): it is over once the account at this browser changes -
+// the requests that waited end with a 401 (the console has said why).
+let pause = null;
+function nextAccount() {
+  generation += 1;
+  const over = pause;
+  pause = null;
+  over?.reject(new ApiError(401, SIGNED_OUT));
+}
 
 // The account THIS tab shows (review FX20): the stored one when the page
 // loads - what App shows (re-review L4a: a page that asks nothing at first,
@@ -50,7 +60,7 @@ const sameEmail = (a, b) => typeof a === "string" && typeof b === "string"
   && a.toLowerCase() === b.toLowerCase();
 
 export function setSession(session) {
-  generation += 1;
+  nextAccount();
   shown = session ? session.email : null;
   if (session) localStorage.setItem("phish_session", JSON.stringify(session));
   else localStorage.removeItem("phish_session");
@@ -60,7 +70,7 @@ export function setSession(session) {
 // another one: work started for it lands nowhere, and the stored profile -
 // the other tab's - stays.
 export function forgetThisAccount() {
-  generation += 1;
+  nextAccount();
   shown = null;
 }
 
@@ -109,7 +119,9 @@ function csrfHeaders(method) {
 // knows (FastAPI's own "Not authenticated", a proxy page) reads as plainly
 // signed out, with no sentence of the server's.
 export const ENDED_CODES = ["signed_out", "idle", "expired", "signed_in_elsewhere",
-                            "password_changed", "access_changed", "removed"];
+                            "password_changed", "access_changed", "removed",
+                            // Phase 7a (N18, N19)
+                            "different_browser", "reported", "ended_by_owner", "network_code_failed"];
 const textOrNull = (v) => (typeof v === "string" && v ? v : null);
 function endedReason(body) {
   if (!body || !ENDED_CODES.includes(body.code)) return { code: "signed_out", detail: "", where: null };
@@ -208,7 +220,9 @@ async function send(path, opts) {
 // cookie (setup, account links, "Forgot password?") - it goes whatever this
 // browser's sign-in is now, and its 401 says nothing about a session (final
 // review FL1: an emailed link failed after a sign-out in another tab).
-async function call(path, opts, { retried = false, noSession = false } = {}) {
+// `mayPause` false: the request is never paused for the owner's code (the
+// code's own request - it is the answer, and would wait for itself).
+async function call(path, opts, { retried = false, noSession = false, mayPause = true } = {}) {
   const account = noSession ? "mine" : thisTabsAccount();
   if (account === "other") {
     // nothing goes: it would be the other account's request (review FX20); a
@@ -225,6 +239,11 @@ async function call(path, opts, { retried = false, noSession = false } = {}) {
   const res = await send(path, opts);
   if (res.ok) return res;
   const body = await bodyOf(res);
+  // not an end: the request waits for the owner's code, then goes again (N19)
+  if (res.status === 401 && !noSession && mayPause && body?.code === CONFIRM_AGAIN && generation === asked) {
+    await paused(textOrNull(body.detail) || CONFIRM_SENTENCE);
+    return call(path, opts, { retried, noSession });
+  }
   // only the account that asked is signed out: a late 401 for one that has
   // left meanwhile must not end the next one's session here (review FX3)
   if (res.status === 401 && !noSession && generation === asked) handleUnauthorized(endedReason(body));
@@ -232,9 +251,32 @@ async function call(path, opts, { retried = false, noSession = false } = {}) {
   if (err.busy && !retried && err.retryAfter <= LONGEST_WAIT_S) {
     await new Promise((resolve) => setTimeout(resolve, err.retryAfter * 1000));
     if (generation !== asked) throw err;      // another account now: never ask for it
-    return call(path, opts, { retried: true, noSession });
+    return call(path, opts, { retried: true, noSession, mayPause });
   }
   throw err;
+}
+
+// --- the code again on a network the sign-in has not used (Phase 7a, N19) ---
+// The server pauses a request from such a network: a 401 `confirm_again`,
+// which is NOT an end - the session goes on once the owner's code for that
+// network has come. Every request paused meanwhile waits on ONE question: the
+// App hears "phish-confirm-again" (`detail.sentence`: the server's) and asks
+// for the code, confirmNetwork() sends it, and each paused request is asked
+// again. A sign-out meanwhile (the 5th wrong code's end too) ends them all.
+const CONFIRM_AGAIN = "confirm_again";
+const CONFIRM_SENTENCE = "This sign-in is being used from a network it has not used before. Type the code from "
+  + "your authenticator app to go on.";
+function paused(sentence) {
+  if (!pause) {
+    let resolve;
+    let reject;
+    const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+    pause = { promise, resolve, reject };
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("phish-confirm-again", { detail: { sentence } }));
+    }
+  }
+  return pause.promise;
 }
 
 // A success answer's JSON - one that is not JSON (e.g. a web server's own
@@ -253,7 +295,7 @@ async function readJson(res) {
 // What proves the request is this page's own: the session's CSRF value, read
 // from its cookie - or `proof`, the value of the unfinished sign-in this page
 // is in (second-step calls; null: it is in none, and nothing is sent).
-async function req(path, { noSession = false, proof, ...opts } = {}) {
+async function req(path, { noSession = false, mayPause = true, proof, ...opts } = {}) {
   return readJson(await call(path, {
     ...opts,
     headers: {
@@ -261,7 +303,7 @@ async function req(path, { noSession = false, proof, ...opts } = {}) {
       ...(proof === undefined ? csrfHeaders(opts.method) : proofHeader(proof)),
       ...(opts.headers || {}),
     },
-  }, { noSession }));
+  }, { noSession, mayPause }));
 }
 
 // --- auth: a sign-in has two steps (Phase 6b) ---
@@ -413,6 +455,17 @@ export async function whoseSessionNow(email) {
   }
 }
 export const keepAlive = () => req("/api/v1/auth/session/keepalive", { method: "POST" });
+// The owner's code for the network the paused requests came from (N19 - see
+// paused()): right - they are all asked again; refused - an ApiError with the
+// server's `code` ("wrong_code", "locked" with `until`, "set_up_first"), and
+// they go on waiting; a 401 has signed the console out, saying why - and ended
+// them. Only the authenticator's code: a recovery code is for signing in.
+export async function confirmNetwork(code) {
+  await req("/api/v1/auth/session/confirm", { ...post({ code }), mayPause: false });
+  const waiting = pause;
+  pause = null;
+  waiting?.resolve();
+}
 
 // Never throws, and gives up after LOGOUT_WAIT_MS. Callers wait for it before
 // offering sign-in (its answer clears the cookies - it must not land after the

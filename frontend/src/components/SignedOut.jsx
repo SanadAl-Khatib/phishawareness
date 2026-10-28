@@ -14,6 +14,19 @@ const SCREENS = {
                      "You were signed out because this account's password was changed."],
   access_changed: ["Your access was changed", "You were signed out because this account's access was changed."],
   removed: ["Account disabled or removed", "You were signed out because this account was disabled or removed."],
+  // Phase 7a (N18, N19)
+  different_browser: ["Used from another browser",
+                      "You were signed out because this sign-in was used from another browser. If that wasn't "
+                      + "you, sign in again and look at your account's Security page."],
+  reported: ["You said a sign-in wasn't you",
+             "You were signed out because this account's owner said a sign-in wasn't them. Check your email "
+             + "for the link to choose a new password."],
+  ended_by_owner: ["Sign-in ended",
+                   "You were signed out because this sign-in was ended from the account's Security page."],
+  network_code_failed: ["Too many wrong codes",
+                        "You were signed out because wrong codes were typed for this sign-in from a network it "
+                        + "had not used. If that wasn't you, sign in again and look at your account's Security "
+                        + "page."],
   // the console's own (sessionWatch.js): another tab signed this browser in as someone else
   other_account: ["Signed in to another account",
                   "This browser signed in to another account (in another tab or window), so this page "

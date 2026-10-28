@@ -17,6 +17,14 @@ const SAID = {
   password_changed: "You were signed out because this account's password was changed.",
   access_changed: "You were signed out because this account's access was changed.",
   removed: "You were signed out because this account was disabled or removed.",
+  // Phase 7a (N18, N19)
+  different_browser: "You were signed out because this sign-in was used from another browser. If that wasn't you, "
+                     + "sign in again and look at your account's Security page.",
+  reported: "You were signed out because this account's owner said a sign-in wasn't them. Check your email for "
+            + "the link to choose a new password.",
+  ended_by_owner: "You were signed out because this sign-in was ended from the account's Security page.",
+  network_code_failed: "You were signed out because wrong codes were typed for this sign-in from a network it had "
+                       + "not used. If that wasn't you, sign in again and look at your account's Security page.",
 };
 const ELSEWHERE = "You were signed out because this account signed in somewhere else. "
                   + "If that wasn't you, reset your password.";
@@ -27,6 +35,10 @@ const TITLES = {
   password_changed: "Your password was changed",
   access_changed: "Your access was changed",
   removed: "Account disabled or removed",
+  different_browser: "Used from another browser",
+  reported: "You said a sign-in wasn't you",
+  ended_by_owner: "Sign-in ended",
+  network_code_failed: "Too many wrong codes",
 };
 const never = () => new Promise(() => {});
 
@@ -60,6 +72,13 @@ describe("each reason has its own screen", () => {
     expect(screen.getByRole("heading", { name: "You are signed out" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(SAID.signed_out));
   });
+
+  test.each(["different_browser", "reported", "ended_by_owner", "network_code_failed"])(
+    "without the server's sentence, %s is said in the console's own copy of it", async (code) => {
+      render(<SignedOut reason={{ code, detail: "", where: null }} onSignIn={() => {}} onForgot={() => {}} />);
+      expect(screen.getByRole("heading", { name: TITLES[code] })).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(SAID[code]));
+    });
 
   test("a 401 the console cannot read still says you are signed out, in its own words", async () => {
     signIn({});

@@ -1,0 +1,156 @@
+import React from "react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test } from "vitest";
+import App from "../App.jsx";
+import { fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
+import { localTime } from "../time.js";
+
+// The console's code-to-continue step (Phase 7a, N19): a request from a
+// network this sign-in has not used is paused by the server (401
+// `confirm_again` - not an end). The console asks for the code in a dialog
+// over the page and the paused request goes on; a wrong code or a lock is
+// said in the server's words; the 5th wrong code from that network ends the
+// sign-in, and the signed-out screen says why.
+const SUMMARY = "GET /api/v1/tenants/t1/dashboard/summary";
+const SESSION = "GET /api/v1/auth/session";
+const CONFIRM = "POST /api/v1/auth/session/confirm";
+const LOGOUT = "POST /api/v1/auth/logout";
+const PAUSED_SAID = "This sign-in is being used from a network it has not used before. Type the code from your "
+  + "authenticator app to go on.";
+const WRONG_SAID = "That code is not right. Type the code your authenticator app shows now.";
+const LOCKED_SAID = "Too many wrong codes for this account - codes are not checked again for a while.";
+const ENDED_SAID = "You were signed out because wrong codes were typed for this sign-in from a network it had not "
+  + "used. If that wasn't you, sign in again and look at your account's Security page.";
+const SCORES = { scored: 7, campaigns: 2, mean_hrs: 41, max_hrs: 80, mean_susceptibility: 0.3,
+                 employees_with_breached_submission: 1, band_distribution: {}, scope: null };
+const OK = { body: { status: "ok" } };
+
+// The overview's first question is paused; asked again, it answers.
+function pausedConsole(confirm) {
+  signIn({ email: "ana@example.test" });
+  return fakeServer({
+    [SUMMARY]: [{ status: 401, body: { detail: PAUSED_SAID, code: "confirm_again" } }, { body: SCORES }],
+    "GET /api/v1/tenants/t1/dashboard/departments": { body: [] },
+    "GET /api/v1/tenants/t1/dashboard/campaigns": { body: [] },
+    "GET /api/v1/tenants/t1/dashboard/trend": { body: [] },
+    [CONFIRM]: confirm,
+    [LOGOUT]: { status: 204 },
+    "GET /api/v1/setup/status": { body: { needed: false } },
+  });
+}
+const asked = () => screen.findByRole("dialog", { name: "Type your code to go on" });
+const field = () => screen.getByLabelText("Code from your authenticator app");
+async function send(user, box, code) {
+  await user.type(field(), code);
+  await user.click(within(box).getByRole("button", { name: "Go on" }));
+}
+
+test("asks for the code in the server's words over an inert page; the right code lets the paused request go on",
+  async () => {
+    const user = userEvent.setup();
+    const server = pausedConsole(OK);
+    render(<App />);
+    const box = await asked();
+    expect(box).toHaveAccessibleDescription(PAUSED_SAID);
+    await waitFor(() => expect(field()).toHaveFocus());
+    expect(document.querySelector(".topbar").closest("[inert]")).not.toBeNull();
+    expect(within(box).getByText(/No phone at hand\?/)).toBeInTheDocument();
+    await send(user, box, "123456");
+    expect(await screen.findByText("Employees scored")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.querySelector(".topbar").closest("[inert]")).toBeNull();
+    expect(server.sent(CONFIRM).map((r) => r.json())).toEqual([{ code: "123456" }]);
+    expect(server.sent(SUMMARY)).toHaveLength(2);
+    expect(screen.queryByText(/Couldn't load overview/)).toBeNull();
+  });
+
+test("a wrong code is said, the field is emptied and focused for the next one, and the dialog stays", async () => {
+  const user = userEvent.setup();
+  pausedConsole([{ status: 403, body: { detail: WRONG_SAID, code: "wrong_code" } }, OK]);
+  render(<App />);
+  const box = await asked();
+  await send(user, box, "000000");
+  await waitFor(() => expect(within(box).getByRole("alert")).toHaveTextContent(WRONG_SAID));
+  expect(field()).toHaveValue("");
+  expect(field()).toHaveFocus();
+  expect(screen.queryByText("Employees scored")).toBeNull();
+  await send(user, box, "123456");
+  expect(await screen.findByText("Employees scored")).toBeInTheDocument();
+});
+
+test("a locked account's refusal says from when codes are checked again", async () => {
+  const user = userEvent.setup();
+  const until = new Date(Date.now() + 15 * 60_000).toISOString();
+  pausedConsole({ status: 429, headers: { "Retry-After": "900" }, body: { detail: LOCKED_SAID, code: "locked", until } });
+  render(<App />);
+  const box = await asked();
+  await send(user, box, "123456");
+  await waitFor(() => expect(within(box).getByRole("alert"))
+    .toHaveTextContent(`${LOCKED_SAID} Try again after ${localTime(until)}.`));
+  expect(field()).toHaveFocus();
+});
+
+test("the 5th wrong code ends the sign-in, and the signed-out screen says why", async () => {
+  const user = userEvent.setup();
+  const server = pausedConsole({ status: 401, body: { detail: ENDED_SAID, code: "network_code_failed" } });
+  render(<App />);
+  const box = await asked();
+  await send(user, box, "000000");
+  expect(await screen.findByRole("heading", { name: "Too many wrong codes" })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(ENDED_SAID));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(server.sent(SUMMARY)).toHaveLength(1);
+});
+
+test("'Sign out' in the dialog signs out - the paused request is never sent again", async () => {
+  const user = userEvent.setup();
+  const server = pausedConsole(OK);
+  render(<App />);
+  const box = await asked();
+  await user.click(within(box).getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+  expect(server.sent(LOGOUT)).toHaveLength(1);
+  expect(server.sent(CONFIRM)).toHaveLength(0);
+  expect(server.sent(SUMMARY)).toHaveLength(1);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // the next sign-in starts clean: the old question is over
+  for (const [key, answer] of Object.entries(signInSteps({ role: "org_admin", tenant_id: "t1",
+                                                             email: "ana@example.test", department_scope: null }))) {
+    server.on(key, answer);
+  }
+  await user.type(screen.getByLabelText("Email"), "ana@example.test");
+  await user.type(screen.getByLabelText("Password"), "a long passphrase here");
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await typeCode(user);
+  expect(await screen.findByText("Employees scored")).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("Escape does not close it - the console goes on only with the code, or signs out", async () => {
+  const user = userEvent.setup();
+  const server = pausedConsole(OK);
+  render(<App />);
+  await asked();
+  await waitFor(() => expect(field()).toHaveFocus());
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("dialog", { name: "Type your code to go on" })).toBeInTheDocument();
+  expect(field()).toHaveFocus();
+  expect(server.sent(LOGOUT)).toHaveLength(0);
+});
+
+test("'Still there?' waits while the code is asked for, and comes once the console can go on", async () => {
+  const user = userEvent.setup();
+  const server = pausedConsole(OK);
+  const now = Date.now();
+  const at = (ms) => new Date(now + ms).toISOString();
+  // the idle end is a minute away: 'Still there?' is due at once
+  server.on(SESSION, { body: { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null,
+                               signed_in_until: at(8 * 3600_000), idle_until: at(60_000), now: at(0) } });
+  render(<App />);
+  const box = await asked();
+  expect(await screen.findByText(/Signed in until/)).toBeInTheDocument();      // the watch has its answer
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await send(user, box, "123456");
+  expect(await screen.findByRole("alertdialog", { name: "Still there?" })).toBeInTheDocument();
+});
