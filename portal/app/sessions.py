@@ -89,6 +89,7 @@ PASSWORD_CHANGED = "password_changed"
 ACCESS_CHANGED = "access_changed"
 REMOVED = "removed"
 TWO_STEP_REQUIRED = "two_step_required"  # the 6c upgrade ended it once (db.init_db)
+DIFFERENT_BROWSER = "different_browser"  # used from another browser than it signed in with (7a, N6 i)
 # how an unfinished sign-in ended (6c)
 COMPLETED = "completed"                  # it became a session (promote)
 TOO_MANY_CODES = "too_many_codes"        # it used up its tries (miss)

@@ -38,6 +38,7 @@ import logging
 import os
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from typing import NoReturn
 
 from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import update
@@ -196,6 +197,9 @@ ENDED_SENTENCES = {
     sessions.REMOVED: "You were signed out because this account was closed.",
     sessions.TWO_STEP_REQUIRED: "You were signed out because two-step sign-in is now required for "
                                 "every account - sign in again to set it up.",
+    sessions.DIFFERENT_BROWSER: "You were signed out because this sign-in was used from another "
+                                "browser. If that wasn't you, sign in again and look at your "
+                                "account's Security page.",
 }
 OTHER_ACCOUNT = ("This browser is now signed in to another account. Reload the page to "
                  "continue as that account.")
@@ -357,8 +361,9 @@ def check_tab(request: Request, row: m.PortalSession) -> None:
 
 def _session(request: Request, db: Session, kind: str) -> m.PortalSession:
     """The request's session of `kind`, checked: unusable -> 401 with why;
-    another account than the tab shows -> 409; by cookie, a state change must
-    carry the session's CSRF value."""
+    an employee's used from another browser ends (require_same_browser) -
+    before anything else; another account than the tab shows -> 409; by
+    cookie, a state change must carry the session's CSRF value."""
     token, by_cookie = presented_token(request, kind)
     if not token:
         raise SessionEnded(sessions.SIGNED_OUT)
@@ -366,10 +371,44 @@ def _session(request: Request, db: Session, kind: str) -> m.PortalSession:
         row = sessions.find(db, token, kind)
     except sessions.Ended as ended:
         raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session)) from None
+    if kind == sessions.EMPLOYEE:
+        require_same_browser(request, db, row)
     check_tab(request, row)
     if by_cookie:
         verify_csrf(request, csrf_value(row.id))
     return row
+
+
+def require_same_browser(request: Request, db: Session, row: m.PortalSession) -> None:
+    """An employee's session used from another browser than the one it signed
+    in with (Phase 7a, N6 (i); sessions.same_browser) - its token was copied -
+    ends at once, before the request does anything (the tab check, the CSRF
+    check and the activity write included), for the owner too: 401
+    `different_browser`. By Bearer as well: a session token is the session,
+    whoever presents it. The employee is told once - by the request that
+    ended it - and only after the commit; their administrators through
+    PhishAwareness (the outbox, N12). A busy database: 503, nothing ended -
+    the next request tries again."""
+    family = sessions.ua_family(request.headers.get("user-agent"))
+    if sessions.same_browser(row.ua_family, family):
+        return
+    _end_in_another_browser(db, row, family, client_ip(request))
+
+
+def _end_in_another_browser(db: Session, row: m.PortalSession, family: str | None,
+                            ip: str | None) -> NoReturn:
+    from app import two_step
+    from app.accounts import sign_in_watch
+    notices = []
+    with short_wait(db):
+        if sessions.revoke(db, row.id, sessions.DIFFERENT_BROWSER):
+            user = db.get(m.PortalUser, row.subject)
+            if user is not None:
+                notices = sign_in_watch.different_browser(db, user, row, family=family,
+                                                          network=sessions.ip_prefix(ip))
+    db.commit()
+    two_step.notify(*notices)
+    raise SessionEnded(sessions.DIFFERENT_BROWSER)
 
 
 def _employee(request: Request, db: Session, *, touch: bool,

@@ -21,7 +21,10 @@ their sign-ins - and, when it is high risk, their administrators.
   is told at once - at most once per TRIES_EVERY.
 * Wrong codes locked the account's code checks (code_locked): the employee is
   told, once per lock (the lock ladder bounds them).
-* Copied cookies, too many wrong codes and locks wait on the administrators'
+* A session used from another browser than it signed in with ended
+  (different_browser - security.require_same_browser, N6 (i)): the employee
+  is told at once - once: a session ends once.
+* Copied cookies, too many wrong codes, locks and the ended sessions wait on the administrators'
   list (listed_at - N20, the Activity list). The high-risk ones (HIGH_RISK,
   Q2) are also for the organisation's administrators: the portal does not
   know who they are - PhishAwareness does - so such an event waits
@@ -55,9 +58,10 @@ NEW_NETWORK_KIND = "new_network"        # ... from a known one, on a network not
 COPIED_KIND = "copied_device"           # ... with a device cookie another browser was given
 TRIES_KIND = "tries_used_up"            # the password was right, then too many wrong codes
 LOCK_KIND = "code_lock"                 # wrong codes locked the account's code checks
+DIFFERENT_BROWSER_KIND = "different_browser"   # a session used from another browser - it ended (N6 i)
 # what the organisation's administrators hear of too, through PhishAwareness (Q2) -
 # exactly the kinds its alert endpoint takes (N12; a test reads them from its source)
-HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, "different_browser", "network_code_failed", "wasnt_me"})
+HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, "network_code_failed", "wasnt_me"})
 
 LOOK_BACK = timedelta(days=90)           # a network, a browser "seen before" (N3, N4)
 NEW_DEVICE_EVERY = timedelta(hours=24)   # per employee and browser (N14)
@@ -70,6 +74,7 @@ NEW_NETWORK = "Your account was signed in from a new network"
 COPIED = "Your account was signed in with a device cookie copied from another browser"
 TRIES_USED_UP = "Your password was typed, then too many wrong codes"
 LOCKED = "Code checks for your account are locked after too many wrong codes"
+DIFFERENT_BROWSER = "Your sign-in was used from another browser and was ended"
 
 _NEW_NETWORK_FACT = ("New network", "yes - your account had not used it in the last 90 days")
 _COPIED_FACT = ("What it means", "the browser that signed in carried the device cookie the portal "
@@ -77,6 +82,10 @@ _COPIED_FACT = ("What it means", "the browser that signed in carried the device 
                                  "are told too")
 _TRIES_FACT = ("What it means", "whoever typed it knows your password - if it was not you, change it")
 _LOCKED_FACT = ("What it means", "until then no code is checked, not even a right one")
+_DIFFERENT_BROWSER_FACT = ("What it means", "the sign-in's cookie was probably copied to another browser - "
+                                            "it was ended at once and your administrators are told; if "
+                                            "you did not switch browsers, check that computer and look "
+                                            "at your account's Security page")
 _AT_WORDS = {"sign_in": "signing in to the portal"}
 _AT_OTHER = "a change that asked for the account's code"
 
@@ -197,6 +206,21 @@ def code_locked(db: Session, user: m.PortalUser, *, at: str, until: datetime, fa
              ("Locked until", f"{as_utc(until):%Y-%m-%d %H:%M} UTC"), *_where(family, network),
              _LOCKED_FACT]
     return [templates.security_notice(user.email, headline=LOCKED, facts=facts)]
+
+
+# --- a session used from somewhere it should not be -------------------------------
+def different_browser(db: Session, user: m.PortalUser, session: m.PortalSession, *, family: str | None,
+                      network: str | None) -> list[mailer.Mail]:
+    """`session` - just ended - was used from another browser (`family`, from
+    `network`) than the one it signed in with (N6 (i)): its token was
+    copied. High risk: on the administrators' list, the employee told now,
+    the administrators through PhishAwareness (admins_after). Once per
+    session - the caller ended it just now."""
+    _event(db, user.id, DIFFERENT_BROWSER_KIND, session_id=session.id, family=family, network=network,
+           now=_now(), detail={"signed_in_with": session.ua_family}, mailed=True, listed=True)
+    facts = [("Signed in with", session.ua_family or "unknown"), ("Used from", family or "unknown"),
+             ("Network", network or "unknown"), _DIFFERENT_BROWSER_FACT]
+    return [templates.security_notice(user.email, headline=DIFFERENT_BROWSER, facts=facts)]
 
 
 # --- the rows -----------------------------------------------------------------------
