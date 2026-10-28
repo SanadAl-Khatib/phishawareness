@@ -66,6 +66,17 @@ def hash_password(pw: str) -> str:
         _ROUNDS, base64.b64encode(salt).decode(), base64.b64encode(dk).decode())
 
 
+# the password of an account whose owner said a sign-in wasn't them (Phase 7a,
+# N9 - the backend's marker): it opens nothing until the owner sets a new one
+# with a reset link
+RESET_BY_OWNER = "!reset-by-owner"
+
+
+def is_password_hash(stored) -> bool:
+    """A real password hash (not None, not a marker such as RESET_BY_OWNER)."""
+    return isinstance(stored, str) and stored.startswith("pbkdf2$")
+
+
 def verify_password(pw: str, stored: str) -> bool:
     try:
         _, rounds, b64salt, b64dk = stored.split("$")

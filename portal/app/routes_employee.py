@@ -20,7 +20,7 @@ from app import models as m
 from app import remediation as rem
 from app import sessions, two_step
 from app.accounts import mfa, networks, qr, sign_in_watch, signup, totp
-from app.accounts.passwords import normalise
+from app.accounts.passwords import MAX_LENGTH, normalise
 from app.config import settings
 from app.db import get_db
 from app.sanitize import safe_video_embed
@@ -41,6 +41,7 @@ from app.security import (
     from_another_site,
     from_this_page,
     hash_password,
+    is_password_hash,
     presented_token,
     quiet_employee,
     require_same_browser,
@@ -165,14 +166,22 @@ def login(body: LoginIn, request: Request, response: Response,
     email = body.email.strip().lower()
     user = (db.query(m.PortalUser)
             .filter(func.lower(m.PortalUser.email) == email).one_or_none())
-    # an unknown email costs a password hash too, so timing doesn't reveal
-    # who has an account (audit M14). Passwords set since Phase 5c are kept
-    # in NFKC form (as in the backend); an account made before it still has
-    # the password its creator typed.
+    # Only an account whose stored password is a real hash can be signed in
+    # to. Every other case - an unknown address, a password its owner set
+    # aside ("This wasn't me": security.RESET_BY_OWNER, Phase 7a N9), anything
+    # else that is no hash, a wrong password, one too long to be a password -
+    # costs exactly one password hash and gets the same answer, so neither the
+    # timing nor the text says which accounts exist or what state they are in
+    # (audit M14; the backend's FX19). An oversized password is not even
+    # normalised. Passwords set since Phase 5c are kept in NFKC form (as in
+    # the backend); an account made before it still has the password its
+    # creator typed.
     old = user is not None and user.confirmed_at is None
-    stored = user.password_hash if user else _UNKNOWN_USER_HASH
-    given = body.password if old else normalise(body.password)
-    if not verify_password(given, stored) or not user:
+    usable = user is not None and is_password_hash(user.password_hash)
+    stored = user.password_hash if usable else _UNKNOWN_USER_HASH
+    typed = body.password if len(body.password) <= 4 * MAX_LENGTH else ""
+    given = typed if old else normalise(typed)
+    if not verify_password(given, stored) or not usable or not typed:
         raise HTTPException(401, "incorrect email or password")
     if user.status == m.STATUS_DEPARTED:
         raise HTTPException(403, "this account is closed")
