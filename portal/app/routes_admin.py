@@ -22,13 +22,14 @@ from fastapi import (
     UploadFile,
 )
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app import models as m
 from app import pa_client as pa
 from app import remediation as rem
 from app import sessions, ticket, two_step
-from app.accounts import mfa
+from app.accounts import mfa, sign_in_watch
 from app.config import settings
 from app.crypto import CryptoError
 from app.db import get_db
@@ -470,6 +471,64 @@ def activity(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
             .limit(ACTIVITY_LIMIT).all())
     return [{"at": as_utc(r.at).isoformat(), "action": r.action, "actor_email": r.actor_email,
              "subject_email": r.subject_email, "detail": r.detail} for r in rows]
+
+
+# --- the review state on the Activity list (Phase 7a, N20 / N43-N45) ----------------
+REVIEW_MAX = 100
+NOT_TO_REVIEW = "No such entry waits for your review."
+
+
+class ReviewIn(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+
+
+def _at(value) -> str | None:
+    return as_utc(value).isoformat() if value is not None else None
+
+
+@router.get("/activity/review")
+def activity_review(state: Literal["open", "reviewed"] = "open", admin=Depends(current_org_admin),
+                    db: Session = Depends(get_db)):
+    """What the sign-in watch put on the administrators' list (listed_at)
+    about this portal's employees - the open entries, or (state=reviewed)
+    the reviewed ones - of the last 90 days, newest first. `high`: Q2's
+    kinds (PhishAwareness tells the administrators of those at once)."""
+    e, u = m.PortalSignInEvent, m.PortalUser
+    rows = db.execute(select(e, u.email).join(u, u.id == e.user_id).where(
+        e.listed_at.is_not(None), e.created_at >= sessions._now() - sign_in_watch.LOOK_BACK,
+        e.reviewed_at.is_(None) if state == "open" else e.reviewed_at.is_not(None))
+        .order_by(e.created_at.desc()).limit(REVIEW_MAX)).all()
+    return {"entries": [
+        {"id": row.id, "account": email, "kind": row.kind, "high": row.kind in sign_in_watch.HIGH_RISK,
+         "browser": row.ua_family, "network": row.ip_prefix, "at": _at(row.created_at), "count": row.count,
+         "reviewed_at": _at(row.reviewed_at), "reviewed_by": row.reviewed_by, "note": row.review_note}
+        for row, email in rows]}
+
+
+@router.post("/activity/review/{entry_id}/reviewed")
+def activity_reviewed(entry_id: str, body: ReviewIn, admin=Depends(current_org_admin),
+                      db: Session = Depends(get_db)):
+    """An administrator looked at the entry (and may say what they found):
+    off the open list, by whom and when - once (one atomic UPDATE: of two
+    administrators at once, one wins). On the portal's audit log - the note's
+    text stays on the entry. Anything else: the same 404."""
+    e = m.PortalSignInEvent
+    note = (body.note or "").strip() or None
+    with short_wait(db):
+        found = db.execute(select(e.kind, e.user_id)
+                           .where(e.id == entry_id, e.listed_at.is_not(None))).first()
+        done = found is not None and db.execute(
+            update(e).where(e.id == entry_id, e.listed_at.is_not(None), e.reviewed_at.is_(None))
+            .values(reviewed_at=sessions._now(), reviewed_by=admin.get("email"), review_note=note)
+            .execution_options(synchronize_session=False)).rowcount == 1
+        if not done:
+            raise HTTPException(404, NOT_TO_REVIEW)
+        kind, user_id = found
+        employee = db.get(m.PortalUser, user_id)
+        two_step.record(db, employee, "sign_in_reviewed", actor_id=admin.get("id"),
+                        actor_email=admin.get("email"), kind=kind, note=note is not None)
+    db.commit()
+    return {"status": "reviewed"}
 
 
 @router.post("/sync")
