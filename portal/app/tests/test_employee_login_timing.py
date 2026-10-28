@@ -109,6 +109,32 @@ def test_a_longer_spelling_of_a_long_password_still_signs_in(client, fake_pa):
     assert client.post(LOGIN, json={"email": "long@acme.test", "password": typed}).status_code == 200
 
 
+def test_an_empty_or_oversized_password_never_opens_an_account_whose_password_is_empty(client, fake_pa):
+    """An account made before 5c keeps whatever its creator typed - even
+    nothing: an empty password, or one too long (taken as empty), is no
+    password at all."""
+    make_employee(fake_pa, "empty@acme.test", password="")
+    for typed in ("", "x" * (4 * MAX_LENGTH + 1)):
+        r = client.post(LOGIN, json={"email": "empty@acme.test", "password": typed})
+        assert (r.status_code, r.json()) == (401, REFUSED)
+
+
+def test_an_account_made_before_5c_is_matched_as_its_creator_typed_it(client, fake_pa):
+    """Its password was never put in the normal form (NFKC): a full-width
+    spelling is its own password - the plain one is not."""
+    wide = "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in PASSWORD)
+    uid = make_employee(fake_pa, "old@acme.test", password=wide)
+    with dbm.SessionLocal() as db:
+        db.get(m.PortalUser, uid).confirmed_at = None
+        db.commit()
+    assert client.post(LOGIN, json={"email": "old@acme.test", "password": PASSWORD}).status_code == 401
+    r = client.post(LOGIN, json={"email": "old@acme.test", "password": wide})
+    assert r.status_code == 403 and "confirm" in r.json()["detail"]        # the right password
+    from app.accounts import signup
+    from app.mail import mailer
+    assert signup.wait_until_done(10) and mailer.wait_until_sent(10)
+
+
 def test_the_marker_is_no_password_hash():
     assert not security.is_password_hash(security.RESET_BY_OWNER)
     assert not security.is_password_hash("") and not security.is_password_hash(None)
