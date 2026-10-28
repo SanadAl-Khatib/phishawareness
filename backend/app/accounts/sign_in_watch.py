@@ -370,6 +370,8 @@ def _at_words(at: str) -> str:
         return "going on with a sign-in from a new network"
     if at == "portal_sign_in":
         return "signing in to the portal's admin pages"
+    if at == "portal_network":
+        return "going on with a sign-in to the portal's admin pages from a new network"
     if at.startswith("portal_"):
         return "a change on the portal's admin pages that asked for the account's code"
     return "a change that asked for the account's code"

@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Literal, NoReturn
 
 from fastapi import (
     APIRouter,
@@ -29,7 +29,7 @@ from app import models as m
 from app import pa_client as pa
 from app import remediation as rem
 from app import sessions, ticket, two_step
-from app.accounts import mfa, sign_in_watch
+from app.accounts import mfa, networks, sign_in_watch
 from app.config import settings
 from app.crypto import CryptoError
 from app.db import get_db
@@ -37,6 +37,7 @@ from app.outbound import HostNotAllowed, check_webhook_url
 from app.sanitize import safe_video_embed, sanitize_html
 from app.security import (
     BUSY,
+    SessionEnded,
     StepRefused,
     acting_org_admin,
     admin_access,
@@ -46,6 +47,7 @@ from app.security import (
     check_tab,
     clear_session_cookies,
     client_ip,
+    confirming_admin,
     csrf_value,
     current_admin,
     current_org_admin,
@@ -280,6 +282,85 @@ def admin_keepalive(signed=Depends(staying_admin)):
     if sessions.touch_due(session):
         raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
     return _session_answer(session, who)
+
+
+class NetworkCodeIn(BaseModel):
+    # an empty code is no try: 422, nothing asked (as the employees' confirm)
+    code: str = Field(min_length=1, max_length=64)
+
+
+NETWORK_UNAVAILABLE = "PhishAwareness cannot check your code right now - try again in a moment."
+
+
+@router.post("/auth/session/confirm")
+def confirm_admin_network(body: NetworkCodeIn, request: Request, row=Depends(confirming_admin),
+                          db: Session = Depends(get_db)):
+    """The administrator's OWN code for the network this request comes from,
+    which the session has not used (Phase 7a, N19 - its requests from there
+    are paused: 401 `confirm_again`). PhishAwareness checks it on the admin's
+    account (its portal step-up, `at` "network" - the portal keeps no copy of
+    an admin's key: P2), at the PhishAwareness this session came from;
+    right: the session may be used from that network. A network already
+    known goes on at once - no code is asked for. A wrong one is counted for
+    that network (PhishAwareness counts it on the admin's account and puts it
+    on its record); the networks.TRIES-th from one network ends the session
+    (`network_code_failed`) and PhishAwareness is told why - it ends its
+    session too and tells the admin and their administrators. A lock, an
+    unreachable PhishAwareness, a session it ended: passed on as they came,
+    nothing counted here."""
+    network = sessions.ip_prefix(client_ip(request))
+    if networks.known(db, row, network):
+        return {"status": "ok"}
+    try:
+        backend = row.backend_token          # deferred: read only when asked
+    except CryptoError:                      # another PORTAL_ENCRYPTION_KEY
+        backend = None
+    session_id, subject, family, came_from = row.id, row.subject, row.ua_family, row.pa_base_url
+    if not backend or not came_from:         # nothing PhishAwareness could check it with
+        raise admin_session_ended(db, row, sessions.SIGNED_OUT)
+    verify_tls = pa.resolve_conn(db).verify_tls
+    db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
+    try:
+        pa.portal_step_up(came_from, backend, body.code, None, verify_tls, at="network")
+    except pa.PAStepRefused as refused:
+        if refused.code != "wrong_code":     # locked: no code was counted for this network
+            extra = {"until": refused.until} if refused.until else {}
+            raise StepRefused(refused.status, refused.detail or "The code was refused.", refused.code,
+                              headers={"Retry-After": refused.retry_after} if refused.retry_after
+                              else None, **extra) from None
+        _network_code_refused(db, session_id, subject, family, network, came_from, backend, refused.detail)
+    except pa.PASessionEnded as ended:
+        raise admin_session_ended(db, row, ended.code, ended.where) from None
+    except pa.PAUnavailable:
+        raise HTTPException(503, NETWORK_UNAVAILABLE, headers={"Retry-After": "30"}) from None
+    with short_wait(db):
+        networks.confirmed(db, session_id, network)
+    db.commit()
+    return {"status": "ok"}
+
+
+def _network_code_refused(db: Session, session_id: str, subject: str, family: str | None, network: str,
+                          came_from: str, backend: str, detail: str | None) -> NoReturn:
+    """A wrong code from `network`: counted for it (one at a time - the
+    admin's lock); the networks.TRIES-th ends the session, and - only when
+    THIS request ended it - PhishAwareness is told why, after the commit.
+    When it cannot be told, its session ends on its own and nobody is told
+    (logged) - as for a different browser (N77)."""
+    with short_wait(db):
+        sessions.lock_subject(db, sessions.ADMIN, subject)
+        misses = networks.missed(db, session_id, network)
+        ended = misses >= networks.TRIES and sessions.revoke(db, session_id, sessions.NETWORK_CODE_FAILED)
+    db.commit()                              # a counted miss stays counted
+    if not ended:
+        raise StepRefused(403, detail or two_step.WRONG_CODE, "wrong_code") from None
+    try:
+        pa.portal_logout(came_from, backend, settings.PA_VERIFY_TLS, why=sessions.NETWORK_CODE_FAILED,
+                         browser=family, network=network)
+    except pa.PAError as exc:
+        log.warning("admin session %s ended after wrong codes from a new network - PhishAwareness could "
+                    "not be told (%s), so nobody was told; its session there ends on its own",
+                    session_id, pa.describe(exc))
+    raise SessionEnded(sessions.NETWORK_CODE_FAILED) from None
 
 
 # --- overview -----------------------------------------------------------

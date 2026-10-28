@@ -662,12 +662,18 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
 
 
 def _admin(request: Request, db: Session, *, touch: bool, recheck: bool = True,
-           stay: bool = False, force: bool = False) -> tuple[m.PortalSession, dict]:
+           stay: bool = False, force: bool = False, network: bool = True) -> tuple[m.PortalSession, dict]:
     """(session, who the admin is). Who is taken right after the check, before
     the activity write: a write the busy database refuses rolls the request's
     database session back, which would forget the check's fresh answer.
-    `force`: PhishAwareness is asked now, whenever it was last asked."""
+    `force`: PhishAwareness is asked now, whenever it was last asked. From a
+    network the session has not used it waits for the admin's code (Phase
+    7a, N19 - require_known_network, unless `network` is False: the request
+    that brings that code) - before PhishAwareness is asked about the
+    session and before the activity write: a paused request does nothing."""
     row = _session(request, db, sessions.ADMIN)
+    if network:
+        require_known_network(request, db, row)
     if recheck:
         _recheck(db, row, force=stay or force)
     who = admin_view(row)
@@ -703,6 +709,14 @@ def staying_admin(request: Request, db: Session = Depends(get_db)
     (session, who) - who as that check said, taken before the activity
     write, as for current_admin (review PY-L4)."""
     return _admin(request, db, touch=True, stay=True)
+
+
+def confirming_admin(request: Request, db: Session = Depends(get_db)) -> m.PortalSession:
+    """The administrator's session for the request that brings their code for
+    a network the session has not used (N19): every check but that one; no
+    activity, and PhishAwareness is not asked about the session (the code's
+    own check there answers for it)."""
+    return _admin(request, db, touch=False, recheck=False, network=False)[0]
 
 
 _ORG_ADMIN_ROLES = ("super_admin", "org_admin")

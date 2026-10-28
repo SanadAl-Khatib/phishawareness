@@ -162,3 +162,21 @@ def test_outside_the_per_address_budget(portal, tid, monkeypatch):
         assert [_ask(portal, h, "000000").status_code for _ in range(5)] == [403] * 5
     finally:
         ratelimit._reset()
+
+
+def test_going_on_from_a_new_network_is_asked_for_too(portal, tid):
+    """N19 for the portal's administrators (Phase 7a): before the portal lets its
+    admin's session go on from a network it had not used, the admin's own code -
+    on the record as what it was for (no employee)."""
+    admin, h = _admin_session(portal, tid)
+    r = _ask(portal, h, "000000", at="network", employee=None)
+    assert (r.status_code, r.json()["code"]) == (403, "wrong_code")
+    assert _refused(admin) == [{"at": "portal_network", "employee": None}]
+    ok = _ask(portal, h, code_for(admin["totp_secret"]), at="network", employee=None)
+    assert ok.status_code == 200 and ok.json() == {"status": "ok"}
+
+
+def test_a_lock_while_going_on_from_a_new_network_says_so():
+    from app.accounts import sign_in_watch
+    words = "going on with a sign-in to the portal's admin pages from a new network"
+    assert sign_in_watch._at_words("portal_network") == words

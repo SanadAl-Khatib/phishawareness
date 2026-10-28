@@ -142,3 +142,50 @@ def test_a_console_session_is_not_ended_here(tid, clock):
                                                    stage=m.SessionStage.active).one()
         assert console.revoked_at is None
     assert _events(people["admin"]) == []
+
+
+# --- N19 for the portal's administrators (Phase 7a, chat 34) ------------------------------------------
+NEW_NETWORK = {"why": "network_code_failed", "browser": "Firefox on Windows", "network": "192.0.2.0/24"}
+
+
+def test_wrong_codes_on_a_new_network_end_it_with_that_reason_and_tell(tid, clock):
+    """The portal paused its admin's session on a network it had not used, and the
+    admin's code typed there was wrong too often: it ends with that reason here too,
+    and the admin and their administrators are told (high risk)."""
+    people = _org(tid)
+    admin = people["admin"]
+    token = _portal(admin, clock, tid=tid).json()["session_token"]
+    r = _logout(token, NEW_NETWORK)
+    assert (r.status_code, r.json()) == (200, {"status": "logged_out"})
+    row = _row(admin)
+    assert row.revoked_reason == "network_code_failed"
+    assert _events(admin) == [("network_code_failed", "portal_admin", True, True)]      # mailed, listed
+    with base.SessionLocal() as s:
+        event = s.query(m.SignInEvent).filter_by(user_id=admin["id"]).one()
+        assert (event.ua_family, event.ip_prefix, event.session_id) == (
+            "Firefox on Windows", "192.0.2.0/24", row.id)
+        assert event.detail == {"signed_in_from": row.ip_prefix}
+    assert _subjects(admin["email"])[-1] == NOTICE + sign_in_watch.NETWORK_CODES
+    assert "the portal's admin pages" in _bodies(admin["email"])[-1]
+    assert _subjects(people["admin2"]["email"]) == [ALERT + sign_in_watch.NETWORK_CODES_ADMIN]
+    assert _subjects(people["boss"]["email"]) == [ALERT + sign_in_watch.NETWORK_CODES_ADMIN]
+    for nobody in ("gone", "invited", "foreign", "old_boss", "operator"):
+        assert _subjects(people[nobody]["email"]) == []
+
+
+def test_wrong_codes_on_a_new_network_are_told_once(tid, clock):
+    people = _org(tid)
+    token = _portal(people["admin"], clock, tid=tid).json()["session_token"]
+    assert _logout(token, NEW_NETWORK).status_code == 200
+    assert _logout(token, NEW_NETWORK).json() == {"status": "logged_out"}
+    assert _logout(token, {"why": "different_browser"}).json() == {"status": "logged_out"}
+    assert _events(people["admin"]) == [("network_code_failed", "portal_admin", True, True)]
+    assert _subjects(people["admin2"]["email"]) == [ALERT + sign_in_watch.NETWORK_CODES_ADMIN]
+
+
+def test_the_second_reason_keeps_the_limits(tid, clock):
+    people = _org(tid)
+    token = _portal(people["admin"], clock, tid=tid).json()["session_token"]
+    for body in ({**NEW_NETWORK, "browser": "x" * 61}, {**NEW_NETWORK, "network": "x" * 51}):
+        assert _logout(token, body).status_code == 422, body
+    assert _row(people["admin"]).revoked_at is None

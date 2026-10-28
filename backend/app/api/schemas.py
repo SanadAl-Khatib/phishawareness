@@ -684,18 +684,20 @@ class CancelledOut(BaseModel):
 class PortalStepUpIn(CodeIn):
     """What the portal asks before its administrator changes an employee's
     two-step sign-in (Phase 6c) or the portal's PhishAwareness connection
-    (P10): the admin's own code, what it is for, and whose account it
-    concerns - as the portal names it, for the record."""
-    at: Literal["reset_two_step", "connection"]
+    (P10), or before the admin's portal session goes on from a network it
+    had not used (Phase 7a, N19): the admin's own code, what it is for, and
+    whose account it concerns - as the portal names it, for the record."""
+    at: Literal["reset_two_step", "connection", "network"]
     employee: str | None = Field(default=None, max_length=200)
 
 
 class PortalLogoutIn(BaseModel):
-    """Why the portal ended its administrator's session (Phase 7a, N6 (i) -
-    the portal checks its admins' browsers): it saw the session used from
-    another browser - that browser and its network, as the portal names
-    them (a browser family, a /24 or /48)."""
-    why: Literal["different_browser"]
+    """Why the portal ended its administrator's session (Phase 7a - the
+    portal checks its admins' browsers and networks): it saw the session used
+    from another browser (N6 (i)), or the admin's code was wrong too often on
+    a network the session had not used (N19) - that browser and network, as
+    the portal names them (a browser family, a /24 or /48)."""
+    why: Literal["different_browser", "network_code_failed"]
     browser: str | None = Field(default=None, max_length=60)
     network: str | None = Field(default=None, max_length=50)
 
