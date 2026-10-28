@@ -14,7 +14,10 @@ turn it off). A failed run is logged and the next one comes.
   the log says so at most once a FAILURE_LOG_EVERY per kind of failure (a run
   every five minutes would say it 288 times a day), with how many it left out;
   once it works again, the next failure is news at once.
-* The delayed emails (deliver), at every run, first: the sign-in watch's
+* The wrong passwords noted since the last run (accounts/wrong_passwords.write,
+  Q5), at every run, first: one row per employee and minute; heavy guessing
+  goes on the administrators' review list. A busy database keeps them.
+* The delayed emails (deliver), at every run, next: the sign-in watch's
   events that came due (sign_in_watch.DELAY after a sign-in stopped part-way -
   N7 - or a session paused on a new network - N19) - each claimed by an UPDATE
   first, so of several processes exactly one tells it; what still_news says
@@ -44,7 +47,7 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from app import models as m
 from app import pa_client as pa
 from app import sessions, two_step
-from app.accounts import sign_in_watch
+from app.accounts import sign_in_watch, wrong_passwords
 from app.config import settings
 from app.db import SessionLocal
 from app.timeutil import as_utc
@@ -291,6 +294,11 @@ class Job:
 
     def run_once(self, now: datetime | None = None) -> None:
         now = now or _now()
+        try:
+            wrong_passwords.write(now)
+        except OperationalError as exc:
+            log.warning("upkeep: the wrong passwords noted wait for the next run - the database was "
+                        "busy (%s)", type(exc).__name__)
         try:
             deliver(now)
         except OperationalError as exc:

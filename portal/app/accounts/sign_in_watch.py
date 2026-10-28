@@ -74,6 +74,7 @@ DEVICE_FORGOTTEN_KIND = "device_forgotten"   # the employee forgot a device (the
 WASNT_ME_KIND = "wasnt_me"               # the employee said a sign-in wasn't them (N9, Q3)
 WRONG_PASSWORD_KIND = "wrong_password"   # wrong passwords typed for the account, per minute (Q5)
 UNFINISHED_KIND = "unfinished"           # the password was right, the second step still to come - told later
+HEAVY_GUESSING_KIND = "heavy_guessing"   # many wrong passwords on the account in an hour - listed (Q5)
 # what the organisation's administrators hear of too, through PhishAwareness (Q2) -
 # exactly the kinds its alert endpoint takes (N12; a test reads them from its source)
 HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, NETWORK_CODES_KIND, WASNT_ME_KIND})

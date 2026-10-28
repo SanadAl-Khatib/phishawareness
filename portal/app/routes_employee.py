@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app import models as m
 from app import remediation as rem
 from app import sessions, two_step
-from app.accounts import mfa, networks, qr, sign_in_watch, signup, totp
+from app.accounts import mfa, networks, qr, sign_in_watch, signup, totp, wrong_passwords
 from app.accounts.passwords import MAX_LENGTH, normalise
 from app.config import settings
 from app.db import get_db
@@ -183,6 +183,11 @@ def login(body: LoginIn, request: Request, response: Response,
     typed = body.password if len(body.password) <= 4 * MAX_LENGTH else ""
     given = typed if old else normalise(typed)
     if not verify_password(given, stored) or not usable or not typed:
+        if typed and user is not None and not old and user.status != m.STATUS_DEPARTED:
+            # memory only - no write, no wait: the answer and its time stay the
+            # same (Phase 7a, Q5: the upkeep job writes it for the Security page)
+            wrong_passwords.note(user.id, family=sessions.ua_family(request.headers.get("user-agent")),
+                                 network=sessions.ip_prefix(client_ip(request)))
         raise HTTPException(401, "incorrect email or password")
     if user.status == m.STATUS_DEPARTED:
         raise HTTPException(403, "this account is closed")

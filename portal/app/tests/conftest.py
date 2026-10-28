@@ -215,6 +215,14 @@ def client():
 
 
 @pytest.fixture(autouse=True)
+def _no_wrong_passwords_waiting():
+    """The wrong passwords an earlier test's sign-ins noted (memory only,
+    Phase 7a Q5) are not this test's."""
+    from app.accounts import wrong_passwords
+    wrong_passwords.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_dns(monkeypatch):
     """No real DNS lookups in tests: every name resolves to one public
     address; a test that needs another answer sets it."""
