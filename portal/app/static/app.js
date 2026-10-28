@@ -2207,16 +2207,16 @@ const Adm = (() => {
     d.innerHTML = `<h2 id="review-h">Mark as reviewed?</h2>
       <p id="review-p">${App.esc(aboutOf(e))} - ${App.esc(e.account)}, ${App.esc(App.when(e.at))}.</p>
       <form data-n="${NONCE}" data-submit="Adm.doReview" novalidate>
-        <label for="rn">Note (optional)</label>
-        <textarea id="rn" rows="3" maxlength="500" aria-describedby="rn-hint"></textarea>
-        <p class="small muted" id="rn-hint">What you found - for example, that you asked them and it was them. Up to 500 characters; the other administrators see it.</p>
+        <label for="review-note">Note (optional)</label>
+        <textarea id="review-note" rows="3" maxlength="500" aria-describedby="review-note-hint"></textarea>
+        <p class="small muted" id="review-note-hint">What you found - for example, that you asked them and it was them. Up to 500 characters; the other administrators see it.</p>
         <p class="small muted" id="review-status" role="status"></p>
         <p class="small" id="review-err" role="alert" tabindex="-1"></p>
         <div class="row"><button type="submit" class="primary">Mark reviewed</button>
         <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeReview">Cancel</button></div>
       </form>`;
     markFrom=document.activeElement;
-    App.modal(d); $id('rn').focus();
+    App.modal(d); $id('review-note').focus();
   }
   function closeReview(){
     if(markBusy){ App.say(REVIEW_WAIT); return; }
@@ -2230,7 +2230,7 @@ const Adm = (() => {
   // list's heading) and what happened is said. Any other refusal is said in
   // the dialog, the focus goes to it and the note stays.
   async function doReview(){
-    const e=marking, note=$id('rn').value.trim();
+    const e=marking, note=$id('review-note').value.trim();
     if(!e || markBusy) return;
     markBusy=true;
     App.say('Marking...');                // the dialog's own status line

@@ -64,7 +64,7 @@ async function activityPage(routes = {}) {
   await tap("Activity");
 }
 function sendNote(text) {
-  const note = document.getElementById("rn");
+  const note = document.getElementById("review-note");
   note.value = text;
   note.form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
   return wait(200);
@@ -149,8 +149,8 @@ describe("marking an entry reviewed", () => {
     expect(document.getElementById("review-h").textContent).toBe("Mark as reviewed?");
     expect(document.getElementById("review-p").textContent)
       .toBe(`Signed in with a device cookie copied from another browser - ann@example.test, ${NOW}.`);
-    expect(document.activeElement).toBe(document.getElementById("rn"));
-    expect(document.getElementById("rn").getAttribute("maxlength")).toBe("500");
+    expect(document.activeElement).toBe(document.getElementById("review-note"));
+    expect(document.getElementById("review-note").getAttribute("maxlength")).toBe("500");
     await sendNote("  Asked her - it was her.  ");
     expect(server.sent(MARK("e1"))).toHaveLength(1);
     expect(server.sent(MARK("e1"))[0].json()).toEqual({ note: "Asked her - it was her." });
@@ -185,7 +185,7 @@ describe("marking an entry reviewed", () => {
     expect(dlg().open).toBe(true);
     expect(region("review-err")).toBe("The portal is busy - try again in a moment.");
     expect(document.activeElement).toBe(document.getElementById("review-err"));
-    expect(document.getElementById("rn").value).toBe("It was her.");
+    expect(document.getElementById("review-note").value).toBe("It was her.");
   });
 
   test("Cancel and Escape close it, and the focus comes back to the entry's button", async () => {
