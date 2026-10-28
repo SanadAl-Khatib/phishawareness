@@ -83,8 +83,9 @@ describe("the page", () => {
   test("the dashboard's pages are buttons - the one shown is marked", async () => {
     await section();
     const tabs = [...document.querySelectorAll("#view .tabs button")];
-    expect(tabs.map((b) => b.textContent.trim())).toEqual(["My training", "Policies", "History", "Two-step sign-in"]);
-    expect(tabs.map((b) => b.getAttribute("aria-current"))).toEqual([null, null, null, "page"]);
+    expect(tabs.map((b) => b.textContent.trim()))
+      .toEqual(["My training", "Policies", "History", "Two-step sign-in", "Security"]);       // Security: Phase 7a
+    expect(tabs.map((b) => b.getAttribute("aria-current"))).toEqual([null, null, null, "page", null]);
     expect(tabs.every((b) => b.type === "button")).toBe(true);
     // the button pressed went with the old page: the focus is on the one now marked
     expect(document.activeElement).toBe(tabs[3]);

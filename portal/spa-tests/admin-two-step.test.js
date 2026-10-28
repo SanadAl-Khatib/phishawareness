@@ -57,7 +57,9 @@ function submitReset(value) {
 async function signedIn(admin = BOSS, routes = {}) {
   server = portalServer({ [ADM_SESSION]: session(admin), "GET /api/portal/admin/overview": OVERVIEW,
                           [LIST]: { body: [ANN, { ...ANN, id: "e2", email: "bo@example.test", two_step: false }] },
-                          [DETAIL]: { body: ANN }, "GET /api/portal/admin/modules": { body: [] }, ...routes });
+                          [DETAIL]: { body: ANN }, "GET /api/portal/admin/modules": { body: [] },
+                          // the Activity page's review list (Phase 7a) - its own tests: activity-review.test.js
+                          "GET /api/portal/admin/activity/review": { body: { entries: [] } }, ...routes });
   page = loadPortal();
   page.App.boot();
   page.App.enter("admin");

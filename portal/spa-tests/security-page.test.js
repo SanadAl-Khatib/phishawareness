@@ -1,0 +1,254 @@
+// An employee's own Security page (Phase 7a, N17 - the console's Security
+// panel for the portal; portal/app/routes_security.py): what signed in to the
+// account in the last 90 days, from where and what the sign-in watch noticed -
+// End for a sign-in waiting for its code, Forget for a device, and "This wasn't
+// me". Nothing asks for a code (N11). The server's words go in as text only.
+import {
+  employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
+} from "./harness.js";
+
+const T0 = Date.parse("2026-10-28T09:00:00Z");
+const EMP_SESSION = "GET /api/portal/auth/session";
+const PAGE = "GET /api/portal/security";
+const END = (id) => `POST /api/portal/security/sessions/${id}/end`;
+const FORGET = (id) => `POST /api/portal/security/devices/${id}/forget`;
+const WASNT_ME = "POST /api/portal/security/wasnt-me";
+const AT = "2026-10-28T08:15:00+00:00";
+const EARLY = "2026-09-02T07:05:00+00:00";
+const HERE = { id: "s1", this_one: true, browser: "Firefox", network: "203.0.113.0/24", signed_in_at: AT,
+               last_seen_at: AT };
+const FULL = {
+  sessions: [HERE],
+  unfinished: [{ id: "s2", browser: null, network: null, started_at: AT }],
+  devices: [{ id: "d1", browser: "Firefox", network: "203.0.113.0/24", first_seen_at: EARLY, last_seen_at: AT }],
+  sign_ins: [{ browser: "Firefox", network: "203.0.113.0/24", at: AT, ended: null },
+             { browser: "Chrome", network: null, at: EARLY, ended: "idle" }],
+  events: [{ kind: "new_device", browser: "Firefox", network: "203.0.113.0/24", at: AT, count: 1 },
+           { kind: "heavy_guessing", browser: null, network: "192.0.2.0/24", at: EARLY, count: 23 }],
+  wrong_passwords: [{ browser: "curl", network: "192.0.2.0/24", at: AT, count: 7 },
+                    { browser: null, network: null, at: EARLY, count: 1 }],
+};
+const EMPTY = { sessions: [HERE], unfinished: [], devices: [], sign_ins: [], events: [], wrong_passwords: [] };
+const NOW = "28 October 2026 at 08:15";
+const THEN = "2 September 2026 at 07:05";
+const REPORTED_HERE = "You said a sign-in wasn't you, so every sign-in to your account has ended - this one too. "
+  + "Check your email for the link to choose a new password; it works for 1 hour. Then sign in with your new "
+  + "password and your authenticator app.";
+let server, page;
+
+const TZ = process.env.TZ;
+beforeEach(() => {
+  process.env.TZ = "UTC";
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+});
+afterEach(() => {
+  expect(server.unexpected).toEqual([]);
+  unloadPortal();
+  vi.useRealTimers();
+  process.env.TZ = TZ;
+});
+
+const button = (text, root = document.getElementById("view")) => [...root.querySelectorAll("button")]
+  .find((b) => b.textContent.trim() === text);
+async function tap(text, root) {
+  const b = button(text, root);
+  if (!b) throw new Error(`no button "${text}"`);
+  b.focus();
+  b.click();
+  await wait(200);
+}
+const section = (title) => [...document.querySelectorAll("#empbody section")]
+  .find((s) => s.querySelector("h4").textContent === title);
+const items = (title) => [...section(title).querySelectorAll("li")].map((li) => li.textContent.replace(/\s+/g, " ").trim());
+// Signed in, on the dashboard; then its Security page.
+async function securityPage(routes = {}) {
+  server = portalServer({ [EMP_SESSION]: session(), ...employeePages(), [PAGE]: { body: FULL }, ...routes });
+  page = loadPortal();
+  page.App.boot();
+  page.App.enter("employee");
+  await wait(200);
+  await tap("Security");
+}
+
+describe("the page", () => {
+  test("is a page of the dashboard - the one shown is marked", async () => {
+    await securityPage();
+    const tabs = [...document.querySelectorAll("#view .tabs button")];
+    expect(tabs.map((b) => b.textContent.trim()))
+      .toEqual(["My training", "Policies", "History", "Two-step sign-in", "Security"]);
+    expect(tabs[4].getAttribute("aria-current")).toBe("page");
+    expect(document.activeElement).toBe(tabs[4]);
+    expect(document.querySelector("#empbody h3").textContent).toBe("Security");
+    expect(document.title).toBe("Security - Awareness & Remediation Portal");
+  });
+
+  test("lists what signed in to the account, from where, and what was noticed", async () => {
+    await securityPage();
+    expect(items("Signed in now")).toEqual([`This sign-in Firefox, network 203.0.113.0/24. Signed in ${NOW}, `
+      + `last used ${NOW}.`]);
+    expect(items("Waiting for a code")).toEqual([`Waiting for the code Unknown browser, unknown network. `
+      + `Password typed ${NOW}. End`]);
+    expect(items("Devices")).toEqual([`Firefox Last seen ${NOW}, network 203.0.113.0/24. First seen ${THEN}. Forget`]);
+    expect(items("Sign-ins")).toEqual([`${NOW} Firefox, network 203.0.113.0/24. Still signed in.`,
+                                       `${THEN} Chrome, unknown network. Ended after a while without activity.`]);
+    expect(items("What was noticed")).toEqual([`Signed in from a new device Firefox, network 203.0.113.0/24. ${NOW}.`,
+      `Many wrong passwords within an hour (23 times) Unknown browser, network 192.0.2.0/24. ${THEN}.`]);
+    expect(items("Wrong passwords")).toEqual([`7 wrong passwords From curl, network 192.0.2.0/24. ${NOW}.`,
+                                              `1 wrong password From unknown browser, unknown network. ${THEN}.`]);
+    const end = button("End");
+    expect(document.getElementById(end.getAttribute("aria-describedby")).textContent)
+      .toContain("Waiting for the code");
+  });
+
+  test("an empty list says so", async () => {
+    await securityPage({ [PAGE]: { body: EMPTY } });
+    expect(section("Waiting for a code").textContent).toContain("No sign-in is waiting for a code.");
+    expect(section("Devices").textContent).toContain("No devices in the last 90 days.");
+    expect(section("Sign-ins").textContent).toContain("No sign-ins in the last 90 days.");
+    expect(section("What was noticed").textContent).toContain("Nothing was noticed in the last 90 days.");
+    expect(section("Wrong passwords").textContent).toContain("No wrong passwords in the last 90 days.");
+  });
+
+  test("what the server sends is shown as text - never as markup", async () => {
+    const evil = "<img src=x onerror=alert(1)>";
+    await securityPage({ [PAGE]: { body: { ...EMPTY, devices: [{ id: "d1", browser: evil, network: evil,
+                                                                   first_seen_at: EARLY, last_seen_at: AT }] } } });
+    expect(document.querySelector("#empbody img")).toBeNull();
+    expect(items("Devices")[0]).toContain(evil);
+  });
+
+  test("a page that cannot load says why - and Try again asks again", async () => {
+    await securityPage({ [PAGE]: [{ status: 503, body: { detail: "The server is busy - try again in a moment." } },
+                                  { body: FULL }] });
+    expect(region("oops")).toBe("Could not load your sign-ins: The server is busy - try again in a moment.");
+    await tap("Try again");
+    expect(document.activeElement).toBe(document.getElementById("sec-title"));
+    expect(items("Devices")).toHaveLength(1);
+    expect(server.sent(PAGE)).toHaveLength(2);
+  });
+
+  const withEvent = (kind) => ({ body: { ...EMPTY, events: [{ kind, browser: "Firefox", network: null, at: AT,
+                                                               count: 1 }] } });
+  test.each([
+    ["new_device", "Signed in from a new device"],
+    ["new_network", "Signed in from a new network"],
+    ["copied_device", "Signed in with a device cookie copied from another browser"],
+    ["tries_used_up", "Your password was typed, then too many wrong codes"],
+    ["code_lock", "Code checks were locked after too many wrong codes"],
+    ["different_browser", "A sign-in was used from another browser and was ended"],
+    ["network_code_failed", "Wrong codes were typed from a new network - the sign-in was ended"],
+    ["wasnt_me", "You said a sign-in wasn't you"],
+    ["device_forgotten", "A device was forgotten"],
+    ["unfinished", "Your password was typed - then the sign-in stopped"],
+    ["network_paused", "Your sign-in was asked for the code on a new network"],
+    ["heavy_guessing", "Many wrong passwords within an hour"],
+    ["a_kind_from_a_later_version", "Something about your sign-ins was noticed"],
+  ])("the event %s reads as words", async (kind, words) => {
+    await securityPage({ [PAGE]: withEvent(kind) });
+    expect(items("What was noticed")).toEqual([`${words} Firefox, unknown network. ${NOW}.`]);
+  });
+
+  const endedBy = (ended) => ({ body: { ...EMPTY, sign_ins: [{ browser: "Firefox", network: null, at: AT, ended }] } });
+  test.each([
+    ["signed_out", "Signed out."],
+    ["expired", "Ended - a sign-in lasts a limited time."],
+    ["signed_in_elsewhere", "Ended by a newer sign-in."],
+    ["password_changed", "Ended - the password was changed."],
+    ["access_changed", "Ended - the account's access was changed."],
+    ["removed", "Ended - the account was closed."],
+    ["two_step_required", "Ended - two-step sign-in became required."],
+    ["different_browser", "Ended - it was used from another browser."],
+    ["reported", "Ended - you said a sign-in wasn't you."],
+    ["ended_by_owner", "Ended from this page."],
+    ["network_code_failed", "Ended - wrong codes from a new network."],
+    ["a_reason_from_later", "Ended."],
+  ])("a sign-in that ended %s says so", async (ended, words) => {
+    await securityPage({ [PAGE]: endedBy(ended) });
+    expect(items("Sign-ins")).toEqual([`${NOW} Firefox, unknown network. ${words}`]);
+  });
+});
+
+describe("End and Forget", () => {
+  test("End ends a sign-in waiting for its code: said, listed again, the focus on the page's heading", async () => {
+    await securityPage({ [PAGE]: [{ body: FULL }, { body: { ...FULL, unfinished: [] } }],
+                         [END("s2")]: { body: { status: "ended" } } });
+    await tap("End");
+    expect(server.sent(END("s2"))).toHaveLength(1);
+    expect(server.sent(END("s2"))[0].headers["X-CSRF-Token"]).toBe("csrf-emp");
+    expect(region("say")).toBe("That sign-in has ended.");
+    expect(items("Waiting for a code")).toEqual([]);
+    expect(document.activeElement).toBe(document.getElementById("sec-title"));
+  });
+
+  test("one that ended meanwhile: the server's sentence, and the lists again", async () => {
+    const GONE = "No such sign-in or device of yours is still there.";
+    await securityPage({ [PAGE]: [{ body: FULL }, { body: { ...FULL, unfinished: [] } }],
+                         [END("s2")]: { status: 404, body: { detail: GONE } } });
+    await tap("End");
+    expect(region("oops")).toBe(GONE);
+    expect(server.sent(PAGE)).toHaveLength(2);
+    expect(items("Waiting for a code")).toEqual([]);
+    expect(document.activeElement).toBe(document.getElementById("sec-title"));
+  });
+
+  test("Forget forgets a device and says what that means", async () => {
+    await securityPage({ [PAGE]: [{ body: FULL }, { body: { ...FULL, devices: [] } }],
+                         [FORGET("d1")]: { body: { status: "forgotten" } } });
+    await tap("Forget");
+    expect(server.sent(FORGET("d1"))).toHaveLength(1);
+    expect(region("say")).toBe("That device is forgotten. Its next sign-in counts as a new device.");
+    expect(items("Devices")).toEqual([]);
+  });
+});
+
+describe("This wasn't me", () => {
+  const POINTS = [
+    "Every sign-in to your account ends - this one too.",
+    "Your password stops working. A link to choose a new one goes to your email address - it works for 1 hour.",
+    "Your unused recovery codes are cancelled.",
+    "Every device is forgotten.",
+    "Your administrators are told.",
+  ];
+  const dlg = () => document.getElementById("wasnt-dlg");
+
+  test("a dialog says plainly what happens; Cancel and Escape close it, the focus comes back", async () => {
+    await securityPage();
+    await tap("This wasn't me");
+    expect(dlg().open).toBe(true);
+    expect(document.getElementById("wasnt-h").textContent).toBe("Report a sign-in that wasn't you?");
+    expect([...dlg().querySelectorAll("li")].map((li) => li.textContent)).toEqual(POINTS);
+    expect(dlg().textContent).toContain("Your authenticator app keeps working. Without it, an administrator must "
+      + "reset your two-step sign-in before you can sign in again.");
+    expect(document.activeElement).toBe(button("Cancel", dlg()));      // not the button that cannot be undone
+    await tap("Cancel", dlg());
+    expect(dlg().open).toBe(false);
+    expect(document.activeElement).toBe(button("This wasn't me"));
+    await tap("This wasn't me");
+    pressEscape();
+    expect(dlg().open).toBe(false);
+    expect(document.activeElement).toBe(button("This wasn't me"));
+    expect(server.sent(WASNT_ME)).toHaveLength(0);
+  });
+
+  test("Yes: the employee is signed out, and the screen says what happened in the portal's own words", async () => {
+    await securityPage({ [WASNT_ME]: { body: { status: "reported" } },
+                         "POST /api/portal/auth/logout": { status: 204 } });
+    await tap("This wasn't me");
+    await tap("Yes, it wasn't me", dlg());
+    expect(server.sent(WASNT_ME)).toHaveLength(1);
+    expect(server.sent(WASNT_ME)[0].headers["X-CSRF-Token"]).toBe("csrf-emp");
+    expect(dlg().open).toBe(false);
+    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
+    expect(document.querySelector("#view p").textContent).toBe(REPORTED_HERE);
+  });
+
+  test("a refusal stays in the dialog and the focus goes to it", async () => {
+    await securityPage({ [WASNT_ME]: { status: 503, body: { detail: "The server is busy - try again in a moment." } } });
+    await tap("This wasn't me");
+    await tap("Yes, it wasn't me", dlg());
+    expect(dlg().open).toBe(true);
+    expect(region("wasnt-err")).toBe("The server is busy - try again in a moment.");
+    expect(document.activeElement).toBe(document.getElementById("wasnt-err"));
+  });
+});

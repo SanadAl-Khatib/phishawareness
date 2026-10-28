@@ -171,3 +171,17 @@ ul.codes{list-style:none;padding:0;margin:12px 0;display:grid;grid-template-colu
 #reset-dlg h2,#reset-dlg p{overflow-wrap:anywhere}
 /* the same for an address in the sign-in's lines and the Activity list */
 .addr{overflow-wrap:anywhere}
+/* Phase 7a: the code to go on, the Security page, "This wasn't me" and the
+   review list - dialogs never wider than the screen; a row's words break
+   anywhere and its button wraps under them at 320 px (1.4.10) */
+#confirm-dlg,#wasnt-dlg,#review-dlg{max-width:min(480px,calc(100% - 2em))}
+#confirm-dlg h2,#confirm-dlg p,#wasnt-dlg h2,#wasnt-dlg p,#wasnt-dlg li,#review-dlg h2,#review-dlg p{overflow-wrap:anywhere}
+#confirm-err,#wasnt-err,#review-err{color:var(--bad)}
+#confirm-err:empty,#wasnt-err:empty,#review-err:empty,#confirm-status:empty,#wasnt-status:empty,#review-status:empty{margin:0}
+.sec-report{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 8px}
+.sec-report p{margin:0;flex:1 1 220px}
+ul.sec-list{list-style:none;padding:0;margin:6px 0 14px}
+.sec-item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:9px 0;border-bottom:1px solid var(--line)}
+.sec-what{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
+.sec-what>span{display:block}
+.sec-what>span.badge{display:inline-block;margin-left:4px}

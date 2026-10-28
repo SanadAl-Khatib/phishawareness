@@ -1,0 +1,202 @@
+// The administrators' review of what the sign-in watch noticed about
+// employees' accounts (Phase 7a, N20 - the console's "To review" list for the
+// portal): on the Activity page, the entries that wait for review - and the
+// reviewed ones, with who, when and the note. Marking one reviewed takes an
+// optional note. Organisation administrators only (the Activity page's rule).
+import { loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait } from "./harness.js";
+
+const T0 = Date.parse("2026-10-28T09:00:00Z");
+const ADM_SESSION = "GET /api/portal/admin/auth/session";
+const ACTIVITY = "GET /api/portal/admin/activity";
+const REVIEW = "GET /api/portal/admin/activity/review";
+const MARK = (id) => `POST /api/portal/admin/activity/review/${id}/reviewed`;
+const OVERVIEW = { body: { by_status: {}, employees: 0, modules: 0, flagged: [], recent_tickets: [],
+                           pending_escalations: [] } };
+const ADMIN = { id: "pa-1", email: "boss@acme.test", role: "org_admin", tenant_id: "t1" };
+const AT = "2026-10-28T08:15:00+00:00";
+const LATER = "2026-10-28T08:40:00+00:00";
+const NOW = "28 October 2026 at 08:15";
+const entry = (id, extra = {}) => ({ id, account: "ann@example.test", kind: "copied_device", high: true,
+                                     browser: "Firefox", network: "203.0.113.0/24", at: AT, count: 1,
+                                     reviewed_at: null, reviewed_by: null, note: null, ...extra });
+const ANN = entry("e1");
+const BOB = entry("e2", { account: "bob@example.test", kind: "heavy_guessing", high: false, browser: null,
+                          network: null, count: 23 });
+const entries = (...list) => ({ body: { entries: list } });
+const MARKED = "Marked as reviewed. It is on the Reviewed list now.";
+const GONE = "No such entry waits for your review.";
+const ANN_LINE = `ann@example.test High risk Signed in with a device cookie copied from another browser Firefox, `
+  + `network 203.0.113.0/24. ${NOW}.`;
+let server, page;
+
+const TZ = process.env.TZ;
+beforeEach(() => {
+  process.env.TZ = "UTC";
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+});
+afterEach(() => {
+  expect(server.unexpected).toEqual([]);
+  unloadPortal();
+  vi.useRealTimers();
+  process.env.TZ = TZ;
+});
+
+const button = (text, root = document.getElementById("view")) => [...root.querySelectorAll("button")]
+  .find((b) => b.textContent.trim() === text);
+async function tap(text, root) {
+  const b = button(text, root);
+  if (!b) throw new Error(`no button "${text}"`);
+  b.focus();
+  b.click();
+  await wait(200);
+}
+const items = () => [...document.querySelectorAll("#rv-list li")].map((li) => li.textContent.replace(/\s+/g, " ").trim());
+const dlg = () => document.getElementById("review-dlg");
+// An organisation administrator on the Activity page.
+async function activityPage(routes = {}) {
+  server = portalServer({ [ADM_SESSION]: session(ADMIN), "GET /api/portal/admin/overview": OVERVIEW,
+                          [ACTIVITY]: { body: [] }, [REVIEW]: entries(ANN, BOB), ...routes });
+  page = loadPortal();
+  page.App.boot();
+  page.App.enter("admin");
+  await wait(200);
+  await tap("Activity");
+}
+function sendNote(text) {
+  const note = document.getElementById("rn");
+  note.value = text;
+  note.form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+  return wait(200);
+}
+
+test("the overview says where an administrator's own sign-ins are listed", async () => {
+  server = portalServer({ [ADM_SESSION]: session(ADMIN), "GET /api/portal/admin/overview": OVERVIEW });
+  page = loadPortal();
+  page.App.boot();
+  page.App.enter("admin");
+  await wait(200);
+  expect(document.getElementById("view").textContent).toContain("Your own sign-ins to these pages - the devices "
+    + "and networks your account used - are on your Security page in the PhishAwareness console (Account).");
+});
+
+describe("what waits for review", () => {
+  test("is on the Activity page, above what happened - each entry with Mark reviewed", async () => {
+    await activityPage();
+    expect(document.getElementById("rv-h").textContent).toBe("To review");
+    expect(items()).toEqual([`${ANN_LINE} Mark reviewed`,
+      `bob@example.test Many wrong passwords within an hour (23 times) Unknown browser, unknown network. ${NOW}. `
+      + "Mark reviewed"]);
+    expect(server.sent(REVIEW)[0].query.get("state")).toBe("open");
+    const mark = button("Mark reviewed");
+    expect(document.getElementById(mark.getAttribute("aria-describedby")).textContent.replace(/\s+/g, " ").trim())
+      .toBe(ANN_LINE);
+    expect(button("Waiting for review").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Reviewed").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  test("nothing waiting says so", async () => {
+    await activityPage({ [REVIEW]: entries() });
+    expect(document.getElementById("rv").textContent).toContain("Nothing waits for your review.");
+    expect(items()).toEqual([]);
+  });
+
+  test("the reviewed entries: by whom, when and their note - nothing to press", async () => {
+    const done = entry("e9", { reviewed_at: LATER, reviewed_by: "other@acme.test", note: "Asked her - her laptop." });
+    await activityPage({ [REVIEW]: (request) => (request.query.get("state") === "reviewed"
+      ? entries(done) : entries(ANN)) });
+    await tap("Reviewed");
+    expect(items()).toEqual([`${ANN_LINE} Reviewed by other@acme.test, 28 October 2026 at 08:40. Note: Asked her - `
+      + "her laptop."]);
+    expect(button("Reviewed").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Mark reviewed")).toBeUndefined();
+    expect(server.sent(REVIEW).map((r) => r.query.get("state"))).toEqual(["open", "reviewed"]);
+  });
+
+  test("what the server sends is shown as text - never as markup", async () => {
+    const evil = "<img src=x onerror=alert(1)>";
+    await activityPage({ [REVIEW]: entries(entry("e1", { account: evil, browser: evil, note: evil })) });
+    expect(document.querySelector("#rv img")).toBeNull();
+    expect(items()[0]).toContain(evil);
+  });
+
+  test.each([
+    ["new_device", "Signed in from a new device"],
+    ["new_network", "Signed in from a new network"],
+    ["copied_device", "Signed in with a device cookie copied from another browser"],
+    ["tries_used_up", "The password was typed, then too many wrong codes"],
+    ["code_lock", "Code checks were locked after too many wrong codes"],
+    ["different_browser", "A sign-in was used from another browser and was ended"],
+    ["network_code_failed", "Wrong codes were typed from a new network - the sign-in was ended"],
+    ["wasnt_me", "They said a sign-in wasn't them"],
+    ["device_forgotten", "A device was forgotten"],
+    ["unfinished", "The password was typed - then the sign-in stopped"],
+    ["network_paused", "A sign-in was asked for the code on a new network"],
+    ["heavy_guessing", "Many wrong passwords within an hour"],
+    ["a_kind_from_a_later_version", "Something about the account's sign-ins was noticed"],
+  ])("the entry %s reads as words", async (kind, words) => {
+    await activityPage({ [REVIEW]: entries(entry("k", { kind, high: false })) });
+    expect(items()).toEqual([`ann@example.test ${words} Firefox, network 203.0.113.0/24. ${NOW}. Mark reviewed`]);
+  });
+});
+
+describe("marking an entry reviewed", () => {
+  test("a dialog takes an optional note; done: said, the list again, the focus on its heading", async () => {
+    await activityPage({ [REVIEW]: [entries(ANN, BOB), entries(BOB)], [MARK("e1")]: { body: { status: "reviewed" } } });
+    await tap("Mark reviewed");
+    expect(dlg().open).toBe(true);
+    expect(document.getElementById("review-h").textContent).toBe("Mark as reviewed?");
+    expect(document.getElementById("review-p").textContent)
+      .toBe(`Signed in with a device cookie copied from another browser - ann@example.test, ${NOW}.`);
+    expect(document.activeElement).toBe(document.getElementById("rn"));
+    expect(document.getElementById("rn").getAttribute("maxlength")).toBe("500");
+    await sendNote("  Asked her - it was her.  ");
+    expect(server.sent(MARK("e1"))).toHaveLength(1);
+    expect(server.sent(MARK("e1"))[0].json()).toEqual({ note: "Asked her - it was her." });
+    expect(server.sent(MARK("e1"))[0].headers["X-CSRF-Token"]).toBe("csrf-adm");
+    expect(dlg().open).toBe(false);
+    expect(region("say")).toBe(MARKED);
+    expect(items()).toHaveLength(1);
+    expect(document.activeElement).toBe(document.getElementById("rv-h"));
+  });
+
+  test("without a note, none is sent", async () => {
+    await activityPage({ [MARK("e1")]: { body: { status: "reviewed" } } });
+    await tap("Mark reviewed");
+    await sendNote("   ");
+    expect(server.sent(MARK("e1"))[0].json()).toEqual({});
+  });
+
+  test("one reviewed meanwhile: the dialog goes, the list comes again, the sentence is said", async () => {
+    await activityPage({ [REVIEW]: [entries(ANN, BOB), entries(BOB)], [MARK("e1")]: { status: 404, body: { detail: GONE } } });
+    await tap("Mark reviewed");
+    await sendNote("");
+    expect(dlg().open).toBe(false);
+    expect(region("oops")).toBe(GONE);
+    expect(items()).toHaveLength(1);
+    expect(document.activeElement).toBe(document.getElementById("rv-h"));
+  });
+
+  test("another refusal stays in the dialog, the focus goes to it, and the note stays", async () => {
+    await activityPage({ [MARK("e1")]: { status: 503, body: { detail: "The portal is busy - try again in a moment." } } });
+    await tap("Mark reviewed");
+    await sendNote("It was her.");
+    expect(dlg().open).toBe(true);
+    expect(region("review-err")).toBe("The portal is busy - try again in a moment.");
+    expect(document.activeElement).toBe(document.getElementById("review-err"));
+    expect(document.getElementById("rn").value).toBe("It was her.");
+  });
+
+  test("Cancel and Escape close it, and the focus comes back to the entry's button", async () => {
+    await activityPage();
+    await tap("Mark reviewed");
+    await tap("Cancel", dlg());
+    expect(dlg().open).toBe(false);
+    expect(document.activeElement).toBe(button("Mark reviewed"));
+    await tap("Mark reviewed");
+    pressEscape();
+    expect(dlg().open).toBe(false);
+    expect(document.activeElement).toBe(button("Mark reviewed"));
+    expect(server.sent(MARK("e1"))).toHaveLength(0);
+  });
+});
