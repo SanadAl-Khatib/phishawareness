@@ -466,6 +466,18 @@ export async function wasntMe() {
   if (generation === asked) handleUnauthorized({ code: "reported", detail: REPORTED_HERE, where: null });
 }
 
+// --- the administrators' "To review" list (Phase 7a, N20; backend
+// routes_review.py) - organisation administrators and the super administrator
+// (anyone else: a 403). `state`: "open" (what waits) or "reviewed".
+export async function getReview(state = "open") {
+  const body = await req(`/api/v1/review?state=${state}`);
+  if (!Array.isArray(body?.entries)) throw notProper(200);
+  return body.entries;
+}
+// An entry is reviewed, with what the administrator found if they wrote it
+// (no note: none is sent). A 404 when it is not on the list any more.
+export const markReviewed = (id, note) => req(`/api/v1/review/${id}/reviewed`, post(note ? { note } : {}));
+
 // How long this browser's session lasts: the profile + signed_in_until,
 // idle_until and now (the server's clock). Asking is NOT activity - it never
 // keeps the session alive; keepAlive() does ("Still there?" - Stay signed in).

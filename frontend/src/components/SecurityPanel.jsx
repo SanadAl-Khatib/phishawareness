@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { endSignIn, forgetDevice, getSecurity } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
+import { appOf, browserOf, networkOf, timesOf } from "../signIns.js";
 import { localDateTime } from "../time.js";
 import WasntMe from "./WasntMe.jsx";
 
@@ -14,7 +15,6 @@ import WasntMe from "./WasntMe.jsx";
 // Nothing asks for a code (N11): these only take access away - and an owner
 // whose phone was stolen may have none. `role`: the person's (WasntMe says
 // who is told).
-const APPS = { console: "Console", portal_admin: "Portal admin pages" };
 // the sign-in watch's events (backend models.SignInEventKind) in words
 const NOTICED = {
   new_device: "Signed in from a new device",
@@ -49,10 +49,6 @@ const ENDED = {
 const ENDED_OK = "That sign-in has ended.";
 const FORGOTTEN_OK = "That device is forgotten. Its next sign-in counts as a new device.";
 
-// What the server knows of where a row came from - nothing made up.
-const appOf = (row) => APPS[row.app] || row.app;
-const browserOf = (row, start = false) => row.browser || (start ? "Unknown browser" : "unknown browser");
-const networkOf = (row) => (row.network ? `network ${row.network}` : "unknown network");
 const at = localDateTime;
 
 // One list of the page, with what it shows when there is nothing in it.
@@ -197,7 +193,7 @@ export default function SecurityPanel({ role }) {
             <Section id="sec-noticed" title="What was noticed" rows={page.events}
                      empty="Nothing was noticed in the last 90 days.">
               {page.events.map((row, i) => (
-                <Item key={i} title={`${NOTICED[row.kind] || NOTICED_ELSE}${row.count > 1 ? ` (${row.count} times)` : ""}`}
+                <Item key={i} title={`${NOTICED[row.kind] || NOTICED_ELSE}${timesOf(row)}`}
                       detail={`${appOf(row)}, ${browserOf(row)}, ${networkOf(row)}. ${at(row.at)}.`} />
               ))}
             </Section>

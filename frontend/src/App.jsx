@@ -16,6 +16,7 @@ import Manage from "./components/Manage.jsx";
 import Organisations from "./components/Organisations.jsx";
 import Overview from "./components/Overview.jsx";
 import People from "./components/People.jsx";
+import ReviewList from "./components/ReviewList.jsx";
 import SecurityPanel from "./components/SecurityPanel.jsx";
 import StillThere from "./components/StillThere.jsx";
 import Trends from "./components/Trends.jsx";
@@ -314,8 +315,11 @@ export default function App({ initialLink = null }) {
   // once the list confirms it still exists (a stale id opens nothing).
   const org = isSuper ? (orgs || []).find((o) => o.id === orgId) || null : null;
   const tid = isSuper ? (org ? org.id : null) : session.tenant_id;
-  // "account" is the person's own (their two-step sign-in, their Security page): it needs no organisation
-  const view = tab === "account" ? "account" : tid ? tab : "organisations";
+  // "account" is the person's own (their two-step sign-in, their Security page) and "review" the
+  // administrators' "To review" list (Phase 7a, N20 - the super admin's spans organisations):
+  // neither needs an organisation open
+  const canReview = ["super_admin", "org_admin"].includes(session.role);
+  const view = tab === "account" || (tab === "review" && canReview) ? tab : tid ? tab : "organisations";
   const canRecompute = ["super_admin", "org_admin", "operator"].includes(session.role);
   const canManage = ["super_admin", "org_admin", "operator"].includes(session.role);
 
@@ -396,6 +400,7 @@ export default function App({ initialLink = null }) {
               </>
             )}
             {isSuper && tabButton("organisations", "Organisations")}
+            {canReview && tabButton("review", "To review")}
           </nav>
           <div className="spacer" />
           {isSuper && (
@@ -482,6 +487,7 @@ export default function App({ initialLink = null }) {
           {view === "account" && <TwoStepPanel email={session.email} onHold={setHeld} asked={heldAsks}
                                                titleRef={accountTitle} />}
           {view === "account" && <SecurityPanel role={session.role} />}
+          {view === "review" && <ReviewList key={session.email} role={session.role} />}
           {view === "organisations" && isSuper && (
             <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
                            sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />

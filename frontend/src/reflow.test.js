@@ -39,6 +39,10 @@ test("a form's or a dialog's buttons wrap at 320 px (Phase 7a)", () => {
   expect(rulesFor(".form-actions")).toMatch(/flex-wrap:\s*wrap/);
 });
 
+test("the console's tabs wrap at 320 px - an administrator has five or six (Phase 7a, \"To review\")", () => {
+  expect(rulesFor(".tabs")).toMatch(/flex-wrap:\s*wrap/);
+});
+
 test("a disabled button looks disabled - the danger button too (review FX12)", () => {
   expect(rulesFor(".btn:disabled")).toMatch(/opacity:\s*0?\.6/);
   expect(rulesFor(".btn:disabled")).toMatch(/cursor:\s*not-allowed/);
