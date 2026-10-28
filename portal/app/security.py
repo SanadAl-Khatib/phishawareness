@@ -214,6 +214,8 @@ ENDED_SENTENCES = {
     sessions.NETWORK_CODE_FAILED: "You were signed out because wrong codes were typed for this "
                                   "sign-in from a network it had not used. If that wasn't you, "
                                   "sign in again and look at your account's Security page.",
+    sessions.ENDED_BY_OWNER: "You were signed out because this sign-in was ended from the "
+                             "account's Security page.",
     # not an end - the session waits for the owner's code (Phase 7a, N19)
     sessions.CONFIRM_AGAIN: "This sign-in is being used from a network it has not used before. "
                             "Type the code from your authenticator app to go on.",

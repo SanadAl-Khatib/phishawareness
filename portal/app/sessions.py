@@ -91,6 +91,7 @@ REMOVED = "removed"
 TWO_STEP_REQUIRED = "two_step_required"  # the 6c upgrade ended it once (db.init_db)
 DIFFERENT_BROWSER = "different_browser"  # used from another browser than it signed in with (7a, N6 i)
 NETWORK_CODE_FAILED = "network_code_failed"  # wrong codes typed for it from a network it had not used (N19)
+ENDED_BY_OWNER = "ended_by_owner"        # ended from the account's Security page (7a, N18)
 # not an end - the session waits for the owner's code on a network it has not used (7a, N19)
 CONFIRM_AGAIN = "confirm_again"
 # how an unfinished sign-in ended (6c)
@@ -267,6 +268,26 @@ def find(db: Session, token, kind: str, *, now: datetime | None = None,
     if ran_out:
         raise Ended(ran_out, row)
     return row
+
+
+def why_ended(row: m.PortalSession, now: datetime | None = None) -> str | None:
+    """Why `row` can no longer be used (its revoked reason, or IDLE_OUT /
+    EXPIRED) - None while it can. (The backend's.)"""
+    if row.revoked_at is not None:
+        return row.revoked_reason or SIGNED_OUT
+    return _ran_out(row, now or _now())
+
+
+def live(db: Session, kind: str, subject: str, stages, *,
+         now: datetime | None = None) -> list[m.PortalSession]:
+    """The person's sessions of `kind` in `stages` that can still be used,
+    newest first (the Security page - Phase 7a, N17)."""
+    now = now or _now()
+    rows = db.execute(select(m.PortalSession).where(
+        m.PortalSession.kind == _kind(kind), m.PortalSession.subject == subject,
+        m.PortalSession.stage.in_(tuple(stages)), m.PortalSession.revoked_at.is_(None))
+        .order_by(m.PortalSession.created_at.desc())).scalars()
+    return [row for row in rows if _ran_out(row, now) is None]
 
 
 def where_signed_in(db: Session, ended: m.PortalSession | None) -> dict | None:

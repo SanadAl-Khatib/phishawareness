@@ -65,9 +65,12 @@ LOCK_KIND = "code_lock"                 # wrong codes locked the account's code 
 DIFFERENT_BROWSER_KIND = "different_browser"   # a session used from another browser - it ended (N6 i)
 NETWORK_PAUSED_KIND = "network_paused"   # a session asked for the code on a new network (N19) - told later
 NETWORK_CODES_KIND = "network_code_failed"   # ... and the code was wrong too often there - it ended
+DEVICE_FORGOTTEN_KIND = "device_forgotten"   # the employee forgot a device (the Security page, N40)
+WASNT_ME_KIND = "wasnt_me"               # the employee said a sign-in wasn't them (N9, Q3)
+WRONG_PASSWORD_KIND = "wrong_password"   # wrong passwords typed for the account, per minute (Q5)
 # what the organisation's administrators hear of too, through PhishAwareness (Q2) -
 # exactly the kinds its alert endpoint takes (N12; a test reads them from its source)
-HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, NETWORK_CODES_KIND, "wasnt_me"})
+HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, NETWORK_CODES_KIND, WASNT_ME_KIND})
 DELAY = timedelta(minutes=15)            # a sign-in that stopped part-way: told this long after (N7)
 
 LOOK_BACK = timedelta(days=90)           # a network, a browser "seen before" (N3, N4)
@@ -129,6 +132,7 @@ def signed_in(db: Session, user: m.PortalUser, session: m.PortalSession, *, devi
         kind = NEW_NETWORK_KIND if new_network else None
     else:
         quiet = not before or (not devices.any_for(db, user.id)
+                               and not _devices_forgotten(db, user.id, now)
                                and _seen_from(db, user.id, family, network, session.id, now))
         kind = None if quiet else NEW_DEVICE_KIND
         value = value or devices.new_value()
@@ -168,6 +172,24 @@ def _seen_from(db: Session, user_id: str, family: str | None, network: str | Non
     seen = db.execute(_completed(user_id, exclude, s.ua_family).where(
         s.ip_prefix == network, s.created_at >= now - LOOK_BACK)).scalars()
     return any(sessions.same_browser(earlier, family) for earlier in seen)
+
+
+def _devices_forgotten(db: Session, user_id: str, now: datetime) -> bool:
+    """Were devices of the employee forgotten in the last LOOK_BACK - one by
+    them, or all by "This wasn't me"? Then no first sign-in is quiet: the
+    upgrade day (N3) is for accounts that never had a device yet, and a
+    forgotten browser must be a stranger again (N40)."""
+    e = m.PortalSignInEvent
+    return db.execute(select(e.id).where(e.user_id == user_id,
+                                         e.kind.in_((DEVICE_FORGOTTEN_KIND, WASNT_ME_KIND)),
+                                         e.created_at >= now - LOOK_BACK).limit(1)).first() is not None
+
+
+def device_forgotten(db: Session, user_id: str, device: m.PortalDevice) -> None:
+    """The employee forgot `device` (the Security page): on their list, and
+    the upgrade day's quiet sign-in is over for them (_devices_forgotten)."""
+    _event(db, user_id, DEVICE_FORGOTTEN_KIND, session_id=None, family=device.ua_family,
+           network=device.ip_prefix, now=_now())
 
 
 def _tell(db: Session, user: m.PortalUser, session: m.PortalSession, kind: str, new_network: bool,

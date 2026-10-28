@@ -38,6 +38,7 @@ from app.routes_account import router as account_router
 from app.routes_admin import router as admin_router
 from app.routes_dev import router as dev_router
 from app.routes_employee import router as employee_router
+from app.routes_security import router as security_router
 from app.security import OtherAccount, SessionEnded, StepRefused, clear_pending_cookies
 from app.seed import ensure_seed
 
@@ -217,6 +218,7 @@ def health():
 
 app.include_router(account_router)
 app.include_router(employee_router)
+app.include_router(security_router)
 app.include_router(admin_router)
 app.include_router(dev_router)  # dev outbox viewer: 404 outside development / off this machine
 
