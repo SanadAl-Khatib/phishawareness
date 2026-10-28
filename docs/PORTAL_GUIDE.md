@@ -326,6 +326,59 @@ sign-in instead of up to 8 hours later.
 
 ---
 
+## 9b. Sign-in alerts and the Security page for employees (Phase 7a)
+
+The portal watches its employees' sign-ins the way PhishAwareness watches
+its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.py`):
+
+- **Emails to the employee** (the portal's own mail): a new device, a new
+  network (none of the employee's sign-ins used it in 90 days), a device
+  cookie copied to another browser, a sign-in that used up its tries, every
+  pause of the code checks, a session used from another browser (it ends), 5
+  wrong codes from a new network (the session ends), and - 15 minutes later -
+  a sign-in that stopped after the password or a network pause never
+  answered (one such email an hour).
+- **The code to go on:** a session used from a network it has not confirmed
+  (and none of the employee's sign-ins used in 90 days) is paused (401
+  `confirm_again`); the page asks for the code of the authenticator app once
+  for every request that waits (`POST /api/portal/auth/session/confirm`) and
+  then sends them again. Administrators are asked the same way; their code
+  goes through `POST /api/portal/admin/auth/session/confirm` to PhishAwareness
+  (the portal keeps no copy of an administrator's key).
+- **The employee's Security page** (a dashboard page, "Security"; API
+  `/api/portal/security`): this sign-in, the sign-ins waiting for a code
+  (End), the devices of 90 days (Forget), the sign-ins and why each ended,
+  what was noticed and the wrong passwords per minute. **This wasn't me**
+  ends every sign-in, stops the password (a one-hour link to choose a new one
+  is emailed), cancels the unused recovery codes, forgets every device and
+  tells the administrators; the authenticator app stays.
+- **The administrators** hear of the high-risk events (a copied cookie, a
+  pause of the code checks, another browser, wrong codes from a new network,
+  "This wasn't me") from PhishAwareness: the portal keeps an outbox row per
+  event and its upkeep job delivers it to
+  `POST /api/v1/tenants/{tid}/portal/security-alerts` (the service token),
+  retrying while PhishAwareness is away. These events, sign-ins that stopped
+  after the password and heavy guessing (20 wrong passwords within an hour)
+  wait on the **Activity** page's "To review" list until an organisation
+  administrator marks them reviewed (an optional note; `GET
+  /api/portal/admin/activity/review`, `POST .../review/{id}/reviewed`). The
+  portal sends no daily summary.
+- A portal administrator's own sign-ins (devices, networks) are on their
+  Security page in the PhishAwareness console - the Overview says so.
+
+**Running it (ops notes).** The portal's upkeep thread (every 5 minutes,
+started once the database is ready) sends the delayed emails, delivers the
+outbox, writes the wrong-password counts and, once a day, deletes in batches
+of 500 what is older than 90 days (sign-in events, devices, ended sessions
+of both kinds with their networks, used / revoked / expired links - never
+the audit log, the two-step tables or accounts). `PORTAL_UPKEEP` turns it
+off (`0`, `false`, `no`, `off`) - only for the tests. Its repeating failures
+(PhishAwareness away, no service token, a busy database) are logged about
+once a day. The device cookie `portal_device` (`__Host-` in production)
+serves both kinds of sign-in and stays at sign-out. Behind a reverse proxy,
+set `FORWARDED_ALLOW_IPS` to the proxy's address, or every employee comes
+from the proxy's network.
+
 ## 10. Data model (portal database)
 
 | Table | Purpose |

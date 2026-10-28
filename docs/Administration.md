@@ -100,6 +100,76 @@ password (set two-step sign-in up in the console first). Portal employees
 have two-step sign-in of their own in the portal - see
 `docs/PORTAL_GUIDE.md`, "Two-step sign-in for employees".
 
+## Sign-in alerts, the Security page and "To review" (Phase 7a)
+
+PhishAwareness watches every sign-in and every signed-in request, and tells
+the account's owner what it noticed - by email, and on their **Security**
+page.
+
+**Emails to the owner.** A sign-in from a new device or a new network
+(a network none of the account's sign-ins used in 90 days - at most one
+such email a day); a device cookie copied to another browser; a sign-in
+that got the password right and then used up its tries, or stopped (no
+code, the set-up not finished - told 15 minutes later unless a sign-in
+followed); every pause of the account's code checks; a session used from
+another browser (it ends at once); wrong codes from a new network (5 end
+the session). If a sign-in was the owner, there is nothing to do.
+
+**The code to go on.** A signed-in console used from a network the sign-in
+has not used - and none of the account's sign-ins used in 90 days - is
+paused: the console asks for the code of the authenticator app ("Type your
+code to go on") and then goes on where it was. Moving to a new network
+(another office, mobile data, a VPN) asks again each time. Without the
+phone: sign out and sign in again with a recovery code. Five wrong codes
+from one network end the sign-in. The portal's administrator pages ask the
+same way (PhishAwareness checks the code).
+
+**The Security page** (Account, top right - every role): where the account
+is signed in now (**End** another sign-in), the sign-ins waiting for a code
+(someone typed the password - **End** it), the devices of the last 90 days
+(**Forget** one: its next sign-in counts as new again), the sign-ins and why
+each ended, what was noticed, and the wrong passwords per minute. **This
+wasn't me** ends every sign-in of the account (this one too), stops the
+password - a link to choose a new one goes to the account's address (1
+hour) - cancels the unused recovery codes and forgets every device. The
+authenticator app keeps working; replace it in the Account view if its key
+may be known. Without the app, an administrator resets two-step sign-in
+(see above). A portal administrator's sign-ins to the portal are listed here
+too.
+
+**"To review"** (the tab for organisation administrators and the super
+administrator). What the sign-in watch put on your list about the accounts
+you look after: sign-ins that stopped after the password, the high-risk
+events (marked **High risk**: a copied device cookie, a pause of the code
+checks, another browser, wrong codes from a new network, "This wasn't me")
+and heavy guessing (20 wrong passwords within an hour). Look into each entry
+- ask the person whether it was them - then **Mark reviewed**, with a note
+if you like (the other administrators see it; it is on the record). The
+**Reviewed** list keeps who reviewed what, when, and the note. An
+organisation administrator sees their organisation's accounts but their
+own; the super administrator sees the organisation administrators' own and
+every account of an organisation with no other active administrator. Once a
+day, when something new waits, the administrators get one summary email (no
+links - open the console).
+
+**Running it (ops notes).**
+- *The upkeep job* runs in the backend's own thread every 5 minutes: the
+  delayed emails, the wrong-password counts, the daily summary, and once a
+  day the 90-day cleanup (sign-in events, devices, sessions that ended,
+  used / revoked / expired account links - in batches of 500; never the audit
+  log, the two-step tables or accounts). `UPKEEP` turns it off (`0`, `false`,
+  `no`) - only for the tests: without it nothing above happens. Several
+  processes may run it - each email is claimed once.
+- *The device cookie* `pa_device` (`__Host-pa_device` in production) lives a
+  year and stays at sign-out; clearing it makes the next sign-in a new
+  device (one email).
+- *The client's address* decides "a new network": behind a reverse proxy set
+  `FORWARDED_ALLOW_IPS` to the proxy's address, or every request comes from
+  the proxy's network. In development, `127.0.0.1` and `::1` are different
+  networks, and the browser's device emulation is a different browser.
+- *Mail* must work: the alerts, the "This wasn't me" link and the summary are
+  emails (development: the dev outbox).
+
 ## CSV export
 
 The **⬇ Export** button (and `GET /api/v1/tenants/{tid}/manage/export/employees.csv`)

@@ -211,6 +211,73 @@ endpoints actively reject credential-shaped fields.
   links). The first start of the portal with 6c ended every running employee
   session once (`two_step_required`), so everyone met the set-up at their next
   sign-in instead of up to 8 hours later.
+- **New-device alerts, the Security page and "To review" (Phase 7a):** both
+  apps watch every sign-in and every signed-in request, tell the owner what
+  was noticed, and let them - and their administrators - act on it.
+  *Devices:* each browser that completes a sign-in gets a device cookie
+  (`pa_device` in PhishAwareness, `portal_device` in the portal; `pad_` + 128
+  random bits, kept as a plain SHA-256, HttpOnly, SameSite=Lax, 365 days,
+  `__Host-` in production; signing out keeps it). *At sign-in* the owner gets
+  an email for a new device, for a new network (a /24 or /48 none of their
+  completed sign-ins used in 90 days - at most one such email per account a
+  day), for a device cookie another browser was given (high risk; the cookie
+  is replaced), for a sign-in that used up its tries (at most one an hour) and
+  for every lock of their code checks. The day of the upgrade is quiet: a
+  person's first device is recorded without an email when it matches a sign-in
+  of the last 90 days. *On every request with a session:* a session used from
+  another browser than the one it signed in with ends at once
+  (`different_browser`, high risk); a request from a network the session has
+  not confirmed - and none of the person's completed sign-ins used in 90 days -
+  is paused (401 `confirm_again`, not an end) until the owner types the code
+  of their authenticator app (`POST /api/v1/auth/session/confirm`; the
+  portal's employees `/api/portal/auth/session/confirm`, checked by the
+  portal; the portal's administrators `/api/portal/admin/auth/session/confirm`,
+  checked by PhishAwareness through the portal step-up, `at` "network"); the
+  paused request then goes again (both apps' pages ask once for every request
+  that waits). Each network is confirmed on its own - the owner's code
+  elsewhere never lets another network in - and 5 wrong codes from one network
+  end the whole session (`network_code_failed`, high risk; counted on the
+  account's lock as well). *The high-risk events* - a copied device cookie, a
+  lock, another browser, wrong codes from a new network, "This wasn't me" - are
+  told at once to the person and to their administrators (the organisation's
+  other active administrators; an organisation administrator's own account
+  also to the super administrator; the super administrator's own only to
+  themselves). The portal tells its employees' administrators through
+  PhishAwareness: an outbox row per event, delivered by its upkeep job to
+  `POST /api/v1/tenants/{tid}/portal/security-alerts` (the portal service
+  token; closed kinds, the roster checked, one alert per employee and kind an
+  hour, 50 per organisation a day). *A sign-in that stopped after the
+  password* (no code, the set-up not finished, a network pause never
+  answered) is emailed to the owner 15 minutes later unless a completed
+  sign-in followed (one such email an hour), and it - like every high-risk
+  event and heavy guessing - goes on the administrators' **To review** list
+  (the console's "To review" tab for organisation administrators and the super
+  administrator; the portal's Activity page), where an administrator marks it
+  reviewed with an optional note (who, when and the note are kept and
+  audited); PhishAwareness sends its administrators one summary email a day
+  when something new waits (no links). *Wrong passwords* for an existing
+  account are counted per minute in memory, off the request path (the 401
+  writes nothing - no timing difference), written by the upkeep job and shown
+  on the owner's Security page - never emailed; 20 within an hour put one
+  entry a day on the "To review" list. Unknown addresses record nothing.
+  *The Security page* (the console's Account view, every role; the portal's
+  employee page "Security"): the running sign-ins (End for the others), the
+  ones waiting for their code (End), the devices of 90 days (Forget), the
+  completed sign-ins and why each ended, what was noticed and the wrong
+  passwords - the newest 100 of each. **This wasn't me** (behind a dialog that
+  says what happens) ends every sign-in of the account (`reported`), stops the
+  password (the `!reset-by-owner` marker - every sign-in still costs one
+  password hash) and emails a one-hour link to choose a new one, cancels the
+  unused recovery codes, forgets every device and tells the administrators;
+  the authenticator app stays (Gate 1 Q3). End, Forget and "This wasn't me"
+  ask for no code: they only take access away, and an owner whose phone was
+  stolen may have none. *The upkeep job* (a thread in each app, every 5
+  minutes; `UPKEEP` / `PORTAL_UPKEEP`) sends the delayed emails, delivers the
+  portal's outbox, writes the wrong-password counts and the daily summary, and
+  once a day deletes, in batches of 500, the sign-in records older than 90
+  days (events, devices, sessions that ended, used / revoked / expired account
+  links) - never the audit logs, the two-step tables or accounts. Every email
+  and outbox row is claimed by an UPDATE first, so two processes send it once.
 - **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
   (`portal/app/sessions.py`): employees and administrators each get an httpOnly
   session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,
@@ -391,8 +458,10 @@ endpoints actively reject credential-shaped fields.
   in a day, each following pause longer - and by the sign-in rate limit.
   Someone who holds a password can still try up to 29 codes a day without a
   pause: about 1 chance in 11,500 a day (3 codes in a million are valid at
-  any moment). Every sign-in that used up its five tries is in the audit
-  log; telling the owner by email comes with the new-device alerts (Phase 7).
+  any moment). Since Phase 7a this is no longer silent: the owner is
+  emailed when a sign-in uses up its tries (at most one an hour), at every
+  lock, and 15 minutes after a sign-in that stopped after the password, and
+  their administrators find each of these on the "To review" list.
   (3) Recovery codes are kept as plain SHA-256 hashes: 80 random bits each
   are not guessable, and without a pepper a key rotation locks nobody out.
   (4) A one-time code can be relayed by a live look-alike page; sign-in that
@@ -424,6 +493,51 @@ endpoints actively reject credential-shaped fields.
   one, or none, would hand the portal to another organisation and sign theirs
   out); a super administrator may set any, and setting another organisation's
   signs the old one's administrators out until it is set back.
+- **New-device alerts - what remains (Phase 7a).** (1) After "This wasn't
+  me", whoever holds both the authenticator app's key and the mailbox can
+  still get back in until the app is replaced or an administrator resets
+  two-step sign-in - accepted: resetting the app automatically would let the
+  mailbox alone take the account (Gate 1 Q3); the notice and the
+  administrators' email say to replace the app if its key may be known.
+  (2) An owner without their phone needs an administrator's reset of two-step
+  sign-in after "This wasn't me" (the super administrator: the server's
+  `app.admin_recovery --reset-two-step`). (3) Anyone with a live session can
+  press "This wasn't me", End or Forget - accepted: they only take access
+  away, and the administrators are told. (4) The browser and its system are
+  what the browser says (its User-Agent): a copied session cookie used with
+  the same browser string is not caught by the browser check - the network
+  check still asks for the code from a network the session has not used.
+  (5) The super administrator's own high-risk events are told only to them
+  (there is one). (6) A portal administrator's session ended by the portal -
+  for another browser or for 5 wrong codes on a new network - tells nobody
+  when PhishAwareness cannot be reached at that moment (the portal's outbox
+  carries employees' events only); the session here ends anyway. (7) The
+  portal has no daily summary email: its "To review" entries wait on the
+  Activity page. (8) One `portal_device` cookie serves both portal sign-ins:
+  when PhishAwareness answers an administrator with a fresh device value (its
+  copied-cookie case), an employee signing in on that browser then looks like
+  a new device (one email). (9) A 429 `locked` from PhishAwareness counts no
+  wrong code against the administrator's network (the portal cannot tell the
+  locking code from a check while locked). (10) The portal's alert delivery
+  logs its repeating failures (PhishAwareness away, no service token, a busy
+  database) about once a day - counted per process, in memory. (11) Wrong
+  passwords are held
+  in memory until the next upkeep run: a process that stops loses up to five
+  minutes of counts; for an existing employee account the note costs a
+  dictionary entry (the SQL is the same as for an unknown address - a test
+  watches it). (12) Someone who leaves the code-to-go-on dialog open is signed
+  out on the server when the idle half hour runs out, and learns it only when
+  they type the code. (13) The code dialog has no Cancel: without the phone,
+  the way out is to sign out and sign in again with a recovery code (the
+  confirm step takes only the app's code). (14) The Security page and the
+  "To review" list show the newest 100 entries of each kind of the last 90
+  days - no search or export; older rows are deleted by the cleanup. (15) In
+  the portal's employee Security page a refused End or Forget is announced in
+  the page's alert line while the focus stays on its button (the portal's
+  live regions take no focus); the console moves the focus to the refusal.
+  (16) Behind a reverse proxy, the apps must trust its forwarded address
+  (uvicorn `FORWARDED_ALLOW_IPS`) - otherwise every request comes from the
+  proxy's network and the network checks see nothing new.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
@@ -449,6 +563,14 @@ endpoints actively reject credential-shaped fields.
 - [ ] Terminate **TLS** at a reverse proxy and cap request **body size** there
       too (belt-and-braces with `MAX_UPLOAD_MB`).
 - [ ] Run behind an **egress allowlist** for the integration hosts (see §5).
+- [ ] Keep the **upkeep jobs** on (`UPKEEP`, `PORTAL_UPKEEP` - on unless 0 /
+      false / no; off only in the tests): without them no delayed email, no
+      portal alert reaches the administrators, no wrong password is written,
+      no daily summary is sent and nothing older than 90 days is deleted.
+- [ ] Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy's
+      address for both apps, so the sign-in watch sees the client's network.
+- [ ] A working **mail** setup for both apps: the alerts, the "This wasn't
+      me" reset link and the daily summary are emails.
 - [ ] Use a managed database (Postgres) and back it up; keep the audit log.
 
 ## 7. Testing & dependency audit
