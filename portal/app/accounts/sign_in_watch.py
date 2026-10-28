@@ -86,6 +86,7 @@ TRIES_USED_UP = "Your password was typed, then too many wrong codes"
 LOCKED = "Code checks for your account are locked after too many wrong codes"
 DIFFERENT_BROWSER = "Your sign-in was used from another browser and was ended"
 NETWORK_CODES = "Wrong codes were typed for your sign-in from a new network - it was ended"
+WASNT_ME = "You said a sign-in to your account wasn't you - it waits for a new password"
 
 _NEW_NETWORK_FACT = ("New network", "yes - your account had not used it in the last 90 days")
 _COPIED_FACT = ("What it means", "the browser that signed in carried the device cookie the portal "
@@ -93,14 +94,19 @@ _COPIED_FACT = ("What it means", "the browser that signed in carried the device 
                                  "are told too")
 _TRIES_FACT = ("What it means", "whoever typed it knows your password - if it was not you, change it")
 _LOCKED_FACT = ("What it means", "until then no code is checked, not even a right one")
-_DIFFERENT_BROWSER_FACT = ("What it means", "the sign-in's cookie was probably copied to another browser - "
-                                            "it was ended at once and your administrators are told; if "
-                                            "you did not switch browsers, check that computer and look "
-                                            "at your account's Security page")
-_NETWORK_CODES_FACT = ("What it means", "your sign-in was used from a network it had not used, and the code "
-                                        "asked for there was wrong too often - it was ended at once and "
-                                        "your administrators are told; if it was not you, look at your "
-                                        "account's Security page")
+# a fact's value is cut at 200 characters by the template (templates.security_notice)
+_DIFFERENT_BROWSER_FACT = ("What it means", "your sign-in's cookie was probably copied to another browser - "
+                                            "it was ended and your administrators are told; if you did not "
+                                            "switch browsers, check that computer and your Security page")
+_NETWORK_CODES_FACT = ("What it means", "your sign-in was used from a network it had not used and the code "
+                                        "asked for there was wrong too often - it was ended and your "
+                                        "administrators are told; if it was not you, see your Security page")
+_WASNT_ME_DONE = ("What happened", "every sign-in ended, the password stopped working (a link to choose a "
+                                   "new one went to this address), devices were forgotten, unused recovery "
+                                   "codes cancelled; your administrators are told")
+_WASNT_ME_APP = ("The authenticator app", "it still works - if someone may know its key, change it after "
+                                          "signing in; without it, an administrator must reset two-step "
+                                          "sign-in")
 _AT_WORDS = {"sign_in": "signing in to the portal", "network": "going on with a sign-in from a new network"}
 _AT_OTHER = "a change that asked for the account's code"
 
@@ -272,6 +278,18 @@ def network_code_failed(db: Session, user: m.PortalUser, session: m.PortalSessio
     facts = [("Signed in from", session.ip_prefix or "unknown"), ("Used from", network or "unknown"),
              ("Browser", family or "unknown"), _NETWORK_CODES_FACT]
     return [templates.security_notice(user.email, headline=NETWORK_CODES, facts=facts)]
+
+
+def wasnt_me(db: Session, user: m.PortalUser, session: m.PortalSession) -> list[mailer.Mail]:
+    """The employee said a sign-in wasn't them, from `session` (N9, Q3) - the
+    caller has ended every sign-in, set the password aside and forgotten the
+    devices. High risk: on the administrators' list, the employee told now,
+    the administrators through PhishAwareness (admins_after)."""
+    family, network = session.ua_family, session.ip_prefix
+    _event(db, user.id, WASNT_ME_KIND, session_id=session.id, family=family, network=network, now=_now(),
+           mailed=True, listed=True)
+    facts = [*_where(family, network), _WASNT_ME_DONE, _WASNT_ME_APP]
+    return [templates.security_notice(user.email, headline=WASNT_ME, facts=facts)]
 
 
 # --- the rows -----------------------------------------------------------------------

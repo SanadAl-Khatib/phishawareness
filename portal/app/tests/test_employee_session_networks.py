@@ -272,6 +272,7 @@ def test_five_wrong_codes_from_one_network_end_the_whole_session(ann):
     body = _mail(NETWORK_CODES)
     assert f"Used from: {_defanged(CAFE_NET)}" in body and f"Signed in from: {_defanged(HOME_NET)}" in body
     assert "administrators" in body and "http" not in body
+    assert "see your Security page\n" in body                           # the fact whole, not cut
 
 
 def test_nothing_ends_and_nobody_is_told_when_the_end_is_not_committed(ann, monkeypatch):

@@ -216,6 +216,8 @@ ENDED_SENTENCES = {
                                   "sign in again and look at your account's Security page.",
     sessions.ENDED_BY_OWNER: "You were signed out because this sign-in was ended from the "
                              "account's Security page.",
+    sessions.REPORTED: "You were signed out because this account's owner said a sign-in wasn't "
+                       "them. Check your email for the link to choose a new password.",
     # not an end - the session waits for the owner's code (Phase 7a, N19)
     sessions.CONFIRM_AGAIN: "This sign-in is being used from a network it has not used before. "
                             "Type the code from your authenticator app to go on.",

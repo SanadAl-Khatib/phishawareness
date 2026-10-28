@@ -17,15 +17,16 @@ stolen may have none.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app import models as m
 from app import sessions, two_step
-from app.accounts import sign_in_watch
+from app.accounts import links, sign_in_watch
 from app.db import get_db
-from app.security import short_wait, signed_employee
+from app.mail import templates
+from app.security import RESET_BY_OWNER, clear_session_cookies, short_wait, signed_employee
 from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/portal/security", tags=["security"])
@@ -111,3 +112,34 @@ def forget_device(device_id: str, signed=Depends(signed_employee), db: Session =
         db.delete(row)
     db.commit()
     return {"status": "forgotten"}
+
+
+@router.post("/wasnt-me")
+def wasnt_me(response: Response, signed=Depends(signed_employee), db: Session = Depends(get_db)):
+    """A sign-in to this account wasn't its owner (N9, N41, Q3): take every
+    way in away - every sign-in and unfinished sign-in ends (`reported`), the
+    password stops working (RESET_BY_OWNER), every device is forgotten, the
+    unused recovery codes are cancelled, earlier reset links stop working -
+    and send the owner a one-hour link to choose a new password. The
+    authenticator app stays (Q3). High risk: on the administrators' list and,
+    through PhishAwareness, told to them; the owner is told; on the record.
+    One transaction; mailed only after the commit."""
+    user, this = signed
+    with short_wait(db):
+        ended = sessions.revoke_all(db, sessions.EMPLOYEE, user.id, sessions.REPORTED)   # the person's lock
+        user.password_hash = RESET_BY_OWNER
+        forgotten = db.execute(delete(m.PortalDevice).where(m.PortalDevice.user_id == user.id)
+                               .execution_options(synchronize_session=False)).rowcount
+        cancelled = db.execute(delete(m.PortalRecoveryCode).where(m.PortalRecoveryCode.user_id == user.id,
+                                                                  m.PortalRecoveryCode.used_at.is_(None))
+                               .execution_options(synchronize_session=False)).rowcount
+        links.revoke(db, user.email, m.LINK_RESET)
+        token, _link = links.issue(db, user.email, m.LINK_RESET, user_id=user.id)
+        notices = sign_in_watch.wasnt_me(db, user, this)
+        two_step.record(db, user, "wasnt_me", ip=this.ip, session_id=this.id, sessions_ended=ended,
+                        devices_forgotten=forgotten, recovery_codes_cancelled=cancelled)
+    db.commit()
+    two_step.notify(templates.password_reset(user.email, link=links.url(token),
+                                             expires_hours=links.TTL_HOURS[m.LINK_RESET]), *notices)
+    clear_session_cookies(response, sessions.EMPLOYEE)
+    return {"status": "reported"}

@@ -113,6 +113,7 @@ def test_the_email_names_both_browsers_and_the_network(ann):
     assert "Signed in with: Firefox on Windows" in body and "Used from: Chrome on Windows" in body
     assert f"Network: {_defanged(CAFE_NET)}" in body
     assert "administrators" in body and "http" not in body              # no link, ever
+    assert "your Security page\n" in body                               # the fact whole, not cut
 
 
 def test_it_is_told_once(ann):

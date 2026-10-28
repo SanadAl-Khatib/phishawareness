@@ -92,6 +92,7 @@ TWO_STEP_REQUIRED = "two_step_required"  # the 6c upgrade ended it once (db.init
 DIFFERENT_BROWSER = "different_browser"  # used from another browser than it signed in with (7a, N6 i)
 NETWORK_CODE_FAILED = "network_code_failed"  # wrong codes typed for it from a network it had not used (N19)
 ENDED_BY_OWNER = "ended_by_owner"        # ended from the account's Security page (7a, N18)
+REPORTED = "reported"                    # the owner said a sign-in wasn't them (7a, N9)
 # not an end - the session waits for the owner's code on a network it has not used (7a, N19)
 CONFIRM_AGAIN = "confirm_again"
 # how an unfinished sign-in ended (6c)
