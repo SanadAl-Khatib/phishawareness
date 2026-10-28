@@ -29,6 +29,16 @@ test.each([".modal h2", ".modal p", ".login-sub"])("%s breaks a long email addre
     expect(rulesFor(selector)).toMatch(/overflow-wrap:\s*anywhere/);
   });
 
+test("the Security page's rows wrap at 320 px, and a long browser or network breaks anywhere (Phase 7a)", () => {
+  expect(rulesFor(".sec-item")).toMatch(/flex-wrap:\s*wrap/);
+  expect(rulesFor(".sec-what")).toMatch(/overflow-wrap:\s*anywhere/);
+  expect(rulesFor(".sec-what")).toMatch(/min-width:\s*0/);
+});
+
+test("a form's or a dialog's buttons wrap at 320 px (Phase 7a)", () => {
+  expect(rulesFor(".form-actions")).toMatch(/flex-wrap:\s*wrap/);
+});
+
 test("a disabled button looks disabled - the danger button too (review FX12)", () => {
   expect(rulesFor(".btn:disabled")).toMatch(/opacity:\s*0?\.6/);
   expect(rulesFor(".btn:disabled")).toMatch(/cursor:\s*not-allowed/);

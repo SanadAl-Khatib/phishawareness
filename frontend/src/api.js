@@ -435,6 +435,37 @@ export async function replaceCancel() {
   }
 }
 
+// --- the signed-in person's own Security page (Phase 7a, N17; backend
+// routes_security.py): what signed in to the account in the last 90 days, from
+// where, and what the sign-in watch noticed - six lists, newest first. Nothing
+// here asks for a code (N11): it only takes access away.
+const SECURITY_LISTS = ["sessions", "unfinished", "devices", "sign_ins", "events", "wrong_passwords"];
+export async function getSecurity() {
+  const body = await req("/api/v1/security");
+  if (!body || !SECURITY_LISTS.every((list) => Array.isArray(body[list]))) throw notProper(200);
+  return body;
+}
+// Another sign-in of the account ends - a running one or one waiting for its
+// code (a 404 when it has ended meanwhile; this sign-in ends by signing out).
+export const endSignIn = (id) => req(`/api/v1/security/sessions/${id}/end`, { method: "POST" });
+// A device is forgotten: its next sign-in counts as a new device again.
+export const forgetDevice = (id) => req(`/api/v1/security/devices/${id}/forget`, { method: "POST" });
+// "This wasn't me" (N9, Gate 1 Q3): every sign-in of the account ends - this
+// one too (the answer clears this browser's session cookies) - the password
+// stops working until a new one is chosen with the emailed link, the unused
+// recovery codes are cancelled and every device is forgotten. The console then
+// signs itself out, saying so in its own words: the person pressed it here. Not
+// for an account that has left this tab meanwhile (review FX3).
+export const REPORTED_HERE = "You said a sign-in wasn't you, so every sign-in to your account has ended - this one "
+  + "too. Check your email for the link to choose a new password; it works for 1 hour. Then sign in with your new "
+  + "password and your authenticator app.";
+export async function wasntMe() {
+  const asked = generation;
+  const body = await req("/api/v1/security/wasnt-me", { method: "POST" });
+  if (body?.status !== "reported") throw notProper(200);
+  if (generation === asked) handleUnauthorized({ code: "reported", detail: REPORTED_HERE, where: null });
+}
+
 // How long this browser's session lasts: the profile + signed_in_until,
 // idle_until and now (the server's clock). Asking is NOT activity - it never
 // keeps the session alive; keepAlive() does ("Still there?" - Stay signed in).

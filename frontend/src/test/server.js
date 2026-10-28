@@ -29,10 +29,21 @@ function lastingSession() {
                    signed_in_until: at(8 * 3600_000), idle_until: at(30 * 60_000), now: at(0) } };
 }
 
+// The Account view shows the person's Security page (Phase 7a): unless a test
+// answers it, it lists this sign-in and nothing else.
+const SECURITY = "GET /api/v1/security";
+function quietSecurityPage() {
+  const now = new Date().toISOString();
+  return { body: { sessions: [{ id: "s-this", app: "console", this_one: true, browser: null, network: null,
+                                signed_in_at: now, last_seen_at: now }],
+                   unfinished: [], devices: [], sign_ins: [], events: [], wrong_passwords: [] } };
+}
+
 export function fakeServer(routes = {}) {
   const table = Object.fromEntries(
     Object.entries(routes).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]));
   if (!(SESSION in table)) table[SESSION] = lastingSession;
+  if (!(SECURITY in table)) table[SECURITY] = quietSecurityPage;
   const requests = [];
   const fetch = vi.fn(async (url, opts = {}) => {
     const method = (opts.method || "GET").toUpperCase();

@@ -1,0 +1,431 @@
+// A signed-in person's own Security page (Phase 7a, N17; Gate 1 Q3, Q5): what
+// signed in to the account, from where and what the sign-in watch noticed -
+// and End, Forget and "This wasn't me". Nothing here asks for a code (N11):
+// these only take access away, and an owner whose phone was stolen may have
+// none.
+import React from "react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test } from "vitest";
+import App from "../App.jsx";
+import SecurityPanel from "./SecurityPanel.jsx";
+import { getSecurity, setSession, wasntMe } from "../api.js";
+import { localDateTime } from "../time.js";
+import { deferred, fakeServer, signIn } from "../test/server.js";
+
+const PAGE = "GET /api/v1/security";
+const END = (id) => `POST /api/v1/security/sessions/${id}/end`;
+const FORGET = (id) => `POST /api/v1/security/devices/${id}/forget`;
+const WASNT_ME = "POST /api/v1/security/wasnt-me";
+const AT = "2026-10-28T08:15:00Z";
+const LATER = "2026-10-28T09:40:00Z";
+const EARLY = "2026-09-02T07:05:00Z";
+const when = localDateTime;
+const HERE = { id: "s-here", app: "console", this_one: true, browser: "Firefox", network: "203.0.113.0/24",
+               signed_in_at: AT, last_seen_at: LATER };
+const FULL = {
+  sessions: [
+    HERE,
+    { id: "s-portal", app: "portal_admin", this_one: false, browser: "Chrome", network: "198.51.100.0/24",
+      signed_in_at: EARLY, last_seen_at: AT },
+  ],
+  unfinished: [{ id: "s-half", app: "console", browser: null, network: null, started_at: LATER }],
+  devices: [{ id: "d1", app: "console", browser: "Firefox", network: "203.0.113.0/24", first_seen_at: EARLY,
+              last_seen_at: LATER }],
+  sign_ins: [
+    { app: "console", browser: "Firefox", network: "203.0.113.0/24", at: AT, ended: null },
+    { app: "portal_admin", browser: "Chrome", network: "198.51.100.0/24", at: EARLY, ended: "idle" },
+  ],
+  events: [
+    { kind: "new_device", app: "console", browser: "Firefox", network: "203.0.113.0/24", at: AT, count: 1 },
+    { kind: "heavy_guessing", app: "console", browser: null, network: "192.0.2.0/24", at: EARLY, count: 3 },
+  ],
+  wrong_passwords: [
+    { app: "console", browser: "curl", network: "192.0.2.0/24", at: LATER, count: 7 },
+    { app: "portal_admin", browser: "Chrome", network: null, at: EARLY, count: 1 },
+  ],
+};
+const EMPTY = { sessions: [HERE], unfinished: [], devices: [], sign_ins: [], events: [], wrong_passwords: [] };
+const ENDED_OK = "That sign-in has ended.";
+const FORGOTTEN_OK = "That device is forgotten. Its next sign-in counts as a new device.";
+const GONE = "No such sign-in or device of yours is still there.";
+const REPORTED_HERE = "You said a sign-in wasn't you, so every sign-in to your account has ended - this one too. "
+  + "Check your email for the link to choose a new password; it works for 1 hour. Then sign in with your new "
+  + "password and your authenticator app.";
+
+function panel(routes = {}, { role = "operator" } = {}) {
+  signIn({ email: "op@example.test", role });
+  document.cookie = "pa_csrf=csrf-1; path=/";
+  const server = fakeServer({ [PAGE]: { body: FULL }, ...routes });
+  render(<SecurityPanel role={role} />);
+  return { server, user: userEvent.setup() };
+}
+const region = (name) => screen.findByRole("region", { name });
+const items = async (name) => within(await region(name)).queryAllByRole("listitem").map((li) => li.textContent);
+const itemOf = async (name, text) => within(await region(name)).getAllByRole("listitem")
+  .find((li) => li.textContent.includes(text));
+const statusRegion = () => screen.getByRole("status");
+const alertRegion = () => screen.getByRole("alert");
+
+describe("what the page lists", () => {
+  test("the running sign-ins - this one marked and without End, every other one with End", async () => {
+    panel();
+    expect(screen.getByRole("heading", { level: 2, name: "Security" })).toBeInTheDocument();
+    expect(await items("Signed in now")).toEqual([
+      `Console - this sign-in Firefox, network 203.0.113.0/24. Signed in ${when(AT)}, last used ${when(LATER)}.`,
+      `Portal admin pages Chrome, network 198.51.100.0/24. Signed in ${when(EARLY)}, last used ${when(AT)}.End`,
+    ]);
+    const here = await itemOf("Signed in now", "this sign-in");
+    expect(within(here).queryByRole("button")).toBeNull();          // it ends by signing out
+    const end = within(await itemOf("Signed in now", "Portal")).getByRole("button", { name: "End" });
+    expect(end).toHaveAccessibleDescription(/^Portal admin pages Chrome, network 198\.51\.100\.0\/24\./);
+  });
+
+  test("a sign-in waiting for its code - someone typed the password - with End", async () => {
+    panel();
+    expect(await items("Waiting for a code")).toEqual([
+      `Console - waiting for the code Unknown browser, unknown network. Password typed ${when(LATER)}.End`,
+    ]);
+    expect(within(await region("Waiting for a code")).getByText(/someone knows your password/)).toBeInTheDocument();
+  });
+
+  test("the devices of the last 90 days, each with Forget", async () => {
+    panel();
+    expect(await items("Devices")).toEqual([
+      `Firefox - Console Last seen ${when(LATER)}, network 203.0.113.0/24. First seen ${when(EARLY)}.Forget`,
+    ]);
+  });
+
+  test("the completed sign-ins, and why each one ended", async () => {
+    panel();
+    expect(await items("Sign-ins")).toEqual([
+      `Console - ${when(AT)} Firefox, network 203.0.113.0/24. Still signed in.`,
+      `Portal admin pages - ${when(EARLY)} Chrome, network 198.51.100.0/24. Ended after a while without activity.`,
+    ]);
+  });
+
+  test("what the sign-in watch noticed, in words - with how many times", async () => {
+    panel();
+    expect(await items("What was noticed")).toEqual([
+      `Signed in from a new device Console, Firefox, network 203.0.113.0/24. ${when(AT)}.`,
+      `Many wrong passwords within an hour (3 times) Console, unknown browser, network 192.0.2.0/24. ${when(EARLY)}.`,
+    ]);
+  });
+
+  test("the wrong passwords, per minute, with their counts", async () => {
+    panel();
+    expect(await items("Wrong passwords")).toEqual([
+      `7 wrong passwords Console, from curl, network 192.0.2.0/24. ${when(LATER)}.`,
+      `1 wrong password Portal admin pages, from Chrome, unknown network. ${when(EARLY)}.`,
+    ]);
+  });
+
+  test("an empty list says so", async () => {
+    panel({ [PAGE]: { body: EMPTY } });
+    expect(within(await region("Waiting for a code")).getByText("No sign-in is waiting for a code.")).toBeInTheDocument();
+    expect(within(await region("Devices")).getByText("No devices in the last 90 days.")).toBeInTheDocument();
+    expect(within(await region("Sign-ins")).getByText("No sign-ins in the last 90 days.")).toBeInTheDocument();
+    expect(within(await region("What was noticed")).getByText("Nothing was noticed in the last 90 days."))
+      .toBeInTheDocument();
+    expect(within(await region("Wrong passwords")).getByText("No wrong passwords in the last 90 days."))
+      .toBeInTheDocument();
+    expect(await items("Waiting for a code")).toEqual([]);
+  });
+
+  const event = (kind, count = 1) => ({ ...EMPTY, events: [{ kind, app: "console", browser: "Firefox",
+                                                              network: null, at: AT, count }] });
+  test.each([
+    ["new_device", "Signed in from a new device"],
+    ["new_network", "Signed in from a new network"],
+    ["copied_device", "Signed in with a device cookie copied from another browser"],
+    ["tries_used_up", "Your password was typed, then too many wrong codes"],
+    ["code_lock", "Code checks were locked after too many wrong codes"],
+    ["different_browser", "A sign-in was used from another browser and was ended"],
+    ["network_code_failed", "Wrong codes were typed from a new network - the sign-in was ended"],
+    ["wasnt_me", "You said a sign-in wasn't you"],
+    ["device_forgotten", "A device was forgotten"],
+    ["unfinished", "Your password was typed - then the sign-in stopped"],
+    ["bad_code", "Your password was typed - then a wrong code"],
+    ["network_paused", "Your sign-in was asked for the code on a new network"],
+    ["heavy_guessing", "Many wrong passwords within an hour"],
+    ["a_kind_from_a_later_version", "Something about your sign-ins was noticed"],
+  ])("the event %s reads as words", async (kind, words) => {
+    panel({ [PAGE]: { body: event(kind) } });
+    expect(await items("What was noticed")).toEqual([`${words} Console, Firefox, unknown network. ${when(AT)}.`]);
+  });
+
+  const signInThat = (ended) => ({ ...EMPTY, sign_ins: [{ app: "console", browser: "Firefox", network: null,
+                                                          at: AT, ended }] });
+  test.each([
+    [null, "Still signed in."],
+    ["signed_out", "Signed out."],
+    ["idle", "Ended after a while without activity."],
+    ["expired", "Ended - a sign-in lasts a limited time."],
+    ["signed_in_elsewhere", "Ended by a newer sign-in."],
+    ["password_changed", "Ended - the password was changed."],
+    ["access_changed", "Ended - the account's access was changed."],
+    ["removed", "Ended - the account was disabled or removed."],
+    ["different_browser", "Ended - it was used from another browser."],
+    ["reported", "Ended - you said a sign-in wasn't you."],
+    ["ended_by_owner", "Ended from this page."],
+    ["network_code_failed", "Ended - wrong codes from a new network."],
+    ["a_reason_from_later", "Ended."],
+  ])("a sign-in that ended %s says so", async (ended, words) => {
+    panel({ [PAGE]: { body: signInThat(ended) } });
+    expect(await items("Sign-ins")).toEqual([`Console - ${when(AT)} Firefox, unknown network. ${words}`]);
+  });
+
+  test("a page that cannot load says why - and Try again asks again", async () => {
+    const { server, user } = panel({ [PAGE]: [{ status: 500, body: { detail: "The database is away." } },
+                                             { body: FULL }] });
+    await waitFor(() => expect(alertRegion()).toHaveTextContent("Could not load your sign-ins: The database is away."));
+    expect(screen.queryByRole("region", { name: "Signed in now" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("heading", { name: "Security" })).toHaveFocus();     // the button went
+    expect(await items("Signed in now")).toHaveLength(2);
+    expect(alertRegion()).toBeEmptyDOMElement();
+    expect(server.sent(PAGE)).toHaveLength(2);
+  });
+
+  test("an answer without its six lists is no page", async () => {
+    signIn({ email: "op@example.test", role: "operator" });
+    const { wrong_passwords: _, ...partial } = FULL;
+    fakeServer({ [PAGE]: { body: partial } });
+    await expect(getSecurity()).rejects.toThrow("The server did not answer properly (200) - try again in a moment.");
+  });
+});
+
+describe("End and Forget", () => {
+  test("End ends that sign-in, says so and lists again - the focus goes to what was said", async () => {
+    const after = { ...FULL, sessions: [HERE] };
+    const { server, user } = panel({ [PAGE]: [{ body: FULL }, { body: after }], [END("s-portal")]:
+                                     { body: { status: "ended" } } });
+    await user.click(within(await itemOf("Signed in now", "Portal")).getByRole("button", { name: "End" }));
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(ENDED_OK));
+    expect(server.sent(END("s-portal"))).toHaveLength(1);
+    expect(server.sent(END("s-portal"))[0].headers["X-CSRF-Token"]).toBe("csrf-1");
+    await waitFor(() => expect(screen.queryByText(/^Portal admin pages Chrome/)).toBeNull());
+    expect(await items("Signed in now")).toHaveLength(1);
+    expect(server.sent(PAGE)).toHaveLength(2);
+    expect(statusRegion()).toHaveFocus();
+    expect(alertRegion()).toBeEmptyDOMElement();
+  });
+
+  test("a sign-in waiting for its code ends the same way", async () => {
+    const after = { ...FULL, unfinished: [] };
+    const { server, user } = panel({ [PAGE]: [{ body: FULL }, { body: after }], [END("s-half")]:
+                                     { body: { status: "ended" } } });
+    await user.click(within(await region("Waiting for a code")).getByRole("button", { name: "End" }));
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(ENDED_OK));
+    expect(server.sent(END("s-half"))).toHaveLength(1);
+    expect(await items("Waiting for a code")).toEqual([]);
+  });
+
+  test("one that ended meanwhile: the server's sentence, the list again, the focus on the sentence", async () => {
+    const after = { ...FULL, sessions: [HERE] };
+    const { server, user } = panel({ [PAGE]: [{ body: FULL }, { body: after }], [END("s-portal")]:
+                                     { status: 404, body: { detail: GONE } } });
+    await user.click(within(await itemOf("Signed in now", "Portal")).getByRole("button", { name: "End" }));
+    await waitFor(() => expect(alertRegion()).toHaveTextContent(GONE));
+    expect(alertRegion()).toHaveFocus();
+    await waitFor(() => expect(server.sent(PAGE)).toHaveLength(2));
+    expect(await items("Signed in now")).toHaveLength(1);
+    expect(statusRegion()).toBeEmptyDOMElement();
+  });
+
+  test("a refusal of another kind is said and the list stays as it was", async () => {
+    const { server, user } = panel({ [END("s-portal")]: { status: 500, body: { detail: "Something broke." } } });
+    await user.click(within(await itemOf("Signed in now", "Portal")).getByRole("button", { name: "End" }));
+    await waitFor(() => expect(alertRegion()).toHaveTextContent("Something broke."));
+    expect(alertRegion()).toHaveFocus();
+    expect(server.sent(PAGE)).toHaveLength(1);
+    expect(await items("Signed in now")).toHaveLength(2);
+  });
+
+  test("Forget forgets that device and says what that means", async () => {
+    const after = { ...FULL, devices: [] };
+    const { server, user } = panel({ [PAGE]: [{ body: FULL }, { body: after }], [FORGET("d1")]:
+                                     { body: { status: "forgotten" } } });
+    await user.click(within(await region("Devices")).getByRole("button", { name: "Forget" }));
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(FORGOTTEN_OK));
+    expect(server.sent(FORGET("d1"))).toHaveLength(1);
+    expect(server.sent(FORGET("d1"))[0].headers["X-CSRF-Token"]).toBe("csrf-1");
+    expect(await items("Devices")).toEqual([]);
+    expect(statusRegion()).toHaveFocus();
+  });
+
+  test("one action at a time: while one is on its way, the others wait", async () => {
+    const held = deferred();
+    const { server, user } = panel({ [END("s-portal")]: () => held.promise.then(() => ({ body: { status: "ended" } })),
+                                     [FORGET("d1")]: { body: { status: "forgotten" } } });
+    const end = within(await itemOf("Signed in now", "Portal")).getByRole("button", { name: "End" });
+    await user.click(end);
+    await waitFor(() => expect(end).toHaveTextContent("Ending..."));
+    const forget = within(await region("Devices")).getByRole("button", { name: "Forget" });
+    expect(forget).toHaveAttribute("aria-disabled", "true");
+    await user.click(forget);
+    await user.click(end);
+    expect(server.sent(FORGET("d1"))).toHaveLength(0);
+    expect(server.sent(END("s-portal"))).toHaveLength(1);
+    held.resolve();
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(ENDED_OK));
+  });
+});
+
+describe("This wasn't me", () => {
+  const POINTS = [
+    "Every sign-in to your account ends - this one too.",
+    "Your password stops working. A link to choose a new one goes to your email address - it works for 1 hour.",
+    "Your unused recovery codes are cancelled.",
+    "Every device is forgotten.",
+  ];
+  const opened = async (routes, options) => {
+    const { server, user } = panel(routes, options);
+    const button = await screen.findByRole("button", { name: "This wasn't me" });
+    await user.click(button);
+    const dialog = screen.getByRole("dialog", { name: "Report a sign-in that wasn't you?" });
+    return { server, user, button, dialog };
+  };
+
+  test("a dialog says plainly what happens; Cancel closes it and the focus comes back", async () => {
+    const { server, user, button, dialog } = await opened();
+    // the focus starts on Cancel - not on the button that cannot be undone
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(within(dialog).getAllByRole("listitem").map((li) => li.textContent))
+      .toEqual([...POINTS, "Your administrators are told."]);
+    expect(dialog).toHaveAccessibleDescription(expect.stringContaining(POINTS[1]));
+    expect(within(dialog).getByText("Your authenticator app keeps working. Without it, an administrator must "
+      + "reset your two-step sign-in before you can sign in again.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button).toHaveFocus();
+    expect(server.sent(WASNT_ME)).toHaveLength(0);
+  });
+
+  test("Escape closes it too", async () => {
+    const { server, user, button } = await opened();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button).toHaveFocus();
+    expect(server.sent(WASNT_ME)).toHaveLength(0);
+  });
+
+  test("it can be pressed while the lists cannot load", async () => {
+    const { user } = panel({ [PAGE]: { status: 500, body: { detail: "The database is away." } } });
+    await waitFor(() => expect(alertRegion()).toHaveTextContent("The database is away."));
+    await user.click(screen.getByRole("button", { name: "This wasn't me" }));
+    expect(screen.getByRole("dialog", { name: "Report a sign-in that wasn't you?" })).toBeInTheDocument();
+  });
+
+  test("the super administrator has no administrators to tell - and no administrator to reset the app", async () => {
+    const { dialog } = await opened({}, { role: "super_admin" });
+    expect(within(dialog).getAllByRole("listitem").map((li) => li.textContent)).toEqual(POINTS);
+    expect(within(dialog).getByText("Your authenticator app keeps working. Without it, two-step sign-in must be "
+      + "reset on the server before you can sign in again.")).toBeInTheDocument();
+  });
+
+  test("a refusal stays in the dialog, the focus goes to it, and it can be pressed again", async () => {
+    const { server, user, dialog } = await opened({ [WASNT_ME]: [{ status: 500, body: { detail: "Something broke." } },
+                                                                 { body: { status: "reported" } }] });
+    const yes = within(dialog).getByRole("button", { name: "Yes, it wasn't me" });
+    await user.click(yes);
+    const said = within(dialog).getByRole("alert");
+    await waitFor(() => expect(said).toHaveTextContent("Something broke."));
+    expect(said).toHaveFocus();
+    expect(yes).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(server.sent(WASNT_ME)).toHaveLength(1);
+    expect(server.sent(WASNT_ME)[0].headers["X-CSRF-Token"]).toBe("csrf-1");
+  });
+
+  test("while it is on its way, nothing is sent twice and Cancel waits", async () => {
+    const held = deferred();
+    const { server, user, dialog } = await opened({
+      [WASNT_ME]: () => held.promise.then(() => ({ status: 500, body: { detail: "Something broke." } })) });
+    const yes = within(dialog).getByRole("button", { name: "Yes, it wasn't me" });
+    await user.click(yes);
+    await waitFor(() => expect(yes).toHaveTextContent("Reporting..."));
+    expect(yes).toHaveAttribute("aria-disabled", "true");
+    await user.click(yes);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(server.sent(WASNT_ME)).toHaveLength(1);
+    held.resolve();
+    await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("Something broke."));
+  });
+
+  test("an answer heard after the account has left this tab signs nobody out (review FX3)", async () => {
+    signIn({ email: "op@example.test", role: "operator" });
+    const held = deferred();
+    fakeServer({ [WASNT_ME]: () => held.promise.then(() => ({ body: { status: "reported" } })) });
+    const heard = [];
+    const listen = (e) => heard.push(e.detail);
+    window.addEventListener("phish-unauthorized", listen);
+    try {
+      const reporting = wasntMe();
+      await waitFor(() => expect(fetch).toHaveBeenCalled());
+      const next = { email: "next@example.test", role: "operator", tenant_id: "t1", department_scope: null };
+      setSession(next);                           // another account signed in at this browser meanwhile
+      held.resolve();
+      await reporting;
+      expect(heard).toEqual([]);
+      expect(JSON.parse(localStorage.getItem("phish_session"))).toEqual(next);
+    } finally {
+      window.removeEventListener("phish-unauthorized", listen);
+    }
+  });
+
+  test("an answer that is not 'reported' signs nobody out", async () => {
+    const { user, dialog } = await opened({ [WASNT_ME]: { body: { status: "something else" } } });
+    await user.click(within(dialog).getByRole("button", { name: "Yes, it wasn't me" }));
+    await waitFor(() => expect(within(dialog).getByRole("alert"))
+      .toHaveTextContent("The server did not answer properly (200) - try again in a moment."));
+    expect(localStorage.getItem("phish_session")).not.toBeNull();
+  });
+});
+
+describe("in the console", () => {
+  const dashboard = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
+    (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));
+  function consoleFor(routes = {}, profile = { role: "operator", tenant_id: "t1", email: "op@example.test" }) {
+    signIn(profile);
+    document.cookie = "pa_csrf=csrf-1; path=/";
+    const server = fakeServer({ ...dashboard, "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 7 } },
+                                [PAGE]: { body: FULL }, ...routes });
+    render(<App />);
+    return { server, user: userEvent.setup() };
+  }
+  const account = () => within(screen.getByRole("banner")).getByRole("button", { name: "Account" });
+
+  test("the Account view shows the Security panel after two-step sign-in", async () => {
+    const { server, user } = consoleFor();
+    await user.click(account());
+    await waitFor(() => expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent))
+      .toEqual(["Two-step sign-in", "Security"]));
+    expect(await items("Signed in now")).toHaveLength(2);
+    expect(server.sent(PAGE)).toHaveLength(1);
+  });
+
+  test("the super administrator's dialog knows whose account it is", async () => {
+    const { user } = consoleFor({ "GET /api/v1/organisations": { body: [] } },
+                                { role: "super_admin", tenant_id: null, email: "root@example.test" });
+    await user.click(account());
+    await user.click(await screen.findByRole("button", { name: "This wasn't me" }));
+    const dialog = screen.getByRole("dialog", { name: "Report a sign-in that wasn't you?" });
+    expect(within(dialog).queryByText("Your administrators are told.")).toBeNull();
+  });
+
+  test("Yes: the console signs out and says what happened, in its own words", async () => {
+    const { server, user } = consoleFor({ [WASNT_ME]: { body: { status: "reported" } } });
+    await user.click(account());
+    await user.click(await screen.findByRole("button", { name: "This wasn't me" }));
+    const dialog = screen.getByRole("dialog", { name: "Report a sign-in that wasn't you?" });
+    await user.click(within(dialog).getByRole("button", { name: "Yes, it wasn't me" }));
+    expect(await screen.findByRole("heading", { name: "You said a sign-in wasn't you" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(REPORTED_HERE));
+    expect(screen.getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
+    expect(localStorage.getItem("phish_session")).toBeNull();
+    expect(server.sent(WASNT_ME)).toHaveLength(1);
+  });
+});
