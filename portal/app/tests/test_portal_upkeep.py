@@ -24,6 +24,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+import app.db as dbm
+from app import models as m
 from app import upkeep
 from app.config import settings
 from app.main import app
@@ -32,7 +34,7 @@ from app.tests.conftest import set_setting
 
 # that module's fixtures: PhishAwareness's alert endpoint as httpx sees it; Ann's account
 backend, ann = outbox_tests.backend, outbox_tests.ann
-_event, _row, _Answer = outbox_tests._event, outbox_tests._row, outbox_tests._Answer
+_event, _row, _Answer, ANN = outbox_tests._event, outbox_tests._row, outbox_tests._Answer, outbox_tests.ANN
 
 T0 = datetime(2026, 10, 28, 9, 0, tzinfo=timezone.utc)
 
@@ -236,3 +238,151 @@ def test_a_busy_database_is_said_about_once_a_day_too(backend, ann, caplog, monk
     monkeypatch.setattr(upkeep, "_claim", busy)                 # ... so the next one is news at once
     upkeep.tell_administrators(T0 + timedelta(days=1, minutes=10))
     assert len(_lines(caplog, "database is busy")) == 3
+
+
+# --- the 90-day cleanup (N47 for the portal) --------------------------------------------------------
+OLD, RECENT = T0 - timedelta(days=91), T0 - timedelta(days=89)
+
+
+def _session(subject, *, created, revoked=None, expires=None, stage="active", kind="employee", tag="x"):
+    with dbm.SessionLocal() as s:
+        row = m.PortalSession(kind=kind, subject=subject, stage=stage, token_hash=f"{tag:0>64}"[-64:],
+                              created_at=created, last_seen_at=created,
+                              expires_at=expires or created + timedelta(hours=8), revoked_at=revoked,
+                              revoked_reason="signed_out" if revoked else None)
+        s.add(row)
+        s.flush()
+        s.add(m.PortalSessionNetwork(session_id=row.id, ip_prefix="198.51.100.0/24", first_seen_at=created))
+        s.commit()
+        return row.id
+
+
+def _count(model, **where) -> int:
+    with dbm.SessionLocal() as s:
+        return s.query(model).filter_by(**where).count()
+
+
+def _ids(model) -> set:
+    with dbm.SessionLocal() as s:
+        return {row.id for row in s.query(model)}
+
+
+def _old_event(user_id, at=OLD, tag="a"):
+    with dbm.SessionLocal() as s:
+        s.add(m.PortalSignInEvent(user_id=user_id, kind="new_device", created_at=at, ip_prefix=tag))
+        s.commit()
+
+
+def test_events_and_devices_older_than_90_days_go(ann):
+    with dbm.SessionLocal() as s:
+        for at, tag in ((OLD, "a"), (RECENT, "b")):
+            s.add(m.PortalSignInEvent(user_id=ann, kind="wrong_password", created_at=at, ip_prefix=tag))
+            s.add(m.PortalDevice(user_id=ann, cookie_hash=tag * 64, first_seen_at=OLD, last_seen_at=at))
+        s.commit()
+    assert upkeep.cleanup(T0) == {"events": 1, "devices": 1, "sessions": 0, "links": 0}
+    with dbm.SessionLocal() as s:
+        assert [e.ip_prefix for e in s.query(m.PortalSignInEvent)] == ["b"]
+        assert [d.cookie_hash[0] for d in s.query(m.PortalDevice)] == ["b"]      # seen lately: kept
+
+
+def test_sessions_that_ended_more_than_90_days_ago_go_with_their_networks(ann):
+    gone = {_session(ann, created=OLD - timedelta(hours=1), revoked=OLD, tag="1"),
+            _session("pa-admin", created=OLD - timedelta(hours=9), tag="2", kind="admin")}    # ran out
+    kept = {_session(ann, created=OLD - timedelta(hours=1), revoked=RECENT, tag="3"),      # ended lately
+            _session(ann, created=T0 - timedelta(hours=1), tag="4"),                       # running
+            _session("pa-admin", created=OLD, stage="pending", expires=RECENT, tag="5", kind="admin")}
+    assert upkeep.cleanup(T0)["sessions"] == 2
+    assert _ids(m.PortalSession) == kept
+    with dbm.SessionLocal() as s:
+        assert {n.session_id for n in s.query(m.PortalSessionNetwork)} == kept
+    assert not gone & _ids(m.PortalSession)
+
+
+def test_links_used_revoked_or_expired_more_than_90_days_ago_go(ann):
+    with dbm.SessionLocal() as s:
+        def link(tag, **at):
+            s.add(m.AccountLink(purpose=at.pop("purpose", m.LINK_RESET), email=ANN,
+                                user_id=at.pop("user", ann), token_hash=tag * 64,
+                                created_at=at.pop("created", OLD),
+                                expires_at=at.pop("expires", OLD + timedelta(hours=1)), **at))
+        link("a")                                                        # expired long ago
+        link("b", used_at=OLD, expires=RECENT)                           # used long ago (its end: later)
+        link("c", revoked_at=OLD - timedelta(minutes=1), expires=RECENT)
+        link("d", purpose=m.LINK_ACTIVATION, user=None)                  # an address's activation link
+        link("e", created=RECENT, expires=RECENT + timedelta(hours=1))   # expired lately
+        link("f", created=T0, expires=T0 + timedelta(hours=1))           # still usable
+        link("g", expires=RECENT)                                        # made long ago, ran out lately
+        s.commit()
+    assert upkeep.cleanup(T0)["links"] == 4
+    with dbm.SessionLocal() as s:
+        assert sorted(link.token_hash[0] for link in s.query(m.AccountLink)) == ["e", "f", "g"]
+
+
+def test_the_record_two_step_sign_in_and_the_accounts_are_never_cleaned_up(ann):
+    with dbm.SessionLocal() as s:
+        s.add(m.PortalAuditLog(action="old", at=OLD, subject_id=ann))
+        s.add(m.PortalRecoveryCode(user_id=ann, code_hash="f" * 64, created_at=OLD, used_at=OLD))
+        s.query(m.PortalUserTotp).filter_by(user_id=ann).update({"confirmed_at": OLD})
+        s.query(m.PortalUser).filter_by(id=ann).update({"created_at": OLD})
+        s.commit()
+    before = (_count(m.PortalAuditLog), _count(m.PortalRecoveryCode), _count(m.PortalUserTotp),
+              _count(m.PortalUser))
+    upkeep.cleanup(T0)
+    assert (_count(m.PortalAuditLog), _count(m.PortalRecoveryCode), _count(m.PortalUserTotp),
+            _count(m.PortalUser)) == before
+
+
+def test_the_cleanup_works_in_batches(ann, monkeypatch):
+    monkeypatch.setattr(upkeep, "CLEANUP_BATCH", 2)
+    for i in range(5):
+        _old_event(ann, OLD - timedelta(minutes=i))
+    commits = []
+    real = upkeep._delete_batch
+    monkeypatch.setattr(upkeep, "_delete_batch", lambda *a: commits.append(1) or real(*a))
+    assert upkeep.cleanup(T0)["events"] == 5
+    assert len(commits) == 3                                             # 2 + 2 + 1, each on its own
+    assert _count(m.PortalSignInEvent) == 0
+
+
+def test_the_batches_are_big_ones():
+    assert upkeep.CLEANUP_BATCH == 500 and upkeep.KEEP == timedelta(days=90)
+
+
+def test_a_busy_database_is_tried_again_at_the_next_run(ann, monkeypatch, caplog):
+    from sqlalchemy.exc import OperationalError
+    _old_event(ann)
+    real, calls = upkeep._delete_batch, []
+
+    def locked_once(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationalError("DELETE", {}, Exception("database is locked"))
+        return real(*args)
+    monkeypatch.setattr(upkeep, "_delete_batch", locked_once)
+    monkeypatch.setattr(upkeep, "tell_administrators", lambda now=None: 0)
+    job = upkeep.Job(started=T0 - timedelta(minutes=2))
+    job.run_once(T0)
+    assert _count(m.PortalSignInEvent) == 1 and "the 90-day cleanup did not finish" in caplog.text
+    job.run_once(T0 + timedelta(minutes=5))                              # not a day later: at once
+    assert _count(m.PortalSignInEvent) == 0
+
+
+def test_the_first_cleanup_comes_a_minute_after_the_start_then_once_a_day(monkeypatch):
+    runs = []
+    monkeypatch.setattr(upkeep, "cleanup", lambda now: runs.append(now) or {})
+    monkeypatch.setattr(upkeep, "tell_administrators", lambda now=None: 0)
+    job = upkeep.Job(started=T0)
+    for minutes in (0, 0.5, 1, 6, 60 * 23, 60 * 24 + 1, 60 * 24 + 6):
+        job.run_once(T0 + timedelta(minutes=minutes))
+    assert runs == [T0 + timedelta(minutes=1), T0 + timedelta(minutes=60 * 24 + 1)]
+
+
+def test_what_a_cleanup_deleted_is_logged(ann, monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="app.upkeep")
+    monkeypatch.setattr(upkeep, "tell_administrators", lambda now=None: 0)
+    upkeep.Job(started=T0).run_once(T0 + timedelta(minutes=1))
+    assert "deleted" not in caplog.text                                  # nothing to delete: nothing said
+    _old_event(ann)
+    upkeep.Job(started=T0).run_once(T0 + timedelta(minutes=1))
+    assert "the 90-day cleanup deleted" in caplog.text and "'events': 1" in caplog.text

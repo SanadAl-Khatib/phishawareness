@@ -14,6 +14,15 @@ turn it off). A failed run is logged and the next one comes.
   the log says so at most once a FAILURE_LOG_EVERY per kind of failure (a run
   every five minutes would say it 288 times a day), with how many it left out;
   once it works again, the next failure is news at once.
+* The 90-day cleanup (cleanup), once every CLEANUP_EVERY - the first
+  FIRST_CLEANUP after the start: the employees' sign-in events and devices
+  older than KEEP, sessions of both kinds that ended more than KEEP ago (their
+  networks go with them - the foreign key's cascade), account links used,
+  revoked or expired more than KEEP ago. Nothing else - never the audit log,
+  the two-step tables, the accounts or any other record. In batches of
+  CLEANUP_BATCH rows, each its own short transaction; a busy database is logged
+  and the next run tries again: the cleanup counts as done only when every
+  batch went through.
 """
 from __future__ import annotations
 
@@ -22,8 +31,8 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app import models as m
 from app import pa_client as pa
@@ -38,6 +47,10 @@ BATCH = 50                             # events given to PhishAwareness per run
 CLAIM_FOR = timedelta(minutes=5)       # a claimed event is due again after this (a failure, a run that died)
 NOT_ON_ROSTER = 422                    # PhishAwareness: no active employee with that address - final
 FAILURE_LOG_EVERY = timedelta(days=1)  # the same failure, logged at most this often
+KEEP = timedelta(days=90)              # sign-in records older than this go (N47)
+CLEANUP_BATCH = 500
+CLEANUP_EVERY = timedelta(days=1)
+FIRST_CLEANUP = timedelta(minutes=1)   # the first cleanup: this long after the start
 
 
 def _now() -> datetime:
@@ -160,15 +173,67 @@ def _told(event_id: str, now: datetime) -> int:
     return changed
 
 
+# --- the 90-day cleanup (N47) ----------------------------------------------------------------
+def _old(cutoff: datetime):
+    """What the cleanup deletes: (name, model, which rows)."""
+    e, d, s, link = m.PortalSignInEvent, m.PortalDevice, m.PortalSession, m.AccountLink
+    return (
+        ("events", e, e.created_at < cutoff),
+        ("devices", d, d.last_seen_at < cutoff),
+        # revoked then - or never revoked and run out by then (expires_at is never before its end)
+        ("sessions", s, or_(s.revoked_at < cutoff, and_(s.revoked_at.is_(None), s.expires_at < cutoff))),
+        ("links", link, or_(link.expires_at < cutoff, link.used_at < cutoff, link.revoked_at < cutoff)),
+    )
+
+
+def _delete_batch(model, ids: list[str]) -> None:
+    """One batch, in its own transaction (a session's networks go with it:
+    ON DELETE CASCADE - the portal turns SQLite's foreign keys on)."""
+    with SessionLocal() as db:
+        db.execute(delete(model).where(model.id.in_(ids)))
+        db.commit()
+
+
+def cleanup(now: datetime) -> dict[str, int]:
+    """Delete what is older than KEEP at `now`; how many rows of each kind.
+    OperationalError when the database is busy - the caller tries again."""
+    done = {}
+    for name, model, old in _old(now - KEEP):
+        done[name] = 0
+        while True:
+            with SessionLocal() as db:
+                ids = list(db.execute(select(model.id).where(old).limit(CLEANUP_BATCH)).scalars())
+            if ids:
+                _delete_batch(model, ids)
+                done[name] += len(ids)
+            if len(ids) < CLEANUP_BATCH:
+                break
+    return done
+
+
 # --- one process's job -----------------------------------------------------------------------
 @dataclass
 class Job:
     """What one process's upkeep remembers between runs."""
     started: datetime = field(default_factory=_now)
+    cleaned: datetime | None = None
+
+    def _cleanup_due(self) -> datetime:
+        return self.started + FIRST_CLEANUP if self.cleaned is None else self.cleaned + CLEANUP_EVERY
 
     def run_once(self, now: datetime | None = None) -> None:
         now = now or _now()
         tell_administrators(now)
+        if now >= self._cleanup_due():
+            try:
+                done = cleanup(now)
+            except OperationalError as exc:
+                log.warning("upkeep: the 90-day cleanup did not finish - the database was busy (%s); "
+                            "the next run tries again", type(exc).__name__)
+            else:
+                self.cleaned = now
+                if any(done.values()):
+                    log.info("upkeep: the 90-day cleanup deleted %s", done)
 
 
 # --- the thread --------------------------------------------------------------------------------
