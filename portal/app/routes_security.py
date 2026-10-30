@@ -140,6 +140,7 @@ def wasnt_me(response: Response, signed=Depends(signed_employee), db: Session = 
                         devices_forgotten=forgotten, recovery_codes_cancelled=cancelled)
     db.commit()
     two_step.notify(templates.password_reset(user.email, link=links.url(token),
-                                             expires_hours=links.TTL_HOURS[m.LINK_RESET]), *notices)
+                                             expires_hours=links.TTL_HOURS[m.LINK_RESET],
+                                             set_aside=True), *notices)   # not "the password stays" (D1)
     clear_session_cookies(response, sessions.EMPLOYEE)
     return {"status": "reported"}

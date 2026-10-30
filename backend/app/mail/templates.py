@@ -115,14 +115,20 @@ def invite(to: str, *, org_name: str, role: str, link: str, expires_hours: int) 
                 kind="invite")
 
 
-def password_reset(to: str, *, link: str, expires_hours: int) -> Mail:
+def password_reset(to: str, *, link: str, expires_hours: int, set_aside: bool = False) -> Mail:
+    """`set_aside`: the account's password has already stopped working ("This
+    wasn't me" - the RESET_BY_OWNER marker): ignored, this email would leave the
+    account locked out, so it must not say the password stays (7a browser check
+    D1, N120). Everything else is the same."""
+    closing = ("Your old password no longer works. Use the link above to choose a new one."
+               if set_aside else
+               "If you did not ask for this, ignore this email: your password stays as it is.")
     body = (
         "Hello,\n\n"
         "Someone asked to reset the password of your PhishAwareness account.\n\n"
         f"To choose a new password, open this link within {_hours(expires_hours)}:\n\n"
         f"{_check_link(link)}\n\n"
-        "The link works once. If you did not ask for this, ignore this email: your "
-        "password stays as it is.\n\n" + FOOTER)
+        f"The link works once. {closing}\n\n" + FOOTER)
     return Mail(to=to, subject="Reset your PhishAwareness password", body=body, kind="reset")
 
 

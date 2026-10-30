@@ -146,7 +146,8 @@ def wasnt_me(request: Request, response: Response, user: CurrentUser = Depends(g
                                       "recovery_codes_cancelled": cancelled})
     db.commit()
     two_step.notify(templates.password_reset(account.email, link=links.url(token),
-                                             expires_hours=links.TTL_HOURS[m.LinkPurpose.reset]),
+                                             expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
+                                             set_aside=True),        # not "the password stays" (D1)
                     *notices)
     clear_session_cookies(request, response)
     return {"status": "reported"}

@@ -36,6 +36,7 @@ COMPLETE = "/api/portal/account/link/complete"
 PORTAL = "https://portal.example.test"
 NEW = "Lantern-Orchid-Quarry-58"
 HEADLINE = "You said a sign-in to your account wasn't you - it waits for a new password"
+SET_ASIDE = "The link works once. Your old password no longer works. Use the link above to choose a new one."
 
 
 @pytest.fixture(autouse=True)
@@ -112,6 +113,17 @@ def test_the_employee_is_told_and_gets_a_one_hour_reset_link(ann):
     assert HEADLINE in _told()
     [notice] = [x["body"] for x in _mails() if x["subject"].endswith(HEADLINE)]
     assert "administrators are told\n" in notice and "authenticator app" in notice and "http" not in notice
+
+
+def test_the_reset_email_says_the_old_password_no_longer_works(ann):
+    """The 7a browser check's D1: the password is already set aside - the email must not say
+    "ignore this email: your password stays as it is" (ignored, the account stays locked out)."""
+    browser = _browser()
+    _sign_in(browser)
+    _press(browser)
+    [reset] = _resets()
+    assert SET_ASIDE in reset["body"]
+    assert "ignore this email" not in reset["body"] and "stays as it is" not in reset["body"]
 
 
 def test_the_password_no_longer_signs_in_and_the_session_says_why(ann):

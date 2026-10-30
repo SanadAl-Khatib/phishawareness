@@ -398,6 +398,22 @@ def test_link_emails_carry_exactly_one_link(make, hours):
     assert "works once" in mail.body
 
 
+def test_a_reset_email_says_the_password_stays_only_while_it_does():
+    """The 7a browser check's D1: after "This wasn't me" the password has already stopped
+    working - ignored, the account would stay locked out, so that reset email must not tell
+    its reader to ignore it because the password stays as it is. Only the closing differs."""
+    stays = ("The link works once. If you did not ask for this, ignore this email: your password "
+             "stays as it is.")
+    aside = ("The link works once. Your old password no longer works. Use the link above to "
+             "choose a new one.")
+    normal = templates.password_reset("op@corp.test", link=LINK, expires_hours=1)
+    set_aside = templates.password_reset("op@corp.test", link=LINK, expires_hours=1, set_aside=True)
+    assert normal.body.count(stays) == 1
+    assert set_aside.body == normal.body.replace(stays, aside)
+    assert "ignore" not in set_aside.body
+    assert (set_aside.subject, set_aside.kind) == (normal.subject, normal.kind)
+
+
 @pytest.mark.parametrize("link", [
     "javascript:alert(1)", "ftp://console.example.test/x", "https://", "//console.example.test/x",
     "https://console.example.test/a b", "https://console.example.test/\r\nBcc: x",

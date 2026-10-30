@@ -48,6 +48,7 @@ tid, clock = watch.tid, watch.clock      # its fixtures: an organisation with a 
 A = "/api/v1/auth"
 S = "/api/v1/security"
 NEW_PASSWORD = "copper-lantern-meadow-58"
+SET_ASIDE = "The link works once. Your old password no longer works. Use the link above to choose a new one."
 
 
 def _post(browser, url, csrf=True, **kw):
@@ -325,6 +326,18 @@ def test_the_reset_link_lets_the_owner_back_in_with_the_same_app(tid, clock):
     clock[0] += timedelta(minutes=1)
     _sign_in({**user, "password": NEW_PASSWORD}, clock, browser)     # the same authenticator
     assert NOTICE + sign_in_watch.NEW_DEVICE in _subjects(user["email"])   # every browser is new again
+
+
+def test_the_reset_email_says_the_old_password_no_longer_works(tid, clock):
+    """The 7a browser check's D1: the password is already set aside - the email must not say
+    "ignore this email: your password stays as it is" (ignored, the account stays locked out)."""
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    _post(browser, f"{S}/wasnt-me")
+    [reset] = _resets(user["email"])
+    assert SET_ASIDE in reset["body"]
+    assert "ignore this email" not in reset["body"] and "stays as it is" not in reset["body"]
 
 
 def test_forgot_password_works_for_an_account_reset_by_its_owner(tid, clock):
