@@ -2114,6 +2114,12 @@ const Adm = (() => {
     step_up_refused:'A wrong code when changing two-step sign-in',
     new_app_tries_used_up:"A new app's key ended after too many wrong codes",
     two_step_locked:'Codes not checked for a while after too many wrong codes',
+    // Phase 7a (browser check, N118): the Security page, the code to go on, the review list
+    session_ended_by_owner:'Ended one of their sign-ins on the Security page',
+    device_forgotten:'Forgot a device on the Security page',
+    wasnt_me:"Said a sign-in wasn't them - every sign-in ended and the password stopped working",
+    network_code_refused:'A wrong code to go on from a new network',
+    sign_in_reviewed:'Marked an entry of the review list reviewed',
   };
   function happened(r){
     const d=(r.detail && typeof r.detail==='object') ? r.detail : {};

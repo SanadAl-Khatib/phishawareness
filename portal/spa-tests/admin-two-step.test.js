@@ -436,6 +436,29 @@ describe("the Activity list", () => {
     expect([...first].map((c) => c.classList.contains("addr"))).toEqual([false, true, false, true]);
   });
 
+  test("Phase 7a's entries are in words too - not the server's names for them (browser check, N118)", async () => {
+    const row = (action, detail = null, actor = "ann@example.test") => ({
+      at: "2026-10-30T19:54:00+00:00", action, actor_email: actor, subject_email: "ann@example.test", detail });
+    await signedIn(BOSS, { [ACTIVITY]: { body: [
+      row("session_ended_by_owner", { stage: "unfinished" }),
+      row("device_forgotten"),
+      row("wasnt_me", { sessions_ended: 2, devices_forgotten: 1, recovery_codes_cancelled: 9 }),
+      row("network_code_refused", { network: "10.5.5.0/24" }),
+      row("sign_in_reviewed", { kind: "wasnt_me", note: true }, "boss@acme.test"),
+    ] } });
+    await tap("Activity");
+    const what = [...document.querySelectorAll("#admbody tbody tr")].map((r) => r.children[2].textContent);
+    expect(what).toEqual([
+      "Ended one of their sign-ins on the Security page",
+      "Forgot a device on the Security page",
+      "Said a sign-in wasn't them - every sign-in ended and the password stopped working",
+      "A wrong code to go on from a new network",
+      "Marked an entry of the review list reviewed",
+    ]);
+    const who = [...document.querySelectorAll("#admbody tbody tr")].map((r) => r.children[3].textContent);
+    expect(who).toEqual(["the employee", "the employee", "the employee", "the employee", "boss@acme.test"]);
+  });
+
   test("nothing yet: says so", async () => {
     await signedIn(BOSS, { [ACTIVITY]: { body: [] } });
     await tap("Activity");
