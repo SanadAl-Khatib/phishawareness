@@ -24,7 +24,7 @@ from app.api import two_step
 from app.api.addresses import account_address, add_account
 from app.api.mail_errors import send_or_undo
 from app.api.manage.common import _ADMIN, _audit, _require_tenant
-from app.api.security import CurrentUser, enforce_tenant
+from app.api.security import RESET_BY_OWNER, CurrentUser, enforce_tenant
 from app.db import models as m
 from app.db.base import get_db
 from app.mail import mailer, templates
@@ -219,8 +219,9 @@ def delete_user(tenant_id: str, user_id: str,
 def reset_password(tenant_id: str, user_id: str,
                    db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     """Email the account a 1-hour reset link; its password keeps working until
-    the link is used. An earlier reset link keeps working until this one has
-    been sent. A completed reset ends the account's sessions (every app)."""
+    the link is used (an account whose owner said "This wasn't me" has none:
+    its email says so, N120). An earlier reset link keeps working until this
+    one has been sent. A completed reset ends the account's sessions (every app)."""
     enforce_tenant(user, tenant_id)
     u = _target(db, tenant_id, user_id)
     _may_manage(user, u)
@@ -231,7 +232,8 @@ def reset_password(tenant_id: str, user_id: str,
                               revoke_earlier=False)
     link_id, link_at, email, user_ref = link.id, link.created_at, u.email, u.id
     mail = templates.password_reset(email, link=links.url(token),
-                                    expires_hours=links.TTL_HOURS[m.LinkPurpose.reset])
+                                    expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
+                                    set_aside=u.password_hash == RESET_BY_OWNER)   # N120
     _audit(db, tenant_id, user.email, "send_reset_link", {"email": email})
     db.commit()                          # saved first: no transaction while mail is sent
     where = send_or_undo(db, mail, _link_taker(link_id, tenant_id, user.email,

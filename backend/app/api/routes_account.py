@@ -222,7 +222,8 @@ def _send_reset_link(db: Session, email: str) -> None:
     token, _link = links.issue(db, user, m.LinkPurpose.reset, created_by=SELF_SERVICE, now=now,
                                revoke_earlier=False)
     mail = templates.password_reset(user.email, link=links.url(token),
-                                    expires_hours=links.TTL_HOURS[m.LinkPurpose.reset])
+                                    expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
+                                    set_aside=user.password_hash == RESET_BY_OWNER)   # N120
     _audit(db, user.tenant_id, SELF_SERVICE, "reset_requested", {"email": user.email})
     db.commit()
     mailer.enqueue(mail)          # background: the answer never waits for the mail server
