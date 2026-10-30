@@ -459,6 +459,20 @@ describe("the Activity list", () => {
     expect(who).toEqual(["the employee", "the employee", "the employee", "the employee", "boss@acme.test"]);
   });
 
+  test("its table scrolls inside its own box - a region named by its heading that a keyboard can scroll (browser check, D3)", async () => {
+    // at 320 px the table made the whole page wider, and the "Mark reviewed" dialog was then
+    // centred off the screen (N119): the page stays as wide as the screen, the table scrolls
+    await signedIn(BOSS, { [ACTIVITY]: { body: ROWS } });
+    await tap("Activity");
+    const box = document.querySelector("#admbody table").parentElement;
+    expect(box.classList.contains("table-scroll")).toBe(true);
+    expect(box.getAttribute("role")).toBe("region");
+    expect(box.getAttribute("tabindex")).toBe("0");
+    const name = document.getElementById(box.getAttribute("aria-labelledby"));
+    expect(name && name.tagName).toBe("H3");
+    expect(name.textContent).toBe("What happened");
+  });
+
   test("nothing yet: says so", async () => {
     await signedIn(BOSS, { [ACTIVITY]: { body: [] } });
     await tap("Activity");

@@ -171,6 +171,10 @@ ul.codes{list-style:none;padding:0;margin:12px 0;display:grid;grid-template-colu
 #reset-dlg h2,#reset-dlg p{overflow-wrap:anywhere}
 /* the same for an address in the sign-in's lines and the Activity list */
 .addr{overflow-wrap:anywhere}
+/* a table wider than a phone scrolls inside its own box, so the page stays
+   as wide as the screen and a dialog is centred on it (7a browser check D3,
+   1.4.10 at 320 px); the box is a named region a keyboard can scroll */
+.table-scroll{overflow-x:auto}
 /* Phase 7a: the code to go on, the Security page, "This wasn't me" and the
    review list - dialogs never wider than the screen; a row's words break
    anywhere and its button wraps under them at 320 px (1.4.10) */

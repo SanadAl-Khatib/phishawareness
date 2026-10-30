@@ -89,6 +89,12 @@ describe("at 320 px wide (6c review FX12)", () => {
     expect(rule(".addr")).toMatch(/overflow-wrap:\s*anywhere/);
   });
 
+  test("a wide table scrolls inside its own box rather than widen the page (7a browser check, D3)", () => {
+    // the Activity list's "What happened" table made the page 426 px wide at 320 px, and the
+    // "Mark reviewed" dialog was then centred off the screen - as the tabs were in 6c's check
+    expect(rule(".table-scroll")).toMatch(/overflow-x:\s*auto/);
+  });
+
   test("a recovery code is never broken, and the columns are as wide as one - one column on a phone", () => {
     expect(rule(".codes code")).toMatch(/white-space:\s*nowrap/);
     expect(rule("ul.codes")).toMatch(/grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(12em,\s*1fr\)\)/);

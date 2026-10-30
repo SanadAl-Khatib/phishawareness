@@ -2287,11 +2287,11 @@ const Adm = (() => {
       <div class="card">
         <h2>Activity</h2>
         ${reviewHtml(rvEntries)}
-        <h3>What happened</h3>
+        <h3 id="act-h">What happened</h3>
         <p class="muted small">What happened to employees' accounts - two-step sign-in set up, changed or reset, recovery codes used, codes not checked after too many wrong ones. The newest ${rows.length>=200?'200':'entries'} first.</p>
-        ${rows.length ? `<table><thead><tr><th>When</th><th>Account</th><th>What happened</th><th>By</th></tr></thead><tbody>
+        ${rows.length ? `<div class="table-scroll" role="region" aria-labelledby="act-h" tabindex="0"><table><thead><tr><th>When</th><th>Account</th><th>What happened</th><th>By</th></tr></thead><tbody>
           ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td class="addr">${App.esc(r.subject_email)}</td><td>${App.esc(happened(r))}</td><td class="addr">${App.esc(by(r))}</td></tr>`).join('')}
-          </tbody></table>` : `<p class="muted">Nothing has happened to employees' accounts yet.</p>`}
+          </tbody></table></div>` : `<p class="muted">Nothing has happened to employees' accounts yet.</p>`}
       </div>`;
   }
   // "Try again": the button goes with the card - the focus to the new heading
