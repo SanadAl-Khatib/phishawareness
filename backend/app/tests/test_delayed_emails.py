@@ -20,6 +20,7 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 import app.db.base as base
 from app.accounts import sign_in_watch, upkeep
@@ -292,3 +293,57 @@ def test_a_session_ended_for_wrong_codes_there_is_not_told_again(tid, clock):
 @pytest.mark.parametrize("kind", ["unfinished", "bad_code", "network_paused"])
 def test_the_new_kinds_fit_the_column(kind):
     assert len(m.SignInEventKind(kind).value) <= 30
+
+
+# --- the statement that forgets an unfinished sign-in's event (review DB1) ----------------------
+EVENTS_BY_PERSON = "SEARCH sign_in_events USING INDEX ix_sign_in_events_user_kind (user_id=? AND kind=?)"
+
+
+def _plans_of_forgetting(action) -> list[list[str]]:
+    """SQLite's plan of each DELETE of sign-in events `action` runs - the
+    statements exactly as the code sent them, explained afterwards."""
+    sent = []
+
+    def note(_conn, _cursor, statement, parameters, _context, _many):
+        if statement.lstrip().upper().startswith("DELETE FROM SIGN_IN_EVENTS"):
+            sent.append((statement, parameters))
+    event.listen(base.engine, "before_cursor_execute", note)
+    try:
+        action()
+    finally:
+        event.remove(base.engine, "before_cursor_execute", note)
+    with base.engine.connect() as conn:
+        return [[row[3] for row in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters)]
+                for statement, parameters in sent]
+
+
+def test_a_completed_sign_in_forgets_its_unfinished_event_by_the_persons_index(tid, clock):
+    """Review DB1: the DELETE reads the person's own rows only - the events' (user_id,
+    kind, created_at) index and the person's sessions - never a whole table (guessing
+    fills the events with every account's rows)."""
+    user = make_user(tid, "operator")
+    [plan] = _plans_of_forgetting(lambda: _sign_in(user, clock, _browser()))
+    assert EVENTS_BY_PERSON in plan, plan
+    assert any(step.startswith("SEARCH auth_sessions USING") and "(user_id=?" in step for step in plan), plan
+    assert not any(step.startswith("SCAN") for step in plan), plan
+
+
+def test_used_up_tries_forget_the_unfinished_event_by_the_persons_index(tid, clock):
+    user = make_user(tid, "operator")
+    browser, first = _stopped_part_way(user)
+
+    def five_wrong_codes():
+        for _ in range(5):
+            browser.post(f"{A}/login/code", headers=_second_step(browser, first), json={"code": "000000"})
+    [plan] = _plans_of_forgetting(five_wrong_codes)
+    assert EVENTS_BY_PERSON in plan, plan
+    assert not any(step.startswith("SCAN") for step in plan), plan
+
+
+def test_a_completed_sign_in_forgets_only_its_own_unfinished_event(tid, clock):
+    user, other = make_user(tid, "operator"), make_user(tid, "operator")
+    _stopped_part_way(other)                                 # someone else's unfinished sign-in
+    _stopped_part_way(user)                                  # ... and another of the person's own
+    _sign_in(user, clock, _browser())
+    assert _events(other) == [("unfinished", "console", False, False)]
+    assert _events(user) == [("unfinished", "console", False, False)]

@@ -142,7 +142,8 @@ def signed_in(db: Session, user, session: m.AuthSession, *, device, tracked: boo
             kind = None if quiet else K.new_device
             value = value or devices.new_value()
         devices.remember(db, user.id, app, value, family=family, network=network, now=now)
-    _forget_unfinished(db, select(m.AuthSession.id).where(m.AuthSession.replaced_by == session.id))
+    s = m.AuthSession
+    _forget_unfinished(db, user.id, select(s.id).where(s.user_id == user.id, s.replaced_by == session.id))
     notices = [] if kind is None else _tell(db, user, session, app, kind, new_network, now)
     return Watched(notices, value)
 
@@ -229,7 +230,7 @@ def tries_used_up(db: Session, user, sign_in: m.AuthSession, step: str) -> list[
     "set_up"): whoever typed the password knows it. On the "To review" list;
     the person is told - at most once per TRIES_EVERY per app."""
     app, now = m.SessionApp(sign_in.app), _now()
-    _forget_unfinished(db, [sign_in.id])                           # told now, not later
+    _forget_unfinished(db, user.id, [sign_in.id])                  # told now, not later
     mail = not _mailed_since(db, user.id, K.tries_used_up, now - TRIES_EVERY, app=app)
     _event(db, user.id, app, K.tries_used_up, session_id=sign_in.id, family=sign_in.ua_family,
            network=sign_in.ip_prefix, now=now, detail={"step": step}, mailed=mail, listed=True)
@@ -317,11 +318,14 @@ def unfinished(db: Session, user, sign_in: m.AuthSession) -> None:
            notify_after=as_utc(sign_in.expires_at) + DELAY)
 
 
-def _forget_unfinished(db: Session, sign_ins) -> None:
-    """The `unfinished` events of `sign_ins` (ids, or a select of them) are no
-    news: the sign-in was completed, or its tries were used up and told."""
+def _forget_unfinished(db: Session, user_id: str, sign_ins) -> None:
+    """The person's `unfinished` events of `sign_ins` (ids, or a select of
+    the person's sessions) are no news: the sign-in was completed, or its
+    tries were used up and told. Limited to the person, so the events'
+    (user_id, kind, created_at) index finds them - never a read of the whole
+    table, which guessing fills with every account's rows (review DB1)."""
     e = m.SignInEvent
-    db.execute(delete(e).where(e.kind == K.unfinished, e.session_id.in_(sign_ins))
+    db.execute(delete(e).where(e.user_id == user_id, e.kind == K.unfinished, e.session_id.in_(sign_ins))
                .execution_options(synchronize_session=False))
 
 

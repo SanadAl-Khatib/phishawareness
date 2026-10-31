@@ -21,6 +21,7 @@ upkeep.deliver and its test_delayed_emails.py, for the portal).
 """
 from datetime import timedelta
 
+from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 
 import app.db as dbm
@@ -310,3 +311,53 @@ def test_the_words_of_the_delayed_email_fit_the_template():
     from app.accounts import sign_in_watch as watch
     longest = max(len(f"{words} ({'x' * 60}, {'f' * 50})") for words in watch._STOPPED_WORDS.values())
     assert longest <= 200
+
+
+# --- the statement that forgets an unfinished sign-in's event (review DB1) ----------------------
+EVENTS_BY_PERSON = ("SEARCH portal_sign_in_events USING INDEX ix_portal_sign_in_events_user_kind "
+                    "(user_id=? AND kind=?)")
+SESSIONS_BY_PERSON = ("SEARCH portal_sessions USING INDEX ix_portal_sessions_kind_subject "
+                      "(kind=? AND subject=?)")
+
+
+def _plans_of_forgetting(action) -> list[list[str]]:
+    """SQLite's plan of each DELETE of sign-in events `action` runs - the
+    statements exactly as the code sent them, explained afterwards."""
+    sent = []
+
+    def note(_conn, _cursor, statement, parameters, _context, _many):
+        if statement.lstrip().upper().startswith("DELETE FROM PORTAL_SIGN_IN_EVENTS"):
+            sent.append((statement, parameters))
+    event.listen(dbm.engine, "before_cursor_execute", note)
+    try:
+        action()
+    finally:
+        event.remove(dbm.engine, "before_cursor_execute", note)
+    with dbm.engine.connect() as conn:
+        return [[row[3] for row in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters)]
+                for statement, parameters in sent]
+
+
+def test_a_completed_sign_in_forgets_its_unfinished_event_by_the_persons_index(ann):
+    """Review DB1: the DELETE reads the employee's own rows only - the events' (user_id,
+    kind, created_at) index and their sessions - never a whole table (guessing fills the
+    events with every employee's rows)."""
+    [plan] = _plans_of_forgetting(lambda: _sign_in(_browser()))
+    assert EVENTS_BY_PERSON in plan, plan
+    assert SESSIONS_BY_PERSON in plan, plan
+    assert not any(step.startswith("SCAN") for step in plan), plan
+
+
+def test_used_up_tries_forget_the_unfinished_event_by_the_persons_index(ann):
+    [plan] = _plans_of_forgetting(lambda: _wrong_codes(_browser(), mfa.TRIES_PER_SIGN_IN))
+    assert EVENTS_BY_PERSON in plan, plan
+    assert not any(step.startswith("SCAN") for step in plan), plan
+
+
+def test_a_completed_sign_in_forgets_only_its_own_unfinished_event(fake_pa, ann):
+    bob = make_employee(fake_pa, BOB)
+    _stopped(email=BOB)                                      # Bob's unfinished sign-in
+    _stopped(_browser(ip=CAFE, ua=CHROME))                   # ... and another of Ann's own
+    _sign_in(_browser())
+    assert [e.kind for e in _events(bob)] == ["unfinished"]
+    assert [e.kind for e in _events(ann)] == ["unfinished"]

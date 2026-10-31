@@ -165,7 +165,9 @@ def signed_in(db: Session, user: m.PortalUser, session: m.PortalSession, *, devi
         value = value or devices.new_value()
     devices.remember(db, user.id, value, family=family, network=network, now=now)
     # the unfinished sign-in this one completed is no news (N50)
-    _forget_unfinished(db, select(m.PortalSession.id).where(m.PortalSession.replaced_by == session.id))
+    s = m.PortalSession
+    _forget_unfinished(db, user.id, select(s.id).where(s.kind == sessions.EMPLOYEE, s.subject == user.id,
+                                                       s.replaced_by == session.id))
     notices = [] if kind is None else _tell(db, user, session, kind, new_network, now)
     return Watched(notices, value)
 
@@ -260,7 +262,7 @@ def tries_used_up(db: Session, user: m.PortalUser, sign_in: m.PortalSession,
     mail = not _mailed_since(db, user.id, TRIES_KIND, now - TRIES_EVERY)
     _event(db, user.id, TRIES_KIND, session_id=sign_in.id, family=sign_in.ua_family,
            network=sign_in.ip_prefix, now=now, detail={"step": step}, mailed=mail, listed=True)
-    _forget_unfinished(db, [sign_in.id])                           # told now, not later
+    _forget_unfinished(db, user.id, [sign_in.id])                  # told now, not later
     if not mail:
         return []
     return [templates.security_notice(user.email, headline=TRIES_USED_UP,
@@ -337,11 +339,14 @@ def unfinished(db: Session, user: m.PortalUser, sign_in: m.PortalSession) -> Non
            notify_after=as_utc(sign_in.expires_at) + DELAY)
 
 
-def _forget_unfinished(db: Session, sign_ins) -> None:
-    """The `unfinished` events of `sign_ins` (ids, or a select of them) are no
-    news: the sign-in was completed, or its tries were used up and told."""
+def _forget_unfinished(db: Session, user_id: str, sign_ins) -> None:
+    """The employee's `unfinished` events of `sign_ins` (ids, or a select of
+    their sessions) are no news: the sign-in was completed, or its tries
+    were used up and told. Limited to the employee, so the events' (user_id,
+    kind, created_at) index finds them - never a read of the whole table,
+    which guessing fills with every employee's rows (review DB1)."""
     e = m.PortalSignInEvent
-    db.execute(delete(e).where(e.kind == UNFINISHED_KIND, e.session_id.in_(sign_ins))
+    db.execute(delete(e).where(e.user_id == user_id, e.kind == UNFINISHED_KIND, e.session_id.in_(sign_ins))
                .execution_options(synchronize_session=False))
 
 
