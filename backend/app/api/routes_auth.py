@@ -659,7 +659,8 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     three is wrong: the same 401 (a wrong code is counted on the account, as
     at the console). The session records the admin's own address and browser
     when the organisation's portal forwards them (security.portal_forwarded -
-    review S5); else the caller's. The portal also forwards the admin's
+    review S5); else the caller's address - the portal server's - but no
+    network (review S2, N124). The portal also forwards the admin's
     device cookie (X-Portal-Client-Device: its value, empty when the browser
     has none - Phase 7a, N5): `device` is the one for the portal to set; null
     when it forwarded none (then only the network is looked at)."""
@@ -700,7 +701,9 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
                                        network=sessions.ip_prefix(ip))
             refusal = HTTPException(401, VERIFY_REFUSED)
         else:
-            token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin, ip=ip, ua=ua)
+            # unproved: the caller is the portal server - its network is no admin's (review S2, N124)
+            token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin, ip=ip, ua=ua,
+                                            network=forwarded is not None)
             notices, device = _signed_in(db, user, session, "portal_admin", how, presented,
                                          tracked=presented is not None)
     db.commit()                          # a counted miss stays counted

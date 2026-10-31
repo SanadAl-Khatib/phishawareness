@@ -127,12 +127,16 @@ def _short(value, limit: int) -> str | None:
 
 def issue(db: Session, user_id: str, app: m.SessionApp, *,
           stage: m.SessionStage = m.SessionStage.active, ip: str | None = None,
-          ua: str | None = None, now: datetime | None = None) -> tuple[str, m.AuthSession]:
+          ua: str | None = None, now: datetime | None = None,
+          network: bool = True) -> tuple[str, m.AuthSession]:
     """A new session for `user_id` in `app`; returns (raw token, row), flushed
     in the caller's transaction. The raw token goes into the cookie and
     nowhere else - never log it or store it. An ACTIVE session first ends the
     person's earlier active ones of this app: SIGNED_IN_ELSEWHERE (pointing at
-    the new one), or IDLE_OUT / EXPIRED when they had already run out."""
+    the new one), or IDLE_OUT / EXPIRED when they had already run out.
+    `network=False`: `ip` is not the person's own address (the portal server's,
+    when its forwarding was not proved - review S2, N124), so the session
+    records no network: ip_prefix stays None, which no check counts as known."""
     app, stage = m.SessionApp(app), m.SessionStage(stage)
     lock_person(db, user_id)
     now = now or _now()                  # after the lock: a sign-in that waited starts now
@@ -141,7 +145,7 @@ def issue(db: Session, user_id: str, app: m.SessionApp, *,
         id=str(uuid.uuid4()), user_id=user_id, app=app, stage=stage,
         token_hash=hash_token(token), created_at=now, last_seen_at=now,
         expires_at=now + _LIFE[stage], ip=_short(ip, 45), ua=_short(ua, UA_MAX),
-        ua_family=ua_family(ua), ip_prefix=ip_prefix(ip))
+        ua_family=ua_family(ua), ip_prefix=ip_prefix(ip) if network else None)
     if stage == m.SessionStage.active:
         _end_earlier(db, user_id, app, row.id, now)
     db.add(row)

@@ -397,6 +397,41 @@ def test_another_persons_report_leaves_a_known_network_known(tid, clock):
     assert _from(home, AWAY).get(f"{A}/session").status_code == 200
 
 
+# --- an unproved portal forwarding (review S2 - N124) -------------------------------------------
+PORTAL_HOST, PORTAL_HOST_TOO = "100.64.7.7", "100.64.7.20"
+
+
+def _portal_server_verify(user, clock, tid, token):
+    """The portal SERVER (at PORTAL_HOST) signs its admin in, forwarding the admin's address
+    (AWAY) - proved only when `token` is the organisation's own portal service token."""
+    return TestClient(app, client=(PORTAL_HOST, 4567)).post(f"{A}/verify", headers={
+        "X-Portal-Token": token, "X-Portal-Tenant": tid, "X-Portal-Client-IP": AWAY,
+        "X-Portal-Client-UA": FIREFOX}, data={"username": user["email"], "password": user["password"],
+                                              "code": _code(user["totp_secret"], clock)})
+
+
+def _portal_rows(user):
+    with base.SessionLocal() as s:
+        return [(row.ip, row.ip_prefix) for row in s.query(m.AuthSession).filter_by(
+            user_id=user["id"], app=m.SessionApp.portal_admin).order_by(m.AuthSession.created_at)]
+
+
+def test_an_unproved_portal_forwarding_records_no_network(tid, clock):
+    """Review S2: when the portal's forwarding is not proved (no service token yet, or one
+    rotated in the console before the portal's Settings), /verify comes from the portal
+    server - its /24 is no admin's network: the session records none, and a console session
+    used from the portal host's /24 still pauses. A proved forwarding records the admin's own."""
+    admin = make_user(tid, "org_admin")
+    browser = _browser()
+    _sign_in(admin, clock, browser)                                # the console, at home
+    assert _portal_server_verify(admin, clock, tid, "a-rotated-token").status_code == 200
+    assert _portal_rows(admin) == [(PORTAL_HOST, None)]            # the caller's address - no network
+    assert _paused(_from(browser, PORTAL_HOST_TOO).get(f"{A}/session"))
+    assert _portal_server_verify(admin, clock, tid, watch.PORTAL_TOKEN).status_code == 200
+    assert _portal_rows(admin)[-1] == (AWAY, "198.51.100.0/24")    # proved: the admin's own
+    assert _from(browser, AWAY).get(f"{A}/session").status_code == 200   # ... a network they used
+
+
 @pytest.mark.parametrize("reason", ["confirm_again", "network_code_failed"])
 def test_the_new_codes_have_their_sentences(reason):
     assert reason in (sessions.CONFIRM_AGAIN, sessions.NETWORK_CODE_FAILED)
