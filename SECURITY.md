@@ -222,7 +222,10 @@ endpoints actively reject credential-shaped fields.
   completed sign-ins used in 90 days - at most one such email per account a
   day), for a device cookie another browser was given (high risk; the cookie
   is replaced), for a sign-in that used up its tries (at most one an hour) and
-  for every lock of their code checks. The day of the upgrade is quiet: a
+  for every lock of their code checks. A notice the mail server refuses (or the
+  mail queue drops) does not count as told: its event loses the mark these
+  limits read, so the next such event mails again, and the log names the event
+  (review SF1). The day of the upgrade is quiet: a
   person's first device is recorded without an email when it matches a sign-in
   of the last 90 days. *On every request with a session:* a session used from
   another browser than the one it signed in with ends at once

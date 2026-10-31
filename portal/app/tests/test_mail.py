@@ -929,3 +929,54 @@ def test_the_startup_line_names_the_viewer_where_the_portal_runs(monkeypatch):
     mailer.log_configuration()
     assert len(said) == 1 and "http://localhost:8110/dev/outbox" in said[0]
     assert "8100" not in said[0]
+
+
+# --- a message that is not delivered tells its sender (Phase 7a, N127) --------------------------
+def _watched(heard, to="watched@corp.test"):
+    """A security notice whose sender wants to hear when it is not delivered."""
+    return Mail(to=to, subject="Security notice", body="x", kind="notice", not_sent=lambda: heard.append(to))
+
+
+def test_a_refused_message_tells_its_sender_once(monkeypatch, mail_env, smtp_server):
+    failed = []
+    monkeypatch.setattr(mailer.log, "exception", lambda *a, **k: failed.append(a[0] % a[1:]))
+    smtp_server.rcpt_reply = b"451 4.7.1 try again later\r\n"
+    heard = []
+    assert mailer.enqueue(_watched(heard))
+    assert mailer.enqueue(_invite())                      # refused too - and it has nobody to tell
+    assert mailer.wait_until_sent(timeout=15)
+    assert heard == ["watched@corp.test"] and failed == []
+    smtp_server.rcpt_reply = b"250 2.1.5 ok\r\n"
+    assert mailer.enqueue(_watched(heard, to="next@corp.test"))
+    assert mailer.wait_until_sent(timeout=15)
+    assert heard == ["watched@corp.test"] and len(smtp_server.messages) == 1   # delivered: nothing said
+
+
+def test_a_message_that_cannot_be_queued_tells_its_sender(monkeypatch, mail_env):
+    import queue
+    heard = []
+    with pytest.raises(InvalidMail):
+        mailer.enqueue(_watched(heard, to="not an address"))
+    monkeypatch.setattr(mailer, "_queue", queue.Queue(maxsize=1))
+    monkeypatch.setattr(mailer, "_start_worker", lambda: None)  # nothing takes messages out
+    assert mailer.enqueue(_invite(to="first@corp.test")) is True
+    assert mailer.enqueue(_watched(heard, to="second@corp.test")) is False
+    assert heard == ["not an address", "second@corp.test"]
+
+
+def test_a_sender_that_cannot_hear_it_is_logged_and_the_next_message_still_goes(monkeypatch, mail_env,
+                                                                                smtp_server):
+    logged = []
+    monkeypatch.setattr(mailer.log, "exception", lambda *a, **k: logged.append(a[0] % a[1:]))
+    smtp_server.rcpt_reply = b"451 4.7.1 try again later\r\n"
+
+    def deaf():
+        raise RuntimeError("the database is gone")
+    assert mailer.enqueue(Mail(to="watched@corp.test", subject="Notice", body="x", kind="notice",
+                               not_sent=deaf))
+    assert mailer.wait_until_sent(timeout=15)
+    assert len(logged) == 1 and "w***@corp.test" in logged[0]
+    smtp_server.rcpt_reply = b"250 2.1.5 ok\r\n"
+    assert mailer.enqueue(_invite())
+    assert mailer.wait_until_sent(timeout=15)
+    assert len(smtp_server.messages) == 1

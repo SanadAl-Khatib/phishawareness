@@ -20,7 +20,8 @@ send() blocks on the network: call it from a `def` route or a worker
 thread, never directly inside an async handler. enqueue() hands a message
 to one background sender and returns at once - for a request whose answer
 must not depend on the email or its timing (sign-up, forgot password); its
-failures are only logged.
+failures are only logged - and told to the message's own `not_sent`, when it has
+one (Phase 7a, N127).
 """
 from __future__ import annotations
 
@@ -34,7 +35,8 @@ import socket
 import ssl
 import threading
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import formatdate, getaddresses, make_msgid, parseaddr
 
@@ -78,6 +80,10 @@ class Mail:
     subject: str
     body: str   # plain text
     kind: str   # "activation" | "confirm" | "reset" | "notice" (logs)
+    # called when the message will NOT be delivered - it could not be queued (invalid, the queue
+    # full), or the server refused it or sending it failed - so its sender can say so (Phase 7a,
+    # N127: a security notice counts as told only once it is sent); never part of the message
+    not_sent: Callable[[], None] | None = field(default=None, compare=False, repr=False)
 
 
 def is_loopback_host(host: str) -> bool:
@@ -246,17 +252,34 @@ _worker_lock = threading.Lock()
 def enqueue(mail: Mail) -> bool:
     """Send `mail` in the background and return at once. A bad recipient or
     subject still raises InvalidMail here; everything that goes wrong later
-    is logged. False (logged) when QUEUE_MAX messages are already waiting."""
-    check_address(mail.to)
-    _check_subject(mail.subject)
+    is logged. False (logged) when QUEUE_MAX messages are already waiting.
+    Whenever it will not be delivered, its `not_sent` is called (N127)."""
+    try:
+        check_address(mail.to)
+        _check_subject(mail.subject)
+    except InvalidMail:
+        _not_sent(mail)
+        raise
     try:
         _queue.put_nowait(mail)
     except queue.Full:
         log.error("mail: %s messages already waiting - %s to %s dropped",
                   QUEUE_MAX, mail.kind, _mask(mail.to))
+        _not_sent(mail)
         return False
     _start_worker()
     return True
+
+
+def _not_sent(mail: Mail) -> None:
+    """`mail` will not be delivered: its sender hears of it (Mail.not_sent).
+    Nothing that raises reaches the caller or stops the background sender."""
+    if mail.not_sent is None:
+        return
+    try:
+        mail.not_sent()
+    except Exception:  # deliberate: the next message must still go
+        log.exception("mail: %s to %s not sent - and telling its sender failed", mail.kind, _mask(mail.to))
 
 
 def _start_worker() -> None:
@@ -270,8 +293,10 @@ def _start_worker() -> None:
 def _send_queued() -> None:
     while True:
         mail = _queue.get()
+        sent = False
         try:
             send(mail)
+            sent = True
         except MailDeliveryError:
             pass  # send() has logged it
         except MailError as exc:
@@ -279,6 +304,8 @@ def _send_queued() -> None:
         except Exception:  # the sender must outlive any one message
             log.exception("mail: %s to %s failed", mail.kind, _mask(mail.to))
         finally:
+            if not sent:
+                _not_sent(mail)       # before task_done: wait_until_sent() waits for it too
             _queue.task_done()
 
 

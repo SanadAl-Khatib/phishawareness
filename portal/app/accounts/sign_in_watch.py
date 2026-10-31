@@ -49,17 +49,24 @@ browser's own claim: this tells a different browser apart, it proves nothing.
 """
 from __future__ import annotations
 
+import logging
+import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta
+from functools import partial
 from typing import NamedTuple
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app import models as m
 from app import sessions
 from app.accounts import devices
+from app.db import SessionLocal
 from app.mail import mailer, templates
 from app.timeutil import as_utc
+
+log = logging.getLogger(__name__)
 
 # the kinds of event (portal_sign_in_events.kind) this module writes
 NEW_DEVICE_KIND = "new_device"          # a completed sign-in from a browser not seen before
@@ -236,20 +243,20 @@ def _tell(db: Session, user: m.PortalUser, session: m.PortalSession, kind: str, 
     family, network = session.ua_family, session.ip_prefix
     facts = _where(family, network)
     if kind == COPIED_KIND:
-        _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
-               detail={"new_network": new_network}, mailed=True, listed=True)
-        return [templates.security_notice(user.email, headline=COPIED, facts=[*facts, _COPIED_FACT])]
+        row = _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
+                     detail={"new_network": new_network}, mailed=True, listed=True)
+        return [_notice(row, user.email, COPIED, [*facts, _COPIED_FACT])]
     if kind == NEW_DEVICE_KIND:
         mail = not _mailed_since(db, user.id, kind, now - NEW_DEVICE_EVERY, family=family)
-        _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
-               detail={"new_network": new_network}, mailed=mail)
+        row = _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
+                     detail={"new_network": new_network}, mailed=mail)
         if new_network:
             facts.append(_NEW_NETWORK_FACT)
-        return [templates.security_notice(user.email, headline=NEW_DEVICE, facts=facts)] if mail else []
+        return [_notice(row, user.email, NEW_DEVICE, facts)] if mail else []
     mail = not _mailed_since(db, user.id, kind, now - NEW_NETWORK_EVERY)       # per account (Q4 b)
-    _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
-           mailed=mail)
-    return [templates.security_notice(user.email, headline=NEW_NETWORK, facts=facts)] if mail else []
+    row = _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
+                 mailed=mail)
+    return [_notice(row, user.email, NEW_NETWORK, facts)] if mail else []
 
 
 # --- the password right, then too many wrong codes; a lock --------------------------
@@ -260,13 +267,13 @@ def tries_used_up(db: Session, user: m.PortalUser, sign_in: m.PortalSession,
     list; the employee is told - at most once per TRIES_EVERY."""
     now = _now()
     mail = not _mailed_since(db, user.id, TRIES_KIND, now - TRIES_EVERY)
-    _event(db, user.id, TRIES_KIND, session_id=sign_in.id, family=sign_in.ua_family,
-           network=sign_in.ip_prefix, now=now, detail={"step": step}, mailed=mail, listed=True)
+    row = _event(db, user.id, TRIES_KIND, session_id=sign_in.id, family=sign_in.ua_family,
+                 network=sign_in.ip_prefix, now=now, detail={"step": step}, mailed=mail, listed=True)
     _forget_unfinished(db, user.id, [sign_in.id])                  # told now, not later
     if not mail:
         return []
-    return [templates.security_notice(user.email, headline=TRIES_USED_UP,
-                                      facts=[*_where(sign_in.ua_family, sign_in.ip_prefix), _TRIES_FACT])]
+    return [_notice(row, user.email, TRIES_USED_UP,
+                    [*_where(sign_in.ua_family, sign_in.ip_prefix), _TRIES_FACT])]
 
 
 def code_locked(db: Session, user: m.PortalUser, *, at: str, until: datetime, family: str | None,
@@ -276,12 +283,12 @@ def code_locked(db: Session, user: m.PortalUser, *, at: str, until: datetime, fa
     (two_step.note_lock's), `family` / `network`: from where. High risk: on
     the administrators' list, the employee told now, the administrators
     through PhishAwareness (admins_after)."""
-    _event(db, user.id, LOCK_KIND, session_id=None, family=family, network=network, now=_now(),
-           detail={"at": at, "until": as_utc(until).isoformat()}, mailed=True, listed=True)
+    row = _event(db, user.id, LOCK_KIND, session_id=None, family=family, network=network, now=_now(),
+                 detail={"at": at, "until": as_utc(until).isoformat()}, mailed=True, listed=True)
     facts = [("While", _AT_WORDS.get(at, _AT_OTHER)),
              ("Locked until", f"{as_utc(until):%Y-%m-%d %H:%M} UTC"), *_where(family, network),
              _LOCKED_FACT]
-    return [templates.security_notice(user.email, headline=LOCKED, facts=facts)]
+    return [_notice(row, user.email, LOCKED, facts)]
 
 
 # --- a session used from somewhere it should not be -------------------------------
@@ -292,11 +299,11 @@ def different_browser(db: Session, user: m.PortalUser, session: m.PortalSession,
     copied. High risk: on the administrators' list, the employee told now,
     the administrators through PhishAwareness (admins_after). Once per
     session - the caller ended it just now."""
-    _event(db, user.id, DIFFERENT_BROWSER_KIND, session_id=session.id, family=family, network=network,
-           now=_now(), detail={"signed_in_with": session.ua_family}, mailed=True, listed=True)
+    row = _event(db, user.id, DIFFERENT_BROWSER_KIND, session_id=session.id, family=family, network=network,
+                 now=_now(), detail={"signed_in_with": session.ua_family}, mailed=True, listed=True)
     facts = [("Signed in with", session.ua_family or "unknown"), ("Used from", family or "unknown"),
              ("Network", network or "unknown"), _DIFFERENT_BROWSER_FACT]
-    return [templates.security_notice(user.email, headline=DIFFERENT_BROWSER, facts=facts)]
+    return [_notice(row, user.email, DIFFERENT_BROWSER, facts)]
 
 
 def network_code_failed(db: Session, user: m.PortalUser, session: m.PortalSession, *, family: str | None,
@@ -307,11 +314,11 @@ def network_code_failed(db: Session, user: m.PortalUser, session: m.PortalSessio
     administrators' list, the employee told now, the administrators through
     PhishAwareness (admins_after). Once per session - the caller ended it
     just now."""
-    _event(db, user.id, NETWORK_CODES_KIND, session_id=session.id, family=family, network=network,
-           now=_now(), detail={"signed_in_from": session.ip_prefix}, mailed=True, listed=True)
+    row = _event(db, user.id, NETWORK_CODES_KIND, session_id=session.id, family=family, network=network,
+                 now=_now(), detail={"signed_in_from": session.ip_prefix}, mailed=True, listed=True)
     facts = [("Signed in from", session.ip_prefix or "unknown"), ("Used from", network or "unknown"),
              ("Browser", family or "unknown"), _NETWORK_CODES_FACT]
-    return [templates.security_notice(user.email, headline=NETWORK_CODES, facts=facts)]
+    return [_notice(row, user.email, NETWORK_CODES, facts)]
 
 
 def wasnt_me(db: Session, user: m.PortalUser, session: m.PortalSession) -> list[mailer.Mail]:
@@ -320,10 +327,10 @@ def wasnt_me(db: Session, user: m.PortalUser, session: m.PortalSession) -> list[
     devices. High risk: on the administrators' list, the employee told now,
     the administrators through PhishAwareness (admins_after)."""
     family, network = session.ua_family, session.ip_prefix
-    _event(db, user.id, WASNT_ME_KIND, session_id=session.id, family=family, network=network, now=_now(),
-           mailed=True, listed=True)
+    row = _event(db, user.id, WASNT_ME_KIND, session_id=session.id, family=family, network=network,
+                 now=_now(), mailed=True, listed=True)
     facts = [*_where(family, network), _WASNT_ME_DONE, _WASNT_ME_APP]
-    return [templates.security_notice(user.email, headline=WASNT_ME, facts=facts)]
+    return [_notice(row, user.email, WASNT_ME, facts)]
 
 
 # --- what is told later: a sign-in that stopped part-way (N7, N19) -------------------
@@ -401,13 +408,37 @@ def _mailed_since(db: Session, user_id: str, kind: str, since: datetime, *, fami
     return db.execute(q.limit(1)).first() is not None
 
 
+def _notice(row: m.PortalSignInEvent, to: str, headline: str, facts: list) -> mailer.Mail:
+    """The employee's notice of `row` - which is marked as told at once (the
+    throttles read the mark): should the notice not be delivered, the row
+    counts as not told again (N127), so the next such event mails."""
+    return replace(templates.security_notice(to, headline=headline, facts=facts),
+                   not_sent=partial(_untold, row.id))
+
+
+def _untold(event_id: str) -> None:
+    """The notice of the event `event_id` was not delivered (the mailer found
+    out - Mail.not_sent): it counts as not told again, in a short write of its
+    own. Should that write fail, the mailer logs it - this line has named the
+    event already."""
+    log.warning("sign-in event %s: its notice was not delivered - it counts as not told", event_id)
+    e = m.PortalSignInEvent
+    with SessionLocal() as db:
+        db.execute(update(e).where(e.id == event_id).values(notified_at=None)
+                   .execution_options(synchronize_session=False))
+        db.commit()
+
+
 def _event(db: Session, user_id: str, kind: str, *, session_id: str | None, family: str | None,
            network: str | None, now: datetime, detail: dict | None = None, mailed: bool = False,
-           listed: bool = False, notify_after: datetime | None = None) -> None:
+           listed: bool = False, notify_after: datetime | None = None) -> m.PortalSignInEvent:
     """One event row; a high-risk kind also waits for the administrators
     (admins_after = now: the upkeep job gives it to PhishAwareness);
     `notify_after`: when the upkeep job is to tell the employee of it."""
-    db.add(m.PortalSignInEvent(user_id=user_id, kind=kind, session_id=session_id, ua_family=family,
-                               ip_prefix=network, detail=detail, created_at=now, notify_after=notify_after,
-                               notified_at=now if mailed else None, listed_at=now if listed else None,
-                               admins_after=now if kind in HIGH_RISK else None))
+    row = m.PortalSignInEvent(id=str(uuid.uuid4()), user_id=user_id, kind=kind, session_id=session_id,
+                              ua_family=family, ip_prefix=network, detail=detail, created_at=now,
+                              notify_after=notify_after, notified_at=now if mailed else None,
+                              listed_at=now if listed else None,
+                              admins_after=now if kind in HIGH_RISK else None)
+    db.add(row)
+    return row
