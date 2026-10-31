@@ -131,8 +131,9 @@ is signed in now (**End** another sign-in), the sign-ins waiting for a code
 each ended, what was noticed, and the wrong passwords per minute. **This
 wasn't me** ends every sign-in of the account (this one too), stops the
 password - a link to choose a new one goes to the account's address (1
-hour) - cancels the unused recovery codes and forgets every device. The
-authenticator app keeps working; replace it in the Account view if its key
+hour) - cancels the unused recovery codes and forgets every device; the
+networks of the sign-ins before it count as new again (a sign-in used from
+one asks for the code). The authenticator app keeps working; replace it in the Account view if its key
 may be known. Without the app, an administrator resets two-step sign-in
 (see above). A portal administrator's sign-ins to the portal are listed here
 too.

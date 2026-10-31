@@ -31,12 +31,14 @@ from app.api import security
 from app.db import models as m
 from app.main import app
 from app.tests import test_sign_in_watch as watch
-from app.tests.accounts import make_user, password_step, recovery_codes_for
+from app.tests.accounts import link_token, make_user, password_step, recovery_codes_for
+from app.tests.test_security_page import NEW_PASSWORD, _resets
 from app.tests.test_session_browser import _session_row, _thief
 from app.tests.test_sign_in_watch import (
     ALERT,
     AWAY,
     CHROME,
+    FAR,
     FIREFOX,
     HOME,
     HOME_TOO,
@@ -332,6 +334,67 @@ def test_an_ended_session_cannot_confirm(tid, clock):
     browser.post(f"{A}/logout", headers={"X-CSRF-Token": browser.cookies.get("pa_csrf")})
     r = _confirm(away, _code(user["totp_secret"], clock))
     assert (r.status_code, r.json()["code"]) == (401, "signed_out")
+
+
+# --- after "This wasn't me" (review S1 - N121) --------------------------------------------------
+def _report(browser):
+    """The owner says "This wasn't me" from `browser` (its sign-in ends with every other)."""
+    r = browser.post("/api/v1/security/wasnt-me", headers={"X-CSRF-Token": browser.cookies.get("pa_csrf")})
+    assert r.status_code == 200, r.text
+
+
+def _reset(user) -> dict:
+    """The owner chooses a new password with the link "This wasn't me" sent: the account with it."""
+    r = TestClient(app).post("/api/v1/account/link/complete",
+                             json={"token": link_token(_resets(user["email"])[-1]), "password": NEW_PASSWORD})
+    assert r.status_code == 200, r.text
+    return {**user, "password": NEW_PASSWORD}
+
+
+def test_after_this_wasnt_me_only_later_sign_ins_make_a_network_known(tid, clock):
+    """Review S1: "This wasn't me" disowns every sign-in made before it, so their networks
+    are new again - a stolen cookie of the owner's NEXT session, replayed from where the
+    reported sign-in came, still has to give the code."""
+    user = make_user(tid, "operator")
+    _sign_in(user, clock, _browser(ua=CHROME, ip=AWAY))            # someone with the password and a code
+    home = _browser()
+    _sign_in(user, clock, home)                                    # the owner, at home
+    _report(home)                                                  # said at that same moment
+    user = _reset(user)
+    _sign_in(user, clock, _browser(ip=TRAVEL))                     # the owner's next sign-ins
+    far = _browser(ip=FAR)
+    _sign_in(user, clock, far)
+    assert far.get(f"{A}/session").status_code == 200
+    assert _from(far, TRAVEL).get(f"{A}/session").status_code == 200   # a sign-in after it: known
+    assert _paused(_from(far, AWAY).get(f"{A}/session"))                # the reported one's: new again
+    assert _paused(_from(far, HOME).get(f"{A}/session"))                # ... and the one it was said from
+
+
+def test_after_this_wasnt_me_a_reported_sign_ins_network_is_a_new_network_again(tid, clock):
+    """N4 with N121: the next sign-in from where the reported sign-in came is told as a new
+    network."""
+    user = make_user(tid, "operator")
+    _sign_in(user, clock, _browser(ua=CHROME, ip=AWAY))
+    home = _browser()
+    _sign_in(user, clock, home)
+    _report(home)
+    user = _reset(user)
+    _sign_in(user, clock, home)                                    # the owner's browser - new again (N40)
+    clock[0] += timedelta(hours=1)
+    _sign_in(user, clock, _browser(ip=AWAY, device=home.cookies.get("pa_device")))   # that browser, at AWAY
+    assert _events(user)[-1] == ("new_network", "console", True, False)
+    assert NOTICE + sign_in_watch.NEW_NETWORK in _subjects(user["email"])
+
+
+def test_another_persons_report_leaves_a_known_network_known(tid, clock):
+    user, other = make_user(tid, "operator"), make_user(tid, "operator")
+    _sign_in(user, clock, _browser(ip=AWAY))                       # an earlier sign-in from AWAY
+    home = _browser()
+    _sign_in(user, clock, home)
+    theirs = _browser(ua=CHROME)
+    _sign_in(other, clock, theirs)
+    _report(theirs)                                                # someone else's "This wasn't me"
+    assert _from(home, AWAY).get(f"{A}/session").status_code == 200
 
 
 @pytest.mark.parametrize("reason", ["confirm_again", "network_code_failed"])

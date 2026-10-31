@@ -17,6 +17,7 @@ user's Gate 1 answer Q1 - and the backend's N33-N37, its test_session_networks.p
   PhishAwareness to tell their administrators (the outbox, N12).
 * Not paused: the sign-out.
 """
+import re
 from datetime import timedelta
 
 import pytest
@@ -27,6 +28,7 @@ from sqlalchemy.orm import Session
 import app.db as dbm
 from app import models as m
 from app import security, sessions
+from app.mail import mailer, outbox
 from app.main import app
 from app.tests import test_employee_sign_in_watch as w
 from app.tests.accounts import code_for, password_step, recovery_codes_for, secret_of
@@ -352,6 +354,88 @@ def test_a_lesson_heartbeat_from_a_new_network_is_paused_too(ann):
     r = away.post("/api/portal/assignments/none/heartbeat", json={"seconds": 0},
                   headers={security.CSRF_HEADER: away.cookies.get(security.EMPLOYEE_CSRF_COOKIE)})
     assert _paused(r)
+
+
+# --- after "This wasn't me" (review S1 - N121) --------------------------------------------------
+FAR, NEW_PASSWORD = "100.64.7.7", "Lantern-Orchid-Quarry-58"
+
+
+def _report(browser):
+    """The employee says "This wasn't me" from `browser` (its sign-in ends with every other)."""
+    r = browser.post("/api/portal/security/wasnt-me",
+                     headers={security.CSRF_HEADER: browser.cookies.get(security.EMPLOYEE_CSRF_COOKIE)})
+    assert r.status_code == 200, r.text
+
+
+def _reset():
+    """Ann chooses a new password with the link "This wasn't me" sent."""
+    assert mailer.wait_until_sent(10)
+    [mail] = [x for x in (outbox.read(y["id"]) for y in outbox.list_messages())
+              if x["to"] == ANN and "Reset" in x["subject"]]
+    token = re.search(r"#link=([A-Za-z0-9_-]+)", mail["body"]).group(1)
+    r = TestClient(app).post("/api/portal/account/link/complete",
+                             json={"token": token, "password": NEW_PASSWORD})
+    assert r.status_code == 200, r.text
+
+
+def _sign_in_anew(browser):
+    """Ann's sign-in with her new password: both steps; the code step's answer."""
+    step = password_step(browser, ANN, NEW_PASSWORD)
+    assert step.status_code == 200, step.text
+    r = browser.post(w.CODE, headers=w.step_headers(step), json={"code": _code()})
+    assert r.status_code == 200, r.text
+    return r
+
+
+def test_after_this_wasnt_me_only_later_sign_ins_make_a_network_known(ann, clock):
+    """Review S1: "This wasn't me" disowns every sign-in made before it, so their networks
+    are new again - a stolen cookie of the employee's NEXT session, replayed from where the
+    reported sign-in came, still has to give the code."""
+    _sign_in(_browser(ip=CAFE, ua=CHROME))                         # someone with the password and a code
+    clock.advance(minutes=1)
+    home = _browser()
+    _sign_in(home)                                                 # Ann, at home
+    _report(home)                                                  # said at that same moment
+    _reset()
+    clock.advance(minutes=1)
+    _sign_in_anew(_browser(ip=TRAVEL))                             # her next sign-ins
+    clock.advance(minutes=1)
+    far = _browser(ip=FAR)
+    _sign_in_anew(far)
+    assert far.get(SESSION).status_code == 200
+    assert _from(far, TRAVEL).get(SESSION).status_code == 200      # a sign-in after it: known
+    assert _paused(_from(far, CAFE).get(SESSION))                  # the reported one's: new again
+    assert _paused(_from(far, HOME).get(SESSION))                  # ... and the one it was said from
+
+
+def test_after_this_wasnt_me_a_reported_sign_ins_network_is_a_new_network_again(ann, clock):
+    """N4 with N121: the next sign-in from where the reported sign-in came is told as a new
+    network."""
+    _sign_in(_browser(ip=CAFE, ua=CHROME))
+    clock.advance(minutes=1)
+    home = _browser()
+    _sign_in(home)
+    _report(home)
+    _reset()
+    clock.advance(minutes=1)
+    device = w._device(_sign_in_anew(home))                        # her browser - new again (N40)
+    clock.advance(hours=1)
+    _sign_in_anew(_browser(ip=CAFE, cookie=device))                # that browser, at the cafe
+    told = [(e.ip_prefix, e.notified_at is not None) for e in _events(ann, "new_network")]
+    assert told == [(CAFE_NET, True)]
+    assert w.NEW_NETWORK in _told()
+
+
+def test_another_employees_report_leaves_a_known_network_known(fake_pa, ann, clock):
+    w.make_employee(fake_pa, "bob@acme.test")
+    _sign_in(_browser(ip=CAFE))                                    # Ann's earlier sign-in from the cafe
+    clock.advance(minutes=1)
+    home = _browser()
+    _sign_in(home)
+    bobs = _browser(ua=CHROME)
+    _sign_in(bobs, "bob@acme.test")
+    _report(bobs)                                                  # Bob's "This wasn't me"
+    assert _from(home, CAFE).get(SESSION).status_code == 200
 
 
 @pytest.mark.parametrize("reason", ["confirm_again", "network_code_failed"])

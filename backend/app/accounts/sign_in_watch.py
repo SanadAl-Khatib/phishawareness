@@ -159,10 +159,16 @@ def _signed_in_before(db: Session, user_id: str, exclude: str) -> bool:
 
 def network_seen(db: Session, user_id: str, network: str, exclude: str, now: datetime) -> bool:
     """Did a completed sign-in of the person (any app, but `exclude`) come
-    from `network` in the last LOOK_BACK? (N4 - and N19's known network.)"""
-    s = m.AuthSession
+    from `network` in the last LOOK_BACK? (N4 - and N19's known network.)
+    Only one made AFTER the person last said "This wasn't me" counts (N121):
+    that disowns every sign-in before it - the one it was said from too, as
+    no one can tell which of them were the owner's - so their networks are
+    new again, as their browsers are (N40)."""
+    s, e = m.AuthSession, m.SignInEvent
+    reported = select(e.id).where(e.user_id == s.user_id, e.kind == K.wasnt_me, e.created_at >= s.created_at)
     return db.execute(_completed(user_id, exclude).where(
-        s.ip_prefix == network, s.created_at >= now - LOOK_BACK).limit(1)).first() is not None
+        s.ip_prefix == network, s.created_at >= now - LOOK_BACK, ~reported.exists())
+        .limit(1)).first() is not None
 
 
 def _seen_from(db: Session, user_id: str, family: str | None, network: str | None, exclude: str,

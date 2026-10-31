@@ -269,6 +269,8 @@ endpoints actively reject credential-shaped fields.
   password (the `!reset-by-owner` marker - every sign-in still costs one
   password hash) and emails a one-hour link to choose a new one, cancels the
   unused recovery codes, forgets every device and tells the administrators;
+  the networks of the sign-ins before it count as new again (a session used
+  from one asks for the code, the next sign-in from one is told - review S1);
   the authenticator app stays (Gate 1 Q3). End, Forget and "This wasn't me"
   ask for no code: they only take access away, and an owner whose phone was
   stolen may have none. *The upkeep job* (a thread in each app, every 5
