@@ -615,9 +615,13 @@ def confirm_network(body: s.CodeIn, request: Request, user: CurrentUser = Depend
 
 
 # --- the portal's administrators (called by the portal SERVER) ----------------
-def _portal_answer(user_id, role, tenant_id, email, department_scope,
+def _portal_answer(db: Session, user_id, role, tenant_id, email, department_scope,
                    session: m.AuthSession) -> dict:
-    return {"user_id": user_id, **_profile(role, tenant_id, email, department_scope, session)}
+    """Who the portal's admin is and until when - and when the account last
+    said "This wasn't me", with this server's clock (Phase 7a, N129): the
+    portal sets aside the networks of its admin sign-ins made before it."""
+    return {"user_id": user_id, **_profile(role, tenant_id, email, department_scope, session),
+            "reported_at": sign_in_watch.last_reported(db, user_id), "now": sessions._now()}
 
 
 PORTAL_ROLES = (m.UserRole.super_admin, m.UserRole.org_admin, m.UserRole.operator)
@@ -710,17 +714,17 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     two_step.notify(*notices)
     if refusal is not None:
         raise refusal
-    return {**_portal_answer(user.id, user.role, user.tenant_id, user.email,
+    return {**_portal_answer(db, user.id, user.role, user.tenant_id, user.email,
                              user.department_scope, session), "session_token": token,
             "device": device}
 
 
 @router.get("/portal-session", response_model=s.PortalSessionOut, responses=s.refusals(401))
-def portal_session(user: CurrentUser = Depends(get_portal_admin)):
+def portal_session(user: CurrentUser = Depends(get_portal_admin), db: Session = Depends(get_db)):
     """The portal re-checks its admin's session (Bearer = that session's
     token): who, and until when; 401 with why once it has ended. Counts as
     the admin's activity."""
-    out = _portal_answer(user.id, user.role, user.tenant_id, user.email,
+    out = _portal_answer(db, user.id, user.role, user.tenant_id, user.email,
                          user.department_scope, user.session)
     out["idle_until"] = (as_utc(user.session.last_seen_at) + sessions.IDLE).isoformat()
     return out

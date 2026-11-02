@@ -63,6 +63,21 @@ class FakePA:
         self.step_up_ats = []                        # what each one was for (P10)
         self.step_up_refusal = None                  # an exception the next step-ups get (6c)
         self.whys = []                               # (token, why, browser, network) of each sign-out (7a)
+        # the account's latest "This wasn't me", as the sign-in's and the checks' answers carry it
+        # (7a, N129): email -> `reported_at` (an address not here: no such field - an older PhishAwareness)
+        self.reported = {}
+        self.skew = timedelta(0)                     # its clock minus this portal's: the answers' `now`
+        self.told_as = {}                            # a field of those said otherwise (an unreadable one)
+
+    def _told(self, email) -> dict:
+        """What the answers say of the account's latest "This wasn't me" (N129) - with
+        PhishAwareness's own clock - for an address the test gave a value."""
+        if email not in self.reported:
+            return {}
+        # the portal's clock (a test's `clock` moves it), and PhishAwareness's is `skew` apart
+        from app import sessions
+        now = (sessions._now() + self.skew).isoformat().replace("+00:00", "Z")
+        return {"reported_at": self.reported[email], "now": now, **self.told_as}
 
     def _new(self, email, full_name, department, job_title):
         return {"employee_id": "pa-" + email, "email": email,
@@ -125,7 +140,7 @@ class FakePA:
         # the S5 headers the real call would send (review PY-M3), the device cookie too (7a, N5)
         self.forwarded.append(pa.forwarded_client(service, client_ip, user_agent, device))
         self.last_token = token
-        return {**who, "session_token": token}
+        return {**who, "session_token": token, **self._told(email)}
 
     def end(self, token, code, where=None):
         """PhishAwareness ends that portal admin session (a reset, ...)."""
@@ -138,7 +153,7 @@ class FakePA:
         if token in self.ended or token not in self.sessions:
             code, where = self.ended.get(token, ("signed_out", None))
             raise pa.PASessionEnded(code, where)
-        return dict(self.sessions[token])
+        return {**self.sessions[token], **self._told(self.sessions[token]["email"])}
 
     def portal_step_up(self, base, token, code, employee, verify=True, *, at="reset_two_step"):
         """The backend's step-up for its admin (6c): "123456" is the admin's

@@ -397,6 +397,78 @@ def test_another_persons_report_leaves_a_known_network_known(tid, clock):
     assert _from(home, AWAY).get(f"{A}/session").status_code == 200
 
 
+# --- the portal is told of it (review S1's gap for the portal's administrators - FX31, N129) ----
+def _check(token):
+    """The portal SERVER re-checks its admin's session here, with that session's own token."""
+    return TestClient(app).get(f"{A}/portal-session", headers={"Authorization": f"Bearer {token}"})
+
+
+def _z(at):
+    """A time as the API sends it (ISO 8601, UTC as "Z")."""
+    return at.isoformat().replace("+00:00", "Z")
+
+
+def test_the_portal_is_told_when_its_admin_last_said_this_wasnt_me(tid, clock):
+    """The portal pauses its administrators' sessions on networks they have not used (N19), but
+    an administrator says "This wasn't me" here: the answers the portal gets about their session
+    - the sign-in's and every check's - carry the account's latest report, so the portal sets
+    aside the networks of the admin's portal sign-ins before it, from the new session's first
+    request on."""
+    admin = make_user(tid, "org_admin")
+    console = _browser()
+    _sign_in(admin, clock, console)
+    said = clock[0]
+    _report(console)                                               # in the console's Security panel
+    admin = _reset(admin)
+    clock[0] += timedelta(hours=1)
+    signed_in = _portal(admin, clock, tid=tid)
+    assert signed_in.status_code == 200, signed_in.text
+    assert signed_in.json().get("reported_at") == _z(said)
+    assert _check(signed_in.json()["session_token"]).json().get("reported_at") == _z(said)
+
+
+def test_before_any_report_the_portal_is_told_none_and_this_servers_clock(tid, clock):
+    """Null before any "This wasn't me" - another kind of event is no report - with `now`, this
+    server's clock: the portal reads the report's time by it (two servers' clocks may differ)."""
+    admin = make_user(tid, "org_admin")
+    _sign_in(admin, clock, _browser())                             # at home: the portal's from AWAY is
+    signed_in = _portal(admin, clock, tid=tid)
+    assert _events(admin)[-1][0] == "new_network"                  # ... a new network
+    assert (signed_in.json().get("reported_at", "no field"), signed_in.json().get("now")) == (
+        None, _z(clock[0]))
+    clock[0] += timedelta(minutes=5)
+    checked = _check(signed_in.json()["session_token"]).json()
+    assert (checked.get("reported_at", "no field"), checked.get("now")) == (None, _z(clock[0]))
+
+
+def test_another_persons_report_is_not_told_to_the_portal(tid, clock):
+    admin, other = make_user(tid, "org_admin"), make_user(tid, "operator")
+    theirs = _browser(ua=CHROME)
+    _sign_in(other, clock, theirs)
+    _report(theirs)                                                # someone else's "This wasn't me"
+    signed_in = _portal(admin, clock, tid=tid)
+    assert signed_in.json().get("reported_at", "no field") is None
+    assert _check(signed_in.json()["session_token"]).json().get("reported_at", "no field") is None
+
+
+def test_the_portal_is_told_the_latest_report(tid, clock):
+    admin = make_user(tid, "org_admin")
+    console = _browser()
+    _sign_in(admin, clock, console)
+    _report(console)                                               # a first "This wasn't me"
+    admin = _reset(admin)
+    used = link_token(_resets(admin["email"])[0])
+    clock[0] += timedelta(days=1)
+    console = _browser()
+    _sign_in(admin, clock, console)
+    said = clock[0]
+    _report(console)                                               # ... and a later one
+    (token,) = [link_token(mail) for mail in _resets(admin["email"]) if link_token(mail) != used]
+    r = TestClient(app).post("/api/v1/account/link/complete", json={"token": token, "password": NEW_PASSWORD})
+    assert r.status_code == 200, r.text
+    assert _portal(admin, clock, tid=tid).json().get("reported_at") == _z(said)
+
+
 # --- an unproved portal forwarding (review S2 - N124) -------------------------------------------
 PORTAL_HOST, PORTAL_HOST_TOO = "100.64.7.7", "100.64.7.20"
 

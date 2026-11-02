@@ -5,9 +5,12 @@ backend's app/accounts/networks.py, for the portal.
 * KNOWN: the session's own network (its sign-in's - portal_sessions.ip_prefix),
   one THIS session confirmed with the owner's code, or one a completed sign-in
   of the same person came from in the last sign_in_watch.LOOK_BACK (a password
-  alone does not count). Networks are compared as sessions.ip_prefix makes
-  them (/24, /48 - never the exact address: IPv6 privacy addresses change
-  daily). No address at all: nothing to compare - known.
+  alone does not count) after they last said "This wasn't me" - an employee
+  here, an administrator at PhishAwareness, which tells the session when
+  (portal_sessions.reported_at - N121, N129). Networks are compared as
+  sessions.ip_prefix makes them (/24, /48 - never the exact address: IPv6
+  privacy addresses change daily). No address at all: nothing to compare -
+  known.
 * Any other network PAUSES the session (security.require_known_network). The
   first paused request notes the network for the session (a row without
   confirmed_at) and, for an employee, the event the upkeep job tells them of
@@ -46,7 +49,7 @@ def known(db: Session, session: m.PortalSession, network: str | None, *,
                                      n.confirmed_at.is_not(None)).limit(1)).first() is not None:
         return True
     return sign_in_watch.network_seen(db, session.subject, network, session.id, now or sessions._now(),
-                                      kind=session.kind)
+                                      kind=session.kind, reported_at=session.reported_at)
 
 
 def note_pause(db: Session, session: m.PortalSession, network: str, *,

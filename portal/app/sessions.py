@@ -144,7 +144,8 @@ def issue(db: Session, kind: str, subject: str, *, stage: str = ACTIVE, ip: str 
           ua: str | None = None, now: datetime | None = None, email: str | None = None,
           role: str | None = None, tenant_id: str | None = None,
           backend_token: str | None = None,
-          pa_base_url: str | None = None) -> tuple[str, m.PortalSession]:
+          pa_base_url: str | None = None,
+          reported_at: datetime | None = None) -> tuple[str, m.PortalSession]:
     """A new session for `subject` of `kind` - active, or (6c) an unfinished
     sign-in at `stage`; returns (raw token, row),
     flushed in the caller's transaction. The raw token goes into the cookie
@@ -153,7 +154,8 @@ def issue(db: Session, kind: str, subject: str, *, stage: str = ACTIVE, ip: str 
     one), or IDLE_OUT / EXPIRED when it had already run out. An
     administrator's session also keeps who PhishAwareness says they are and
     that PhishAwareness session's token (checked now) - and which
-    PhishAwareness it is at."""
+    PhishAwareness it is at, and when it says the admin last said "This
+    wasn't me" (Phase 7a, N129)."""
     kind = _kind(kind)
     if stage not in _LIFE:
         raise ValueError(f"unknown session stage {stage!r}")
@@ -166,7 +168,8 @@ def issue(db: Session, kind: str, subject: str, *, stage: str = ACTIVE, ip: str 
         expires_at=now + _LIFE[stage], ip=_short(ip, 45), ua=_short(ua, UA_MAX),
         ua_family=ua_family(ua), ip_prefix=ip_prefix(ip), email=email, role=role,
         tenant_id=tenant_id, backend_token=backend_token,
-        backend_checked_at=now if backend_token else None, pa_base_url=pa_base_url)
+        backend_checked_at=now if backend_token else None, pa_base_url=pa_base_url,
+        reported_at=reported_at)
     if stage == ACTIVE:                  # an unfinished sign-in ends nothing (promote)
         _end_earlier(db, kind, subject, row.id, now)
     db.add(row)

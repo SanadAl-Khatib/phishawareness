@@ -191,21 +191,24 @@ def _signed_in_before(db: Session, user_id: str, exclude: str) -> bool:
 
 
 def network_seen(db: Session, user_id: str, network: str, exclude: str, now: datetime, *,
-                 kind: str = sessions.EMPLOYEE) -> bool:
+                 kind: str = sessions.EMPLOYEE, reported_at: datetime | None = None) -> bool:
     """Did a completed sign-in of the person (`kind`: an employee, or an
     administrator's here) but `exclude` come from `network` in the last
     LOOK_BACK? (N4 - and N19's known network.) Only one made AFTER the
     employee last said "This wasn't me" counts (N121): that disowns every
     sign-in before it - the one it was said from too, as no one can tell
     which of them were the employee's - so their networks are new again, as
-    their browsers are (N40). (An administrator says it at PhishAwareness:
-    the portal keeps no such event of theirs.)"""
+    their browsers are (N40). An administrator says it at PhishAwareness,
+    which tells their session when - `reported_at`, by this portal's clock
+    (N129): the same rule, at that time (the same instant disowns too)."""
     s, e = m.PortalSession, m.PortalSignInEvent
     reported = select(e.id).where(e.user_id == s.subject, e.kind == WASNT_ME_KIND,
                                   e.created_at >= s.created_at)
-    return db.execute(_completed(user_id, exclude, kind=kind).where(
+    seen = _completed(user_id, exclude, kind=kind).where(
         s.ip_prefix == network, s.created_at >= now - LOOK_BACK, ~reported.exists())
-        .limit(1)).first() is not None
+    if reported_at is not None:
+        seen = seen.where(s.created_at > reported_at)
+    return db.execute(seen.limit(1)).first() is not None
 
 
 def _seen_from(db: Session, user_id: str, family: str | None, network: str | None, exclude: str,

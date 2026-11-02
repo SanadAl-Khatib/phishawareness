@@ -17,9 +17,13 @@ test_employee_session_networks.py).
   tells the admin and their administrators. A lock, an unreachable PhishAwareness, an
   ended session there: passed on as they come, nothing counted here.
 * Not paused: the sign-out, and the confirm request itself.
+* After the admin's "This wasn't me" - said at PhishAwareness, which tells the portal when
+  (review S1's gap for the administrators - FX31, N129) - the networks of their portal
+  sign-ins made before it are new again.
 """
 from datetime import timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 import app.db as dbm
@@ -286,3 +290,111 @@ def test_the_pause_and_its_code_leave_the_clock_alone(fake_pa, clock):
     assert away.get(OVERVIEW).status_code == 200
     assert _row().last_seen_at > before                                        # the next request is
     assert _row().last_seen_at - before >= timedelta(minutes=1)
+
+
+# --- after the admin's "This wasn't me" at PhishAwareness (review S1's gap - FX31, N129) ---------------
+def _z(at) -> str:
+    """A time as PhishAwareness's answers carry it (ISO 8601, UTC as "Z")."""
+    return at.isoformat().replace("+00:00", "Z")
+
+
+def _report(fake_pa, clock):
+    """The admin says "This wasn't me" in PhishAwareness's console, now by ITS clock: every
+    sign-in of theirs there ends, and its answers carry the time from then on."""
+    fake_pa.reported[ADMIN] = _z(clock() + fake_pa.skew)
+    for token in fake_pa.sessions:
+        fake_pa.end(token, "reported")
+
+
+def _unreadable(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if r.name == "app.pa_client" and "unreadable" in r.getMessage()]
+
+
+def test_after_this_wasnt_me_the_networks_of_earlier_sign_ins_are_new_again(fake_pa, clock):
+    """Review S1 for the portal's ADMINISTRATORS: "This wasn't me" is said at PhishAwareness,
+    which tells the portal when - the sign-in's answer and every check's carry `reported_at`.
+    The networks of the admin's portal sign-ins made before it (at that same instant too) are
+    new again: a stolen cookie of the admin's NEXT session, replayed from where the reported
+    sign-in came, is paused for the code - from its first request on."""
+    _signed_in(ip=CAFE)                                        # someone with the password and a code
+    _report(fake_pa, clock)                                    # said at that same moment
+    clock.advance(minutes=20)
+    browser = _signed_in()                                     # the owner, with their new password
+    assert _paused(_from(browser, CAFE).get(OVERVIEW))         # the reported sign-in's network: new again
+    assert browser.get(OVERVIEW).status_code == 200            # ... the owner goes on at home
+
+
+def test_with_no_report_an_earlier_sign_ins_network_stays_known(fake_pa, clock, caplog, monkeypatch):
+    # the log's "said once" afresh: an earlier answer must not hide a null called unreadable
+    monkeypatch.setattr(pa, "_unreadable_said", False, raising=False)
+    fake_pa.reported[ADMIN] = None                             # PhishAwareness: never said
+    _signed_in(ip=CAFE)
+    clock.advance(minutes=20)
+    browser = _signed_in()
+    assert _from(browser, CAFE).get(OVERVIEW).status_code == 200
+    assert _unreadable(caplog) == []
+
+
+def test_the_report_is_read_by_this_portals_clock(fake_pa, clock):
+    """Two servers' clocks may differ (N122): the portal moves the report's time by the
+    difference between its own clock and the answer's `now` (PhishAwareness's). With
+    PhishAwareness's 10 minutes behind, a sign-in 2 minutes before the report is still before
+    it."""
+    fake_pa.skew = -timedelta(minutes=10)
+    _signed_in(ip=CAFE)
+    clock.advance(minutes=2)
+    _report(fake_pa, clock)
+    clock.advance(minutes=20)
+    browser = _signed_in()
+    assert _paused(_from(browser, CAFE).get(OVERVIEW))
+
+
+def test_a_sign_in_after_the_report_makes_its_network_known_whatever_the_clocks(fake_pa, clock):
+    """... and with PhishAwareness's 10 minutes ahead, the owner's first sign-in 2 minutes after
+    the report still counts: their next session may be used from where it came."""
+    fake_pa.skew = timedelta(minutes=10)
+    _signed_in(ip=CAFE)
+    clock.advance(minutes=2)
+    _report(fake_pa, clock)
+    clock.advance(minutes=2)
+    _signed_in(ip=TRAVEL)                                      # the owner's first sign-in after it
+    clock.advance(hours=1)
+    browser = _signed_in()                                     # ... and the next, at home
+    assert _from(browser, TRAVEL).get(OVERVIEW).status_code == 200   # a sign-in after it: known
+    assert _paused(_from(browser, CAFE).get(OVERVIEW))               # the reported one's: new again
+
+
+def test_a_sessions_check_brings_the_report_too(fake_pa, clock):
+    """Each check of the session (at most a minute apart) carries it too: a session whose
+    sign-in's answer told none (a PhishAwareness from before it, upgraded since) learns it at
+    its next check."""
+    _signed_in(ip=CAFE)
+    clock.advance(minutes=10)
+    said = _z(clock())
+    clock.advance(minutes=10)
+    browser = _signed_in()                                     # its answer: no such field
+    assert _from(browser, CAFE).get(OVERVIEW).status_code == 200     # nothing set aside, as before
+    fake_pa.reported[ADMIN] = said                             # PhishAwareness tells it from now on
+    clock.advance(seconds=61)                                  # ... and is asked again
+    assert browser.get(OVERVIEW).status_code == 200
+    assert _paused(_from(browser, CAFE).get(OVERVIEW))
+
+
+@pytest.mark.parametrize("told", [
+    {"reported_at": "yesterday"}, {"reported_at": 1730000000}, {"now": "in a moment"},
+    {"reported_at": "9999-12-31T23:59:59Z", "now": "2000-01-01T00:00:00Z"},
+], ids=["no time", "a number", "no clock", "out of range"])
+def test_a_report_this_portal_cannot_read_sets_nothing_aside_and_is_said_once(
+        fake_pa, clock, caplog, monkeypatch, told):
+    """Never a failed request over it: nothing is set aside, and the log says so once."""
+    monkeypatch.setattr(pa, "_unreadable_said", False, raising=False)
+    fake_pa.reported[ADMIN] = _z(clock())
+    fake_pa.told_as = told
+    _signed_in(ip=CAFE)
+    clock.advance(minutes=20)
+    browser = _signed_in()
+    assert _from(browser, CAFE).get(OVERVIEW).status_code == 200
+    clock.advance(seconds=61)                                  # ... and at its check
+    assert _from(browser, CAFE).get(OVERVIEW).status_code == 200
+    assert len(_unreadable(caplog)) == 1

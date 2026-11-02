@@ -626,6 +626,12 @@ class SessionOut(ProfileOut):
     now: datetime
 
 
+_REPORTED_AT = ("When the account last said \"This wasn't me\" (Phase 7a, N129) - null: never, in the "
+                "90 days of sign-in records kept. The portal sets aside the networks of its admin "
+                "sign-ins made before it.")
+_PORTAL_NOW = "This server's clock - the portal reads reported_at by it (two servers' clocks may differ)."
+
+
 class VerifyOut(ProfileOut):
     """The portal admin's sign-in: the token is for the portal SERVER to keep."""
     user_id: str
@@ -633,11 +639,15 @@ class VerifyOut(ProfileOut):
     device: Optional[str] = Field(None, description=(
         "The device cookie for the portal to set in the admin's browser (Phase 7a) - null when the "
         "portal forwarded no X-Portal-Client-Device header."))
+    reported_at: Optional[datetime] = Field(None, description=_REPORTED_AT)
+    now: datetime = Field(description=_PORTAL_NOW)
 
 
 class PortalSessionOut(ProfileOut):
     user_id: str
     idle_until: datetime
+    reported_at: Optional[datetime] = Field(None, description=_REPORTED_AT)
+    now: datetime = Field(description=_PORTAL_NOW)
 
 
 # --- the sign-in's two steps (Phase 6b; decision "2FA") -------------------------

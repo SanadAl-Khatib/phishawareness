@@ -39,7 +39,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import NamedTuple
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.accounts import devices, sessions
@@ -177,6 +177,16 @@ def network_seen(db: Session, user_id: str, network: str, exclude: str, now: dat
     return db.execute(_completed(user_id, exclude).where(
         s.ip_prefix == network, s.created_at >= now - LOOK_BACK, ~reported.exists())
         .limit(1)).first() is not None
+
+
+def last_reported(db: Session, user_id: str) -> datetime | None:
+    """When the person last said "This wasn't me" (None: never, in the events
+    kept - LOOK_BACK). The portal is told it: its administrators say it here,
+    and the portal sets aside the networks of their portal sign-ins before it
+    (N121 for the portal's administrators - N129)."""
+    e = m.SignInEvent
+    at = db.execute(select(func.max(e.created_at)).where(e.user_id == user_id, e.kind == K.wasnt_me)).scalar()
+    return as_utc(at)
 
 
 def _seen_from(db: Session, user_id: str, family: str | None, network: str | None, exclude: str,

@@ -193,6 +193,11 @@ class PortalSession(Base):
     # the PhishAwareness that session is at (signed in there): its token goes
     # nowhere else - a changed address in Settings ends it (review SEC-L2)
     pa_base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # when the admin last said "This wasn't me" at PhishAwareness, by THIS
+    # portal's clock (Phase 7a, N129 - pa_client.reported_at): the networks of
+    # their sign-ins made before it are new again (N19). As the sign-in's
+    # answer said, then each check's; None: none said
+    reported_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
 
 class PortalSessionNetwork(Base):

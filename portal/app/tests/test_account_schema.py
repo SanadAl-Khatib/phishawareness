@@ -131,7 +131,7 @@ def test_a_new_database_has_the_sessions_table(tmp_path, monkeypatch):
     assert {"id", "kind", "subject", "stage", "token_hash", "created_at", "last_seen_at",
             "expires_at", "revoked_at", "revoked_reason", "replaced_by", "ip", "ua",
             "ua_family", "ip_prefix", "email", "role", "tenant_id", "backend_token",
-            "backend_checked_at", "pa_base_url"} <= cols
+            "backend_checked_at", "pa_base_url", "reported_at"} <= cols
     indexes = _session_indexes(new)
     one = indexes["uq_portal_sessions_one_active"]
     assert "UNIQUE" in one and "WHERE" in one and "revoked_at IS NULL" in one
@@ -174,6 +174,27 @@ def test_a_sessions_table_from_before_gains_the_phishawareness_address(tmp_path,
     dbm.init_db()
     assert "pa_base_url" in {c["name"] for c in inspect(old).get_columns("portal_sessions")}
     dbm.init_db()                                   # a second start changes nothing
+
+
+def test_a_sessions_table_from_before_gains_the_admins_report_time(tmp_path, monkeypatch):
+    """Phase 7a, N129 (FX31): an admin's session keeps when PhishAwareness says the admin last
+    said "This wasn't me". A portal.db whose portal_sessions predates that gains the column in
+    place - its rows without one (nothing set aside until their next check)."""
+    url = f"sqlite:///{tmp_path / 'portal.db'}"
+    old = create_engine(url, future=True)
+    with old.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE settings (id TEXT PRIMARY KEY, pa_service_token TEXT)")
+        conn.exec_driver_sql("CREATE TABLE portal_sessions (id VARCHAR(36) PRIMARY KEY, "
+                             "kind VARCHAR(20), subject VARCHAR(64), stage VARCHAR(20))")
+        conn.exec_driver_sql("INSERT INTO portal_sessions VALUES ('s1', 'admin', 'pa-1', 'active')")
+    monkeypatch.setattr(dbm, "engine", old)
+    monkeypatch.setattr(cfg, "DATABASE_URL", url)
+    dbm._patch_schema()
+    dbm._patch_schema()                             # a second start changes nothing
+    assert "reported_at" in {c["name"] for c in inspect(old).get_columns("portal_sessions")}
+    with old.connect() as conn:
+        assert conn.exec_driver_sql("SELECT id, reported_at FROM portal_sessions").fetchall() == [
+            ("s1", None)]
 
 
 def _link_indexes(engine) -> set:

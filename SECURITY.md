@@ -279,11 +279,15 @@ endpoints actively reject credential-shaped fields.
   password hash) and emails a one-hour link to choose a new one, cancels the
   unused recovery codes, forgets every device and tells the administrators;
   the networks of the sign-ins before it count as new again (a session used
-  from one asks for the code, the next sign-in from one is told - review S1);
-  the authenticator app stays (Gate 1 Q3). End, Forget and "This wasn't me"
-  ask for no code: they only take access away, and an owner whose phone was
-  stolen may have none. *The upkeep job* (a thread in each app, every 5
-  minutes; `UPKEEP` / `PORTAL_UPKEEP`) sends the delayed emails, delivers the
+  from one asks for the code, the next sign-in from one is told - review S1),
+  the portal administrators' portal sign-ins too: PhishAwareness's answers to
+  the portal's admin sign-in and session checks carry the account's latest
+  report (`reported_at`) and its clock (`now`), and the portal reads the
+  report by its own clock (N129); the authenticator app stays (Gate 1 Q3).
+  End, Forget and "This wasn't me" ask for no code: they only take access
+  away, and an owner whose phone was stolen may have none. *The upkeep job*
+  (a thread in each app, every 5 minutes; `UPKEEP` / `PORTAL_UPKEEP`) sends
+  the delayed emails, delivers the
   portal's outbox, writes the wrong-password counts and the daily summary, and
   once a day deletes, in batches of 500, the sign-in records older than 90
   days (events, devices, sessions that ended, used / revoked / expired account
@@ -557,6 +561,13 @@ endpoints actively reject credential-shaped fields.
   makes the delayed email old news or the 90-day cleanup removes it. A
   summary's entries another administrator got are not sent again to the one
   whose mail was refused (the log names them; the entries stay on the list).
+  (18) The portal sets aside its administrator's sign-ins made before their
+  "This wasn't me" by PhishAwareness's report time, moved into the portal's
+  clock: a portal sign-in completed in the very moment of the report (its
+  PhishAwareness session started before it, the portal's record written
+  after) counts as after it; an answer whose report time cannot be read
+  sets nothing aside (the log says so once) - an older PhishAwareness that
+  sends none, neither.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the

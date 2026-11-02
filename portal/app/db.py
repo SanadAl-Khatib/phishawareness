@@ -211,6 +211,10 @@ def _patch_schema() -> None:
         if scols and "mfa_failures" not in scols:
             conn.exec_driver_sql(
                 "ALTER TABLE portal_sessions ADD COLUMN mfa_failures INTEGER NOT NULL DEFAULT 0")
+        # Phase 7a (N129): an admin session keeps when PhishAwareness says the
+        # admin last said "This wasn't me" (earlier rows: none until their next check)
+        if scols and "reported_at" not in scols:
+            conn.exec_driver_sql("ALTER TABLE portal_sessions ADD COLUMN reported_at DATETIME")
 
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:

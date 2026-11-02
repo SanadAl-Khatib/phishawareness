@@ -181,6 +181,9 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
     except pa.PAError:
         raise HTTPException(401, REFUSED) from None
     backend_token = info["session_token"]
+    # the admin's latest "This wasn't me" (said at PhishAwareness), by this portal's clock: the
+    # new session sets aside the networks of earlier sign-ins from its first request (N129)
+    reported = pa.reported_at(info, sessions._now())
 
     # The portal serves exactly one PhishAwareness tenant. A super_admin is
     # platform-wide and may always sign in; anyone else must belong to the
@@ -204,7 +207,7 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
                 db, sessions.ADMIN, info["user_id"], ip=client_ip(request),
                 ua=request.headers.get("user-agent"), email=info.get("email") or email,
                 role=role, tenant_id=tenant_id, backend_token=backend_token,
-                pa_base_url=base)
+                pa_base_url=base, reported_at=reported)
         db.commit()
     except Exception as exc:
         # no sign-in here (refused, busy, or not saved): the session

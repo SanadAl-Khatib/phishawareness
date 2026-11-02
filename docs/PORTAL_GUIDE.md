@@ -344,7 +344,12 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   for every request that waits (`POST /api/portal/auth/session/confirm`) and
   then sends them again. Administrators are asked the same way; their code
   goes through `POST /api/portal/admin/auth/session/confirm` to PhishAwareness
-  (the portal keeps no copy of an administrator's key).
+  (the portal keeps no copy of an administrator's key). An administrator says
+  "This wasn't me" in the PhishAwareness console: its answers to the portal's
+  admin sign-in and session checks (`/api/v1/auth/verify`,
+  `/api/v1/auth/portal-session`) carry when (`reported_at`, with its clock
+  `now`), and the networks of the administrator's portal sign-ins before it
+  count as new again (the portal reads the time by its own clock).
 - **The employee's Security page** (a dashboard page, "Security"; API
   `/api/portal/security`): this sign-in, the sign-ins waiting for a code
   (End), the devices of 90 days (Forget), the sign-ins and why each ended,

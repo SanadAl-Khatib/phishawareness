@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+from datetime import datetime
 
 import httpx
 
@@ -17,6 +18,7 @@ from app import models as m
 from app.accounts import devices
 from app.config import settings
 from app.logging_config import one_line
+from app.timeutil import as_utc
 
 log = logging.getLogger(__name__)
 
@@ -264,6 +266,34 @@ def portal_session(base_url: str, token: str, verify_tls=True) -> dict:
                     r.status_code, "" if r.status_code != 200 else " without an answer")
         raise PAUnavailable("PhishAwareness is unavailable")
     return body
+
+
+_unreadable_said = False         # the log has said once that a report's time could not be read
+
+
+def reported_at(answer: dict, heard: datetime) -> datetime | None:
+    """When the administrator last said "This wasn't me" at PhishAwareness,
+    by THIS portal's clock (Phase 7a, N129): the answer of the sign-in
+    (login_verify) and of each check (portal_session) carries `reported_at`
+    and PhishAwareness's own `now`; `heard` is when it came - the time is
+    moved by the difference, as two servers' clocks may differ. The networks
+    of the admin's portal sign-ins made before it are new again (N19, N121).
+    None: never said (null), a PhishAwareness from before it (no such field),
+    or an answer whose times cannot be read - then nothing is set aside, and
+    the log says so once: never a failed request over it."""
+    global _unreadable_said
+    said, now = answer.get("reported_at"), answer.get("now")
+    if said is None:
+        return None
+    try:
+        return as_utc(datetime.fromisoformat(said)) + (heard - as_utc(datetime.fromisoformat(now)))
+    except (TypeError, ValueError, OverflowError):
+        if not _unreadable_said:
+            _unreadable_said = True
+            log.warning("PhishAwareness's answer gives an unreadable time for an administrator's "
+                        "\"This wasn't me\" (reported_at %.40r, now %.40r): no earlier sign-in's "
+                        "network is set aside (said once)", said, now)
+        return None
 
 
 def portal_logout(base_url: str, token: str, verify_tls=True, *, why: str | None = None,

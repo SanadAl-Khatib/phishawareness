@@ -90,7 +90,8 @@ def test_verify_starts_a_portal_admin_session_and_no_console_session(portal, tid
     assert body == {"user_id": admin["id"], "email": admin["email"], "role": "org_admin",
                     "tenant_id": tid, "department_scope": None,
                     "signed_in_until": _z(clock[0] + timedelta(hours=8)),
-                    "device": None}                       # no portal forwarded a device (Phase 7a)
+                    "device": None,                       # no portal forwarded a device (Phase 7a)
+                    "reported_at": None, "now": _z(clock[0])}     # no "This wasn't me" (FX31, N129)
     assert not r.cookies                                  # nothing for a browser
     assert _apps(admin) == [("console", "live"), ("portal_admin", "live")]
     assert console.get(f"/api/v1/tenants/{tid}/dashboard/summary").status_code == 200
@@ -148,7 +149,8 @@ def test_the_portal_rechecks_its_session_and_that_counts_as_activity(portal, tid
     assert r.json() == {"user_id": admin["id"], "email": admin["email"], "role": "org_admin",
                         "tenant_id": tid, "department_scope": None,
                         "signed_in_until": _z(start + timedelta(hours=8)),
-                        "idle_until": _z(start + timedelta(minutes=59))}
+                        "idle_until": _z(start + timedelta(minutes=59)),
+                        "reported_at": None, "now": _z(clock[0])}
     clock[0] = start + timedelta(minutes=58)
     assert portal.get(CHECK, headers=_bearer(token)).status_code == 200
     clock[0] = start + timedelta(minutes=58 + 31)

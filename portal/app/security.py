@@ -606,7 +606,9 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
     database connection goes back to the pool while PhishAwareness is asked
     - a slow answer must not hold one per waiting request (SEC-M1). A good
     answer is noted on the session: who the admin is (role, organisation)
-    always comes from it."""
+    always comes from it - and when they last said "This wasn't me" there
+    (Phase 7a, N129: require_known_network sets aside the networks of their
+    sign-ins before it)."""
     now = sessions._now()
     last = as_utc(row.backend_checked_at)
     if not force and last is not None and now - last < RECHECK_EVERY:
@@ -649,7 +651,9 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
         _end(db, session_id, sessions.ACCESS_CHANGED)
         raise SessionEnded(sessions.ACCESS_CHANGED)
     email = info.get("email") if isinstance(info.get("email"), str) else row.email
-    noted = {"backend_checked_at": now, "role": role, "tenant_id": tenant_id, "email": email}
+    # ... and when the admin last said "This wasn't me" there, by this portal's clock (N129)
+    noted = {"backend_checked_at": now, "role": role, "tenant_id": tenant_id, "email": email,
+             "reported_at": pa.reported_at(info, sessions._now())}
     try:
         side_write(db, lambda conn: conn.execute(
             update(m.PortalSession).where(m.PortalSession.id == row.id).values(**noted)),
