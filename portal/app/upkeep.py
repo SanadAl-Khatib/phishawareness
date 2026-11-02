@@ -24,7 +24,10 @@ turn it off). A failed run is logged and the next one comes.
   first, so of several processes exactly one tells it; what still_news says
   is old news is dropped; the rest goes to the employee as ONE email - at most
   one per sign_in_watch.DELAYED_EVERY: what comes due within that time waits
-  for the next one and is told with it. A busy database: the next run.
+  for the next one and is told with it. A busy database: the next run. The
+  email is sent here, once the claim is committed - told only once it is sent
+  (N127): one the mail server refuses (or none set up) puts its claim back,
+  and the events are due again at the next run.
 * The 90-day cleanup (cleanup), once every CLEANUP_EVERY - the first
   FIRST_CLEANUP after the start: the employees' sign-in events and devices
   older than KEEP, sessions of both kinds that ended more than KEEP ago (their
@@ -47,10 +50,11 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app import models as m
 from app import pa_client as pa
-from app import sessions, two_step
+from app import sessions
 from app.accounts import sign_in_watch, wrong_passwords
 from app.config import settings
 from app.db import SessionLocal
+from app.mail import mailer
 from app.timeutil import as_utc
 
 log = logging.getLogger(__name__)
@@ -247,11 +251,36 @@ def _deliver_to(user_id: str, ids: list[str], now: datetime) -> int:
                 if row.kind in sign_in_watch.LISTED_WHEN_TOLD:
                     row.listed_at = now
             mail = sign_in_watch.stopped_notice(user.email, news)
-        db.commit()
+        told = [row.id for row in news]
+        db.commit()                          # the claim first: nothing held while the mail server is asked
     if mail is None:
         return 0
-    two_step.notify(mail)                    # after the commit; it never fails the run
+    try:
+        mailer.send(mail)                    # here, not queued: told only once it is sent (N127)
+    except Exception as exc:                 # deliberate: whatever stopped it, they are due again
+        _put_back(told, now, exc)
+        return 0
     return 1
+
+
+def _put_back(ids: list[str], now: datetime, exc: Exception) -> None:
+    """The delayed email of the events `ids` was not sent: they are not told
+    (nor listed) and come due again at the next run - in a short write of its
+    own, after the send. Should that write fail too, they stay told: the log
+    names them."""
+    e = m.PortalSignInEvent
+    try:
+        with SessionLocal() as db:
+            db.execute(update(e).where(e.id.in_(ids))
+                       .values(notified_at=None, listed_at=None, notify_after=now + EVERY)
+                       .execution_options(synchronize_session=False))
+            db.commit()
+    except SQLAlchemyError as undo:
+        log.error("upkeep: the delayed sign-in email of events %s was not sent (%s) - and they stay told: "
+                  "putting them back failed (%s)", ", ".join(ids), type(exc).__name__, type(undo).__name__)
+        return
+    log.warning("upkeep: the delayed sign-in email of events %s was not sent (%s) - they are due again at "
+                "the next run", ", ".join(ids), type(exc).__name__)
 
 
 # --- the 90-day cleanup (N47) ----------------------------------------------------------------

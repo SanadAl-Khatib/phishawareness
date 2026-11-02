@@ -141,6 +141,13 @@ def test_with_no_organisation_administrator_the_super_administrator_is_told(rost
         assert _alerts(nobody["email"]) == []
 
 
+def test_with_no_administrator_at_all_it_is_done_with(roster, clock):
+    """Nobody to tell (no active administrator, no super administrator): nothing to send -
+    done, on the record; not a 503 the portal would try again for ever (FX26)."""
+    assert _alert(roster).json() == {"status": "sent", "admins": 0}
+    assert _audited(roster) == [("portal-service", RITA, "copied_device", 0)]
+
+
 # --- what is refused ------------------------------------------------------------------------------------
 @pytest.mark.parametrize("kind", ["new_device", "tries_used_up", "unfinished", "anything"])
 def test_only_the_five_high_risk_kinds_are_taken(roster, clock, kind):

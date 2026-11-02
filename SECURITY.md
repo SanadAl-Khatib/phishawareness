@@ -225,7 +225,11 @@ endpoints actively reject credential-shaped fields.
   for every lock of their code checks. A notice the mail server refuses (or the
   mail queue drops) does not count as told: its event loses the mark these
   limits read, so the next such event mails again, and the log names the event
-  (review SF1). The day of the upgrade is quiet: a
+  (review SF1). The same holds for the upkeep job's emails, sent once their
+  claim is committed: a refused delayed email is due again at the next run,
+  and a summary's entries none of their administrators got go in the next
+  one; an employee's alert no administrator could be emailed comes off the
+  record and is answered 503, so the portal's outbox tries again. The day of the upgrade is quiet: a
   person's first device is recorded without an email when it matches a sign-in
   of the last 90 days. *On every request with a session:* a session used from
   another browser than the one it signed in with ends at once
@@ -545,7 +549,14 @@ endpoints actively reject credential-shaped fields.
   live regions take no focus); the console moves the focus to the refusal.
   (16) Behind a reverse proxy, the apps must trust its forwarded address
   (uvicorn `FORWARDED_ALLOW_IPS`) - otherwise every request comes from the
-  proxy's network and the network checks see nothing new.
+  proxy's network and the network checks see nothing new. (17) The upkeep
+  job sends its emails in its own thread and an employee's alert is mailed
+  before PhishAwareness answers the portal: a mail server that does not
+  answer makes them wait its timeouts (20 s per step), and a recipient it
+  refuses for good is tried again at every run until a completed sign-in
+  makes the delayed email old news or the 90-day cleanup removes it. A
+  summary's entries another administrator got are not sent again to the one
+  whose mail was refused (the log names them; the entries stay on the list).
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the

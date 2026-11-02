@@ -161,6 +161,7 @@ def test_while_phishawareness_is_away_it_waits_and_is_tried_again(backend, ann):
 
 @pytest.mark.parametrize("answer", [
     _Answer(500, {"detail": "boom"}),
+    _Answer(503, {"detail": "The administrators could not be emailed just now - try again later."}),   # FX26
     _Answer(404, {"detail": "Not Found"}),          # a PhishAwareness older than Phase 7
     _Answer(401, {"detail": "bad token"}),
     _Answer(200, {"status": "maybe"}),              # an answer that is not one of its two

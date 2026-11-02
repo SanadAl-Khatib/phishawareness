@@ -26,6 +26,11 @@ from starting (the tests turn it off).
   first FIRST_DAILY after the start: each administrator who sees entries new
   on the "To review" list gets ONE email of how many (N20) - every entry, claimed
   by an UPDATE, in one summary only.
+* Their emails are sent here, in this thread, once the claim is committed - an
+  email counts as told only once it is sent (N127): one the mail server
+  refuses (or none set up) puts its claim back - a delayed email is due again
+  at the next run, a summary's entries none of their administrators got go
+  in the next summary.
 """
 from __future__ import annotations
 
@@ -34,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, delete, func, or_, select, update
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app.accounts import sign_in_watch, wrong_passwords
 from app.config import settings
@@ -149,10 +154,14 @@ def _deliver_to(user_id: str, ids: list[str], now: datetime) -> int:
                 if row.kind in sign_in_watch.LISTED_WHEN_TOLD:
                     row.listed_at = now
             mail = sign_in_watch.stopped_notice(user.email, news)
-        db.commit()
+        told = [row.id for row in news]
+        db.commit()                          # the claim first: nothing is held while the mail server is asked
     if mail is None:
         return 0
-    _send(mail)
+    if not _sent(mail):                      # told only once sent (N127): due again at the next run
+        _put_back(told, "they are due again at the next run",
+                  notified_at=None, listed_at=None, notify_after=now + EVERY)
+        return 0
     return 1
 
 
@@ -172,30 +181,63 @@ def _claim_for_summary(db, now: datetime) -> list[str]:
 def summarise(now: datetime) -> int:
     """Tell each administrator, in ONE email, how much is new on their "To
     review" list (N20) - the list's own audience (admins_to_tell); every entry
-    in one summary only. How many emails went."""
+    in one summary only. The claim is committed before the emails go (N127):
+    an entry any of its administrators got stays summarised - one refused
+    administrator does not make the others get it again; an entry NONE of
+    them got goes back, into the next summary. How many emails went."""
     e = m.SignInEvent
     with base.SessionLocal() as db:
         seen: dict[str, dict] = {}
         for row in db.execute(select(e).where(e.id.in_(_claim_for_summary(db, now)))).scalars():
             account = db.get(m.User, row.user_id)
             for admin in sign_in_watch.admins_to_tell(db, account) if account is not None else ():
-                theirs = seen.setdefault(admin, {"accounts": set(), "events": 0, "high": 0})
+                theirs = seen.setdefault(admin, {"accounts": set(), "events": set(), "high": 0})
                 theirs["accounts"].add(account.id)
-                theirs["events"] += 1
+                theirs["events"].add(row.id)
                 theirs["high"] += row.kind in sign_in_watch.HIGH_RISK
-        mails = [templates.review_summary(to, accounts=len(t["accounts"]), events=t["events"], high=t["high"])
-                 for to, t in sorted(seen.items())]
-        db.commit()
-    for mail in mails:
-        _send(mail)
-    return len(mails)
+        mails = [(templates.review_summary(to, accounts=len(t["accounts"]), events=len(t["events"]),
+                                           high=t["high"]), t["events"]) for to, t in sorted(seen.items())]
+        db.commit()                          # the claim first: nothing is held while the mail server is asked
+    sent, got, missed = 0, set(), set()
+    for mail, events in mails:
+        if _sent(mail):
+            sent += 1
+            got |= events
+        else:
+            missed |= events
+    if missed - got:
+        _put_back(sorted(missed - got), "they go in the next summary", summarised_at=None)
+    return sent
 
 
-def _send(mail) -> None:
+def _sent(mail) -> bool:
+    """Send `mail` now, in the upkeep thread - not through the queue: what it
+    tells counts as told only once it is sent (N127). False, logged, when it
+    was not (refused, no mail server set up, anything else)."""
     try:
-        mailer.enqueue(mail)
-    except Exception as exc:       # deliberate: what it reports is committed - the log says what was lost
-        log.warning("upkeep: an email (%s) was not queued: %s", mail.subject, exc)
+        mailer.send(mail)
+    except Exception as exc:       # deliberate: whatever stopped it, its claim is put back - the log says why
+        log.warning("upkeep: an email (%s) to %s was not sent: %s: %s", mail.subject, mailer.mask(mail.to),
+                    type(exc).__name__, exc)
+        return False
+    return True
+
+
+def _put_back(ids: list[str], then: str, **values) -> None:
+    """The email of the sign-in events `ids` was not sent: their claim is put
+    back (`values`) in a short write of its own, after the send. Should that
+    write fail too, they stay as claimed - the log names them."""
+    e = m.SignInEvent
+    try:
+        with base.SessionLocal() as db:
+            db.execute(update(e).where(e.id.in_(ids)).values(**values)
+                       .execution_options(synchronize_session=False))
+            db.commit()
+    except SQLAlchemyError as exc:
+        log.error("upkeep: sign-in events %s stay as claimed though their email was not sent - putting them "
+                  "back failed (%s)", ", ".join(ids), exc)
+        return
+    log.warning("upkeep: sign-in events %s were not told - %s", ", ".join(ids), then)
 
 
 # --- one process's job -----------------------------------------------------------------

@@ -35,22 +35,23 @@ tenant_id than the one in the URL and must be checked).
 from __future__ import annotations
 
 import hmac
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.accounts import sessions
-from app.api import two_step
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
 from app.logging_config import get_logger
-from app.mail import templates
+from app.mail import mailer, templates
 from app.scoring.persist import persist_scores
 from app.scoring.service import score_tenant_from_db
 from app.timeutil import as_utc
@@ -227,6 +228,7 @@ ALERT_EVERY = timedelta(hours=1)         # per organisation, employee and kind
 ALERTS_A_DAY = 50                        # per organisation: a stolen service token cannot flood admins
 NOT_ON_ROSTER = "No active employee with that address is on this organisation's roster."
 ROSTER_CODE = "not_on_roster"            # the one refusal the portal gives an alert up for (review PY1)
+NOT_SENT = "The administrators could not be emailed just now - try again later."
 
 
 class SecurityAlertIn(BaseModel):
@@ -288,14 +290,17 @@ def _employee_admins(db, tenant_id: str) -> list[str]:
 @router.post("/security-alerts", response_model=SecurityAlertOut, responses={
     422: {"description": "Not one of the five kinds or a value too long - or, with the code "
                          "`not_on_roster` (the one refusal the portal gives an alert up for), no active "
-                         "employee with that address on this organisation's roster. Nothing sent."}})
+                         "employee with that address on this organisation's roster. Nothing sent."},
+    503: {"description": "None of the administrators could be emailed - nothing on the record: try again."}})
 def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = Depends(get_db),
                           tenant: m.Tenant = Depends(require_portal_token)):
     """A high-risk event on an employee's portal sign-in (Phase 7a, N12; Q2's
     five kinds): PhishAwareness words it and tells the organisation's active
     administrators - no link. At most one per employee and kind an hour and
     ALERTS_A_DAY per organisation a day: more is `throttled` - not sent, not
-    on the record."""
+    on the record. The emails go before the answer, once the record is
+    committed (N127): `sent` when any administrator got it; none could be
+    emailed - off the record again, 503, and the portal tries again."""
     now = sessions._now()
     at = min(as_utc(body.at), now) if body.at is not None else now
     email = normalise_email(body.email)
@@ -311,9 +316,48 @@ def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = D
     facts = [("Employee", email), ("Organisation", tenant.name), ("Browser", body.browser or "unknown"),
              ("Network", body.network or "unknown"), ("When", f"{at:%Y-%m-%d %H:%M} UTC")]
     mails = [templates.employee_alert(to, headline=EMPLOYEE_ALERTS[body.kind], facts=facts) for to in admins]
-    db.add(m.AuditLog(tenant_id=tenant_id, actor=_SERVICE_ACTOR, action=ALERT_ACTION, created_at=now,
-                      detail={"email": email, "kind": body.kind, "browser": body.browser,
-                              "network": body.network, "at": at.isoformat(), "admins": len(admins)}))
-    db.commit()                          # on the record first: nothing is mailed for what rolls back
-    two_step.notify(*mails)
-    return {"status": "sent", "admins": len(admins)}
+    record = m.AuditLog(id=str(uuid.uuid4()), tenant_id=tenant_id, actor=_SERVICE_ACTOR, action=ALERT_ACTION,
+                        created_at=now, detail={"email": email, "kind": body.kind, "browser": body.browser,
+                                                "network": body.network, "at": at.isoformat(),
+                                                "admins": len(admins)})
+    db.add(record)
+    db.commit()           # on the record first (nothing is mailed for what rolls back) - and the lock let go
+    went = _mailed(mails)
+    if mails and not went:
+        _off_the_record(db, record.id, tenant_id, body.kind)
+        raise HTTPException(503, NOT_SENT)
+    return {"status": "sent", "admins": went}
+
+
+def _mailed(mails) -> int:
+    """Each administrator's alert, sent now - an alert counts as sent only once
+    it is (N127). How many went; one the mail server refused is logged, and
+    the next one goes."""
+    went = 0
+    for mail in mails:
+        try:
+            mailer.send(mail)
+        except Exception as exc:       # deliberate: one refusal must not keep the others from hearing it
+            log.warning("portal security alert to %s not sent: %s: %s", mailer.mask(mail.to),
+                        type(exc).__name__, exc)
+        else:
+            went += 1
+    return went
+
+
+def _off_the_record(db, record_id: str, tenant_id: str, kind: str) -> None:
+    """None of the administrators got the alert: it comes off the record (the
+    throttle reads it), in a short write of its own, so the portal's next try
+    is sent. Should that write fail, the log says the next try within the hour
+    is throttled."""
+    try:
+        db.execute(delete(m.AuditLog).where(m.AuditLog.id == record_id))
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        log.error("portal security alert (%s) for organisation %s reached no administrator and stays on the "
+                  "record - taking it off failed (%s): a try within the hour is throttled",
+                  kind, tenant_id, exc)
+        return
+    log.warning("portal security alert (%s) for organisation %s reached no administrator - off the record, "
+                "the portal tries again", kind, tenant_id)

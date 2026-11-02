@@ -370,7 +370,8 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   Security page in the PhishAwareness console - the Overview says so.
 
 **Running it (ops notes).** The portal's upkeep thread (every 5 minutes,
-started once the database is ready) sends the delayed emails, delivers the
+started once the database is ready) sends the delayed emails (one the mail
+server refuses is due again at the next run - the log names its events), delivers the
 outbox, writes the wrong-password counts and, once a day, deletes in batches
 of 500 what is older than 90 days (sign-in events, devices, ended sessions
 of both kinds with their networks, used / revoked / expired links - never
