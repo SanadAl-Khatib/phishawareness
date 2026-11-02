@@ -25,17 +25,19 @@ class PAError(Exception):
     """PhishAwareness refused or could not be asked. `kind` says which (review
     SF-2 - a missing token, a wrong tenant and a bad token were all logged as
     "unreachable"): "not_configured" (no service token or tenant id),
-    "network" (no answer), "http" (an error status: `status` and the
-    server's "detail") or "answer" (a 2xx answer that is not what was asked
-    for). Without a kind: "http" when there is a status, else "network"."""
+    "network" (no answer), "http" (an error status: `status`, the server's
+    "detail" and - when it gave one - its "code", which names a refusal for a
+    machine) or "answer" (a 2xx answer that is not what was asked for).
+    Without a kind: "http" when there is a status, else "network"."""
 
     KINDS = ("not_configured", "network", "http", "answer")
 
     def __init__(self, message: str, *, status: int | None = None, detail=None,
-                 kind: str | None = None):
+                 kind: str | None = None, code=None):
         super().__init__(message)
         self.status = status
         self.detail = detail
+        self.code = code
         self.kind = kind or ("http" if status is not None else "network")
         if self.kind not in self.KINDS:
             raise ValueError(f"unknown PAError kind {kind!r}")
@@ -355,11 +357,12 @@ def _req(conn: PAConn, method: str, path: str, **kw):
         raise PAError(f"{method} {path}: {text}", kind="network", detail=text) from None
     if r.status_code >= 400:
         try:
-            detail = r.json().get("detail")
-        except Exception:        # not JSON / not an object: no detail to report
-            detail = None
+            body = r.json()
+        except Exception:        # not JSON: no detail to report
+            body = None
+        body = body if isinstance(body, dict) else {}       # nor when it is not an object
         raise PAError(f"{method} {path} -> {r.status_code}: {r.text[:200]}",
-                      status=r.status_code, detail=detail, kind="http")
+                      status=r.status_code, detail=body.get("detail"), kind="http", code=body.get("code"))
     if not r.content:
         return {}
     try:

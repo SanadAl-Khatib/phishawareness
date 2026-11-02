@@ -249,7 +249,9 @@ endpoints actively reject credential-shaped fields.
   PhishAwareness: an outbox row per event, delivered by its upkeep job to
   `POST /api/v1/tenants/{tid}/portal/security-alerts` (the portal service
   token; closed kinds, the roster checked, one alert per employee and kind an
-  hour, 50 per organisation a day). *A sign-in that stopped after the
+  hour, 50 per organisation a day); only the roster's refusal (`"code":
+  "not_on_roster"`) gives an alert up - any other is tried again - and a time
+  ahead of PhishAwareness's clock is told as now (review PY1). *A sign-in that stopped after the
   password* (no code, the set-up not finished, a network pause never
   answered) is emailed to the owner 15 minutes later unless a completed
   sign-in followed (one such email an hour), and it - like every high-risk
@@ -524,8 +526,9 @@ endpoints actively reject credential-shaped fields.
   a new device (one email). (9) A 429 `locked` from PhishAwareness counts no
   wrong code against the administrator's network (the portal cannot tell the
   locking code from a check while locked). (10) The portal's alert delivery
-  logs its repeating failures (PhishAwareness away, no service token, a busy
-  database) about once a day - counted per process, in memory. (11) Wrong
+  logs its repeating failures (PhishAwareness away or refusing an alert, no
+  service token, a busy database) about once a day - counted per process, in
+  memory. (11) Wrong
   passwords are held
   in memory until the next upkeep run: a process that stops loses up to five
   minutes of counts; for an existing employee account the note costs a

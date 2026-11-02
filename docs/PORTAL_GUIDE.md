@@ -359,7 +359,8 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   "This wasn't me") from PhishAwareness: the portal keeps an outbox row per
   event and its upkeep job delivers it to
   `POST /api/v1/tenants/{tid}/portal/security-alerts` (the service token),
-  retrying while PhishAwareness is away. These events, sign-ins that stopped
+  retrying while PhishAwareness is away or refuses it for anything but its
+  roster (an employee no longer on it is the one alert given up). These events, sign-ins that stopped
   after the password and heavy guessing (20 wrong passwords within an hour)
   wait on the **Activity** page's "To review" list until an organisation
   administrator marks them reviewed (an optional note; `GET
@@ -375,8 +376,8 @@ of 500 what is older than 90 days (sign-in events, devices, ended sessions
 of both kinds with their networks, used / revoked / expired links - never
 the audit log, the two-step tables or accounts). `PORTAL_UPKEEP` turns it
 off (`0`, `false`, `no`, `off`) - only for the tests. Its repeating failures
-(PhishAwareness away, no service token, a busy database) are logged about
-once a day. The device cookie `portal_device` (`__Host-` in production)
+(PhishAwareness away or refusing an alert, no service token, a busy
+database) are logged about once a day. The device cookie `portal_device` (`__Host-` in production)
 serves both kinds of sign-in and stays at sign-out. Behind a reverse proxy,
 set `FORWARDED_ALLOW_IPS` to the proxy's address, or every employee comes
 from the proxy's network.

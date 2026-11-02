@@ -6,9 +6,11 @@ PhishAwareness does, and words the email. So a high-risk event (a copied
 device cookie, a lock, ...) waits on its row (`admins_after`) until
 upkeep.tell_administrators has given it to PhishAwareness's alert endpoint
 (POST .../portal/security-alerts with the service token): `sent` or
-`throttled` - done (`admins_told_at`); 422 (not on the roster) - done, it
-never will be; anything else (no answer, an error, an older PhishAwareness) -
-it waits and is tried again by a later run. A run CLAIMS each row first
+`throttled` - done (`admins_told_at`); 422 with the code `not_on_roster` -
+done, it never will be; another refusal of that alert (a 422 without that
+code) - it waits and is tried again by a later run, and the run goes on with
+the next alert (review PY1); anything else (no answer, an error, an older
+PhishAwareness) - it waits, and this run stops. A run CLAIMS each row first
 (admins_after moves CLAIM_FOR ahead), so two processes never both send it,
 and a run that dies leaves it due again. No database connection is held
 while PhishAwareness is asked. Only httpx (the outermost I/O) is faked.
@@ -46,7 +48,7 @@ class _Answer:
 
 class _PhishAwareness:
     """The alert endpoint as httpx sees it: what each call sent; the answer
-    (or the trouble) it gets."""
+    (or the trouble) it gets - a list: one per call, in turn."""
 
     def __init__(self):
         self.calls, self.answer, self.during = [], _Answer(200, {"status": "sent", "admins": 2}), None
@@ -56,9 +58,10 @@ class _PhishAwareness:
                            "body": json})
         if self.during is not None:
             self.during()
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return self.answer
+        answer = self.answer.pop(0) if isinstance(self.answer, list) else self.answer
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 @pytest.fixture
@@ -106,13 +109,41 @@ def test_throttled_there_is_done_too(backend, ann):
     assert backend.calls[0]["body"]["kind"] == "code_lock" and _row(event).admins_told_at == T0
 
 
+ROSTER = _Answer(422, {"detail": "No active employee with that address is on this organisation's roster.",
+                        "code": "not_on_roster"})
+IN_THE_FUTURE = _Answer(422, {"detail": "`at` is in the future."})     # a PhishAwareness before FX2
+
+
 def test_an_employee_not_on_the_roster_is_given_up(backend, ann, caplog):
-    backend.answer = _Answer(422, {"detail": "No active employee with that address is on this "
-                                             "organisation's roster."})
+    backend.answer = ROSTER
     event = _event(ann)
     upkeep.tell_administrators(T0)
     assert _row(event).admins_told_at == T0                     # it never will be: not tried again
     assert "roster" in caplog.text
+
+
+def test_another_refusal_waits_and_the_alert_goes_at_a_later_run(backend, ann):
+    """Review PY1: PhishAwareness refuses an alert for something else than its roster (its
+    clock behind this one's, a value it does not take): the alert is not given up."""
+    backend.answer = IN_THE_FUTURE
+    event = _event(ann)
+    assert upkeep.tell_administrators(T0) == 0
+    row = _row(event)
+    assert row.admins_told_at is None and row.admins_after == T0 + upkeep.CLAIM_FOR
+    backend.answer = _Answer(200, {"status": "sent", "admins": 2})
+    assert upkeep.tell_administrators(T0 + upkeep.CLAIM_FOR) == 1
+    assert _row(event).admins_told_at == T0 + upkeep.CLAIM_FOR and len(backend.calls) == 2
+
+
+def test_a_refused_alert_holds_back_no_other(backend, ann):
+    """PhishAwareness answered - the refusal is this alert's own: the run goes on with the
+    next one (were it to stop, the oldest refused alert would come first at every run, and
+    nothing behind it would ever go)."""
+    refused, after_it = _event(ann), _event(ann, "code_lock", at=T0 + timedelta(seconds=1))
+    backend.answer = [IN_THE_FUTURE, _Answer(200, {"status": "sent", "admins": 2})]
+    assert upkeep.tell_administrators(T0 + timedelta(seconds=2)) == 1
+    assert [call["body"]["kind"] for call in backend.calls] == ["copied_device", "code_lock"]
+    assert _row(refused).admins_told_at is None and _row(after_it).admins_told_at is not None
 
 
 def test_while_phishawareness_is_away_it_waits_and_is_tried_again(backend, ann):

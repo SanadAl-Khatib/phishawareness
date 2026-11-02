@@ -111,17 +111,22 @@ def test_login_verify_unaffected_by_service_token_change(monkeypatch):
     (404, {"detail": "tenant not found"}, True),
     (401, {"detail": "invalid or missing portal service token"}, True),
     (502, None, True),
+    (422, {"detail": "No active employee with that address is on this organisation's roster.",
+           "code": "not_on_roster"}, True),                    # the alerts' (review PY1): another endpoint
+    (500, ["not", "an", "object"], True),
 ])
-def test_an_error_carries_the_status_and_detail(monkeypatch, status, body, on_roster):
+def test_an_error_carries_the_status_detail_and_code(monkeypatch, status, body, on_roster):
     """Phase 5c: sign-up and the sync tell "this address is on no roster
-    record" from a misconfigured or unreachable PhishAwareness."""
+    record" from a misconfigured or unreachable PhishAwareness. The machine
+    code of a refusal comes with it (the administrators' alerts read it)."""
     monkeypatch.setattr(httpx, "request",
                         lambda *a, **k: _FakeResponse(status, body, text="<html>oops"))
     conn = pa.PAConn("https://pa.example", "T-1", "tok")
     with pytest.raises(pa.PAError) as caught:
         pa._req(conn, "GET", "/api/v1/tenants/T-1/portal/employees/by-email")
+    said = body if isinstance(body, dict) else {}
     assert caught.value.status == status
-    assert caught.value.detail == (body or {}).get("detail")
+    assert (caught.value.detail, caught.value.code) == (said.get("detail"), said.get("code"))
     assert pa.not_on_roster(caught.value) is not on_roster
 
 

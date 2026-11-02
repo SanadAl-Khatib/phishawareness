@@ -9,9 +9,10 @@ turn it off). A failed run is logged and the next one comes.
   N12). The portal does not know who an organisation's administrators are -
   PhishAwareness does, and words the email (its POST .../portal/security-alerts).
   A high-risk event (app/accounts/sign_in_watch.py) therefore waits on its row:
-  `admins_after` (due since) until `admins_told_at` (PhishAwareness took it).
-  While that fails - PhishAwareness away, no service token, a busy database -
-  the log says so at most once a FAILURE_LOG_EVERY per kind of failure (a run
+  `admins_after` (due since) until `admins_told_at` (PhishAwareness took it -
+  or said the employee is not on its roster). While that fails - PhishAwareness
+  away or refusing an alert, no service token, a busy database - the log
+  says so at most once a FAILURE_LOG_EVERY per kind of failure (a run
   every five minutes would say it 288 times a day), with how many it left out;
   once it works again, the next failure is news at once.
 * The wrong passwords noted since the last run (accounts/wrong_passwords.write,
@@ -57,7 +58,8 @@ log = logging.getLogger(__name__)
 EVERY = timedelta(minutes=5)           # the job's runs
 BATCH = 50                             # events given to PhishAwareness per run
 CLAIM_FOR = timedelta(minutes=5)       # a claimed event is due again after this (a failure, a run that died)
-NOT_ON_ROSTER = 422                    # PhishAwareness: no active employee with that address - final
+REFUSED = 422                          # PhishAwareness refused that one alert (it answered) ...
+NOT_ON_ROSTER = "not_on_roster"        # ... and only this code is final: no active employee with that address
 FAILURE_LOG_EVERY = timedelta(days=1)  # the same failure, logged at most this often
 KEEP = timedelta(days=90)              # sign-in records older than this go (N47)
 CLEANUP_BATCH = 500
@@ -109,12 +111,15 @@ def tell_administrators(now: datetime | None = None) -> int:
     CLAIMED first - its admins_after moves CLAIM_FOR ahead, by an UPDATE only
     one process can win - and the claims are committed BEFORE PhishAwareness
     is asked: no database connection is held during the call. "sent" or
-    "throttled": done (admins_told_at); 422 - the employee is not on the
-    roster: done too, it never will be; anything else (no answer, an error,
-    a PhishAwareness older than the endpoint): due again once its claim runs
-    out, and this run stops - one failure says enough. Without a service
-    token nothing is claimed. Returns how many are done; never raises (the
-    next run tries again)."""
+    "throttled": done (admins_told_at); 422 with the code "not_on_roster" -
+    the employee is not on the roster: done too, it never will be; another
+    422 - PhishAwareness refused that alert for something else (its clock,
+    a value it does not take - review PY1): due again once its claim runs
+    out, and the run goes on with the next one (it answered); anything else
+    (no answer, an error, a PhishAwareness older than the endpoint): due
+    again once its claim runs out, and this run stops - one failure says
+    enough. Without a service token nothing is claimed. Returns how many are
+    done; never raises (the next run tries again)."""
     now = now or _now()
     try:
         conn, claimed, stuck = _claim(now)
@@ -133,10 +138,15 @@ def tell_administrators(now: datetime | None = None) -> int:
         try:
             pa.security_alert(conn, kind=kind, email=email, browser=family, network=network, at=at)
         except pa.PAError as exc:
-            if exc.status != NOT_ON_ROSTER:
+            if exc.status != REFUSED:
                 _failed("unreachable", now, "administrators' alerts: PhishAwareness could not be told (%s) - "
                                             "they are tried again in a few minutes", pa.describe(exc))
                 break
+            if exc.code != NOT_ON_ROSTER:        # this one waits - were the run to stop, the oldest refused
+                _worked("unreachable")           # one would hold back every alert behind it
+                _failed("refused", now, "administrators' alert %s (%s): PhishAwareness refused it (%s) - it "
+                                        "is tried again in a few minutes", event_id, kind, pa.describe(exc))
+                continue
             log.warning("administrators' alert %s (%s) given up: PhishAwareness has no active "
                         "employee with that address on the roster", event_id, kind)
         _worked("unreachable")

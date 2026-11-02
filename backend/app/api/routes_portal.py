@@ -39,6 +39,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -224,15 +225,16 @@ EMPLOYEE_ALERTS = {
 ALERT_ACTION = "portal_security_alert"
 ALERT_EVERY = timedelta(hours=1)         # per organisation, employee and kind
 ALERTS_A_DAY = 50                        # per organisation: a stolen service token cannot flood admins
-FUTURE_SKEW = timedelta(minutes=5)       # the portal's clock may run a little ahead
 NOT_ON_ROSTER = "No active employee with that address is on this organisation's roster."
-IN_THE_FUTURE = "`at` is in the future."
+ROSTER_CODE = "not_on_roster"            # the one refusal the portal gives an alert up for (review PY1)
 
 
 class SecurityAlertIn(BaseModel):
     """A high-risk event on an employee's portal sign-in: what, whose (their
     address), from which browser and network (the portal's own words for
-    them), and when - the portal may tell it late."""
+    them), and when - the portal may tell it late, and its clock may run
+    ahead of this one: a time still to come here is told as now (it is only
+    shown)."""
     kind: EmployeeAlertKind
     email: str = Field(max_length=200)
     browser: str | None = Field(default=None, max_length=60)
@@ -284,8 +286,9 @@ def _employee_admins(db, tenant_id: str) -> list[str]:
 
 
 @router.post("/security-alerts", response_model=SecurityAlertOut, responses={
-    422: {"description": "Not one of the five kinds, a value too long, `at` in the future, or no active "
-                         "employee with that address on this organisation's roster - nothing sent."}})
+    422: {"description": "Not one of the five kinds or a value too long - or, with the code "
+                         "`not_on_roster` (the one refusal the portal gives an alert up for), no active "
+                         "employee with that address on this organisation's roster. Nothing sent."}})
 def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = Depends(get_db),
                           tenant: m.Tenant = Depends(require_portal_token)):
     """A high-risk event on an employee's portal sign-in (Phase 7a, N12; Q2's
@@ -294,13 +297,11 @@ def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = D
     ALERTS_A_DAY per organisation a day: more is `throttled` - not sent, not
     on the record."""
     now = sessions._now()
-    at = as_utc(body.at) if body.at is not None else now
-    if at > now + FUTURE_SKEW:
-        raise HTTPException(422, IN_THE_FUTURE)
+    at = min(as_utc(body.at), now) if body.at is not None else now
     email = normalise_email(body.email)
     employee = _employee_by_email(db, tenant_id, email)
     if employee is None or not employee.active:
-        raise HTTPException(422, NOT_ON_ROSTER)
+        return JSONResponse(status_code=422, content={"detail": NOT_ON_ROSTER, "code": ROSTER_CODE})
     _lock_organisation(db, tenant_id)
     if _throttled(db, tenant_id, email, body.kind, now):
         db.rollback()

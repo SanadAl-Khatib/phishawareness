@@ -5,8 +5,9 @@ PhishAwareness tells the organisation's administrators.
 * POST /api/v1/tenants/{tenant_id}/portal/security-alerts, with that
   organisation's own portal service token: one of a CLOSED list of kinds (Q2's
   five), the employee's address - an active employee on this organisation's
-  roster, else 422 and nothing sent - their browser and network, and when it
-  happened (not in the future).
+  roster, else 422 with the code `not_on_roster` and nothing sent (the one
+  refusal the portal gives an alert up for - review PY1) - their browser and
+  network, and when it happened (a time ahead of this clock is told as now).
 * PhishAwareness words the email itself and sends it to the organisation's
   active organisation administrators - nobody else; when there is none, to the
   super administrator (N22). No link. Mailed only after the record is
@@ -144,16 +145,19 @@ def test_with_no_organisation_administrator_the_super_administrator_is_told(rost
 @pytest.mark.parametrize("kind", ["new_device", "tries_used_up", "unfinished", "anything"])
 def test_only_the_five_high_risk_kinds_are_taken(roster, clock, kind):
     people = _org(roster)
-    assert _alert(roster, kind=kind).status_code == 422
+    r = _alert(roster, kind=kind)
+    assert r.status_code == 422 and "code" not in r.json()          # not the roster's: the portal tries again
     assert _alerts(people["admin"]["email"]) == [] and _audited(roster) == []
 
 
 @pytest.mark.parametrize("email", ["stranger@northwind.test", GONE, "sam.reed@contoso.test"])
 def test_only_an_active_employee_on_this_organisations_roster(roster, clock, email):
+    """The one refusal the portal gives an alert up for (review PY1): it says so in a code."""
     people = _org(roster)
     _contoso(people)
     r = _alert(roster, email=email)
-    assert (r.status_code, r.json()) == (422, {"detail": routes_portal.NOT_ON_ROSTER})
+    assert (r.status_code, r.json()) == (422, {"detail": routes_portal.NOT_ON_ROSTER,
+                                               "code": "not_on_roster"})
     assert _alerts(people["admin"]["email"]) == [] and _audited(roster) == []
 
 
@@ -173,11 +177,19 @@ def test_overlong_values_are_refused(roster, clock, field, value):
     assert _audited(roster) == []
 
 
-def test_when_it_happened_cannot_be_in_the_future(roster, clock):
-    _org(roster)
-    ahead = clock[0] + routes_portal.FUTURE_SKEW
-    assert _alert(roster, at=(ahead + timedelta(seconds=1)).isoformat()).status_code == 422
-    assert _alert(roster, at=ahead.isoformat()).status_code == 200            # clocks differ a little
+@pytest.mark.parametrize("ahead", [timedelta(minutes=3), timedelta(minutes=10)])
+def test_when_it_happened_ahead_of_this_clock_is_told_as_now(roster, clock, ahead):
+    """Review PY1: the portal's clock may run ahead of this one (two hosts) - its alert is
+    told, as happening now: `at` is only shown (before: refused beyond 5 minutes, and the
+    portal gave the alert up)."""
+    people = _org(roster)
+    r = _alert(roster, at=(clock[0] + ahead).isoformat())
+    assert (r.status_code, r.json()) == (200, {"status": "sent", "admins": 2})
+    assert mailer.wait_until_sent()
+    assert f"{clock[0]:%Y-%m-%d %H:%M} UTC" in sent_mail(people["admin"]["email"])[0]["body"]
+    with base.SessionLocal() as s:
+        [row] = s.query(m.AuditLog).filter_by(tenant_id=roster, action=routes_portal.ALERT_ACTION).all()
+        assert row.detail["at"] == clock[0].isoformat()
 
 
 # --- how often -------------------------------------------------------------------------------------------

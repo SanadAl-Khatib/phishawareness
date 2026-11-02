@@ -190,6 +190,30 @@ def test_once_phishawareness_answers_the_next_failure_is_news_again(backend, ann
     assert len(_lines(caplog, "could not be told")) == 2
 
 
+def test_a_refused_alert_is_said_about_once_a_day_naming_it(backend, ann, caplog):
+    """Review PY1: PhishAwareness refuses an alert for something else than its roster - it
+    is tried at every run, and the log says so about once a day (N85), naming it."""
+    backend.answer = outbox_tests.IN_THE_FUTURE
+    event = _event(ann, at=T0, after=T0)
+    for minutes in (0, 5, 10):                                   # each run claims it again: refused
+        upkeep.tell_administrators(T0 + timedelta(minutes=minutes))
+    assert len(backend.calls) == 3 and _row(event).admins_told_at is None
+    [line] = _lines(caplog, "refused it")
+    assert event in line and "`at` is in the future." in line
+
+
+def test_a_refusal_is_an_answer_so_the_next_failure_is_news_again(backend, ann, caplog):
+    """N85: a refusal says PhishAwareness answers - the next time it does not is news at once."""
+    backend.answer = httpx.ConnectError("no answer")
+    _event(ann, at=T0, after=T0)
+    upkeep.tell_administrators(T0)                                       # away: said
+    _event(ann, "code_lock", at=T0 + timedelta(minutes=1), after=T0 + timedelta(minutes=1))
+    backend.answer = [outbox_tests.IN_THE_FUTURE, httpx.ConnectError("no answer again")]
+    upkeep.tell_administrators(T0 + upkeep.CLAIM_FOR)                    # the first refused, then away
+    assert [call["body"]["kind"] for call in backend.calls] == ["copied_device", "copied_device", "code_lock"]
+    assert len(_lines(caplog, "could not be told")) == 2
+
+
 def test_without_a_service_token_the_log_says_so_about_once_a_day(backend, ann, caplog):
     set_setting(pa_service_token="")
     _event(ann, at=T0, after=T0)
