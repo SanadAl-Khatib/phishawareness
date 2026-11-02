@@ -36,8 +36,9 @@ def test_anything_else_is_not_development(monkeypatch, env):
 def _settings_in_a_fresh_interpreter(extra: dict) -> dict:
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("PORTAL_", "SMTP_")) and k != "ENV"}
-    env.update({"PORTAL_DATABASE_URL": "sqlite://", **extra})
-    code = ("import json; from app.config import settings as s; print(json.dumps({k: getattr(s, k) "
+    env.update({"PORTAL_USE_DOTENV": "0", "PORTAL_DATABASE_URL": "sqlite://", **extra})
+    assert env["PORTAL_USE_DOTENV"] == "0"                  # never a developer's portal/.env
+    code =("import json; from app.config import settings as s; print(json.dumps({k: getattr(s, k) "
             "for k in ('ENV', 'PORTAL_URL', 'SMTP_HOST', 'SMTP_TLS', 'SMTP_PORT', 'SMTP_CA_FILE', "
             "'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM', 'MAIL_OUTBOX_DIR', 'DEV_OUTBOX_VIEWER', "
             "'PASSWORD_BREACH_CHECK')}))")
