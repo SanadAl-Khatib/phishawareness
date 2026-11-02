@@ -8,6 +8,7 @@ such event still mails; the log names the event. Only the outermost I/O is repla
 mail server (smtplib's connection class).
 """
 import smtplib
+import threading
 
 import pytest
 
@@ -31,6 +32,7 @@ class _Relay:
     per-minute limit, say), else takes it."""
     refusing = True
     taken: list = []
+    go = threading.Event()
 
     def __init__(self, host, port, timeout=None, context=None, local_hostname=None):
         pass
@@ -42,6 +44,7 @@ class _Relay:
         return None
 
     def send_message(self, msg):
+        type(self).go.wait(10)
         if type(self).refusing:
             raise smtplib.SMTPDataError(451, b"4.7.1 too many messages - try again later")
         type(self).taken.append((msg["To"], msg["Subject"]))
@@ -60,11 +63,14 @@ class _Said:
 
 @pytest.fixture
 def relay(mail_env, monkeypatch):
+    """The mail server answers only once the test lets it (`go`): the portal's test database is ONE
+    connection every thread shares (StaticPool), so the mail sender's write must not run while a
+    request on the test's thread still holds it - its teardown would roll that write back."""
     monkeypatch.setattr(mailer.smtplib, "SMTP", _Relay)
     for name, value in (("SMTP_HOST", "127.0.0.1"), ("SMTP_PORT", 2525), ("SMTP_TLS", "none"),
                         ("SMTP_USER", ""), ("SMTP_FROM", "Awareness Portal <no-reply@portal.test>")):
         monkeypatch.setattr(settings, name, value)
-    _Relay.refusing, _Relay.taken = True, []
+    _Relay.refusing, _Relay.taken, _Relay.go = True, [], threading.Event()
     return _Relay
 
 
@@ -76,6 +82,7 @@ def test_a_refused_new_device_notice_does_not_silence_the_next_one(ann, clock, r
     monkeypatch.setattr(watch, "log", said, raising=False)
     _sign_in(_browser())                                           # the first sign-in: quiet
     _sign_in(_browser(ua=CHROME))                                  # a new device - refused
+    relay.go.set()
     assert mailer.wait_until_sent(10)
     [refused] = _events(ann, "new_device")
     assert refused.notified_at is None
@@ -141,6 +148,7 @@ def _wasnt_me(ann, clock):
     ("network_code_failed", _network_code_failed), ("wasnt_me", _wasnt_me)])
 def test_a_refused_notice_leaves_its_event_not_told(ann, clock, relay, kind, trigger):
     trigger(ann, clock)
+    relay.go.set()
     assert mailer.wait_until_sent(10)
     assert [row.notified_at for row in _events(ann, kind)] == [None]
 
@@ -148,5 +156,6 @@ def test_a_refused_notice_leaves_its_event_not_told(ann, clock, relay, kind, tri
 def test_a_delivered_notice_keeps_its_event_told(ann, clock, relay):
     relay.refusing = False
     _new_device(ann, clock)
+    relay.go.set()
     assert mailer.wait_until_sent(10)
     assert [row.notified_at is not None for row in _events(ann, "new_device")] == [True]
