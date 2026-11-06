@@ -108,6 +108,24 @@ export function signInSteps(...profiles) {
   };
 }
 
+// The backend's check of an authenticator's code (mfa.py _use_step): each
+// code's time step is taken once, and never an earlier one after a later -
+// a code that is not taken is a miss on the account's lock. Here a code IS
+// its time step ("100" before "101").
+export function authenticator() {
+  const app = { last: -1, misses: 0 };
+  app.take = (code) => {
+    const step = Number(code);
+    if (step <= app.last) {
+      app.misses += 1;
+      return false;
+    }
+    app.last = step;
+    return true;
+  };
+  return app;
+}
+
 // At the code step: types the authenticator's code and sends it.
 export async function typeCode(user, code = "123456") {
   await user.type(await screen.findByLabelText("Code from your authenticator app"), code);

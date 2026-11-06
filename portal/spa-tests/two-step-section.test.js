@@ -6,7 +6,7 @@
 // and while new recovery codes are on screen, the other pages wait (the
 // user's decision of 2026-10-11: the codes are shown this once).
 import {
-  deferred, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait,
+  authenticator, deferred, employeePages, loadPortal, portalServer, region, session, signedOut, unloadPortal, wait,
 } from "./harness.js";
 
 const T0 = Date.parse("2026-10-10T09:00:00Z");
@@ -412,5 +412,45 @@ describe("changing the authenticator app", () => {
     expect(server.sent(CANCEL)[0].headers["X-CSRF-Token"]).toBe("csrf-emp");
     expect(document.querySelector("#empbody form")).toBeNull();
     expect(document.activeElement).toBe(button("Change authenticator app"));
+  });
+});
+
+// A step-up paused for this network's code (Phase 7a, N125): the code that
+// answered the pause used the time step of the one typed here - the portal
+// takes each step once, never an earlier one after a later (mfa.py
+// _use_step) - so the change is not sent again and no wrong code is counted;
+// the page says why in its alert line (nothing in the field was wrong), the
+// field empty and focused for the next code. (authenticator(): a code IS its
+// time step.)
+describe("a change paused for this network's code (N125)", () => {
+  const PAUSED = { status: 401, body: { detail: "This sign-in is being used from a network it has not used "
+    + "before. Type the code from your authenticator app to go on.", code: "confirm_again" } };
+  const CODE_FIRST = "This network needed your code first, so nothing was changed - type the next code your app "
+    + "shows.";
+  test("is not sent again: no wrong code counted; said, the field empty and focused - the form stays", async () => {
+    const app = authenticator();
+    await section({
+      [RENEW]: [PAUSED, (r) => (app.take(r.json().code) ? { body: { recovery_codes: CODES } }
+                                                         : refused(403, "wrong_code", WRONG))],
+      "POST /api/portal/auth/session/confirm": (r) => (app.take(r.json().code) ? { body: { status: "ok" } }
+                                                                                : refused(403, "wrong_code", WRONG)),
+    });
+    await tap("Make new recovery codes");
+    await submit("100");
+    const dlg = document.getElementById("confirm-dlg");
+    expect(dlg.open).toBe(true);
+    const cc = document.getElementById("cc");
+    cc.value = "100";                                // the code still on screen: right for the network
+    cc.focus();
+    cc.form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    await wait(400);
+    expect(dlg.open).toBe(false);
+    expect(server.sent(RENEW)).toHaveLength(1);
+    expect(app.misses).toBe(0);
+    expect(region("oops")).toBe(CODE_FIRST);
+    expect(field().id).toBe("ts-renew");             // the form stays
+    expect(field().value).toBe("");
+    expect(field().hasAttribute("aria-invalid")).toBe(false);
+    expect(document.activeElement).toBe(field());
   });
 });

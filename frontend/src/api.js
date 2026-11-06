@@ -222,7 +222,12 @@ async function send(path, opts) {
 // review FL1: an emailed link failed after a sign-out in another tab).
 // `mayPause` false: the request is never paused for the owner's code (the
 // code's own request - it is the answer, and would wait for itself).
-async function call(path, opts, { retried = false, noSession = false, mayPause = true } = {}) {
+// `oneTimeCode`: the request carries a code of two-step sign-in (a step-up) -
+// after a pause it is NOT sent again (N125): the code that answered the pause
+// has used that code's time (each code works once, never an earlier one after
+// a later - backend mfa.py), so it would be refused as wrong and counted on
+// the account's lock. It fails with NOT_RESENT, for the next code.
+async function call(path, opts, { retried = false, noSession = false, mayPause = true, oneTimeCode = false } = {}) {
   const account = noSession ? "mine" : thisTabsAccount();
   if (account === "other") {
     // nothing goes: it would be the other account's request (review FX20); a
@@ -242,6 +247,7 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
   // not an end: the request waits for the owner's code, then goes again (N19)
   if (res.status === 401 && !noSession && mayPause && body?.code === CONFIRM_AGAIN && generation === asked) {
     await paused(textOrNull(body.detail) || CONFIRM_SENTENCE);
+    if (oneTimeCode) throw new ApiError(428, CODE_FIRST, { code: NOT_RESENT });     // never answered: not sent
     return call(path, opts, { retried, noSession });
   }
   // only the account that asked is signed out: a late 401 for one that has
@@ -251,7 +257,7 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
   if (err.busy && !retried && err.retryAfter <= LONGEST_WAIT_S) {
     await new Promise((resolve) => setTimeout(resolve, err.retryAfter * 1000));
     if (generation !== asked) throw err;      // another account now: never ask for it
-    return call(path, opts, { retried: true, noSession, mayPause });
+    return call(path, opts, { retried: true, noSession, mayPause, oneTimeCode });
   }
   throw err;
 }
@@ -266,6 +272,11 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
 const CONFIRM_AGAIN = "confirm_again";
 const CONFIRM_SENTENCE = "This sign-in is being used from a network it has not used before. Type the code from "
   + "your authenticator app to go on.";
+// A step-up that was paused (`oneTimeCode`, N125): the page's own refusal - the
+// form empties its field for the next code.
+export const NOT_RESENT = "not_resent";
+const CODE_FIRST = "This network needed your code first, so nothing was changed - type the next code your app "
+  + "shows.";
 function paused(sentence) {
   if (!pause) {
     let resolve;
@@ -295,7 +306,7 @@ async function readJson(res) {
 // What proves the request is this page's own: the session's CSRF value, read
 // from its cookie - or `proof`, the value of the unfinished sign-in this page
 // is in (second-step calls; null: it is in none, and nothing is sent).
-async function req(path, { noSession = false, mayPause = true, proof, ...opts } = {}) {
+async function req(path, { noSession = false, mayPause = true, oneTimeCode = false, proof, ...opts } = {}) {
   return readJson(await call(path, {
     ...opts,
     headers: {
@@ -303,7 +314,7 @@ async function req(path, { noSession = false, mayPause = true, proof, ...opts } 
       ...(proof === undefined ? csrfHeaders(opts.method) : proofHeader(proof)),
       ...(opts.headers || {}),
     },
-  }, { noSession, mayPause }));
+  }, { noSession, mayPause, oneTimeCode }));
 }
 
 // --- auth: a sign-in has two steps (Phase 6b) ---
@@ -414,16 +425,19 @@ export async function getTwoStep() {
   if (!Number.isInteger(body?.recovery_codes_left)) throw notProper(200);
   return body.recovery_codes_left;
 }
+// A step-up's request: its body carries a code - never sent again after a
+// pause (N125; the new app's code too: by then it may be past its time).
+const withCode = (code) => ({ ...post({ code }), oneTimeCode: true });
 // Ten new recovery codes (the earlier ones stop working) - `code`: the authenticator's.
 export const renewRecoveryCodes = async (code) =>
-  newCodes(await req("/api/v1/auth/two-step/recovery-codes", post({ code })));
+  newCodes(await req("/api/v1/auth/two-step/recovery-codes", withCode(code)));
 // Another authenticator app: its key, once `code` (the current app's, or a
 // recovery code) shows who asks ...
 export const replaceStart = async (code) =>
-  twoStepKey(await req("/api/v1/auth/two-step/replace/start", post({ code })));
+  twoStepKey(await req("/api/v1/auth/two-step/replace/start", withCode(code)));
 // ... and a code the NEW app made finishes it: new recovery codes.
 export const replaceConfirm = async (code) =>
-  newCodes(await req("/api/v1/auth/two-step/replace/confirm", post({ code })));
+  newCodes(await req("/api/v1/auth/two-step/replace/confirm", withCode(code)));
 // ... or it is given up: the new app's key stops waiting at once - else it
 // waits for this session until its `until` (review FX15). Never throws: a key
 // the server did not hear about goes by itself then.
@@ -652,7 +666,7 @@ export const deleteUser = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}`, { method: "DELETE" });
 // someone's lost two-step sign-in - `code`: the ADMINISTRATOR's own authenticator's (a step-up)
 export const resetTwoStep = (tid, uid, code) =>
-  req(`${mg(tid)}/users/${uid}/reset-two-step`, post({ code }));
+  req(`${mg(tid)}/users/${uid}/reset-two-step`, withCode(code));
 
 // --- management: service tokens for the organisation's scripts (org admins;
 // the token itself is in makeServiceToken's answer and nowhere else) ---

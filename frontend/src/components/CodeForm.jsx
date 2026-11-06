@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import { NOT_RESENT } from "../api.js";
 import { focusIsStill } from "../hooks.js";
 import { looksLikeAppCode, refusalText } from "../twoStep.js";
 
@@ -26,6 +27,10 @@ export default function CodeForm({ title, intro, label, hint = "", any = false, 
   const id = useId();
   const opensOnHeading = useRef(!!children);
   useEffect(() => { (opensOnHeading.current ? heading : field).current?.focus(); }, []);
+  // a code the pause's question used up (api.js NOT_RESENT, N125): the field
+  // gets the focus once that question's dialog has gone and given it back
+  const [again, setAgain] = useState(0);
+  useEffect(() => { if (again) field.current?.focus(); }, [again]);
 
   async function onSubmit(e) {
     e.preventDefault();
@@ -40,7 +45,10 @@ export default function CodeForm({ title, intro, label, hint = "", any = false, 
       setBusy(false);
       const recovery = any && !looksLikeAppCode(code);
       setErr(refusalText(ex, { recovery }));
-      if (ex.code === "wrong_code" && !recovery) setCode("");    // an app code works once: the next try is a new one
+      // an app code works once: the next try is a new one - so after a code sent
+      // before this network's code (N125), whatever kind was typed
+      if (ex.code === NOT_RESENT || (ex.code === "wrong_code" && !recovery)) setCode("");
+      if (ex.code === NOT_RESENT) setAgain((n) => n + 1);
       if (focusIsStill(from)) field.current?.focus();
     }
   }

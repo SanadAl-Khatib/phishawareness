@@ -118,7 +118,10 @@ the session). If a sign-in was the owner, there is nothing to do.
 **The code to go on.** A signed-in console used from a network the sign-in
 has not used - and none of the account's sign-ins used in 90 days - is
 paused: the console asks for the code of the authenticator app ("Type your
-code to go on") and then goes on where it was. Moving to a new network
+code to go on") and then goes on where it was - except a change that asked
+for your code (new recovery codes, another app, a reset of someone's two-step
+sign-in): the code for the network has used that code's time, so the change
+is not sent and waits for the next code. Moving to a new network
 (another office, mobile data, a VPN) asks again each time. Without the
 phone: sign out and sign in again with a recovery code. Five wrong codes
 from one network end the sign-in. The portal's administrator pages ask the

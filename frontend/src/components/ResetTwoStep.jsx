@@ -1,5 +1,5 @@
-import React, { useRef, useState } from "react";
-import { resetTwoStep } from "../api.js";
+import React, { useEffect, useRef, useState } from "react";
+import { NOT_RESENT, resetTwoStep } from "../api.js";
 import { focusIsStill } from "../hooks.js";
 import { refusalText } from "../twoStep.js";
 import Dialog from "./Dialog.jsx";
@@ -16,6 +16,10 @@ export default function ResetTwoStep({ tenantId, user, onDone, onCancel }) {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const field = useRef(null);
+  // a code the pause's question used up (api.js NOT_RESENT, N125): the field
+  // gets the focus once that question's dialog has gone and given it back
+  const [again, setAgain] = useState(0);
+  useEffect(() => { if (again) field.current?.focus(); }, [again]);
 
   async function submit(e) {
     e.preventDefault();
@@ -29,7 +33,10 @@ export default function ResetTwoStep({ tenantId, user, onDone, onCancel }) {
       // (a 401 has already signed the console out, saying why - api.js)
       setBusy(false);
       setErr(refusalText(ex));
-      if (ex.code === "wrong_code") setCode("");       // each code works once: the next try is a new one
+      // each code works once: the next try is a new one - after a code sent
+      // before this network's code too (N125)
+      if (ex.code === "wrong_code" || ex.code === NOT_RESENT) setCode("");
+      if (ex.code === NOT_RESENT) setAgain((n) => n + 1);
       if (focusIsStill(from)) field.current?.focus();
       return;
     }

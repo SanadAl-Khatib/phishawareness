@@ -1,9 +1,9 @@
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import App from "../App.jsx";
-import { fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
+import { authenticator, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
 import { localTime } from "../time.js";
 
 // The console's code-to-continue step (Phase 7a, N19): a request from a
@@ -153,4 +153,90 @@ test("'Still there?' waits while the code is asked for, and comes once the conso
   expect(screen.queryByRole("alertdialog")).toBeNull();
   await send(user, box, "123456");
   expect(await screen.findByRole("alertdialog", { name: "Still there?" })).toBeInTheDocument();
+});
+
+// A step-up paused for this network's code (N125): the code that answered the
+// pause used the time step of the one typed for the step-up - the backend
+// takes each step once, never an earlier one after a later (mfa.py
+// _use_step) - so the step-up is not sent again and no wrong code is counted
+// on the account; the form says why, its field empty and focused for the next
+// code. (authenticator(): a code IS its time step.)
+const CODE_FIRST = "This network needed your code first, so nothing was changed - type the next code your app "
+  + "shows.";
+const PAUSE = { status: 401, body: { detail: PAUSED_SAID, code: "confirm_again" } };
+const REFUSED = { status: 403, body: { detail: WRONG_SAID, code: "wrong_code" } };
+function stepUpConsole(routes) {
+  // a network's answer comes while no event is being dispatched (a browser's
+  // window.event is undefined then): React draws the dialog's end only after
+  // the refused step-up is caught. jsdom still holds the last click there, and
+  // React would draw at once - an order no browser has.
+  const had = Object.getOwnPropertyDescriptor(window, "event");
+  Object.defineProperty(window, "event", { configurable: true, get: () => undefined });
+  onTestFinished(() => { if (had) Object.defineProperty(window, "event", had); else delete window.event; });
+  signIn({ email: "ana@example.test" });
+  const app = authenticator();
+  const server = fakeServer({
+    [SUMMARY]: { body: SCORES },
+    "GET /api/v1/tenants/t1/dashboard/departments": { body: [] },
+    "GET /api/v1/tenants/t1/dashboard/campaigns": { body: [] },
+    "GET /api/v1/tenants/t1/dashboard/trend": { body: [] },
+    [CONFIRM]: (r) => (app.take(r.json().code) ? OK : REFUSED),
+    ...routes(app),
+  });
+  render(<App />);
+  return { server, app, user: userEvent.setup() };
+}
+async function answerThePause(user, code) {
+  const box = await asked();
+  await user.type(within(box).getByLabelText("Code from your authenticator app"), code);
+  await user.click(within(box).getByRole("button", { name: "Go on" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Type your code to go on" })).toBeNull());
+}
+
+test("a step-up paused for this network's code is not sent again: no wrong code counted; the form says why, "
+     + "its field empty and focused for the next code (N125)", async () => {
+  const RENEW = "POST /api/v1/auth/two-step/recovery-codes";
+  const { server, app, user } = stepUpConsole((a) => ({
+    "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 7 } },
+    [RENEW]: [PAUSE, (r) => (a.take(r.json().code) ? { body: { recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] } } : REFUSED)],
+  }));
+  await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "Account" }));
+  await user.click(await screen.findByRole("button", { name: "Make new recovery codes" }));
+  const form = screen.getByRole("form", { name: "Make new recovery codes" });
+  const code = within(form).getByLabelText("Code from your authenticator app");
+  await user.type(code, "100");
+  await user.click(within(form).getByRole("button", { name: "Make new codes" }));
+  await answerThePause(user, "100");               // the code still on screen: right for the network
+  await waitFor(() => expect(within(form).getByRole("alert")).toHaveTextContent(CODE_FIRST));
+  expect(code).toHaveValue("");
+  await waitFor(() => expect(code).toHaveFocus());
+  expect(server.sent(RENEW)).toHaveLength(1);
+  expect(app.misses).toBe(0);
+});
+
+test("so is an administrator's reset of someone's two-step sign-in: the reset dialog says why, its field empty "
+     + "and focused (N125)", async () => {
+  const USERS = "/api/v1/tenants/t1/manage/users";
+  const RESET = `POST ${USERS}/u3/reset-two-step`;
+  const OP = { id: "u3", email: "op@example.test", role: "operator", department_scope: null,
+               created_at: "2026-09-01T10:00:00Z", status: "active", confirmed: true, two_step: true };
+  const { server, app, user } = stepUpConsole((a) => ({
+    "GET /api/v1/tenants/t1/manage/campaigns": { body: [] },
+    [`GET ${USERS}`]: { body: [OP] },
+    [RESET]: [PAUSE, (r) => (a.take(r.json().code) ? { status: 204 } : REFUSED)],
+  }));
+  await user.click(await screen.findByRole("button", { name: "Manage" }));
+  await user.click(screen.getByRole("button", { name: "Users" }));
+  const row = (await screen.findByText("op@example.test")).closest("tr");
+  await user.click(within(row).getByRole("button", { name: "Reset two-step sign-in" }));
+  const dialog = screen.getByRole("dialog", { name: "Reset two-step sign-in for op@example.test?" });
+  const code = within(dialog).getByLabelText("Code from your own authenticator app");
+  await user.type(code, "100");
+  await user.click(within(dialog).getByRole("button", { name: "Reset two-step sign-in" }));
+  await answerThePause(user, "100");
+  await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent(CODE_FIRST));
+  expect(code).toHaveValue("");
+  await waitFor(() => expect(code).toHaveFocus());
+  expect(server.sent(RESET)).toHaveLength(1);
+  expect(app.misses).toBe(0);
 });

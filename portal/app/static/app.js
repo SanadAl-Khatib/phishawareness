@@ -54,9 +54,14 @@ const App = (() => {
   // `as`: the account to name instead of this tab's (a sign-in the page had
   // left, finished late, is signed out as itself - Emp.unwanted, review C1).
   // `pause:false`: never paused for the account's code (the code's own request
-  // - it is the answer, and would wait for itself).
+  // - it is the answer, and would wait for itself). `oneTimeCode`: the request
+  // carries a code of two-step sign-in (a step-up) - after a pause it is NOT
+  // sent again (Phase 7a, N125): the code that answered the pause has used
+  // that code's time (each code works once, never an earlier one after a
+  // later), so it would be refused as wrong and counted on the account's
+  // lock. It fails with the code 'not_resent', for the next code.
   async function api(path, {method='GET', body=null, form=null, quiet=false, asTab=true, csrf=null, as=null,
-                            pause=true}={}){
+                            pause=true, oneTimeCode=false}={}){
     const admin=path.startsWith('/api/portal/admin/');
     const asked=epoch;
     const opt={ method, headers:{}, credentials:'same-origin' };
@@ -86,6 +91,7 @@ const App = (() => {
       if(r.status===401 && err.code==='confirm_again' && pause){
         if(asked!==epoch){ err.handled=true; throw err; }
         await paused(admin?'admin':'employee', msg);
+        if(oneTimeCode){ const no=new Error(CODE_FIRST); no.status=428; no.code='not_resent'; throw no; }
         return api(path, {method, body, form, quiet, asTab, csrf, as});
       }
       if(!quiet && r.status===401 && err.code){
@@ -114,6 +120,9 @@ const App = (() => {
   // recovery code works at the next sign-in).
   const CODE_HINT='After 5 wrong codes from this network, this sign-in ends. No phone at hand? Sign out, then '
     +'sign in again with a recovery code.';
+  // a step-up that was paused (`oneTimeCode`, N125) - never answered: not sent
+  const CODE_FIRST='This network needed your code first, so nothing was changed - type the next code your app '
+    +'shows.';
   let pause=null, epoch=0, confirmFrom=null;
   function paused(kind, sentence){
     if(!pause){
@@ -1376,14 +1385,15 @@ const Emp = (() => {
   // to be corrected, and is refused in its own words.
   function tsRefused(e, f, from, code, any){
     const recovery = any && !App.looksLikeAppCode(code);
-    if(e.code==='wrong_code' && !recovery) f.value='';
+    // sent before this network's code (N125): the next code is needed, whatever kind was typed
+    if((e.code==='wrong_code' && !recovery) || e.code==='not_resent') f.value='';
     App.refusedAt(f, e, App.refusalText(e,{recovery}), from);
   }
   // A change: the dashboard is held until its answer has been taken in.
   async function during(path, f){
     const from=document.activeElement, code=f.value;
     ts.working=true; App.say('Checking your code...');      // A4
-    try{ const d=await api(path,{method:'POST', body:{code}}); App.say(''); return {d, from, code}; }
+    try{ const d=await api(path,{method:'POST', body:{code}, oneTimeCode:true}); App.say(''); return {d, from, code}; }
     catch(e){ return {e, from, code}; }
     finally{ ts.working=false; }
   }
@@ -2070,7 +2080,8 @@ const Adm = (() => {
     // click is swallowed unheard by the page's click listener - re-review RR1)
     resetBusy=true;
     App.say('Checking your code...');    // the dialog's own status line (A4)
-    try{ await api('/api/portal/admin/employees/'+encodeURIComponent(who.id)+'/reset-two-step',{method:'POST', body:{code:f.value}}); }
+    try{ await api('/api/portal/admin/employees/'+encodeURIComponent(who.id)+'/reset-two-step',
+                   {method:'POST', body:{code:f.value}, oneTimeCode:true}); }
     catch(e){
       if(resetting!==who) return;        // signed out meanwhile (C3)
       resetBusy=false;
@@ -2080,7 +2091,7 @@ const Adm = (() => {
       // code, and after a 503 or no answer too: PhishAwareness may have used
       // it before the answer was lost, and the same code again would be a
       // replay, counted as a wrong one on the admin's own account (S2 / FX4)
-      const spent = e.code==='wrong_code' || e.status===503 || !e.status;
+      const spent = e.code==='wrong_code' || e.code==='not_resent' || e.status===503 || !e.status;
       if(spent) f.value='';
       App.refusedAt(f, e, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
       return;
@@ -2510,14 +2521,15 @@ const Adm = (() => {
     // typed again after any answer it would be a replay, counted as wrong
     const field=$id('sCode'), code=field.value.trim(), from=document.activeElement; if(code) body.code=code;
     field.value=''; $id('sCode-error').textContent=''; field.removeAttribute('aria-invalid');
-    try{ await api('/api/portal/admin/settings',{method:'PUT',body}); App.toast('Settings saved.'); settings(); }
+    try{ await api('/api/portal/admin/settings',{method:'PUT', body, oneTimeCode:!!code}); App.toast('Settings saved.'); settings(); }
     catch(e){
       if(e.handled) return;
       // a refused code is said as on every code form (re-review RR2, FX13): a
       // missing or wrong one at the field, a lock or no answer in the alert
       // line; anything else is not about the code - a notice, as before
       if(e.code==='code_needed'){ App.fieldProblem(field, e.message, from); return; }
-      const aboutCode = code && (e.code==='wrong_code' || e.code==='locked' || e.status===503 || !e.status);
+      const aboutCode = code && (e.code==='wrong_code' || e.code==='locked' || e.code==='not_resent'
+                                 || e.status===503 || !e.status);
       if(!aboutCode){ App.fail(e); return; }
       App.refusedAt(field, e, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
     }

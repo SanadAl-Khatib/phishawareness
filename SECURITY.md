@@ -241,7 +241,9 @@ endpoints actively reject credential-shaped fields.
   portal; the portal's administrators `/api/portal/admin/auth/session/confirm`,
   checked by PhishAwareness through the portal step-up, `at` "network"); the
   paused request then goes again (both apps' pages ask once for every request
-  that waits). Each network is confirmed on its own - the owner's code
+  that waits) - except one that carries a two-step code (a step-up): the code
+  that answered the pause has used that code's time, so the page does not send
+  it again and asks for the next code (N125). Each network is confirmed on its own - the owner's code
   elsewhere never lets another network in - and 5 wrong codes from one network
   end the whole session (`network_code_failed`, high risk; counted on the
   account's lock as well). *The high-risk events* - a copied device cookie, a

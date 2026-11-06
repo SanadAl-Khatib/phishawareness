@@ -4,7 +4,7 @@
 // PhishAwareness checks (P2) - in a native <dialog> (P7), and the read-only
 // Activity list of what happened to employees' accounts.
 import {
-  MIN, NETWORK, loadPortal, portalServer, pressEscape, region, session, signedOut, unloadPortal, wait,
+  MIN, NETWORK, authenticator, loadPortal, portalServer, pressEscape, region, session, signedOut, unloadPortal, wait,
 } from "./harness.js";
 
 const T0 = Date.parse("2026-10-10T09:00:00Z");
@@ -489,5 +489,44 @@ describe("the Activity list", () => {
     await tap("Try again");
     expect(document.querySelector("#admbody h2").textContent).toBe("Activity");
     expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
+  });
+});
+
+// The reset paused for this network's code (Phase 7a, N125): the code that
+// answered the pause - checked by PhishAwareness, as the reset's is - used the
+// time step of the one typed for the reset, so the reset is not sent again and
+// no wrong code is counted on the administrator's own account; the reset
+// dialog says why, its field empty and focused for the next code.
+// (authenticator(): a code IS its time step.)
+describe("the reset paused for this network's code (N125)", () => {
+  const PAUSED = { status: 401, body: { detail: "This sign-in is being used from a network it has not used "
+    + "before. Type the code from your authenticator app to go on.", code: "confirm_again" } };
+  const CODE_FIRST = "This network needed your code first, so nothing was changed - type the next code your app "
+    + "shows.";
+  test("is not sent again: no wrong code counted; the dialog says why, the field empty and focused", async () => {
+    const app = authenticator();
+    const wrong = { status: 403, body: { detail: WRONG, code: "wrong_code" } };
+    await detail(BOSS, {
+      [RESET]: [PAUSED, (r) => (app.take(r.json().code) ? { body: { status: "reset" } } : wrong)],
+      "POST /api/portal/admin/auth/session/confirm": (r) => (app.take(r.json().code) ? { body: { status: "ok" } }
+                                                                                      : wrong),
+    });
+    await tap("Reset two-step sign-in");
+    await submitReset("100");
+    const asked = document.getElementById("confirm-dlg");
+    expect(asked.open).toBe(true);
+    const cc = document.getElementById("cc");
+    cc.value = "100";                                // the code still on screen: right for the network
+    cc.focus();
+    cc.form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    await wait(400);
+    expect(asked.open).toBe(false);
+    expect(server.sent(RESET)).toHaveLength(1);
+    expect(app.misses).toBe(0);
+    expect(dlg().open).toBe(true);                   // the reset dialog stays
+    expect(document.getElementById("reset-err").textContent).toBe(CODE_FIRST);
+    expect(code().value).toBe("");
+    expect(code().hasAttribute("aria-invalid")).toBe(false);
+    expect(document.activeElement).toBe(code());
   });
 });

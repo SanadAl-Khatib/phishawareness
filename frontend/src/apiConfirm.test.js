@@ -4,8 +4,9 @@
 // meanwhile ("phish-confirm-again"), confirmNetwork() sends the code, and each
 // paused request is sent again; a session that ends meanwhile settles them all.
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { ApiError, confirmNetwork, forgotPassword, getCampaigns, getSession, getSummary, logout, setSession } from "./api.js";
-import { deferred, fakeServer } from "./test/server.js";
+import { ApiError, confirmNetwork, forgotPassword, getCampaigns, getSession, getSummary, logout, renewRecoveryCodes,
+         replaceCancel, replaceConfirm, replaceStart, resetTwoStep, setSession } from "./api.js";
+import { authenticator, deferred, fakeServer } from "./test/server.js";
 
 const SUMMARY = "GET /api/v1/tenants/t1/dashboard/summary";
 const CAMPAIGNS = "GET /api/v1/tenants/t1/dashboard/campaigns";
@@ -220,6 +221,80 @@ describe("a request from a network the sign-in has not used", () => {
     expect(err.status).toBe(401);
     expect(asked).not.toHaveBeenCalled();
     expect(getSession()).toEqual(ANA);
+  });
+});
+
+// A step-up carries a code of two-step sign-in (Phase 7a, N125). The code that
+// answers the pause uses its time step - and the backend never takes an
+// earlier or the same step after it (mfa.py _use_step) - so the step-up sent
+// again with the code typed before the pause would be refused as a wrong code
+// and counted on the account's lock. It is not sent again: it fails in the
+// console's words, for the next code. (authenticator(): a code IS its step.)
+const CODE_FIRST = "This network needed your code first, so nothing was changed - type the next code your app "
+  + "shows.";
+const RESET = "POST /api/v1/tenants/t1/manage/users/u2/reset-two-step";
+const NEW_CODES = { body: { recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] } };
+const KEY = { body: { secret: "JBSW Y3DP EHPK 3PXP", uri: "otpauth://totp/x", qr: ["101"] } };
+
+describe("a request that carries a two-step code is not sent again after the pause (N125)", () => {
+  test.each([
+    ["new recovery codes", () => renewRecoveryCodes("100"), "POST /api/v1/auth/two-step/recovery-codes", NEW_CODES,
+     true],
+    ["another app: the current app's code", () => replaceStart("100"), "POST /api/v1/auth/two-step/replace/start",
+     KEY, true],
+    ["an administrator's reset of someone's two-step sign-in", () => resetTwoStep("t1", "u2", "100"), RESET,
+     { status: 204 }, true],
+    // the new app's code is checked against its waiting key, with no step rule
+    // - but by now it may be past its time (a miss on the key's tries): no
+    // code typed before the pause is sent after it
+    ["another app: the NEW app's code", () => replaceConfirm("100"), "POST /api/v1/auth/two-step/replace/confirm",
+     NEW_CODES, false],
+  ])("%s", async (_, send, key, done, stepRule) => {
+    setSession(ANA);
+    heard("phish-confirm-again");
+    const app = authenticator();
+    const server = fakeServer({
+      [key]: [PAUSED, (r) => (!stepRule || app.take(r.json().code) ? done : WRONG)],
+      [CONFIRM]: (r) => (app.take(r.json().code) ? OK : WRONG),
+    });
+    const answer = send().catch((e) => e);
+    await vi.waitFor(() => expect(server.sent(key)).toHaveLength(1));
+    await confirmNetwork("100");                    // the code still on screen: right for the network
+    const err = await answer;
+    expect(err).toBeInstanceOf(ApiError);
+    expect([err.code, err.message]).toEqual(["not_resent", CODE_FIRST]);
+    expect(server.sent(key)).toHaveLength(1);       // not sent again
+    expect(app.misses).toBe(0);                     // no wrong code counted on the account
+    expect(getSession()).toEqual(ANA);              // nobody is signed out
+  });
+
+  test("asked again after a busy answer, it still is not sent again after a pause", async () => {
+    setSession(ANA);
+    heard("phish-confirm-again");
+    const app = authenticator();
+    const busy = { status: 503, headers: { "Retry-After": "0" }, body: { detail: "Busy - try again in a moment." } };
+    const server = fakeServer({
+      [RESET]: [busy, PAUSED, (r) => (app.take(r.json().code) ? { status: 204 } : WRONG)],
+      [CONFIRM]: (r) => (app.take(r.json().code) ? OK : WRONG),
+    });
+    const answer = resetTwoStep("t1", "u2", "100").catch((e) => e);
+    await vi.waitFor(() => expect(server.sent(RESET)).toHaveLength(2));
+    await confirmNetwork("100");
+    expect((await answer).code).toBe("not_resent");
+    expect(server.sent(RESET)).toHaveLength(2);
+    expect(app.misses).toBe(0);
+  });
+
+  test("a paused request that carries no code still goes again - once - after the code", async () => {
+    setSession(ANA);
+    heard("phish-confirm-again");
+    const cancel = "POST /api/v1/auth/two-step/replace/cancel";
+    const server = fakeServer({ [cancel]: [PAUSED, { status: 204 }], [CONFIRM]: OK });
+    const done = replaceCancel();
+    await vi.waitFor(() => expect(server.sent(cancel)).toHaveLength(1));
+    await confirmNetwork("100");
+    await done;
+    expect(server.sent(cancel)).toHaveLength(2);
   });
 });
 

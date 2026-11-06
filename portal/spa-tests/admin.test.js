@@ -1,7 +1,7 @@
 // The portal's administrator screens (Phase 6a-2 + the review round): the
 // sign-in binds the tab to exactly the account the server names; the
 // screens after it.
-import { MIN, NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { MIN, NETWORK, authenticator, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
 
 const T0 = Date.parse("2026-10-10T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -240,4 +240,57 @@ test("no answer at all after a code was sent: a new code is asked for (RR2)", as
   await wait(200);
   expect(region("oops")).toBe("The portal did not answer - try again with a new code: the one you typed may have been used.");
   expect(document.activeElement).toBe(document.getElementById("sCode"));
+});
+
+// A save paused for this network's code (Phase 7a, N125): with the admin's own
+// code in it, it is not sent again - the code that answered the pause used
+// that code's time step, and PhishAwareness never takes an earlier or the same
+// step after it, so the save would be refused as a wrong code and counted on
+// the admin's account. Said in the alert line (nothing in the field was
+// wrong), the focus in the code field. Without a code it goes again as any
+// paused request does. (authenticator(): a code IS its time step.)
+describe("a save paused for this network's code (N125)", () => {
+  const PAUSED = { status: 401, body: { detail: "This sign-in is being used from a network it has not used "
+    + "before. Type the code from your authenticator app to go on.", code: "confirm_again" } };
+  const CODE_FIRST = "This network needed your code first, so nothing was changed - type the next code your app "
+    + "shows.";
+  const WRONG = { status: 403, body: { detail: "That code is not right.", code: "wrong_code" } };
+  function answerThePause(code) {
+    const cc = document.getElementById("cc");
+    cc.value = code;
+    cc.focus();
+    cc.form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    return wait(400);
+  }
+  test("with the admin's code: not sent again, no wrong code counted - said, the focus in the code field",
+    async () => {
+      const app = authenticator();
+      await openSettings({
+        [PUT_SETTINGS]: [PAUSED, (r) => (app.take(r.json().code) ? SETTINGS : WRONG)],
+        "POST /api/portal/admin/auth/session/confirm": (r) => (app.take(r.json().code) ? { body: { status: "ok" } }
+                                                                                        : WRONG),
+      });
+      document.getElementById("sTid").value = "T-2";
+      document.getElementById("sCode").value = "100";
+      saveConnection();
+      await wait(200);
+      expect(document.getElementById("confirm-dlg").open).toBe(true);
+      await answerThePause("100");                   // the code still on screen: right for the network
+      expect(document.getElementById("confirm-dlg").open).toBe(false);
+      expect(server.sent(PUT_SETTINGS)).toHaveLength(1);
+      expect(app.misses).toBe(0);
+      expect(region("oops")).toBe(CODE_FIRST);
+      expect(document.getElementById("sCode").hasAttribute("aria-invalid")).toBe(false);
+      expect(document.activeElement).toBe(document.getElementById("sCode"));
+    });
+
+  test("without a code: it goes again - once - after the code", async () => {
+    await openSettings({ [PUT_SETTINGS]: [PAUSED, SETTINGS],
+                         "POST /api/portal/admin/auth/session/confirm": { body: { status: "ok" } } });
+    saveConnection();
+    await wait(200);
+    await answerThePause("100");
+    expect(server.sent(PUT_SETTINGS)).toHaveLength(2);
+    expect(server.sent(PUT_SETTINGS)[1].json()).not.toHaveProperty("code");
+  });
 });
