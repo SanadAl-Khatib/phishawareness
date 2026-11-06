@@ -12,7 +12,8 @@ never mailed.
   a flood fills neither the memory nor the log.
 * The upkeep job writes them (write): ONE sign_in_events row per person, app and
   minute - a later run adds to its minute's row (two processes may each write
-  one: the counts add up either way). A write that fails - a busy database or
+  one: the counts add up either way - a later count goes to one of them, review
+  PY2). A write that fails - a busy database or
   anything else - keeps them waiting for the next run; an account removed
   meanwhile is skipped. The person's Security page lists them; nobody is mailed.
 * Heavy guessing (Q5): HEAVY wrong passwords on one account within HEAVY_WINDOW,
@@ -176,13 +177,14 @@ def _write(db, taken: dict[tuple[str, m.SessionApp, datetime], _Minute], now: da
         if not exists[user_id]:                  # the account was removed meanwhile
             continue
         minute = _believed(db, minute, tokens)
-        added = db.execute(
-            update(e).where(e.user_id == user_id, e.app == app, e.kind == K.wrong_password,
-                            e.created_at == at)
-            .values(count=e.count + minute.count).execution_options(synchronize_session=False)).rowcount
-        if not added:
+        row = db.execute(select(e.id).where(e.user_id == user_id, e.app == app, e.kind == K.wrong_password,
+                                            e.created_at == at).limit(1)).scalar()
+        if row is None:
             db.add(e(user_id=user_id, app=app, kind=K.wrong_password, ua_family=minute.family,
                      ip_prefix=minute.network, count=minute.count, created_at=at))
+        else:                                    # ONE row: two processes may each have written one (PY2)
+            db.execute(update(e).where(e.id == row).values(count=e.count + minute.count)
+                       .execution_options(synchronize_session=False))
         written += minute.count
         if user_id not in latest or at > latest[user_id][0]:
             latest[user_id] = (at, app, minute)

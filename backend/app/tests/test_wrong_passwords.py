@@ -152,6 +152,23 @@ def test_each_minute_has_its_own_row_and_a_later_run_adds_to_its_minute(tid, clo
     assert _counts(user) == [("09:00", 3), ("09:01", 2)]
 
 
+def test_a_minute_with_two_rows_takes_a_later_count_once(tid, clock):
+    """Review PY2 (FX6): two processes may each write a row for one minute (N58) - a later
+    run added its count to BOTH, so each later wrong password counted twice (and heavy
+    guessing came early). Now it goes to one of them."""
+    user = make_user(tid, "operator")
+    with base.SessionLocal() as s:
+        for n in (2, 3):                                      # as two processes wrote them
+            s.add(m.SignInEvent(user_id=user["id"], app=CONSOLE, kind=m.SignInEventKind.wrong_password,
+                                ua_family=CHROME_AWAY[0], ip_prefix=CHROME_AWAY[1], count=n,
+                                created_at=clock[0].replace(second=0)))
+        s.commit()
+    _guesses(user, clock, 4, every=timedelta(seconds=1))    # later, in the same minute
+    assert _write(clock) == 4
+    counts = _counts(user)
+    assert sum(n for _, n in counts) == 2 + 3 + 4 and len(counts) == 2
+
+
 def test_a_row_keeps_its_minutes_first_browser_and_network_and_counts_them_all(tid, clock):
     user = make_user(tid, "operator")
     _wrong(user["email"])

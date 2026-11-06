@@ -92,6 +92,22 @@ def test_the_same_minute_adds_up_and_a_later_run_adds_to_its_row(ann, clock):
     assert _rows(ann) == [(3, "Firefox on Windows", HOME_NET, _minute(clock.t))]
 
 
+def test_a_minute_with_two_rows_takes_a_later_count_once(ann, clock):
+    """Review PY2 (FX6): two processes may each write a row for one minute (N91) - a later
+    run added its count to BOTH, so each later wrong password counted twice (and heavy
+    guessing came early). Now it goes to one of them."""
+    with dbm.SessionLocal() as db:
+        for n in (2, 3):                                             # as two processes wrote them
+            db.add(m.PortalSignInEvent(user_id=ann, kind="wrong_password", ua_family="Chrome on Windows",
+                                       ip_prefix=CAFE_NET, count=n, created_at=_minute(clock.t)))
+        db.commit()
+    _wrong()
+    _wrong()                                                         # later, in the same minute
+    assert _write(clock) == 2
+    rows = _rows(ann)
+    assert sum(r[0] for r in rows) == 2 + 3 + 2 and len(rows) == 2
+
+
 def test_each_minute_is_a_row_of_its_own(ann, clock):
     start = clock.t
     _wrong()

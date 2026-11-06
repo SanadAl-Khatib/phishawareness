@@ -13,7 +13,8 @@ portal): noted off the request path, written by the upkeep job, never mailed.
   flood fills neither the memory nor the log.
 * The upkeep job writes them (write), first in every run: ONE
   portal_sign_in_events row (sign_in_watch.WRONG_PASSWORD_KIND) per employee and
-  minute - a later run adds to its minute's row. A write that fails - a busy
+  minute - a later run adds to its minute's row (two processes may each write
+  one - a later count goes to one of them, review PY2). A write that fails - a busy
   database or anything else - keeps them waiting for the next run. The
   employee's Security page lists them; nobody is mailed.
 * Heavy guessing (Q5): HEAVY wrong passwords on one account within HEAVY_WINDOW
@@ -144,12 +145,14 @@ def _write(db, taken: dict[tuple[str, datetime], _Minute], now: datetime) -> int
             exists[user_id] = db.get(m.PortalUser, user_id) is not None
         if not exists[user_id]:                  # the account was removed meanwhile
             continue
-        added = db.execute(
-            update(e).where(e.user_id == user_id, e.kind == kind, e.created_at == at)
-            .values(count=e.count + minute.count).execution_options(synchronize_session=False)).rowcount
-        if not added:
+        row = db.execute(select(e.id).where(e.user_id == user_id, e.kind == kind, e.created_at == at)
+                         .limit(1)).scalar()
+        if row is None:
             db.add(e(user_id=user_id, kind=kind, ua_family=minute.family, ip_prefix=minute.network,
                      count=minute.count, created_at=at))
+        else:                                    # ONE row: two processes may each have written one (PY2)
+            db.execute(update(e).where(e.id == row).values(count=e.count + minute.count)
+                       .execution_options(synchronize_session=False))
         written += minute.count
         if user_id not in latest or at > latest[user_id][0]:
             latest[user_id] = (at, minute)
