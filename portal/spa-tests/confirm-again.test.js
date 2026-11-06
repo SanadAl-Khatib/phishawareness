@@ -245,3 +245,40 @@ describe("an administrator's session on a new network", () => {
     expect(server.sent(OVERVIEW)).toHaveLength(1);
   });
 });
+
+// A close request the page cannot hold (Phase 7a, FX20): Chrome and Edge hold
+// a dialog's `cancel` only once per click or key typed, so a second Escape in a
+// row closed the code dialog anyway - and every request then waited with no
+// question to answer. The page cancels the Escape keydown itself (no close
+// request at all), and a close that comes another way brings the dialog back.
+describe("Escape the browser would not hold (FX20)", () => {
+  const STILL = "Your code is still needed - everything waits for it.";
+  test("a second Escape in a row does nothing either: still asked, nothing said", async () => {
+    const pages = employeePages();
+    await employee({ [ME]: [paused, pages[ME]], [CONFIRM]: { body: { status: "ok" } } });
+    expect(asked().open).toBe(true);
+    pressEscape();
+    pressEscape({ held: false });
+    await wait(200);
+    expect(asked().open).toBe(true);
+    expect(document.activeElement).toBe(field());
+    expect(region("confirm-status")).toBe("");
+    await sendCode("123456");
+    expect(asked().open).toBe(false);
+    expect(server.sent(ME)).toHaveLength(2);           // the paused request went on
+  });
+
+  test("closed anyway (the focus was outside it): back at once, saying the code is still needed", async () => {
+    const pages = employeePages();
+    await employee({ [ME]: [paused, pages[ME]], [CONFIRM]: { body: { status: "ok" } } });
+    document.activeElement.blur();
+    pressEscape({ held: false });
+    await wait(200);
+    expect(asked().open).toBe(true);
+    expect(document.activeElement).toBe(field());
+    expect(region("confirm-status")).toBe(STILL);
+    await sendCode("123456");
+    expect(asked().open).toBe(false);
+    expect(server.sent(ME)).toHaveLength(2);
+  });
+});

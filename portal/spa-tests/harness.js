@@ -18,7 +18,8 @@ export const CSS = read("styles.css");
 export const MIN = 60_000;
 export const NETWORK = Symbol("no answer");     // fetch itself fails (offline)
 
-// <dialog>: open / showModal / close and the close event; Escape = a
+// <dialog>: open / showModal / close and the close event; Escape = a keydown
+// at the focused element, then (unless the page cancelled that keydown) a
 // cancelable "cancel", then close unless the page prevented it.
 function dialogs() {
   const P = window.HTMLDialogElement.prototype;
@@ -40,11 +41,16 @@ function dialogs() {
     this.dispatchEvent(new Event("close"));
   };
 }
-// `held: false` - an Escape the page cannot hold (Chrome's close watcher,
-// pressed again without a click between): the dialog closes anyway.
+// `held: false` - an Escape the page cannot hold through "cancel" (Chrome's
+// close watcher, pressed again without a click between): the dialog closes
+// anyway. A keydown the page cancels is no close request at all (the HTML
+// close request steps) - how a page holds Escape however often it comes.
 export function pressEscape({ held = true } = {}) {
   const d = document.querySelector("dialog[open]");
   if (!d) return false;
+  const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  (document.activeElement || document.body).dispatchEvent(key);
+  if (key.defaultPrevented) return true;
   const ev = new Event("cancel", { cancelable: held });
   d.dispatchEvent(ev);
   if (!ev.defaultPrevented) d.close();

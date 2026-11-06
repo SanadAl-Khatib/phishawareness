@@ -264,3 +264,40 @@ describe("This wasn't me", () => {
     expect(document.activeElement).toBe(document.getElementById("wasnt-err"));
   });
 });
+
+// Escape the browser would not hold (Phase 7a, FX20): Chrome and Edge closed
+// the dialog at a second Escape in a row even while the report was on its
+// way, and a refusal then went into the closed dialog - neither shown nor
+// heard. The page cancels the Escape keydown itself; a refusal that finds the
+// dialog closed anyway is said in the page.
+describe("This wasn't me: Escape the browser would not hold (FX20)", () => {
+  const dlg = () => document.getElementById("wasnt-dlg");
+  const BUSY = { status: 503, body: { detail: "The server is busy - try again in a moment." } };
+  test("while the report is on its way, a second Escape in a row leaves the dialog open", async () => {
+    const held = deferred();
+    await securityPage({ [WASNT_ME]: () => held.promise });
+    await tap("This wasn't me");
+    await tap("Yes, it wasn't me", dlg());
+    pressEscape();
+    pressEscape({ held: false });
+    expect(dlg().open).toBe(true);
+    held.resolve(BUSY);
+    await wait(200);
+    expect(region("wasnt-err")).toBe("The server is busy - try again in a moment.");
+    expect(document.activeElement).toBe(document.getElementById("wasnt-err"));
+  });
+
+  test("closed anyway while it is on its way (the focus was outside it): a refusal is said in the page",
+    async () => {
+      const held = deferred();
+      await securityPage({ [WASNT_ME]: () => held.promise });
+      await tap("This wasn't me");
+      await tap("Yes, it wasn't me", dlg());
+      document.activeElement.blur();
+      pressEscape({ held: false });
+      expect(dlg().open).toBe(false);
+      held.resolve(BUSY);
+      await wait(200);
+      expect(region("oops")).toBe("The server is busy - try again in a moment.");
+    });
+});

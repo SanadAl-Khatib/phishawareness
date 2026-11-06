@@ -123,6 +123,13 @@ const App = (() => {
   // a step-up that was paused (`oneTimeCode`, N125) - never answered: not sent
   const CODE_FIRST='This network needed your code first, so nothing was changed - type the next code your app '
     +'shows.';
+  const STILL_NEEDED='Your code is still needed - everything waits for it.';
+  // An Escape keydown on one of the page's modal dialogs (Phase 7a, FX20): the
+  // page's own answer `act`, and no close request. Chrome and Edge hold a
+  // dialog's `cancel` only once per click or key typed - a second Escape in a
+  // row closed it anyway (their close watcher); a cancelled keydown never asks
+  // to close. `cancel` stays for a close request that comes another way.
+  const escapeKey=(act)=>(ev)=>{ if(ev.key==='Escape'){ ev.preventDefault(); act(); } };
   let pause=null, epoch=0, confirmFrom=null;
   function paused(kind, sentence){
     if(!pause){
@@ -149,6 +156,11 @@ const App = (() => {
     d.setAttribute('aria-labelledby','confirm-h');
     d.setAttribute('aria-describedby','confirm-p');
     d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); });
+    d.addEventListener('keydown', escapeKey(()=>{}));
+    // closed anyway - a close request the page could not hold (FX20): while the
+    // code is still needed it comes back at once and says so; else every
+    // request would wait with no question to answer
+    d.addEventListener('close',()=>{ if(pause){ modal(d); $('cc').focus(); say(STILL_NEEDED); } });
     document.body.appendChild(d);
     return d;
   }
@@ -694,7 +706,8 @@ const App = (() => {
 
   return { state, api, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
-           downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, confirmCode, ended };
+           downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, confirmCode, ended,
+           escapeKey };
 })();
 
 
@@ -1609,6 +1622,7 @@ const Emp = (() => {
     d.setAttribute('aria-labelledby','wasnt-h');
     d.setAttribute('aria-describedby','wasnt-p');
     d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeWasntMe(); });
+    d.addEventListener('keydown', App.escapeKey(closeWasntMe));        // FX20
     document.body.appendChild(d);
     return d;
   }
@@ -1645,10 +1659,12 @@ const Emp = (() => {
       wasntBusy=false;
       if(e.handled) return;
       App.say('');
-      const p=$id('wasnt-err');
-      if(!p) return;
+      const p=$id('wasnt-err'), said=e.status ? e.message : 'The portal did not answer - try again.';
+      // closed anyway meanwhile (FX20): said in the page - in the closed dialog
+      // it would be neither shown nor heard
+      if(!p || !$id('wasnt-dlg').open){ App.say(said,'alert'); return; }
       p.textContent='';
-      setTimeout(()=>{ p.textContent=e.status ? e.message : 'The portal did not answer - try again.'; },100);
+      setTimeout(()=>{ p.textContent=said; },100);
       p.focus();
       return;
     }
@@ -2043,6 +2059,7 @@ const Adm = (() => {
     d.setAttribute('aria-describedby','reset-p');
     // Escape = Cancel - not while the code is being checked
     d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeReset(); });
+    d.addEventListener('keydown', App.escapeKey(closeReset));          // FX20
     document.body.appendChild(d);
     return d;
   }
@@ -2213,6 +2230,7 @@ const Adm = (() => {
     d.setAttribute('aria-describedby','review-p');
     // Escape = Cancel - not while it is being marked
     d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeReview(); });
+    d.addEventListener('keydown', App.escapeKey(closeReview));         // FX20
     document.body.appendChild(d);
     return d;
   }
@@ -2259,9 +2277,11 @@ const Adm = (() => {
       if(marking!==e || x.handled) return;   // signed out meanwhile: that screen
       if(x.status!==404){
         App.say('');
-        const p=$id('review-err');
+        const p=$id('review-err'), said=x.status ? x.message : 'The portal did not answer - try again.';
+        // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
+        if(!$id('review-dlg').open){ App.say(said,'alert'); return; }
         p.textContent='';
-        setTimeout(()=>{ p.textContent=x.status ? x.message : 'The portal did not answer - try again.'; },100);
+        setTimeout(()=>{ p.textContent=said; },100);
         p.focus();
         return;
       }

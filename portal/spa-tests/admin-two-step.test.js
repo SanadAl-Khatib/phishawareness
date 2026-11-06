@@ -4,7 +4,8 @@
 // PhishAwareness checks (P2) - in a native <dialog> (P7), and the read-only
 // Activity list of what happened to employees' accounts.
 import {
-  MIN, NETWORK, authenticator, loadPortal, portalServer, pressEscape, region, session, signedOut, unloadPortal, wait,
+  MIN, NETWORK, authenticator, deferred, loadPortal, portalServer, pressEscape, region, session, signedOut,
+  unloadPortal, wait,
 } from "./harness.js";
 
 const T0 = Date.parse("2026-10-10T09:00:00Z");
@@ -528,5 +529,34 @@ describe("the reset paused for this network's code (N125)", () => {
     expect(code().value).toBe("");
     expect(code().hasAttribute("aria-invalid")).toBe(false);
     expect(document.activeElement).toBe(code());
+  });
+});
+
+// Escape the browser would not hold (Phase 7a, FX20): a second Escape in a row
+// closed the reset dialog even while the code was being checked. The page
+// cancels the Escape keydown itself - Escape is still Cancel when nothing is
+// on its way; other keys are the field's.
+describe("the reset dialog: Escape the browser would not hold (FX20)", () => {
+  test("while the code is checked, a second Escape in a row leaves it open", async () => {
+    const held = deferred();
+    await detail(BOSS, { [RESET]: () => held.promise });
+    await tap("Reset two-step sign-in");
+    await submitReset("123456");
+    pressEscape();
+    pressEscape({ held: false });
+    expect(dlg().open).toBe(true);
+    held.resolve({ status: 403, body: { detail: WRONG, code: "wrong_code" } });
+    await wait(200);
+    expect(document.getElementById("rc-error").textContent).toBe(WRONG);
+  });
+
+  test("with nothing on its way Escape is Cancel - another key is the field's", async () => {
+    await detail(BOSS);
+    await tap("Reset two-step sign-in");
+    code().dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
+    expect(dlg().open).toBe(true);
+    pressEscape({ held: false });
+    expect(dlg().open).toBe(false);
+    expect(document.activeElement).toBe(button("Reset two-step sign-in"));
   });
 });

@@ -3,7 +3,7 @@
 // portal): on the Activity page, the entries that wait for review - and the
 // reviewed ones, with who, when and the note. Marking one reviewed takes an
 // optional note. Organisation administrators only (the Activity page's rule).
-import { loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait } from "./harness.js";
+import { deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait } from "./harness.js";
 
 const T0 = Date.parse("2026-10-28T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -200,4 +200,37 @@ describe("marking an entry reviewed", () => {
     expect(document.activeElement).toBe(button("Mark reviewed"));
     expect(server.sent(MARK("e1"))).toHaveLength(0);
   });
+});
+
+// Escape the browser would not hold (Phase 7a, FX20) - as for "This wasn't me":
+// the dialog stays while the entry is being marked; a refusal that finds it
+// closed anyway is said in the page.
+describe("Mark reviewed: Escape the browser would not hold (FX20)", () => {
+  const BUSY = { status: 503, body: { detail: "The portal is busy - try again in a moment." } };
+  test("while it is being marked, a second Escape in a row leaves the dialog open", async () => {
+    const held = deferred();
+    await activityPage({ [MARK("e1")]: () => held.promise });
+    await tap("Mark reviewed");
+    await sendNote("It was her.");
+    pressEscape();
+    pressEscape({ held: false });
+    expect(dlg().open).toBe(true);
+    held.resolve(BUSY);
+    await wait(200);
+    expect(region("review-err")).toBe("The portal is busy - try again in a moment.");
+  });
+
+  test("closed anyway while it is being marked (the focus was outside it): a refusal is said in the page",
+    async () => {
+      const held = deferred();
+      await activityPage({ [MARK("e1")]: () => held.promise });
+      await tap("Mark reviewed");
+      await sendNote("It was her.");
+      document.activeElement.blur();
+      pressEscape({ held: false });
+      expect(dlg().open).toBe(false);
+      held.resolve(BUSY);
+      await wait(200);
+      expect(region("oops")).toBe("The portal is busy - try again in a moment.");
+    });
 });
