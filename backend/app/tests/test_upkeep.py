@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event, update
 from sqlalchemy.exc import OperationalError
 
 import app.db.base as base
@@ -151,6 +152,35 @@ def test_a_busy_database_is_tried_again_at_the_next_run(user, monkeypatch, caplo
     assert _count(m.SignInEvent) == 1 and "database is locked" in caplog.text
     job.run_once(NOW + timedelta(minutes=5))                         # not a day later: at once
     assert _count(m.SignInEvent) == 0
+
+
+def test_a_device_seen_again_between_the_select_and_the_delete_is_kept(user):
+    """Review DB3 (FX5): the cleanup picks the old rows' ids, then deletes them in a later
+    transaction. A device idle for 90 days that signed in between (another connection renews
+    it) was deleted all the same - its next sign-in a false "new device". The DELETE now
+    repeats the age condition, and the count is what it deleted."""
+    with base.SessionLocal() as s:
+        for tag in ("a", "b"):                                       # both idle for 91 days
+            s.add(m.Device(user_id=user["id"], app=m.SessionApp.console, cookie_hash=tag * 64,
+                           first_seen_at=OLD, last_seen_at=OLD))
+        s.commit()
+    renewed = []
+
+    def sign_in(conn, cursor, statement, parameters, context, executemany):
+        if not renewed and statement.startswith("DELETE FROM devices"):
+            renewed.append("a")                                      # "a" signs in just then
+            with base.engine.begin() as other:
+                other.execute(update(m.Device).where(m.Device.cookie_hash == "a" * 64)
+                              .values(last_seen_at=NOW))
+    event.listen(base.engine, "before_cursor_execute", sign_in)
+    try:
+        done = upkeep.cleanup(NOW)
+    finally:
+        event.remove(base.engine, "before_cursor_execute", sign_in)
+    assert renewed == ["a"]
+    with base.SessionLocal() as s:
+        assert [d.cookie_hash[0] for d in s.query(m.Device)] == ["a"]       # seen again: kept
+    assert done["devices"] == 1
 
 
 # --- when it runs ---------------------------------------------------------------------------------

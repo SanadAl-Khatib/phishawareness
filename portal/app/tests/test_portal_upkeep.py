@@ -23,7 +23,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import event, update
 
 import app.db as dbm
 from app import models as m
@@ -391,6 +391,34 @@ def test_a_busy_database_is_tried_again_at_the_next_run(ann, monkeypatch, caplog
     assert _count(m.PortalSignInEvent) == 1 and "the 90-day cleanup did not finish" in caplog.text
     job.run_once(T0 + timedelta(minutes=5))                              # not a day later: at once
     assert _count(m.PortalSignInEvent) == 0
+
+
+def test_a_device_seen_again_between_the_select_and_the_delete_is_kept(file_db, ann):
+    """Review DB3 (FX5): the cleanup picks the old rows' ids, then deletes them in a later
+    transaction. A device idle for 90 days that signed in between (another connection renews
+    it) was deleted all the same - its next sign-in a false "new device". The DELETE now
+    repeats the age condition, and the count is what it deleted."""
+    with dbm.SessionLocal() as s:
+        for tag in ("a", "b"):                                           # both idle for 91 days
+            s.add(m.PortalDevice(user_id=ann, cookie_hash=tag * 64, first_seen_at=OLD, last_seen_at=OLD))
+        s.commit()
+    renewed = []
+
+    def sign_in(conn, cursor, statement, *rest):
+        if not renewed and statement.startswith("DELETE FROM portal_devices"):
+            renewed.append("a")                                          # "a" signs in just then
+            with file_db.begin() as other:
+                other.execute(update(m.PortalDevice).where(m.PortalDevice.cookie_hash == "a" * 64)
+                              .values(last_seen_at=T0))
+    event.listen(file_db, "before_cursor_execute", sign_in)
+    try:
+        done = upkeep.cleanup(T0)
+    finally:
+        event.remove(file_db, "before_cursor_execute", sign_in)
+    assert renewed == ["a"]
+    with dbm.SessionLocal() as s:
+        assert [d.cookie_hash[0] for d in s.query(m.PortalDevice)] == ["a"]   # seen again: kept
+    assert done["devices"] == 1
 
 
 def test_the_first_cleanup_comes_a_minute_after_the_start_then_once_a_day(monkeypatch):

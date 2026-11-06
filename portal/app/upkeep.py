@@ -311,12 +311,15 @@ def _old(cutoff: datetime):
     )
 
 
-def _delete_batch(model, ids: list[str]) -> None:
+def _delete_batch(model, ids: list[str], old) -> int:
     """One batch, in its own transaction (a session's networks go with it:
-    ON DELETE CASCADE - the portal turns SQLite's foreign keys on)."""
+    ON DELETE CASCADE - the portal turns SQLite's foreign keys on). The DELETE
+    repeats the age condition `old` (review DB3): a row renewed since it was
+    picked - a device that signed in meanwhile - stays. How many went."""
     with SessionLocal() as db:
-        db.execute(delete(model).where(model.id.in_(ids)))
+        gone = db.execute(delete(model).where(model.id.in_(ids), old)).rowcount
         db.commit()
+    return gone
 
 
 def cleanup(now: datetime) -> dict[str, int]:
@@ -329,8 +332,7 @@ def cleanup(now: datetime) -> dict[str, int]:
             with SessionLocal() as db:
                 ids = list(db.execute(select(model.id).where(old).limit(CLEANUP_BATCH)).scalars())
             if ids:
-                _delete_batch(model, ids)
-                done[name] += len(ids)
+                done[name] += _delete_batch(model, ids, old)
             if len(ids) < CLEANUP_BATCH:
                 break
     return done
