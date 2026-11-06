@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
 import app.db.base as base
-from app.accounts import upkeep
+from app.accounts import upkeep, wrong_passwords
 from app.config import settings
 from app.db import models as m
 from app.tests.accounts import make_user
@@ -196,3 +196,104 @@ def test_the_app_starts_it_and_stops_it(fresh_db, monkeypatch):
         assert upkeep.running()
         thread = upkeep._thread
     assert not upkeep.running() and not thread.is_alive()
+
+
+# --- a step that fails (review PY3, FX4) ----------------------------------------------------------------
+# A step that raised anything but a busy database skipped the rest of the run, and the thread
+# logged the run's traceback at every run (every 5 minutes). Now the run goes on, and the step's
+# failure is logged with its traceback at most once a day (N85's rule) - news again once it worked.
+STEPS = ("write", "deliver", "cleanup", "summarise")
+
+
+class _Said:
+    """upkeep's log as heard here (the app's logger may not reach caplog once a lifespan ran):
+    (level, line, the exception logged with it)."""
+
+    def __init__(self):
+        self.lines = []
+
+    def warning(self, msg, *args, exc_info=None, **_kw):
+        self.lines.append(("WARNING", msg % args, exc_info))
+
+    def error(self, msg, *args, exc_info=None, **_kw):
+        self.lines.append(("ERROR", msg % args, exc_info))
+
+    def info(self, msg, *args, **_kw):
+        self.lines.append(("INFO", msg % args, None))
+
+    def failed(self) -> list:
+        return [line for line in self.lines if " failed " in line[1]]
+
+
+@pytest.fixture
+def said(monkeypatch):
+    monkeypatch.setattr(upkeep, "_failures", {}, raising=False)     # no other test's failures
+    heard = _Said()
+    monkeypatch.setattr(upkeep, "log", heard)
+    return heard
+
+
+def _steps(monkeypatch, ran, failing=None):
+    """The run's four steps as recorders; the one named `failing` raises."""
+    def step(name):
+        def run(now):
+            ran.append(name)
+            if name == failing:
+                raise RuntimeError(f"{name} broke")
+            return {} if name == "cleanup" else 0
+        return run
+    monkeypatch.setattr(wrong_passwords, "write", step("write"))
+    for name in STEPS[1:]:
+        monkeypatch.setattr(upkeep, name, step(name))
+
+
+@pytest.mark.parametrize("failing", STEPS)
+def test_a_step_that_fails_is_logged_and_the_run_goes_on(monkeypatch, said, failing):
+    ran = []
+    _steps(monkeypatch, ran, failing)
+    upkeep.Job(started=NOW - timedelta(minutes=2)).run_once(NOW)    # the cleanup and the summary are due
+    assert ran == list(STEPS)                                        # the rest of the run went on
+    [(level, line, exc)] = said.failed()
+    assert level == "ERROR" and "(RuntimeError)" in line and str(exc) == f"{failing} broke"   # its traceback
+
+
+def test_a_busy_database_is_said_at_every_run_as_a_warning(monkeypatch, said):
+    """A busy database passes: unlike a failure that comes back, it is said each time (N47)."""
+    def busy(now):
+        raise OperationalError("UPDATE", {}, Exception("database is locked"))
+    _steps(monkeypatch, [])
+    monkeypatch.setattr(upkeep, "deliver", busy)
+    job = upkeep.Job(started=NOW)
+    for minutes in (0, 5):
+        job.run_once(NOW + timedelta(minutes=minutes))
+    assert [level for level, line, _ in said.lines if "the database was busy" in line] == ["WARNING"] * 2
+    assert said.failed() == []
+
+
+@pytest.mark.parametrize("failing", ["cleanup", "summarise"])
+def test_a_daily_step_that_failed_is_tried_again_at_the_next_run(monkeypatch, said, failing):
+    ran = []
+    _steps(monkeypatch, ran, failing)
+    job = upkeep.Job(started=NOW - timedelta(minutes=2))
+    job.run_once(NOW)
+    _steps(monkeypatch, ran)                                         # it works again
+    ran.clear()
+    job.run_once(NOW + timedelta(minutes=5))                         # not a day later: at once
+    assert failing in ran
+
+
+def test_a_step_that_fails_at_every_run_is_logged_about_once_a_day(monkeypatch, said):
+    ran = []
+    _steps(monkeypatch, ran, "deliver")
+    job = upkeep.Job(started=NOW)
+    for minutes in (0, 5, 10, 60 * 24 - 5):                          # every run fails the same way
+        job.run_once(NOW + timedelta(minutes=minutes))
+    [(_, first, _)] = said.failed()
+    assert "delayed sign-in emails" in first and "more" not in first
+    job.run_once(NOW + timedelta(days=1))                            # a day after that line: the next
+    assert said.failed()[1][1].endswith(" - 3 more such failures since the last such line")
+    _steps(monkeypatch, ran)                                         # it works again ...
+    job.run_once(NOW + timedelta(days=1, minutes=5))
+    _steps(monkeypatch, ran, "deliver")                              # ... so its next failure is news at once
+    job.run_once(NOW + timedelta(days=1, minutes=10))
+    assert len(said.failed()) == 3 and "more" not in said.failed()[2][1]

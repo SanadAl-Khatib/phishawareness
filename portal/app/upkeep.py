@@ -2,7 +2,10 @@
 for the portal: one daemon thread ("portal-upkeep") that wakes every EVERY - or
 at once when woken - and runs Job.run_once(now). Tests call run_once with their
 own clock; the PORTAL_UPKEEP setting keeps the thread from starting (the tests
-turn it off). A failed run is logged and the next one comes.
+turn it off). Each step stands on its own (review PY3): a busy database is
+logged and the next run tries again; anything else a step raises is logged
+with its traceback - at most once a FAILURE_LOG_EVERY - and the run goes on to
+the next step. A failed run is logged and the next one comes.
 
 * Every run tells an organisation's administrators, through PhishAwareness, of
   an employee's high-risk sign-in events (tell_administrators - the outbox of
@@ -11,7 +14,8 @@ turn it off). A failed run is logged and the next one comes.
   A high-risk event (app/accounts/sign_in_watch.py) therefore waits on its row:
   `admins_after` (due since) until `admins_told_at` (PhishAwareness took it -
   or said the employee is not on its roster). While that fails - PhishAwareness
-  away or refusing an alert, no service token, a busy database - the log
+  away or refusing an alert, no service token (or one this server cannot
+  read), a busy database - the log
   says so at most once a FAILURE_LOG_EVERY per kind of failure (a run
   every five minutes would say it 288 times a day), with how many it left out;
   once it works again, the next failure is news at once.
@@ -53,6 +57,7 @@ from app import pa_client as pa
 from app import sessions
 from app.accounts import sign_in_watch, wrong_passwords
 from app.config import settings
+from app.crypto import CryptoError
 from app.db import SessionLocal
 from app.mail import mailer
 from app.timeutil import as_utc
@@ -65,6 +70,8 @@ CLAIM_FOR = timedelta(minutes=5)       # a claimed event is due again after this
 REFUSED = 422                          # PhishAwareness refused that one alert (it answered) ...
 NOT_ON_ROSTER = "not_on_roster"        # ... and only this code is final: no active employee with that address
 FAILURE_LOG_EVERY = timedelta(days=1)  # the same failure, logged at most this often
+UNREADABLE = ("a service token this server cannot read (PORTAL_ENCRYPTION_KEY may have changed since it "
+              "was saved)")
 KEEP = timedelta(days=90)              # sign-in records older than this go (N47)
 CLEANUP_BATCH = 500
 CLEANUP_EVERY = timedelta(days=1)
@@ -80,10 +87,11 @@ _log_lock = threading.Lock()
 _failures: dict[str, list] = {}        # what failed -> [when it was last logged, how many since]
 
 
-def _failed(what: str, now: datetime, message: str, *args) -> None:
+def _failed(what: str, now: datetime, message: str, *args, error: Exception | None = None) -> None:
     """Log a failure that would otherwise be logged at every run: the same
     one (`what`) at most once a FAILURE_LOG_EVERY, with how many such failures
-    were left out since its last line."""
+    were left out since its last line. With an `error`: as an error, with its
+    traceback (a step of the run that raised it - review PY3)."""
     with _log_lock:
         seen = _failures.get(what)
         if seen is not None and now - seen[0] < FAILURE_LOG_EVERY:
@@ -93,7 +101,7 @@ def _failed(what: str, now: datetime, message: str, *args) -> None:
         _failures[what] = [now, 0]
     if left_out:
         message, args = message + " - %d more such failures since the last such line", (*args, left_out)
-    log.warning(message, *args)
+    log.log(logging.WARNING if error is None else logging.ERROR, message, *args, exc_info=error)
 
 
 def _worked(what: str) -> None:
@@ -122,8 +130,9 @@ def tell_administrators(now: datetime | None = None) -> int:
     out, and the run goes on with the next one (it answered); anything else
     (no answer, an error, a PhishAwareness older than the endpoint): due
     again once its claim runs out, and this run stops - one failure says
-    enough. Without a service token nothing is claimed. Returns how many are
-    done; never raises (the next run tries again)."""
+    enough. Without a service token - or with one this server cannot read -
+    nothing is claimed. Returns how many are done; never raises (the next run
+    tries again)."""
     now = now or _now()
     try:
         conn, claimed, stuck = _claim(now)
@@ -132,11 +141,11 @@ def tell_administrators(now: datetime | None = None) -> int:
                 type(exc).__name__)
         return 0
     _worked("busy")
-    if conn.token and conn.tenant_id:
+    if conn is not None and conn.token and conn.tenant_id:
         _worked("no_token")
     elif stuck:
-        _failed("no_token", now, "administrators' alerts: %d wait, but the PhishAwareness connection has "
-                                 "no service token or organisation", stuck)
+        _failed("no_token", now, "administrators' alerts: %d wait, but the PhishAwareness connection has %s",
+                stuck, "no service token or organisation" if conn is not None else UNREADABLE)
     done = 0
     for event_id, kind, email, family, network, at in claimed:
         try:
@@ -158,18 +167,24 @@ def tell_administrators(now: datetime | None = None) -> int:
     return done
 
 
-def _claim(now: datetime) -> tuple[pa.PAConn, list, int]:
-    """(this portal's PhishAwareness connection, the events this run claimed:
-    id, kind, the employee's address, browser, network, when - committed;
-    how many wait in vain: due, but no service token or organisation)."""
+def _claim(now: datetime) -> tuple[pa.PAConn | None, list, int]:
+    """(this portal's PhishAwareness connection - read only when something is
+    due: None when nothing is, or when its stored service token cannot be read
+    (another PORTAL_ENCRYPTION_KEY - like no token, review PY3); the events
+    this run claimed: id, kind, the employee's address, browser, network, when
+    - committed; how many wait in vain: due, but no usable service token or no
+    organisation)."""
     e, u = m.PortalSignInEvent, m.PortalUser
     with SessionLocal() as db:
         due = db.execute(select(e.id, e.admins_after).where(
             e.admins_told_at.is_(None), e.admins_after.is_not(None), e.admins_after <= now)
             .order_by(e.admins_after).limit(BATCH)).all()
-        conn = pa.resolve_conn(db)
         if not due:
-            return conn, [], 0
+            return None, [], 0
+        try:
+            conn = pa.resolve_conn(db)
+        except CryptoError:
+            return None, [], len(due)
         if not (conn.token and conn.tenant_id):
             return conn, [], len(due)
         claimed = [event_id for event_id, after in due if db.execute(
@@ -322,6 +337,25 @@ def cleanup(now: datetime) -> dict[str, int]:
 
 
 # --- one process's job -----------------------------------------------------------------------
+def _step(what: str, busy: str, run, now: datetime):
+    """One step of a run - what it returned, None when it raised; the run goes
+    on either way (review PY3). A busy database (OperationalError) passes:
+    logged as `busy` - the next run tries again. Anything else would come back
+    at every run: logged with its traceback within N85's once-a-day rule, under
+    the step's name."""
+    try:
+        done = run(now)
+    except OperationalError as exc:
+        log.warning("upkeep: " + busy, type(exc).__name__)
+        return None
+    except Exception as exc:       # deliberate: one step's failure must not skip the rest of the run
+        _failed(what, now, "upkeep: %s failed (%s) - the next run tries again", what, type(exc).__name__,
+                error=exc)
+        return None
+    _worked(what)
+    return done
+
+
 @dataclass
 class Job:
     """What one process's upkeep remembers between runs."""
@@ -333,24 +367,16 @@ class Job:
 
     def run_once(self, now: datetime | None = None) -> None:
         now = now or _now()
-        try:
-            wrong_passwords.write(now)
-        except OperationalError as exc:
-            log.warning("upkeep: the wrong passwords noted wait for the next run - the database was "
-                        "busy (%s)", type(exc).__name__)
-        try:
-            deliver(now)
-        except OperationalError as exc:
-            log.warning("upkeep: the delayed sign-in emails wait for the next run - the database was "
-                        "busy (%s)", type(exc).__name__)
-        tell_administrators(now)
+        _step("the wrong passwords' write", "the wrong passwords noted wait for the next run - the database "
+              "was busy (%s)", wrong_passwords.write, now)
+        _step("the delayed sign-in emails", "the delayed sign-in emails wait for the next run - the database "
+              "was busy (%s)", deliver, now)
+        _step("the administrators' alerts", "the administrators' alerts wait for the next run - the database "
+              "was busy (%s)", tell_administrators, now)
         if now >= self._cleanup_due():
-            try:
-                done = cleanup(now)
-            except OperationalError as exc:
-                log.warning("upkeep: the 90-day cleanup did not finish - the database was busy (%s); "
-                            "the next run tries again", type(exc).__name__)
-            else:
+            done = _step("the 90-day cleanup", "the 90-day cleanup did not finish - the database was busy "
+                         "(%s); the next run tries again", cleanup, now)
+            if done is not None:
                 self.cleaned = now
                 if any(done.values()):
                     log.info("upkeep: the 90-day cleanup deleted %s", done)

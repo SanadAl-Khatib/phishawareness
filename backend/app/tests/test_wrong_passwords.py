@@ -20,6 +20,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import delete, event
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -335,3 +336,45 @@ def test_a_note_for_an_account_removed_meanwhile_is_dropped(tid, clock):
     _guesses(user, clock, 1)
     assert _write(clock) == 1
     assert _counts(user) == [("09:00", 1)]
+
+
+def test_an_account_removed_while_they_are_written_loses_only_its_own(tid, clock):
+    """Review DB4 (FX4): the write reads whether an account exists when it first meets it,
+    but inserts its row only at the flush. An administrator removing the account in between
+    (another connection) made the flush fail (IntegrityError - the foreign key), and every
+    account's wrong passwords were lost. Now the write goes again, once, without it."""
+    gone, kept = make_user(tid, "operator"), make_user(tid, "operator")
+    _guesses(gone, clock, 2, every=timedelta(seconds=1))             # the write meets it first
+    _guesses(kept, clock, 3, every=timedelta(seconds=1))
+    removed = []
+
+    def remove(conn, cursor, statement, parameters, context, executemany):
+        if not removed and "FROM users WHERE users.id = " in " ".join(statement.split()) \
+                and gone["id"] in parameters:
+            removed.append(gone["id"])                               # just read as there - now removed
+            with base.engine.begin() as other:
+                other.execute(delete(m.User).where(m.User.id == gone["id"]))
+    event.listen(base.engine, "after_cursor_execute", remove)
+    try:
+        assert _write(clock) == 3
+    finally:
+        event.remove(base.engine, "after_cursor_execute", remove)
+    assert removed == [gone["id"]]
+    assert _counts(kept) == [("09:00", 3)] and _rows(gone) == []
+    assert _write(clock) == 0                                        # nothing of it comes back
+
+
+def test_a_write_that_fails_for_any_reason_keeps_them_for_the_next_run(tid, clock, monkeypatch):
+    """Review PY3 / DB4 (FX4): only a busy database put them back - any other failure lost them."""
+    user = make_user(tid, "operator")
+    _guesses(user, clock, 2, every=timedelta(seconds=10))
+    commit = Session.commit
+
+    def refused(self):
+        raise RuntimeError("the database said no")
+    monkeypatch.setattr(Session, "commit", refused)
+    with pytest.raises(RuntimeError):
+        _write(clock)
+    monkeypatch.setattr(Session, "commit", commit)
+    assert _write(clock) == 2
+    assert _counts(user) == [("09:00", 2)]

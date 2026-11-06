@@ -387,8 +387,9 @@ of 500 what is older than 90 days (sign-in events, devices, ended sessions
 of both kinds with their networks, used / revoked / expired links - never
 the audit log, the two-step tables or accounts). `PORTAL_UPKEEP` turns it
 off (`0`, `false`, `no`, `off`) - only for the tests. Its repeating failures
-(PhishAwareness away or refusing an alert, no service token, a busy
-database) are logged about once a day. The device cookie `portal_device` (`__Host-` in production)
+(PhishAwareness away or refusing an alert, no service token or one it cannot
+read - another `PORTAL_ENCRYPTION_KEY` -, a busy database, a step that fails)
+are logged about once a day; a step that fails does not stop the others. The device cookie `portal_device` (`__Host-` in production)
 serves both kinds of sign-in and stays at sign-out. Behind a reverse proxy,
 set `FORWARDED_ALLOW_IPS` to the proxy's address, or every employee comes
 from the proxy's network. A request with no usable address goes on as from a

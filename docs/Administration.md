@@ -164,7 +164,9 @@ links - open the console).
   used / revoked / expired account links - in batches of 500; never the audit
   log, the two-step tables or accounts). `UPKEEP` turns it off (`0`, `false`,
   `no`) - only for the tests: without it nothing above happens. Several
-  processes may run it - each email is claimed once.
+  processes may run it - each email is claimed once. A step that fails does
+  not stop the others: a busy database waits for the next run; any other
+  failure is logged with its traceback about once a day.
 - *The device cookie* `pa_device` (`__Host-pa_device` in production) lives a
   year and stays at sign-out; clearing it makes the next sign-in a new
   device (one email).

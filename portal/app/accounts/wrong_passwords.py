@@ -13,9 +13,9 @@ portal): noted off the request path, written by the upkeep job, never mailed.
   flood fills neither the memory nor the log.
 * The upkeep job writes them (write), first in every run: ONE
   portal_sign_in_events row (sign_in_watch.WRONG_PASSWORD_KIND) per employee and
-  minute - a later run adds to its minute's row. A busy database keeps them
-  waiting for the next run. The employee's Security page lists them; nobody is
-  mailed.
+  minute - a later run adds to its minute's row. A write that fails - a busy
+  database or anything else - keeps them waiting for the next run. The
+  employee's Security page lists them; nobody is mailed.
 * Heavy guessing (Q5): HEAVY wrong passwords on one account within HEAVY_WINDOW
   put ONE entry on the administrators' Activity review list (N20) - at most one
   per account in HEAVY_EVERY. Not high risk: PhishAwareness's alert endpoint
@@ -29,7 +29,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import OperationalError
 
 from app import models as m
 from app import sessions
@@ -100,7 +99,7 @@ def _take() -> dict[tuple[str, datetime], _Minute]:
 
 
 def _put_back(taken: dict[tuple[str, datetime], _Minute]) -> None:
-    """What a busy database kept from being written waits again - before what
+    """What a failed write kept from being written waits again - before what
     was noted meanwhile, within MAX_KEYS."""
     lost = 0
     with _lock:
@@ -118,8 +117,10 @@ def _put_back(taken: dict[tuple[str, datetime], _Minute]) -> None:
 
 
 def write(now: datetime) -> int:
-    """Write what waits; how many wrong passwords. OperationalError when the
-    database is busy - then it all waits again for the next run."""
+    """Write what waits; how many wrong passwords. Should it fail - a busy
+    database (OperationalError) or anything else - it all waits again for the
+    next run, and the error is raised. (No account is removed meanwhile: the
+    portal never deletes an employee's account - review DB4 is the backend's.)"""
     taken = _take()
     if not taken:
         return 0
@@ -127,7 +128,7 @@ def write(now: datetime) -> int:
         with SessionLocal() as db:
             written = _write(db, taken, now)
             db.commit()
-    except OperationalError:
+    except Exception:                        # deliberate: whatever stopped it, nothing noted is lost (PY3)
         _put_back(taken)
         raise
     return written

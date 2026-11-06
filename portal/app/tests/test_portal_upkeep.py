@@ -23,10 +23,12 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 import app.db as dbm
 from app import models as m
 from app import upkeep
+from app.accounts import wrong_passwords
 from app.config import settings
 from app.main import app
 from app.tests import test_employee_alert_outbox as outbox_tests
@@ -410,3 +412,116 @@ def test_what_a_cleanup_deleted_is_logged(ann, monkeypatch, caplog):
     _old_event(ann)
     upkeep.Job(started=T0).run_once(T0 + timedelta(minutes=1))
     assert "the 90-day cleanup deleted" in caplog.text and "'events': 1" in caplog.text
+
+
+# --- a step that fails (review PY3, FX4) ----------------------------------------------------------------
+# A step that raised anything but a busy database skipped the rest of the run - for good, when it
+# failed at every run - and the thread logged the run's traceback every 5 minutes. Now the run goes
+# on, and the step's failure is logged with its traceback at most once a day (N85's rule) - news
+# again once it worked.
+STEPS = ("write", "deliver", "tell_administrators", "cleanup")
+
+
+def _steps(monkeypatch, ran, failing=None):
+    """The run's four steps as recorders; the one named `failing` raises."""
+    def step(name):
+        def run(now=None):
+            ran.append(name)
+            if name == failing:
+                raise RuntimeError(f"{name} broke")
+            return {} if name == "cleanup" else 0
+        return run
+    monkeypatch.setattr(wrong_passwords, "write", step("write"))
+    for name in STEPS[1:]:
+        monkeypatch.setattr(upkeep, name, step(name))
+
+
+def _failed(caplog) -> list:
+    return [r for r in caplog.records if " failed " in r.getMessage()]
+
+
+@pytest.mark.parametrize("failing", STEPS)
+def test_a_step_that_fails_is_logged_and_the_run_goes_on(monkeypatch, caplog, failing):
+    ran = []
+    _steps(monkeypatch, ran, failing)
+    upkeep.Job(started=T0).run_once(T0 + timedelta(minutes=1))          # the cleanup is due
+    assert ran == list(STEPS)                                            # the rest of the run went on
+    [record] = _failed(caplog)
+    assert record.levelname == "ERROR" and "(RuntimeError)" in record.getMessage()
+    assert str(record.exc_info[1]) == f"{failing} broke"                 # with its traceback
+
+
+def test_a_busy_database_is_said_at_every_run_as_a_warning(monkeypatch, caplog):
+    """A busy database passes: unlike a failure that comes back, it is said each time (N86)."""
+    from sqlalchemy.exc import OperationalError
+
+    def busy(now):
+        raise OperationalError("UPDATE", {}, Exception("database is locked"))
+    _steps(monkeypatch, [])
+    monkeypatch.setattr(upkeep, "deliver", busy)
+    job = upkeep.Job(started=T0)
+    for minutes in (0, 5):
+        job.run_once(T0 + timedelta(minutes=minutes))
+    lines = [r for r in caplog.records if "the database was busy" in r.getMessage()]
+    assert [r.levelname for r in lines] == ["WARNING"] * 2 and _failed(caplog) == []
+
+
+def test_a_step_that_fails_at_every_run_is_logged_about_once_a_day(monkeypatch, caplog):
+    ran = []
+    _steps(monkeypatch, ran, "deliver")
+    job = upkeep.Job(started=T0)
+    for minutes in (0, 5, 10, 60 * 24 - 5):                              # every run fails the same way
+        job.run_once(T0 + timedelta(minutes=minutes))
+    [first] = _failed(caplog)
+    assert "delayed sign-in emails" in first.getMessage() and "more" not in first.getMessage()
+    job.run_once(T0 + timedelta(days=1))                                 # a day after that line: the next
+    assert _failed(caplog)[1].getMessage().endswith(" - 3 more such failures since the last such line")
+    _steps(monkeypatch, ran)                                             # it works again ...
+    job.run_once(T0 + timedelta(days=1, minutes=5))
+    _steps(monkeypatch, ran, "deliver")                                  # ... its next failure: news at once
+    job.run_once(T0 + timedelta(days=1, minutes=10))
+    lines = _failed(caplog)
+    assert len(lines) == 3 and "more" not in lines[2].getMessage()
+
+
+def _another_key(monkeypatch):
+    """A new PORTAL_ENCRYPTION_KEY set without the rotation: the stored service token can no
+    longer be read (security.py already expects this for a session's backend token)."""
+    from cryptography.fernet import Fernet
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", "")
+
+
+def test_a_service_token_this_key_cannot_read_is_like_none_and_the_run_goes_on(backend, ann, caplog,
+                                                                               monkeypatch):
+    """Review PY3 (FX4): the alerts' claim raised CryptoError at every run, so the 90-day cleanup
+    after it never ran again. Now the alerts wait as without a token - said about once a day -
+    and the run goes on."""
+    waiting = _event(ann, at=T0, after=T0)
+    _old_event(ann)
+    _another_key(monkeypatch)
+    job = upkeep.Job(started=T0)
+    for minutes in (1, 6, 11):
+        job.run_once(T0 + timedelta(minutes=minutes))
+    assert backend.calls == [] and _row(waiting).admins_after == T0      # it waits, unclaimed
+    assert _ids(m.PortalSignInEvent) == {waiting}                        # the old one went: the cleanup ran
+    [line] = _lines(caplog, "cannot read")
+    assert line.startswith("administrators' alerts: 1 wait, but ")
+
+
+def test_with_nothing_due_the_connection_is_not_read(backend, ann, caplog, monkeypatch):
+    """Review PY3 (FX4): the connection was read at every run, due or not - with a service token
+    this key cannot read, every run failed though nothing waited."""
+    _event(ann, "new_device", at=T0, after=None)                         # never for the administrators
+    _another_key(monkeypatch)
+    sql = []
+
+    def statement(conn, cursor, text, *rest):
+        sql.append(text)
+    event.listen(dbm.engine, "before_cursor_execute", statement)
+    try:
+        assert upkeep.tell_administrators(T0) == 0
+    finally:
+        event.remove(dbm.engine, "before_cursor_execute", statement)
+    assert sql and not [s for s in sql if "FROM settings" in s]
+    assert _lines(caplog, "cannot read") == [] and backend.calls == []

@@ -19,6 +19,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 import app.db as dbm
 from app import models as m
@@ -181,6 +182,22 @@ def test_a_busy_database_keeps_them_for_the_next_run(ann, clock, monkeypatch, ca
     monkeypatch.setattr(wrong_passwords, "_write", real)
     job.run_once(clock.t + timedelta(minutes=5))                     # ... and the next one writes them
     assert [r[0] for r in _rows(ann)] == [1]
+
+
+def test_a_write_that_fails_for_any_reason_keeps_them_for_the_next_run(ann, clock, monkeypatch):
+    """Review PY3 (FX4): only a busy database put them back - any other failure lost them."""
+    _wrong()
+    _wrong()
+    commit = Session.commit
+
+    def refused(self):
+        raise RuntimeError("the database said no")
+    monkeypatch.setattr(Session, "commit", refused)
+    with pytest.raises(RuntimeError):
+        _write(clock)
+    monkeypatch.setattr(Session, "commit", commit)
+    assert _write(clock) == 2
+    assert [r[0] for r in _rows(ann)] == [2]
 
 
 def test_what_waited_comes_before_what_was_noted_meanwhile(ann, clock, monkeypatch):

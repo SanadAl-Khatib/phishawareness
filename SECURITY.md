@@ -297,6 +297,9 @@ endpoints actively reject credential-shaped fields.
   days (events, devices, sessions that ended, used / revoked / expired account
   links) - never the audit logs, the two-step tables or accounts. Every email
   and outbox row is claimed by an UPDATE first, so two processes send it once.
+  Each step of a run stands on its own: a busy database is logged and the next
+  run tries again; any other failure is logged with its traceback about once
+  a day, and the run goes on to the next step.
 - **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
   (`portal/app/sessions.py`): employees and administrators each get an httpOnly
   session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,
@@ -539,8 +542,10 @@ endpoints actively reject credential-shaped fields.
   wrong code against the administrator's network (the portal cannot tell the
   locking code from a check while locked). (10) The portal's alert delivery
   logs its repeating failures (PhishAwareness away or refusing an alert, no
-  service token, a busy database) about once a day - counted per process, in
-  memory. (11) Wrong
+  service token or one it cannot read - another `PORTAL_ENCRYPTION_KEY` -, a
+  busy database) about once a day - counted per process, in memory; so does
+  each app's upkeep for a step that fails for anything but a busy database
+  (the rest of the run goes on). (11) Wrong
   passwords are held
   in memory until the next upkeep run: a process that stops loses up to five
   minutes of counts; for an existing employee account the note costs a

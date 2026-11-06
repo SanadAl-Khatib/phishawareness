@@ -31,6 +31,10 @@ from starting (the tests turn it off).
   refuses (or none set up) puts its claim back - a delayed email is due again
   at the next run, a summary's entries none of their administrators got go
   in the next summary.
+* Each step stands on its own (review PY3): a busy database is logged and the
+  next run tries again; anything else a step raises is logged with its
+  traceback - at most once a FAILURE_LOG_EVERY, as it would come back at every
+  run - and the run goes on to the next step.
 """
 from __future__ import annotations
 
@@ -57,6 +61,7 @@ EVERY = timedelta(minutes=5)
 CLEANUP_EVERY = timedelta(days=1)
 SUMMARY_EVERY = timedelta(days=1)
 FIRST_DAILY = timedelta(minutes=1)       # the first cleanup and summary: this long after the start
+FAILURE_LOG_EVERY = timedelta(days=1)    # a step's failure that comes back: logged at most this often
 
 
 def _now() -> datetime:
@@ -240,6 +245,50 @@ def _put_back(ids: list[str], then: str, **values) -> None:
     log.warning("upkeep: sign-in events %s were not told - %s", ", ".join(ids), then)
 
 
+# --- a step that fails: logged about once a day (the portal's N85 rule, review PY3) -----------
+_log_lock = threading.Lock()
+_failures: dict[str, list] = {}          # the step that failed -> [when it was last logged, how many since]
+
+
+def _failed(what: str, now: datetime, error: Exception) -> None:
+    """Log that the step `what` failed, with its traceback - at most once a
+    FAILURE_LOG_EVERY, saying how many such failures were left out since its
+    last line: one that comes back at every run would be logged every EVERY."""
+    with _log_lock:
+        seen = _failures.get(what)
+        if seen is not None and now - seen[0] < FAILURE_LOG_EVERY:
+            seen[1] += 1
+            return
+        left_out = seen[1] if seen is not None else 0
+        _failures[what] = [now, 0]
+    more = f" - {left_out} more such failures since the last such line" if left_out else ""
+    log.error("upkeep: %s failed (%s) - the next run tries again%s", what, type(error).__name__, more,
+              exc_info=error)
+
+
+def _worked(what: str) -> None:
+    """The step `what` went through: its next failure is news at once."""
+    with _log_lock:
+        _failures.pop(what, None)
+
+
+def _step(what: str, busy: str, run, now: datetime):
+    """One step of a run - what it returned, None when it raised; the run goes
+    on either way (review PY3). A busy database (OperationalError) passes: logged
+    as `busy` - the next run tries again. Anything else would come back at every
+    run: logged with its traceback within the once-a-day rule."""
+    try:
+        done = run(now)
+    except OperationalError as exc:
+        log.warning("upkeep: " + busy, exc)
+        return None
+    except Exception as exc:       # deliberate: one step's failure must not skip the rest of the run
+        _failed(what, now, exc)
+        return None
+    _worked(what)
+    return done
+
+
 # --- one process's job -----------------------------------------------------------------
 @dataclass
 class Job:
@@ -253,33 +302,20 @@ class Job:
 
     def run_once(self, now: datetime | None = None) -> None:
         now = now or _now()
-        try:
-            wrong_passwords.write(now)
-        except OperationalError as exc:
-            log.warning("upkeep: the wrong passwords noted wait for the next run - the database was "
-                        "busy (%s)", exc)
-        try:
-            deliver(now)
-        except OperationalError as exc:
-            log.warning("upkeep: the delayed sign-in emails wait for the next run - the database was "
-                        "busy (%s)", exc)
+        _step("the wrong passwords' write", "the wrong passwords noted wait for the next run - the database "
+              "was busy (%s)", wrong_passwords.write, now)
+        _step("the delayed sign-in emails", "the delayed sign-in emails wait for the next run - the database "
+              "was busy (%s)", deliver, now)
         if now >= self._due(self.cleaned, CLEANUP_EVERY):
-            try:
-                done = cleanup(now)
-            except OperationalError as exc:
-                log.warning("upkeep: the 90-day cleanup did not finish - the database was busy (%s); "
-                            "the next run tries again", exc)
-            else:
+            done = _step("the 90-day cleanup", "the 90-day cleanup did not finish - the database was busy "
+                         "(%s); the next run tries again", cleanup, now)
+            if done is not None:
                 self.cleaned = now
                 if any(done.values()):
                     log.info("upkeep: the 90-day cleanup deleted %s", done)
         if now >= self._due(self.summarised, SUMMARY_EVERY):
-            try:
-                summarise(now)
-            except OperationalError as exc:
-                log.warning("upkeep: the administrators' summary waits for the next run - the database "
-                            "was busy (%s)", exc)
-            else:
+            if _step("the administrators' summary", "the administrators' summary waits for the next run - "
+                     "the database was busy (%s)", summarise, now) is not None:
                 self.summarised = now
 
 

@@ -12,8 +12,9 @@ never mailed.
   a flood fills neither the memory nor the log.
 * The upkeep job writes them (write): ONE sign_in_events row per person, app and
   minute - a later run adds to its minute's row (two processes may each write
-  one: the counts add up either way). A busy database keeps them waiting for
-  the next run. The person's Security page lists them; nobody is mailed.
+  one: the counts add up either way). A write that fails - a busy database or
+  anything else - keeps them waiting for the next run; an account removed
+  meanwhile is skipped. The person's Security page lists them; nobody is mailed.
 * Heavy guessing (Q5): HEAVY wrong passwords on one account within HEAVY_WINDOW,
   in any app, put ONE entry on the administrators' "To review" list (N20) - at
   most one per account in HEAVY_EVERY. Not high risk.
@@ -33,7 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError
 
 from app.accounts import sessions
 from app.db import base
@@ -119,7 +120,7 @@ def _take() -> dict[tuple[str, m.SessionApp, datetime], _Minute]:
 
 
 def _put_back(taken: dict[tuple[str, m.SessionApp, datetime], _Minute]) -> None:
-    """What a busy database kept from being written waits again - before what
+    """What a failed write kept from being written waits again - before what
     was noted meanwhile, within MAX_KEYS."""
     lost = 0
     with _lock:
@@ -138,18 +139,28 @@ def _put_back(taken: dict[tuple[str, m.SessionApp, datetime], _Minute]) -> None:
 
 
 def write(now: datetime) -> int:
-    """Write what waits; how many wrong passwords. OperationalError when the
-    database is busy - then it all waits again for the next run."""
+    """Write what waits; how many wrong passwords. An account removed while
+    they are written (the foreign key's IntegrityError, review DB4): written
+    again, once, in a new transaction - which skips the accounts that are gone.
+    Should it fail - a busy database (OperationalError) or anything else - it
+    all waits again for the next run, and the error is raised."""
     taken = _take()
     if not taken:
         return 0
     try:
-        with base.SessionLocal() as db:
-            written = _write(db, taken, now)
-            db.commit()
-    except OperationalError:
+        try:
+            return _write_all(taken, now)
+        except IntegrityError:               # an account removed meanwhile: once more, without it
+            return _write_all(taken, now)
+    except Exception:                        # deliberate: whatever stopped it, nothing noted is lost (PY3)
         _put_back(taken)
         raise
+
+
+def _write_all(taken: dict[tuple[str, m.SessionApp, datetime], _Minute], now: datetime) -> int:
+    with base.SessionLocal() as db:
+        written = _write(db, taken, now)
+        db.commit()
     return written
 
 
