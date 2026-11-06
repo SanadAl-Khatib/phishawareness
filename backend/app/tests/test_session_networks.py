@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
 import app.db.base as base
-from app.accounts import sessions, sign_in_watch
+from app.accounts import networks, sessions, sign_in_watch
 from app.api import security
 from app.db import models as m
 from app.main import app
@@ -187,6 +187,61 @@ def test_the_portals_admin_sessions_are_left_to_the_portal(tid, clock):
         r = TestClient(app, client=(ip, 4567)).get(f"{A}/portal-session",
                                                    headers={"Authorization": f"Bearer {token}"})
         assert r.status_code == 200, r.text
+
+
+def _warnings(monkeypatch) -> list[str]:
+    """What networks.py logs as a warning from now on."""
+    said = []
+    monkeypatch.setattr(networks.log, "warning", lambda msg, *args: said.append(msg % args))
+    return said
+
+
+def test_a_session_notes_at_most_ten_networks_and_every_other_still_pauses(tid, clock, monkeypatch):
+    # review S3, N123: one stolen cookie replayed from a pool of networks wrote a row and an
+    # event per network - and the owner's email a line per network
+    said = _warnings(monkeypatch)
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    for i in range(12):
+        clock[0] += timedelta(seconds=1)
+        assert _paused(_from(browser, f"198.18.{i}.7").get(f"{A}/session"))
+    assert _networks(user) == sorted((f"198.18.{i}.0/24", False, 0) for i in range(10))     # the first ten
+    assert _events(user) == [("network_paused", "console", False, False)] * 10
+    assert _paused(_from(browser, "198.18.11.7").get(f"{A}/session"))         # still paused, not noted
+    assert len(_networks(user)) == 10
+    assert said == [f"session {_newest(user).id}: paused on 10 networks - more are still paused, "
+                    "but no longer noted (N123)"]                             # once, at the tenth
+    assert _session_row(user).revoked_at is None
+    assert browser.get(f"{A}/session").status_code == 200                      # the owner goes on
+
+
+def test_a_busy_database_notes_nothing_and_the_request_is_still_paused(tid, clock, monkeypatch):
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    said = _warnings(monkeypatch)
+
+    def busy(db, write, ms):
+        raise OperationalError("INSERT", {}, Exception("database is locked"))
+    monkeypatch.setattr(base, "side_write", busy)
+    assert _paused(_from(browser, AWAY).get(f"{A}/session"))
+    assert _networks(user) == [] and _events(user) == []
+    assert len(said) == 1 and said[0].startswith("a paused session's network was not noted: ")
+
+
+def test_a_request_with_no_usable_address_goes_on_and_is_logged_once(tid, clock, monkeypatch):
+    # N34: no address - nothing to compare - goes on as known; FX14: no longer in silence
+    monkeypatch.setattr(networks, "_no_address_said", False, raising=False)    # as when a process starts
+    said = _warnings(monkeypatch)
+    user = make_user(tid, "operator")
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    nowhere = _from(browser, "testclient")       # the test client's own default: no IP address
+    assert nowhere.get(f"{A}/session").status_code == 200
+    assert nowhere.get(f"{A}/session").status_code == 200
+    assert _networks(user) == []
+    assert len(said) == 1 and "no usable client address" in said[0] and "(N34)" in said[0]  # once
 
 
 # --- the code from that network ------------------------------------------------------------------

@@ -727,7 +727,8 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
     # which sign-in wrote the row (Phase 6a-1). No foreign key on session_id:
     # old sessions can be deleted (90-day retention) without touching history.
-    # Indexed (Phase 7a): a person's Security page looks rows up by session.
+    # Indexed (Phase 7a): the super administrator's visit note looks rows up by
+    # session (oversight._noted_before - once per sign-in, organisation and process).
     session_id: Mapped[str | None] = mapped_column(String(36), index=True)
     ip: Mapped[str | None] = mapped_column(String(45))
     user_agent: Mapped[str | None] = mapped_column(String(300))

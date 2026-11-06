@@ -260,7 +260,9 @@ endpoints actively reject credential-shaped fields.
   ahead of PhishAwareness's clock is told as now (review PY1). *A sign-in that stopped after the
   password* (no code, the set-up not finished, a network pause never
   answered) is emailed to the owner 15 minutes later unless a completed
-  sign-in followed (one such email an hour), and it - like every high-risk
+  sign-in followed (one such email an hour; it lists at most 10 sign-ins, then
+  how many more - and a session notes at most 10 networks it was paused on: on
+  any other it is paused all the same, unnoted - N123), and it - like every high-risk
   event and heavy guessing - goes on the administrators' **To review** list
   (the console's "To review" tab for organisation administrators and the super
   administrator; the portal's Activity page), where an administrator marks it
@@ -555,7 +557,10 @@ endpoints actively reject credential-shaped fields.
   live regions take no focus); the console moves the focus to the refusal.
   (16) Behind a reverse proxy, the apps must trust its forwarded address
   (uvicorn `FORWARDED_ALLOW_IPS`) - otherwise every request comes from the
-  proxy's network and the network checks see nothing new. (17) The upkeep
+  proxy's network and the network checks see nothing new. A request with no
+  usable address at all (none, or not an IP address) has nothing to compare:
+  it goes on as from a known network, and each process logs that once (N34).
+  (17) The upkeep
   job sends its emails in its own thread and an employee's alert is mailed
   before PhishAwareness answers the portal: a mail server that does not
   answer makes them wait its timeouts (20 s per step), and a recipient it

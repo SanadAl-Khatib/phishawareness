@@ -19,15 +19,16 @@ upkeep.deliver and its test_delayed_emails.py, for the portal).
 * No `bad_code` for employees: their password step always starts an unfinished
   sign-in, whose event covers a wrong code too.
 """
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
+import pytest
 from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 
 import app.db as dbm
 from app import models as m
 from app import security, upkeep
-from app.accounts import mfa, networks
+from app.accounts import mfa, networks, sign_in_watch
 from app.tests import test_employee_session_networks as nets
 from app.tests import test_employee_sign_in_watch as w
 from app.tests.accounts import code_for, make_employee, password_step, secret_of, sign_in
@@ -199,6 +200,36 @@ def test_what_comes_due_within_the_hour_waits_and_is_told_together(ann, clock):
     assert upkeep.deliver(start + timedelta(minutes=80)) == 0        # still within the hour
     assert upkeep.deliver(start + timedelta(minutes=81)) == 1        # an hour after the first
     assert _told() == [STOPPED, STOPPED]
+
+
+def test_one_email_lists_ten_sign_ins_and_says_how_many_more(ann, clock):
+    # review S3, N123: a line per sign-in made one stolen cookie's email thousands of lines long
+    for i in range(12):
+        clock.advance(seconds=1)
+        _stopped(_browser(f"198.18.{i}.7"))
+    assert upkeep.deliver(clock.t + timedelta(minutes=21)) == 1      # one email
+    body = _mail(STOPPED)
+    assert body.count("then no code") == 10                          # the first ten
+    assert _defanged("198.18.9.0/24") in body and _defanged("198.18.10.0/24") not in body
+    assert "\nAnd: 2 more - see your account's Security page\n" in body
+    assert all(e.notified_at is not None and e.listed_at is not None
+               for e in _events(ann, "unfinished"))                  # all told, all listed
+    assert len(_events(ann, "unfinished")) == 12
+
+
+def _stopped_rows(n) -> list[m.PortalSignInEvent]:
+    """n sign-ins that stopped after the password, as the job reads them."""
+    at = datetime(2026, 10, 23, 9, 0, tzinfo=timezone.utc)
+    return [m.PortalSignInEvent(kind="unfinished", detail={"step": "code"}, ua_family="Chrome on Windows",
+                                ip_prefix=f"198.18.{i}.0/24", created_at=at + timedelta(seconds=i))
+            for i in range(n)]
+
+
+@pytest.mark.parametrize(("n", "more"), [(10, []), (11, ["And: 1 more - see your account's Security page"])])
+def test_ten_sign_ins_are_listed_and_the_rest_counted(n, more):
+    body = sign_in_watch.stopped_notice(ANN, _stopped_rows(n)).body
+    assert body.count("then no code") == 10
+    assert [line for line in body.splitlines() if line.startswith("And")] == more
 
 
 def test_two_processes_never_both_send(ann, clock, monkeypatch):

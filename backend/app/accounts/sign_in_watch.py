@@ -75,6 +75,7 @@ DELAYED_EVERY = timedelta(hours=1)       # at most one such email per person
 DELAYED_KINDS = (K.unfinished, K.bad_code, K.network_paused)
 LISTED_WHEN_TOLD = (K.unfinished, K.bad_code)           # the password was right (N20) - on the list
 _TOLD_OR_DONE = (sessions.COMPLETED, sessions.TOO_MANY_CODES, sessions.ENDED_BY_OWNER, sessions.REPORTED)
+LINES_MAX = 10                           # such sign-ins listed in one email - then how many more (N123)
 STOPPED = "A sign-in to your account stopped part-way"
 _STOPPED_WORDS = {
     (K.unfinished, "code"): "the password was typed - then no code",
@@ -376,14 +377,17 @@ def still_news(db: Session, row: m.SignInEvent) -> bool:
 
 
 def stopped_notice(to: str, rows: list[m.SignInEvent]) -> mailer.Mail:
-    """ONE email for the sign-ins of the person that stopped part-way."""
+    """ONE email for the sign-ins of the person that stopped part-way: the
+    first LINES_MAX of them, then how many more (N123, review S3)."""
     facts = []
-    for row in rows:
+    for row in rows[:LINES_MAX]:
         what = _STOPPED_WORDS[(row.kind, (row.detail or {}).get("step"))
                               if row.kind == K.unfinished else row.kind]
         where = _APP_WORDS[m.SessionApp(row.app)].capitalize()
         facts.append((f"{where}, {as_utc(row.created_at):%Y-%m-%d %H:%M} UTC",
                       f"{what} ({row.ua_family or 'unknown browser'}, {row.ip_prefix or 'unknown network'})"))
+    if len(rows) > LINES_MAX:
+        facts.append(("And", f"{len(rows) - LINES_MAX} more - see your account's Security page"))
     facts.append(_STOPPED_FACT)
     return templates.security_notice(to, headline=STOPPED, facts=facts)
 

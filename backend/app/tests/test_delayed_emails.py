@@ -16,7 +16,7 @@ the user's Gate 1 answer Q4 (a)).
   (each row is claimed by an UPDATE first). Nothing for an account that is no
   longer active.
 """
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -171,6 +171,38 @@ def test_what_comes_due_within_the_hour_waits_and_is_told_together(tid, clock):
     _deliver(clock, 20)                                      # an hour after the first
     assert _subjects(user["email"]) == [STOPPED, STOPPED]
     assert any(n in _bodies(user["email"])[0] for n in _net("100.64.7.0/24"))
+
+
+def test_one_email_lists_ten_sign_ins_and_says_how_many_more(tid, clock):
+    # review S3, N123: a line per sign-in made one stolen cookie's email thousands of lines long
+    user = make_user(tid, "operator")
+    for i in range(12):
+        clock[0] += timedelta(seconds=1)
+        _stopped_part_way(user, ip=f"198.18.{i}.7")
+    _deliver(clock, 21)
+    assert _subjects(user["email"]) == [STOPPED]                             # one email
+    body = _bodies(user["email"])[0]
+    assert body.count("no code") == 10                                       # the first ten
+    assert any(n in body for n in _net("198.18.9.0/24"))
+    assert not any(n in body for n in _net("198.18.10.0/24"))
+    assert "\nAnd: 2 more - see your account's Security page\n" in body
+    assert _events(user) == [("unfinished", "console", True, True)] * 12     # all told, all listed
+
+
+def _stopped_rows(n):
+    """n sign-ins that stopped after the password, as the job reads them."""
+    at = datetime(2026, 10, 23, 9, 0, tzinfo=timezone.utc)
+    return [m.SignInEvent(kind=m.SignInEventKind.unfinished, app=m.SessionApp.console,
+                          detail={"step": "code"}, ua_family="Chrome on Windows",
+                          ip_prefix=f"198.18.{i}.0/24", created_at=at + timedelta(seconds=i))
+            for i in range(n)]
+
+
+@pytest.mark.parametrize(("n", "more"), [(10, []), (11, ["And: 1 more - see your account's Security page"])])
+def test_ten_sign_ins_are_listed_and_the_rest_counted(n, more):
+    body = sign_in_watch.stopped_notice("ann@example.test", _stopped_rows(n)).body
+    assert body.count("no code") == 10
+    assert [line for line in body.splitlines() if line.startswith("And")] == more
 
 
 def test_two_processes_never_both_send(tid, clock, monkeypatch):

@@ -89,6 +89,7 @@ DELAY = timedelta(minutes=15)            # a sign-in that stopped part-way: told
 DELAYED_EVERY = timedelta(hours=1)       # at most one such email per employee
 DELAYED_KINDS = (UNFINISHED_KIND, NETWORK_PAUSED_KIND)
 LISTED_WHEN_TOLD = (UNFINISHED_KIND,)    # the password was right (N20) - on the administrators' list
+LINES_MAX = 10                           # such sign-ins listed in one email - then how many more (N123)
 _TOLD_OR_DONE = (sessions.COMPLETED, sessions.TOO_MANY_CODES, sessions.ENDED_BY_OWNER, sessions.REPORTED)
 
 LOOK_BACK = timedelta(days=90)           # a network, a browser "seen before" (N3, N4)
@@ -385,13 +386,16 @@ def still_news(db: Session, row: m.PortalSignInEvent) -> bool:
 
 def stopped_notice(to: str, rows: list[m.PortalSignInEvent]) -> mailer.Mail:
     """ONE email for the employee's sign-ins that stopped part-way: when,
-    what, from which browser and network."""
+    what, from which browser and network - the first LINES_MAX of them, then
+    how many more (N123, review S3)."""
     facts = []
-    for row in rows:
+    for row in rows[:LINES_MAX]:
         what = _STOPPED_WORDS[(row.kind, (row.detail or {}).get("step"))
                               if row.kind == UNFINISHED_KIND else row.kind]
         facts.append((f"{as_utc(row.created_at):%Y-%m-%d %H:%M} UTC",
                       f"{what} ({row.ua_family or 'unknown browser'}, {row.ip_prefix or 'unknown network'})"))
+    if len(rows) > LINES_MAX:
+        facts.append(("And", f"{len(rows) - LINES_MAX} more - see your account's Security page"))
     facts.append(_STOPPED_FACT)
     return templates.security_notice(to, headline=STOPPED, facts=facts)
 

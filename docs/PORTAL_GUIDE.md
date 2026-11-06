@@ -337,7 +337,8 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   pause of the code checks, a session used from another browser (it ends), 5
   wrong codes from a new network (the session ends), and - 15 minutes later -
   a sign-in that stopped after the password or a network pause never
-  answered (one such email an hour).
+  answered (one such email an hour; it lists at most 10, then how many more -
+  and a session notes at most 10 networks it was paused on).
 - **The code to go on:** a session used from a network it has not confirmed
   (and none of the employee's sign-ins used in 90 days) is paused (401
   `confirm_again`); the page asks for the code of the authenticator app once
@@ -390,7 +391,8 @@ off (`0`, `false`, `no`, `off`) - only for the tests. Its repeating failures
 database) are logged about once a day. The device cookie `portal_device` (`__Host-` in production)
 serves both kinds of sign-in and stays at sign-out. Behind a reverse proxy,
 set `FORWARDED_ALLOW_IPS` to the proxy's address, or every employee comes
-from the proxy's network.
+from the proxy's network. A request with no usable address goes on as from a
+known network (nothing to compare) - the log says so once.
 
 ## 10. Data model (portal database)
 

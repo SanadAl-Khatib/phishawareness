@@ -111,7 +111,7 @@ page.
 such email a day); a device cookie copied to another browser; a sign-in
 that got the password right and then used up its tries, or stopped (no
 code, the set-up not finished - told 15 minutes later unless a sign-in
-followed); every pause of the account's code checks; a session used from
+followed; one such email lists at most 10, then how many more); every pause of the account's code checks; a session used from
 another browser (it ends at once); wrong codes from a new network (5 end
 the session). If a sign-in was the owner, there is nothing to do.
 
@@ -170,7 +170,8 @@ links - open the console).
   device (one email).
 - *The client's address* decides "a new network": behind a reverse proxy set
   `FORWARDED_ALLOW_IPS` to the proxy's address, or every request comes from
-  the proxy's network. In development, `127.0.0.1` and `::1` are different
+  the proxy's network. A request with no usable address goes on as from a
+  known network (nothing to compare) - the log says so once. In development, `127.0.0.1` and `::1` are different
   networks, and the browser's device emulation is a different browser.
 - *Mail* must work: the alerts, the "This wasn't me" link and the summary are
   emails (development: the dev outbox). An email the mail server refuses is

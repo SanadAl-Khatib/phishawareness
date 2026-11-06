@@ -16,8 +16,10 @@ the partial one-active-session index):
 * session_networks - the networks (/24, /48) a running session was asked
   about or confirmed on with a code, and the wrong codes typed from each.
   Deleted with the session.
-* ix_audit_log_session_id - a person's Security page and the cleanup look
-  audit rows up by session.
+* ix_audit_log_session_id - the super administrator's visit note looks audit
+  rows up by session (oversight._noted_before: whether this sign-in already
+  noted opening an organisation - asked once per sign-in, organisation and
+  process).
 
 On Postgres every lock is waited for 5 s at most (the audit log's index
 blocks its writes while it is built): rerun the upgrade if it gives up.
