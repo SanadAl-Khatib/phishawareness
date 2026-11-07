@@ -545,7 +545,13 @@ endpoints actively reject credential-shaped fields.
   service token or one it cannot read - another `PORTAL_ENCRYPTION_KEY` -, a
   busy database) about once a day - counted per process, in memory; so does
   each app's upkeep for a step that fails for anything but a busy database
-  (the rest of the run goes on). (11) Wrong
+  (the rest of the run goes on). Each kind of failure is counted on its own
+  (PhishAwareness's by its kind and status; the database's by SQLite's error
+  name), so a new one is logged at once; at the portal a database error is
+  "busy" only when SQLite says so (SQLITE_BUSY, SQLITE_LOCKED) - any other
+  (a read-only database, a full disk) is logged by that name, never with its
+  text (the SQL and its parameters). The backend logs a sign-in forwarded by
+  a portal whose token it cannot prove (the organisation named and why). (11) Wrong
   passwords are held
   in memory until the next upkeep run: a process that stops loses up to five
   minutes of counts; for an existing employee account the note costs a

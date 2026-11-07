@@ -389,7 +389,9 @@ the audit log, the two-step tables or accounts). `PORTAL_UPKEEP` turns it
 off (`0`, `false`, `no`, `off`) - only for the tests. Its repeating failures
 (PhishAwareness away or refusing an alert, no service token or one it cannot
 read - another `PORTAL_ENCRYPTION_KEY` -, a busy database, a step that fails)
-are logged about once a day; a step that fails does not stop the others. The device cookie `portal_device` (`__Host-` in production)
+are logged about once a day, each kind on its own (a new one at once); a
+database error other than SQLite's busy or locked - a read-only database, a
+full disk - is logged by SQLite's name for it; a step that fails does not stop the others. The device cookie `portal_device` (`__Host-` in production)
 serves both kinds of sign-in and stays at sign-out. Behind a reverse proxy,
 set `FORWARDED_ALLOW_IPS` to the proxy's address, or every employee comes
 from the proxy's network. A request with no usable address goes on as from a

@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import logging
 import os
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from typing import NoReturn, Optional
@@ -46,6 +47,8 @@ from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 from app.timeutil import as_utc
+
+log = logging.getLogger(__name__)
 
 _PBKDF2_ROUNDS = 200_000
 
@@ -192,7 +195,11 @@ def portal_forwarded(headers, db: Session) -> tuple[str, str | None, str] | None
     caller's own count: only a request carrying the organisation's own portal
     service token may name them (anyone can call /verify), with a real IP
     address. The token is compared as bytes (any header value, non-ASCII
-    included, is simply no match)."""
+    included, is simply no match). A forwarding dropped for its token is
+    logged (review SF3): the portal's stale token - rotated in the console
+    before the portal's Settings, or none left - which N124 makes a sign-in
+    with no network; the organisation it named and why, never a token or the
+    address it forwarded."""
     claim = forwarded_claim(headers)
     if claim is None:
         return None
@@ -200,6 +207,10 @@ def portal_forwarded(headers, db: Session) -> tuple[str, str | None, str] | None
     stored = portal_service_token(db, tenant_id)
     if not stored or not hmac.compare_digest(token.encode("utf-8", "surrogateescape"),
                                              stored.encode("utf-8")):
+        log.warning("a sign-in forwarded by a portal for the organisation %r was not proved: %s - the "
+                    "caller's own address is recorded, with no network", tenant_id[:64],
+                    "its token is not the organisation's portal service token" if stored
+                    else "there is no portal service token for that organisation (or no such organisation)")
         return None
     return ip, ua, tenant_id
 

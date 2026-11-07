@@ -87,11 +87,13 @@ _log_lock = threading.Lock()
 _failures: dict[str, list] = {}        # what failed -> [when it was last logged, how many since]
 
 
-def _failed(what: str, now: datetime, message: str, *args, error: Exception | None = None) -> None:
+def _failed(what: str, now: datetime, message: str, *args, error: Exception | None = None,
+            level: int | None = None) -> None:
     """Log a failure that would otherwise be logged at every run: the same
     one (`what`) at most once a FAILURE_LOG_EVERY, with how many such failures
     were left out since its last line. With an `error`: as an error, with its
-    traceback (a step of the run that raised it - review PY3)."""
+    traceback (a step of the run that raised it - review PY3); `level` says
+    another (a database error, without its text - review SF3)."""
     with _log_lock:
         seen = _failures.get(what)
         if seen is not None and now - seen[0] < FAILURE_LOG_EVERY:
@@ -101,13 +103,32 @@ def _failed(what: str, now: datetime, message: str, *args, error: Exception | No
         _failures[what] = [now, 0]
     if left_out:
         message, args = message + " - %d more such failures since the last such line", (*args, left_out)
-    log.log(logging.WARNING if error is None else logging.ERROR, message, *args, exc_info=error)
+    log.log(level or (logging.WARNING if error is None else logging.ERROR), message, *args, exc_info=error)
 
 
 def _worked(what: str) -> None:
-    """`what` works again: its next failure is news at once."""
+    """`what` works again: its next failure is news at once - of every kind
+    kept under it (`what:...` - review SF3)."""
     with _log_lock:
-        _failures.pop(what, None)
+        for key in [key for key in _failures if key == what or key.startswith(what + ":")]:
+            del _failures[key]
+
+
+BUSY = ("SQLITE_BUSY", "SQLITE_LOCKED")  # SQLite's names (and extended ones) for a database held elsewhere
+
+
+def _database(exc: Exception) -> tuple[bool, str]:
+    """(is it busy, its name for the log) - a database error as SQLAlchemy
+    raises it (review SF3). Busy only when SQLite says so: SQLITE_BUSY or
+    SQLITE_LOCKED, or one of their extended codes - the next run tries again.
+    Any other SQLite error (a read-only database, a full disk) is named as
+    SQLite names it: the name holds no SQL or parameters, the error's text
+    does. Without SQLite's name (another driver): an OperationalError is busy,
+    as before, and is named by its type."""
+    name = getattr(getattr(exc, "orig", None), "sqlite_errorname", None)
+    if name:
+        return name.startswith(BUSY), name
+    return isinstance(exc, OperationalError), type(exc).__name__
 
 
 def clear() -> None:
@@ -137,10 +158,11 @@ def tell_administrators(now: datetime | None = None) -> int:
     try:
         conn, claimed, stuck = _claim(now)
     except SQLAlchemyError as exc:
-        _failed("busy", now, "administrators' alerts: the database is busy (%s) - the next run tries again",
-                type(exc).__name__)
+        busy, name = _database(exc)              # kept by its name: another one is news at once
+        _failed("database:" + name, now, "administrators' alerts: the database %s (%s) - the next run tries "
+                "again", "is busy" if busy else "failed", name)
         return 0
-    _worked("busy")
+    _worked("database")
     if conn is not None and conn.token and conn.tenant_id:
         _worked("no_token")
     elif stuck:
@@ -151,8 +173,9 @@ def tell_administrators(now: datetime | None = None) -> int:
         try:
             pa.security_alert(conn, kind=kind, email=email, browser=family, network=network, at=at)
         except pa.PAError as exc:
-            if exc.status != REFUSED:
-                _failed("unreachable", now, "administrators' alerts: PhishAwareness could not be told (%s) - "
+            if exc.status != REFUSED:            # kept by its kind and status: another one is news at once
+                _failed(f"unreachable:{exc.kind}:{exc.status}", now, "administrators' alerts: PhishAwareness "
+                                                                     "could not be told (%s) - "
                                             "they are tried again in a few minutes", pa.describe(exc))
                 break
             if exc.code != NOT_ON_ROSTER:        # this one waits - were the run to stop, the oldest refused
@@ -229,8 +252,11 @@ def deliver(now: datetime) -> int:
         try:
             sent += _deliver_to(user_id, ids, now)
         except OperationalError as exc:
+            busy, name = _database(exc)
+            if not busy:                     # not this employee's: the step's line says it (review SF3)
+                raise
             log.warning("upkeep: a delayed sign-in email waits for the next run - the database was busy (%s)",
-                        type(exc).__name__)
+                        name)
     return sent
 
 
@@ -344,11 +370,18 @@ def _step(what: str, busy: str, run, now: datetime):
     on either way (review PY3). A busy database (OperationalError) passes:
     logged as `busy` - the next run tries again. Anything else would come back
     at every run: logged with its traceback within N85's once-a-day rule, under
-    the step's name."""
+    the step's name - another database error (a read-only database, a full
+    disk) as an error naming it, without its text or traceback, which hold the
+    SQL and its parameters (review SF3)."""
     try:
         done = run(now)
     except OperationalError as exc:
-        log.warning("upkeep: " + busy, type(exc).__name__)
+        held, name = _database(exc)
+        if held:
+            log.warning("upkeep: " + busy, name)
+        else:
+            _failed(f"{what}:{name}", now, "upkeep: %s failed (%s) - the next run tries again", what, name,
+                    level=logging.ERROR)
         return None
     except Exception as exc:       # deliberate: one step's failure must not skip the rest of the run
         _failed(what, now, "upkeep: %s failed (%s) - the next run tries again", what, type(exc).__name__,
