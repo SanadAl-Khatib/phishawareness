@@ -17,7 +17,11 @@ their own account only.
   reset link goes to the account's address at once, every device is forgotten
   and the unused recovery codes are cancelled - the authenticator app stays (a
   reset of it too would let a mailbox alone take the account). High risk: the
-  person and their administrators are told; on the record.
+  person and their administrators are told; on the record. The link is sent
+  in the request, after the commit (FX27, N128): the answer says whether it
+  went (`link`: "sent" / "not_sent"); the report stands either way, and a
+  link not sent is on the administrators' "To review" list
+  (`wasnt_me_mail_failed`) and in the log.
 No code is asked (N11): these only take access away - and an owner whose
 phone was stolen may have none.
 """
@@ -38,9 +42,11 @@ from app.api.security import (
 )
 from app.db import models as m
 from app.db.base import get_db
-from app.mail import templates
+from app.logging_config import get_logger
+from app.mail import mailer, templates
 
 router = APIRouter(prefix="/api/v1/security", tags=["security"])
+log = get_logger(__name__)
 
 LIST_MAX = 100
 WASNT_ME = "wasnt_me"                    # who made the reset link (AccountLink.created_by)
@@ -125,12 +131,15 @@ def forget_device(device_id: str, user: CurrentUser = Depends(get_current_user),
     return {"status": "forgotten"}
 
 
-@router.post("/wasnt-me", response_model=s.SecurityDone, responses=s.refusals(401, 503))
+@router.post("/wasnt-me", response_model=s.WasntMeDone, responses=s.refusals(401, 503))
 def wasnt_me(request: Request, response: Response, user: CurrentUser = Depends(get_current_user),
              db: Session = Depends(get_db)):
     """A sign-in to this account wasn't its owner: take every way in away,
     and send the owner a link to choose a new password."""
     now = sessions._now()
+    this = user.session
+    where = {"session_id": this.id, "family": this.ua_family, "network": this.ip_prefix}
+    app = m.SessionApp(this.app)
     with two_step.short_wait(db):
         ended = sessions.revoke_all(db, user.id, sessions.REPORTED, now=now)     # the person's lock first
         account = db.get(m.User, user.id)
@@ -145,9 +154,29 @@ def wasnt_me(request: Request, response: Response, user: CurrentUser = Depends(g
         _audit(db, user, "wasnt_me", {"sessions_ended": ended, "devices_forgotten": forgotten,
                                       "recovery_codes_cancelled": cancelled})
     db.commit()
-    two_step.notify(templates.password_reset(account.email, link=links.url(token),
-                                             expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
-                                             set_aside=True),        # not "the password stays" (D1)
-                    *notices)
+    link = _send_link(db, templates.password_reset(account.email, link=links.url(token),
+                                                   expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
+                                                   set_aside=True),   # not "the password stays" (D1)
+                      user.id, app, where)
+    two_step.notify(*notices)
     clear_session_cookies(request, response)
-    return {"status": "reported"}
+    return {"status": "reported", "link": link}
+
+
+def _send_link(db: Session, mail: mailer.Mail, user_id: str, app: m.SessionApp, where: dict) -> str:
+    """Send the reset link now (the report is committed and stands either
+    way): "sent", or "not_sent" - logged and on the "To review" list."""
+    try:
+        mailer.send(mail)
+        return "sent"
+    except Exception as exc:     # deliberate: whatever broke, the report stands - the answer says so
+        log.error("This wasn't me: the reset link was not sent (user %s) - %s: %s", user_id,
+                  type(exc).__name__, exc)
+    try:
+        sign_in_watch.wasnt_me_mail_failed(db, user_id, app, **where)
+        db.commit()
+    except Exception:            # deliberate: the answer still says not_sent; the log has both
+        db.rollback()
+        log.exception("This wasn't me: the reset link was not sent (user %s), and its entry for "
+                      "the administrators could not be written", user_id)
+    return "not_sent"

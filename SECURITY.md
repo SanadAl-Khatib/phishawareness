@@ -280,7 +280,9 @@ endpoints actively reject credential-shaped fields.
   passwords - the newest 100 of each. **This wasn't me** (behind a dialog that
   says what happens) ends every sign-in of the account (`reported`), stops the
   password (the `!reset-by-owner` marker - every sign-in still costs one
-  password hash) and emails a one-hour link to choose a new one, cancels the
+  password hash) and emails a one-hour link to choose a new one (sent at once:
+  the answer says whether it went; one not sent is on the administrators' list
+  as `wasnt_me_mail_failed`, and the report stands - FX27), cancels the
   unused recovery codes, forgets every device and tells the administrators;
   the networks of the sign-ins before it count as new again (a session used
   from one asks for the code, the next sign-in from one is told - review S1),

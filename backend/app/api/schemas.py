@@ -894,6 +894,11 @@ class SecurityDone(BaseModel):
     status: Literal["ended", "forgotten", "reported"]
 
 
+class WasntMeDone(SecurityDone):
+    """"This wasn't me" was done - and whether its reset link went (FX27, N128)."""
+    link: Literal["sent", "not_sent"]
+
+
 # --- the administrators' "To review" list (Phase 7a, N20; api/routes_review.py) ----------
 class ReviewEntry(BaseModel):
     """Something the sign-in watch noticed about an account the administrator

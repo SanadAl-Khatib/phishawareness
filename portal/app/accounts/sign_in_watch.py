@@ -82,6 +82,7 @@ WASNT_ME_KIND = "wasnt_me"               # the employee said a sign-in wasn't th
 WRONG_PASSWORD_KIND = "wrong_password"   # wrong passwords typed for the account, per minute (Q5)
 UNFINISHED_KIND = "unfinished"           # the password was right, the second step still to come - told later
 HEAVY_GUESSING_KIND = "heavy_guessing"   # many wrong passwords on the account in an hour - listed (Q5)
+WASNT_ME_MAIL_FAILED_KIND = "wasnt_me_mail_failed"   # "This wasn't me": its reset link not sent - listed
 # what the organisation's administrators hear of too, through PhishAwareness (Q2) -
 # exactly the kinds its alert endpoint takes (N12; a test reads them from its source)
 HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, NETWORK_CODES_KIND, WASNT_ME_KIND})
@@ -336,6 +337,17 @@ def wasnt_me(db: Session, user: m.PortalUser, session: m.PortalSession) -> list[
                  now=_now(), mailed=True, listed=True)
     facts = [*_where(family, network), _WASNT_ME_DONE, _WASNT_ME_APP]
     return [_notice(row, user.email, WASNT_ME, facts)]
+
+
+def wasnt_me_mail_failed(db: Session, user_id: str, *, session_id: str, family: str | None,
+                         network: str | None) -> None:
+    """The reset link of "This wasn't me" could not be sent (FX27, N128): the
+    account waits for a new password its employee has no link to choose. On the
+    administrators' list, so they see it (the employee's "Forgot password?"
+    sends a new link); not mailed - the mail has just failed - and not high
+    risk (no outbox entry): the report itself is."""
+    _event(db, user_id, WASNT_ME_MAIL_FAILED_KIND, session_id=session_id, family=family,
+           network=network, now=_now(), listed=True)
 
 
 # --- what is told later: a sign-in that stopped part-way (N7, N19) -------------------

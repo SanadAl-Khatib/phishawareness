@@ -360,7 +360,9 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   (End), the devices of 90 days (Forget), the sign-ins and why each ended,
   what was noticed and the wrong passwords per minute. **This wasn't me**
   ends every sign-in, stops the password (a one-hour link to choose a new one
-  is emailed), cancels the unused recovery codes, forgets every device and
+  is emailed at once; one not sent puts the account on the administrators'
+  Activity list as `wasnt_me_mail_failed` - "Forgot password?" sends
+  another), cancels the unused recovery codes, forgets every device and
   tells the administrators; the networks of the sign-ins before it count as
   new again (a session used from one asks for the code); the authenticator
   app stays.

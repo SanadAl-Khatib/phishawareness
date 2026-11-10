@@ -82,7 +82,7 @@ def test_it_takes_every_way_in_away(ann, clock):
     assert browser.post(CODE, headers=w.step_headers(step), json={"code": codes[0]}).status_code == 200
     password_step(_browser(ip=CAFE), ANN)                        # someone's half sign-in, live
     r = _press(browser)
-    assert (r.status_code, r.json()) == (200, {"status": "reported"})
+    assert (r.status_code, r.json()) == (200, {"status": "reported", "link": "sent"})
     assert f"{security.EMPLOYEE_SESSION_COOKIE}=" in r.headers.get("set-cookie", "")     # cleared
     assert [s for s in _sessions(ann) if s.revoked_at is None] == []
     assert sum(s.revoked_reason == "reported" for s in _sessions(ann)) == 2     # this one + the half one
@@ -214,3 +214,56 @@ def test_another_employee_is_not_touched(fake_pa, ann):
     assert _resets("bob@acme.test") == []
     with dbm.SessionLocal() as db:
         assert db.query(m.PortalDevice).filter_by(user_id=bob).count() == 1          # his device stays
+
+
+# --- the reset link cannot be sent (review SF2, FX27; N128) -----------------------------------
+def test_a_sent_link_says_so(ann):
+    browser = _browser()
+    _sign_in(browser)
+    r = _press(browser)
+    assert (r.status_code, r.json()) == (200, {"status": "reported", "link": "sent"})
+    assert len(_resets()) == 1
+    assert _events(ann, "wasnt_me_mail_failed") == []
+
+
+def test_a_link_that_cannot_be_sent_leaves_the_report_standing(ann, monkeypatch, caplog):
+    browser = _browser(ua=CHROME)
+    _sign_in(browser)
+
+    def save(msg):                                               # the mail transport fails: a full disk
+        raise OSError("No space left on device")
+    monkeypatch.setattr(outbox, "save", save)
+    r = _press(browser)
+    assert (r.status_code, r.json()) == (200, {"status": "reported", "link": "not_sent"})
+    assert mailer.wait_until_sent(10)
+    assert [s for s in _sessions(ann) if s.revoked_at is None] == []            # the report stands
+    assert _user(ann).password_hash == security.RESET_BY_OWNER
+    with dbm.SessionLocal() as db:
+        assert db.query(m.PortalDevice).filter_by(user_id=ann).count() == 0
+        assert db.query(m.PortalAuditLog).filter_by(subject_id=ann, action="wasnt_me").count() == 1
+    [event] = _events(ann, "wasnt_me_mail_failed")                 # on the administrators' list
+    assert event.listed_at is not None and event.notified_at is None and event.admins_after is None
+    assert (event.ua_family, event.ip_prefix) == ("Chrome on Windows", HOME_NET)
+    assert event.session_id == [s.id for s in _sessions(ann) if s.revoked_reason == "reported"][0]
+    assert any("reset link" in rec.getMessage() and "not sent" in rec.getMessage() for rec in caplog.records)
+
+
+def test_the_answer_says_not_sent_even_when_its_entry_cannot_be_written(ann, monkeypatch, caplog):
+    """The database refuses the entry too: the answer still says the link was not
+    sent (never a 500 after the report was committed), the log says both."""
+    browser = _browser()
+    _sign_in(browser)
+    monkeypatch.setattr(outbox, "save", lambda msg: (_ for _ in ()).throw(OSError("No space left on device")))
+    commit = Session.commit
+
+    def full_disk(self):
+        if any(isinstance(row, m.PortalSignInEvent) and row.kind == "wasnt_me_mail_failed"
+               for row in self.new):
+            raise OperationalError("COMMIT", {}, Exception("database or disk is full"))
+        return commit(self)
+    monkeypatch.setattr(Session, "commit", full_disk)
+    r = _press(browser)
+    assert (r.status_code, r.json()) == (200, {"status": "reported", "link": "not_sent"})
+    assert _events(ann, "wasnt_me_mail_failed") == []
+    assert _user(ann).password_hash == security.RESET_BY_OWNER                 # the report stands
+    assert any("could not be written" in rec.getMessage() for rec in caplog.records)

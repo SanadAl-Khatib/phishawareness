@@ -647,6 +647,7 @@ class SignInEventKind(str, enum.Enum):
     network_paused = "network_paused"  # a session was asked for the code on a new network (N19)
     wrong_password = "wrong_password"  # wrong passwords for the account in one minute - `count` (Q5)
     heavy_guessing = "heavy_guessing"  # wrong_passwords.HEAVY of them within an hour (Q5) - listed
+    wasnt_me_mail_failed = "wasnt_me_mail_failed"   # "This wasn't me": its reset link not sent - listed
 
 
 # the job's queue of emails still to send, and the administrators' "To review" list

@@ -280,7 +280,7 @@ def test_this_wasnt_me_ends_everything_and_sends_a_reset_link(tid, clock):
         s.query(m.RecoveryCode).filter_by(user_id=victim["id"]).first().used_at = clock[0]
         s.commit()
     r = _post(browser, f"{S}/wasnt-me")
-    assert (r.status_code, r.json()) == (200, {"status": "reported"})
+    assert (r.status_code, r.json()) == (200, {"status": "reported", "link": "sent"})
     cookies = _set_cookies(r)
     assert "max-age=0" in cookies["pa_session"] and "max-age=0" in cookies["pa_csrf"]
     with base.SessionLocal() as s:

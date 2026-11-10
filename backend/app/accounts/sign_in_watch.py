@@ -324,6 +324,17 @@ def wasnt_me(db: Session, user, session: m.AuthSession) -> list[mailer.Mail]:
     return [_notice(row, user.email, WASNT_ME, facts), *_alert_admins(db, user, WASNT_ME_ADMIN, facts)]
 
 
+def wasnt_me_mail_failed(db: Session, user_id: str, app: m.SessionApp, *, session_id: str,
+                         family: str | None, network: str | None) -> None:
+    """The reset link of "This wasn't me" could not be sent (FX27, N128): the
+    account waits for a new password its owner has no link to choose. On the
+    "To review" list, so an administrator sees it (an administrator's reset,
+    or the owner's "Forgot password?", sends a new link); not mailed - the
+    mail has just failed - and not high risk: the report itself (wasnt_me) is."""
+    _event(db, user_id, app, K.wasnt_me_mail_failed, session_id=session_id, family=family,
+           network=network, now=_now(), listed=True)
+
+
 # --- what is told later: a sign-in that stopped part-way (N7, N19) -------------------
 def unfinished(db: Session, user, sign_in: m.AuthSession) -> None:
     """The password was right: `sign_in` waits for its second step. Should it

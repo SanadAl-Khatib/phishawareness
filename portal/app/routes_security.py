@@ -17,6 +17,8 @@ stolen may have none.
 """
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -25,11 +27,12 @@ from app import models as m
 from app import sessions, two_step
 from app.accounts import links, sign_in_watch
 from app.db import get_db
-from app.mail import templates
+from app.mail import mailer, templates
 from app.security import RESET_BY_OWNER, clear_session_cookies, short_wait, signed_employee
 from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/portal/security", tags=["security"])
+log = logging.getLogger(__name__)
 
 LIST_MAX = 100
 NOT_FOUND = "No such sign-in or device of yours is still there."
@@ -123,8 +126,12 @@ def wasnt_me(response: Response, signed=Depends(signed_employee), db: Session = 
     and send the owner a one-hour link to choose a new password. The
     authenticator app stays (Q3). High risk: on the administrators' list and,
     through PhishAwareness, told to them; the owner is told; on the record.
-    One transaction; mailed only after the commit."""
+    One transaction; mailed only after the commit - the reset link in the
+    request (FX27, N128): the answer says whether it went (`link`: "sent" /
+    "not_sent"); the report stands either way, and a link not sent is on the
+    administrators' list (`wasnt_me_mail_failed`) and in the log."""
     user, this = signed
+    where = {"session_id": this.id, "family": this.ua_family, "network": this.ip_prefix}
     with short_wait(db):
         ended = sessions.revoke_all(db, sessions.EMPLOYEE, user.id, sessions.REPORTED)   # the person's lock
         user.password_hash = RESET_BY_OWNER
@@ -139,8 +146,29 @@ def wasnt_me(response: Response, signed=Depends(signed_employee), db: Session = 
         two_step.record(db, user, "wasnt_me", ip=this.ip, session_id=this.id, sessions_ended=ended,
                         devices_forgotten=forgotten, recovery_codes_cancelled=cancelled)
     db.commit()
-    two_step.notify(templates.password_reset(user.email, link=links.url(token),
-                                             expires_hours=links.TTL_HOURS[m.LINK_RESET],
-                                             set_aside=True), *notices)   # not "the password stays" (D1)
+    link = _send_link(db, templates.password_reset(user.email, link=links.url(token),
+                                                   expires_hours=links.TTL_HOURS[m.LINK_RESET],
+                                                   set_aside=True),   # not "the password stays" (D1)
+                      user.id, where)
+    two_step.notify(*notices)
     clear_session_cookies(response, sessions.EMPLOYEE)
-    return {"status": "reported"}
+    return {"status": "reported", "link": link}
+
+
+def _send_link(db: Session, mail: mailer.Mail, user_id: str, where: dict) -> str:
+    """Send the reset link now (the report is committed and stands either
+    way): "sent", or "not_sent" - logged and on the administrators' list."""
+    try:
+        mailer.send(mail)
+        return "sent"
+    except Exception as exc:     # deliberate: whatever broke, the report stands - the answer says so
+        log.error("This wasn't me: the reset link was not sent (employee %s) - %s: %s", user_id,
+                  type(exc).__name__, exc)
+    try:
+        sign_in_watch.wasnt_me_mail_failed(db, user_id, **where)
+        db.commit()
+    except Exception:            # deliberate: the answer still says not_sent; the log has both
+        db.rollback()
+        log.exception("This wasn't me: the reset link was not sent (employee %s), and its entry for "
+                      "the administrators could not be written", user_id)
+    return "not_sent"
