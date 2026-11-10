@@ -45,15 +45,17 @@ def hash_value(value: str) -> str:
     return hashlib.sha256(value.encode("ascii")).hexdigest()
 
 
-def find(db: Session, user_id: str, app: m.SessionApp, value) -> m.Device | None:
+def find(db: Session, user_id: str, app: m.SessionApp, value, *, lock: bool = False) -> m.Device | None:
     """The person's device in `app` that carries this cookie - None when it
-    is no device cookie, or not one of theirs."""
+    is no device cookie, or not one of theirs. `lock`: its row FOR UPDATE
+    (remember - N133; SQLite's dialect leaves it out)."""
     value = well_formed(value)
     if value is None:
         return None
-    return db.execute(select(m.Device).where(
+    query = select(m.Device).where(
         m.Device.user_id == user_id, m.Device.app == m.SessionApp(app),
-        m.Device.cookie_hash == hash_value(value))).scalar_one_or_none()
+        m.Device.cookie_hash == hash_value(value))
+    return db.execute(query.with_for_update() if lock else query).scalar_one_or_none()
 
 
 def any_for(db: Session, user_id: str, app: m.SessionApp) -> bool:
@@ -67,10 +69,16 @@ def remember(db: Session, user_id: str, app: m.SessionApp, value: str, *, family
     """A completed sign-in from the device with this cookie: its latest
     sign-in and network; a new row the first time - (row, True). The browser
     it was first seen as stays. In the caller's transaction, under the
-    person's lock. ValueError for anything that is no device cookie."""
+    person's lock. ValueError for anything that is no device cookie.
+    The row is read FOR UPDATE (N133, review DB3): on Postgres the 90-day
+    cleanup's DELETE of a device still 90 days idle then waits for this
+    sign-in, re-checks its age and keeps it - or, had it deleted the row
+    first, this read waits, finds none and adds the device as new (forgotten
+    after 90 days, rightly) - never an UPDATE of a row gone meanwhile
+    (StaleDataError, a 500). The cleanup takes device rows only: no cycle."""
     if well_formed(value) is None:
         raise ValueError("not a device cookie")
-    row = find(db, user_id, app, value)
+    row = find(db, user_id, app, value, lock=True)
     if row is not None:
         row.last_seen_at, row.ip_prefix = now, network
         db.flush()

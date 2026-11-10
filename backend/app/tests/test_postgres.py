@@ -946,3 +946,141 @@ def test_the_upkeep_names_a_postgres_error_and_calls_it_busy_only_when_it_is(mon
         assert level == "ERROR" and f"delayed sign-in emails failed ({name})" in line
     for _, line, exc_info in heard.records:
         assert "SELECT" not in line and "UPDATE" not in line and "tenants" not in line and exc_info is None
+
+
+# --- FX33: a sign-in renewing a device the 90-day cleanup deletes at that moment ----------------------
+def _idle_device(user_id, now):
+    """A console device idle for 91 days: (its id, its cookie)."""
+    from app.accounts import devices
+    value = devices.new_value()
+    with base.SessionLocal() as s:
+        row = m.Device(user_id=user_id, app=m.SessionApp.console, cookie_hash=devices.hash_value(value),
+                       ua_family="Chrome on Windows", first_seen_at=now - timedelta(days=200),
+                       last_seen_at=now - timedelta(days=91))
+        s.add(row)
+        s.commit()
+        return row.id, value
+
+
+def _cleanup_delete(device_id, now) -> int:
+    """The 90-day cleanup's DELETE of that device, as its batch runs it (its own transaction)."""
+    from app.accounts import upkeep
+    return upkeep._delete_batch(m.Device, [device_id], m.Device.last_seen_at < now - upkeep.KEEP)
+
+
+def _device(device_id):
+    with base.SessionLocal() as s:
+        return s.get(m.Device, device_id)
+
+
+def test_a_sign_in_holding_its_device_keeps_it_from_the_cleanup_on_postgres():
+    """Review DB3's other case (FX33, N133): remember() read the device without a row lock;
+    the cleanup's DELETE - the device still 90 days idle - committed before the sign-in's
+    flush, whose UPDATE met 0 rows: StaleDataError, the sign-in answered 500. Now the
+    sign-in reads its device FOR UPDATE: the DELETE waits, re-checks the age and keeps it."""
+    import threading
+
+    from sqlalchemy import event
+
+    from app.accounts import devices
+    from app.tests.accounts import make_user
+    now = datetime.now(timezone.utc)
+    user = make_user(_org_id(), "operator")
+    device_id, value = _idle_device(user["id"], now)
+    seen = {}
+
+    def cleanup_meanwhile(session, *_args):                 # after remember's read, before its flush
+        if "worker" in seen:
+            return
+        seen["worker"] = threading.Thread(target=lambda: seen.update(deleted=_cleanup_delete(device_id, now)))
+        seen["worker"].start()
+        seen["worker"].join(1.5)
+        seen["waiting"] = seen["worker"].is_alive()
+    with base.SessionLocal() as db:
+        event.listen(db, "before_flush", cleanup_meanwhile)
+        row, new = devices.remember(db, user["id"], m.SessionApp.console, value, family="Chrome on Windows",
+                                    network="198.51.100.0/24", now=now)
+        db.commit()
+    seen["worker"].join(10)
+    assert seen["waiting"] is True                           # the DELETE waited for the sign-in's lock ...
+    assert seen["deleted"] == 0                              # ... then re-checked the age: kept
+    assert (row.id, new) == (device_id, False)
+    assert _device(device_id).last_seen_at == now
+
+
+def test_a_device_the_cleanup_holds_first_is_added_as_new_on_postgres():
+    """The other order: the cleanup's DELETE holds the row first - the sign-in's read waits,
+    finds no row and adds the device as new (idle for 90 days: forgotten, rightly)."""
+    import threading
+
+    from sqlalchemy import text
+
+    from app.accounts import devices
+    from app.tests.accounts import make_user
+    now = datetime.now(timezone.utc)
+    user = make_user(_org_id(), "operator")
+    device_id, value = _idle_device(user["id"], now)
+    done = {}
+
+    def sign_in():
+        try:
+            with base.SessionLocal() as db:
+                row, new = devices.remember(db, user["id"], m.SessionApp.console, value,
+                                            family="Chrome on Windows", network="198.51.100.0/24", now=now)
+                db.commit()
+                done["result"] = (row.id, new)
+        except Exception as exc:          # what the old code raised: StaleDataError
+            done["result"] = exc
+    with base.engine.connect() as cleanup:                   # the cleanup's DELETE, not committed yet
+        assert cleanup.execute(text("DELETE FROM devices WHERE id = :id AND last_seen_at < :cutoff"),
+                               {"id": device_id, "cutoff": now - timedelta(days=90)}).rowcount == 1
+        worker = threading.Thread(target=sign_in)
+        worker.start()
+        worker.join(1.5)
+        waiting = worker.is_alive()
+        cleanup.commit()
+    worker.join(10)
+    result = done["result"]
+    assert not isinstance(result, Exception), result
+    assert waiting is True                                   # the sign-in's read waited for the DELETE
+    assert result[0] != device_id and result[1] is True      # a new device
+    assert _device(device_id) is None and _device(result[0]).last_seen_at == now
+
+
+def _org_id():
+    return _tenant_row("fx33 organisation")
+
+
+def test_a_cleanup_that_rolls_back_leaves_the_device_to_the_sign_in_on_postgres():
+    """The cleanup's DELETE holds the row, then rolls back (its batch failed): the sign-in's
+    read waited for it and renews the device it finds - not a second row for one cookie."""
+    import threading
+
+    from sqlalchemy import text
+
+    from app.accounts import devices
+    from app.tests.accounts import make_user
+    now = datetime.now(timezone.utc)
+    user = make_user(_org_id(), "operator")
+    device_id, value = _idle_device(user["id"], now)
+    done = {}
+
+    def sign_in():
+        try:
+            with base.SessionLocal() as db:
+                row, new = devices.remember(db, user["id"], m.SessionApp.console, value,
+                                            family="Chrome on Windows", network="198.51.100.0/24", now=now)
+                db.commit()
+                done["result"] = (row.id, new)
+        except Exception as exc:          # a second row for the cookie: IntegrityError
+            done["result"] = exc
+    with base.engine.connect() as cleanup:
+        assert cleanup.execute(text("DELETE FROM devices WHERE id = :id"), {"id": device_id}).rowcount == 1
+        worker = threading.Thread(target=sign_in)
+        worker.start()
+        worker.join(1.5)
+        waiting = worker.is_alive()
+        cleanup.rollback()
+    worker.join(10)
+    assert done["result"] == (device_id, False) and waiting is True
+    assert _device(device_id).last_seen_at == now
