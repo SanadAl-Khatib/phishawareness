@@ -72,6 +72,7 @@ DIFFERENT_BROWSER_ADMIN = "A sign-in was used from another browser and was ended
 HIGH_RISK = frozenset({K.copied_device, K.code_lock, K.different_browser, K.network_code_failed, K.wasnt_me})
 DELAY = timedelta(minutes=15)            # a sign-in that stopped part-way: told this long after (N7)
 DELAYED_EVERY = timedelta(hours=1)       # at most one such email per person
+DELAYED_GIVE_UP = timedelta(days=1)      # refused when its event is this old: given up, still listed (N131)
 DELAYED_KINDS = (K.unfinished, K.bad_code, K.network_paused)
 LISTED_WHEN_TOLD = (K.unfinished, K.bad_code)           # the password was right (N20) - on the list
 _TOLD_OR_DONE = (sessions.COMPLETED, sessions.TOO_MANY_CODES, sessions.ENDED_BY_OWNER, sessions.REPORTED)

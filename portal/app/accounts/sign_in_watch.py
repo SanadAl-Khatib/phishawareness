@@ -87,6 +87,7 @@ HEAVY_GUESSING_KIND = "heavy_guessing"   # many wrong passwords on the account i
 HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, NETWORK_CODES_KIND, WASNT_ME_KIND})
 DELAY = timedelta(minutes=15)            # a sign-in that stopped part-way: told this long after (N7)
 DELAYED_EVERY = timedelta(hours=1)       # at most one such email per employee
+DELAYED_GIVE_UP = timedelta(days=1)      # refused when its event is this old: given up, still listed (N131)
 DELAYED_KINDS = (UNFINISHED_KIND, NETWORK_PAUSED_KIND)
 LISTED_WHEN_TOLD = (UNFINISHED_KIND,)    # the password was right (N20) - on the administrators' list
 LINES_MAX = 10                           # such sign-ins listed in one email - then how many more (N123)

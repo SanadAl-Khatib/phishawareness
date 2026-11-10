@@ -181,9 +181,11 @@ links - open the console).
   networks, and the browser's device emulation is a different browser.
 - *Mail* must work: the alerts, the "This wasn't me" link and the summary are
   emails (development: the dev outbox). An email the mail server refuses is
-  tried again - a delayed email at the next run, the summary's entries in the
-  next day's summary (unless another administrator got them) - and the log
-  names the sign-in events that wait.
+  tried again - a delayed email as long after as it has waited (5 minutes at
+  first, at most an hour; given up, with an error line, once its sign-in is a
+  day old - it stays on "To review" where its kind is listed), the summary's
+  entries in the next day's summary (unless another administrator got them) -
+  and the log names the sign-in events that wait.
 
 ## CSV export
 

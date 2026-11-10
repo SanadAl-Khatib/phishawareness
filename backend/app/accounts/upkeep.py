@@ -29,8 +29,9 @@ from starting (the tests turn it off).
 * Their emails are sent here, in this thread, once the claim is committed - an
   email counts as told only once it is sent (N127): one the mail server
   refuses (or none set up) puts its claim back - a delayed email is due again
-  at the next run, a summary's entries none of their administrators got go
-  in the next summary.
+  as long after as it has waited (5 minutes to an hour), and given up once its
+  event is a day old (N131); a summary's entries none of their administrators
+  got go in the next summary.
 * Each step stands on its own (review PY3): a busy database is logged and the
   next run tries again; anything else a step raises is logged with its
   traceback - at most once a FAILURE_LOG_EVERY, as it would come back at every
@@ -166,15 +167,37 @@ def _deliver_to(user_id: str, ids: list[str], now: datetime) -> int:
                 if row.kind in sign_in_watch.LISTED_WHEN_TOLD:
                     row.listed_at = now
             mail = sign_in_watch.stopped_notice(user.email, news)
-        told = [row.id for row in news]
+        told = [(row.id, as_utc(row.created_at)) for row in news]
         db.commit()                          # the claim first: nothing is held while the mail server is asked
     if mail is None:
         return 0
-    if not _sent(mail):                      # told only once sent (N127): due again at the next run
-        _put_back(told, "they are due again at the next run",
-                  notified_at=None, listed_at=None, notify_after=now + EVERY)
+    if not _sent(mail):                      # told only once sent (N127): due again later, or given up (N131)
+        _not_sent(told, now)
         return 0
     return 1
+
+
+def _not_sent(events: list[tuple[str, datetime]], now: datetime) -> None:
+    """The delayed email of `events` (id, created_at) was not sent (N131).
+    Each waits as long as it has already waited since it first came due - at
+    least one run, at most DELAYED_EVERY: a short mail outage is retried within
+    minutes, a lasting one once an hour. One a DELAYED_GIVE_UP old is given
+    up: never due again and not told, but listed where the claim listed it -
+    the owner could not be told, the "To review" list is what is left."""
+    again: dict[datetime, list[str]] = {}
+    given_up = []
+    for event_id, created in events:
+        if now - created >= sign_in_watch.DELAYED_GIVE_UP:
+            given_up.append(event_id)
+            continue
+        waited = now - (created + sign_in_watch.DELAY)
+        again.setdefault(now + min(max(waited, EVERY), sign_in_watch.DELAYED_EVERY), []).append(event_id)
+    for when, ids in sorted(again.items()):
+        _put_back(ids, f"they are due again at {when:%Y-%m-%d %H:%M} UTC",
+                  notified_at=None, listed_at=None, notify_after=when)
+    if given_up:
+        _put_back(given_up, "given up - their email was refused a day after them; those of a listed kind "
+                  'stay on the "To review" list', given_up=True, notified_at=None, notify_after=None)
 
 
 # --- the administrators' daily summary ---------------------------------------------------
@@ -236,10 +259,11 @@ def _sent(mail) -> bool:
     return True
 
 
-def _put_back(ids: list[str], then: str, **values) -> None:
+def _put_back(ids: list[str], then: str, *, given_up: bool = False, **values) -> None:
     """The email of the sign-in events `ids` was not sent: their claim is put
-    back (`values`) in a short write of its own, after the send. Should that
-    write fail too, they stay as claimed - the log names them."""
+    back (`values`) in a short write of its own, after the send - logged as
+    an error when they are `given_up` (N131). Should that write fail too, they
+    stay as claimed - the log names them."""
     e = m.SignInEvent
     try:
         with base.SessionLocal() as db:
@@ -250,7 +274,8 @@ def _put_back(ids: list[str], then: str, **values) -> None:
         log.error("upkeep: sign-in events %s stay as claimed though their email was not sent - putting them "
                   "back failed (%s)", ", ".join(ids), _database(exc)[1])
         return
-    log.warning("upkeep: sign-in events %s were not told - %s", ", ".join(ids), then)
+    said = log.error if given_up else log.warning
+    said("upkeep: sign-in events %s were not told - %s", ", ".join(ids), then)
 
 
 # --- a step that fails: logged about once a day (the portal's N85 rule, review PY3) -----------

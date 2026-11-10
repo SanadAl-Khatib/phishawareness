@@ -4,8 +4,8 @@ test_notice_not_delivered.py).
 
 * The delayed emails (upkeep.deliver) go in the upkeep thread, after their claim is
   committed. Should the mail server refuse one (or none be set up), the claim is taken back
-  in a short write of its own: the events are not told, not listed, and due again at the
-  next run; the log names them.
+  in a short write of its own: the events are not told, not listed, and due again later
+  (N131 - test_delayed_email_backs_off.py); the log names them.
 * The administrators' daily summary (upkeep.summarise): an entry none of whose
   administrators could be emailed goes in the next summary; an entry one of them got stays
   summarised - the others are not sent it again - and the refused one is logged.
@@ -134,8 +134,9 @@ def _unfinished(user) -> m.SignInEvent:
 @pytest.mark.parametrize("failure", ["refused", "not_configured"])
 def test_a_delayed_email_not_sent_is_due_again_at_the_next_run(tid, clock, relay, said, monkeypatch, failure):
     """Review SF1: the mail server refuses the delayed email (or none is set up): its event
-    is not told, not listed, and due again at the next run, where it goes (before: marked as
-    told and listed for good - and the person's next such email held back an hour)."""
+    is not told, not listed, and due again soon, where it goes (before: marked as told and
+    listed for good - and the person's next such email held back an hour). Due again as long
+    after as it had waited since it came due (N131, FX32): here 6 minutes."""
     user = make_user(tid, "operator")
     _stopped_part_way(user)
     clock[0] += timedelta(minutes=21)
@@ -145,15 +146,16 @@ def test_a_delayed_email_not_sent_is_due_again_at_the_next_run(tid, clock, relay
     sent = upkeep.deliver(clock[0])
     assert mailer.wait_until_sent()                      # (before FX26 it went through the queue)
     row = _unfinished(user)
-    assert (row.notified_at, row.listed_at, row.notify_after) == (None, None, clock[0] + upkeep.EVERY)
+    again = clock[0] + timedelta(minutes=6)               # created 21 minutes ago: due since 6 (N131)
+    assert (row.notified_at, row.listed_at, row.notify_after) == (None, None, again)
     assert sent == 0 and row.id in said.text
     relay.refuses = lambda to: False
     monkeypatch.setattr(settings, "SMTP_HOST", "127.0.0.1")
     monkeypatch.setattr(settings, "ENV", "development")
-    assert upkeep.deliver(clock[0] + upkeep.EVERY) == 1
+    assert upkeep.deliver(again) == 1
     assert [(to, subject) for to, subject, _ in relay.taken] == [(user["email"], STOPPED)]
     row = _unfinished(user)
-    assert row.notified_at == clock[0] + upkeep.EVERY == row.listed_at
+    assert row.notified_at == again == row.listed_at
 
 
 def test_the_database_is_free_while_the_delayed_email_goes(tid, clock, relay, fresh_db):

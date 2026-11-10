@@ -381,7 +381,9 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
 
 **Running it (ops notes).** The portal's upkeep thread (every 5 minutes,
 started once the database is ready) sends the delayed emails (one the mail
-server refuses is due again at the next run - the log names its events), delivers the
+server refuses is due again as long after as it has waited, 5 minutes to an hour, and
+given up once its sign-in is a day old - an unfinished sign-in stays on the Activity
+list; the log names its events), delivers the
 outbox, writes the wrong-password counts and, once a day, deletes in batches
 of 500 what is older than 90 days (sign-in events, devices, ended sessions
 of both kinds with their networks, used / revoked / expired links - never

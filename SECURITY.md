@@ -577,9 +577,13 @@ endpoints actively reject credential-shaped fields.
   (17) The upkeep
   job sends its emails in its own thread and an employee's alert is mailed
   before PhishAwareness answers the portal: a mail server that does not
-  answer makes them wait its timeouts (20 s per step), and a recipient it
-  refuses for good is tried again at every run until a completed sign-in
-  makes the delayed email old news or the 90-day cleanup removes it. A
+  answer makes them wait its timeouts (20 s per step). A delayed email it
+  refuses (or none set up) is tried again as long after as its events have
+  waited since they came due - at least 5 minutes, at most an hour; once an
+  event is a day old a refused send gives it up (N131): never sent, not
+  counted as told, one error line names it - a sign-in that stopped after the
+  right password stays on the administrators' review list, a session paused on
+  a new network is then on record only. A
   summary's entries another administrator got are not sent again to the one
   whose mail was refused (the log names them; the entries stay on the list).
   (18) The portal sets aside its administrator's sign-ins made before their

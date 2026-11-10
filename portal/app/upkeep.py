@@ -31,7 +31,8 @@ the next step. A failed run is logged and the next one comes.
   for the next one and is told with it. A busy database: the next run. The
   email is sent here, once the claim is committed - told only once it is sent
   (N127): one the mail server refuses (or none set up) puts its claim back,
-  and the events are due again at the next run.
+  and the events are due again as long after as they have waited (5 minutes
+  to an hour) - given up once a day old, an unfinished one still listed (N131).
 * The 90-day cleanup (cleanup), once every CLEANUP_EVERY - the first
   FIRST_CLEANUP after the start: the employees' sign-in events and devices
   older than KEEP, sessions of both kinds that ended more than KEEP ago (their
@@ -292,36 +293,58 @@ def _deliver_to(user_id: str, ids: list[str], now: datetime) -> int:
                 if row.kind in sign_in_watch.LISTED_WHEN_TOLD:
                     row.listed_at = now
             mail = sign_in_watch.stopped_notice(user.email, news)
-        told = [row.id for row in news]
+        told = [(row.id, as_utc(row.created_at)) for row in news]
         db.commit()                          # the claim first: nothing held while the mail server is asked
     if mail is None:
         return 0
     try:
         mailer.send(mail)                    # here, not queued: told only once it is sent (N127)
-    except Exception as exc:                 # deliberate: whatever stopped it, they are due again
-        _put_back(told, now, exc)
+    except Exception as exc:                 # deliberate: whatever stopped it, due again later or given up
+        _not_sent(told, now, exc)
         return 0
     return 1
 
 
-def _put_back(ids: list[str], now: datetime, exc: Exception) -> None:
+def _not_sent(events: list[tuple[str, datetime]], now: datetime, exc: Exception) -> None:
+    """The delayed email of `events` (id, created_at) was not sent (N131).
+    Each waits as long as it has already waited since it first came due - at
+    least one run, at most DELAYED_EVERY: a short mail outage is retried within
+    minutes, a lasting one once an hour. One a DELAYED_GIVE_UP old is given
+    up: never due again and not told, but listed where the claim listed it -
+    the employee could not be told, the administrators' list is what is left."""
+    again: dict[datetime, list[str]] = {}
+    given_up = []
+    for event_id, created in events:
+        if now - created >= sign_in_watch.DELAYED_GIVE_UP:
+            given_up.append(event_id)
+            continue
+        waited = now - (created + sign_in_watch.DELAY)
+        again.setdefault(now + min(max(waited, EVERY), sign_in_watch.DELAYED_EVERY), []).append(event_id)
+    for when, ids in sorted(again.items()):
+        _put_back(ids, exc, f"they are due again at {when:%Y-%m-%d %H:%M} UTC",
+                  notified_at=None, listed_at=None, notify_after=when)
+    if given_up:
+        _put_back(given_up, exc, "given up - their email was refused a day after them; an unfinished sign-in "
+                  "stays on the administrators' list", given_up=True, notified_at=None, notify_after=None)
+
+
+def _put_back(ids: list[str], exc: Exception, then: str, *, given_up: bool = False, **values) -> None:
     """The delayed email of the events `ids` was not sent: they are not told
-    (nor listed) and come due again at the next run - in a short write of its
-    own, after the send. Should that write fail too, they stay told: the log
-    names them."""
+    and `values` put back - in a short write of its own, after the send;
+    logged as an error when they are `given_up` (N131). Should that write fail
+    too, they stay told: the log names them."""
     e = m.PortalSignInEvent
     try:
         with SessionLocal() as db:
-            db.execute(update(e).where(e.id.in_(ids))
-                       .values(notified_at=None, listed_at=None, notify_after=now + EVERY)
+            db.execute(update(e).where(e.id.in_(ids)).values(**values)
                        .execution_options(synchronize_session=False))
             db.commit()
     except SQLAlchemyError as undo:
         log.error("upkeep: the delayed sign-in email of events %s was not sent (%s) - and they stay told: "
                   "putting them back failed (%s)", ", ".join(ids), type(exc).__name__, type(undo).__name__)
         return
-    log.warning("upkeep: the delayed sign-in email of events %s was not sent (%s) - they are due again at "
-                "the next run", ", ".join(ids), type(exc).__name__)
+    log.log(logging.ERROR if given_up else logging.WARNING, "upkeep: the delayed sign-in email of events %s "
+            "was not sent (%s) - %s", ", ".join(ids), type(exc).__name__, then)
 
 
 # --- the 90-day cleanup (N47) ----------------------------------------------------------------
