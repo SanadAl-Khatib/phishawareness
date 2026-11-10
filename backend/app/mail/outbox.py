@@ -14,7 +14,7 @@ import email.policy
 import os
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -22,6 +22,7 @@ from app.config import settings
 
 MAX_KEPT = 500
 _ID = re.compile(r"[0-9]{8}T[0-9]{12}Z-[0-9a-f]{8}")  # always fullmatch()
+_STAMP = "%Y%m%dT%H%M%S%f"
 
 
 def _folder() -> Path:
@@ -34,7 +35,7 @@ def save(msg: EmailMessage) -> str:
         raise RuntimeError("the dev outbox is only used in development")
     folder = _folder()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)  # live links: owner only
-    mid = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{secrets.token_hex(4)}"
+    mid = f"{_next_stamp(folder):{_STAMP}}Z-{secrets.token_hex(4)}"
     tmp = folder / f".{mid}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     with os.fdopen(fd, "wb") as fh:
@@ -42,6 +43,19 @@ def save(msg: EmailMessage) -> str:
     os.replace(tmp, folder / f"{mid}.eml")  # a reader never sees half a file
     _prune(folder)
     return mid
+
+
+def _next_stamp(folder: Path) -> datetime:
+    """Now - or, when the clock has not moved past the newest saved message
+    (Windows ticks in ~15 ms steps; a clock set back), one microsecond after
+    it: the names sort by age, never by their random part (FX35). Two saves
+    at the same moment may share a time - they have no order to keep."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    ids = _ids(folder)
+    if not ids:
+        return now
+    newest = datetime.strptime(ids[-1][:21], _STAMP)
+    return max(now, newest + timedelta(microseconds=1))
 
 
 def _ids(folder: Path) -> list[str]:

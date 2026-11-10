@@ -142,6 +142,42 @@ def test_dev_outbox_saves_the_message_when_no_smtp_host_is_set(mail_env):
     assert msg.get_content().count(LINK) == 1
 
 
+def _same_tick(monkeypatch):
+    """The clock as Windows often gives it: every call in the same tick."""
+    from datetime import datetime, timezone
+
+    class _Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 10, 12, 0, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(outbox, "datetime", _Frozen)
+
+
+def _saved(n):
+    """`n` messages saved in turn; subjects "0", "1", ... in the order saved."""
+    from email.message import EmailMessage
+    for i in range(n):
+        msg = EmailMessage()
+        msg["To"], msg["Subject"] = "a@corp.test", str(i)
+        msg.set_content("x")
+        outbox.save(msg)
+
+
+def test_mails_saved_in_the_same_clock_tick_are_listed_newest_first(monkeypatch, mail_env):
+    """FX35: the names sort by age even when the clock has not moved - before, two
+    mails of one tick were listed in the order of their random suffix."""
+    _same_tick(monkeypatch)
+    _saved(12)
+    assert [m["subject"] for m in outbox.list_messages()] == [str(i) for i in reversed(range(12))]
+
+
+def test_the_pruning_keeps_the_newest_mails_of_one_clock_tick(monkeypatch, mail_env):
+    _same_tick(monkeypatch)
+    monkeypatch.setattr(outbox, "MAX_KEPT", 3)
+    _saved(12)
+    assert [m["subject"] for m in outbox.list_messages()] == ["11", "10", "9"]
+
+
 def test_production_never_uses_the_outbox(monkeypatch, mail_env):
     monkeypatch.setattr(settings, "ENV", "production")
     with pytest.raises(MailNotConfigured, match="SMTP_HOST"):
