@@ -34,7 +34,9 @@ from starting (the tests turn it off).
 * Each step stands on its own (review PY3): a busy database is logged and the
   next run tries again; anything else a step raises is logged with its
   traceback - at most once a FAILURE_LOG_EVERY, as it would come back at every
-  run - and the run goes on to the next step.
+  run - and the run goes on to the next step. A database error is "busy" only
+  when the database says so (_database, FX34); another one is named, never
+  with its text, which holds the SQL and its parameters.
 """
 from __future__ import annotations
 
@@ -124,8 +126,11 @@ def deliver(now: datetime) -> int:
         try:
             sent += _deliver_to(user_id, ids, now)
         except OperationalError as exc:
+            busy, name = _database(exc)
+            if not busy:                     # not this person's: the step's line says it (FX34)
+                raise
             log.warning("upkeep: a delayed sign-in email waits for the next run - the database was busy (%s)",
-                        exc)
+                        name)
     return sent
 
 
@@ -243,7 +248,7 @@ def _put_back(ids: list[str], then: str, **values) -> None:
             db.commit()
     except SQLAlchemyError as exc:
         log.error("upkeep: sign-in events %s stay as claimed though their email was not sent - putting them "
-                  "back failed (%s)", ", ".join(ids), exc)
+                  "back failed (%s)", ", ".join(ids), _database(exc)[1])
         return
     log.warning("upkeep: sign-in events %s were not told - %s", ", ".join(ids), then)
 
@@ -253,40 +258,77 @@ _log_lock = threading.Lock()
 _failures: dict[str, list] = {}          # the step that failed -> [when it was last logged, how many since]
 
 
-def _failed(what: str, now: datetime, error: Exception) -> None:
-    """Log that the step `what` failed, with its traceback - at most once a
-    FAILURE_LOG_EVERY, saying how many such failures were left out since its
-    last line: one that comes back at every run would be logged every EVERY."""
+def _failed(what: str, now: datetime, name: str, error: Exception | None = None,
+            key: str | None = None) -> None:
+    """Log that the step `what` failed (`name`: what failed) - with the
+    traceback of `error` when given - at most once a FAILURE_LOG_EVERY per
+    `key` (the step's name unless said), saying how many such failures were
+    left out since its last line: one that comes back at every run would be
+    logged every EVERY."""
+    key = key or what
     with _log_lock:
-        seen = _failures.get(what)
+        seen = _failures.get(key)
         if seen is not None and now - seen[0] < FAILURE_LOG_EVERY:
             seen[1] += 1
             return
         left_out = seen[1] if seen is not None else 0
-        _failures[what] = [now, 0]
+        _failures[key] = [now, 0]
     more = f" - {left_out} more such failures since the last such line" if left_out else ""
-    log.error("upkeep: %s failed (%s) - the next run tries again%s", what, type(error).__name__, more,
-              exc_info=error)
+    log.error("upkeep: %s failed (%s) - the next run tries again%s", what, name, more, exc_info=error)
 
 
 def _worked(what: str) -> None:
-    """The step `what` went through: its next failure is news at once."""
+    """The step `what` went through: its next failure is news at once - of
+    every kind kept under it (`what:...`, FX34)."""
     with _log_lock:
-        _failures.pop(what, None)
+        for key in [key for key in _failures if key == what or key.startswith(what + ":")]:
+            del _failures[key]
+
+
+BUSY = ("SQLITE_BUSY", "SQLITE_LOCKED")  # SQLite's names (and extended ones) for a database held elsewhere
+BUSY_SQLSTATE = ("40", "55P03")          # Postgres: class 40 (serialization, deadlock); lock not available
+
+
+def _database(exc: Exception) -> tuple[bool, str]:
+    """(is it busy, its name for the log) - a database error as SQLAlchemy
+    raises it (FX34, N132 - the portal's FX28 rule, and Postgres's). Busy only
+    when the database says so: SQLite's SQLITE_BUSY / SQLITE_LOCKED or one of
+    their extended codes; Postgres's SQLSTATE class 40 or 55P03 - the next run
+    tries again. Any other is named - as SQLite names it, or by the driver
+    error's class and SQLSTATE (`DiskFull 53100`; a lost connection has no
+    SQLSTATE: `OperationalError`): the name holds no SQL or parameters, the
+    error's text does. Neither (another driver, a fake): an OperationalError
+    is busy, as before, and is named by its type."""
+    orig = getattr(exc, "orig", None)
+    name = getattr(orig, "sqlite_errorname", None)
+    if name:
+        return name.startswith(BUSY), name
+    if hasattr(orig, "pgcode"):              # psycopg2
+        code = orig.pgcode
+        named = f"{type(orig).__name__} {code}" if code else type(orig).__name__
+        return bool(code) and code.startswith(BUSY_SQLSTATE), named
+    return isinstance(exc, OperationalError), type(exc).__name__
 
 
 def _step(what: str, busy: str, run, now: datetime):
     """One step of a run - what it returned, None when it raised; the run goes
-    on either way (review PY3). A busy database (OperationalError) passes: logged
-    as `busy` - the next run tries again. Anything else would come back at every
-    run: logged with its traceback within the once-a-day rule."""
+    on either way (review PY3). A busy database passes: logged as `busy`, with
+    its name - the next run tries again. Anything else would come back at every
+    run: logged within the once-a-day rule - another database error (a
+    read-only database, a full disk) as an error naming it, keyed by the step
+    and that name, without its text or traceback, which hold the SQL and its
+    parameters (FX34); anything else with its traceback."""
     try:
         done = run(now)
     except OperationalError as exc:
-        log.warning("upkeep: " + busy, exc)
+        held, name = _database(exc)
+        if held:
+            log.warning("upkeep: " + busy, name)
+        else:
+            _failed(what, now, name, key=f"{what}:{name}")
         return None
     except Exception as exc:       # deliberate: one step's failure must not skip the rest of the run
-        _failed(what, now, exc)
+        _failed(what, now, type(exc).__name__, error=exc)
         return None
     _worked(what)
     return done

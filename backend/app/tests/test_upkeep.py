@@ -149,7 +149,7 @@ def test_a_busy_database_is_tried_again_at_the_next_run(user, monkeypatch, caplo
     monkeypatch.setattr(upkeep, "_delete_batch", locked_once)
     job = upkeep.Job(started=NOW - timedelta(minutes=2))
     job.run_once(NOW)
-    assert _count(m.SignInEvent) == 1 and "database is locked" in caplog.text
+    assert _count(m.SignInEvent) == 1 and "the database was busy (OperationalError)" in caplog.text
     job.run_once(NOW + timedelta(minutes=5))                         # not a day later: at once
     assert _count(m.SignInEvent) == 0
 

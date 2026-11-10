@@ -297,9 +297,10 @@ endpoints actively reject credential-shaped fields.
   days (events, devices, sessions that ended, used / revoked / expired account
   links) - never the audit logs, the two-step tables or accounts. Every email
   and outbox row is claimed by an UPDATE first, so two processes send it once.
-  Each step of a run stands on its own: a busy database is logged and the next
-  run tries again; any other failure is logged with its traceback about once
-  a day, and the run goes on to the next step.
+  Each step of a run stands on its own: a busy database is logged (by name, never
+  the error's text) and the next run tries again; any other database error is
+  logged by name about once a day, any other failure with its traceback, and
+  the run goes on to the next step.
 - **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
   (`portal/app/sessions.py`): employees and administrators each get an httpOnly
   session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,
@@ -547,10 +548,12 @@ endpoints actively reject credential-shaped fields.
   each app's upkeep for a step that fails for anything but a busy database
   (the rest of the run goes on). Each kind of failure is counted on its own
   (PhishAwareness's by its kind and status; the database's by SQLite's error
-  name), so a new one is logged at once; at the portal a database error is
-  "busy" only when SQLite says so (SQLITE_BUSY, SQLITE_LOCKED) - any other
-  (a read-only database, a full disk) is logged by that name, never with its
-  text (the SQL and its parameters). The backend logs a sign-in forwarded by
+  name), so a new one is logged at once; in both apps a database error is
+  "busy" only when the database says so (SQLite: SQLITE_BUSY, SQLITE_LOCKED;
+  Postgres, for the backend: SQLSTATE class 40 or 55P03) - any other (a
+  read-only database, a full disk, a statement over its time limit, a lost
+  connection) is logged by that name (`DiskFull 53100`), never with its text
+  (the SQL and its parameters). The backend logs a sign-in forwarded by
   a portal whose token it cannot prove (the organisation named and why). (11) Wrong
   passwords are held
   in memory until the next upkeep run: a process that stops loses up to five

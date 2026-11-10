@@ -306,7 +306,7 @@ def test_a_busy_database_keeps_them_waiting_for_the_next_run(tid, clock, monkeyp
     with pytest.raises(OperationalError):
         _write(clock)
     upkeep.Job(started=clock[0]).run_once(clock[0])          # the job logs it and goes on
-    assert "database is locked" in caplog.text
+    assert "the database was busy (OperationalError)" in caplog.text     # named, never its text (FX34)
     monkeypatch.setattr(Session, "commit", commit)
     assert _rows(user) == []
     _guesses(user, clock, 1)                                  # one more meanwhile, the same minute

@@ -842,3 +842,107 @@ def test_the_one_active_session_rule_is_the_same_built_or_migrated_on_postgres()
         assert "'active'" in migrated and "revoked_at IS NULL" in migrated
     finally:
         _drop_schema(built, schema)
+
+
+# --- FX34: the upkeep's database errors, as Postgres raises them -------------------------------------
+def _tenant_row(name):
+    with base.SessionLocal() as s:
+        row = m.Tenant(name=name)
+        s.add(row)
+        s.commit()
+        return row.id
+
+
+def _drop_tenant(tid):
+    from sqlalchemy import text
+    with base.engine.begin() as c:
+        c.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": tid})
+
+
+def _lock_not_available(tid):
+    """55P03: the row is held by another connection, and NOWAIT will not wait."""
+    from sqlalchemy import text
+
+    def run(now):
+        with base.engine.connect() as holder:
+            holder.execute(text("SELECT id FROM tenants WHERE id = :id FOR UPDATE"), {"id": tid})
+            with base.SessionLocal() as db:
+                db.execute(text("SELECT id FROM tenants WHERE id = :id FOR UPDATE NOWAIT"), {"id": tid})
+    return run
+
+
+def _serialization_failure(tid):
+    """40001: a REPEATABLE READ transaction updates a row another one changed since it began."""
+    from sqlalchemy import text
+
+    def run(now):
+        with base.engine.connect() as a:
+            a = a.execution_options(isolation_level="REPEATABLE READ")
+            a.execute(text("SELECT name FROM tenants WHERE id = :id"), {"id": tid})
+            with base.engine.begin() as b:
+                b.execute(text("UPDATE tenants SET name = 'fx34 b' WHERE id = :id"), {"id": tid})
+            a.execute(text("UPDATE tenants SET name = 'fx34 a' WHERE id = :id"), {"id": tid})
+    return run
+
+
+def _query_canceled(tid):
+    """57014: the statement ran past its time limit - not busy."""
+    from sqlalchemy import text
+
+    def run(now):
+        with base.SessionLocal() as db:
+            db.execute(text("SET LOCAL statement_timeout = 50"))
+            db.execute(text("SELECT pg_sleep(2) WHERE 1 = :one"), {"one": 1})
+    return run
+
+
+def _no_connection(tid):
+    """A server that does not answer: the driver's OperationalError has no SQLSTATE - not busy."""
+    def run(now):
+        closed = create_engine(make_url(PG).set(port=1), connect_args={"connect_timeout": 3})
+        try:
+            with closed.connect():
+                pass
+        finally:
+            closed.dispose()
+    return run
+
+
+@pytest.mark.parametrize(("make", "busy", "name"), [
+    (_lock_not_available, True, "LockNotAvailable 55P03"),
+    (_serialization_failure, True, "SerializationFailure 40001"),
+    (_query_canceled, False, "QueryCanceled 57014"),
+    (_no_connection, False, "OperationalError"),
+], ids=["55P03", "40001", "57014", "no connection"])
+def test_the_upkeep_names_a_postgres_error_and_calls_it_busy_only_when_it_is(monkeypatch, make, busy, name):
+    """Review SF3's twin (FX34, N132): a busy database (SQLSTATE class 40, 55P03)
+    is a warning at every run; another error is ONE error line naming it -
+    the driver's class and SQLSTATE - never with the statement or its
+    parameters."""
+    from app.accounts import upkeep, wrong_passwords
+    from app.tests.test_upkeep_failure_names import _Heard
+    heard = _Heard()
+    monkeypatch.setattr(upkeep, "log", heard)
+    monkeypatch.setattr(upkeep, "_failures", {})
+    monkeypatch.setattr(wrong_passwords, "write", lambda now: 0)
+    monkeypatch.setattr(upkeep, "cleanup", lambda now: {})
+    monkeypatch.setattr(upkeep, "summarise", lambda now: 0)
+    tid = _tenant_row("fx34 tenant")
+    try:
+        monkeypatch.setattr(upkeep, "deliver", make(tid))
+        t0 = datetime(2026, 11, 10, 9, 0, tzinfo=timezone.utc)
+        job = upkeep.Job(started=t0)
+        for minutes in (0, 5, 10):
+            job.run_once(t0 + timedelta(minutes=minutes))
+    finally:
+        _drop_tenant(tid)
+    lines = heard.having("delayed sign-in emails")
+    if busy:
+        assert [level for level, _, _ in lines] == ["WARNING"] * 3
+        assert all(f"the database was busy ({name})" in line for _, line, _ in lines)
+    else:
+        assert len(lines) == 1
+        [(level, line, _)] = lines
+        assert level == "ERROR" and f"delayed sign-in emails failed ({name})" in line
+    for _, line, exc_info in heard.records:
+        assert "SELECT" not in line and "UPDATE" not in line and "tenants" not in line and exc_info is None
