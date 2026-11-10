@@ -17,6 +17,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -127,16 +129,20 @@ def test_a_failed_run_is_logged_and_the_next_one_comes(monkeypatch, caplog):
 def test_the_app_starts_it_once_the_database_is_ready_and_stops_it_before_waiting_for_mail(monkeypatch):
     import app.main as main_module
     monkeypatch.setattr(settings, "UPKEEP", True)
-    monkeypatch.setattr(upkeep.Job, "run_once", lambda self, now=None: None)
-    at_init, at_mail_wait = [], []
+    in_a_run = threading.Event()
+    # each run takes a while: the stop has to wait for the one going on (review PY4)
+    monkeypatch.setattr(upkeep.Job, "run_once", lambda self, now=None: in_a_run.set() or time.sleep(0.5))
+    at_init, at_mail_wait, threads = [], [], []
     real_init = main_module.init_db
     monkeypatch.setattr(main_module, "init_db", lambda: at_init.append(upkeep.running()) or real_init())
+    # the thread itself, not running(): that turns False as soon as stop() lets go of it, before it ends
     monkeypatch.setattr(main_module, "wait_for_queued_mail",
-                        lambda timeout: at_mail_wait.append(upkeep.running()) or True)
+                        lambda timeout: at_mail_wait.append(threads[0].is_alive()) or True)
     with TestClient(app):
         assert upkeep.running()
-        thread = upkeep._thread
-    assert not upkeep.running() and not thread.is_alive()
+        threads.append(upkeep._thread)
+        assert in_a_run.wait(5)
+    assert not upkeep.running() and not threads[0].is_alive()
     assert at_init == [False] and at_mail_wait == [False]
 
 

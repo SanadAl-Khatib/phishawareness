@@ -24,7 +24,7 @@ import app.db.base as base  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests import link_cases, mfa_cases  # noqa: E402
+from app.tests import claim_cases, link_cases, mfa_cases  # noqa: E402
 from app.tests import migration_cases as cases  # noqa: E402
 from app.tests.accounts import login, make_user, seed_headers, sign_in  # noqa: E402
 
@@ -803,6 +803,15 @@ def test_the_rotation_script_takes_no_copy_of_postgres_and_changes_nothing_on_fa
     finally:
         with base.engine.begin() as c:
             c.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": tid})
+
+
+@pytest.mark.parametrize("case", claim_cases.CASES, ids=lambda case: case.__name__)
+def test_the_upkeeps_claims_on_postgres(case):
+    """Review DB6 / PY4 (FX12): two processes claiming the same delayed emails
+    or summary entries at once - the second waits for the first one's row
+    locks, then READ COMMITTED's re-check finds nothing left; every claim
+    takes its rows in the order of their ids."""
+    case()
 
 
 def test_the_one_active_session_rule_is_the_same_built_or_migrated_on_postgres():

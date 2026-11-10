@@ -201,7 +201,7 @@ def _claim(now: datetime) -> tuple[pa.PAConn | None, list, int]:
     with SessionLocal() as db:
         due = db.execute(select(e.id, e.admins_after).where(
             e.admins_told_at.is_(None), e.admins_after.is_not(None), e.admins_after <= now)
-            .order_by(e.admins_after).limit(BATCH)).all()
+            .order_by(e.admins_after, e.id).limit(BATCH)).all()   # one order: two processes lock alike (DB6)
         if not due:
             return None, [], 0
         try:
@@ -243,7 +243,7 @@ def deliver(now: datetime) -> int:
     e = m.PortalSignInEvent
     with SessionLocal() as db:
         due = db.execute(select(e.user_id, e.id).where(e.notify_after <= now, e.notified_at.is_(None))
-                         .order_by(e.created_at)).all()
+                         .order_by(e.created_at, e.id)).all()   # one order: two processes lock alike (DB6)
     people: dict[str, list[str]] = {}
     for user_id, event_id in due:
         people.setdefault(user_id, []).append(event_id)

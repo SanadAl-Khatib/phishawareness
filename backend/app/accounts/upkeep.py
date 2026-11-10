@@ -115,7 +115,7 @@ def deliver(now: datetime) -> int:
     e = m.SignInEvent
     with base.SessionLocal() as db:
         due = db.execute(select(e.user_id, e.id).where(e.notify_after <= now, e.notified_at.is_(None))
-                         .order_by(e.created_at)).all()
+                         .order_by(e.created_at, e.id)).all()   # one order: two processes lock alike (DB6)
     people: dict[str, list[str]] = {}
     for user_id, event_id in due:
         people.setdefault(user_id, []).append(event_id)
@@ -179,7 +179,8 @@ def _claim_for_summary(db, now: datetime) -> list[str]:
     e = m.SignInEvent
     ids = db.execute(select(e.id).where(e.listed_at.is_not(None), e.reviewed_at.is_(None),
                                         e.summarised_at.is_(None),
-                                        e.created_at >= now - sign_in_watch.LOOK_BACK)).scalars().all()
+                                        e.created_at >= now - sign_in_watch.LOOK_BACK)
+                    .order_by(e.id)).scalars().all()         # one order: two processes lock alike (DB6)
     return [i for i in ids if db.execute(
         update(e).where(e.id == i, e.summarised_at.is_(None)).values(summarised_at=now)
         .execution_options(synchronize_session=False)).rowcount == 1]
