@@ -1,9 +1,9 @@
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, onTestFinished, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import App from "../App.jsx";
-import { authenticator, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
+import { authenticator, deferred, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
 import { localTime } from "../time.js";
 
 // The console's code-to-continue step (Phase 7a, N19): a request from a
@@ -239,4 +239,101 @@ test("so is an administrator's reset of someone's two-step sign-in: the reset di
   await waitFor(() => expect(code).toHaveFocus());
   expect(server.sent(RESET)).toHaveLength(1);
   expect(app.misses).toBe(0);
+});
+
+// The question's loose ends (review R2, FX16): a second pause right after the
+// first gets a fresh question, and a pause first heard while the console was
+// not on show (a sign-out the server answered busy) is asked once it is back.
+describe("the question's loose ends (FX16)", () => {
+  const AGAIN_SAID = "This sign-in is being used from yet another network. Type the code from your authenticator "
+    + "app to go on.";
+  const AGAIN = { status: 401, body: { detail: AGAIN_SAID, code: "confirm_again" } };
+  function browserOrder() {
+    // as stepUpConsole: a network's answer comes while no event is being dispatched
+    const had = Object.getOwnPropertyDescriptor(window, "event");
+    Object.defineProperty(window, "event", { configurable: true, get: () => undefined });
+    onTestFinished(() => { if (had) Object.defineProperty(window, "event", had); else delete window.event; });
+  }
+
+  test("a pause right after the right code asks again with a fresh dialog: not busy, its field empty", async () => {
+    browserOrder();
+    signIn({ email: "ana@example.test" });
+    const server = fakeServer({
+      [SUMMARY]: [PAUSE, AGAIN, { body: SCORES }],
+      "GET /api/v1/tenants/t1/dashboard/departments": { body: [] },
+      "GET /api/v1/tenants/t1/dashboard/campaigns": { body: [] },
+      "GET /api/v1/tenants/t1/dashboard/trend": { body: [] },
+      [CONFIRM]: OK,
+    });
+    render(<App />);
+    const user = userEvent.setup();
+    await send(user, await asked(), "123456");
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Type your code to go on" }))
+      .toHaveAccessibleDescription(AGAIN_SAID));
+    expect(field()).toHaveValue("");
+    const go = within(screen.getByRole("dialog")).getByRole("button", { name: "Go on" });
+    expect(go).not.toHaveAttribute("aria-disabled");
+    await send(user, screen.getByRole("dialog"), "654321");
+    expect(await screen.findByText("Employees scored")).toBeInTheDocument();
+    expect(server.sent(CONFIRM).map((r) => r.json())).toEqual([{ code: "123456" }, { code: "654321" }]);
+  });
+
+  test("a pause first heard while signing out is asked once the console is back (the sign-out answered busy)",
+    async () => {
+      signIn({ email: "ana@example.test" });
+      const held = deferred();
+      const out = deferred();
+      const server = fakeServer({
+        [SUMMARY]: [() => held.promise, { body: SCORES }],
+        "GET /api/v1/tenants/t1/dashboard/departments": { body: [] },
+        "GET /api/v1/tenants/t1/dashboard/campaigns": { body: [] },
+        "GET /api/v1/tenants/t1/dashboard/trend": { body: [] },
+        [CONFIRM]: OK,
+        [LOGOUT]: () => out.promise,
+      });
+      render(<App />);
+      const user = userEvent.setup();
+      await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
+      await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "Sign out" }));
+      expect(await screen.findByText("Signing out...")).toBeInTheDocument();
+      held.resolve(PAUSE);                           // heard while the console is not on show
+      await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      out.resolve({ status: 503, headers: { "Retry-After": "2" }, body: { detail: "The server is busy." } });
+      const box = await asked();
+      expect(box).toHaveAccessibleDescription(PAUSED_SAID);
+      await send(user, box, "123456");
+      expect(await screen.findByText("Employees scored")).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(server.sent(CONFIRM)).toHaveLength(1);
+    });
+
+  test("answered in another tab: when this tab is shown again the dialog goes and the console goes on", async () => {
+    signIn({ email: "ana@example.test" });
+    const server = fakeServer({
+      [SUMMARY]: [PAUSE, { body: SCORES }],
+      "GET /api/v1/tenants/t1/dashboard/departments": { body: [] },
+      "GET /api/v1/tenants/t1/dashboard/campaigns": { body: [] },
+      "GET /api/v1/tenants/t1/dashboard/trend": { body: [] },
+    });
+    render(<App />);
+    await asked();
+    document.dispatchEvent(new Event("visibilitychange"));      // jsdom's page is "visible"
+    expect(await screen.findByText("Employees scored")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(server.sent(SUMMARY)).toHaveLength(2);
+    expect(server.sent(CONFIRM)).toHaveLength(0);
+  });
+});
+
+test("the dialog is never left busy after a right code, should it stay a moment longer (FX16)", async () => {
+  const { default: ConfirmNetwork } = await import("./ConfirmNetwork.jsx");
+  signIn({ email: "ana@example.test" });
+  fakeServer({ [CONFIRM]: OK });
+  const confirmed = vi.fn();
+  render(<div className="shell"><ConfirmNetwork sentence={PAUSED_SAID} onConfirmed={confirmed} onSignOut={() => {}} /></div>);
+  const user = userEvent.setup();
+  await send(user, screen.getByRole("dialog"), "123456");
+  await waitFor(() => expect(confirmed).toHaveBeenCalledTimes(1));
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Go on" })).not.toHaveAttribute("aria-disabled");
 });

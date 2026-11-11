@@ -121,7 +121,9 @@ paused: the console asks for the code of the authenticator app ("Type your
 code to go on") and then goes on where it was - except a change that asked
 for your code (new recovery codes, another app, a reset of someone's two-step
 sign-in): the code for the network has used that code's time, so the change
-is not sent and waits for the next code. Moving to a new network
+is not sent and waits for the next code. One code serves every tab of
+the console in that browser: a tab still asking goes on by itself once
+you come back to it. Moving to a new network
 (another office, mobile data, a VPN) asks again each time. Without the
 phone: sign out and sign in again with a recovery code - or, without
 the code, still End a sign-in, Forget a device or say "This wasn't me" on

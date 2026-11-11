@@ -5,7 +5,7 @@
 // one is said at the field; the 5th from that network ends the sign-in. For
 // employees the portal checks the code; for administrators PhishAwareness does.
 import {
-  deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
+  deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, signedOut, unloadPortal, wait,
 } from "./harness.js";
 
 const T0 = Date.parse("2026-10-28T09:00:00Z");
@@ -358,5 +358,140 @@ describe("Escape the browser would not hold (FX20)", () => {
     await sendCode("123456");
     expect(asked().open).toBe(false);
     expect(server.sent(ME)).toHaveLength(2);
+  });
+});
+
+// A question already answered (review R2 (c), FX16 - the console's twin): a
+// request sent BEFORE the last right code whose pause comes after it is
+// covered by that code - it goes again once, nothing asked; one sent after it
+// still asks. A second tab of the same sign-in: shown again while its question
+// waits, the page asks ONE paused read again - a 200 means the other tab
+// answered the code, and the question ends here too.
+describe("a question another code has answered (FX16)", () => {
+  const ASSIGNMENTS = "GET /api/portal/assignments";
+  const POLICIES = "GET /api/portal/policies";
+  const ok = { body: { status: "ok" } };
+  function shownAgain(state = "visible") {
+    const had = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    document.dispatchEvent(new Event("visibilitychange"));
+    if (had) Object.defineProperty(document, "visibilityState", had);
+    else delete document.visibilityState;
+  }
+
+  test("a request sent before the right code, paused after it, goes again once - nothing is asked", async () => {
+    const pages = employeePages();
+    const late = deferred();
+    await employee({ [ME]: [paused, pages[ME]], [ASSIGNMENTS]: [() => late.promise, pages[ASSIGNMENTS]],
+                     [CONFIRM]: ok });
+    expect(asked().open).toBe(true);
+    await sendCode("123456");
+    expect(asked().open).toBe(false);
+    late.resolve(paused);                              // its pause is heard after the code
+    await wait(200);
+    expect(asked().open).toBe(false);
+    expect(server.sent(ASSIGNMENTS)).toHaveLength(2);
+    expect(server.sent(CONFIRM)).toHaveLength(1);
+    expect(heading().textContent).toBe("My training dashboard");
+  });
+
+  test("a request sent after the right code still asks", async () => {
+    const pages = employeePages();
+    await employee({ [ME]: [paused, pages[ME]], [POLICIES]: [pages[POLICIES], paused, pages[POLICIES]],
+                     [CONFIRM]: ok });
+    await sendCode("123456");
+    expect(heading().textContent).toBe("My training dashboard");
+    const later = page.App.api("/api/portal/policies");
+    await wait(200);
+    expect(asked().open).toBe(true);
+    await sendCode("654321");
+    expect(await later).toEqual([]);
+    expect(server.sent(CONFIRM)).toHaveLength(2);
+  });
+
+  test("the tab shown again: ONE paused read is asked again - its 200 ends the question (another tab answered)",
+    async () => {
+      const pages = employeePages();
+      const twice = (key) => [paused, pages[key]];
+      await employee({ [ME]: twice(ME), [ASSIGNMENTS]: twice(ASSIGNMENTS), [POLICIES]: twice(POLICIES) });
+      expect(asked().open).toBe(true);
+      shownAgain();
+      await wait(200);
+      expect(asked().open).toBe(false);
+      expect(heading().textContent).toBe("My training dashboard");
+      for (const key of [ME, ASSIGNMENTS, POLICIES]) expect(server.sent(key)).toHaveLength(2);
+      expect(server.sent(CONFIRM)).toHaveLength(0);
+    });
+
+  test("... still paused there: the question stays, and only one read was asked again", async () => {
+    const pages = employeePages();
+    let confirmed = false;                             // paused until the code comes here
+    const until = (key) => () => (confirmed ? pages[key] : paused);
+    await employee({ [ME]: until(ME), [ASSIGNMENTS]: until(ASSIGNMENTS), [POLICIES]: until(POLICIES),
+                     [CONFIRM]: () => { confirmed = true; return ok; } });
+    shownAgain();
+    shownAgain();                                      // shown twice in a row: still one read
+    await wait(200);
+    expect(asked().open).toBe(true);
+    expect(server.requests.filter((r) => [ME, ASSIGNMENTS, POLICIES].includes(r.key))).toHaveLength(4);
+    await sendCode("123456");
+    expect(heading().textContent).toBe("My training dashboard");
+  });
+
+  test("a step-up sent before the right code is not sent again either (N125) - and nothing is asked", async () => {
+    const pages = employeePages();
+    const late = deferred();
+    const RENEW = "POST /api/portal/two-step/recovery-codes";
+    await employee({ [ME]: [paused, pages[ME]], [RENEW]: [() => late.promise, { body: { recovery_codes: [] } }],
+                     [CONFIRM]: ok });
+    const renew = page.App.api("/api/portal/two-step/recovery-codes",
+                               { method: "POST", body: { code: "100" }, oneTimeCode: true }).catch((e) => e);
+    await wait(0);
+    await sendCode("123456");
+    late.resolve(paused);
+    await wait(200);
+    expect((await renew).code).toBe("not_resent");
+    expect(server.sent(RENEW)).toHaveLength(1);
+    expect(asked().open).toBe(false);
+  });
+
+  test("a paused write is never the one asked again: with only a write waiting, showing the tab sends nothing",
+    async () => {
+      const ACK = "POST /api/portal/policies/p1/ack";
+      await employee({ [ACK]: [paused, { body: { status: "ok" } }], [CONFIRM]: ok });
+      const acked = page.App.api("/api/portal/policies/p1/ack", { method: "POST" });
+      await wait(200);
+      expect(asked().open).toBe(true);
+      shownAgain();
+      await wait(200);
+      expect(server.sent(ACK)).toHaveLength(1);
+      expect(asked().open).toBe(true);
+      await sendCode("123456");
+      expect(await acked).toEqual({ status: "ok" });
+      expect(server.sent(ACK)).toHaveLength(2);
+    });
+
+  test("the read asked again finds the sign-in ended: the signed-out screen says why", async () => {
+    const pages = employeePages();
+    await employee({ [ME]: [paused, signedOut("idle", "Ended for idling.")], [ASSIGNMENTS]: pages[ASSIGNMENTS],
+                     [POLICIES]: pages[POLICIES], "POST /api/portal/auth/logout": { status: 204 } });
+    shownAgain();
+    await wait(200);
+    expect(asked().open).toBe(false);
+    expect(heading().textContent).toBe("You are signed out");
+    expect(document.querySelector("#view p").textContent).toBe("Ended for idling.");
+  });
+
+  test("hidden, or with nothing paused, showing the tab asks nothing", async () => {
+    const pages = employeePages();
+    await employee({ [ME]: [paused, pages[ME]], [CONFIRM]: ok });
+    shownAgain("hidden");
+    await wait(200);
+    expect(server.sent(ME)).toHaveLength(1);
+    await sendCode("123456");
+    const count = server.requests.length;
+    shownAgain();
+    await wait(200);
+    expect(server.requests).toHaveLength(count);
   });
 });

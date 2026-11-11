@@ -64,6 +64,7 @@ const App = (() => {
                             pause=true, oneTimeCode=false}={}){
     const admin=path.startsWith('/api/portal/admin/');
     const asked=epoch;
+    const before=confirms;            // the right codes heard before this request went (FX16)
     const opt={ method, headers:{}, credentials:'same-origin' };
     if(method!=='GET'){ opt.headers['X-CSRF-Token']=csrf!=null ? csrf : cookie(admin?'portal_admin_csrf':'portal_csrf'); }
     const who = as!=null ? as : !asTab ? null : admin ? (state.admin&&state.admin.id) : (state.empUser&&state.empUser.id);
@@ -90,8 +91,19 @@ const App = (() => {
       // meanwhile: nothing more is said about that one
       if(r.status===401 && err.code==='confirm_again' && pause){
         if(asked!==epoch){ err.handled=true; throw err; }
-        await paused(admin?'admin':'employee', msg);
-        if(oneTimeCode){ const no=new Error(CODE_FIRST); no.status=428; no.code='not_resent'; throw no; }
+        const notResent=()=>{ const no=new Error(CODE_FIRST); no.status=428; no.code='not_resent'; return no; };
+        // sent before the last right code: that code covers it - once more, nothing
+        // asked (FX16; sent again it counts from now, so a second pause asks); a
+        // step-up's code has had its time used: not sent (N125)
+        if(confirms!==before){
+          if(oneTimeCode) throw notResent();
+          return api(path, {method, body, form, quiet, asTab, csrf, as});
+        }
+        // a plain read may be the one asked again when the tab is shown (FX16 - shownAgain)
+        const probe = method==='GET' && !oneTimeCode ? {path, opt} : null;
+        await paused(admin?'admin':'employee', msg, probe);
+        if(probe && probe.data!==undefined) return probe.data;       // its own answer, got when the tab was shown
+        if(oneTimeCode) throw notResent();
         return api(path, {method, body, form, quiet, asTab, csrf, as});
       }
       if(!quiet && r.status===401 && err.code){
@@ -136,16 +148,58 @@ const App = (() => {
   // row closed it anyway (their close watcher); a cancelled keydown never asks
   // to close. `cancel` stays for a close request that comes another way.
   const escapeKey=(act)=>(ev)=>{ if(ev.key==='Escape'){ ev.preventDefault(); act(); } };
-  let pause=null, epoch=0, confirmFrom=null;
-  function paused(kind, sentence){
+  // confirms: the right codes this page has heard (its own, or one another tab
+  // typed - shownAgain): a request sent before the latest that comes back
+  // paused is covered by it (FX16).
+  let pause=null, epoch=0, confirmFrom=null, confirms=0;
+  // `probe`: a paused plain read ({path, opt}); the latest is what is asked again
+  // when the tab is shown (shownAgain).
+  function paused(kind, sentence, probe=null){
     if(!pause){
       let resolve, reject;
       const promise=new Promise((yes, no)=>{ resolve=yes; reject=no; });
-      pause={kind, promise, resolve, reject, busy:false};
+      pause={kind, promise, resolve, reject, busy:false, probe:null, probing:false};
       askCode(kind, sentence);
     }
+    if(probe) pause.probe=probe;            // the latest paused read
     return pause.promise;
   }
+  // The question is answered: the dialog goes, the focus goes back, every
+  // paused request goes again.
+  function pauseOver(p){
+    confirms+=1;
+    if(pause!==p) return;
+    pause=null;
+    say('');
+    const d=$('confirm-dlg');
+    if(d&&d.open) d.close();
+    if(confirmFrom&&confirmFrom.isConnected) confirmFrom.focus();
+    p.resolve();
+  }
+  // A second tab of the same sign-in (FX16): the code typed there ends the
+  // pause for the sign-in, not here. Shown again while its question waits, the
+  // page asks ONE paused plain read again: a 200 - the question is over here
+  // too (that answer is the read's own; the others go again); paused still -
+  // the question stays; an end - the signed-out screen says why.
+  async function shownAgain(){
+    const p=pause;
+    if(!p || !p.probe || p.probing || document.visibilityState!=='visible') return;
+    p.probing=true;
+    const asked=epoch;
+    let r=null, data={};
+    try{
+      r=await fetch(p.probe.path, p.probe.opt);
+      const txt=await r.text();
+      try{ data=txt?JSON.parse(txt):{}; }catch(e){ data={detail:txt}; }
+    }catch(e){ r=null; }                 // no answer: the question stays
+    p.probing=false;
+    if(!r || pause!==p || asked!==epoch) return;
+    if(r.ok){ p.probe.data=data; pauseOver(p); return; }
+    if(r.status===401 && data && data.code && data.code!=='confirm_again'){
+      ended(p.kind, {detail: typeof data.detail==='string' ? data.detail : '', code:data.code, where:data.where});
+    }
+  }
+  document.addEventListener('visibilitychange', shownAgain);
   function endPause(){
     epoch+=1;
     const over=pause;
@@ -210,13 +264,7 @@ const App = (() => {
       return;
     }
     p.busy=false;
-    if(pause!==p) return;
-    pause=null;
-    say('');
-    const d=$('confirm-dlg');
-    if(d&&d.open) d.close();
-    if(confirmFrom&&confirmFrom.isConnected) confirmFrom.focus();
-    p.resolve();
+    pauseOver(p);
   }
 
   // Messages go into the page's persistent live regions (announced because

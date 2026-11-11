@@ -347,7 +347,10 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   two-step changes, an administrator's reset of an employee's two-step
   sign-in, a Settings save with the administrator's code): the code for the
   network has used that code's time, so the page asks for the next one
-  (N125). End, Forget and "This wasn't me" never wait for the code (N126:
+  (N125). A request sent before the right code and paused after it goes again
+  without a new question, and a tab still asking reads once more when it is
+  shown again - the code typed in another tab ends its question too (FX16).
+  End, Forget and "This wasn't me" never wait for the code (N126:
   they only take access away). Administrators are asked the same way; their code
   goes through `POST /api/portal/admin/auth/session/confirm` to PhishAwareness
   (the portal keeps no copy of an administrator's key). An administrator says

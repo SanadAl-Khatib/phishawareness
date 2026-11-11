@@ -35,6 +35,7 @@ export default function ConfirmNetwork({ sentence, onConfirmed, onSignOut }) {
       if (focusIsStill(from)) field.current?.focus();
       return;
     }
+    setBusy(false);         // never left busy, should this dialog stay a moment longer (FX16)
     onConfirmed();
   }
 

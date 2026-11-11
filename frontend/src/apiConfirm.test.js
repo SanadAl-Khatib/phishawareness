@@ -51,7 +51,7 @@ describe("a request from a network the sign-in has not used", () => {
       fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 3 } }] });
       const answer = getSummary("t1");
       await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
-      expect(asked.mock.calls[0][0].detail).toEqual({ sentence: PAUSED_SAID });
+      expect(asked.mock.calls[0][0].detail).toEqual({ sentence: PAUSED_SAID, id: expect.any(Number) });
       expect(await settled(answer)).toBe(false);
       expect(ended).not.toHaveBeenCalled();
       expect(getSession()).toEqual(ANA);
@@ -189,7 +189,7 @@ describe("a request from a network the sign-in has not used", () => {
     fakeServer({ [SUMMARY]: { status: 401, body: { code: "confirm_again" } } });
     const answer = getSummary("t1");
     await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
-    expect(asked.mock.calls[0][0].detail).toEqual({ sentence: PAUSED_SAID });
+    expect(asked.mock.calls[0][0].detail).toEqual({ sentence: PAUSED_SAID, id: expect.any(Number) });
     await settled(answer);
   });
 
@@ -306,5 +306,206 @@ describe("the end reasons of Phase 7a sign the console out in the server's words
     expect((await getSummary("t1").catch((e) => e)).status).toBe(401);
     expect(ended.mock.calls[0][0].detail).toEqual({ code, detail: `Said for ${code}.`, where: null });
     expect(getSession()).toBeNull();
+  });
+});
+
+// A question already answered (review R2 (c), FX16): a request sent BEFORE the
+// last confirm whose confirm_again comes after it is covered by that confirm -
+// it goes again once, without asking; one sent after it still asks. And a
+// second tab of the same account: when this tab is shown again while its
+// question waits, ONE paused request is asked again - a 200 means the other
+// tab answered the code, and the pause ends here too.
+describe("a question another confirm has answered (FX16)", () => {
+  const CHECKED = [{ id: "c1" }];
+  function shownAgain(state = "visible") {
+    const had = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    document.dispatchEvent(new Event("visibilitychange"));
+    if (had) Object.defineProperty(document, "visibilityState", had);
+    else delete document.visibilityState;
+  }
+
+  test("a request sent before the last confirm, paused after it, goes again once - nothing is asked", async () => {
+    setSession(ANA);
+    const asked = heard("phish-confirm-again");
+    const late = deferred();
+    const server = fakeServer({
+      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+      [CAMPAIGNS]: [() => late.promise, { body: CHECKED }],
+      [CONFIRM]: OK,
+    });
+    const first = getSummary("t1");
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    const second = getCampaigns("t1");                 // on its way before the confirm
+    await vi.waitFor(() => expect(server.sent(CAMPAIGNS)).toHaveLength(1));
+    await confirmNetwork("123456");
+    expect(await first).toEqual({ scored: 3 });
+    late.resolve(PAUSED);                              // its pause is heard after the confirm
+    expect(await settled(second)).toBe(true);
+    expect(await second).toEqual(CHECKED);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(server.sent(CAMPAIGNS)).toHaveLength(2);
+  });
+
+  test("sent again once only: paused once more, it asks", async () => {
+    setSession(ANA);
+    const asked = heard("phish-confirm-again");
+    const late = deferred();
+    const server = fakeServer({
+      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+      [CAMPAIGNS]: [() => late.promise, PAUSED, { body: CHECKED }],
+      [CONFIRM]: OK,
+    });
+    const first = getSummary("t1");
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    const second = getCampaigns("t1");
+    await vi.waitFor(() => expect(server.sent(CAMPAIGNS)).toHaveLength(1));
+    await confirmNetwork("123456");
+    await first;
+    late.resolve(PAUSED);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+    expect(await settled(second)).toBe(false);
+    await confirmNetwork("654321");
+    expect(await second).toEqual(CHECKED);
+    expect(server.sent(CAMPAIGNS)).toHaveLength(3);
+  });
+
+  test("a request sent after the last confirm still asks", async () => {
+    setSession(ANA);
+    const asked = heard("phish-confirm-again");
+    const server = fakeServer({
+      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+      [CAMPAIGNS]: [PAUSED, { body: CHECKED }],
+      [CONFIRM]: OK,
+    });
+    const first = getSummary("t1");
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    await confirmNetwork("123456");
+    await first;
+    const second = getCampaigns("t1");                 // sent after the confirm
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+    expect(await settled(second)).toBe(false);
+    expect(server.sent(CAMPAIGNS)).toHaveLength(1);
+    await confirmNetwork("654321");
+    expect(await second).toEqual(CHECKED);
+  });
+
+  test("a step-up sent before the last confirm is not sent again either (N125) - and nothing is asked", async () => {
+    setSession(ANA);
+    const asked = heard("phish-confirm-again");
+    const late = deferred();
+    const RENEW = "POST /api/v1/auth/two-step/recovery-codes";
+    const server = fakeServer({
+      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+      [RENEW]: [() => late.promise, NEW_CODES],
+      [CONFIRM]: OK,
+    });
+    const first = getSummary("t1");
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    const renew = renewRecoveryCodes("100").catch((e) => e);
+    await vi.waitFor(() => expect(server.sent(RENEW)).toHaveLength(1));
+    await confirmNetwork("123456");
+    await first;
+    late.resolve(PAUSED);
+    expect(await settled(renew)).toBe(true);
+    expect((await renew).code).toBe("not_resent");
+    expect(server.sent(RENEW)).toHaveLength(1);
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  test("the tab shown again: ONE paused request is asked again - its 200 ends the pause (another tab answered)",
+    async () => {
+      setSession(ANA);
+      const asked = heard("phish-confirm-again");
+      const over = heard("phish-confirm-over");
+      const server = fakeServer({
+        [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+        [CAMPAIGNS]: [PAUSED, { body: CHECKED }],
+      });
+      const both = Promise.all([getSummary("t1"), getCampaigns("t1")]);
+      await vi.waitFor(() => expect(server.sent(CAMPAIGNS)).toHaveLength(1));
+      await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+      shownAgain();
+      expect(await settled(both)).toBe(true);
+      expect(await both).toEqual([{ scored: 3 }, CHECKED]);
+      expect(server.sent(SUMMARY)).toHaveLength(2);      // its answer is the paused request's own
+      expect(server.sent(CAMPAIGNS)).toHaveLength(2);
+      expect(server.sent(CONFIRM)).toHaveLength(0);
+      expect(over).toHaveBeenCalledTimes(1);
+    });
+
+  test("... still paused there: the question stays, and only one request was asked again", async () => {
+    setSession(ANA);
+    const asked = heard("phish-confirm-again");
+    const over = heard("phish-confirm-over");
+    let confirmed = false;                             // paused until the code comes here
+    const server = fakeServer({
+      [SUMMARY]: () => (confirmed ? { body: { scored: 3 } } : PAUSED),
+      [CAMPAIGNS]: () => (confirmed ? { body: CHECKED } : PAUSED),
+      [CONFIRM]: () => { confirmed = true; return OK; },
+    });
+    const both = Promise.all([getSummary("t1"), getCampaigns("t1")]);
+    await vi.waitFor(() => expect(server.sent(CAMPAIGNS)).toHaveLength(1));
+    await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    await settled(both);
+    shownAgain();
+    shownAgain();                                      // shown twice in a row: still one request
+    expect(await settled(both)).toBe(false);
+    expect(server.sent(SUMMARY).length + server.sent(CAMPAIGNS).length).toBe(3);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(over).not.toHaveBeenCalled();
+    await confirmNetwork("123456");
+    expect(await both).toEqual([{ scored: 3 }, CHECKED]);
+  });
+
+  test("a paused write is never the one asked again: with only a write waiting, showing the tab sends nothing",
+    async () => {
+      setSession(ANA);
+      heard("phish-confirm-again");
+      const cancel = "POST /api/v1/auth/two-step/replace/cancel";
+      const server = fakeServer({ [cancel]: [PAUSED, { status: 204 }], [CONFIRM]: OK });
+      const done = replaceCancel();
+      await vi.waitFor(() => expect(server.sent(cancel)).toHaveLength(1));
+      await settled(done);
+      shownAgain();
+      expect(await settled(done)).toBe(false);
+      expect(server.sent(cancel)).toHaveLength(1);
+      await confirmNetwork("123456");
+      await done;
+      expect(server.sent(cancel)).toHaveLength(2);
+    });
+
+  test("the read asked again finds the session ended: signed out, saying why", async () => {
+    setSession(ANA);
+    heard("phish-confirm-again");
+    const ended = heard("phish-unauthorized");
+    const server = fakeServer({
+      [SUMMARY]: [PAUSED, { status: 401, body: { detail: "Ended for idling.", code: "idle" } }],
+    });
+    const first = getSummary("t1").catch((e) => e);
+    await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
+    await settled(first);
+    shownAgain();
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledTimes(1));
+    expect(ended.mock.calls[0][0].detail.code).toBe("idle");
+    expect(getSession()).toBeNull();
+    expect((await first).status).toBe(401);
+  });
+
+  test("hidden, or with nothing paused, showing the tab asks nothing", async () => {
+    setSession(ANA);
+    const asked = heard("phish-confirm-again");
+    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 3 } }], [CONFIRM]: OK });
+    shownAgain();
+    expect(server.requests).toHaveLength(0);
+    const first = getSummary("t1");
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    await settled(first);
+    shownAgain("hidden");
+    expect(await settled(first)).toBe(false);
+    expect(server.sent(SUMMARY)).toHaveLength(1);
+    await confirmNetwork("123456");
+    expect(await first).toEqual({ scored: 3 });
   });
 });

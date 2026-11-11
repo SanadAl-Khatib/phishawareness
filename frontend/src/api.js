@@ -241,12 +241,22 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
     throw new ApiError(401, SIGNED_OUT);
   }
   const asked = generation;
+  const before = confirms;              // the confirms heard before this request went (FX16)
   const res = await send(path, opts);
   if (res.ok) return res;
   const body = await bodyOf(res);
   // not an end: the request waits for the owner's code, then goes again (N19)
   if (res.status === 401 && !noSession && mayPause && body?.code === CONFIRM_AGAIN && generation === asked) {
-    await paused(textOrNull(body.detail) || CONFIRM_SENTENCE);
+    if (oneTimeCode && confirms !== before) {
+      throw new ApiError(428, CODE_FIRST, { code: NOT_RESENT });     // its code's time is used: not sent
+    }
+    // sent before the last confirm: that confirm covers it - once more, nothing asked (FX16; sent
+    // again, it counts from now: a second pause asks)
+    if (confirms !== before) return call(path, opts, { retried, noSession });
+    // a plain read may be the one asked again when the tab is shown (FX16 - see shownAgain())
+    const probe = (opts.method || "GET").toUpperCase() === "GET" && !oneTimeCode ? { path, opts } : null;
+    await paused(textOrNull(body.detail) || CONFIRM_SENTENCE, probe);
+    if (probe?.res) return probe.res;                 // its own answer, got when the tab was shown
     if (oneTimeCode) throw new ApiError(428, CODE_FIRST, { code: NOT_RESENT });     // never answered: not sent
     return call(path, opts, { retried, noSession });
   }
@@ -277,18 +287,70 @@ const CONFIRM_SENTENCE = "This sign-in is being used from a network it has not u
 export const NOT_RESENT = "not_resent";
 const CODE_FIRST = "This network needed your code first, so nothing was changed - type the next code your app "
   + "shows.";
-function paused(sentence) {
+// Each question has its own id (FX16): the App keys its dialog by it, so a
+// question right after the last one never opens busy or with the old code.
+// `probe`: a paused plain read ({path, opts}); the latest one is what is asked
+// again when the tab is shown (shownAgain()).
+let questions = 0;
+// How many confirms this page has heard (its own right code, or a pause
+// another tab answered): a request sent before the latest one that comes back
+// paused is covered by it (FX16).
+let confirms = 0;
+function paused(sentence, probe = null) {
   if (!pause) {
     let resolve;
     let reject;
     const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-    pause = { promise, resolve, reject };
+    questions += 1;
+    pause = { promise, resolve, reject, id: questions, sentence, probe: null, probing: false };
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("phish-confirm-again", { detail: { sentence } }));
+      window.dispatchEvent(new CustomEvent("phish-confirm-again", { detail: { sentence, id: questions } }));
     }
   }
+  if (probe) pause.probe = probe;               // the latest paused read
   return pause.promise;
 }
+// The question waiting now ({id, sentence}), or null: the App asks it whenever
+// the console shows - one first heard while it did not (a sign-out the server
+// answered busy) is not lost (FX16).
+export function pendingQuestion() {
+  return pause ? { id: pause.id, sentence: pause.sentence } : null;
+}
+function pauseOver(over) {
+  confirms += 1;
+  pause = null;
+  over.resolve();
+}
+// A second tab of the same account (FX16): the code typed there ends the pause
+// for the session, not here. When this tab is shown again while its question
+// waits, ONE paused plain read is asked again: a 200 - the pause is over here
+// too (its answer is that request's own; the others go again, the App closes
+// the dialog); paused still - the question stays; an end signs out as always.
+async function shownAgain() {
+  const p = pause;
+  if (!p || !p.probe || p.probing || document.visibilityState !== "visible") return;
+  p.probing = true;
+  const asked = generation;
+  let res;
+  try {
+    res = await send(p.probe.path, p.probe.opts);
+  } catch {
+    res = null;                         // no answer: the question stays
+  }
+  p.probing = false;
+  if (!res || pause !== p || generation !== asked) return;
+  if (res.ok) {
+    p.probe.res = res;
+    pauseOver(p);
+    window.dispatchEvent(new CustomEvent("phish-confirm-over", { detail: { id: p.id } }));
+    return;
+  }
+  const body = await bodyOf(res);
+  if (res.status === 401 && body?.code !== CONFIRM_AGAIN && generation === asked) {
+    handleUnauthorized(endedReason(body));
+  }
+}
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", shownAgain);
 
 // A success answer's JSON - one that is not JSON (e.g. a web server's own
 // page in place of the API) reads as a sentence, not a parser error.
@@ -519,9 +581,7 @@ export const keepAlive = () => req("/api/v1/auth/session/keepalive", { method: "
 // them. Only the authenticator's code: a recovery code is for signing in.
 export async function confirmNetwork(code) {
   await req("/api/v1/auth/session/confirm", { ...post({ code }), mayPause: false });
-  const waiting = pause;
-  pause = null;
-  waiting?.resolve();
+  if (pause) pauseOver(pause);
 }
 
 // Never throws, and gives up after LOGOUT_WAIT_MS. Callers wait for it before

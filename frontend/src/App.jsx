@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  downloadEmployeesCsv, forgetThisAccount, getSession, keepSessionDetails, listOrganisations, logout, recompute,
-  setSession,
+  downloadEmployeesCsv, forgetThisAccount, getSession, keepSessionDetails, listOrganisations, logout,
+  pendingQuestion, recompute, setSession,
 } from "./api.js";
 import { useLatest } from "./hooks.js";
 import { takeLinkToken } from "./link.js";
@@ -80,8 +80,8 @@ export default function App({ initialLink = null }) {
   const [held, setHeld] = useState(false);
   const [heldAsks, setHeldAsks] = useState(0);
   // The server holds this sign-in's requests until the owner's code for the
-  // network they come from (Phase 7a, N19 - api.js paused()): its sentence
-  // while the code is asked for, else null.
+  // network they come from (Phase 7a, N19 - api.js paused()): {id, sentence}
+  // of the question while the code is asked for, else null.
   const [confirming, setConfirming] = useState(null);
   // A focus move waiting for the next render: the buttons of the note about
   // recovery codes remove themselves when used - the focus goes to what they
@@ -224,10 +224,16 @@ export default function App({ initialLink = null }) {
   // the console until it comes - or the session ends.
   useEffect(() => {
     const onPause = (e) => {
-      if (signedIn.current) setConfirming(e.detail?.sentence || "");
+      if (signedIn.current) setConfirming({ id: e.detail?.id, sentence: e.detail?.sentence || "" });
     };
+    // answered in another tab of this account (api.js shownAgain(), FX16)
+    const onOver = (e) => setConfirming((now) => (now && now.id === e.detail?.id ? null : now));
     window.addEventListener("phish-confirm-again", onPause);
-    return () => window.removeEventListener("phish-confirm-again", onPause);
+    window.addEventListener("phish-confirm-over", onOver);
+    return () => {
+      window.removeEventListener("phish-confirm-again", onPause);
+      window.removeEventListener("phish-confirm-over", onOver);
+    };
   }, []);
 
   // This browser now answers for another account (signed in in another tab -
@@ -252,6 +258,14 @@ export default function App({ initialLink = null }) {
     keepSessionDetails(fresh);
   }
   const watch = useSessionWatch(consoleShown ? session : null, otherAccount, newDetails);
+  // A question first heard while the console did not show (a sign-out the
+  // server answered busy, a page not mounted yet) is asked once it shows: the
+  // requests waiting on it would otherwise wait for good (FX16).
+  useEffect(() => {
+    if (!consoleShown) return;
+    const waiting = pendingQuestion();
+    if (waiting) setConfirming((now) => (now && now.id === waiting.id ? now : waiting));
+  }, [consoleShown]);
 
   // "Still there?" that goes away by itself (another tab or window kept the
   // session) is explained, politely; one the person answered is not (FX15).
@@ -506,7 +520,9 @@ export default function App({ initialLink = null }) {
           />
         )}
         {confirming !== null && (
-          <ConfirmNetwork sentence={confirming} onConfirmed={() => setConfirming(null)} onSignOut={signOut} />
+          // keyed by the question: the next one gets a fresh dialog, never this one's code or busy state (FX16)
+          <ConfirmNetwork key={confirming.id} sentence={confirming.sentence}
+                          onConfirmed={() => setConfirming(null)} onSignOut={signOut} />
         )}
       </div>
       {/* said once as the last quarter of an hour starts - not every minute (a
