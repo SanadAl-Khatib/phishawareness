@@ -669,8 +669,9 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     has none - Phase 7a, N5): `device` is the one for the portal to set; null
     when it forwarded none (then only the network is looked at)."""
     # the forwarding is proved only once the password is right (a wrong one costs no database read
-    # of the organisation's token); a wrong one notes the claim, for the upkeep job to prove
-    user = _check_password(db, form, VERIFY_REFUSED, app=m.SessionApp.portal_admin, ip=client_ip(request),
+    # of the organisation's token); a wrong one notes the claim, for the upkeep job to prove - and no
+    # network of its own: the caller is the portal server, its network is no admin's (RS4, N124)
+    user = _check_password(db, form, VERIFY_REFUSED, app=m.SessionApp.portal_admin, ip=None,
                            ua=request.headers.get("user-agent"), claim=forwarded_claim(request.headers))
     forwarded = portal_forwarded(request.headers, db)
     ip, ua = ((forwarded[0], forwarded[1]) if forwarded

@@ -24,7 +24,8 @@ never mailed.
   proved by its portal token - a database read the 401 must not make. So a
   wrong password there notes the CLAIM (and a digest of the token it carried),
   and the job believes it only when the digest is the organisation's token's;
-  else the caller's own browser and network are recorded (N66).
+  else the caller's own browser is recorded and NO network - the caller is
+  the portal server, its network is no admin's (N66, N124 / RS4).
 """
 from __future__ import annotations
 
@@ -209,7 +210,8 @@ def _token_digest(db, tenant_id: str) -> bytes | None:
 def _believed(db, minute: _Minute, tokens: dict[str, bytes | None]) -> _Minute:
     """The minute with the browser and network to record: those its portal
     forwarding claimed when it carried that organisation's portal token (one
-    read per organisation per run - `tokens`), else the caller's own."""
+    read per organisation per run - `tokens`), else the caller's own (as
+    noted: /verify notes no network of its caller's - RS4)."""
     if minute.vouched is None:
         return minute
     family, network, tenant_id, digest = minute.vouched

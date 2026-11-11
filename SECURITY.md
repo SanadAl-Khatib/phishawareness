@@ -566,8 +566,9 @@ endpoints actively reject credential-shaped fields.
   driver raises) is logged by that name (`DiskFull 53100`), never with its text
   (the SQL and its parameters). The backend logs a sign-in forwarded by
   a portal whose token it cannot prove (the organisation named and why);
-  such a sign-in names no network - not on its session, its wrong code,
-  a lock or the administrators' alerts (the caller is the portal server). (11) Wrong
+  such a sign-in names no network - not on its session, its wrong password
+  (nor heavy guessing), its wrong code, a lock or the administrators' alerts
+  (the caller is the portal server). (11) Wrong
   passwords are held
   in memory until the next upkeep run: a process that stops loses up to five
   minutes of counts; for an existing employee account the note costs a

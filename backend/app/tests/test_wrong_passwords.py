@@ -188,13 +188,14 @@ def test_a_wrong_password_at_the_portals_sign_in_is_noted_with_the_admins_own_br
 def test_a_forwarding_without_that_organisations_token_is_not_believed(tid, clock):
     """Anyone can call /verify naming a browser and a network: only what the
     organisation's own portal forwards - proved by its token, later, by the
-    job - is recorded; else the caller's own."""
+    job - is recorded; else the caller's own browser and no network (the caller
+    is the portal server - RS4; test_unproved_forwarding_network)."""
     admin = make_user(tid, "org_admin")
     r = _portal({**admin, "password": WRONG}, clock, ip=AWAY, ua=CHROME, tid=tid,
                 token="not-the-portal-token")
     assert r.status_code == 401
     assert _write(clock) == 1
-    caller = (sessions.ua_family("testclient"), sessions.ip_prefix("testclient"))
+    caller = (sessions.ua_family("testclient"), None)
     assert _rows(admin) == [("portal_admin", "09:00", 1, *caller)] and caller != CHROME_AWAY
 
 
