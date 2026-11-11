@@ -192,8 +192,7 @@ describe("an employee's sign-in on a new network", () => {
     expect(region("toast")).toBe("");
   });
 
-  test("signed out while the page's first question waits: the start page stays", async () => {
-    server = portalServer({ [EMP_SESSION]: paused, "POST /api/portal/auth/logout": { body: { status: "signed_out" } } });
+  test("signed out while the page's first question waits: the start page stays", async () => {    server = portalServer({ [EMP_SESSION]: paused, "POST /api/portal/auth/logout": { body: { status: "signed_out" } } });
     page = loadPortal();
     page.App.boot();
     page.App.enter("employee");
@@ -243,6 +242,85 @@ describe("an administrator's session on a new network", () => {
     expect(region("confirm-err")).toBe("PhishAwareness cannot check your code right now - try again in a moment.");
     expect(asked().open).toBe(true);
     expect(server.sent(OVERVIEW)).toHaveLength(1);
+  });
+});
+
+// The pause's loose ends (Phase 7a, FX13 - the reviews' SECURITY / REACT Q-C):
+// tests for the rules the build had called "equivalent" - each one holds here.
+describe("the pause's loose ends (FX13)", () => {
+  const LOGOUT = "POST /api/portal/auth/logout";
+  test("an employee's question ends at the sign-out: the administrator's pages then ask for their own code",
+    async () => {
+      const pages = employeePages();
+      await employee({ [ME]: [paused, pages[ME]], [LOGOUT]: { body: { status: "signed_out" } },
+                       [ADM_SESSION]: [paused, session(ADMIN)()], [OVERVIEW]: OVERVIEW_BODY,
+                       [ADM_CONFIRM]: { body: { status: "ok" } } });
+      expect(asked().open).toBe(true);
+      [...asked().querySelectorAll("button")].find((b) => b.textContent === "Sign out").click();
+      await wait(200);
+      expect(heading().textContent).toBe("How would you like to continue?");
+      page.App.enter("admin");
+      await wait(200);
+      expect(asked().open).toBe(true);
+      expect(document.getElementById("cc-hint").textContent).toBe(`PhishAwareness checks it. ${HINT}`);
+      await sendCode("123456");
+      expect(server.sent(ADM_CONFIRM)).toHaveLength(1);
+      expect(server.sent(CONFIRM)).toHaveLength(0);
+      expect(heading().textContent).toBe("Overview");
+    });
+
+  test("... and at an ended session", async () => {
+    const pages = employeePages();
+    await employee({ [ME]: [paused, pages[ME]], [LOGOUT]: { status: 204 },
+                     [ADM_SESSION]: [paused, session(ADMIN)()], [OVERVIEW]: OVERVIEW_BODY,
+                     [ADM_CONFIRM]: { body: { status: "ok" } } });
+    expect(asked().open).toBe(true);
+    page.App.ended("employee", { code: "idle", detail: "You were signed out." });
+    await wait(200);
+    page.App.enter("admin");
+    await wait(200);
+    expect(asked().open).toBe(true);
+    await sendCode("123456");
+    expect(server.sent(ADM_CONFIRM)).toHaveLength(1);
+    expect(heading().textContent).toBe("Overview");
+  });
+
+  test("a new sign-in ends the last one's question - its dialog does not stay over the new pages", async () => {
+    server = portalServer({ [ADM_SESSION]: paused, [EMP_SESSION]: session(), ...employeePages() });
+    page = loadPortal();
+    page.App.boot();
+    page.App.enter("admin");
+    await wait(200);
+    expect(asked().open).toBe(true);
+    page.App.enter("employee");
+    await wait(200);
+    expect(asked().open).toBe(false);
+    expect(heading().textContent).toBe("My training dashboard");
+    expect(server.sent(ADM_SESSION)).toHaveLength(1);          // the admin's question asked nothing more
+  });
+
+  test("the code's own request is never paused: a confirm answered confirm_again signs out", async () => {
+    const pages = employeePages();
+    await employee({ [ME]: [paused, pages[ME]], [CONFIRM]: paused, [LOGOUT]: { status: 204 } });
+    await sendCode("123456");
+    expect(server.sent(CONFIRM)).toHaveLength(1);
+    expect(asked().open).toBe(false);
+    expect(heading().textContent).toBe("You are signed out");
+    expect(server.sent(ME)).toHaveLength(1);
+  });
+
+  test("the code goes once, however often it is sent", async () => {
+    const held = deferred();
+    const pages = employeePages();
+    await employee({ [ME]: [paused, pages[ME]], [CONFIRM]: () => held.promise });
+    field().value = "123456";
+    page.App.confirmCode();
+    page.App.confirmCode();
+    await wait(200);
+    expect(server.sent(CONFIRM)).toHaveLength(1);
+    held.resolve({ body: { status: "ok" } });
+    await wait(200);
+    expect(heading().textContent).toBe("My training dashboard");
   });
 });
 

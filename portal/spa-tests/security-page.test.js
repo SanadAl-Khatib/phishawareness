@@ -265,6 +265,51 @@ describe("This wasn't me", () => {
   });
 });
 
+// A row action still on its way when the employee signs out (Phase 7a, FX13 -
+// review REACT Q-C (2a)): the sign-out forgets it. After the next sign-in in
+// the same tab End and Forget work at once - they did nothing, without a
+// word, until the old answer came - and the old answer, when it comes, does
+// nothing to the new sign-in's page.
+describe("an action on its way at the sign-out (FX13)", () => {
+  const LOGOUT = "POST /api/portal/auth/logout";
+  async function signOutAndBack() {
+    page.App.logout();
+    await wait(200);
+    expect(document.querySelector("#view h2").textContent).toBe("How would you like to continue?");
+    page.App.enter("employee");
+    await wait(200);
+    await tap("Security");
+  }
+  test("End works at once after the next sign-in", async () => {
+    const held = deferred();
+    await securityPage({ [END("s2")]: [() => held.promise, { body: { status: "ended" } }],
+                         [LOGOUT]: { body: { status: "signed_out" } } });
+    await tap("End");
+    await signOutAndBack();
+    await tap("End");
+    expect(server.sent(END("s2"))).toHaveLength(2);
+    expect(region("say")).toBe("That sign-in has ended.");
+    held.resolve({ body: { status: "ended" } });
+    await wait(200);
+  });
+
+  test("the old answer, when it comes, does nothing to the new sign-in's page", async () => {
+    const held = deferred();
+    await securityPage({ [END("s2")]: () => held.promise, [FORGET("d1")]: { body: { status: "forgotten" } },
+                         [LOGOUT]: { body: { status: "signed_out" } } });
+    await tap("End");
+    await signOutAndBack();
+    const asked = server.sent(PAGE).length;
+    held.resolve({ body: { status: "ended" } });
+    await wait(200);
+    expect(server.sent(PAGE)).toHaveLength(asked);            // the lists are not read again for it
+    expect(region("say")).toBe("");
+    expect(document.activeElement).toBe(button("Security"));
+    await tap("Forget");                                        // and the new sign-in's own action still goes
+    expect(server.sent(FORGET("d1"))).toHaveLength(1);
+  });
+});
+
 // Escape the browser would not hold (Phase 7a, FX20): Chrome and Edge closed
 // the dialog at a second Escape in a row even while the report was on its
 // way, and a refusal then went into the closed dialog - neither shown nor

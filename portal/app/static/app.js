@@ -1175,8 +1175,11 @@ const Emp = (() => {
   // anything shown (6c review C4): a sign-in in the middle, the recovery
   // codes shown once and the new app's key (Emp.downloadCodes() from the
   // console still saved them), and the two-step page's state - a count
-  // still on its way is not taken
-  function forget(){ prefill=''; linkToken=null; drop(); shown=null; ts=idleTs(); tsAsked+=1; sec=null; secAsked+=1; }
+  // still on its way is not taken; nor a Security page action on its way
+  // (FX13): End and Forget work at once after the next sign-in, and the old
+  // answer does nothing to its page
+  function forget(){ prefill=''; linkToken=null; drop(); shown=null; ts=idleTs(); tsAsked+=1; sec=null; secAsked+=1;
+                     secBusy=false; secRun+=1; }
 
 
   let cache={me:null,assignments:[],policies:[]};
@@ -1511,7 +1514,8 @@ const Emp = (() => {
   const browserOf=(r, start)=>r.browser || (start ? 'Unknown browser' : 'unknown browser');
   const networkOf=(r)=>r.network ? 'network '+r.network : 'unknown network';
   const timesOf=(r)=>r.count>1 ? ' ('+r.count+' times)' : '';
-  let sec=null, secAsked=0, secBusy=false, wasntBusy=false, wasntFrom=null;
+  // secRun: which sign-in's actions run (forget() moves it on)
+  let sec=null, secAsked=0, secBusy=false, secRun=0, wasntBusy=false, wasntFrom=null;
 
   function renderSecurity(){
     sec=null;
@@ -1592,8 +1596,10 @@ const Emp = (() => {
   async function secAct(path, done){
     if(secBusy) return;
     secBusy=true;
+    const run=secRun;
     try{ await api(path,{method:'POST'}); }
     catch(e){
+      if(run!==secRun) return;          // signed out meanwhile: nothing of it is this sign-in's
       secBusy=false;
       if(e.handled) return;             // signed out (or another account): that screen says so
       App.say(e.status ? e.message : 'The portal did not answer - try again.','alert');
@@ -1603,6 +1609,7 @@ const Emp = (() => {
       }
       return;
     }
+    if(run!==secRun) return;
     secBusy=false;
     await loadSecurity();
     const t=$id('sec-title'); if(t) t.focus();

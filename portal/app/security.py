@@ -222,6 +222,16 @@ ENDED_SENTENCES = {
     sessions.CONFIRM_AGAIN: "This sign-in is being used from a network it has not used before. "
                             "Type the code from your authenticator app to go on.",
 }
+# The reasons a session ENDS - `confirm_again` is none: it is this portal's own
+# pause (Phase 7a, FX13). Another reason PhishAwareness gives is kept as
+# signed_out (review S4 / PY4): the session ends here, and its 401 says so.
+END_REASONS = frozenset(ENDED_SENTENCES) - {sessions.CONFIRM_AGAIN}
+
+
+def end_reason(code: str) -> str:
+    return code if code in END_REASONS else sessions.SIGNED_OUT
+
+
 OTHER_ACCOUNT = ("This browser is now signed in to another account. Reload the page to "
                  "continue as that account.")
 
@@ -609,8 +619,9 @@ def admin_session_ended(db: Session, row: m.PortalSession, code: str,
     answered a request made with it - 6c's step-up): it ends here too, in its
     own short write; returns the 401 for the caller to raise. A reason this
     portal does not know is kept as signed_out, as _recheck keeps it (review
-    S4 / PY4)."""
-    _end(db, row.id, code if code in ENDED_SENTENCES else sessions.SIGNED_OUT)
+    S4 / PY4) - and `confirm_again`, no end (FX13)."""
+    code = end_reason(code)
+    _end(db, row.id, code)
     return SessionEnded(code, where)
 
 
@@ -662,8 +673,9 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
     try:
         info = pa.portal_session(conn.base_url, token, conn.verify_tls)
     except pa.PASessionEnded as ended:
-        _end(db, session_id, ended.code if ended.code in ENDED_SENTENCES else sessions.SIGNED_OUT)
-        raise SessionEnded(ended.code, ended.where) from None
+        code = end_reason(ended.code)
+        _end(db, session_id, code)
+        raise SessionEnded(code, ended.where) from None
     except pa.PAError:
         # requests run on many threads: walk a copy (as sessions.touch does)
         for key, at in list(_check_failed.items()):

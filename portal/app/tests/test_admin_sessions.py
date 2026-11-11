@@ -316,6 +316,20 @@ def test_a_session_phishawareness_ended_ends_the_portal_session(client, fake_pa,
     assert again.json()["code"] == code and len(fake_pa.checks) == 1   # not asked again
 
 
+def test_a_confirm_again_from_phishawareness_is_kept_as_signed_out_not_a_pause(client, fake_pa, clock):
+    """Phase 7a, FX13 (review SECURITY Q-C): `confirm_again` is no end - it is
+    the portal's own pause. Were PhishAwareness ever to send it for a session
+    it has ended, the portal ends its session as signed_out and says so - not
+    a 401 the page reads as "type your code", for a session already gone."""
+    token = admin_sign_in(client)["session"]
+    fake_pa.end(fake_pa.last_token, "confirm_again")
+    clock.advance(minutes=2)
+    r = client.get(OVERVIEW)
+    assert (r.status_code, r.json()["code"]) == (401, "signed_out")
+    assert r.json()["detail"] == security.ENDED_SENTENCES["signed_out"]
+    assert _row(token).revoked_reason == "signed_out"
+
+
 def test_where_the_newer_backend_sign_in_came_from_is_passed_on(client, fake_pa, clock):
     admin_sign_in(client)
     where = {"at": "2026-10-09T09:05:00+00:00", "browser": "Edge on Windows",

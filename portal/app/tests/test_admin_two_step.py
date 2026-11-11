@@ -351,6 +351,18 @@ def test_an_unknown_reason_from_phishawareness_is_kept_as_signed_out(client, fak
     assert _admin_session_row().revoked_reason == "signed_out"
 
 
+def test_a_confirm_again_from_phishawareness_is_kept_as_signed_out(client, fake_pa):
+    """Phase 7a, FX13 (review SECURITY Q-C): `confirm_again` is the portal's
+    own pause, never a reason a session ended - ended there with it, the
+    portal session ends as signed_out, and its 401 says signed_out."""
+    uid = make_employee(fake_pa, ANN)
+    h = _admin(client, fake_pa)
+    fake_pa.step_up_refusal = pa.PASessionEnded("confirm_again")
+    r = _reset(client, h, uid)
+    assert (r.status_code, r.json()["code"]) == (401, "signed_out")
+    assert _admin_session_row().revoked_reason == "signed_out"
+
+
 @pytest.mark.parametrize("employee,admin_says", [
     ("Boss@ACME.test", ADMIN),                   # the employee's address in other capitals
     ("  boss@acme.test\t", ADMIN),               # ... with spaces around it

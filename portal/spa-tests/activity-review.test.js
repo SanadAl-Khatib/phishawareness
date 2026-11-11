@@ -113,6 +113,16 @@ describe("what waits for review", () => {
     expect(server.sent(REVIEW).map((r) => r.query.get("state"))).toEqual(["open", "reviewed"]);
   });
 
+  test("the list already shown, pressed again: nothing is asked again (FX13)", async () => {
+    await activityPage();
+    const list = document.getElementById("rv-list");
+    await tap("Waiting for review");
+    expect(server.sent(REVIEW)).toHaveLength(1);
+    expect(server.sent(ACTIVITY)).toHaveLength(1);
+    expect(document.getElementById("rv-list")).toBe(list);       // not drawn again (its scroll stays)
+    expect(document.activeElement).toBe(button("Waiting for review"));
+  });
+
   test("what the server sends is shown as text - never as markup", async () => {
     const evil = "<img src=x onerror=alert(1)>";
     await activityPage({ [REVIEW]: entries(entry("e1", { account: evil, browser: evil, note: evil, reviewed_at: LATER,
