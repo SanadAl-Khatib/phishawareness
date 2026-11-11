@@ -484,7 +484,9 @@ const App = (() => {
     const w=body.where;
     const said = body.code==='signed_in_elsewhere' && w ? whereText(w) : '';
     const where = said ? `<p>${esc(said)}</p>` : '';
-    const forgot = kind==='employee' && body.code==='signed_in_elsewhere'
+    // "Forgot password?" for a newer sign-in elsewhere - and for a "This
+    // wasn't me" whose link could not be sent (FX27)
+    const forgot = kind==='employee' && (body.code==='signed_in_elsewhere' || body.forgot===true)
       ? ` <button class="ghost" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button>` : '';
     view().innerHTML = `
       <div class="card" style="max-width:440px;margin:6vh auto">
@@ -1485,6 +1487,7 @@ const Emp = (() => {
     unfinished:'Your password was typed - then the sign-in stopped',
     network_paused:'Your sign-in was asked for the code on a new network',
     heavy_guessing:'Many wrong passwords within an hour',
+    wasnt_me_mail_failed:'The link to choose a new password could not be sent',     // FX27
   };
   const NOTICED_ELSE='Something about your sign-ins was noticed';        // a kind of a later version
   const ENDED={
@@ -1516,6 +1519,12 @@ const Emp = (() => {
   const REPORTED_HERE="You said a sign-in wasn't you, so every sign-in to your account has ended - this one too. "
     +'Check your email for the link to choose a new password; it works for 1 hour. Then sign in with your new '
     +'password and your authenticator app.';
+  // ... when the server could not send the link (FX27, N128: the answer's
+  // link "not_sent"): the report stands all the same - "Forgot password?"
+  // sends another link to an account set aside (N42)
+  const REPORTED_NOT_SENT="You said a sign-in wasn't you, so every sign-in to your account has ended - this one "
+    +'too. The link to choose a new password could not be sent just now - use "Forgot password?" in a few '
+    +'minutes. Then sign in with your new password and your authenticator app.';
   // what the server knows of where a row came from - nothing made up
   const browserOf=(r, start)=>r.browser || (start ? 'Unknown browser' : 'unknown browser');
   const networkOf=(r)=>r.network ? 'network '+r.network : 'unknown network';
@@ -1682,7 +1691,8 @@ const Emp = (() => {
     if(wasntBusy) return;
     wasntBusy=true;
     App.say('Reporting...');              // the dialog's own status line
-    try{ await api('/api/portal/security/wasnt-me',{method:'POST'}); }
+    let done;
+    try{ done=await api('/api/portal/security/wasnt-me',{method:'POST'}); }
     catch(e){
       wasntBusy=false;
       if(e.handled) return;
@@ -1697,7 +1707,9 @@ const Emp = (() => {
       return;
     }
     wasntBusy=false;
-    App.ended('employee', {code:'reported', detail:REPORTED_HERE});
+    // an older server says nothing of the link: as when it was sent
+    const notSent=!!done && done.link==='not_sent';
+    App.ended('employee', {code:'reported', detail: notSent ? REPORTED_NOT_SENT : REPORTED_HERE, forgot: notSent});
   }
 
   function renderTraining(){
@@ -2216,6 +2228,7 @@ const Adm = (() => {
     unfinished:'The password was typed - then the sign-in stopped',
     network_paused:'A sign-in was asked for the code on a new network',
     heavy_guessing:'Many wrong passwords within an hour',
+    wasnt_me_mail_failed:"They said a sign-in wasn't them - the link to choose a new password could not be sent",
   };
   const ABOUT_ELSE="Something about the account's sign-ins was noticed";    // a kind of a later version
   const REVIEW_LISTS=[['open','Waiting for review'],['reviewed','Reviewed']];

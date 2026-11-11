@@ -165,6 +165,7 @@ describe("the page", () => {
     ["unfinished", "Your password was typed - then the sign-in stopped"],
     ["network_paused", "Your sign-in was asked for the code on a new network"],
     ["heavy_guessing", "Many wrong passwords within an hour"],
+    ["wasnt_me_mail_failed", "The link to choose a new password could not be sent"],
     ["a_kind_from_a_later_version", "Something about your sign-ins was noticed"],
   ])("the event %s reads as words", async (kind, words) => {
     await securityPage({ [PAGE]: withEvent(kind) });
@@ -310,6 +311,35 @@ describe("This wasn't me", () => {
     expect(dlg().open).toBe(false);
     expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
     expect(document.querySelector("#view p").textContent).toBe(REPORTED_HERE);
+  });
+
+  // Phase 7a, FX27 (review SF2; N128): the answer says whether the reset link
+  // went. Not sent: the report stands all the same - the screen says so, and
+  // the way to a new link ("Forgot password?") is on it.
+  const NOT_SENT = "You said a sign-in wasn't you, so every sign-in to your account has ended - this one too. "
+    + "The link to choose a new password could not be sent just now - use \"Forgot password?\" in a few minutes. "
+    + "Then sign in with your new password and your authenticator app.";
+  test("the link sent: the screen says to check the email (FX27)", async () => {
+    await securityPage({ [WASNT_ME]: { body: { status: "reported", link: "sent" } },
+                         "POST /api/portal/auth/logout": { status: 204 } });
+    await tap("This wasn't me");
+    await tap("Yes, it wasn't me", document.getElementById("wasnt-dlg"));
+    expect(document.querySelector("#view p").textContent).toBe(REPORTED_HERE);
+    expect(button("Forgot password?")).toBeUndefined();
+    expect(region("oops")).toBe(REPORTED_HERE);
+  });
+
+  test("the link not sent: the report stands, and the screen says how to get a link (FX27)", async () => {
+    await securityPage({ [WASNT_ME]: { body: { status: "reported", link: "not_sent" } },
+                         "POST /api/portal/auth/logout": { status: 204 } });
+    await tap("This wasn't me");
+    await tap("Yes, it wasn't me", document.getElementById("wasnt-dlg"));
+    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
+    expect(document.querySelector("#view p").textContent).toBe(NOT_SENT);
+    expect(region("oops")).toBe(NOT_SENT);
+    await tap("Forgot password?");
+    expect(document.querySelector("#view h2").textContent).toContain("Forgot your password");
+    expect(document.querySelector("#view input[type=email]")).not.toBeNull();
   });
 
   test("a refusal stays in the dialog and the focus goes to it", async () => {

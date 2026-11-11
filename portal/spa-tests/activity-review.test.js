@@ -198,6 +198,7 @@ describe("what waits for review", () => {
     ["unfinished", "The password was typed - then the sign-in stopped"],
     ["network_paused", "A sign-in was asked for the code on a new network"],
     ["heavy_guessing", "Many wrong passwords within an hour"],
+    ["wasnt_me_mail_failed", "They said a sign-in wasn't them - the link to choose a new password could not be sent"],
     ["a_kind_from_a_later_version", "Something about the account's sign-ins was noticed"],
   ])("the entry %s reads as words", async (kind, words) => {
     await activityPage({ [REVIEW]: entries(entry("k", { kind, high: false })) });
