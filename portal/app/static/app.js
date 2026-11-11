@@ -106,10 +106,17 @@ const App = (() => {
         if(oneTimeCode) throw notResent();
         return api(path, {method, body, form, quiet, asTab, csrf, as});
       }
+      // an end (or another account) said for a sign-in the tab has left meanwhile
+      // - signed out, or another sign-in since: nothing more is said about it,
+      // and the next one goes on (FX37)
       if(!quiet && r.status===401 && err.code){
-        ended(admin?'admin':'employee', {detail:msg, code:err.code, where:err.where}); err.handled=true;
+        if(asked===epoch) ended(admin?'admin':'employee', {detail:msg, code:err.code, where:err.where});
+        err.handled=true;
       }
-      if(!quiet && r.status===409 && err.code==='other_account'){ otherAccount(admin?'admin':'employee'); err.handled=true; }
+      if(!quiet && r.status===409 && err.code==='other_account'){
+        if(asked===epoch) otherAccount(admin?'admin':'employee');
+        err.handled=true;
+      }
       throw err;
     }
     return data;
@@ -120,6 +127,18 @@ const App = (() => {
   const UNREADABLE='The portal sent an answer this page cannot read.';
   // (a null answer throws here - inside the callers' try, so it is "could not be loaded" too)
   const allLists=(d, keys)=>keys.every((k)=>Array.isArray(d[k]));
+
+  // A request's answer kept for the sign-in that asked (FX37): `now()` reads
+  // the page's sign-in counter (Emp's and Adm's forget() move it on). The pair
+  // for .then(): an answer - or a refusal - that comes once the counter has
+  // moved is thrown as handled (signed out: that screen says so), so the
+  // callers' own sign-out path drops it - nothing drawn, said or thrown.
+  function only(now){
+    const run=now(), late=()=>now()!==run;
+    const gone=()=>{ const e=new Error('Signed out.'); e.handled=true; return e; };
+    return [(d)=>{ if(late()) throw gone(); return d; },
+            (e)=>{ if(late() && e) e.handled=true; throw e; }];
+  }
 
   // A failed request's sentence - unless the signed-out screen already says it.
   function fail(e){ if(!e.handled) toast(e.message); }
@@ -763,7 +782,7 @@ const App = (() => {
     if(Emp.takeLink()){ Emp.linkPage(); } else if(Emp.unfinished()){ Emp.resume(); } else { landing(); }
   }
 
-  return { UNREADABLE, allLists, state, api, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, confirmCode, ended,
            escapeKey };
@@ -772,7 +791,11 @@ const App = (() => {
 
 /* ---------------- Employee ---------------- */
 const Emp = (() => {
-  const api=(p,o={})=>App.api(p,o);
+  // pageRun: which sign-in the page's requests belong to (FX37) - forget()
+  // moves it on, and an answer for an earlier one lands nowhere: taken as
+  // handled (signed out - that screen says so), whatever it was
+  let pageRun=0;
+  const api=(p,o={})=>App.api(p,o).then(...App.only(()=>pageRun));
 
   // Phase 5c: sign-up is roster-only (an email, then a link by email - audit
   // H3), "Forgot password?" sends a link, and the account link page sets the
@@ -1238,7 +1261,7 @@ const Emp = (() => {
   // (FX13): End and Forget work at once after the next sign-in, and the old
   // answer does nothing to its page
   function forget(){ prefill=''; linkToken=null; drop(); shown=null; ts=idleTs(); tsAsked+=1; sec=null; secAsked+=1;
-                     secBusy=false; secRun+=1; }
+                     secBusy=false; secRun+=1; pageRun+=1; }
 
 
   let cache={me:null,assignments:[],policies:[]};
@@ -1926,7 +1949,11 @@ const Emp = (() => {
 
 /* ---------------- Admin ---------------- */
 const Adm = (() => {
-  const api=(p,o={})=>App.api(p,o);
+  // pageRun: which sign-in the pages' requests belong to (FX37) - forget()
+  // moves it on, and an answer for an earlier one lands nowhere: taken as
+  // handled (signed out - that screen says so), whatever it was
+  let pageRun=0;
+  const api=(p,o={})=>App.api(p,o).then(...App.only(()=>pageRun));
   const $id=(i)=>document.getElementById(i);
 
   // A real form (Enter submits, labels name their fields, the same checks as
@@ -2138,7 +2165,8 @@ const Adm = (() => {
   // answer still on its way changes nothing (the dialog went with the page).
   // actAsked moves on (FX36): an Activity answer still on its way belongs to
   // the sign-in that asked - it lands nowhere (the page's only call counter)
-  function forget(){ shownEmp=null; resetting=null; marking=null; rvState='open'; rvEntries=[]; actAsked+=1; }
+  function forget(){ shownEmp=null; resetting=null; marking=null; rvState='open'; rvEntries=[]; actAsked+=1;
+                     pageRun+=1; }
   const RESET_NO_ANSWER='The portal did not answer - try again with a new code: the one you typed may have been used.';
   const RESET_WAIT='Wait a moment - your code is being checked.';
   const sameAddress=(a)=>String(a||'').trim().toLowerCase()===String((App.state.admin||{}).email||'').trim().toLowerCase();
@@ -2387,7 +2415,9 @@ const Adm = (() => {
     const d=$id('review-dlg');
     if(d && d.open) d.close();
     marking=null;
+    const was=pageRun;
     await activity();
+    if(was!==pageRun) return;            // signed out meanwhile: nothing is said on the next page (FX37)
     const h=$id('rv-h'); if(h) h.focus();
     App.say(gone || MARKED, gone ? 'alert' : 'status');
   }
