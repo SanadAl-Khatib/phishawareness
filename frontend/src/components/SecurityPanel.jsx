@@ -57,7 +57,7 @@ function Section({ id, title, hint, empty, rows, children }) {
     <section aria-labelledby={id}>
       <h3 id={id}>{title}</h3>
       {hint && <p className="sec-hint">{hint}</p>}
-      {rows.length ? <ul className="sec-list">{children}</ul> : <p className="sec-empty">{empty}</p>}
+      {rows.length ? <ul className="sec-list" role="list">{children}</ul> : <p className="sec-empty">{empty}</p>}
     </section>
   );
 }

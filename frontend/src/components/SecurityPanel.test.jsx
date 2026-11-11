@@ -81,6 +81,15 @@ describe("what the page lists", () => {
     expect(end).toHaveAccessibleDescription(/^Portal admin pages Chrome, network 198\.51\.100\.0\/24\./);
   });
 
+  // unbulleted lists lose their list role in WebKit (Safari + VoiceOver): each says it (review A5, FX24)
+  test("every list says it is a list, though it shows no bullets (FX24)", async () => {
+    panel();
+    await items("Signed in now");
+    const lists = document.querySelectorAll("ul.sec-list");
+    expect(lists.length).toBeGreaterThan(1);
+    lists.forEach((ul) => expect(ul).toHaveAttribute("role", "list"));
+  });
+
   test("a sign-in waiting for its code - someone typed the password - with End", async () => {
     panel();
     expect(await items("Waiting for a code")).toEqual([

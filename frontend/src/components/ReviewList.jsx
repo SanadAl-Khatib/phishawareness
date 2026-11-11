@@ -127,7 +127,7 @@ export default function ReviewList({ role }) {
           <section aria-labelledby="review-list">
             <h3 id="review-list">{LISTS[state]}</h3>
             {entries.length ? (
-              <ul className="sec-list">
+              <ul className="sec-list" role="list">
                 {entries.map((e) => (
                   <li key={e.id} className="sec-item">
                     <div className="sec-what" id={`review-${e.id}`}>

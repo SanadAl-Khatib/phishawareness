@@ -67,6 +67,13 @@ describe("what waits for review", () => {
     expect(screen.getByText(/your organisation's accounts, but not your own/)).toBeInTheDocument();
   });
 
+  // an unbulleted list loses its list role in WebKit (Safari + VoiceOver): it says it (review A5, FX24)
+  test("the list says it is a list, though it shows no bullets (FX24)", async () => {
+    list();
+    await waitFor(async () => expect(await items()).toHaveLength(2));
+    expect(document.querySelector("ul.sec-list")).toHaveAttribute("role", "list");
+  });
+
   test("the super administrator sees each entry's organisation", async () => {
     list({}, { role: "super_admin" });
     await waitFor(async () => expect((await items())[0]).toBe(
