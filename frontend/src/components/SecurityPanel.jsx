@@ -25,6 +25,7 @@ const NOTICED = {
   different_browser: "A sign-in was used from another browser and was ended",
   network_code_failed: "Wrong codes were typed from a new network - the sign-in was ended",
   wasnt_me: "You said a sign-in wasn't you",
+  wasnt_me_mail_failed: "The link to choose a new password could not be sent",      // FX27 (the portal's words)
   device_forgotten: "A device was forgotten",
   unfinished: "Your password was typed - then the sign-in stopped",
   bad_code: "Your password was typed - then a wrong code",

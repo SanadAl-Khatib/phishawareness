@@ -535,11 +535,22 @@ export const forgetDevice = (id) => req(`/api/v1/security/devices/${id}/forget`,
 export const REPORTED_HERE = "You said a sign-in wasn't you, so every sign-in to your account has ended - this one "
   + "too. Check your email for the link to choose a new password; it works for 1 hour. Then sign in with your new "
   + "password and your authenticator app.";
+// ... when the server could not send the link (review SF2, FX27; its answer's
+// `link`: "not_sent", N128): the report stands all the same - "Forgot
+// password?" sends another link to an account set aside (N42). The signed-out
+// screen offers it (`forgot`). The portal's page says the same.
+export const REPORTED_NOT_SENT = "You said a sign-in wasn't you, so every sign-in to your account has ended - this "
+  + "one too. The link to choose a new password could not be sent just now - use \"Forgot password?\" in a few "
+  + "minutes. Then sign in with your new password and your authenticator app.";
 export async function wasntMe() {
   const asked = generation;
   const body = await req("/api/v1/security/wasnt-me", { method: "POST" });
   if (body?.status !== "reported") throw notProper(200);
-  if (generation === asked) handleUnauthorized({ code: "reported", detail: REPORTED_HERE, where: null });
+  const notSent = body.link === "not_sent";       // "sent", or an older server's answer without it: as before
+  if (generation === asked) {
+    handleUnauthorized({ code: "reported", detail: notSent ? REPORTED_NOT_SENT : REPORTED_HERE, where: null,
+                         forgot: notSent });
+  }
 }
 
 // --- the administrators' "To review" list (Phase 7a, N20; backend

@@ -158,6 +158,7 @@ describe("what waits for review", () => {
     ["different_browser", "A sign-in was used from another browser and was ended"],
     ["network_code_failed", "Wrong codes were typed from a new network - the sign-in was ended"],
     ["wasnt_me", "They said a sign-in wasn't them"],
+    ["wasnt_me_mail_failed", "They said a sign-in wasn't them - the link to choose a new password could not be sent"],     // FX27
     ["device_forgotten", "A device was forgotten"],
     ["unfinished", "The password was typed - then the sign-in stopped"],
     ["bad_code", "The password was typed - then a wrong code"],

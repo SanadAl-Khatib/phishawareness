@@ -140,7 +140,7 @@ wasn't me** ends every sign-in of the account (this one too), stops the
 password - a link to choose a new one goes to the account's address (1
 hour; one that cannot be sent puts the account on the "To review" list as
 `wasnt_me_mail_failed` - its owner can ask for a new link with "Forgot
-password?") - cancels the unused recovery codes and forgets every device; the
+password?", which the signed-out screen then offers) - cancels the unused recovery codes and forgets every device; the
 networks of the sign-ins before it count as new again (a sign-in used from
 one asks for the code) - in the portal's admin pages too: PhishAwareness tells
 the portal when it was said. The authenticator app keeps working; replace it in the Account view if its key

@@ -152,6 +152,7 @@ describe("what the page lists", () => {
     ["different_browser", "A sign-in was used from another browser and was ended"],
     ["network_code_failed", "Wrong codes were typed from a new network - the sign-in was ended"],
     ["wasnt_me", "You said a sign-in wasn't you"],
+    ["wasnt_me_mail_failed", "The link to choose a new password could not be sent"],     // FX27
     ["device_forgotten", "A device was forgotten"],
     ["unfinished", "Your password was typed - then the sign-in stopped"],
     ["bad_code", "Your password was typed - then a wrong code"],
@@ -437,4 +438,35 @@ describe("in the console", () => {
     expect(localStorage.getItem("phish_session")).toBeNull();
     expect(server.sent(WASNT_ME)).toHaveLength(1);
   });
+
+  // "This wasn't me" says whether its link went (review SF2, FX27; the server's answer N128 - the portal's
+  // page uses the same words)
+  const REPORTED_NOT_SENT = "You said a sign-in wasn't you, so every sign-in to your account has ended - this one "
+    + "too. The link to choose a new password could not be sent just now - use \"Forgot password?\" in a few "
+    + "minutes. Then sign in with your new password and your authenticator app.";
+  async function reported(answer) {
+    const ctx = consoleFor({ [WASNT_ME]: answer, "POST /api/v1/auth/forgot-password": { status: 202, body: {} } });
+    await ctx.user.click(account());
+    await ctx.user.click(await screen.findByRole("button", { name: "This wasn't me" }));
+    const dialog = screen.getByRole("dialog", { name: "Report a sign-in that wasn't you?" });
+    await ctx.user.click(within(dialog).getByRole("button", { name: "Yes, it wasn't me" }));
+    expect(await screen.findByRole("heading", { name: "You said a sign-in wasn't you" })).toBeInTheDocument();
+    return ctx;
+  }
+
+  test("the link sent: the screen says to check the email - nothing more to press (FX27)", async () => {
+    await reported({ body: { status: "reported", link: "sent" } });
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(REPORTED_HERE));
+    expect(screen.queryByRole("button", { name: "Forgot password?" })).toBeNull();
+  });
+
+  test("the link not sent: the report stands, and the screen says how to get a link - one press away (FX27)",
+    async () => {
+      const { user } = await reported({ body: { status: "reported", link: "not_sent" } });
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(REPORTED_NOT_SENT));
+      expect(localStorage.getItem("phish_session")).toBeNull();          // signed out all the same
+      await user.click(screen.getByRole("button", { name: "Forgot password?" }));
+      expect(await screen.findByRole("heading", { name: /password/i })).toBeInTheDocument();
+      expect(screen.getByLabelText("Email")).toBeInTheDocument();
+    });
 });

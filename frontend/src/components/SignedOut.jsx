@@ -60,6 +60,10 @@ export default function SignedOut({ reason, onSignIn, onForgot }) {
       {other && (
         <button type="button" className="link-btn" onClick={onForgot}>Reset your password</button>
       )}
+      {/* "This wasn't me" whose link could not be sent (FX27): another link is one press away */}
+      {!other && reason.forgot === true && (
+        <button type="button" className="link-btn" onClick={onForgot}>Forgot password?</button>
+      )}
     </AuthCard>
   );
 }
