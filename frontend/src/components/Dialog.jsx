@@ -16,6 +16,13 @@ import { createPortal } from "react-dom";
 const STOPS = ["input", "select", "textarea", "button"].map((tag) => `${tag}:not([disabled])`)
   .concat("a[href]", '[tabindex]:not([tabindex="-1"])').join(", ");
 
+// The console's open dialogs, lowest first (review A2, FX21): only the top
+// one is live. One may close while another is above it (the code to go on
+// opened over "Mark reviewed", whose answer came first): it then neither
+// gives the page back nor moves the focus - the one above does, when it
+// closes, and the focus goes where the lower one came from.
+const shown = [];
+
 export default function Dialog({ title, describedBy, onCancel, children }) {
   // where the focus was - read while this first renders, before the commit
   // moves it (StillThere, review FX6) - and the shell around it
@@ -28,12 +35,23 @@ export default function Dialog({ title, describedBy, onCancel, children }) {
   const titleId = useId();
 
   useEffect(() => {
-    const behind = [...host.children].filter((el) => el !== scrim.current && !el.hasAttribute("inert"));
-    behind.forEach((el) => el.setAttribute("inert", ""));
+    const me = { before, behind: [...host.children].filter((el) => el !== scrim.current && !el.hasAttribute("inert")) };
+    me.behind.forEach((el) => el.setAttribute("inert", ""));
+    shown.push(me);
     box.current.querySelector(STOPS)?.focus();
     return () => {
-      behind.forEach((el) => el.removeAttribute("inert"));
-      before?.focus?.();                    // gone from the page meanwhile: nothing happens
+      const at = shown.indexOf(me);
+      shown.splice(at, 1);
+      if (at < shown.length) {
+        // not on top (FX21): the dialog above keeps the page inert and the focus;
+        // it takes over what this one would give back, and where it came from
+        const above = shown[at];
+        above.behind.push(...me.behind);
+        above.before = me.before;
+        return;
+      }
+      me.behind.forEach((el) => el.removeAttribute("inert"));
+      me.before?.focus?.();                 // gone from the page meanwhile: nothing happens
     };
   }, [host, before]);
 

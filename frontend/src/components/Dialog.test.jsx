@@ -255,3 +255,71 @@ describe("in the console's shell", () => {
     expect(dialog.closest(".modal-scrim").parentElement).toBe(document.body);
   });
 });
+
+// One stack of dialogs (review A2, FX21): a dialog may open over another (the
+// code to go on over "Mark reviewed"). When the LOWER one closes first, the
+// page behind stays inert and the focus stays in the top one; when the top one
+// then closes, the focus goes to where the lower one came from.
+describe("a dialog over another (FX21)", () => {
+  function Two() {
+    const [lower, setLower] = useState(false);
+    const [upper, setUpper] = useState(false);
+    return (
+      <div className="shell">
+        <header><button onClick={() => setLower(true)}>Open lower</button></header>
+        <main><button>Behind</button></main>
+        {lower && (
+          <Dialog title="Lower" onCancel={() => setLower(false)}>
+            <button onClick={() => setUpper(true)}>Open upper</button>
+          </Dialog>
+        )}
+        {upper && (
+          <Dialog title="Upper" onCancel={() => setUpper(false)}>
+            <input aria-label="Upper field" />
+            <button onClick={() => setLower(false)}>Close the lower one</button>
+            <button onClick={() => setUpper(false)}>Done</button>
+          </Dialog>
+        )}
+      </div>
+    );
+  }
+  const inert = (el) => el.closest("[inert]") !== null;
+
+  test("the lower one closes first: the page stays inert, the focus stays in the top one; the top one closes: "
+       + "the focus goes where the lower one came from", async () => {
+    const user = userEvent.setup();
+    render(<Two />);
+    const opener = screen.getByRole("button", { name: "Open lower" });
+    await user.click(opener);
+    await user.click(screen.getByRole("button", { name: "Open upper" }));
+    expect(screen.getByLabelText("Upper field")).toHaveFocus();
+    const closer = screen.getByRole("button", { name: "Close the lower one" });
+    await user.click(closer);
+    expect(screen.queryByRole("dialog", { name: "Lower" })).toBeNull();
+    expect(inert(document.querySelector("header"))).toBe(true);
+    expect(inert(document.querySelector("main"))).toBe(true);
+    expect(closer).toHaveFocus();
+    expect(inert(screen.getByRole("dialog", { name: "Upper" }))).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(inert(document.querySelector("header"))).toBe(false);
+    expect(inert(document.querySelector("main"))).toBe(false);
+    expect(opener).toHaveFocus();
+  });
+
+  test("the top one closes first, as usual: the lower one is live again and the focus goes back into it",
+    async () => {
+      const user = userEvent.setup();
+      render(<Two />);
+      await user.click(screen.getByRole("button", { name: "Open lower" }));
+      const upperOpener = screen.getByRole("button", { name: "Open upper" });
+      await user.click(upperOpener);
+      await user.click(screen.getByRole("button", { name: "Done" }));
+      expect(inert(screen.getByRole("dialog", { name: "Lower" }))).toBe(false);
+      expect(inert(document.querySelector("header"))).toBe(true);
+      expect(upperOpener).toHaveFocus();
+      await user.keyboard("{Escape}");
+      expect(inert(document.querySelector("header"))).toBe(false);
+      expect(screen.getByRole("button", { name: "Open lower" })).toHaveFocus();
+    });
+});
