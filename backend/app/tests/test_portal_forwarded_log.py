@@ -10,17 +10,27 @@ it here too - the organisation it named and why, never a token or the address
 it forwarded. A proved forwarding, and a sign-in that forwards nothing, say
 nothing.
 """
+import io
 import logging
+import re
 
 import pytest
 
 import app.db.base as base
 from app.api import security
 from app.db import models as m
+from app.logging_config import LOGGER_NAME, configure_logging
 
 TOKEN = "portal-service-token-0123456789abcdef"
 OLD_TOKEN = "an-old-portal-token-0123456789abcdef"
 ADMIN_IP = "198.51.100.23"
+
+
+@pytest.fixture(autouse=True)
+def _heard_here(monkeypatch):
+    """The app's own namespace stops at its handler once configure_logging ran
+    (any test that started the app): let caplog hear it too."""
+    monkeypatch.setattr(logging.getLogger(LOGGER_NAME), "propagate", True)
 
 
 @pytest.fixture
@@ -43,7 +53,7 @@ def _forwarded(headers):
 
 
 def _said(caplog) -> list:
-    return [r for r in caplog.records if r.name == "app.api.security"]
+    return [r for r in caplog.records if r.name == security.log.name]
 
 
 def _never_a_secret(caplog) -> None:
@@ -80,3 +90,22 @@ def test_a_proved_forwarding_and_a_sign_in_forwarding_nothing_say_nothing(tid, c
     assert _forwarded(_forwarding(tid, TOKEN)) == (ADMIN_IP, "Firefox", tid)
     assert _forwarded({}) is None
     assert _said(caplog) == []
+
+
+def test_the_line_reaches_the_apps_log_stream(tid):
+    """Review RS2: the app's handler is on its own namespace (configure_logging, as
+    at start-up under uvicorn) - the line goes through it, with its time, level and
+    name, not to Python's last-resort handler as a bare message."""
+    [handler] = configure_logging().handlers
+    stream = io.StringIO()
+    before = handler.setStream(stream)
+    try:
+        assert _forwarded(_forwarding(tid, OLD_TOKEN)) is None
+    finally:
+        if before is not None:
+            handler.setStream(before)
+    lines = stream.getvalue().splitlines()
+    assert len(lines) == 1
+    assert re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} WARNING +phishawareness\.security: a sign-in "
+                    r"forwarded by a portal for the organisation", lines[0]), lines[0]
+    assert TOKEN not in lines[0] and OLD_TOKEN not in lines[0] and ADMIN_IP not in lines[0]

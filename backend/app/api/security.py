@@ -30,7 +30,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
-import logging
 import os
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from typing import NoReturn, Optional
@@ -46,9 +45,10 @@ from app.api.csrf import verify_csrf
 from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
+from app.logging_config import get_logger
 from app.timeutil import as_utc
 
-log = logging.getLogger(__name__)
+log = get_logger(__name__)      # the app's own log stream (review RS2) - not Python's last-resort handler
 
 _PBKDF2_ROUNDS = 200_000
 
