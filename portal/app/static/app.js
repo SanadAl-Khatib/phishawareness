@@ -1715,8 +1715,11 @@ const Emp = (() => {
     }
     if(run!==secRun) return;
     secBusy=false;
-    await loadSecurity();
+    const shown=await loadSecurity();
     const t=$id('sec-title'); if(t) t.focus();
+    // lists that cannot be read again: that is what is said - the sentence of
+    // what was done would empty the alert line over it (RF2)
+    if(!shown) return;
     App.say(done);
   }
   const secEnd=(id)=>secAct('/api/portal/security/sessions/'+encodeURIComponent(id)+'/end', SEC_ENDED);
@@ -2416,8 +2419,11 @@ const Adm = (() => {
     if(d && d.open) d.close();
     marking=null;
     const was=pageRun;
-    await activity();
+    const shown=await activity();
     if(was!==pageRun) return;            // signed out meanwhile: nothing is said on the next page (FX37)
+    // the lists not drawn: their failure card has said why and has the focus -
+    // nothing is said over it (RF2)
+    if(!shown) return;
     const h=$id('rv-h'); if(h) h.focus();
     App.say(gone || MARKED, gone ? 'alert' : 'status');
   }

@@ -242,6 +242,22 @@ describe("End and Forget", () => {
     expect(region("oops")).toBe("Could not load your sign-ins: The server is busy.");
   });
 
+  // RF2: the success sentence is said only when the lists it speaks of were
+  // drawn - said over the failure, it emptied the alert line.
+  test.each([
+    ["End", END("s2"), { status: "ended" }],
+    ["Forget", FORGET("d1"), { status: "forgotten" }],
+  ])("%s done, but the lists cannot be read again: the failure is what is said (RF2)", async (label, key, body) => {
+    await securityPage({ [PAGE]: [{ body: FULL }, { status: 503, body: { detail: "The server is busy." } }],
+                         [key]: { body } });
+    await tap(label);
+    await wait(200);
+    expect(server.sent(key)).toHaveLength(1);
+    expect(region("oops")).toBe("Could not load your sign-ins: The server is busy.");
+    expect(region("say")).toBe("");
+    expect(document.activeElement).toBe(document.getElementById("sec-title"));
+  });
+
   test("another refusal is said in the alert line, the lists stay (FX25)", async () => {
     await securityPage({ [END("s2")]: { status: 503, body: { detail: "The server is busy." } } });
     await tap("End");
