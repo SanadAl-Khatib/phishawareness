@@ -153,6 +153,30 @@ describe("what waits for review", () => {
     expect(region("oops")).toBe("");
   });
 
+  // Phase 7a, FX29 (review SF4): an answer of the wrong shape is "could not be
+  // loaded" - not "Nothing waits for your review."
+  const UNREADABLE = "The portal sent an answer this page cannot read.";
+  test.each([
+    ["the review list missing", { [REVIEW]: { body: {} } }],
+    ["the review list null", { [REVIEW]: { body: { entries: null } } }],
+    ["the review list not a list", { [REVIEW]: { body: { entries: "none" } } }],
+    ["the review list an object", { [REVIEW]: { body: { entries: {} } } }],
+    ["a page, not data, for the review list", { [REVIEW]: { body: "<html>Sign in to the proxy</html>" } }],
+    ["a page, not data, for what happened", { [ACTIVITY]: { body: "<html>Sign in to the proxy</html>" } }],
+    ["what happened not a list", { [ACTIVITY]: { body: { rows: [] } } }],
+    ["an entry that is not an entry", { [REVIEW]: { body: { entries: [null] } } }],
+  ])("an answer with %s: could not be loaded, and Try again shows the next good one (FX29)", async (_, routes) => {
+    await activityPage(routes);
+    expect(document.querySelector("#admbody h2").textContent).toBe("The activity could not be loaded");
+    expect(document.getElementById("admbody").textContent).toContain(UNREADABLE);
+    expect(document.getElementById("admbody").textContent).not.toContain("Nothing waits for your review.");
+    expect(region("oops")).toBe(UNREADABLE);
+    server.on(REVIEW, entries(ANN));
+    server.on(ACTIVITY, { body: [] });
+    await tap("Try again");
+    expect(items()).toEqual([`${ANN_LINE} Mark reviewed`]);
+  });
+
   test("what the server sends is shown as text - never as markup", async () => {
     const evil = "<img src=x onerror=alert(1)>";
     await activityPage({ [REVIEW]: entries(entry("e1", { account: evil, browser: evil, note: evil, reviewed_at: LATER,

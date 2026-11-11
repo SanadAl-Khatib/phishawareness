@@ -103,6 +103,12 @@ const App = (() => {
     return data;
   }
 
+  // An answer of the wrong shape - a proxy's sign-in page, an older or broken
+  // server (Phase 7a, FX29): the page says it could not be loaded.
+  const UNREADABLE='The portal sent an answer this page cannot read.';
+  // (a null answer throws here - inside the callers' try, so it is "could not be loaded" too)
+  const allLists=(d, keys)=>keys.every((k)=>Array.isArray(d[k]));
+
   // A failed request's sentence - unless the signed-out screen already says it.
   function fail(e){ if(!e.handled) toast(e.message); }
 
@@ -704,7 +710,7 @@ const App = (() => {
     if(Emp.takeLink()){ Emp.linkPage(); } else if(Emp.unfinished()){ Emp.resume(); } else { landing(); }
   }
 
-  return { state, api, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
+  return { UNREADABLE, allLists, state, api, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, confirmCode, ended,
            escapeKey };
@@ -1537,16 +1543,26 @@ const Emp = (() => {
     try{ d=await api('/api/portal/security'); }
     catch(e){
       if(e.handled || asked!==secAsked) return false;
-      const text='Could not load your sign-ins: '+(e.status ? e.message : 'The portal did not answer.');
-      const box=$id('sec-lists');
-      if(box) box.innerHTML = `<p class="muted">${App.esc(text)}</p>
-        <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.secReload">Try again</button>`;
-      App.say(text,'alert');
-      return false;
+      return secFailed(e.status ? e.message : 'The portal did not answer.');
     }
     if(asked!==secAsked) return false;
-    sec=d; paintSecurity();
+    // every list a list, every row drawn - or "could not be loaded" (FX29)
+    try{
+      if(!App.allLists(d, SEC_LISTS)) throw new Error(App.UNREADABLE);
+      sec=d; paintSecurity();
+    }catch(e){
+      return secFailed(App.UNREADABLE);
+    }
     return true;
+  }
+  const SEC_LISTS=['sessions','unfinished','devices','sign_ins','events','wrong_passwords'];
+  function secFailed(why){
+    const text='Could not load your sign-ins: '+why;
+    const box=$id('sec-lists');
+    if(box) box.innerHTML = `<p class="muted">${App.esc(text)}</p>
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.secReload">Try again</button>`;
+    App.say(text,'alert');
+    return false;
   }
   // "Try again" goes when pressed: the focus is handed to the heading first
   function secReload(){ $id('sec-title').focus(); return loadSecurity(); }
@@ -2316,28 +2332,41 @@ const Adm = (() => {
                                           api('/api/portal/admin/activity/review?state='+rvState)]); }
     catch(e){
       if(e.handled || asked!==actAsked) return false;   // signed out (or another account): that screen says so
-      $id('admbody').innerHTML = `
-        <div class="card">
-          <h2>The activity could not be loaded</h2>
-          <p>${App.esc(e.message)}</p>
-          <button class="primary" data-n="${NONCE}" data-act="Adm.retryActivity">Try again</button>
-        </div>`;
-      App.focusHeading(); App.say(e.message,'alert');
-      return false;
+      return activityFailed(e.message);
     }
     if(asked!==actAsked) return false;
-    rvEntries=Array.isArray(review && review.entries) ? review.entries : [];
+    // both lists lists, every row drawn - or "could not be loaded" (FX29): an
+    // answer of the wrong shape never reads as "nothing to review"
+    let html;
+    try{
+      if(!Array.isArray(rows) || !App.allLists(review, ['entries'])) throw new Error(App.UNREADABLE);
+      html=activityHtml(rows, review.entries);
+    }catch(e){ return activityFailed(App.UNREADABLE); }
+    rvEntries=review.entries;
+    $id('admbody').innerHTML=html;
+    return true;
+  }
+  function activityFailed(text){
     $id('admbody').innerHTML = `
       <div class="card">
+        <h2>The activity could not be loaded</h2>
+        <p>${App.esc(text)}</p>
+        <button class="primary" data-n="${NONCE}" data-act="Adm.retryActivity">Try again</button>
+      </div>`;
+    App.focusHeading(); App.say(text,'alert');
+    return false;
+  }
+  function activityHtml(rows, entries){
+    return `
+      <div class="card">
         <h2>Activity</h2>
-        ${reviewHtml(rvEntries)}
+        ${reviewHtml(entries)}
         <h3 id="act-h">What happened</h3>
         <p class="muted small">What happened to employees' accounts - two-step sign-in set up, changed or reset, recovery codes used, codes not checked after too many wrong ones. The newest ${rows.length>=200?'200':'entries'} first.</p>
         ${rows.length ? `<div class="table-scroll" role="region" aria-labelledby="act-h" tabindex="0"><table><thead><tr><th>When</th><th>Account</th><th>What happened</th><th>By</th></tr></thead><tbody>
           ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td class="addr">${App.esc(r.subject_email)}</td><td>${App.esc(happened(r))}</td><td class="addr">${App.esc(by(r))}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">Nothing has happened to employees' accounts yet.</p>`}
       </div>`;
-    return true;
   }
   // "Try again": the button goes with the card - the focus to the new heading
   async function retryActivity(){ await home('activity'); App.focusHeading(); }

@@ -128,6 +128,28 @@ describe("the page", () => {
     expect(server.sent(PAGE)).toHaveLength(2);
   });
 
+  // Phase 7a, FX29 (review SF4): an answer of the wrong shape (a proxy's login
+  // page, an older or broken server) is "could not be loaded" - never a page
+  // left on "Loading..." by an error nobody sees.
+  const UNREADABLE = "Could not load your sign-ins: The portal sent an answer this page cannot read.";
+  test.each([
+    ["a list missing", { ...FULL, devices: undefined }],
+    ["a list null", { ...FULL, events: null }],
+    ["a list not a list", { ...FULL, sign_ins: "none" }],
+    ["a list an object", { ...FULL, devices: {} }],
+    ["the answer null", null],
+    ["no lists at all - a page, not data", "<html>Sign in to the proxy</html>"],
+    ["a row that is not a row", { ...FULL, wrong_passwords: [null] }],
+  ])("an answer with %s: could not be loaded, and Try again shows the next good one (FX29)", async (_, body) => {
+    await securityPage({ [PAGE]: [{ body }, { body: FULL }] });
+    expect(region("oops")).toBe(UNREADABLE);
+    expect(document.getElementById("sec-lists").textContent).toContain(UNREADABLE);
+    expect(document.getElementById("sec-lists").textContent).not.toContain("Loading...");
+    await tap("Try again");
+    expect(items("Devices")).toHaveLength(1);
+    expect(server.sent(PAGE)).toHaveLength(2);
+  });
+
   const withEvent = (kind) => ({ body: { ...EMPTY, events: [{ kind, browser: "Firefox", network: null, at: AT,
                                                                count: 1 }] } });
   test.each([
