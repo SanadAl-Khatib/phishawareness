@@ -84,6 +84,12 @@ a { color: var(--brand); }
   background: linear-gradient(var(--ink-800), var(--ink-900));
   position: sticky; top: 0; z-index: 20;
 }
+/* A small window (400 % zoom: about 320 x 225 CSS px): the wrapped top bar is
+   200 px or more - it scrolls away with the page instead of covering it
+   (WCAG 1.4.10, review A4 / FX23). After the rule above: it must win. */
+@media (max-width: 680px) {
+  .topbar { position: static; }
+}
 .brandmark { display: flex; align-items: center; gap: 11px; }
 .brandmark .glyph {
   width: 28px; height: 28px; border-radius: 7px;

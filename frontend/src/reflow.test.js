@@ -47,3 +47,17 @@ test("a disabled button looks disabled - the danger button too (review FX12)", (
   expect(rulesFor(".btn:disabled")).toMatch(/opacity:\s*0?\.6/);
   expect(rulesFor(".btn:disabled")).toMatch(/cursor:\s*not-allowed/);
 });
+
+// At 400 % zoom (about 320 x 225 CSS px) the wrapped top bar is 200 px or more:
+// sticky, it would cover the Security panel and "To review" (review A4, FX23).
+// In a small window it scrolls away with the page - the rule must come AFTER
+// the base .topbar rule (same specificity: the later one wins). jsdom draws
+// nothing: the heights are checked in a real browser.
+test("in a small window the top bar is not sticky - and the base rule does not undo it (FX23)", () => {
+  const base = css.search(/\n\.topbar\s*\{[^}]*position:\s*sticky/);
+  expect(base).toBeGreaterThan(-1);
+  const small = [...css.matchAll(/@media\s*\(max-width:\s*680px\)\s*\{([\s\S]*?)\n\}/g)]
+    .filter((m) => /\.topbar\s*\{[^}]*position:\s*static/.test(m[1]));
+  expect(small.length).toBeGreaterThan(0);
+  expect(small.every((m) => m.index > base)).toBe(true);
+});
