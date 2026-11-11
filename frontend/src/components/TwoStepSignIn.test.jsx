@@ -506,6 +506,17 @@ describe("setting two-step sign-in up", () => {
     }
   });
 
+  // a pause is not an end (review R4, FX18): the network changed while the codes were being saved - the
+  // session is alive and waits for the code; the codes screen must not say "this sign-in has ended"
+  test("a session paused for this network's code is not taken for an ended one: the console opens (FX18)",
+    async () => {
+      const { onSession, user } = await atTheCodes(
+        { status: 401, body: { detail: "Type the code to go on.", code: "confirm_again" } });
+      await user.click(screen.getByRole("button", { name: "I have saved them" }));
+      await waitFor(() => expect(onSession).toHaveBeenCalledWith(PROFILE));
+      expect(screen.queryByText(/this sign-in has ended/)).toBeNull();
+    });
+
   test("no usable answer: it opens - the console's session watch asks again at once", async () => {
     const { onSession, user } = await atTheCodes({ status: 503, body: { detail: "Busy." } });
     await user.click(screen.getByRole("button", { name: "I have saved them" }));

@@ -570,7 +570,8 @@ export async function whoseSessionNow(email) {
     const now = await req("/api/v1/auth/session", { noSession: true });
     return sameEmail(now?.email, email) ? "mine" : "other";
   } catch (e) {
-    return e?.status === 401 ? "none" : "mine";
+    // a pause for this network's code is no end (FX18): the console asks for it once it opens
+    return e?.status === 401 && e.code !== CONFIRM_AGAIN ? "none" : "mine";
   }
 }
 export const keepAlive = () => req("/api/v1/auth/session/keepalive", { method: "POST" });
