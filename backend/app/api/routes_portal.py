@@ -73,12 +73,16 @@ def require_portal_token(
 ) -> m.Tenant:
     """Authenticate the portal's automation calls via this tenant's own
     service token instead of a human operator/admin JWT. Returns the
-    resolved Tenant so handlers don't need a second lookup."""
+    resolved Tenant so handlers don't need a second lookup. The token is
+    compared as bytes (review S4): a header may carry any byte, and
+    compare_digest refuses str with letters beyond ASCII - a wrong token is
+    a 401, never a 500."""
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise HTTPException(404, "tenant not found")
     token = tenant.portal_service_token
-    if not token or not x_portal_token or not hmac.compare_digest(token, x_portal_token):
+    if not token or not x_portal_token or not hmac.compare_digest(
+            token.encode("utf-8", "surrogateescape"), x_portal_token.encode("utf-8", "surrogateescape")):
         raise HTTPException(401, "invalid or missing portal service token")
     return tenant
 

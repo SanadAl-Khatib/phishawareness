@@ -259,3 +259,22 @@ def test_nothing_is_mailed_when_the_record_is_not_committed(roster, clock, monke
     monkeypatch.setattr(Session, "commit", full_disk)
     assert _alert(roster, client=TestClient(app, raise_server_exceptions=False)).status_code >= 500
     assert _alerts(people["admin"]["email"]) == []
+
+
+@pytest.mark.parametrize("token", ["tökén".encode("utf-8"), (PORTAL_TOKEN + "é").encode("utf-8"),
+                                   "€".encode("utf-8") * 12])
+def test_a_portal_token_with_letters_beyond_ascii_is_refused_not_a_server_error(roster, clock, token):
+    """Review S4 (FX9): the token check compares bytes - a header with letters
+    beyond ASCII (an HTTP header may carry any byte) is a wrong token: 401, not 500."""
+    people = _org(roster)
+    r = _alert(roster, token=token, client=TestClient(app, raise_server_exceptions=False))
+    assert r.status_code == 401
+    assert r.json() == {"detail": "invalid or missing portal service token"}
+    assert _alerts(people["admin"]["email"]) == [] and _audited(roster) == []
+
+
+def test_the_right_token_still_opens_the_door_after_the_byte_compare(roster, clock):
+    """The same check, its other side: the organisation's own token is let in."""
+    people = _org(roster)
+    assert _alert(roster, token=PORTAL_TOKEN.encode("ascii")).status_code == 200
+    assert len(_audited(roster)) == 1 and people
