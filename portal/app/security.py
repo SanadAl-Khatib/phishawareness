@@ -424,16 +424,24 @@ def _end_admin_in_another_browser(db: Session, row: m.PortalSession, family: str
     """The administrator's session ends here; then - only when this request
     ended it - PhishAwareness's portal sign-out with the reason, the browser
     and the network: it ends its session too and tells the admin and their
-    administrators. When it cannot be told, its session ends on its own
-    (idle) and nobody is told - logged."""
+    administrators. When it cannot be told - unreachable, its token unreadable
+    (another PORTAL_ENCRYPTION_KEY) or missing, no PhishAwareness address -
+    its session ends on its own (idle) and nobody is told - logged, whichever
+    the reason (review SF5, N77)."""
+    unreadable = False
     try:
         backend = row.backend_token          # read before the end clears it
     except CryptoError:
-        backend = None
+        backend, unreadable = None, True
     came_from = row.pa_base_url              # told there only - never a new address (SEC-L2)
     with short_wait(db):
         ended = sessions.revoke(db, row.id, sessions.DIFFERENT_BROWSER)
     db.commit()
+    if ended and not (backend and came_from):
+        why = ("its PhishAwareness token cannot be read (another PORTAL_ENCRYPTION_KEY?)" if unreadable
+               else "it holds no PhishAwareness token" if not backend else "it has no PhishAwareness address")
+        log.warning("admin session %s was used from another browser and ended - %s, so nobody was told; "
+                    "its session there ends on its own", row.id, why)
     if ended and backend and came_from:
         try:
             pa.portal_logout(came_from, backend, settings.PA_VERIFY_TLS, why=sessions.DIFFERENT_BROWSER,

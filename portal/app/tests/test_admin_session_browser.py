@@ -15,6 +15,7 @@ administrators' browsers and tells PhishAwareness why).
 """
 import httpx
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
@@ -22,6 +23,7 @@ import app.db as dbm
 from app import models as m
 from app import pa_client as pa
 from app import security
+from app.config import settings
 from app.main import app
 from app.tests import test_employee_sign_in_watch as w
 from app.tests.accounts import admin_sign_in
@@ -180,3 +182,78 @@ def test_the_reason_goes_in_the_body_of_the_sign_out(monkeypatch):
                               "network": CAFE_NET}}
     pa.portal_logout("https://pa.test", "pas_x")
     assert asked["json"] is None                                       # a plain sign-out sends none
+
+
+# --- nobody told: the log says so whatever the reason (review SF5, FX30; N77) -----------------------
+def _nobody_told(caplog) -> list[str]:
+    return [rec.getMessage() for rec in caplog.records
+            if rec.levelname == "WARNING" and "nobody was told" in rec.getMessage()]
+
+
+def test_a_token_this_key_cannot_read_ends_the_session_and_says_nobody_was_told(fake_pa, caplog, monkeypatch):
+    """The admin's PhishAwareness token cannot be decrypted (a new
+    PORTAL_ENCRYPTION_KEY set without the rotation script): the session ends
+    here, PhishAwareness is not told - and the log says so, as when it is
+    unreachable (it said nothing)."""
+    browser = _signed_in()
+    session_id = _row().id
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", "")
+    with caplog.at_level("WARNING"):
+        r = _thief(_token(browser)).get(OVERVIEW)
+    assert (r.status_code, r.json()["code"]) == (401, "different_browser")
+    assert _row().revoked_reason == "different_browser" and fake_pa.whys == []
+    [line] = _nobody_told(caplog)
+    assert session_id in line and "cannot be read" in line
+
+
+def test_a_session_with_no_phishawareness_address_says_nobody_was_told(fake_pa, caplog):
+    browser = _signed_in()
+    session_id = _row().id
+    with dbm.SessionLocal() as db:
+        db.get(m.PortalSession, session_id).pa_base_url = None
+        db.commit()
+    with caplog.at_level("WARNING"):
+        r = _thief(_token(browser)).get(OVERVIEW)
+    assert (r.status_code, r.json()["code"]) == (401, "different_browser")
+    assert fake_pa.whys == []
+    [line] = _nobody_told(caplog)
+    assert session_id in line and "no PhishAwareness address" in line
+
+
+def test_when_phishawareness_is_told_nothing_says_nobody_was(fake_pa, caplog):
+    browser = _signed_in()
+    with caplog.at_level("WARNING"):
+        _thief(_token(browser)).get(OVERVIEW)
+    assert len(fake_pa.whys) == 1 and _nobody_told(caplog) == []
+
+
+def test_two_requests_at_once_say_nobody_was_told_once(fake_pa, caplog):
+    """Both found the session before either ended it: only the one whose end
+    was written says so (as only it would tell PhishAwareness)."""
+    _signed_in()
+    session_id = _row().id
+    with dbm.SessionLocal() as db:
+        db.get(m.PortalSession, session_id).pa_base_url = None
+        db.commit()
+    request = Request({"type": "http", "method": "GET", "path": "/", "query_string": b"",
+                       "headers": [(b"user-agent", CHROME.encode())], "client": (CAFE, 4567)})
+    with caplog.at_level("WARNING"), dbm.SessionLocal() as first, dbm.SessionLocal() as second:
+        rows = [(db, db.get(m.PortalSession, session_id)) for db in (first, second)]
+        for db, row in rows:
+            with pytest.raises(security.SessionEnded):
+                security.require_same_browser(request, db, row)
+    assert len(_nobody_told(caplog)) == 1
+
+
+def test_a_session_with_no_phishawareness_token_says_nobody_was_told(fake_pa, caplog):
+    browser = _signed_in()
+    session_id = _row().id
+    with dbm.SessionLocal() as db:
+        db.get(m.PortalSession, session_id).backend_token = None
+        db.commit()
+    with caplog.at_level("WARNING"):
+        _thief(_token(browser)).get(OVERVIEW)
+    assert fake_pa.whys == []
+    [line] = _nobody_told(caplog)
+    assert session_id in line and "holds no PhishAwareness token" in line

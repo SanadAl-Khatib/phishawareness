@@ -540,8 +540,11 @@ endpoints actively reject credential-shaped fields.
   (5) The super administrator's own high-risk events are told only to them
   (there is one). (6) A portal administrator's session ended by the portal -
   for another browser or for 5 wrong codes on a new network - tells nobody
-  when PhishAwareness cannot be reached at that moment (the portal's outbox
-  carries employees' events only); the session here ends anyway. (7) The
+  when PhishAwareness cannot be reached at that moment, or the portal cannot
+  read the administrator's PhishAwareness token (another
+  `PORTAL_ENCRYPTION_KEY`) or has none or no address for it (the portal's
+  outbox carries employees' events only); the session here ends anyway, and
+  the portal's log says nobody was told, and why (FX30). (7) The
   portal has no daily summary email: its "To review" entries wait on the
   Activity page. (8) One `portal_device` cookie serves both portal sign-ins:
   when PhishAwareness answers an administrator with a fresh device value (its
