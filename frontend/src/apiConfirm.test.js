@@ -538,4 +538,45 @@ describe("a question another confirm has answered (FX16)", () => {
     await confirmNetwork("123456");
     expect(await first).toEqual({ scored: 3 });
   });
+
+  // RF1: the read asked again goes under the same check as every request - a
+  // tab whose account it no longer is sends nothing, and its paused read is
+  // never handed the other account's answer.
+  const BOB = { role: "org_admin", tenant_id: "t1", email: "bob@example.test", department_scope: null };
+  test("another account signed in at this browser meanwhile: showing the tab sends nothing (RF1)", async () => {
+    setSession(ANA);
+    heard("phish-confirm-again");
+    const ended = heard("phish-unauthorized");
+    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 99 } }] });   // Bob's answer
+    const first = getSummary("t1").catch((e) => e);
+    await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
+    await settled(first);
+    localStorage.setItem("phish_session", JSON.stringify(BOB));     // Bob signed in, in another tab
+    shownAgain();
+    expect(await settled(first)).toBe(true);
+    const got = await first;
+    expect(got).toBeInstanceOf(ApiError);
+    expect(got.status).toBe(401);
+    expect(server.sent(SUMMARY)).toHaveLength(1);
+    expect(ended.mock.calls.map((c) => c[0].detail.code)).toEqual(["other_account"]);
+    expect(getSession().email).toBe(BOB.email);                     // the other tab's sign-in stays
+  });
+
+  test("this account signed out at this browser meanwhile: showing the tab sends nothing (RF1)", async () => {
+    setSession(ANA);
+    heard("phish-confirm-again");
+    const ended = heard("phish-unauthorized");
+    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 99 } }] });
+    const first = getSummary("t1").catch((e) => e);
+    await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
+    await settled(first);
+    localStorage.removeItem("phish_session");                       // signed out in another tab
+    shownAgain();
+    expect(await settled(first)).toBe(true);
+    const got = await first;
+    expect(got).toBeInstanceOf(ApiError);
+    expect(got.status).toBe(401);
+    expect(server.sent(SUMMARY)).toHaveLength(1);
+    expect(ended.mock.calls.map((c) => c[0].detail.code)).toEqual(["signed_out"]);
+  });
 });

@@ -453,6 +453,27 @@ describe("a question another code has answered (FX16)", () => {
       expect(asked().open).toBe(false);
     });
 
+  // RF1's twin: the read asked again carries this tab's account (X-Portal-As),
+  // so a browser now signed in to another account answers 409 - its answer is
+  // never handed to this tab's paused read.
+  test("another account signed in at this browser meanwhile: the read asked again is refused, nothing drawn (RF1)",
+    async () => {
+      const pages = employeePages();
+      const OTHER = { status: 409, body: { detail: "Another account is signed in.", code: "other_account" } };
+      await employee({ [ASSIGNMENTS]: [pages[ASSIGNMENTS], paused, OTHER] });
+      expect(heading().textContent).toBe("My training dashboard");
+      let got = "waiting";
+      page.App.api("/api/portal/assignments").then((d) => { got = d; }, (e) => { got = e; });
+      await wait(200);
+      expect(asked().open).toBe(true);
+      shownAgain();
+      await wait(200);
+      const probe = server.sent(ASSIGNMENTS)[2];
+      expect(probe.headers["X-Portal-As"]).toBe("u1");   // asked as THIS tab's account
+      expect(got).toBe("waiting");                       // no other account's answer
+      expect(server.sent(ASSIGNMENTS)).toHaveLength(3);
+    });
+
   test("... still paused there: the question stays, and only one read was asked again", async () => {
     const pages = employeePages();
     let confirmed = false;                             // paused until the code comes here

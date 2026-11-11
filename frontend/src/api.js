@@ -227,19 +227,22 @@ async function send(path, opts) {
 // has used that code's time (each code works once, never an earlier one after
 // a later - backend mfa.py), so it would be refused as wrong and counted on
 // the account's lock. It fails with NOT_RESENT, for the next code.
-async function call(path, opts, { retried = false, noSession = false, mayPause = true, oneTimeCode = false } = {}) {
-  const account = noSession ? "mine" : thisTabsAccount();
+// This tab's account is no longer the browser's ("other" / "gone" - see
+// thisTabsAccount()): nothing goes - it would be another account's request
+// (review FX20) - and the tab is signed out, saying why; the 401 to throw (a
+// 401 like an ended session - the console has already said why).
+function notThisTabs(account) {
   if (account === "other") {
-    // nothing goes: it would be the other account's request (review FX20); a
-    // 401 like an ended session - the console has already said why
     forgetThisAccount();
     announce({ code: "other_account", detail: "", where: null });
-    throw new ApiError(401, OTHER_ACCOUNT);
+    return new ApiError(401, OTHER_ACCOUNT);
   }
-  if (account === "gone") {
-    handleUnauthorized({ code: "signed_out", detail: "", where: null });
-    throw new ApiError(401, SIGNED_OUT);
-  }
+  handleUnauthorized({ code: "signed_out", detail: "", where: null });
+  return new ApiError(401, SIGNED_OUT);
+}
+async function call(path, opts, { retried = false, noSession = false, mayPause = true, oneTimeCode = false } = {}) {
+  const account = noSession ? "mine" : thisTabsAccount();
+  if (account !== "mine") throw notThisTabs(account);
   const asked = generation;
   const before = confirms;              // the confirms heard before this request went (FX16)
   const res = await send(path, opts);
@@ -329,6 +332,14 @@ function pauseOver(over) {
 async function shownAgain() {
   const p = pause;
   if (!p || !p.probe || p.probing || document.visibilityState !== "visible") return;
+  // under the same check as every request (RF1): a tab whose account it no
+  // longer is sends nothing - the probe would go with the other account's
+  // cookie and hand its answer to this tab's paused read; the tab signs out
+  const account = thisTabsAccount();
+  if (account !== "mine") {
+    notThisTabs(account);
+    return;
+  }
   p.probing = true;
   // taken once, before it goes (FX38): a read paused meanwhile becomes the
   // latest probe - it must not be handed this one's answer
