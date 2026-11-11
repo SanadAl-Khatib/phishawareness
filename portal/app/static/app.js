@@ -185,16 +185,19 @@ const App = (() => {
     const p=pause;
     if(!p || !p.probe || p.probing || document.visibilityState!=='visible') return;
     p.probing=true;
+    // taken once, before it goes (FX38): a read paused meanwhile becomes the
+    // latest probe - it must not be handed this one's answer
+    const probe=p.probe;
     const asked=epoch;
     let r=null, data={};
     try{
-      r=await fetch(p.probe.path, p.probe.opt);
+      r=await fetch(probe.path, probe.opt);
       const txt=await r.text();
       try{ data=txt?JSON.parse(txt):{}; }catch(e){ data={detail:txt}; }
     }catch(e){ r=null; }                 // no answer: the question stays
     p.probing=false;
     if(!r || pause!==p || asked!==epoch) return;
-    if(r.ok){ p.probe.data=data; pauseOver(p); return; }
+    if(r.ok){ probe.data=data; pauseOver(p); return; }
     if(r.status===401 && data && data.code && data.code!=='confirm_again'){
       ended(p.kind, {detail: typeof data.detail==='string' ? data.detail : '', code:data.code, where:data.where});
     }

@@ -330,17 +330,20 @@ async function shownAgain() {
   const p = pause;
   if (!p || !p.probe || p.probing || document.visibilityState !== "visible") return;
   p.probing = true;
+  // taken once, before it goes (FX38): a read paused meanwhile becomes the
+  // latest probe - it must not be handed this one's answer
+  const probe = p.probe;
   const asked = generation;
   let res;
   try {
-    res = await send(p.probe.path, p.probe.opts);
+    res = await send(probe.path, probe.opts);
   } catch {
     res = null;                         // no answer: the question stays
   }
   p.probing = false;
   if (!res || pause !== p || generation !== asked) return;
   if (res.ok) {
-    p.probe.res = res;
+    probe.res = res;
     pauseOver(p);
     window.dispatchEvent(new CustomEvent("phish-confirm-over", { detail: { id: p.id } }));
     return;

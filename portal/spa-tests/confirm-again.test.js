@@ -423,6 +423,36 @@ describe("a question another code has answered (FX16)", () => {
       expect(server.sent(CONFIRM)).toHaveLength(0);
     });
 
+  // FX38: the read asked again is taken once, before it goes - another read
+  // paused while it is on its way is not handed its answer.
+  test("a read paused while the asked-again one is on its way gets its OWN answer, never that one's (FX38)",
+    async () => {
+      const pages = employeePages();
+      const probe = deferred();
+      const MINE = [{ id: "a1" }];
+      const THEIRS = [{ id: "p1" }];
+      await employee({ [ASSIGNMENTS]: [pages[ASSIGNMENTS], paused, () => probe.promise],
+                       [POLICIES]: [pages[POLICIES], paused, { body: THEIRS }] });
+      expect(heading().textContent).toBe("My training dashboard");
+      const first = page.App.api("/api/portal/assignments");
+      await wait(200);
+      expect(asked().open).toBe(true);
+      shownAgain();                                      // the assignments are asked again...
+      await wait(0);
+      expect(server.sent(ASSIGNMENTS)).toHaveLength(3);
+      const second = page.App.api("/api/portal/policies");  // ...and meanwhile the policies come back paused
+      await wait(200);
+      expect(server.sent(POLICIES)).toHaveLength(2);
+      probe.resolve({ body: MINE });                     // the other tab had answered: a 200
+      await wait(200);
+      expect(await first).toEqual(MINE);
+      expect(await second).toEqual(THEIRS);              // its own answer - sent again for it
+      expect(server.sent(ASSIGNMENTS)).toHaveLength(3);
+      expect(server.sent(POLICIES)).toHaveLength(3);
+      expect(server.sent(CONFIRM)).toHaveLength(0);
+      expect(asked().open).toBe(false);
+    });
+
   test("... still paused there: the question stays, and only one read was asked again", async () => {
     const pages = employeePages();
     let confirmed = false;                             // paused until the code comes here

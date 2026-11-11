@@ -434,6 +434,36 @@ describe("a question another confirm has answered (FX16)", () => {
       expect(over).toHaveBeenCalledTimes(1);
     });
 
+  // FX38: the read asked again is taken once, before it goes - another read
+  // paused while it is on its way is not handed its answer.
+  test("a read paused while the asked-again one is on its way gets its OWN answer, never that one's (FX38)",
+    async () => {
+      setSession(ANA);
+      const asked = heard("phish-confirm-again");
+      const over = heard("phish-confirm-over");
+      const probe = deferred();
+      const server = fakeServer({
+        [SUMMARY]: [PAUSED, () => probe.promise],
+        [CAMPAIGNS]: [PAUSED, { body: CHECKED }],
+      });
+      const first = getSummary("t1");
+      await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+      shownAgain();                                      // the summary is asked again...
+      await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(2));
+      const second = getCampaigns("t1");                 // ...and meanwhile the campaigns come back paused
+      await vi.waitFor(() => expect(server.sent(CAMPAIGNS)).toHaveLength(1));
+      await settled(second);
+      probe.resolve({ body: { scored: 3 } });            // the other tab had answered: a 200
+      expect(await settled(Promise.all([first, second]))).toBe(true);
+      expect(await first).toEqual({ scored: 3 });
+      expect(await second).toEqual(CHECKED);             // its own answer - sent again for it
+      expect(server.sent(SUMMARY)).toHaveLength(2);
+      expect(server.sent(CAMPAIGNS)).toHaveLength(2);
+      expect(server.sent(CONFIRM)).toHaveLength(0);
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(over).toHaveBeenCalledTimes(1);
+    });
+
   test("... still paused there: the question stays, and only one request was asked again", async () => {
     setSession(ANA);
     const asked = heard("phish-confirm-again");
