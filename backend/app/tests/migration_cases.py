@@ -25,6 +25,7 @@ TWO_STEP = "a9b0c1d2e3f4"
 LOCK_LADDER = "b0c1d2e3f4a5"
 WAITING_KEY = "c1d2e3f4a5b6"
 NEW_DEVICES = "d2e3f4a5b6c7"
+LIST_INDEXES = "e3f4a5b6c7d8"
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -609,8 +610,9 @@ def session_networks_are_one_per_session_and_network_and_go_with_their_session(e
 
 
 def the_new_device_downgrade_drops_only_what_it_added(eng):
-    """Phase 7a: the audit log gets an index on session_id (a person's
-    Security page and the cleanup look rows up by session). downgrade():
+    """Phase 7a: the audit log gets an index on session_id (the super
+    administrator's visit note looks rows up by session -
+    oversight._noted_before; review FX14). downgrade():
     the three tables and that index go; every account, session and audit
     row stays - and it upgrades again."""
     _upgrade(eng, NEW_DEVICES)
@@ -635,3 +637,29 @@ def the_new_device_downgrade_drops_only_what_it_added(eng):
     with eng.connect() as c:
         assert c.execute(text("SELECT count(*) FROM devices")).scalar() == 0
         assert "ix_audit_log_session_id" in _index_names(c, "audit_log")
+
+
+def the_list_indexes_downgrade_drops_only_them(eng):
+    """Phase 7a review DB2, DB5 (FX10, FX11): N12's throttle index on the audit
+    log and the listed events' index. downgrade(): the two indexes go, every
+    audit row and event stays - and it upgrades again."""
+    _upgrade(eng, LIST_INDEXES)
+    with eng.connect() as c:
+        assert "ix_audit_log_tenant_action_created" in _index_names(c, "audit_log")
+        assert "ix_sign_in_events_listed" in _index_names(c, "sign_in_events")
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_audit(c, "a1", action="portal_security_alert")
+        _add_event(c, "e1", "u1", listed_at=_NOW)
+    _downgrade(eng, NEW_DEVICES)
+    with eng.connect() as c:
+        assert "ix_audit_log_tenant_action_created" not in _index_names(c, "audit_log")
+        assert "ix_sign_in_events_listed" not in _index_names(c, "sign_in_events")
+        assert "ix_sign_in_events_to_review" in _index_names(c, "sign_in_events")      # 7a's own stays
+        assert c.execute(text("SELECT count(*) FROM audit_log")).scalar() == 1
+        assert c.execute(text("SELECT count(*) FROM sign_in_events")).scalar() == 1
+    _upgrade(eng, LIST_INDEXES)
+    with eng.connect() as c:
+        assert "ix_audit_log_tenant_action_created" in _index_names(c, "audit_log")
+        assert "ix_sign_in_events_listed" in _index_names(c, "sign_in_events")

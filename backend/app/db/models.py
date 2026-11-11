@@ -653,6 +653,7 @@ class SignInEventKind(str, enum.Enum):
 # the job's queue of emails still to send, and the administrators' "To review" list
 EVENT_DUE = "notified_at IS NULL AND notify_after IS NOT NULL"
 EVENT_TO_REVIEW = "listed_at IS NOT NULL AND reviewed_at IS NULL"
+EVENT_LISTED = "listed_at IS NOT NULL"      # ... open or reviewed, newest first (review DB5)
 
 
 class SignInEvent(Base):
@@ -671,6 +672,8 @@ class SignInEvent(Base):
               sqlite_where=text(EVENT_DUE), postgresql_where=text(EVENT_DUE)),
         Index("ix_sign_in_events_to_review", "listed_at",
               sqlite_where=text(EVENT_TO_REVIEW), postgresql_where=text(EVENT_TO_REVIEW)),
+        Index("ix_sign_in_events_listed", "created_at",                         # the list, either state
+              sqlite_where=text(EVENT_LISTED), postgresql_where=text(EVENT_LISTED)),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     user_id: Mapped[str] = mapped_column(
@@ -717,6 +720,11 @@ AUDIT_TENANT_FK = "fk_audit_log_tenant_id_tenants"
 
 class AuditLog(Base):
     __tablename__ = "audit_log"
+    __table_args__ = (
+        # an organisation's rows of one action since a time - N12's alert
+        # throttle (review DB2): never the organisation's whole log
+        Index("ix_audit_log_tenant_action_created", "tenant_id", "action", "created_at"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     # NULL for install-wide actions; otherwise a real tenant (audit L6). No
     # ON DELETE rule: a tenant's audit history must not silently vanish.

@@ -86,6 +86,13 @@ WASNT_ME_MAIL_FAILED_KIND = "wasnt_me_mail_failed"   # "This wasn't me": its res
 # what the organisation's administrators hear of too, through PhishAwareness (Q2) -
 # exactly the kinds its alert endpoint takes (N12; a test reads them from its source)
 HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, NETWORK_CODES_KIND, WASNT_ME_KIND})
+# the Security page's events list: every kind but the wrong passwords (their own list) -
+# named, so ix_portal_sign_in_events_user_kind reads only these (review DB5): an
+# account under guessing has many wrong_password rows. A new kind goes here too (a
+# test reads the *_KIND names)
+EVENT_KINDS = (NEW_DEVICE_KIND, NEW_NETWORK_KIND, COPIED_KIND, TRIES_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND,
+               NETWORK_PAUSED_KIND, NETWORK_CODES_KIND, DEVICE_FORGOTTEN_KIND, WASNT_ME_KIND, UNFINISHED_KIND,
+               HEAVY_GUESSING_KIND, WASNT_ME_MAIL_FAILED_KIND)
 DELAY = timedelta(minutes=15)            # a sign-in that stopped part-way: told this long after (N7)
 DELAYED_EVERY = timedelta(hours=1)       # at most one such email per employee
 DELAYED_GIVE_UP = timedelta(days=1)      # refused when its event is this old: given up, still listed (N131)

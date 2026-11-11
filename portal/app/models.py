@@ -310,6 +310,7 @@ class PortalDevice(Base):
 EVENT_DUE = "notified_at IS NULL AND notify_after IS NOT NULL"
 EVENT_TO_REVIEW = "listed_at IS NOT NULL AND reviewed_at IS NULL"
 EVENT_ADMINS_DUE = "admins_told_at IS NULL AND admins_after IS NOT NULL"
+EVENT_LISTED = "listed_at IS NOT NULL"      # the Activity list, open or reviewed (review DB5)
 
 
 class PortalSignInEvent(Base):
@@ -333,6 +334,9 @@ class PortalSignInEvent(Base):
               sqlite_where=text(EVENT_TO_REVIEW), postgresql_where=text(EVENT_TO_REVIEW)),
         Index("ix_portal_sign_in_events_admins_due", "admins_after",
               sqlite_where=text(EVENT_ADMINS_DUE), postgresql_where=text(EVENT_ADMINS_DUE)),
+        # an existing portal.db gains it in db._patch_schema
+        Index("ix_portal_sign_in_events_listed", "created_at",
+              sqlite_where=text(EVENT_LISTED), postgresql_where=text(EVENT_LISTED)),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     user_id: Mapped[str] = mapped_column(

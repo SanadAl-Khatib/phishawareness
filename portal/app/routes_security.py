@@ -57,7 +57,7 @@ def security_page(signed=Depends(signed_employee), db: Session = Depends(get_db)
     sign_ins = db.execute(select(s).where(s.kind == sessions.EMPLOYEE, s.subject == user.id,
                                           s.stage == sessions.ACTIVE, s.created_at >= since)
                           .order_by(s.created_at.desc()).limit(LIST_MAX)).scalars()
-    events = db.execute(select(e).where(e.user_id == user.id, e.kind != sign_in_watch.WRONG_PASSWORD_KIND,
+    events = db.execute(select(e).where(e.user_id == user.id, e.kind.in_(sign_in_watch.EVENT_KINDS),
                                         e.created_at >= since)
                         .order_by(e.created_at.desc()).limit(LIST_MAX)).scalars()
     wrong = db.execute(select(e).where(e.user_id == user.id, e.kind == sign_in_watch.WRONG_PASSWORD_KIND,

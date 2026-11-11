@@ -114,6 +114,10 @@ def test_the_new_device_downgrade_drops_only_what_it_added(eng):
     cases.the_new_device_downgrade_drops_only_what_it_added(eng)
 
 
+def test_the_list_indexes_downgrade_drops_only_them(eng):
+    cases.the_list_indexes_downgrade_drops_only_them(eng)
+
+
 def test_the_models_and_the_migration_build_the_same_new_device_tables(eng, tmp_path):
     """Phase 7a: a database built from the models (create_all - tests and
     tools) holds the device, sign-in event and session network tables, and
@@ -149,6 +153,10 @@ def test_the_models_and_the_migration_build_the_same_new_device_tables(eng, tmp_
                        for name in ("ix_sign_in_events_due", "ix_sign_in_events_to_review"))
         assert due.endswith("(notify_after) WHERE notified_at IS NULL AND notify_after IS NOT NULL")
         assert review.endswith("(listed_at) WHERE listed_at IS NOT NULL AND reviewed_at IS NULL")
+        listed = next(sql for sql in shape(eng, "sign_in_events")[2] if "ix_sign_in_events_listed" in sql)
+        assert listed.endswith("(created_at) WHERE listed_at IS NOT NULL")                # FX11
+        assert any(sql.endswith("(tenant_id, action, created_at)")                        # FX10
+                   for sql in shape(eng, "audit_log")[2] if "ix_audit_log_tenant_action_created" in sql)
     finally:
         built.dispose()
 

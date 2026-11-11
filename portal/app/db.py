@@ -216,6 +216,14 @@ def _patch_schema() -> None:
         if scols and "reported_at" not in scols:
             conn.exec_driver_sql("ALTER TABLE portal_sessions ADD COLUMN reported_at DATETIME")
 
+        # Phase 7a review DB5 (FX11): the Activity list, open or reviewed, newest
+        # first - a portal_sign_in_events table made at the 7a build has no such index
+        ecols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_sign_in_events)")}
+        if ecols:
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_portal_sign_in_events_listed "
+                "ON portal_sign_in_events (created_at) WHERE listed_at IS NOT NULL")
+
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN pa_service_token TEXT")

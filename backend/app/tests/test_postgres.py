@@ -311,7 +311,8 @@ def test_the_command_line_waits_for_the_migration_lock():
                                       "c5d6e7f8a9b0_accounts.py",
                                       "d6e7f8a9b0c1_one_account_per_address.py",
                                       "e7f8a9b0c1d2_auth_sessions.py",
-                                      "d2e3f4a5b6c7_new_device_alerts.py"])
+                                      "d2e3f4a5b6c7_new_device_alerts.py",
+                                      "e3f4a5b6c7d8_list_indexes.py"])
 def test_the_migration_puts_the_lock_limit_back(filename):
     """Database review: migration b4c5d6e7f8a9 sets a 5 s lock limit (SET
     LOCAL) for its own DDL, and it stayed in force for every later
@@ -479,6 +480,7 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.sign_in_events_name_their_sign_in_without_a_link_and_go_with_their_person,
     cases.session_networks_are_one_per_session_and_network_and_go_with_their_session,
     cases.the_new_device_downgrade_drops_only_what_it_added,
+    cases.the_list_indexes_downgrade_drops_only_them,
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a

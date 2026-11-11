@@ -55,6 +55,10 @@ LIST_MAX = 100
 WASNT_ME = "wasnt_me"                    # who made the reset link (AccountLink.created_by)
 NOT_FOUND = "No such sign-in or device of yours is still there."
 THIS_SIGN_IN = "That is this sign-in - sign out to end it."
+# the events list: every kind but the wrong passwords (their own list) - named, so
+# ix_sign_in_events_user_kind reads only these (review DB5): an account under
+# guessing has many wrong_password rows
+EVENT_KINDS = tuple(kind for kind in m.SignInEventKind if kind != m.SignInEventKind.wrong_password)
 
 
 def _audit(db: Session, user: CurrentUser, action: str, detail: dict) -> None:
@@ -74,7 +78,7 @@ def security_page(user: CurrentUser = Depends(get_current_user), db: Session = D
     sign_ins = db.execute(select(a).where(a.user_id == user.id, a.stage == m.SessionStage.active,
                                           a.created_at >= since)
                           .order_by(a.created_at.desc()).limit(LIST_MAX)).scalars()
-    events = db.execute(select(e).where(e.user_id == user.id, e.kind != m.SignInEventKind.wrong_password,
+    events = db.execute(select(e).where(e.user_id == user.id, e.kind.in_(EVENT_KINDS),
                                         e.created_at >= since)
                         .order_by(e.created_at.desc()).limit(LIST_MAX)).scalars()
     wrong = db.execute(select(e).where(e.user_id == user.id, e.kind == m.SignInEventKind.wrong_password,

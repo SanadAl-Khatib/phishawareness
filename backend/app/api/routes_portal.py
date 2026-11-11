@@ -42,7 +42,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -54,6 +54,7 @@ from app.logging_config import get_logger
 from app.mail import mailer, templates
 from app.scoring.persist import persist_scores
 from app.scoring.service import score_tenant_from_db
+from app.tenancy import lock_roster
 from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
@@ -253,14 +254,14 @@ class SecurityAlertOut(BaseModel):
 
 
 def _lock_organisation(db, tenant_id: str) -> None:
-    """One alert decision per organisation at a time (as sessions.lock_person):
-    SQLite - a no-op UPDATE of its row takes the write lock as the first
-    write; Postgres - its row FOR UPDATE."""
-    if db.get_bind().dialect.name == "sqlite":
-        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(id=m.Tenant.id)
-                   .execution_options(synchronize_session=False))
-    else:
-        db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update())
+    """One alert decision per organisation at a time - the organisation's lock
+    as every roster writer takes it (tenancy.lock_roster, review DB2):
+    Postgres - its row FOR NO KEY UPDATE, which the inserts of the
+    organisation's rows that check their foreign key do not wait for (FOR
+    UPDATE made them all wait); SQLite - a no-op UPDATE of `name` takes the
+    write lock as the first write (never of the primary key: SQLite would
+    run the foreign key scans of every table that references tenants)."""
+    lock_roster(db, tenant_id)
 
 
 def _throttled(db, tenant_id: str, email: str, kind: str, now: datetime) -> bool:
