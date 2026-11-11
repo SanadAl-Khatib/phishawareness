@@ -2224,7 +2224,7 @@ const Adm = (() => {
   async function showReview(which){
     if(which===rvState) return;
     rvState=which;
-    await activity();
+    if(!await activity()) return;      // another list was asked for meanwhile: the focus stays there
     const on=document.querySelector(`#rv [data-args='["${which}"]']`);
     if(on) on.focus();
   }
@@ -2305,12 +2305,17 @@ const Adm = (() => {
     App.say(gone || MARKED, gone ? 'alert' : 'status');
   }
 
+  // The page's two lists. Only the answer to the latest call is shown (FX17,
+  // review R3): both review lists may be asked at once, and the one asked
+  // for last is the one pressed. true: shown.
+  let actAsked=0;
   async function activity(){
+    const asked=++actAsked;
     let rows, review;
     try{ [rows, review]=await Promise.all([api('/api/portal/admin/activity'),
                                           api('/api/portal/admin/activity/review?state='+rvState)]); }
     catch(e){
-      if(e.handled) return false;        // signed out (or another account): that screen says so
+      if(e.handled || asked!==actAsked) return false;   // signed out (or another account): that screen says so
       $id('admbody').innerHTML = `
         <div class="card">
           <h2>The activity could not be loaded</h2>
@@ -2320,6 +2325,7 @@ const Adm = (() => {
       App.focusHeading(); App.say(e.message,'alert');
       return false;
     }
+    if(asked!==actAsked) return false;
     rvEntries=Array.isArray(review && review.entries) ? review.entries : [];
     $id('admbody').innerHTML = `
       <div class="card">
@@ -2331,6 +2337,7 @@ const Adm = (() => {
           ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td class="addr">${App.esc(r.subject_email)}</td><td>${App.esc(happened(r))}</td><td class="addr">${App.esc(by(r))}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">Nothing has happened to employees' accounts yet.</p>`}
       </div>`;
+    return true;
   }
   // "Try again": the button goes with the card - the focus to the new heading
   async function retryActivity(){ await home('activity'); App.focusHeading(); }

@@ -123,6 +123,36 @@ describe("what waits for review", () => {
     expect(document.activeElement).toBe(button("Waiting for review"));
   });
 
+  // Phase 7a, FX17 (review R3): only the pressed button is greyed out, so both
+  // lists may be asked at once - the one asked last is the one shown.
+  test("the list asked for last is the one shown, whichever answer comes last (FX17)", async () => {
+    const held = deferred();
+    const done = entry("e9", { reviewed_at: LATER, reviewed_by: "other@acme.test" });
+    await activityPage({ [REVIEW]: (request) => (request.query.get("state") === "reviewed"
+      ? held.promise.then(() => entries(done)) : entries(ANN)) });
+    await tap("Reviewed");
+    await tap("Waiting for review");
+    expect(items()).toEqual([`${ANN_LINE} Mark reviewed`]);
+    held.resolve();
+    await wait(200);
+    expect(items()).toEqual([`${ANN_LINE} Mark reviewed`]);       // the reviewed answer, late, is dropped
+    expect(button("Waiting for review").getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(button("Waiting for review"));
+  });
+
+  test("... and a late refusal of the list no longer asked for does not hide the one shown (FX17)", async () => {
+    const held = deferred();
+    await activityPage({ [REVIEW]: (request) => (request.query.get("state") === "reviewed"
+      ? held.promise.then(() => ({ status: 503, body: { detail: "The portal is busy - try again in a moment." } }))
+      : entries(ANN)) });
+    await tap("Reviewed");
+    await tap("Waiting for review");
+    held.resolve();
+    await wait(200);
+    expect(items()).toEqual([`${ANN_LINE} Mark reviewed`]);
+    expect(region("oops")).toBe("");
+  });
+
   test("what the server sends is shown as text - never as markup", async () => {
     const evil = "<img src=x onerror=alert(1)>";
     await activityPage({ [REVIEW]: entries(entry("e1", { account: evil, browser: evil, note: evil, reviewed_at: LATER,
