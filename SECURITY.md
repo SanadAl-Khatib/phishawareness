@@ -243,7 +243,11 @@ endpoints actively reject credential-shaped fields.
   paused request then goes again (both apps' pages ask once for every request
   that waits) - except one that carries a two-step code (a step-up): the code
   that answered the pause has used that code's time, so the page does not send
-  it again and asks for the next code (N125). Each network is confirmed on its own - the owner's code
+  it again and asks for the next code (N125). Not paused: the sign-out, and
+  what only takes access away - End, Forget and "This wasn't me" on the
+  Security page, both apps (N126: an owner whose phone was stolen may have no
+  code; they count as activity only from a known network, so a stolen cookie
+  gains no time by them - within residual (3)). Each network is confirmed on its own - the owner's code
   elsewhere never lets another network in - and 5 wrong codes from one network
   end the whole session (`network_code_failed`, high risk; counted on the
   account's lock as well). *The high-risk events* - a copied device cookie, a
@@ -527,8 +531,9 @@ endpoints actively reject credential-shaped fields.
   (2) An owner without their phone needs an administrator's reset of two-step
   sign-in after "This wasn't me" (the super administrator: the server's
   `app.admin_recovery --reset-two-step`). (3) Anyone with a live session can
-  press "This wasn't me", End or Forget - accepted: they only take access
-  away, and the administrators are told. (4) The browser and its system are
+  press "This wasn't me", End or Forget - also from a network the session has
+  not used, without the code (N126) - accepted: they only take access away,
+  and the administrators are told. (4) The browser and its system are
   what the browser says (its User-Agent): a copied session cookie used with
   the same browser string is not caught by the browser check - the network
   check still asks for the code from a network the session has not used.

@@ -462,14 +462,15 @@ def _end_in_another_browser(db: Session, row: m.PortalSession, family: str | Non
 
 
 def _employee(request: Request, db: Session, *, touch: bool, stay: bool = False,
-              network: bool = True) -> tuple[m.PortalUser, m.PortalSession]:
+              network: bool | None = True) -> tuple[m.PortalUser, m.PortalSession]:
     """The signed-in employee and their session. The account is read on
     every request: gone -> 401 removed; never confirmed -> 401; left the
     organisation -> 403 (a sync that marks someone departed also ends their
     sessions). From a network the session has not used it waits for the
     employee's code (require_known_network - unless `network` is False: the
-    request that brings that code). `touch`: the request counts as
-    activity."""
+    request that brings that code; or None: a request that only takes access
+    away goes on, and counts as activity only from a known network - N126).
+    `touch`: the request counts as activity."""
     row = _session(request, db, sessions.EMPLOYEE)
     user = db.get(m.PortalUser, row.subject)
     if user is None:
@@ -480,6 +481,8 @@ def _employee(request: Request, db: Session, *, touch: bool, stay: bool = False,
         raise HTTPException(403, "this account is closed")
     if network:
         require_known_network(request, db, row)
+    elif network is None and touch:
+        touch = known_network(request, db, row)     # a stolen cookie gains no time by it (N126)
     if touch:
         sessions.touch(db, row, stay=stay)
     return user, row
@@ -490,13 +493,21 @@ def require_known_network(request: Request, db: Session, row: m.PortalSession) -
     app/accounts/networks.py) waits for the owner's code: 401
     `confirm_again` - not an end - before the request does anything, and it
     is no activity. The network is noted for the session. Not for the
-    sign-out."""
+    sign-out, nor what only takes access away (End, Forget, "This wasn't me"
+    - owner_employee, N126)."""
     from app.accounts import networks
     network = sessions.ip_prefix(client_ip(request))
     if networks.known(db, row, network):
         return
     networks.note_pause(db, row, network)
     raise SessionEnded(sessions.CONFIRM_AGAIN)
+
+
+def known_network(request: Request, db: Session, row: m.PortalSession) -> bool:
+    """Is the request's network one the session may be used from without the
+    code (networks.known)? Nothing is noted."""
+    from app.accounts import networks
+    return networks.known(db, row, sessions.ip_prefix(client_ip(request)))
 
 
 def current_employee(request: Request, db: Session = Depends(get_db)) -> m.PortalUser:
@@ -521,6 +532,14 @@ def signed_employee(request: Request, db: Session = Depends(get_db)):
     makes to their own two-step sign-in (6c): a key waits for THIS session,
     and the notice names its browser and network."""
     return _employee(request, db, touch=True)
+
+
+def owner_employee(request: Request, db: Session = Depends(get_db)):
+    """(employee, session) for what only takes access away - End, Forget,
+    "This wasn't me" (N126): every check but the network pause, as the
+    sign-out (an employee whose phone was stolen may have no code - N11);
+    activity only from a network the session may use without the code."""
+    return _employee(request, db, touch=True, network=None)
 
 
 def staying_employee(request: Request, db: Session = Depends(get_db)):

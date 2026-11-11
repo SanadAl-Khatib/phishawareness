@@ -123,7 +123,9 @@ for your code (new recovery codes, another app, a reset of someone's two-step
 sign-in): the code for the network has used that code's time, so the change
 is not sent and waits for the next code. Moving to a new network
 (another office, mobile data, a VPN) asks again each time. Without the
-phone: sign out and sign in again with a recovery code. Five wrong codes
+phone: sign out and sign in again with a recovery code - or, without
+the code, still End a sign-in, Forget a device or say "This wasn't me" on
+the Security panel: these never wait for it. Five wrong codes
 from one network end the sign-in. The portal's administrator pages ask the
 same way (PhishAwareness checks the code).
 

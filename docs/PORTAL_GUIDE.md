@@ -347,7 +347,8 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   two-step changes, an administrator's reset of an employee's two-step
   sign-in, a Settings save with the administrator's code): the code for the
   network has used that code's time, so the page asks for the next one
-  (N125). Administrators are asked the same way; their code
+  (N125). End, Forget and "This wasn't me" never wait for the code (N126:
+  they only take access away). Administrators are asked the same way; their code
   goes through `POST /api/portal/admin/auth/session/confirm` to PhishAwareness
   (the portal keeps no copy of an administrator's key). An administrator says
   "This wasn't me" in the PhishAwareness console: its answers to the portal's

@@ -23,7 +23,9 @@ their own account only.
   link not sent is on the administrators' "To review" list
   (`wasnt_me_mail_failed`) and in the log.
 No code is asked (N11): these only take access away - and an owner whose
-phone was stolen may have none.
+phone was stolen may have none. Nor are they paused on a network the session
+has not used (N126, get_owner_user - as the sign-out is not): only the page
+itself waits for the code there.
 """
 from __future__ import annotations
 
@@ -39,6 +41,7 @@ from app.api.security import (
     CurrentUser,
     clear_session_cookies,
     get_current_user,
+    get_owner_user,
 )
 from app.db import models as m
 from app.db.base import get_db
@@ -99,7 +102,7 @@ def security_page(user: CurrentUser = Depends(get_current_user), db: Session = D
 
 @router.post("/sessions/{session_id}/end", response_model=s.SecurityDone,
              responses=s.SECURITY_END_REFUSALS)
-def end_sign_in(session_id: str, user: CurrentUser = Depends(get_current_user),
+def end_sign_in(session_id: str, user: CurrentUser = Depends(get_owner_user),
                 db: Session = Depends(get_db)):
     """End one of this account's other sign-ins, running or unfinished."""
     if session_id == user.session.id:
@@ -117,7 +120,7 @@ def end_sign_in(session_id: str, user: CurrentUser = Depends(get_current_user),
 
 @router.post("/devices/{device_id}/forget", response_model=s.SecurityDone,
              responses=s.refusals(401, 404, 503))
-def forget_device(device_id: str, user: CurrentUser = Depends(get_current_user),
+def forget_device(device_id: str, user: CurrentUser = Depends(get_owner_user),
                   db: Session = Depends(get_db)):
     """Forget one of this account's devices: its next sign-in is a new device."""
     with two_step.short_wait(db):
@@ -132,7 +135,7 @@ def forget_device(device_id: str, user: CurrentUser = Depends(get_current_user),
 
 
 @router.post("/wasnt-me", response_model=s.WasntMeDone, responses=s.refusals(401, 503))
-def wasnt_me(request: Request, response: Response, user: CurrentUser = Depends(get_current_user),
+def wasnt_me(request: Request, response: Response, user: CurrentUser = Depends(get_owner_user),
              db: Session = Depends(get_db)):
     """A sign-in to this account wasn't its owner: take every way in away,
     and send the owner a link to choose a new password."""

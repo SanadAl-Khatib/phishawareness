@@ -1,8 +1,8 @@
 """An employee's own Security page (Phase 7a; design calls N9, N11, N17, N38-N40 - the
 backend's api/routes_security.py, for the portal): what signed in to their account,
 from where, what the sign-in watch noticed - and what they can do about it. Their own
-account only, through the usual employee checks (the browser and the network ones
-too).
+account only, through the usual employee checks (the browser one too; the network
+one for the page itself - N126 below).
 
 * GET: the running sign-in (an employee has one at a time - this one), the
   unfinished ones (the password typed, the code not yet), the devices of the last
@@ -13,7 +13,9 @@ too).
 * End an unfinished sign-in (`ended_by_owner`); forget a device (its next sign-in
   is a new device again). This sign-in ends by signing out.
 No code is asked (N11): these only take access away - and an owner whose phone was
-stolen may have none.
+stolen may have none. Nor are they paused on a network the session has not used
+(N126, owner_employee - as the sign-out is not): only the page itself waits for the
+code there.
 """
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ from app import sessions, two_step
 from app.accounts import links, sign_in_watch
 from app.db import get_db
 from app.mail import mailer, templates
-from app.security import RESET_BY_OWNER, clear_session_cookies, short_wait, signed_employee
+from app.security import RESET_BY_OWNER, clear_session_cookies, owner_employee, short_wait, signed_employee
 from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/portal/security", tags=["security"])
@@ -83,7 +85,7 @@ def security_page(signed=Depends(signed_employee), db: Session = Depends(get_db)
 
 
 @router.post("/sessions/{session_id}/end")
-def end_sign_in(session_id: str, signed=Depends(signed_employee), db: Session = Depends(get_db)):
+def end_sign_in(session_id: str, signed=Depends(owner_employee), db: Session = Depends(get_db)):
     """End one of this account's other sign-ins - an unfinished one (an
     employee has one running sign-in at a time: this one)."""
     user, this = signed
@@ -103,7 +105,7 @@ def end_sign_in(session_id: str, signed=Depends(signed_employee), db: Session = 
 
 
 @router.post("/devices/{device_id}/forget")
-def forget_device(device_id: str, signed=Depends(signed_employee), db: Session = Depends(get_db)):
+def forget_device(device_id: str, signed=Depends(owner_employee), db: Session = Depends(get_db)):
     """Forget one of this account's devices: its next sign-in is a new device."""
     user, this = signed
     with short_wait(db):
@@ -118,7 +120,7 @@ def forget_device(device_id: str, signed=Depends(signed_employee), db: Session =
 
 
 @router.post("/wasnt-me")
-def wasnt_me(response: Response, signed=Depends(signed_employee), db: Session = Depends(get_db)):
+def wasnt_me(response: Response, signed=Depends(owner_employee), db: Session = Depends(get_db)):
     """A sign-in to this account wasn't its owner (N9, N41, Q3): take every
     way in away - every sign-in and unfinished sign-in ends (`reported`), the
     password stops working (RESET_BY_OWNER), every device is forgotten, the

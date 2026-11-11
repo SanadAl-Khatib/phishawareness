@@ -16,8 +16,9 @@ Gate 1 answer Q1 - and N33-N37).
   account's lock ladder; the 5th wrong code from one network ends the WHOLE
   session (the owner too, on purpose) and tells the person and their
   administrators (high risk - Q2).
-* Not paused: the sign-out, and the portal's admin sessions (the backend sees
-  only the portal server - the portal checks its admins).
+* Not paused: the sign-out, End / Forget / "This wasn't me" (N126 - activity only
+  from a known network), and the portal's admin sessions (the backend sees only
+  the portal server - the portal checks its admins).
 """
 from datetime import timedelta
 
@@ -563,3 +564,63 @@ def test_an_unproved_portal_forwarding_records_no_network(tid, clock):
 def test_the_new_codes_have_their_sentences(reason):
     assert reason in (sessions.CONFIRM_AGAIN, sessions.NETWORK_CODE_FAILED)
     assert security.SessionEnded(reason).detail == security.ENDED_SENTENCES[reason]
+
+
+# --- what only takes access away is never paused (review R5, FX19; N11, N126) --------------------
+def _post_from(client, url):
+    return client.post(url, headers={"X-CSRF-Token": client.cookies.get("pa_csrf")})
+
+
+def _two_sign_ins(user, clock):
+    """The owner's browser, signed in, and a half sign-in (the password typed in
+    another browser - the console runs one sign-in at a time)."""
+    browser = _browser()
+    _sign_in(user, clock, browser)
+    clock[0] += timedelta(minutes=1)
+    password_step(_browser(ua=CHROME, ip=FAR), user["email"], user["password"])
+    page = browser.get("/api/v1/security").json()
+    return browser, page["unfinished"][0]["id"], [row["id"] for row in page["devices"]]
+
+
+def _last_seen(user):
+    """The first sign-in's (the owner's browser's) last-seen time."""
+    with base.SessionLocal() as s:
+        return s.query(m.AuthSession).filter_by(user_id=user["id"], stage=m.SessionStage.active) \
+            .order_by(m.AuthSession.created_at).first().last_seen_at
+
+
+def test_end_forget_and_this_wasnt_me_need_no_code_on_a_new_network(tid, clock):
+    """An owner whose phone (the authenticator) was stolen may have no code
+    (N11): End, Forget and "This wasn't me" go on from a network the session
+    has not used - as the sign-out does - while a read still waits for it."""
+    user = make_user(tid, "operator")
+    browser, other, devices = _two_sign_ins(user, clock)
+    away = _from(browser, AWAY)
+    assert _paused(away.get("/api/v1/security"))                              # a read still waits
+    r = _post_from(away, f"/api/v1/security/sessions/{other}/end")
+    assert (r.status_code, r.json()) == (200, {"status": "ended"})
+    r = _post_from(away, f"/api/v1/security/devices/{devices[0]}/forget")
+    assert (r.status_code, r.json()) == (200, {"status": "forgotten"})
+    r = _post_from(away, "/api/v1/security/wasnt-me")
+    assert (r.status_code, r.json()["status"]) == (200, "reported")
+    with base.SessionLocal() as s:
+        assert s.get(m.User, user["id"]).password_hash == security.RESET_BY_OWNER
+
+
+def test_what_goes_on_unpaused_notes_no_network_and_is_no_activity_there(tid, clock):
+    """From the new network these requests note nothing (no pause, no email
+    later) and do not keep the session alive - a stolen cookie gains no time
+    by them; from the session's own network they count as activity as before."""
+    user = make_user(tid, "operator")
+    browser, other, devices = _two_sign_ins(user, clock)
+    last_seen = _last_seen(user)
+    clock[0] += timedelta(minutes=5)
+    away = _from(browser, AWAY)
+    assert _post_from(away, f"/api/v1/security/devices/{devices[0]}/forget").status_code == 200
+    assert _last_seen(user) == last_seen
+    assert "network_paused" not in [kind for kind, *_ in _events(user)]
+    with base.SessionLocal() as s:
+        n, a = m.SessionNetwork, m.AuthSession
+        assert s.query(n).join(a, a.id == n.session_id).filter(a.user_id == user["id"]).count() == 0
+    assert _post_from(browser, "/api/v1/security/sessions/gone/end").status_code == 404
+    assert _last_seen(user) > last_seen                          # at home: activity (even a 404)
