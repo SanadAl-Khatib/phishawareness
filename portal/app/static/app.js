@@ -1618,11 +1618,16 @@ const Emp = (() => {
       if(run!==secRun) return;          // signed out meanwhile: nothing of it is this sign-in's
       secBusy=false;
       if(e.handled) return;             // signed out (or another account): that screen says so
-      App.say(e.status ? e.message : 'The portal did not answer - try again.','alert');
+      const said=e.status ? e.message : 'The portal did not answer - try again.';
+      // ended meanwhile: the lists again and the focus on the heading FIRST,
+      // then the sentence - said before the focus moves, a screen reader
+      // drops it (FX25, review A6); lists that cannot be read again say that
       if(e.status===404){
-        await loadSecurity();
+        const shown=await loadSecurity();
         const t=$id('sec-title'); if(t) t.focus();
+        if(!shown) return;
       }
+      App.say(said,'alert');
       return;
     }
     if(run!==secRun) return;

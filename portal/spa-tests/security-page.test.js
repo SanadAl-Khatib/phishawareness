@@ -214,6 +214,41 @@ describe("End and Forget", () => {
     expect(document.activeElement).toBe(document.getElementById("sec-title"));
   });
 
+  // Phase 7a, FX25 (review A6): a screen reader drops what is said just before
+  // the focus moves - the sentence is said after it.
+  test("one that ended meanwhile: the focus moves first, then the sentence is said (FX25)", async () => {
+    const GONE = "No such sign-in or device of yours is still there.";
+    const held = deferred();
+    await securityPage({ [PAGE]: [{ body: FULL }, () => held.promise.then(() => ({ body: { ...FULL, unfinished: [] } }))],
+                         [END("s2")]: { status: 404, body: { detail: GONE } } });
+    await tap("End");                                     // the lists are on their way again
+    expect(document.activeElement).toBe(button("End"));
+    expect(region("oops")).toBe("");                      // nothing said before the focus moves
+    held.resolve();
+    await wait(0);
+    expect(document.activeElement).toBe(document.getElementById("sec-title"));
+    expect(region("oops")).toBe("");                      // ... and a moment after it
+    await wait(200);
+    expect(region("oops")).toBe(GONE);
+  });
+
+  test("... and when the lists cannot be read again, that is what is said (FX25)", async () => {
+    const GONE = "No such sign-in or device of yours is still there.";
+    await securityPage({ [PAGE]: [{ body: FULL }, { status: 503, body: { detail: "The server is busy." } }],
+                         [END("s2")]: { status: 404, body: { detail: GONE } } });
+    await tap("End");
+    expect(document.activeElement).toBe(document.getElementById("sec-title"));
+    expect(region("oops")).toBe("Could not load your sign-ins: The server is busy.");
+  });
+
+  test("another refusal is said in the alert line, the lists stay (FX25)", async () => {
+    await securityPage({ [END("s2")]: { status: 503, body: { detail: "The server is busy." } } });
+    await tap("End");
+    expect(region("oops")).toBe("The server is busy.");
+    expect(server.sent(PAGE)).toHaveLength(1);
+    expect(document.activeElement).toBe(button("End"));
+  });
+
   test("one action at a time: while one is on its way, another waits", async () => {
     const held = deferred();
     await securityPage({ [END("s2")]: () => held.promise.then(() => ({ body: { status: "ended" } })),
