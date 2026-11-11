@@ -337,3 +337,48 @@ test("the dialog is never left busy after a right code, should it stay a moment 
   await waitFor(() => expect(confirmed).toHaveBeenCalledTimes(1));
   expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Go on" })).not.toHaveAttribute("aria-disabled");
 });
+
+// The focus has somewhere to go (review A3, FX22): the code asked for while
+// "Still there?" shows takes its place - and the element the code dialog would
+// give the focus back to (Stay) has left the page. The focus goes to the view
+// (its heading, else the view itself), never to the page body.
+test("the code asked for over 'Still there?': the focus comes back to the view, never the page body (FX22)",
+  async () => {
+    signIn({ email: "ana@example.test" });
+    const held = deferred();
+    const now = Date.now();
+    const at = (ms) => new Date(now + ms).toISOString();
+    const lasting = (idle) => ({ body: { role: "org_admin", tenant_id: "t1", email: "ana@example.test",
+                                         department_scope: null, signed_in_until: at(8 * 3600_000),
+                                         idle_until: at(idle), now: at(0) } });
+    fakeServer({
+      [SUMMARY]: [() => held.promise, { body: SCORES }],
+      "GET /api/v1/tenants/t1/dashboard/departments": { body: [] },
+      "GET /api/v1/tenants/t1/dashboard/campaigns": { body: [] },
+      "GET /api/v1/tenants/t1/dashboard/trend": { body: [] },
+      [CONFIRM]: OK,
+      [SESSION]: lasting(60_000),
+      "POST /api/v1/auth/session/keepalive": lasting(30 * 60_000),
+    });
+    render(<App />);
+    const user = userEvent.setup();
+    const still = await screen.findByRole("alertdialog", { name: "Still there?" });
+    await waitFor(() => expect(within(still).getByRole("button", { name: "Stay signed in" })).toHaveFocus());
+    held.resolve(PAUSE);
+    await send(user, await asked(), "123456");
+    const again = await screen.findByRole("alertdialog", { name: "Still there?" });
+    await user.click(within(again).getByRole("button", { name: "Stay signed in" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.querySelector("main").contains(document.activeElement)).toBe(true);
+    expect(document.activeElement.tagName).toBe("H2");          // the view's first heading
+  });
+
+test("a view without a heading yet: the focus goes to the view itself (FX22)", async () => {
+  const { focusBack } = await import("../hooks.js");
+  render(<div><main><p>Loading...</p></main><button>Gone soon</button></div>);
+  const gone = screen.getByRole("button", { name: "Gone soon" });
+  gone.remove();
+  focusBack(gone);
+  expect(document.querySelector("main")).toHaveFocus();
+});

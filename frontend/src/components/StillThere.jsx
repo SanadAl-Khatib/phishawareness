@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { focusBack } from "../hooks.js";
 import { IDLE_MS } from "../sessionWatch.js";
 import { localTime } from "../time.js";
 
@@ -40,7 +41,7 @@ export default function StillThere({ idleUntil, deadline, signedInUntil, endsAt,
     stayButton.current?.focus();
     return () => {
       alive.current = false;
-      if (before && before.isConnected && typeof before.focus === "function") before.focus();
+      focusBack(before);            // gone from the page meanwhile: to the view (FX22)
     };
   }, [before]);
 

@@ -42,3 +42,19 @@ export function focusIsStill(from) {
   const now = document.activeElement;
   return !now || now === document.body || now === from;
 }
+
+// The focus goes back to `to` when a dialog closes - unless it has left the
+// page meanwhile (review A3, FX22: "Still there?" swapped for the code to go
+// on, whose answer then removed it): then to the view on show - its first
+// heading, else the view itself (App's <main>) - never to the page body.
+export function focusBack(to) {
+  if (to && to.isConnected && typeof to.focus === "function") {
+    to.focus();
+    return;
+  }
+  const view = document.querySelector("main");
+  const target = view?.querySelector("h1, h2") || view;
+  if (!target) return;
+  if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+  target.focus();
+}

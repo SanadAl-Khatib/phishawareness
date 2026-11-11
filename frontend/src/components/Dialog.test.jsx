@@ -323,3 +323,27 @@ describe("a dialog over another (FX21)", () => {
       expect(screen.getByRole("button", { name: "Open lower" })).toHaveFocus();
     });
 });
+
+// The focus has somewhere to go (review A3, FX22): the element it came from
+// has left the page by the time the dialog closes - the focus goes to the
+// view's heading, never to the page body.
+test("the element it came from is gone: the focus goes to the view's heading (FX22)", async () => {
+  function Gone() {
+    const [open, setOpen] = useState(false);
+    return (
+      <div className="shell">
+        <main><h2>People</h2>{!open && <button onClick={() => setOpen(true)}>Open</button>}</main>
+        {open && (
+          <Dialog title="Gone?" onCancel={() => setOpen(false)}><button>Inside</button></Dialog>
+        )}
+      </div>
+    );
+  }
+  const user = userEvent.setup();
+  render(<Gone />);
+  await user.click(screen.getByRole("button", { name: "Open" }));
+  expect(screen.getByRole("button", { name: "Inside" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("heading", { name: "People" })).toHaveFocus();
+});

@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { focusBack } from "../hooks.js";
 
 // A modal dialog of the console (Phase 6b; WAI-ARIA dialog pattern), as "Still
 // there?" is one. `title` names it; `describedBy`: the id of the text in it
@@ -51,7 +52,7 @@ export default function Dialog({ title, describedBy, onCancel, children }) {
         return;
       }
       me.behind.forEach((el) => el.removeAttribute("inert"));
-      me.before?.focus?.();                 // gone from the page meanwhile: nothing happens
+      focusBack(me.before);                 // gone from the page meanwhile: to the view (FX22)
     };
   }, [host, before]);
 
