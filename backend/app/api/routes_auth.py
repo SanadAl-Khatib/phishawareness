@@ -675,6 +675,9 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     forwarded = portal_forwarded(request.headers, db)
     ip, ua = ((forwarded[0], forwarded[1]) if forwarded
               else (client_ip(request), request.headers.get("user-agent")))
+    # one network for the whole request: unproved, the caller is the portal server - its network is no
+    # admin's, on the session, the events, the lock or the alerts (review S2 / RS3, N124)
+    network = sessions.ip_prefix(ip) if forwarded else None
     # the admin's device cookie - only from the portal that proved itself (N5)
     presented = forwarded_device(request.headers) if forwarded else None
     refusal, notices = None, []
@@ -697,12 +700,11 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
             refusal = StepRefused(403, SET_UP_FIRST, "set_up_first")
         except mfa.Refused as refused:
             notices = two_step.note_lock(db, user, refused, "portal_sign_in",
-                                         family=sessions.ua_family(ua), network=sessions.ip_prefix(ip),
+                                         family=sessions.ua_family(ua), network=network,
                                          ip=ip, user_agent=ua)
             if code.strip() and not (isinstance(refused, mfa.Locked) and not refused.just_now):
                 # the right password and a typed code that was wrong: told later (Phase 7a, N7)
-                sign_in_watch.bad_code(db, user, family=sessions.ua_family(ua),
-                                       network=sessions.ip_prefix(ip))
+                sign_in_watch.bad_code(db, user, family=sessions.ua_family(ua), network=network)
             refusal = HTTPException(401, VERIFY_REFUSED)
         else:
             # unproved: the caller is the portal server - its network is no admin's (review S2, N124)
