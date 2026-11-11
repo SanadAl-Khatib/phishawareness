@@ -173,8 +173,9 @@ links - open the console).
   processes may run it - each email is claimed once. A step that fails does
   not stop the others: a busy database (SQLite's SQLITE_BUSY / SQLITE_LOCKED,
   Postgres's SQLSTATE class 40 or 55P03) waits for the next run, a warning each
-  time; another database error (a read-only database, a full disk - named as
-  the database names it, e.g. `SQLITE_READONLY`, `DiskFull 53100`) is an error
+  time; another database error (a read-only database, a full disk, a broken
+  constraint - named as the database names it, e.g. `SQLITE_READONLY`,
+  `DiskFull 53100`, `ReadOnlySqlTransaction 25006`) is an error
   about once a day, without the SQL; any other failure is logged with its
   traceback about once a day.
 - *The device cookie* `pa_device` (`__Host-pa_device` in production) lives a

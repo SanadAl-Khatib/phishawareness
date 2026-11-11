@@ -561,8 +561,9 @@ endpoints actively reject credential-shaped fields.
   name), so a new one is logged at once; in both apps a database error is
   "busy" only when the database says so (SQLite: SQLITE_BUSY, SQLITE_LOCKED;
   Postgres, for the backend: SQLSTATE class 40 or 55P03) - any other (a
-  read-only database, a full disk, a statement over its time limit, a lost
-  connection) is logged by that name (`DiskFull 53100`), never with its text
+  read-only database or transaction, a full disk, a broken constraint, a
+  statement over its time limit, a lost connection - any error the database
+  driver raises) is logged by that name (`DiskFull 53100`), never with its text
   (the SQL and its parameters). The backend logs a sign-in forwarded by
   a portal whose token it cannot prove (the organisation named and why). (11) Wrong
   passwords are held

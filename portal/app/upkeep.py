@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from sqlalchemy import and_, delete, func, or_, select, update
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 
 from app import models as m
 from app import pa_client as pa
@@ -390,15 +390,17 @@ def cleanup(now: datetime) -> dict[str, int]:
 # --- one process's job -----------------------------------------------------------------------
 def _step(what: str, busy: str, run, now: datetime):
     """One step of a run - what it returned, None when it raised; the run goes
-    on either way (review PY3). A busy database (OperationalError) passes:
-    logged as `busy` - the next run tries again. Anything else would come back
-    at every run: logged with its traceback within N85's once-a-day rule, under
-    the step's name - another database error (a read-only database, a full
-    disk) as an error naming it, without its text or traceback, which hold the
-    SQL and its parameters (review SF3)."""
+    on either way (review PY3). A busy database passes: logged as `busy` - the
+    next run tries again. Anything else would come back at every run: logged
+    within N85's once-a-day rule - any other error the database driver raised
+    (a read-only database, a full disk, a constraint: every DBAPIError, not
+    only an OperationalError - RS1) as an error naming it, keyed by the step
+    and that name, without its text or traceback, which hold the SQL and its
+    parameters (review SF3); anything else with its traceback, under the
+    step's name."""
     try:
         done = run(now)
-    except OperationalError as exc:
+    except DBAPIError as exc:
         held, name = _database(exc)
         if held:
             log.warning("upkeep: " + busy, name)

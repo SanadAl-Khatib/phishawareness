@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, delete, func, or_, select, update
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 
 from app.accounts import sign_in_watch, wrong_passwords
 from app.config import settings
@@ -339,13 +339,15 @@ def _step(what: str, busy: str, run, now: datetime):
     """One step of a run - what it returned, None when it raised; the run goes
     on either way (review PY3). A busy database passes: logged as `busy`, with
     its name - the next run tries again. Anything else would come back at every
-    run: logged within the once-a-day rule - another database error (a
-    read-only database, a full disk) as an error naming it, keyed by the step
-    and that name, without its text or traceback, which hold the SQL and its
-    parameters (FX34); anything else with its traceback."""
+    run: logged within the once-a-day rule - any other error the database
+    driver raised (a read-only database, a full disk, a constraint: every
+    DBAPIError, not only an OperationalError - RS1) as an error naming it,
+    keyed by the step and that name, without its text or traceback, which
+    hold the SQL and its parameters (FX34); anything else with its
+    traceback."""
     try:
         done = run(now)
-    except OperationalError as exc:
+    except DBAPIError as exc:
         held, name = _database(exc)
         if held:
             log.warning("upkeep: " + busy, name)

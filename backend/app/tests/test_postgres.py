@@ -910,12 +910,33 @@ def _no_connection(tid):
     return run
 
 
+def _read_only_transaction(tid):
+    """25006: a write in a READ ONLY transaction - an InternalError, no OperationalError (RS1)."""
+    from sqlalchemy import text
+
+    def run(now):
+        with base.SessionLocal() as db:
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            db.execute(text("UPDATE tenants SET name = :name WHERE id = :id"), {"name": "rs1", "id": tid})
+    return run
+
+
+def _same_id(tid):
+    """23505: a second tenant with the first one's id - an IntegrityError (RS1)."""
+    def run(now):
+        with base.SessionLocal() as db:
+            db.add(m.Tenant(id=tid, name="rs1 twin"))
+            db.commit()
+    return run
+
+
 @pytest.mark.parametrize(("make", "busy", "name"), [
     (_lock_not_available, True, "LockNotAvailable 55P03"),
     (_serialization_failure, True, "SerializationFailure 40001"),
     (_query_canceled, False, "QueryCanceled 57014"),
     (_no_connection, False, "OperationalError"),
-], ids=["55P03", "40001", "57014", "no connection"])
+    (_read_only_transaction, False, "ReadOnlySqlTransaction 25006"),
+], ids=["55P03", "40001", "57014", "no connection", "25006"])
 def test_the_upkeep_names_a_postgres_error_and_calls_it_busy_only_when_it_is(monkeypatch, make, busy, name):
     """Review SF3's twin (FX34, N132): a busy database (SQLSTATE class 40, 55P03)
     is a warning at every run; another error is ONE error line naming it -
@@ -948,6 +969,35 @@ def test_the_upkeep_names_a_postgres_error_and_calls_it_busy_only_when_it_is(mon
         assert level == "ERROR" and f"delayed sign-in emails failed ({name})" in line
     for _, line, exc_info in heard.records:
         assert "SELECT" not in line and "UPDATE" not in line and "tenants" not in line and exc_info is None
+
+
+def test_another_postgres_error_of_the_step_is_news_at_once(monkeypatch):
+    """RS1: keyed by the step AND the name - a read-only transaction twice, then a
+    unique violation: two ERROR lines, neither with the statement or a traceback."""
+    from app.accounts import upkeep, wrong_passwords
+    from app.tests.test_upkeep_failure_names import _Heard
+    heard = _Heard()
+    monkeypatch.setattr(upkeep, "log", heard)
+    monkeypatch.setattr(upkeep, "_failures", {})
+    monkeypatch.setattr(wrong_passwords, "write", lambda now: 0)
+    monkeypatch.setattr(upkeep, "cleanup", lambda now: {})
+    monkeypatch.setattr(upkeep, "summarise", lambda now: 0)
+    tid = _tenant_row("rs1 tenant")
+    try:
+        runs = iter([_read_only_transaction(tid), _read_only_transaction(tid), _same_id(tid)])
+        monkeypatch.setattr(upkeep, "deliver", lambda now: next(runs)(now))
+        t0 = datetime(2026, 11, 11, 9, 0, tzinfo=timezone.utc)
+        job = upkeep.Job(started=t0)
+        for minutes in (0, 5, 10):
+            job.run_once(t0 + timedelta(minutes=minutes))
+    finally:
+        _drop_tenant(tid)
+    lines = heard.having("delayed sign-in emails")
+    assert [level for level, _, _ in lines] == ["ERROR", "ERROR"]
+    assert "failed (ReadOnlySqlTransaction 25006)" in lines[0][1]
+    assert "failed (UniqueViolation 23505)" in lines[1][1]
+    for _, line, exc_info in heard.records:
+        assert "INSERT" not in line and "UPDATE" not in line and "tenants" not in line and exc_info is None
 
 
 # --- FX33: a sign-in renewing a device the 90-day cleanup deletes at that moment ----------------------
