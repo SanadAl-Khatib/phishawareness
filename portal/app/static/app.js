@@ -2133,7 +2133,9 @@ const Adm = (() => {
   // Signed out, or the session ended (6c review C3 / C4): the employee shown
   // and the reset asked for are forgotten - nothing is sent for it, and an
   // answer still on its way changes nothing (the dialog went with the page).
-  function forget(){ shownEmp=null; resetting=null; marking=null; rvState='open'; rvEntries=[]; }
+  // actAsked moves on (FX36): an Activity answer still on its way belongs to
+  // the sign-in that asked - it lands nowhere (the page's only call counter)
+  function forget(){ shownEmp=null; resetting=null; marking=null; rvState='open'; rvEntries=[]; actAsked+=1; }
   const RESET_NO_ANSWER='The portal did not answer - try again with a new code: the one you typed may have been used.';
   const RESET_WAIT='Wait a moment - your code is being checked.';
   const sameAddress=(a)=>String(a||'').trim().toLowerCase()===String((App.state.admin||{}).email||'').trim().toLowerCase();

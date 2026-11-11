@@ -299,3 +299,45 @@ describe("Mark reviewed: Escape the browser would not hold (FX20)", () => {
       expect(region("oops")).toBe("The portal is busy - try again in a moment.");
     });
 });
+
+// An Activity answer that comes after the administrator signed out (FX36,
+// found by group (e)): it belongs to that sign-in - it lands nowhere, neither
+// on the next sign-in's page nor (thrown) on a page that has gone.
+describe("an answer after the sign-out (FX36)", () => {
+  const ROW = { at: AT, subject_email: "old@example.test", kind: "mfa_reset", by_email: "boss@acme.test" };
+
+  test("the next sign-in's page is not overwritten by the last one's Activity answer", async () => {
+    const held = deferred();
+    await activityPage({ [ACTIVITY]: [() => held.promise, { body: [] }],
+                         "POST /api/portal/admin/auth/logout": { status: 204 } });
+    page.App.logout();
+    await wait(200);
+    page.App.enter("admin");                          // signed in again: the overview
+    await wait(200);
+    expect(document.querySelector("#admbody h2").textContent).toBe("Overview");
+    held.resolve({ body: [ROW] });
+    await wait(200);
+    expect(document.querySelector("#admbody h2").textContent).toBe("Overview");
+    expect(document.getElementById("rv-h")).toBeNull();
+    expect(document.getElementById("view").textContent).not.toContain("old@example.test");
+  });
+
+  test("... nor does it throw on the signed-out screen", async () => {
+    const held = deferred();
+    await activityPage({ [ACTIVITY]: [() => held.promise, { body: [] }],
+                         "POST /api/portal/admin/auth/logout": { status: 204 } });
+    const heard = [];
+    const onError = (reason) => { heard.push(String(reason)); };
+    process.on("unhandledRejection", onError);
+    try {
+      page.App.logout();
+      await wait(200);
+      expect(document.getElementById("admbody")).toBeNull();
+      held.resolve({ body: [ROW] });
+      await wait(200);
+      expect(heard).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onError);
+    }
+  });
+});
