@@ -563,8 +563,10 @@ endpoints actively reject credential-shaped fields.
   Postgres, for the backend: SQLSTATE class 40 or 55P03) - any other (a
   read-only database or transaction, a full disk, a broken constraint, a
   statement over its time limit, a lost connection - any error the database
-  driver raises) is logged by that name (`DiskFull 53100`), never with its text
-  (the SQL and its parameters). The backend logs a sign-in forwarded by
+  names) is logged by that name (`DiskFull 53100`), never with its text
+  (the SQL and its parameters); a driver error the database did not name (a
+  value the driver cannot bind - a bug in the app's own code) is logged with
+  its traceback, the bound values hidden. The backend logs a sign-in forwarded by
   a portal whose token it cannot prove (the organisation named and why);
   such a sign-in names no network - not on its session, its wrong password
   (nor heavy guessing), its wrong code, a lock or the administrators' alerts

@@ -132,6 +132,19 @@ def _database(exc: Exception) -> tuple[bool, str]:
     return isinstance(exc, OperationalError), type(exc).__name__
 
 
+def _named_by_database(exc: Exception) -> bool:
+    """Is it an error the database itself named (FR1, N132 / N86)? SQLite's
+    `sqlite_errorname` on the driver's error - or an OperationalError, as
+    before (busy when SQLite says so; another driver's, or one without a
+    name, by its type). A driver error SQLite did not name - sqlite3's
+    ProgrammingError for a value it cannot bind, a wrong number of bindings,
+    a closed database; an InterfaceError - is a bug in our own code: it is
+    not."""
+    if not isinstance(exc, DBAPIError):
+        return False
+    return isinstance(exc, OperationalError) or bool(getattr(exc.orig, "sqlite_errorname", None))
+
+
 def clear() -> None:
     """Forget the failures logged (the tests: one test's are not another's)."""
     with _log_lock:
@@ -392,25 +405,26 @@ def _step(what: str, busy: str, run, now: datetime):
     """One step of a run - what it returned, None when it raised; the run goes
     on either way (review PY3). A busy database passes: logged as `busy` - the
     next run tries again. Anything else would come back at every run: logged
-    within N85's once-a-day rule - any other error the database driver raised
-    (a read-only database, a full disk, a constraint: every DBAPIError, not
-    only an OperationalError - RS1) as an error naming it, keyed by the step
-    and that name, without its text or traceback, which hold the SQL and its
-    parameters (review SF3); anything else with its traceback, under the
-    step's name."""
+    within N85's once-a-day rule - an error SQLite named (a read-only
+    database, a full disk, a constraint: not only an OperationalError - RS1;
+    see _named_by_database, FR1) as an error naming it, keyed by the step and
+    that name, without its text or traceback, which hold the SQL (review
+    SF3); anything else - a driver error SQLite did not name included - with
+    its traceback, under the step's name (the bound values stay hidden:
+    hide_parameters)."""
     try:
         done = run(now)
-    except DBAPIError as exc:
-        held, name = _database(exc)
-        if held:
-            log.warning("upkeep: " + busy, name)
-        else:
-            _failed(f"{what}:{name}", now, "upkeep: %s failed (%s) - the next run tries again", what, name,
-                    level=logging.ERROR)
-        return None
     except Exception as exc:       # deliberate: one step's failure must not skip the rest of the run
-        _failed(what, now, "upkeep: %s failed (%s) - the next run tries again", what, type(exc).__name__,
-                error=exc)
+        if _named_by_database(exc):
+            held, name = _database(exc)
+            if held:
+                log.warning("upkeep: " + busy, name)
+            else:
+                _failed(f"{what}:{name}", now, "upkeep: %s failed (%s) - the next run tries again", what,
+                        name, level=logging.ERROR)
+        else:
+            _failed(what, now, "upkeep: %s failed (%s) - the next run tries again", what, type(exc).__name__,
+                    error=exc)
         return None
     _worked(what)
     return done

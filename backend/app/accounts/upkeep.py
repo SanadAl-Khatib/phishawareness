@@ -36,8 +36,10 @@ from starting (the tests turn it off).
   next run tries again; anything else a step raises is logged with its
   traceback - at most once a FAILURE_LOG_EVERY, as it would come back at every
   run - and the run goes on to the next step. A database error is "busy" only
-  when the database says so (_database, FX34); another one is named, never
-  with its text, which holds the SQL and its parameters.
+  when the database says so (_database, FX34); another one the database
+  named is named, never with its text, which holds the SQL and its
+  parameters; a driver error the database did not name (a bug in our own
+  code) keeps its traceback (FR1).
 """
 from __future__ import annotations
 
@@ -335,27 +337,43 @@ def _database(exc: Exception) -> tuple[bool, str]:
     return isinstance(exc, OperationalError), type(exc).__name__
 
 
+def _named_by_database(exc: Exception) -> bool:
+    """Is it an error the database itself named (FR1, N132)? SQLite's
+    `sqlite_errorname` or psycopg2's SQLSTATE on the driver's error - or an
+    OperationalError, as before (busy when the database says so; another
+    driver's, or one without a name, by its type). A driver error the
+    database did not name - sqlite3's ProgrammingError for a value it cannot
+    bind, a wrong number of bindings, a closed database; an InterfaceError -
+    is a bug in our own code: it is not."""
+    if not isinstance(exc, DBAPIError):
+        return False
+    orig = exc.orig
+    return (isinstance(exc, OperationalError) or bool(getattr(orig, "sqlite_errorname", None))
+            or bool(getattr(orig, "pgcode", None)))
+
+
 def _step(what: str, busy: str, run, now: datetime):
     """One step of a run - what it returned, None when it raised; the run goes
     on either way (review PY3). A busy database passes: logged as `busy`, with
     its name - the next run tries again. Anything else would come back at every
-    run: logged within the once-a-day rule - any other error the database
-    driver raised (a read-only database, a full disk, a constraint: every
-    DBAPIError, not only an OperationalError - RS1) as an error naming it,
-    keyed by the step and that name, without its text or traceback, which
-    hold the SQL and its parameters (FX34); anything else with its
-    traceback."""
+    run: logged within the once-a-day rule - an error the database named (a
+    read-only database, a full disk, a constraint: not only an
+    OperationalError - RS1; see _named_by_database, FR1) as an error naming
+    it, keyed by the step and that name, without its text or traceback, which
+    hold the SQL (FX34); anything else - a driver error the database did not
+    name included - with its traceback, keyed by the step (the bound values
+    stay hidden outside development: hide_parameters)."""
     try:
         done = run(now)
-    except DBAPIError as exc:
-        held, name = _database(exc)
-        if held:
-            log.warning("upkeep: " + busy, name)
-        else:
-            _failed(what, now, name, key=f"{what}:{name}")
-        return None
     except Exception as exc:       # deliberate: one step's failure must not skip the rest of the run
-        _failed(what, now, type(exc).__name__, error=exc)
+        if _named_by_database(exc):
+            held, name = _database(exc)
+            if held:
+                log.warning("upkeep: " + busy, name)
+            else:
+                _failed(what, now, name, key=f"{what}:{name}")
+        else:
+            _failed(what, now, type(exc).__name__, error=exc)
         return None
     _worked(what)
     return done

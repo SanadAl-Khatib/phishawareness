@@ -176,8 +176,9 @@ links - open the console).
   time; another database error (a read-only database, a full disk, a broken
   constraint - named as the database names it, e.g. `SQLITE_READONLY`,
   `DiskFull 53100`, `ReadOnlySqlTransaction 25006`) is an error
-  about once a day, without the SQL; any other failure is logged with its
-  traceback about once a day.
+  about once a day, without the SQL; any other failure - a driver error the
+  database did not name included - is logged with its traceback about once a
+  day.
 - *The device cookie* `pa_device` (`__Host-pa_device` in production) lives a
   year and stays at sign-out; clearing it makes the next sign-in a new
   device (one email).
