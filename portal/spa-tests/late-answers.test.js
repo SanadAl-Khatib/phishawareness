@@ -223,3 +223,134 @@ describe("an employee's answer asked for before the sign-out (FX37)", () => {
     expect(heard).toEqual([]);
   });
 });
+
+// RF3 (N160 amended): a late answer changes nothing on the page it lands on - the focus included. The
+// continuations that moved the focus after the old sign-in's answer: Adm.retry, Adm.retryActivity, App.enter's
+// focus on the heading, Adm.tab (from the page body), Emp.tab('history'), Emp.secAct's reload.
+describe("a late answer does not move the focus on the next sign-in's page (RF3)", () => {
+  const HISTORY = "GET /api/portal/history";
+  const SECURITY = "GET /api/portal/security";
+  const END_S2 = "POST /api/portal/security/sessions/s2/end";
+  const AT = "2026-10-28T08:15:00+00:00";
+  const SEC_LISTS = { sessions: [{ id: "s1", this_one: true, browser: "Firefox", network: "203.0.113.0/24",
+                                   signed_in_at: AT, last_seen_at: AT }],
+                      unfinished: [{ id: "s2", browser: null, network: null, started_at: AT }],
+                      devices: [], sign_ins: [], events: [], wrong_passwords: [] };
+  const syncButton = () => document.querySelector('#admbody [data-act="Adm.sync"]');
+  const button = (text) => [...document.querySelectorAll("#view button")].find((b) => b.textContent.includes(text));
+  async function employee(routes) {
+    server = portalServer({ ...employeePages(), [EMP_SESSION]: session(), [EMP_OUT]: { body: { status: "ok" } },
+                            ...routes });
+    page = loadPortal();
+    page.App.boot();
+    page.App.enter("employee");
+    await wait(200);
+  }
+  async function employeeOutAndIn() {
+    page.App.logout();
+    await wait(200);
+    page.App.enter("employee");
+    await wait(200);
+    expect(document.querySelector("#view h2").textContent).toBe("My training dashboard");
+  }
+  // the focus on a control of the new sign-in's page; the old answer comes; the focus is where it was
+  async function staysOn(control, answer) {
+    control.focus();
+    expect(document.activeElement).toBe(control);
+    answer();
+    await wait(400);
+    expect(document.activeElement).toBe(control);
+    expect(heard).toEqual([]);
+  }
+
+  test("Adm.retry: the overview asked for again before the sign-out", async () => {
+    const held = deferred();
+    await admin({ [OVERVIEW]: [{ status: 500, body: { detail: "Busy." } }, () => held.promise, overview(7)] });
+    expect(document.querySelector('#admbody [data-act="Adm.retry"]')).not.toBeNull();
+    page.Adm.retry();
+    await wait(0);
+    expect(server.sent(OVERVIEW)).toHaveLength(2);
+    await outAndIn();
+    await staysOn(syncButton(), () => held.resolve(overview(99)));
+  });
+
+  test("Adm.retryActivity: the Activity page asked for again before the sign-out", async () => {
+    const held = deferred();
+    await admin({ [OVERVIEW]: overview(7), [ACTIVITY]: [{ status: 500, body: { detail: "Busy." } }, () => held.promise],
+                  [REVIEW]: { body: { entries: [] } } });
+    await page.Adm.tab("activity");
+    await wait(200);
+    expect(document.querySelector('#admbody [data-act="Adm.retryActivity"]')).not.toBeNull();
+    page.Adm.retryActivity();
+    await wait(0);
+    expect(server.sent(ACTIVITY)).toHaveLength(2);
+    await outAndIn();
+    await staysOn(syncButton(), () => held.resolve({ body: [] }));
+  });
+
+  test("App.enter: the first sign-in's overview answered after the next sign-in", async () => {
+    const held = deferred();
+    await admin({ [OVERVIEW]: [() => held.promise, overview(7)] });
+    await outAndIn();
+    await staysOn(syncButton(), () => held.resolve(overview(99)));
+  });
+
+  test("Adm.tab: a page asked for before the sign-out, the focus on the next page's body", async () => {
+    const held = deferred();
+    await admin({ [OVERVIEW]: overview(7), [EMPLOYEES]: () => held.promise });
+    page.Adm.tab("employees");
+    await wait(200);
+    expect(server.sent(EMPLOYEES)).toHaveLength(1);
+    await outAndIn();
+    document.activeElement.blur();                     // Adm.tab moves the focus only from the page body
+    expect(document.activeElement).toBe(document.body);
+    held.resolve({ body: [OLD_ROW] });
+    await wait(400);
+    expect(document.activeElement).toBe(document.body);
+    expect(heard).toEqual([]);
+  });
+
+  test("Emp.tab('history'): the history asked for before the sign-out", async () => {
+    const held = deferred();
+    await employee({ [HISTORY]: () => held.promise });
+    page.Emp.tab("history");
+    await wait(0);
+    expect(server.sent(HISTORY)).toHaveLength(1);
+    await employeeOutAndIn();
+    const other = [...document.querySelectorAll("#view .tabs button")].find((b) => !b.hasAttribute("aria-current"));
+    await staysOn(other, () => held.resolve({ body: [] }));
+  });
+
+  test("Emp.secAct: End done, its reload answered after the next sign-in opened its Security page", async () => {
+    const held = deferred();
+    await employee({ [SECURITY]: [{ body: SEC_LISTS }, () => held.promise, { body: SEC_LISTS }],
+                     [END_S2]: { body: { status: "ok" } } });
+    await page.Emp.tab("security");
+    await wait(200);
+    page.Emp.secEnd("s2");
+    await wait(200);
+    expect(server.sent(END_S2)).toHaveLength(1);
+    expect(server.sent(SECURITY)).toHaveLength(2);         // the reload, held
+    await employeeOutAndIn();
+    await page.Emp.tab("security");
+    await wait(200);
+    expect(server.sent(SECURITY)).toHaveLength(3);
+    await staysOn(button("This wasn't me"), () => held.resolve({ body: SEC_LISTS }));
+  });
+
+  test("Emp.secAct: End answered 404 (ended meanwhile), its reload answered after the next sign-in", async () => {
+    const held = deferred();
+    await employee({ [SECURITY]: [{ body: SEC_LISTS }, () => held.promise, { body: SEC_LISTS }],
+                     [END_S2]: { status: 404, body: { detail: "That sign-in has already ended." } } });
+    await page.Emp.tab("security");
+    await wait(200);
+    page.Emp.secEnd("s2");
+    await wait(200);
+    expect(server.sent(SECURITY)).toHaveLength(2);         // the reload, held
+    await employeeOutAndIn();
+    await page.Emp.tab("security");
+    await wait(200);
+    await staysOn(button("This wasn't me"), () => held.resolve({ body: SEC_LISTS }));
+    expect(region("say")).not.toContain("already ended");
+  });
+});

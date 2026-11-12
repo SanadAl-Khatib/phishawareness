@@ -758,7 +758,7 @@ const App = (() => {
     if(!s){ if(mode==='employee'){ Emp.signIn(); } else { Adm.authScreen(); } return; }
     bind(mode, s);
     if(mode==='employee'){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); }
-    else { Adm.home().then(()=>focusHeading()); }
+    else { const still=Adm.mine(); Adm.home().then(()=>{ if(still()) focusHeading(); }); }
   }
 
   // No usable answer to "am I signed in?" (busy, no answer): neither the
@@ -796,6 +796,9 @@ const Emp = (() => {
   // handled (signed out - that screen says so), whatever it was
   let pageRun=0;
   const api=(p,o={})=>App.api(p,o).then(...App.only(()=>pageRun));
+  // mine(): taken before an await - false after it when that sign-in has ended
+  // meanwhile: what comes next (the focus too) is not this page's (RF3)
+  const mine=()=>{ const run=pageRun; return ()=>run===pageRun; };
 
   // Phase 5c: sign-up is roster-only (an email, then a link by email - audit
   // H3), "Forgot password?" sends a link, and the account link page sets the
@@ -1331,7 +1334,9 @@ const Emp = (() => {
   async function tab(name){
     const why=held();
     if(why){ App.say(why,'alert'); return; }
+    const still=mine();
     if(name==='history') await showHistory(); else render(name);
+    if(!still()) return;                 // signed out meanwhile: the focus is the next page's (RF3)
     const on=document.querySelector('#view .tabs [aria-current="page"]');
     if(on) on.focus();
   }
@@ -1707,6 +1712,7 @@ const Emp = (() => {
       // drops it (FX25, review A6); lists that cannot be read again say that
       if(e.status===404){
         const shown=await loadSecurity();
+        if(run!==secRun) return;        // signed out during the reload (RF3)
         const t=$id('sec-title'); if(t) t.focus();
         if(!shown) return;
       }
@@ -1716,6 +1722,7 @@ const Emp = (() => {
     if(run!==secRun) return;
     secBusy=false;
     const shown=await loadSecurity();
+    if(run!==secRun) return;            // signed out during the reload (RF3)
     const t=$id('sec-title'); if(t) t.focus();
     // lists that cannot be read again: that is what is said - the sentence of
     // what was done would empty the alert line over it (RF2)
@@ -1957,6 +1964,9 @@ const Adm = (() => {
   // handled (signed out - that screen says so), whatever it was
   let pageRun=0;
   const api=(p,o={})=>App.api(p,o).then(...App.only(()=>pageRun));
+  // mine(): taken before an await - false after it when that sign-in has ended
+  // meanwhile: what comes next (the focus too) is not this page's (RF3)
+  const mine=()=>{ const run=pageRun; return ()=>run===pageRun; };
   const $id=(i)=>document.getElementById(i);
 
   // A real form (Enter submits, labels name their fields, the same checks as
@@ -2019,7 +2029,9 @@ const Adm = (() => {
   // goes to the one now marked, unless the page put it somewhere (a card
   // that says it could not load focuses its heading).
   async function tab(k){
+    const still=mine();
     await home(k);
+    if(!still()) return;                 // signed out meanwhile: the focus is the next page's (RF3)
     const now=document.activeElement;
     const on=document.querySelector('#view .tabs [aria-current="page"]');
     if(on && (!now || now===document.body)) on.focus();
@@ -2080,7 +2092,9 @@ const Adm = (() => {
   // "Try again" on that card: the button goes with it - the focus to the
   // overview's heading once it is there (re-review RR-2)
   async function retry(){
-    await home('overview'); App.focusHeading();       // a failure: that card's heading
+    const still=mine();
+    await home('overview');
+    if(still()) App.focusHeading();                   // a failure: that card's heading
   }
 
   async function sync(){
@@ -2476,7 +2490,7 @@ const Adm = (() => {
       </div>`;
   }
   // "Try again": the button goes with the card - the focus to the new heading
-  async function retryActivity(){ await home('activity'); App.focusHeading(); }
+  async function retryActivity(){ const still=mine(); await home('activity'); if(still()) App.focusHeading(); }
 
   async function assign(id){
     const key=$id('asgMod').value;
@@ -2711,7 +2725,7 @@ const Adm = (() => {
   }
 
   return { authScreen, doLogin, home, tab, overview, retry, sync, employees, employeeDetail,
-           askReset, closeReset, doReset, activity, retryActivity, forget,
+           askReset, closeReset, doReset, activity, retryActivity, forget, mine,
            showReview, askReview, closeReview, doReview,
            assign, policies, createPolicy, uploadPolicy, deactivatePolicy,
            modules, createModule, deactivateModule, ticketing, saveTicketConfig,
