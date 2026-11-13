@@ -179,8 +179,10 @@ def admin_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] = ()
         f"{head}\n\n" + _lines(facts) +
         "The account's owner was told too. Open PhishAwareness yourself - type its address "
         "or use your own bookmark, not a link in an email - and look at it under To review. "
-        "If you cannot reach the owner, you can reset their password or two-step sign-in "
-        "there.\n\n"
+        "If you cannot reach the owner, you can send them a new reset link or reset their two-step "
+        "sign-in: in the console, open Manage, then Users - the buttons are on the account's row. "
+        "An organisation administrator's account is managed by the super administrator, who opens "
+        "its organisation first.\n\n"   # where the reset is, never "there" (Gate 2, G2-F 3)
         "This alert has no links on purpose: PhishAwareness never puts links in security "
         "notices, so a message like this one that asks you to click something is not "
         "from us.\n\n" + FOOTER)
@@ -197,7 +199,8 @@ def employee_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] =
         "The organisation's portal reported it. Open the portal's admin pages yourself - type "
         "their address or use your own bookmark, not a link in an email - and look at the "
         "employee's sign-ins under Activity. If someone else may have their sign-in, you can "
-        "reset the employee's two-step sign-in there.\n\n"
+        "reset the employee's two-step sign-in: on the portal's admin pages, open Employees, then "
+        "the employee's View - the button is Reset two-step sign-in.\n\n"   # not on Activity (G2-F 3)
         "This alert has no links on purpose: PhishAwareness never puts links in security "
         "notices, so a message like this one that asks you to click something is not "
         "from us.\n\n" + FOOTER)
