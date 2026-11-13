@@ -84,6 +84,10 @@ def security_page(user: CurrentUser = Depends(get_current_user), db: Session = D
     wrong = db.execute(select(e).where(e.user_id == user.id, e.kind == m.SignInEventKind.wrong_password,
                                        e.created_at >= since)
                        .order_by(e.created_at.desc()).limit(LIST_MAX)).scalars()
+    unfinished = sessions.live(db, user.id, sessions.UNFINISHED, now=now)
+    # an `unfinished` event whose sign-in can still be completed is waiting for its code,
+    # not stopped (Gate 2, G2-F 2): read from that sign-in's own state now - one gone has stopped
+    waiting = {row.id for row in unfinished}
     return {
         "sessions": [{"id": row.id, "app": row.app.value, "this_one": row.id == user.session.id,
                       "browser": row.ua_family, "network": row.ip_prefix, "signed_in_at": row.created_at,
@@ -91,14 +95,16 @@ def security_page(user: CurrentUser = Depends(get_current_user), db: Session = D
                      for row in sessions.live(db, user.id, sessions.ACTIVE_ONLY, now=now)],
         "unfinished": [{"id": row.id, "app": row.app.value, "browser": row.ua_family,
                         "network": row.ip_prefix, "started_at": row.created_at}
-                       for row in sessions.live(db, user.id, sessions.UNFINISHED, now=now)],
+                       for row in unfinished],
         "devices": [{"id": row.id, "app": row.app.value, "browser": row.ua_family, "network": row.ip_prefix,
                      "first_seen_at": row.first_seen_at, "last_seen_at": row.last_seen_at}
                     for row in devices],
         "sign_ins": [{"app": row.app.value, "browser": row.ua_family, "network": row.ip_prefix,
                       "at": row.created_at, "ended": sessions.why_ended(row, now)} for row in sign_ins],
         "events": [{"kind": row.kind.value, "app": row.app.value, "browser": row.ua_family,
-                    "network": row.ip_prefix, "at": row.created_at, "count": row.count} for row in events],
+                    "network": row.ip_prefix, "at": row.created_at, "count": row.count,
+                    "waiting": row.kind == m.SignInEventKind.unfinished and row.session_id in waiting}
+                   for row in events],
         "wrong_passwords": [{"app": row.app.value, "browser": row.ua_family, "network": row.ip_prefix,
                              "at": row.created_at, "count": row.count} for row in wrong],
     }

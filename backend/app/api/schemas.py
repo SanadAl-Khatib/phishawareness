@@ -866,6 +866,9 @@ class SecurityEvent(BaseModel):
     network: Optional[str] = None
     at: datetime
     count: int
+    # an `unfinished` sign-in that can still be completed: waiting for its code, not
+    # stopped (G2-F 2) - false for every other kind
+    waiting: bool = False
 
 
 class SecurityWrongPasswords(BaseModel):

@@ -139,7 +139,9 @@ is signed in now (**End** another sign-in), the sign-ins waiting for a code
 (someone typed the password - **End** it), the devices of the last 90 days
 (**Forget** one: it asks first, naming the device - its next sign-in counts
 as new again, a sign-in running on it is not ended), the sign-ins and why
-each ended, what was noticed, and the wrong passwords per minute. **This
+each ended, what was noticed (a sign-in that can still get its code reads
+"waiting for its code"; once it cannot, "then the sign-in stopped"), and
+the wrong passwords per minute. **This
 wasn't me** ends every sign-in of the account (this one too), stops the
 password - a link to choose a new one goes to the account's address (1
 hour; one that cannot be sent puts the account on the "To review" list as

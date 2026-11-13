@@ -36,6 +36,11 @@ const NOTICED = {
   heavy_guessing: "Many wrong passwords within an hour",
 };
 const NOTICED_ELSE = "Something about your sign-ins was noticed";        // a kind of a later version
+// an unfinished sign-in the server says can still be completed (`waiting`, Gate 2 G2-F 2) has not
+// stopped - it stands under "Waiting for a code"; a row without the field reads as before
+const NOTICED_WAITING = "Your password was typed - the sign-in is waiting for its code";
+const noticed = (row) => (row.kind === "unfinished" && row.waiting === true ? NOTICED_WAITING
+  : NOTICED[row.kind] || NOTICED_ELSE);
 // why a completed sign-in no longer works (backend sessions.why_ended)
 const ENDED = {
   signed_out: "Signed out.",
@@ -224,7 +229,7 @@ export default function SecurityPanel({ role }) {
             <Section id="sec-noticed" title="What was noticed" rows={page.events}
                      empty="Nothing was noticed in the last 90 days.">
               {page.events.map((row, i) => (
-                <Item key={i} title={`${NOTICED[row.kind] || NOTICED_ELSE}${timesOf(row)}`}
+                <Item key={i} title={`${noticed(row)}${timesOf(row)}`}
                       detail={`${appOf(row)}, ${browserOf(row)}, ${networkOf(row)}. ${at(row.at)}.`} />
               ))}
             </Section>

@@ -1571,6 +1571,10 @@ const Emp = (() => {
     wasnt_me_mail_failed:'The link to choose a new password could not be sent',     // FX27
   };
   const NOTICED_ELSE='Something about your sign-ins was noticed';        // a kind of a later version
+  // an unfinished sign-in the server says can still be completed (`waiting`, Gate 2 G2-F 2) has
+  // not stopped - it stands under "Waiting for a code"; a row without the field reads as before
+  const NOTICED_WAITING='Your password was typed - the sign-in is waiting for its code';
+  const noticed=(r)=>(r.kind==='unfinished' && r.waiting===true ? NOTICED_WAITING : NOTICED[r.kind] || NOTICED_ELSE);
   const ENDED={
     signed_out:'Signed out.',
     idle:'Ended after a while without activity.',
@@ -1689,7 +1693,7 @@ const Emp = (() => {
         (r)=>secItem('', w(r.at), `${browserOf(r,true)}, ${networkOf(r)}. `
                                   +`${r.ended ? ENDED[r.ended] || 'Ended.' : 'Still signed in.'}`))
       + secSection('seen', 'What was noticed', sec.events, 'Nothing was noticed in the last 90 days.', '',
-        (r)=>secItem('', (NOTICED[r.kind] || NOTICED_ELSE)+timesOf(r), `${browserOf(r,true)}, ${networkOf(r)}. ${w(r.at)}.`))
+        (r)=>secItem('', noticed(r)+timesOf(r), `${browserOf(r,true)}, ${networkOf(r)}. ${w(r.at)}.`))
       + secSection('wrong', 'Wrong passwords', sec.wrong_passwords, 'No wrong passwords in the last 90 days.',
         'Counted per minute. A few are usually typing slips; many can mean someone is guessing.',
         (r)=>secItem('', r.count===1 ? '1 wrong password' : r.count+' wrong passwords',

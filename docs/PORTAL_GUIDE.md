@@ -367,7 +367,9 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   (End), the devices of 90 days (Forget - it asks first, naming the device:
   its next sign-in counts as new, a sign-in running on it is not ended), the
   sign-ins and why each ended,
-  what was noticed and the wrong passwords per minute. **This wasn't me**
+  what was noticed (a sign-in that can still get its code reads "waiting for
+  its code"; once it cannot, "then the sign-in stopped" - the server says
+  which, `waiting` on the event) and the wrong passwords per minute. **This wasn't me**
   ends every sign-in, stops the password (a one-hour link to choose a new one
   is emailed at once; one not sent puts the account on the administrators'
   Activity list as `wasnt_me_mail_failed`, and the signed-out screen says

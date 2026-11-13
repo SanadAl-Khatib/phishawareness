@@ -165,6 +165,24 @@ describe("what the page lists", () => {
     expect(await items("What was noticed")).toEqual([`${words} Console, Firefox, unknown network. ${when(AT)}.`]);
   });
 
+  // Gate 2, G2-F 2: the server says whether that sign-in can still be completed (`waiting`)
+  const unfinished = (waiting) => ({ ...EMPTY, events: [{ ...event("unfinished").events[0],
+                                                          ...(waiting === undefined ? {} : { waiting }) }] });
+  test.each([
+    [true, "Your password was typed - the sign-in is waiting for its code"],
+    [false, "Your password was typed - then the sign-in stopped"],
+    [undefined, "Your password was typed - then the sign-in stopped"],        // an older server: as before
+  ])("a sign-in whose `waiting` is %s reads as it stands", async (waiting, words) => {
+    panel({ [PAGE]: { body: unfinished(waiting) } });
+    expect(await items("What was noticed")).toEqual([`${words} Console, Firefox, unknown network. ${when(AT)}.`]);
+  });
+
+  test("only an unfinished sign-in can be waiting", async () => {
+    panel({ [PAGE]: { body: { ...EMPTY, events: [{ ...event("bad_code").events[0], waiting: true }] } } });
+    expect(await items("What was noticed")).toEqual([
+      `Your password was typed - then a wrong code Console, Firefox, unknown network. ${when(AT)}.`]);
+  });
+
   const signInThat = (ended) => ({ ...EMPTY, sign_ins: [{ app: "console", browser: "Firefox", network: null,
                                                           at: AT, ended }] });
   test.each([
