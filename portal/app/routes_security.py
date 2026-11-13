@@ -151,7 +151,8 @@ def wasnt_me(response: Response, signed=Depends(signed_employee), db: Session = 
     db.commit()
     link = _send_link(db, templates.password_reset(user.email, link=links.url(token),
                                                    expires_hours=links.TTL_HOURS[m.LINK_RESET],
-                                                   set_aside=True),   # not "the password stays" (D1)
+                                                   set_aside=True,    # not "the password stays" (D1)
+                                                   reason="wasnt_me"),   # its opening says why (G2-F 4)
                       user.id, where)
     two_step.notify(*notices)
     clear_session_cookies(response, sessions.EMPLOYEE)

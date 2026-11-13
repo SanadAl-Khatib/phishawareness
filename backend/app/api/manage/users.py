@@ -233,7 +233,8 @@ def reset_password(tenant_id: str, user_id: str,
     link_id, link_at, email, user_ref = link.id, link.created_at, u.email, u.id
     mail = templates.password_reset(email, link=links.url(token),
                                     expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
-                                    set_aside=u.password_hash == RESET_BY_OWNER)   # N120
+                                    set_aside=u.password_hash == RESET_BY_OWNER,   # N120
+                                    reason="admin")                                # G2-F 4
     _audit(db, tenant_id, user.email, "send_reset_link", {"email": email})
     db.commit()                          # saved first: no transaction while mail is sent
     where = send_or_undo(db, mail, _link_taker(link_id, tenant_id, user.email,

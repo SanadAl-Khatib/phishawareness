@@ -38,6 +38,10 @@ FORGOT = "/api/v1/account/forgot"
 # N120: how a reset email closes for an account whose password is set aside ("This wasn't me")
 SET_ASIDE = "Your old password no longer works. Use the link above to choose a new one."
 STAYS = "If you did not ask for this, ignore this email: your password stays as it is."
+# the opening by cause (Gate 2, G2-F 4)
+ASKED = "Hello,\n\nSomeone asked to reset the password of your PhishAwareness account.\n\n"
+BY_ADMIN = ("Hello,\n\nAn administrator asked for a link to reset the password of your PhishAwareness "
+            "account.\n\n")
 
 
 @pytest.fixture
@@ -192,6 +196,7 @@ def test_an_admins_reset_email_says_so_when_the_old_password_no_longer_works(cli
     [normal] = sent_mail("op2@northwind.test")
     assert SET_ASIDE in aside["body"] and "ignore this email" not in aside["body"]
     assert STAYS in normal["body"] and SET_ASIDE not in normal["body"]
+    assert aside["body"].startswith(BY_ADMIN) and normal["body"].startswith(BY_ADMIN)      # G2-F 4
 
 
 # --- "Forgot password?" --------------------------------------------------------
@@ -271,6 +276,7 @@ def test_forgot_says_so_when_the_old_password_no_longer_works(client, org):
     [normal] = sent_mail("op2@northwind.test")
     assert SET_ASIDE in aside["body"] and "ignore this email" not in aside["body"]
     assert STAYS in normal["body"] and SET_ASIDE not in normal["body"]
+    assert aside["body"].startswith(ASKED) and normal["body"].startswith(ASKED)            # G2-F 4
 
 
 def test_forgot_leaves_a_reset_link_an_admin_sent_working(client, org):

@@ -87,6 +87,8 @@ def test_an_account_set_aside_is_told_its_old_password_no_longer_works(client, f
     bodies = {mail["to"]: mail["body"] for mail in _mail()}
     assert SET_ASIDE in bodies["ann@acme.test"] and "ignore this email" not in bodies["ann@acme.test"]
     assert STAYS in bodies["bob@acme.test"] and SET_ASIDE not in bodies["bob@acme.test"]
+    asked = "Hello,\n\nSomeone asked to reset the password of your Awareness Portal account.\n\n"   # G2-F 4
+    assert bodies["ann@acme.test"].startswith(asked) and bodies["bob@acme.test"].startswith(asked)
 
 
 def test_every_address_gets_the_same_answer(client, fake_pa):

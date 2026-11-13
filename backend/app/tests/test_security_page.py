@@ -339,6 +339,10 @@ def test_the_reset_email_says_the_old_password_no_longer_works(tid, clock):
     _post(browser, f"{S}/wasnt-me")
     [reset] = _resets(user["email"])
     assert SET_ASIDE in reset["body"]
+    # G2-F 4: it opens with why it came - nobody "asked to reset" anything
+    assert reset["body"].startswith("Hello,\n\nYou said a sign-in to your PhishAwareness account wasn't you."
+                                    "\n\n")
+    assert "asked to reset" not in reset["body"]
     assert "ignore this email" not in reset["body"] and "stays as it is" not in reset["body"]
 
 

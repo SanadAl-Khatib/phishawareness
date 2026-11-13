@@ -119,17 +119,28 @@ def invite(to: str, *, org_name: str, role: str, link: str, expires_hours: int) 
                 kind="invite")
 
 
-def password_reset(to: str, *, link: str, expires_hours: int, set_aside: bool = False) -> Mail:
+# What led to a reset email (Gate 2, G2-F 4): its opening line. Its closing
+# follows whether the old password still works (`set_aside`).
+_RESET_REASONS = {
+    "asked": "Someone asked to reset the password of your PhishAwareness account.",      # Forgot password?
+    "wasnt_me": "You said a sign-in to your PhishAwareness account wasn't you.",          # the Security page
+    "admin": "An administrator asked for a link to reset the password of your PhishAwareness account.",
+}
+
+
+def password_reset(to: str, *, link: str, expires_hours: int, set_aside: bool = False,
+                   reason: str = "asked") -> Mail:
     """`set_aside`: the account's password has already stopped working ("This
     wasn't me" - the RESET_BY_OWNER marker): ignored, this email would leave the
     account locked out, so it must not say the password stays (7a browser check
-    D1, N120). Everything else is the same."""
+    D1, N120). `reason` (_RESET_REASONS): what led to it - the opening says so
+    (G2-F 4). Everything else is the same."""
     closing = ("Your old password no longer works. Use the link above to choose a new one."
                if set_aside else
                "If you did not ask for this, ignore this email: your password stays as it is.")
     body = (
         "Hello,\n\n"
-        "Someone asked to reset the password of your PhishAwareness account.\n\n"
+        f"{_RESET_REASONS[reason]}\n\n"
         f"To choose a new password, open this link within {_hours(expires_hours)}:\n\n"
         f"{_check_link(link)}\n\n"
         f"The link works once. {closing}\n\n" + FOOTER)
