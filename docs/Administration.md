@@ -154,6 +154,11 @@ too. A portal sign-in ended here (End, **This wasn't me**, an account
 disabled or its role changed) can change nothing on the portal from that
 moment - every change there asks PhishAwareness first; its admin pages
 still show what they read for up to a minute, until the portal's next check.
+Two exceptions. While PhishAwareness does not answer, the portal cannot ask:
+a change still goes on for up to 5 minutes after PhishAwareness last
+answered; after that it is refused until PhishAwareness answers again. And
+for 15 seconds after a check that got no answer, a change does not ask again
+(even if PhishAwareness is answering again by then).
 
 **"To review"** (the tab for organisation administrators and the super
 administrator). What the sign-in watch put on your list about the accounts
