@@ -409,7 +409,7 @@ def _session(request: Request, db: Session, kind: str) -> m.PortalSession:
     state change must carry the session's CSRF value."""
     token, by_cookie = presented_token(request, kind)
     if not token:
-        raise SessionEnded(sessions.SIGNED_OUT)
+        raise SessionEnded(sessions.SIGNED_OUT, admin=kind == sessions.ADMIN)
     try:
         row = sessions.find(db, token, kind)
     except sessions.Ended as ended:
@@ -617,7 +617,7 @@ def admin_session_ended(db: Session, row: m.PortalSession, code: str,
     S4 / PY4) - and `confirm_again`, no end (FX13)."""
     code = end_reason(code)
     _end(db, row.id, code)
-    return SessionEnded(code, where)
+    return SessionEnded(code, where, admin=True)
 
 
 def _unanswered(last, now) -> None:
@@ -653,7 +653,7 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = F
         # Settings now name another PhishAwareness: this session's token is
         # not sent there - the session ends (review SEC-L2)
         _end(db, session_id, sessions.ACCESS_CHANGED)
-        raise SessionEnded(sessions.ACCESS_CHANGED)
+        raise SessionEnded(sessions.ACCESS_CHANGED, admin=True)
     failed = _check_failed.get(session_id)
     if not force and failed is not None and now - failed < CHECK_PAUSE:
         _unanswered(last, now)
@@ -664,14 +664,14 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = F
         token = None
     if not token:
         _end(db, session_id, sessions.SIGNED_OUT)
-        raise SessionEnded(sessions.SIGNED_OUT)
+        raise SessionEnded(sessions.SIGNED_OUT, admin=True)
     db.rollback()                            # nothing written yet; read again after
     try:
         info = pa.portal_session(conn.base_url, token, conn.verify_tls)
     except pa.PASessionEnded as ended:
         code = end_reason(ended.code)
         _end(db, session_id, code)
-        raise SessionEnded(code, ended.where) from None
+        raise SessionEnded(code, ended.where, admin=True) from None
     except pa.PAError:
         # requests run on many threads: walk a copy (as sessions.touch does)
         for key, at in list(_check_failed.items()):
@@ -684,7 +684,7 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = F
     # an answer about another account is no answer about this one (SEC-L2)
     if info.get("user_id") != subject or admin_access(role, tenant_id, conn.tenant_id or None):
         _end(db, session_id, sessions.ACCESS_CHANGED)
-        raise SessionEnded(sessions.ACCESS_CHANGED)
+        raise SessionEnded(sessions.ACCESS_CHANGED, admin=True)
     email = info.get("email") if isinstance(info.get("email"), str) else row.email
     # ... and when the admin last said "This wasn't me" there, by this portal's clock (N129)
     noted = {"backend_checked_at": now, "role": role, "tenant_id": tenant_id, "email": email,
