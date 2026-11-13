@@ -42,7 +42,7 @@ tool and never touches lure generation, delivery, or credential capture.
 | Runtime | FastAPI + Uvicorn, port **8100** | Separate process from PhishAwareness |
 | Storage | SQLAlchemy 2.0 + SQLite (`portal.db`) | Its **own** DB; no shared tables |
 | Employee auth | Native accounts, PBKDF2 (200k rounds) + two-step sign-in (an authenticator app's code or a recovery code; section 9a); server-side sessions (httpOnly cookie + session-bound CSRF, 30 min idle / 8 h) | Roster-only sign-up with an emailed link |
-| Admin auth | **Delegated** to PhishAwareness `/auth/verify` (password + authenticator code, one call) | Admins reuse their PA login and two-step sign-in (set up in the console); it starts a portal admin session there (never a console one), whose token the portal keeps encrypted and re-checks at most once a minute |
+| Admin auth | **Delegated** to PhishAwareness `/auth/verify` (password + authenticator code, one call) | Admins reuse their PA login and two-step sign-in (set up in the console); it starts a portal admin session there (never a console one), whose token the portal keeps encrypted and re-checks before every change and at most once a minute for reading (a sign-in ended there changes nothing here; reading follows within a minute) |
 | PA client | `httpx`, per-tenant service token (header) | Section 7 |
 | Front end | Single-page app (vanilla JS), served by the portal | Employee + admin in one app, no build step |
 | Automation | Optional background sync loop (`PORTAL_AUTO_SYNC_SECONDS`) | Launcher sets 300s |

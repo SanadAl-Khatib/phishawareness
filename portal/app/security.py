@@ -629,9 +629,10 @@ def _unanswered(last, now) -> None:
     raise HTTPException(503, UNREACHABLE, headers={"Retry-After": "30"}) from None
 
 
-def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
+def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = False) -> None:
     """Ask PhishAwareness whether the admin's session there still stands - at
-    most once per RECHECK_EVERY (`force`: now). Ended there -> ended here with
+    most once per RECHECK_EVERY (`force`: now; `change`: now too, but inside
+    CHECK_PAUSE it is answered as below - Gate 2 G2-F 5, N175). Ended there -> ended here with
     its reason (401). Not an administrator of this portal any more -> 401
     access_changed. No answer -> _unanswered, and that session's requests do
     not ask again for CHECK_PAUSE (`force` does): each would wait for the
@@ -644,7 +645,7 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool) -> None:
     sign-ins before it)."""
     now = sessions._now()
     last = as_utc(row.backend_checked_at)
-    if not force and last is not None and now - last < RECHECK_EVERY:
+    if not (force or change) and last is not None and now - last < RECHECK_EVERY:
         return
     session_id, subject = row.id, row.subject
     conn = pa.resolve_conn(db)
@@ -708,12 +709,15 @@ def _admin(request: Request, db: Session, *, touch: bool, recheck: bool = True,
     network the session has not used it waits for the admin's code (Phase
     7a, N19 - require_known_network, unless `network` is False: the request
     that brings that code) - before PhishAwareness is asked about the
-    session and before the activity write: a paused request does nothing."""
+    session and before the activity write: a paused request does nothing.
+    A request that CHANGES something (any method but GET, HEAD, OPTIONS)
+    asks PhishAwareness now (Gate 2 G2-F 5, N175): a sign-in ended there
+    changes nothing here from that moment; reading keeps the minute."""
     row = _session(request, db, sessions.ADMIN)
     if network:
         require_known_network(request, db, row)
     if recheck:
-        _recheck(db, row, force=stay or force)
+        _recheck(db, row, force=stay or force, change=request.method not in _SAFE_METHODS)
     who = admin_view(row)
     if touch:
         sessions.touch(db, row, stay=stay)

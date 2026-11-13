@@ -150,7 +150,10 @@ one asks for the code) - in the portal's admin pages too: PhishAwareness tells
 the portal when it was said. The authenticator app keeps working; replace it in the Account view if its key
 may be known. Without the app, an administrator resets two-step sign-in
 (see above). A portal administrator's sign-ins to the portal are listed here
-too.
+too. A portal sign-in ended here (End, **This wasn't me**, an account
+disabled or its role changed) can change nothing on the portal from that
+moment - every change there asks PhishAwareness first; its admin pages
+still show what they read for up to a minute, until the portal's next check.
 
 **"To review"** (the tab for organisation administrators and the super
 administrator). What the sign-in watch put on your list about the accounts
