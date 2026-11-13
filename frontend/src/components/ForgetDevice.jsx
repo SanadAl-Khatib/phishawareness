@@ -13,8 +13,8 @@ import Dialog from "./Dialog.jsx";
 // on it, and Yes can be pressed again. (A 401 has signed the console out.)
 // `title` / `detail`: the row's own words.
 const FORGET_POINTS = [
-  "The next sign-in from this browser counts as a new device, and you get an email about it (at most one a day "
-    + "for the same browser).",
+  "Its next sign-in counts as a new device, and you get an email about it (at most one a day for the same "
+    + "browser).",
   "A sign-in running on it now is not ended.",
 ];
 const UNDONE = "This cannot be undone.";

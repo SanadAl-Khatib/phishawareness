@@ -587,8 +587,8 @@ describe("This wasn't me: Escape the browser would not hold (FX20)", () => {
 describe("Forget asks first (Gate 2 C3)", () => {
   const ROW = `Firefox Last seen ${NOW}, network 203.0.113.0/24. First seen ${THEN}.`;
   const SAID = [
-    "The next sign-in from this browser counts as a new device, and you get an email about it (at most one a day "
-      + "for the same browser).",
+    "Its next sign-in counts as a new device, and you get an email about it (at most one a day for the same "
+      + "browser).",
     "A sign-in running on it now is not ended.",
   ];
   const BUSY = { status: 503, body: { detail: "The server is busy - try again in a moment." } };

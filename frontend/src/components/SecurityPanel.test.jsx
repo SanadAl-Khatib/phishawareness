@@ -290,8 +290,8 @@ describe("End and Forget", () => {
 describe("Forget asks first (Gate 2 C3)", () => {
   const ROW = `Firefox - Console Last seen ${when(LATER)}, network 203.0.113.0/24. First seen ${when(EARLY)}.`;
   const SAID = [
-    "The next sign-in from this browser counts as a new device, and you get an email about it (at most one a day "
-      + "for the same browser).",
+    "Its next sign-in counts as a new device, and you get an email about it (at most one a day for the same "
+      + "browser).",
     "A sign-in running on it now is not ended.",
   ];
   const UNDONE = "This cannot be undone.";

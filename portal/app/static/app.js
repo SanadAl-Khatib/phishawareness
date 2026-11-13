@@ -1751,8 +1751,8 @@ const Emp = (() => {
   // for End; any other refusal (busy, no answer) is said in it, the focus on
   // it, and Yes can be pressed again.
   const FORGET_POINTS=[
-    'The next sign-in from this browser counts as a new device, and you get an email about it (at most one a day '
-      +'for the same browser).',
+    'Its next sign-in counts as a new device, and you get an email about it (at most one a day for the same '
+      +'browser).',
     'A sign-in running on it now is not ended.',
   ];
   let forgetFrom=null, forgetId=null;
