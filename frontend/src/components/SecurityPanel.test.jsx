@@ -258,10 +258,13 @@ describe("End and Forget", () => {
     const { server, user } = panel({ [PAGE]: [{ body: FULL }, { body: after }], [FORGET("d1")]:
                                      { body: { status: "forgotten" } } });
     await user.click(within(await region("Devices")).getByRole("button", { name: "Forget" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Forget this device?" }))
+      .getByRole("button", { name: "Yes, forget it" }));                    // it asks first (Gate 2 C3)
     await waitFor(() => expect(statusRegion()).toHaveTextContent(FORGOTTEN_OK));
     expect(server.sent(FORGET("d1"))).toHaveLength(1);
     expect(server.sent(FORGET("d1"))[0].headers["X-CSRF-Token"]).toBe("csrf-1");
     expect(await items("Devices")).toEqual([]);
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(statusRegion()).toHaveFocus();
   });
 
@@ -280,6 +283,125 @@ describe("End and Forget", () => {
     expect(server.sent(END("s-portal"))).toHaveLength(1);
     held.resolve();
     await waitFor(() => expect(statusRegion()).toHaveTextContent(ENDED_OK));
+  });
+});
+
+// Forget asks first (the user's Gate 2 answer C3 - N101 amended); End stays one click.
+describe("Forget asks first (Gate 2 C3)", () => {
+  const ROW = `Firefox - Console Last seen ${when(LATER)}, network 203.0.113.0/24. First seen ${when(EARLY)}.`;
+  const SAID = [
+    "The next sign-in from this browser counts as a new device, and you get an email about it (at most one a day "
+      + "for the same browser).",
+    "A sign-in running on it now is not ended.",
+  ];
+  const UNDONE = "This cannot be undone.";
+  const BUSY = { status: 503, body: { detail: "The server is busy - try again in a moment." } };
+  async function asking(routes) {
+    const ctx = panel(routes);
+    const forget = within(await region("Devices")).getByRole("button", { name: "Forget" });
+    await ctx.user.click(forget);
+    const dialog = screen.getByRole("dialog", { name: "Forget this device?" });
+    return { ...ctx, forget, dialog, yes: within(dialog).getByRole("button", { name: "Yes, forget it" }) };
+  }
+
+  test("Forget opens a dialog that says which device and what happens - nothing is sent yet", async () => {
+    const { server, dialog } = await asking();
+    expect(within(dialog).getByText(/^Firefox - Console/).closest("p").textContent).toBe(ROW);
+    expect(within(dialog).getAllByRole("listitem").map((li) => li.textContent)).toEqual(SAID);
+    expect(within(dialog).getByText(UNDONE)).toBeInTheDocument();
+    expect(dialog).toHaveAccessibleDescription(expect.stringContaining(SAID[0]));
+    expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel", "Yes, forget it"]);
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();      // not the button that acts
+    expect(server.sent(FORGET("d1"))).toHaveLength(0);
+  });
+
+  test.each([
+    ["Cancel", (user, dialog) => user.click(within(dialog).getByRole("button", { name: "Cancel" }))],
+    ["Escape", (user) => user.keyboard("{Escape}")],
+  ])("%s closes it: nothing sent, the focus back on the row's Forget", async (_, close) => {
+    const { server, user, forget, dialog } = await asking();
+    await close(user, dialog);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(forget).toHaveFocus();
+    expect(server.sent(FORGET("d1"))).toHaveLength(0);
+    expect(await items("Devices")).toHaveLength(1);
+  });
+
+  test("Yes: one request; the dialog closes, the lists again, what was done is said and focused", async () => {
+    const { server, user, yes } = await asking({ [PAGE]: [{ body: FULL }, { body: { ...FULL, devices: [] } }],
+                                                 [FORGET("d1")]: { body: { status: "forgotten" } } });
+    await user.click(yes);
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(FORGOTTEN_OK));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(server.sent(FORGET("d1"))).toHaveLength(1);
+    expect(server.sent(PAGE)).toHaveLength(2);
+    expect(await items("Devices")).toEqual([]);
+    expect(statusRegion()).toHaveFocus();
+  });
+
+  test("while it is on its way: busy, and a second press, Cancel or Escape sends and closes nothing", async () => {
+    const held = deferred();
+    const { server, user, dialog, yes } = await asking({
+      [FORGET("d1")]: () => held.promise.then(() => ({ body: { status: "forgotten" } })) });
+    await user.click(yes);
+    await waitFor(() => expect(yes).toHaveTextContent("Forgetting..."));
+    expect(yes).toHaveAttribute("aria-disabled", "true");
+    await user.click(yes);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Forget this device?" })).toBe(dialog);
+    expect(server.sent(FORGET("d1"))).toHaveLength(1);
+    held.resolve();
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(FORGOTTEN_OK));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test.each([
+    ["busy (503)", BUSY, "The server is busy - try again in a moment."],
+    ["refused otherwise (500)", { status: 500, body: { detail: "Something broke." } }, "Something broke."],
+  ])("%s: the dialog stays, says why with the focus on it - and Yes can be pressed again", async (_, answer, words) => {
+    const { server, user, dialog, yes } = await asking({ [FORGET("d1")]: [answer, { body: { status: "forgotten" } }] });
+    await user.click(yes);
+    const said = within(dialog).getByRole("alert");
+    await waitFor(() => expect(said).toHaveTextContent(words));
+    expect(said).toHaveFocus();
+    expect(yes).toHaveTextContent("Yes, forget it");
+    expect(yes).not.toHaveAttribute("aria-disabled");
+    expect(server.sent(PAGE)).toHaveLength(1);
+    await user.click(yes);
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(FORGOTTEN_OK));
+    expect(server.sent(FORGET("d1"))).toHaveLength(2);
+  });
+
+  test("gone already (404): the dialog closes, the server's sentence in the page with the focus, the lists again",
+    async () => {
+      const { server, user, yes } = await asking({ [PAGE]: [{ body: FULL }, { body: { ...FULL, devices: [] } }],
+                                                   [FORGET("d1")]: { status: 404, body: { detail: GONE } } });
+      await user.click(yes);
+      await waitFor(() => expect(alertRegion()).toHaveTextContent(GONE));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(alertRegion()).toHaveFocus();
+      await waitFor(() => expect(server.sent(PAGE)).toHaveLength(2));
+      expect(await items("Devices")).toEqual([]);
+      expect(statusRegion()).toBeEmptyDOMElement();
+    });
+
+  test("End stays one click", async () => {
+    const { server, user } = panel({ [END("s-portal")]: { body: { status: "ended" } } });
+    await user.click(within(await itemOf("Signed in now", "Portal")).getByRole("button", { name: "End" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(server.sent(END("s-portal"))).toHaveLength(1));
+  });
+
+  test("Forget waits while an End is on its way - no dialog opens", async () => {
+    const held = deferred();
+    const { server, user } = panel({ [END("s-portal")]: () => held.promise.then(() => ({ body: { status: "ended" } })) });
+    await user.click(within(await itemOf("Signed in now", "Portal")).getByRole("button", { name: "End" }));
+    await user.click(within(await region("Devices")).getByRole("button", { name: "Forget" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    held.resolve();
+    await waitFor(() => expect(statusRegion()).toHaveTextContent(ENDED_OK));
+    expect(server.sent(FORGET("d1"))).toHaveLength(0);
   });
 });
 
@@ -491,6 +613,10 @@ describe("in the console", () => {
       const { server, user } = consoleFor({ [key]: [PAUSED, { body }], [CONFIRM]: { body: { status: "ok" } } });
       await user.click(account());
       await user.click(within(await where()).getByRole("button", { name: label }));
+      if (label === "Forget") {                                      // it asks first (Gate 2 C3)
+        await user.click(within(screen.getByRole("dialog", { name: "Forget this device?" }))
+          .getByRole("button", { name: "Yes, forget it" }));
+      }
       const box = await asked();
       await waitFor(() => expect(within(box).getByLabelText("Code from your authenticator app")).toHaveFocus());
       expect(server.sent(key)).toHaveLength(1);
@@ -534,6 +660,27 @@ describe("in the console", () => {
       expect(server.sent(CONFIRM)).toHaveLength(1);
       expect(server.sent(WASNT_ME)).toHaveLength(2);
       expect(localStorage.getItem("phish_session")).toBeNull();
+    });
+
+  test("a Forget answered after the sign-out says and moves nothing on the signed-out page (Gate 2 C3)",
+    async () => {
+      const held = deferred();
+      const { server, user } = consoleFor({ [FORGET("d1")]: () => held.promise, [LOGOUT]: { status: 204 },
+                                            "GET /api/v1/setup/status": { body: { needed: false } } });
+      await user.click(account());
+      await user.click(within(await region("Devices")).getByRole("button", { name: "Forget" }));
+      await user.click(within(screen.getByRole("dialog", { name: "Forget this device?" }))
+        .getByRole("button", { name: "Yes, forget it" }));
+      await waitFor(() => expect(server.sent(FORGET("d1"))).toHaveLength(1));
+      await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "Sign out" }));
+      const email = await screen.findByLabelText("Email");
+      email.focus();
+      held.resolve({ body: { status: "forgotten" } });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(email).toHaveFocus();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByText(FORGOTTEN_OK)).toBeNull();
+      expect(server.sent(PAGE)).toHaveLength(1);
     });
 
   test("signed out while End waits for the code: nothing of it is left for the next sign-in (Gate 2 A2)",

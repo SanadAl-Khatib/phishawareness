@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { endSignIn, forgetDevice, getSecurity } from "../api.js";
+import { endSignIn, getSecurity } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
 import { appOf, browserOf, networkOf, timesOf } from "../signIns.js";
 import { localDateTime } from "../time.js";
+import ForgetDevice from "./ForgetDevice.jsx";
 import WasntMe from "./WasntMe.jsx";
 
 // A signed-in person's own Security page (Phase 7a, N17) - the Account view,
@@ -10,8 +11,9 @@ import WasntMe from "./WasntMe.jsx";
 // where: the running sign-ins (this one marked), the ones waiting for their
 // code (someone typed the password), the devices, the completed sign-ins,
 // what the sign-in watch noticed and the wrong passwords per minute (Gate 1
-// Q5) - each list the server's newest 100. Another sign-in can be ended and a
-// device forgotten; "This wasn't me" takes every way in away (WasntMe).
+// Q5) - each list the server's newest 100. Another sign-in can be ended (one
+// click) and a device forgotten (it asks first - ForgetDevice, Gate 2 C3);
+// "This wasn't me" takes every way in away (WasntMe).
 // None asks for a code of its own (N11): these only take access away. On a
 // network this sign-in has not used they wait for the code like every request
 // (the user's Gate 2 answer A2 - api.js asks, then sends them again once).
@@ -52,6 +54,9 @@ const ENDED_OK = "That sign-in has ended.";
 const FORGOTTEN_OK = "That device is forgotten. Its next sign-in counts as a new device.";
 
 const at = localDateTime;
+// a device row's own words - its list item and the Forget dialog say the same
+const deviceTitle = (row) => `${browserOf(row, true)} - ${appOf(row)}`;
+const deviceDetail = (row) => `Last seen ${at(row.last_seen_at)}, ${networkOf(row)}. First seen ${at(row.first_seen_at)}.`;
 
 // One list of the page, with what it shows when there is nothing in it.
 function Section({ id, title, hint, empty, rows, children }) {
@@ -80,6 +85,8 @@ export default function SecurityPanel({ role }) {
   const [err, setErr] = useState("");           // why it was not
   const [rowBusy, setRowBusy] = useState("");   // "<action>:<id>" on its way - one at a time
   const [asking, setAsking] = useState(false);  // the "This wasn't me" dialog is open
+  const [forgetting, setForgetting] = useState(null);   // the device Forget asks about (Gate 2 C3)
+  const forgetFrom = useRef(null);              // its row's Forget button
   const latest = useLatest();
   const heading = useRef(null);
   const message = useRef(null);
@@ -119,7 +126,31 @@ export default function SecurityPanel({ role }) {
     if (focusIsStill(from)) message.current?.focus();
   }
   const end = (row) => act(`end:${row.id}`, () => endSignIn(row.id), ENDED_OK);
-  const forget = (row) => act(`forget:${row.id}`, () => forgetDevice(row.id), FORGOTTEN_OK);
+  // Forget asks first (Gate 2 C3 - ForgetDevice); not while another action is on its way
+  const forget = (row) => {
+    if (rowBusy) return;
+    forgetFrom.current = document.activeElement;
+    setForgetting(row);
+  };
+  // its dialog's answer: the dialog goes first (its focus back on the Forget button),
+  // then the lists again - the row is gone, so the focus goes to what was said
+  async function forgotten() {
+    const from = forgetFrom.current;
+    setForgetting(null);
+    setSaid("");
+    setErr("");
+    await load();
+    setSaid(FORGOTTEN_OK);
+    if (focusIsStill(from)) message.current?.focus();
+  }
+  async function gone(sentence) {
+    const from = forgetFrom.current;
+    setForgetting(null);
+    setSaid("");
+    setErr(sentence);
+    await load();
+    if (focusIsStill(from)) problem.current?.focus();
+  }
   const button = (key, label, busyLabel, onClick, describedBy) => (
     <button type="button" className="btn btn-xs" onClick={onClick} aria-describedby={describedBy}
             aria-disabled={rowBusy ? true : undefined}>
@@ -178,9 +209,7 @@ export default function SecurityPanel({ role }) {
                      hint={"Browsers your account signed in from. A forgotten device counts as new at its next "
                            + "sign-in, and you get an email about it."}>
               {page.devices.map((row) => (
-                <Item key={row.id} id={`sec-device-${row.id}`} title={`${browserOf(row, true)} - ${appOf(row)}`}
-                      detail={`Last seen ${at(row.last_seen_at)}, ${networkOf(row)}. First seen `
-                              + `${at(row.first_seen_at)}.`}>
+                <Item key={row.id} id={`sec-device-${row.id}`} title={deviceTitle(row)} detail={deviceDetail(row)}>
                   {button(`forget:${row.id}`, "Forget", "Forgetting...", () => forget(row), `sec-device-${row.id}`)}
                 </Item>
               ))}
@@ -211,6 +240,10 @@ export default function SecurityPanel({ role }) {
         )}
       </div>
       {asking && <WasntMe role={role} onCancel={() => setAsking(false)} />}
+      {forgetting && (
+        <ForgetDevice id={forgetting.id} title={deviceTitle(forgetting)} detail={deviceDetail(forgetting)}
+                      onCancel={() => setForgetting(null)} onDone={forgotten} onGone={gone} />
+      )}
     </div>
   );
 }

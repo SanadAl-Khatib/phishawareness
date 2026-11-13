@@ -364,7 +364,9 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   count as new again (the portal reads the time by its own clock).
 - **The employee's Security page** (a dashboard page, "Security"; API
   `/api/portal/security`): this sign-in, the sign-ins waiting for a code
-  (End), the devices of 90 days (Forget), the sign-ins and why each ended,
+  (End), the devices of 90 days (Forget - it asks first, naming the device:
+  its next sign-in counts as new, a sign-in running on it is not ended), the
+  sign-ins and why each ended,
   what was noticed and the wrong passwords per minute. **This wasn't me**
   ends every sign-in, stops the password (a one-hour link to choose a new one
   is emailed at once; one not sent puts the account on the administrators'

@@ -178,10 +178,10 @@ ul.codes{list-style:none;padding:0;margin:12px 0;display:grid;grid-template-colu
 /* Phase 7a: the code to go on, the Security page, "This wasn't me" and the
    review list - dialogs never wider than the screen; a row's words break
    anywhere and its button wraps under them at 320 px (1.4.10) */
-#confirm-dlg,#wasnt-dlg,#review-dlg{max-width:min(480px,calc(100% - 2em))}
-#confirm-dlg h2,#confirm-dlg p,#wasnt-dlg h2,#wasnt-dlg p,#wasnt-dlg li,#review-dlg h2,#review-dlg p{overflow-wrap:anywhere}
-#confirm-err,#wasnt-err,#review-err{color:var(--bad)}
-#confirm-err:empty,#wasnt-err:empty,#review-err:empty,#confirm-status:empty,#wasnt-status:empty,#review-status:empty{margin:0}
+#confirm-dlg,#wasnt-dlg,#review-dlg,#forget-dlg{max-width:min(480px,calc(100% - 2em))}
+#confirm-dlg h2,#confirm-dlg p,#wasnt-dlg h2,#wasnt-dlg p,#wasnt-dlg li,#review-dlg h2,#review-dlg p,#forget-dlg h2,#forget-dlg p,#forget-dlg li{overflow-wrap:anywhere}
+#confirm-err,#wasnt-err,#review-err,#forget-err{color:var(--bad)}
+#confirm-err:empty,#wasnt-err:empty,#review-err:empty,#forget-err:empty,#confirm-status:empty,#wasnt-status:empty,#review-status:empty,#forget-status:empty{margin:0}
 .sec-report{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 8px}
 .sec-report p{margin:0;flex:1 1 220px}
 ul.sec-list{list-style:none;padding:0;margin:6px 0 14px}

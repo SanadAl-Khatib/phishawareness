@@ -6,7 +6,7 @@
 // used they wait for the code like every request (the user's Gate 2 answer A2).
 // The server's words go in as text only.
 import {
-  deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
+  NETWORK, deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
 } from "./harness.js";
 
 const T0 = Date.parse("2026-10-28T09:00:00Z");
@@ -60,7 +60,12 @@ async function tap(text, root) {
   b.click();
   await wait(200);
 }
-const section = (title) => [...document.querySelectorAll("#empbody section")]
+// Forget asks first (Gate 2 C3): pressed, then "Yes, forget it" in its dialog when it opens
+async function press(label) {
+  await tap(label);
+  const d = document.getElementById("forget-dlg");
+  if (label === "Forget" && d && d.open) await tap("Yes, forget it", d);
+}const section = (title) => [...document.querySelectorAll("#empbody section")]
   .find((s) => s.querySelector("h4").textContent === title);
 const items = (title) => [...section(title).querySelectorAll("li")].map((li) => li.textContent.replace(/\s+/g, " ").trim());
 // Signed in, on the dashboard; then its Security page.
@@ -252,7 +257,7 @@ describe("End and Forget", () => {
   ])("%s done, but the lists cannot be read again: the failure is what is said (RF2)", async (label, key, body) => {
     await securityPage({ [PAGE]: [{ body: FULL }, { status: 503, body: { detail: "The server is busy." } }],
                          [key]: { body } });
-    await tap(label);
+    await press(label);
     await wait(200);
     expect(server.sent(key)).toHaveLength(1);
     expect(region("oops")).toBe("Could not load your sign-ins: The server is busy.");
@@ -273,7 +278,7 @@ describe("End and Forget", () => {
     await securityPage({ [END("s2")]: () => held.promise.then(() => ({ body: { status: "ended" } })),
                          [FORGET("d1")]: { body: { status: "forgotten" } } });
     await tap("End");
-    await tap("Forget");
+    await press("Forget");
     expect(server.sent(FORGET("d1"))).toHaveLength(0);
     held.resolve();
     await wait(200);
@@ -283,7 +288,7 @@ describe("End and Forget", () => {
   test("Forget forgets a device and says what that means", async () => {
     await securityPage({ [PAGE]: [{ body: FULL }, { body: { ...FULL, devices: [] } }],
                          [FORGET("d1")]: { body: { status: "forgotten" } } });
-    await tap("Forget");
+    await press("Forget");
     expect(server.sent(FORGET("d1"))).toHaveLength(1);
     expect(region("say")).toBe("That device is forgotten. Its next sign-in counts as a new device.");
     expect(items("Devices")).toEqual([]);
@@ -410,7 +415,7 @@ describe("an action on its way at the sign-out (FX13)", () => {
     expect(server.sent(PAGE)).toHaveLength(asked);            // the lists are not read again for it
     expect(region("say")).toBe("");
     expect(document.activeElement).toBe(button("Security"));
-    await tap("Forget");                                        // and the new sign-in's own action still goes
+    await press("Forget");                                        // and the new sign-in's own action still goes
     expect(server.sent(FORGET("d1"))).toHaveLength(1);
   });
 });
@@ -442,7 +447,7 @@ describe("on a network this sign-in has not used (Gate 2 A2)", () => {
     async (label, key, body, words, list) => {
       await securityPage({ [PAGE]: [{ body: FULL }, { body: { ...FULL, [list]: [] } }], [key]: [PAUSED, { body }],
                            [CONFIRM]: OK });
-      await tap(label);
+      await press(label);
       expect(asked().open).toBe(true);
       expect(document.activeElement).toBe(field());
       expect(server.sent(key)).toHaveLength(1);
@@ -504,7 +509,7 @@ describe("on a network this sign-in has not used (Gate 2 A2)", () => {
   ])("%s waiting for the code, then %s: nothing of it is left for the next sign-in",
     async (label, _, end, key, body) => {
       await securityPage({ [key]: [PAUSED, { body }], [LOGOUT]: { body: { status: "signed_out" } } });
-      await tap(label);
+      await press(label);
       expect(asked().open).toBe(true);
       await end();
       expect(asked().open).toBe(false);
@@ -515,7 +520,7 @@ describe("on a network this sign-in has not used (Gate 2 A2)", () => {
       expect(region("oops")).toBe("");
       expect(document.activeElement).toBe(button("Security"));
       expect(server.sent(key)).toHaveLength(1);                 // the paused one never went again
-      await tap(label);                                         // not busy: it goes at once
+      await press(label);                                         // not busy: it goes at once
       expect(server.sent(key)).toHaveLength(2);
       expect(server.sent(CONFIRM)).toHaveLength(0);
     });
@@ -575,4 +580,196 @@ describe("This wasn't me: Escape the browser would not hold (FX20)", () => {
       await wait(200);
       expect(region("oops")).toBe("The server is busy - try again in a moment.");
     });
+});
+
+// Forget asks first (the user's Gate 2 answer C3 - N101 amended): a native
+// <dialog> like "This wasn't me"; End stays one click.
+describe("Forget asks first (Gate 2 C3)", () => {
+  const ROW = `Firefox Last seen ${NOW}, network 203.0.113.0/24. First seen ${THEN}.`;
+  const SAID = [
+    "The next sign-in from this browser counts as a new device, and you get an email about it (at most one a day "
+      + "for the same browser).",
+    "A sign-in running on it now is not ended.",
+  ];
+  const BUSY = { status: 503, body: { detail: "The server is busy - try again in a moment." } };
+  const GONE = "No such sign-in or device of yours is still there.";
+  const FORGOTTEN = "That device is forgotten. Its next sign-in counts as a new device.";
+  const dlg = () => document.getElementById("forget-dlg");
+  async function asking(routes) {
+    await securityPage(routes);
+    await tap("Forget");
+  }
+
+  test("Forget opens a dialog that says which device and what happens - nothing is sent yet", async () => {
+    await asking();
+    expect(dlg().open).toBe(true);
+    expect(document.getElementById("forget-h").textContent).toBe("Forget this device?");
+    expect(dlg().getAttribute("aria-labelledby")).toBe("forget-h");
+    expect(dlg().getAttribute("aria-describedby")).toBe("forget-p");
+    const p = document.getElementById("forget-p");
+    expect(p.querySelector("p").textContent.replace(/\s+/g, " ").trim()).toBe(ROW);
+    expect([...p.querySelectorAll("li")].map((li) => li.textContent)).toEqual(SAID);
+    expect(p.textContent).toContain("This cannot be undone.");
+    expect([...dlg().querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Cancel", "Yes, forget it"]);
+    expect(document.activeElement).toBe(button("Cancel", dlg()));
+    expect(server.sent(FORGET("d1"))).toHaveLength(0);
+  });
+
+  test("Cancel and Escape close it: nothing sent, the focus back on the row's Forget", async () => {
+    await asking();
+    await tap("Cancel", dlg());
+    expect(dlg().open).toBe(false);
+    expect(document.activeElement).toBe(button("Forget"));
+    await tap("Forget");
+    pressEscape();
+    expect(dlg().open).toBe(false);
+    expect(document.activeElement).toBe(button("Forget"));
+    pressEscape();                                    // a second Escape, nothing open: nothing happens
+    expect(server.sent(FORGET("d1"))).toHaveLength(0);
+    expect(items("Devices")).toHaveLength(1);
+  });
+
+  test("Yes: one request; the dialog closes, the lists again, what was done is said, the focus on the heading",
+    async () => {
+      await asking({ [PAGE]: [{ body: FULL }, { body: { ...FULL, devices: [] } }],
+                     [FORGET("d1")]: { body: { status: "forgotten" } } });
+      await tap("Yes, forget it", dlg());
+      expect(server.sent(FORGET("d1"))).toHaveLength(1);
+      expect(server.sent(FORGET("d1"))[0].headers["X-CSRF-Token"]).toBe("csrf-emp");
+      expect(dlg().open).toBe(false);
+      expect(server.sent(PAGE)).toHaveLength(2);
+      expect(region("say")).toBe(FORGOTTEN);
+      expect(items("Devices")).toEqual([]);
+      expect(document.activeElement).toBe(document.getElementById("sec-title"));
+    });
+
+  test("while it is on its way: busy - a second press, Cancel, Escape twice send and close nothing", async () => {
+    const held = deferred();
+    await asking({ [FORGET("d1")]: () => held.promise });
+    await tap("Yes, forget it", dlg());
+    const yes = document.getElementById("forget-yes");
+    expect(yes.textContent).toBe("Forgetting...");
+    expect(yes.getAttribute("aria-disabled")).toBe("true");
+    await tap("Forgetting...", dlg());
+    await tap("Cancel", dlg());
+    pressEscape();
+    pressEscape({ held: false });
+    expect(dlg().open).toBe(true);
+    expect(server.sent(FORGET("d1"))).toHaveLength(1);
+    held.resolve({ body: { status: "forgotten" } });
+    await wait(200);
+    expect(dlg().open).toBe(false);
+    expect(region("say")).toBe(FORGOTTEN);
+  });
+
+  test.each([
+    ["busy (503)", BUSY, "The server is busy - try again in a moment."],
+    ["no answer at all", "NETWORK", "The portal did not answer - try again."],
+  ])("%s: the dialog stays, says why with the focus on it - and Yes can be pressed again", async (_, answer, words) => {
+    const first = answer === "NETWORK" ? NETWORK : answer;
+    await asking({ [FORGET("d1")]: [first, { body: { status: "forgotten" } }] });
+    await tap("Yes, forget it", dlg());
+    expect(dlg().open).toBe(true);
+    expect(region("forget-err")).toBe(words);
+    expect(document.activeElement).toBe(document.getElementById("forget-err"));
+    expect(document.getElementById("forget-yes").textContent).toBe("Yes, forget it");
+    expect(document.getElementById("forget-yes").hasAttribute("aria-disabled")).toBe(false);
+    expect(server.sent(PAGE)).toHaveLength(1);
+    await tap("Yes, forget it", dlg());
+    expect(server.sent(FORGET("d1"))).toHaveLength(2);
+    expect(region("say")).toBe(FORGOTTEN);
+  });
+
+  test("closed anyway while on its way (the focus was outside it): a refusal is said in the page", async () => {
+    const held = deferred();
+    await asking({ [FORGET("d1")]: () => held.promise });
+    await tap("Yes, forget it", dlg());
+    document.activeElement.blur();
+    pressEscape({ held: false });
+    expect(dlg().open).toBe(false);
+    held.resolve(BUSY);
+    await wait(200);
+    expect(region("oops")).toBe("The server is busy - try again in a moment.");
+  });
+
+  test("gone already (404): the dialog closes, the lists again, the focus on the heading, then the sentence",
+    async () => {
+      await asking({ [PAGE]: [{ body: FULL }, { body: { ...FULL, devices: [] } }],
+                     [FORGET("d1")]: { status: 404, body: { detail: GONE } } });
+      await tap("Yes, forget it", dlg());
+      expect(dlg().open).toBe(false);
+      expect(server.sent(PAGE)).toHaveLength(2);
+      expect(items("Devices")).toEqual([]);
+      expect(document.activeElement).toBe(document.getElementById("sec-title"));
+      expect(region("oops")).toBe(GONE);
+    });
+
+  test("End stays one click", async () => {
+    await securityPage({ [END("s2")]: { body: { status: "ended" } } });
+    await tap("End");
+    expect(server.sent(END("s2"))).toHaveLength(1);
+    expect(document.querySelector("dialog[open]")).toBeNull();
+  });
+
+  test("Forget waits while an End is on its way - no dialog opens", async () => {
+    const held = deferred();
+    await securityPage({ [END("s2")]: () => held.promise.then(() => ({ body: { status: "ended" } })) });
+    await tap("End");
+    await tap("Forget");
+    expect(dlg() && dlg().open).toBeFalsy();
+    held.resolve();
+    await wait(200);
+    expect(server.sent(FORGET("d1"))).toHaveLength(0);
+  });
+
+  test("on a new network: the code question above it, then the Forget goes once", async () => {
+    const PAUSED = { status: 401, body: { code: "confirm_again", detail: "Type the code." } };
+    await asking({ [PAGE]: [{ body: FULL }, { body: { ...FULL, devices: [] } }],
+                   [FORGET("d1")]: [PAUSED, { body: { status: "forgotten" } }],
+                   "POST /api/portal/auth/session/confirm": { body: { status: "ok" } } });
+    await tap("Yes, forget it", dlg());
+    const asked = document.getElementById("confirm-dlg");
+    expect(asked.open).toBe(true);
+    expect(dlg().open).toBe(true);                              // below the question
+    expect(document.activeElement).toBe(document.getElementById("cc"));
+    pressEscape();
+    expect(asked.open).toBe(true);
+    expect(dlg().open).toBe(true);
+    const cc = document.getElementById("cc");
+    cc.value = "123456";
+    cc.form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    await wait(200);
+    expect(server.sent(FORGET("d1"))).toHaveLength(2);
+    expect(asked.open).toBe(false);
+    expect(dlg().open).toBe(false);
+    expect(region("say")).toBe(FORGOTTEN);
+    await wait(1000);
+    expect(server.sent(FORGET("d1"))).toHaveLength(2);
+  });
+
+  test("on its way at the sign-out: forgotten - the next sign-in's Forget asks and goes at once, the old answer "
+    + "does nothing", async () => {
+    const held = deferred();
+    await asking({ [FORGET("d1")]: [() => held.promise, { body: { status: "forgotten" } }],
+                   "POST /api/portal/auth/logout": { body: { status: "signed_out" } } });
+    await tap("Yes, forget it", dlg());
+    page.App.logout();
+    await wait(200);
+    expect(dlg().open).toBe(false);
+    page.App.enter("employee");
+    await wait(200);
+    await tap("Security");
+    const asked = server.sent(PAGE).length;
+    held.resolve({ body: { status: "forgotten" } });
+    await wait(200);
+    expect(server.sent(PAGE)).toHaveLength(asked);
+    expect(region("say")).toBe("");
+    expect(document.activeElement).toBe(button("Security"));
+    await tap("Forget");
+    expect(dlg().open).toBe(true);
+    expect(document.getElementById("forget-yes").textContent).toBe("Yes, forget it");
+    await tap("Yes, forget it", dlg());
+    expect(server.sent(FORGET("d1"))).toHaveLength(2);
+    expect(region("say")).toBe(FORGOTTEN);
+  });
 });

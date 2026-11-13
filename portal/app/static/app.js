@@ -1264,7 +1264,7 @@ const Emp = (() => {
   // (FX13): End and Forget work at once after the next sign-in, and the old
   // answer does nothing to its page
   function forget(){ prefill=''; linkToken=null; drop(); shown=null; ts=idleTs(); tsAsked+=1; sec=null; secAsked+=1;
-                     secBusy=false; secRun+=1; pageRun+=1; }
+                     secBusy=false; secRun+=1; pageRun+=1; forgetFrom=null; }
 
 
   let cache={me:null,assignments:[],policies:[]};
@@ -1551,8 +1551,10 @@ const Emp = (() => {
   // End), the devices (Forget), the completed sign-ins and why each ended,
   // what the sign-in watch noticed and the wrong passwords per minute (Q5) -
   // and "This wasn't me", which takes every way in away, behind a dialog that
-  // says what happens first. Nothing asks for a code (N11): these only take
-  // access away. What the server sends goes into the page through esc() only.
+  // says what happens first; Forget asks first too (Gate 2 C3), End is one
+  // click. None asks for a code of its own (N11): these only take access away -
+  // on a network this sign-in has not used they wait for the code like every
+  // request (Gate 2 A2). What the server sends goes into the page through esc() only.
   const NOTICED={
     new_device:'Signed in from a new device',
     new_network:'Signed in from a new network',
@@ -1682,7 +1684,7 @@ const Emp = (() => {
         +'an email about it.',
         (r)=>secItem('sec-dev-'+App.esc(r.id), browserOf(r,true),
                      `Last seen ${w(r.last_seen_at)}, ${networkOf(r)}. First seen ${w(r.first_seen_at)}.`,
-                     secButton('Emp.secForget', r, 'Forget', 'sec-dev-'+App.esc(r.id))))
+                     secButton('Emp.askForget', r, 'Forget', 'sec-dev-'+App.esc(r.id))))
       + secSection('in', 'Sign-ins', sec.sign_ins, 'No sign-ins in the last 90 days.', '',
         (r)=>secItem('', w(r.at), `${browserOf(r,true)}, ${networkOf(r)}. `
                                   +`${r.ended ? ENDED[r.ended] || 'Ended.' : 'Still signed in.'}`))
@@ -1696,8 +1698,10 @@ const Emp = (() => {
   // One action at a time. Done: the lists again - its row is gone, so the
   // focus goes to the page's heading - and what was done is said. A refusal
   // is said in the alert line; one that ended meanwhile (404) brings the
-  // lists again too.
-  async function secAct(path, done){
+  // lists again too. `dlg` (Forget's, Gate 2 C3): closed when it is done or
+  // gone (404); any other refusal is said in it (dlg.refused - false when it
+  // was closed anyway: then in the alert line).
+  async function secAct(path, done, dlg=null){
     if(secBusy) return;
     secBusy=true;
     const run=secRun;
@@ -1707,6 +1711,10 @@ const Emp = (() => {
       secBusy=false;
       if(e.handled) return;             // signed out (or another account): that screen says so
       const said=e.status ? e.message : 'The portal did not answer - try again.';
+      if(dlg){
+        if(e.status!==404 && dlg.refused(said)) return;
+        dlg.close();
+      }
       // ended meanwhile: the lists again and the focus on the heading FIRST,
       // then the sentence - said before the focus moves, a screen reader
       // drops it (FX25, review A6); lists that cannot be read again say that
@@ -1721,6 +1729,7 @@ const Emp = (() => {
     }
     if(run!==secRun) return;
     secBusy=false;
+    if(dlg) dlg.close();
     const shown=await loadSecurity();
     if(run!==secRun) return;            // signed out during the reload (RF3)
     const t=$id('sec-title'); if(t) t.focus();
@@ -1730,7 +1739,86 @@ const Emp = (() => {
     App.say(done);
   }
   const secEnd=(id)=>secAct('/api/portal/security/sessions/'+encodeURIComponent(id)+'/end', SEC_ENDED);
-  const secForget=(id)=>secAct('/api/portal/security/devices/'+encodeURIComponent(id)+'/forget', SEC_FORGOTTEN);
+  const secForget=(id)=>secAct('/api/portal/security/devices/'+encodeURIComponent(id)+'/forget', SEC_FORGOTTEN,
+                                forgetHooks);
+
+  // Forget asks first (the user's Gate 2 answer C3 - N101 amended): a native
+  // dialog, as "This wasn't me" - which device (the row's own words), what
+  // happens (the device row goes, nothing else - routes_security.py
+  // forget_device: a sign-in running on it goes on), that it cannot be
+  // undone. Cancel comes first; Escape is Cancel - not while the Forget is on
+  // its way (secBusy). Done or gone (404): it closes and secAct goes on as
+  // for End; any other refusal (busy, no answer) is said in it, the focus on
+  // it, and Yes can be pressed again.
+  const FORGET_POINTS=[
+    'The next sign-in from this browser counts as a new device, and you get an email about it (at most one a day '
+      +'for the same browser).',
+    'A sign-in running on it now is not ended.',
+  ];
+  let forgetFrom=null, forgetId=null;
+  function forgetDialog(){
+    let d=$id('forget-dlg');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='forget-dlg'; d.className='card';
+    d.setAttribute('aria-labelledby','forget-h');
+    d.setAttribute('aria-describedby','forget-p');
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeForget(); });
+    d.addEventListener('keydown', App.escapeKey(closeForget));        // FX20
+    document.body.appendChild(d);
+    return d;
+  }
+  function askForget(id){
+    if(secBusy || !sec) return;          // one action at a time
+    const r=sec.devices.find((x)=>x.id===id);
+    if(!r) return;
+    forgetId=id;
+    const w=App.when, d=forgetDialog();
+    d.innerHTML = `<h2 id="forget-h">Forget this device?</h2>
+      <div id="forget-p"><p><b>${App.esc(browserOf(r,true))}</b> <span class="small muted">${App.esc(
+          `Last seen ${w(r.last_seen_at)}, ${networkOf(r)}. First seen ${w(r.first_seen_at)}.`)}</span></p>
+        <ul>${FORGET_POINTS.map((p)=>`<li>${p}</li>`).join('')}</ul>
+        <p>This cannot be undone.</p></div>
+      <p class="small muted" id="forget-status" role="status"></p>
+      <p class="small" id="forget-err" role="alert" tabindex="-1"></p>
+      <div class="row"><button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.closeForget">Cancel</button>
+      <button type="button" class="danger" id="forget-yes" data-n="${NONCE}" data-act="Emp.doForget">Yes, forget it</button></div>`;
+    forgetFrom=document.activeElement;
+    App.modal(d);
+    d.querySelector('button').focus();
+  }
+  function closeForget(){
+    if(secBusy){ App.say('Wait a moment - the device is being forgotten.'); return; }
+    const d=$id('forget-dlg');
+    if(d && d.open) d.close();
+    if(forgetFrom && forgetFrom.isConnected) forgetFrom.focus();
+  }
+  function forgetYes(busy){
+    const b=$id('forget-yes');
+    if(!b) return;
+    b.textContent=busy ? 'Forgetting...' : 'Yes, forget it';
+    if(busy) b.setAttribute('aria-disabled','true'); else b.removeAttribute('aria-disabled');
+  }
+  const forgetHooks={
+    close(){ const d=$id('forget-dlg'); if(d && d.open) d.close(); },
+    // said in the dialog, the focus on it; false: it was closed anyway (FX20)
+    refused(said){
+      const d=$id('forget-dlg'), p=$id('forget-err');
+      if(!d || !d.open || !p) return false;
+      App.say('');
+      forgetYes(false);
+      p.textContent='';
+      setTimeout(()=>{ p.textContent=said; },100);
+      p.focus();
+      return true;
+    },
+  };
+  function doForget(){
+    if(secBusy || !forgetId) return;
+    forgetYes(true);
+    App.say('Forgetting...');            // the dialog's own status line
+    return secForget(forgetId);
+  }
 
   // "This wasn't me" (N9, Q3): a native dialog, as the portal's others. Cancel
   // comes first, so the focus starts on it - not on the button that cannot be
@@ -1952,7 +2040,7 @@ const Emp = (() => {
   return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget,
            signIn, unfinished, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
            downloadCodes, codesSaved, tab, tsReload, tsOpen, tsCancel, tsRenew, tsStart, tsConfirm, tsSaved,
-           secReload, secEnd, secForget, askWasntMe, closeWasntMe, doWasntMe,
+           secReload, secEnd, secForget, askForget, closeForget, doForget, askWasntMe, closeWasntMe, doWasntMe,
            dashboard, retry, render, openModule, submitExam, ackPolicy, showHistory };
 })();
 

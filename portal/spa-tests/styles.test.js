@@ -78,7 +78,11 @@ describe("at 320 px wide (6c review FX12)", () => {
   });
 
   test("the 7a dialogs are never wider than the screen; a row's words break and its button wraps (Phase 7a)", () => {
-    expect(rule("#confirm-dlg,#wasnt-dlg,#review-dlg")).toMatch(/max-width:\s*min\(480px,\s*calc\(100% - 2em\)\)/);
+    // Forget's dialog too (Gate 2 C3): its device line breaks rather than push it past the screen
+    expect(rule("#confirm-dlg,#wasnt-dlg,#review-dlg,#forget-dlg"))
+      .toMatch(/max-width:\s*min\(480px,\s*calc\(100% - 2em\)\)/);
+    expect(rule("#confirm-dlg h2,#confirm-dlg p,#wasnt-dlg h2,#wasnt-dlg p,#wasnt-dlg li,#review-dlg h2,"
+      + "#review-dlg p,#forget-dlg h2,#forget-dlg p,#forget-dlg li")).toMatch(/overflow-wrap:\s*anywhere/);
     expect(rule(".sec-item")).toMatch(/flex-wrap:\s*wrap/);
     expect(rule(".sec-what")).toMatch(/overflow-wrap:\s*anywhere/);
     expect(rule(".sec-what")).toMatch(/min-width:\s*0/);

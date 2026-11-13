@@ -278,7 +278,10 @@ endpoints actively reject credential-shaped fields.
   entry a day on the "To review" list. Unknown addresses record nothing.
   *The Security page* (the console's Account view, every role; the portal's
   employee page "Security"): the running sign-ins (End for the others), the
-  ones waiting for their code (End), the devices of 90 days (Forget), the
+  ones waiting for their code (End, one click), the devices of 90 days
+  (Forget - behind a dialog that names the device and says what happens: its
+  next sign-in counts as a new device, a sign-in running on it is not ended,
+  it cannot be undone; Gate 2 C3), the
   completed sign-ins and why each ended, what was noticed and the wrong
   passwords - the newest 100 of each. **This wasn't me** (behind a dialog that
   says what happens) ends every sign-in of the account (`reported`), stops the
@@ -293,8 +296,9 @@ endpoints actively reject credential-shaped fields.
   the portal's admin sign-in and session checks carry the account's latest
   report (`reported_at`) and its clock (`now`), and the portal reads the
   report by its own clock (N129); the authenticator app stays (Gate 1 Q3).
-  End, Forget and "This wasn't me" ask for no code: they only take access
-  away, and an owner whose phone was stolen may have none. *The upkeep job*
+  End, Forget and "This wasn't me" ask for no code of their own: they only
+  take access away (on a network the session has not used they wait for the
+  code like every request - see above). *The upkeep job*
   (a thread in each app, every 5 minutes; `UPKEEP` / `PORTAL_UPKEEP`) sends
   the delayed emails, delivers the
   portal's outbox, writes the wrong-password counts and the daily summary, and

@@ -136,7 +136,8 @@ same way (PhishAwareness checks the code).
 **The Security page** (Account, top right - every role): where the account
 is signed in now (**End** another sign-in), the sign-ins waiting for a code
 (someone typed the password - **End** it), the devices of the last 90 days
-(**Forget** one: its next sign-in counts as new again), the sign-ins and why
+(**Forget** one: it asks first, naming the device - its next sign-in counts
+as new again, a sign-in running on it is not ended), the sign-ins and why
 each ended, what was noticed, and the wrong passwords per minute. **This
 wasn't me** ends every sign-in of the account (this one too), stops the
 password - a link to choose a new one goes to the account's address (1
