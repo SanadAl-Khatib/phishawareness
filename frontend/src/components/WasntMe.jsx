@@ -5,8 +5,9 @@ import Dialog from "./Dialog.jsx";
 
 // "This wasn't me" (Phase 7a, N9, Gate 1 Q3): a sign-in to the account was
 // not its owner, and every way in is taken away at once. The dialog says what
-// happens before anything does; nothing asks for a code (N11 - it only takes
-// access away). Yes: the console signs out, saying what happened (api.js
+// happens before anything does; it asks for no code of its own (N11 - it only
+// takes access away; on a network the sign-in has not used the code question
+// comes above this dialog first, as for every request - Gate 2 A2). Yes: the console signs out, saying what happened (api.js
 // wasntMe). A refusal is said here and the focus goes to it. Cancel comes
 // first, so the focus starts on it - not on the button that cannot be undone.
 // `role`: the person's - the super administrator has no administrators to

@@ -528,7 +528,8 @@ export async function replaceCancel() {
 // --- the signed-in person's own Security page (Phase 7a, N17; backend
 // routes_security.py): what signed in to the account in the last 90 days, from
 // where, and what the sign-in watch noticed - six lists, newest first. Nothing
-// here asks for a code (N11): it only takes access away.
+// here asks for a code of its own (N11): it only takes access away. On a
+// network the sign-in has not used it is paused like every request (Gate 2 A2).
 const SECURITY_LISTS = ["sessions", "unfinished", "devices", "sign_ins", "events", "wrong_passwords"];
 export async function getSecurity() {
   const body = await req("/api/v1/security");

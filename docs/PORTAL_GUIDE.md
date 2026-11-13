@@ -350,8 +350,11 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   (N125). A request sent before the right code and paused after it goes again
   without a new question, and a tab still asking reads once more when it is
   shown again - the code typed in another tab ends its question too (FX16).
-  End, Forget and "This wasn't me" never wait for the code (N126:
-  they only take access away). Administrators are asked the same way; their code
+  End, Forget and "This wasn't me" wait for the code too (only the sign-out
+  does not): an employee without the phone signs out and in again with a
+  recovery code, or asks an administrator - resetting their two-step sign-in
+  (**Employees** -> the employee) signs them out everywhere. Administrators
+  are asked the same way; their code
   goes through `POST /api/portal/admin/auth/session/confirm` to PhishAwareness
   (the portal keeps no copy of an administrator's key). An administrator says
   "This wasn't me" in the PhishAwareness console: its answers to the portal's

@@ -1,8 +1,9 @@
 // A signed-in person's own Security page (Phase 7a, N17; Gate 1 Q3, Q5): what
 // signed in to the account, from where and what the sign-in watch noticed -
-// and End, Forget and "This wasn't me". Nothing here asks for a code (N11):
-// these only take access away, and an owner whose phone was stolen may have
-// none.
+// and End, Forget and "This wasn't me". None asks for a code of its own (N11):
+// these only take access away. On a network this sign-in has not used they
+// wait for the code like every request (the user's Gate 2 answer A2; api.js
+// pauses them and sends them again once).
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -11,7 +12,7 @@ import App from "../App.jsx";
 import SecurityPanel from "./SecurityPanel.jsx";
 import { getSecurity, setSession, wasntMe } from "../api.js";
 import { localDateTime } from "../time.js";
-import { deferred, fakeServer, signIn } from "../test/server.js";
+import { deferred, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
 
 const PAGE = "GET /api/v1/security";
 const END = (id) => `POST /api/v1/security/sessions/${id}/end`;
@@ -468,5 +469,97 @@ describe("in the console", () => {
       await user.click(screen.getByRole("button", { name: "Forgot password?" }));
       expect(await screen.findByRole("heading", { name: /password/i })).toBeInTheDocument();
       expect(screen.getByLabelText("Email")).toBeInTheDocument();
+    });
+
+  // On a network this sign-in has not used (the user's Gate 2 answer A2 - N126 withdrawn): the server
+  // pauses End, Forget and "This wasn't me" too; the console asks for the code, then sends them ONCE.
+  const CONFIRM = "POST /api/v1/auth/session/confirm";
+  const LOGOUT = "POST /api/v1/auth/logout";
+  const PAUSED = { status: 401, body: { code: "confirm_again", detail: "This sign-in is being used from a network "
+    + "it has not used before. Type the code from your authenticator app to go on." } };
+  const asked = () => screen.findByRole("dialog", { name: "Type your code to go on" });
+  const said = () => document.querySelector(".sec-panel [role='status']");
+  async function goOn(user, box) {
+    await user.type(within(box).getByLabelText("Code from your authenticator app"), "123456");
+    await user.click(within(box).getByRole("button", { name: "Go on" }));
+  }
+  test.each([
+    ["End", () => itemOf("Signed in now", "Portal"), END("s-portal"), { status: "ended" }, ENDED_OK],
+    ["Forget", () => region("Devices"), FORGET("d1"), { status: "forgotten" }, FORGOTTEN_OK],
+  ])("%s on a new network: the code first, then it goes once and is said (Gate 2 A2)",
+    async (label, where, key, body, words) => {
+      const { server, user } = consoleFor({ [key]: [PAUSED, { body }], [CONFIRM]: { body: { status: "ok" } } });
+      await user.click(account());
+      await user.click(within(await where()).getByRole("button", { name: label }));
+      const box = await asked();
+      await waitFor(() => expect(within(box).getByLabelText("Code from your authenticator app")).toHaveFocus());
+      expect(server.sent(key)).toHaveLength(1);
+      expect(said()).toBeEmptyDOMElement();
+      await goOn(user, box);
+      await waitFor(() => expect(said()).toHaveTextContent(words));
+      expect(said()).toHaveFocus();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(server.sent(CONFIRM)).toHaveLength(1);
+      expect(server.sent(key)).toHaveLength(2);
+      expect(server.sent(PAGE)).toHaveLength(2);                   // the lists read again
+      await new Promise((r) => setTimeout(r, 50));
+      expect(server.sent(key)).toHaveLength(2);                    // once - never again
+    });
+
+  test("This wasn't me on a new network: the code is asked above its dialog, then the report goes once (Gate 2 A2)",
+    async () => {
+      const { server, user } = consoleFor({ [WASNT_ME]: [PAUSED, { body: { status: "reported", link: "sent" } }],
+                                            [CONFIRM]: { body: { status: "ok" } } });
+      await user.click(account());
+      await user.click(await screen.findByRole("button", { name: "This wasn't me" }));
+      const report = screen.getByRole("dialog", { name: "Report a sign-in that wasn't you?" });
+      await user.click(within(report).getByRole("button", { name: "Yes, it wasn't me" }));
+      const box = await asked();
+      const code = within(box).getByLabelText("Code from your authenticator app");
+      await waitFor(() => expect(code).toHaveFocus());
+      expect(report.closest("[inert]")).not.toBeNull();             // the report's dialog waits below
+      expect(box.closest("[inert]")).toBeNull();
+      await user.keyboard("{Escape}");                               // the question's - the report stays too
+      expect(screen.getByRole("dialog", { name: "Type your code to go on" })).toBe(box);
+      expect(report.isConnected).toBe(true);
+      expect(code).toHaveFocus();
+      for (let i = 0; i < 4; i += 1) {
+        await user.tab();
+        expect(box.contains(document.activeElement)).toBe(true);     // Tab stays in the question
+      }
+      expect(server.sent(WASNT_ME)).toHaveLength(1);
+      await goOn(user, box);
+      expect(await screen.findByRole("heading", { name: "You said a sign-in wasn't you" })).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(REPORTED_HERE));
+      expect(server.sent(CONFIRM)).toHaveLength(1);
+      expect(server.sent(WASNT_ME)).toHaveLength(2);
+      expect(localStorage.getItem("phish_session")).toBeNull();
+    });
+
+  test("signed out while End waits for the code: nothing of it is left for the next sign-in (Gate 2 A2)",
+    async () => {
+      const profile = { role: "operator", tenant_id: "t1", email: "op@example.test", department_scope: null };
+      const { server, user } = consoleFor({ [END("s-portal")]: [PAUSED, { body: { status: "ended" } }],
+                                            [LOGOUT]: { status: 204 },
+                                            "GET /api/v1/setup/status": { body: { needed: false } } });
+      await user.click(account());
+      await user.click(within(await itemOf("Signed in now", "Portal")).getByRole("button", { name: "End" }));
+      const box = await asked();
+      await user.click(within(box).getByRole("button", { name: "Sign out" }));
+      expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+      for (const [k, answer] of Object.entries(signInSteps(profile))) server.on(k, answer);
+      await user.type(screen.getByLabelText("Email"), "op@example.test");
+      await user.type(screen.getByLabelText("Password"), "a long passphrase here");
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
+      await typeCode(user);
+      await user.click(await screen.findByRole("button", { name: "Account" }));
+      const end = within(await itemOf("Signed in now", "Portal")).getByRole("button", { name: "End" });
+      expect(end).toHaveTextContent("End");                          // not busy
+      expect(said()).toBeEmptyDOMElement();                          // nothing said of the old one
+      expect(server.sent(END("s-portal"))).toHaveLength(1);           // and it was never sent again
+      await user.click(end);
+      await waitFor(() => expect(said()).toHaveTextContent(ENDED_OK));
+      expect(server.sent(END("s-portal"))).toHaveLength(2);
+      expect(server.sent(CONFIRM)).toHaveLength(0);
     });
 });

@@ -15,8 +15,10 @@ user's Gate 1 answer Q1 - and the backend's N33-N37, its test_session_networks.p
   account's lock ladder; the 5th wrong code from one network ends the WHOLE session
   (the owner too, on purpose), tells the employee and - high risk (Q2) - waits for
   PhishAwareness to tell their administrators (the outbox, N12).
-* Not paused: the sign-out; End / Forget / "This wasn't me" (N126 - activity only
-  from a known network).
+* Paused like any other request: End, Forget and "This wasn't me" too (the user's
+  Gate 2 answer A2 - N126 withdrawn; on a known network they ask no code of their
+  own - N11).
+* Not paused: the sign-out.
 """
 import re
 from datetime import timedelta
@@ -492,7 +494,7 @@ def test_the_new_codes_have_their_sentences(reason):
     assert ended.code == reason and ended.detail == security.ENDED_SENTENCES[reason]
 
 
-# --- what only takes access away is never paused (review R5, FX19; N11, N126) --------------------
+# --- End, Forget and "This wasn't me" wait for the code too (Gate 2 answer A2: N126 withdrawn) ---
 SECURITY = "/api/portal/security"
 
 
@@ -510,33 +512,55 @@ def _with_a_half_sign_in(clock):
     return browser, page["unfinished"][0]["id"], page["devices"][0]["id"]
 
 
-def test_end_forget_and_this_wasnt_me_need_no_code_on_a_new_network(ann, clock):
-    """An employee whose phone (the authenticator) was stolen may have no code
-    (N11): End, Forget and "This wasn't me" go on from a network the session
-    has not used - as the sign-out does - while a read still waits for it."""
+def _what_they_change(user_id, browser):
+    """All the three could change: the other sign-in, the devices, the password,
+    the sign-ins ended, the mail sent, the events written (but the pause's own)."""
+    page = browser.get(SECURITY).json()
+    with dbm.SessionLocal() as db:
+        password = db.get(m.PortalUser, user_id).password_hash
+        ended = db.query(m.PortalSession).filter(m.PortalSession.subject == user_id,
+                                                 m.PortalSession.revoked_at.isnot(None)).count()
+    return ([row["id"] for row in page["unfinished"]], [row["id"] for row in page["devices"]], password,
+            ended, len(_told()),
+            sorted((e.kind, e.session_id) for e in _events(user_id) if e.kind != "network_paused"))
+
+
+def test_end_forget_and_this_wasnt_me_wait_for_the_code_on_a_new_network(ann, clock):
+    """From a network the session has not used, each of the three waits for the
+    employee's code - as every request but the sign-out does - and changes
+    nothing; after the code from there, each works."""
     browser, half, device = _with_a_half_sign_in(clock)
+    before = _what_they_change(ann, browser)
     away = _from(browser, TRAVEL)
-    assert _paused(away.get(SECURITY))                                         # a read still waits
-    r = _post_from(away, f"{SECURITY}/sessions/{half}/end")
+    three = (f"{SECURITY}/sessions/{half}/end", f"{SECURITY}/devices/{device}/forget", f"{SECURITY}/wasnt-me")
+    for url in three:
+        r = _post_from(away, url)
+        assert (r.status_code, r.json().get("code")) == (401, "confirm_again"), url
+    assert _what_they_change(ann, browser) == before                  # nothing done, nobody told
+    assert _confirm(away, _code()).json() == {"status": "ok"}
+    r = _post_from(away, three[0])
     assert (r.status_code, r.json()) == (200, {"status": "ended"})
-    r = _post_from(away, f"{SECURITY}/devices/{device}/forget")
+    r = _post_from(away, three[1])
     assert (r.status_code, r.json()) == (200, {"status": "forgotten"})
-    r = _post_from(away, f"{SECURITY}/wasnt-me")
+    r = _post_from(away, three[2])
     assert (r.status_code, r.json()["status"]) == (200, "reported")
     with dbm.SessionLocal() as db:
         assert db.get(m.PortalUser, ann).password_hash == security.RESET_BY_OWNER
 
 
-def test_what_goes_on_unpaused_notes_no_network_and_is_no_activity_there(ann, clock):
-    """From the new network these requests note nothing (no pause, no email
-    later) and do not keep the session alive - a stolen cookie gains no time
-    by them; from the session's own network they count as activity as before."""
+def test_their_pause_is_noted_as_any_pause_and_is_no_activity(ann, clock):
+    """Paused, they are noted as a paused read is (one network row, one
+    `network_paused` event for the upkeep job) and keep nothing alive; on a
+    known network they ask no code of their own (N11) and count as activity."""
     browser, half, device = _with_a_half_sign_in(clock)
     last_seen = _newest(ann).last_seen_at
     clock.advance(minutes=5)
     away = _from(browser, TRAVEL)
-    assert _post_from(away, f"{SECURITY}/devices/{device}/forget").status_code == 200
+    assert _paused(_post_from(away, f"{SECURITY}/devices/{device}/forget"))
+    assert _paused(_post_from(away, f"{SECURITY}/sessions/{half}/end"))
+    assert _paused(_post_from(away, f"{SECURITY}/wasnt-me"))
     assert _newest(ann).last_seen_at == last_seen
-    assert _networks(ann) == [] and _events(ann, "network_paused") == []
+    assert _networks(ann) == [(TRAVEL_NET, False, 0)]
+    assert [e.ip_prefix for e in _events(ann, "network_paused")] == [TRAVEL_NET]
     assert _post_from(browser, f"{SECURITY}/sessions/gone/end").status_code == 404
     assert _newest(ann).last_seen_at > last_seen                 # at home: activity (even a 404)

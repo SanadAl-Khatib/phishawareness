@@ -16,9 +16,11 @@ Gate 1 answer Q1 - and N33-N37).
   account's lock ladder; the 5th wrong code from one network ends the WHOLE
   session (the owner too, on purpose) and tells the person and their
   administrators (high risk - Q2).
-* Not paused: the sign-out, End / Forget / "This wasn't me" (N126 - activity only
-  from a known network), and the portal's admin sessions (the backend sees only
-  the portal server - the portal checks its admins).
+* Paused like any other request: End, Forget and "This wasn't me" too (the
+  user's Gate 2 answer A2 - N126 withdrawn; on a known network they ask no code
+  of their own - N11).
+* Not paused: the sign-out, and the portal's admin sessions (the backend sees
+  only the portal server - the portal checks its admins).
 """
 from datetime import timedelta
 
@@ -566,7 +568,10 @@ def test_the_new_codes_have_their_sentences(reason):
     assert security.SessionEnded(reason).detail == security.ENDED_SENTENCES[reason]
 
 
-# --- what only takes access away is never paused (review R5, FX19; N11, N126) --------------------
+# --- End, Forget and "This wasn't me" wait for the code too (Gate 2 answer A2: N126 withdrawn) ---
+SEC = "/api/v1/security"
+
+
 def _post_from(client, url):
     return client.post(url, headers={"X-CSRF-Token": client.cookies.get("pa_csrf")})
 
@@ -578,7 +583,7 @@ def _two_sign_ins(user, clock):
     _sign_in(user, clock, browser)
     clock[0] += timedelta(minutes=1)
     password_step(_browser(ua=CHROME, ip=FAR), user["email"], user["password"])
-    page = browser.get("/api/v1/security").json()
+    page = browser.get(SEC).json()
     return browser, page["unfinished"][0]["id"], [row["id"] for row in page["devices"]]
 
 
@@ -589,38 +594,56 @@ def _last_seen(user):
             .order_by(m.AuthSession.created_at).first().last_seen_at
 
 
-def test_end_forget_and_this_wasnt_me_need_no_code_on_a_new_network(tid, clock):
-    """An owner whose phone (the authenticator) was stolen may have no code
-    (N11): End, Forget and "This wasn't me" go on from a network the session
-    has not used - as the sign-out does - while a read still waits for it."""
+def _what_they_change(user, browser):
+    """All the three could change: the other sign-in, the devices, the password,
+    the sign-ins ended, the mail sent, the events written (but the pause's own)."""
+    page = browser.get(SEC).json()
+    with base.SessionLocal() as s:
+        password = s.get(m.User, user["id"]).password_hash
+        ended = s.query(m.AuthSession).filter(m.AuthSession.user_id == user["id"],
+                                              m.AuthSession.revoked_at.isnot(None)).count()
+    return ([row["id"] for row in page["unfinished"]], [row["id"] for row in page["devices"]], password,
+            ended, len(_subjects(user["email"])), [e for e in _events(user) if e[0] != "network_paused"])
+
+
+def test_end_forget_and_this_wasnt_me_wait_for_the_code_on_a_new_network(tid, clock):
+    """From a network the session has not used, each of the three waits for the
+    owner's code - as every request but the sign-out does - and changes nothing;
+    after the code from there, each works."""
     user = make_user(tid, "operator")
     browser, other, devices = _two_sign_ins(user, clock)
+    before = _what_they_change(user, browser)
     away = _from(browser, AWAY)
-    assert _paused(away.get("/api/v1/security"))                              # a read still waits
-    r = _post_from(away, f"/api/v1/security/sessions/{other}/end")
+    three = (f"{SEC}/sessions/{other}/end", f"{SEC}/devices/{devices[0]}/forget", f"{SEC}/wasnt-me")
+    for url in three:
+        r = _post_from(away, url)
+        assert (r.status_code, r.json().get("code")) == (401, "confirm_again"), url
+    assert _what_they_change(user, browser) == before                 # nothing done, nobody told
+    assert _confirm(away, _code(user["totp_secret"], clock)).json() == {"status": "ok"}
+    r = _post_from(away, three[0])
     assert (r.status_code, r.json()) == (200, {"status": "ended"})
-    r = _post_from(away, f"/api/v1/security/devices/{devices[0]}/forget")
+    r = _post_from(away, three[1])
     assert (r.status_code, r.json()) == (200, {"status": "forgotten"})
-    r = _post_from(away, "/api/v1/security/wasnt-me")
+    r = _post_from(away, three[2])
     assert (r.status_code, r.json()["status"]) == (200, "reported")
     with base.SessionLocal() as s:
         assert s.get(m.User, user["id"]).password_hash == security.RESET_BY_OWNER
 
 
-def test_what_goes_on_unpaused_notes_no_network_and_is_no_activity_there(tid, clock):
-    """From the new network these requests note nothing (no pause, no email
-    later) and do not keep the session alive - a stolen cookie gains no time
-    by them; from the session's own network they count as activity as before."""
+def test_their_pause_is_noted_as_any_pause_and_is_no_activity(tid, clock):
+    """Paused, they are noted as a paused read is (one network row, one
+    `network_paused` event for the upkeep job) and keep nothing alive; on a
+    known network they ask no code of their own (N11) and count as activity."""
     user = make_user(tid, "operator")
     browser, other, devices = _two_sign_ins(user, clock)
     last_seen = _last_seen(user)
     clock[0] += timedelta(minutes=5)
     away = _from(browser, AWAY)
-    assert _post_from(away, f"/api/v1/security/devices/{devices[0]}/forget").status_code == 200
+    assert _paused(_post_from(away, f"{SEC}/devices/{devices[0]}/forget"))
+    assert _paused(_post_from(away, f"{SEC}/sessions/{other}/end"))
+    assert _paused(_post_from(away, f"{SEC}/wasnt-me"))
     assert _last_seen(user) == last_seen
-    assert "network_paused" not in [kind for kind, *_ in _events(user)]
-    with base.SessionLocal() as s:
-        n, a = m.SessionNetwork, m.AuthSession
-        assert s.query(n).join(a, a.id == n.session_id).filter(a.user_id == user["id"]).count() == 0
-    assert _post_from(browser, "/api/v1/security/sessions/gone/end").status_code == 404
+    assert _networks(user) == [("198.51.100.0/24", False, 0)]
+    assert [kind for kind, *_ in _events(user)].count("network_paused") == 1
+    assert _post_from(browser, f"{SEC}/sessions/gone/end").status_code == 404
     assert _last_seen(user) > last_seen                          # at home: activity (even a 404)

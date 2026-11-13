@@ -2,7 +2,9 @@
 // panel for the portal; portal/app/routes_security.py): what signed in to the
 // account in the last 90 days, from where and what the sign-in watch noticed -
 // End for a sign-in waiting for its code, Forget for a device, and "This wasn't
-// me". Nothing asks for a code (N11). The server's words go in as text only.
+// me". None asks for a code of its own (N11); on a network this sign-in has not
+// used they wait for the code like every request (the user's Gate 2 answer A2).
+// The server's words go in as text only.
 import {
   deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
 } from "./harness.js";
@@ -410,6 +412,131 @@ describe("an action on its way at the sign-out (FX13)", () => {
     expect(document.activeElement).toBe(button("Security"));
     await tap("Forget");                                        // and the new sign-in's own action still goes
     expect(server.sent(FORGET("d1"))).toHaveLength(1);
+  });
+});
+
+// On a network this sign-in has not used (the user's Gate 2 answer A2 - N126
+// withdrawn): the portal pauses End, Forget and "This wasn't me" too; the page
+// asks for the code (the pause of confirm-again.test.js), then sends each ONCE.
+describe("on a network this sign-in has not used (Gate 2 A2)", () => {
+  const CONFIRM = "POST /api/portal/auth/session/confirm";
+  const LOGOUT = "POST /api/portal/auth/logout";
+  const PAUSED = { status: 401, body: { code: "confirm_again", detail: "This sign-in is being used from a network "
+    + "it has not used before. Type the code from your authenticator app to go on." } };
+  const OK = { body: { status: "ok" } };
+  const asked = () => document.getElementById("confirm-dlg");
+  const field = () => document.getElementById("cc");
+  const dlg = () => document.getElementById("wasnt-dlg");
+  function sendCode(code = "123456") {
+    field().value = code;
+    field().focus();
+    field().form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    return wait(200);
+  }
+
+  test.each([
+    ["End", END("s2"), { status: "ended" }, "That sign-in has ended.", "unfinished"],
+    ["Forget", FORGET("d1"), { status: "forgotten" }, "That device is forgotten. Its next sign-in counts as a new device.",
+     "devices"],
+  ])("%s: the code first, then it goes once - said, listed again, the focus on the heading",
+    async (label, key, body, words, list) => {
+      await securityPage({ [PAGE]: [{ body: FULL }, { body: { ...FULL, [list]: [] } }], [key]: [PAUSED, { body }],
+                           [CONFIRM]: OK });
+      await tap(label);
+      expect(asked().open).toBe(true);
+      expect(document.activeElement).toBe(field());
+      expect(server.sent(key)).toHaveLength(1);
+      expect(region("say")).toBe("");
+      await sendCode();
+      expect(asked().open).toBe(false);
+      expect(server.sent(CONFIRM)).toHaveLength(1);
+      expect(server.sent(key)).toHaveLength(2);
+      expect(server.sent(PAGE)).toHaveLength(2);
+      expect(region("say")).toBe(words);
+      expect(document.activeElement).toBe(document.getElementById("sec-title"));
+      await wait(1000);
+      expect(server.sent(key)).toHaveLength(2);                 // once - never again
+    });
+
+  test("This wasn't me: the code is asked above its dialog, then the report goes once", async () => {
+    await securityPage({ [WASNT_ME]: [PAUSED, { body: { status: "reported", link: "sent" } }], [CONFIRM]: OK,
+                         [LOGOUT]: { status: 204 } });
+    await tap("This wasn't me");
+    await tap("Yes, it wasn't me", dlg());
+    expect(asked().open).toBe(true);
+    expect(dlg().open).toBe(true);                              // it waits below the question
+    expect(document.activeElement).toBe(field());
+    pressEscape();                                              // the question's: neither closes
+    expect(asked().open).toBe(true);
+    expect(dlg().open).toBe(true);
+    expect(document.activeElement).toBe(field());
+    page.App.say("x");                                          // only the top dialog is read: the question
+    await wait(200);
+    expect(region("confirm-status")).toBe("x");
+    expect(region("wasnt-status")).toBe("Reporting...");          // its own line, left as it was
+    page.App.say("");
+    expect(server.sent(WASNT_ME)).toHaveLength(1);
+    await sendCode();
+    expect(server.sent(CONFIRM)).toHaveLength(1);
+    expect(server.sent(WASNT_ME)).toHaveLength(2);
+    expect(asked().open).toBe(false);
+    expect(dlg().open).toBe(false);
+    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
+    expect(document.querySelector("#view p").textContent).toBe(REPORTED_HERE);
+  });
+
+  // the pause ended by a sign-out, or by the sign-in's end: the action is
+  // forgotten (FX13) - after the next sign-in it goes at once, and nothing of
+  // the old one is said or moved on that page (FX37, RF3)
+  const signOut = async () => {
+    [...asked().querySelectorAll("button")].find((b) => b.textContent === "Sign out").click();
+    await wait(200);
+  };
+  const sessionEnds = async () => {
+    page.App.ended("employee", { code: "idle", detail: "You were signed out." });
+    await wait(200);
+  };
+  test.each([
+    ["End", "a sign-out", signOut, END("s2"), { status: "ended" }],
+    ["Forget", "a sign-out", signOut, FORGET("d1"), { status: "forgotten" }],
+    ["End", "the sign-in's end", sessionEnds, END("s2"), { status: "ended" }],
+    ["Forget", "the sign-in's end", sessionEnds, FORGET("d1"), { status: "forgotten" }],
+  ])("%s waiting for the code, then %s: nothing of it is left for the next sign-in",
+    async (label, _, end, key, body) => {
+      await securityPage({ [key]: [PAUSED, { body }], [LOGOUT]: { body: { status: "signed_out" } } });
+      await tap(label);
+      expect(asked().open).toBe(true);
+      await end();
+      expect(asked().open).toBe(false);
+      page.App.enter("employee");
+      await wait(200);
+      await tap("Security");
+      expect(region("say")).toBe("");
+      expect(region("oops")).toBe("");
+      expect(document.activeElement).toBe(button("Security"));
+      expect(server.sent(key)).toHaveLength(1);                 // the paused one never went again
+      await tap(label);                                         // not busy: it goes at once
+      expect(server.sent(key)).toHaveLength(2);
+      expect(server.sent(CONFIRM)).toHaveLength(0);
+    });
+
+  test("This wasn't me waiting for the code, then a sign-out: the next sign-in's report goes at once", async () => {
+    await securityPage({ [WASNT_ME]: [PAUSED, { status: 503, body: { detail: "The server is busy." } }],
+                         [LOGOUT]: { body: { status: "signed_out" } } });
+    await tap("This wasn't me");
+    await tap("Yes, it wasn't me", dlg());
+    expect(asked().open).toBe(true);
+    await signOut();
+    expect(asked().open).toBe(false);
+    expect(dlg().open).toBe(false);
+    page.App.enter("employee");
+    await wait(200);
+    await tap("Security");
+    expect(region("oops")).toBe("");
+    await tap("This wasn't me");
+    await tap("Yes, it wasn't me", dlg());
+    expect(server.sent(WASNT_ME)).toHaveLength(2);
+    expect(region("wasnt-err")).toBe("The server is busy.");
   });
 });
 

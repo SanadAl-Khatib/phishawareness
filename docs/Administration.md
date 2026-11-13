@@ -125,9 +125,11 @@ is not sent and waits for the next code. One code serves every tab of
 the console in that browser: a tab still asking goes on by itself once
 you come back to it. Moving to a new network
 (another office, mobile data, a VPN) asks again each time. Without the
-phone: sign out and sign in again with a recovery code - or, without
-the code, still End a sign-in, Forget a device or say "This wasn't me" on
-the Security panel: these never wait for it. Five wrong codes
+phone: sign out and sign in again with a recovery code. Ending a sign-in,
+forgetting a device and "This wasn't me" on the Security panel wait for
+the code there too; without the phone or a recovery code, ask an
+administrator: resetting your two-step sign-in (Manage -> Users) signs you
+out everywhere. Five wrong codes
 from one network end the sign-in. The portal's administrator pages ask the
 same way (PhishAwareness checks the code).
 

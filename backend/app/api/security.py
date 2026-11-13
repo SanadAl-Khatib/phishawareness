@@ -415,14 +415,12 @@ class CurrentUser:
 
 
 def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
-                  touch: bool, stay: bool = False, network: bool | None = True) -> CurrentUser:
+                  touch: bool, stay: bool = False, network: bool = True) -> CurrentUser:
     """The request's console session, checked (audit H1): unusable -> 401
     with why. Used from another browser than the one that signed in, it
     ends (require_same_browser); from a network it has not used, it waits
     for the owner's code (require_known_network - unless `network` is False:
-    the request that brings that code; or None: a request that only takes
-    access away goes on, and counts as activity only from a known network -
-    N126). By cookie, a state change must carry
+    the request that brings that code). By cookie, a state change must carry
     the session's CSRF value. The account is re-read every time: missing or not active -> 401; role,
     organisation and department come from the database, so disabling,
     removing or demoting someone takes effect at once. A super administrator
@@ -450,8 +448,6 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
                                                        "ask your administrator to set one.")
     if network:
         require_known_network(request, db, row)
-    elif network is None and touch:
-        touch = known_network(request, db, row)     # a stolen cookie gains no time by it (N126)
     tenant_id = request.path_params.get("tenant_id")
     if account.role == m.UserRole.super_admin and isinstance(tenant_id, str):
         from app.accounts import oversight
@@ -488,23 +484,16 @@ def require_known_network(request: Request, db: Session, row: m.AuthSession) -> 
     """A console session used from a network it does not know (Phase 7a,
     N19; accounts/networks.py) waits for the owner's code: 401
     `confirm_again` - not an end - before the request does anything, and it
-    is no activity. The network is noted for the session. Not for the
-    sign-out, nor what only takes access away (End, Forget, "This wasn't
-    me" - get_owner_user, N126), nor the portal's admin sessions (the portal
-    checks those)."""
+    is no activity. The network is noted for the session. Every request
+    waits - End, Forget and "This wasn't me" too (the user's Gate 2 answer
+    A2 withdrew N126) - but the sign-out, and the portal's admin sessions
+    (the portal checks those)."""
     from app.accounts import networks
     network = sessions.ip_prefix(client_ip(request))
     if networks.known(db, row, network):
         return
     networks.note_pause(db, row, network)
     raise SessionEnded(sessions.CONFIRM_AGAIN)
-
-
-def known_network(request: Request, db: Session, row: m.AuthSession) -> bool:
-    """Is the request's network one the session may be used from without the
-    code (networks.known)? Nothing is noted."""
-    from app.accounts import networks
-    return networks.known(db, row, sessions.ip_prefix(client_ip(request)))
 
 
 def _end_in_another_browser(db: Session, row: m.AuthSession, family: str | None,
@@ -541,15 +530,6 @@ def get_session_user(request: Request, header_token: Optional[str] = Depends(bea
     """The same check WITHOUT counting as activity: asking "am I still signed
     in?" must not keep a session alive (GET /auth/session)."""
     return _authenticate(request, header_token, db, touch=False)
-
-
-def get_owner_user(request: Request, header_token: Optional[str] = Depends(bearer_token),
-                   db: Session = Depends(get_db)) -> CurrentUser:
-    """The signed-in console user for what only takes access away - End,
-    Forget, "This wasn't me" (N126): every check but the network pause, as
-    the sign-out (an owner whose phone was stolen may have no code - N11);
-    activity only from a network the session may use without the code."""
-    return _authenticate(request, header_token, db, touch=True, network=None)
 
 
 def get_confirming_user(request: Request, header_token: Optional[str] = Depends(bearer_token),

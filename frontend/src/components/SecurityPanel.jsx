@@ -12,9 +12,10 @@ import WasntMe from "./WasntMe.jsx";
 // what the sign-in watch noticed and the wrong passwords per minute (Gate 1
 // Q5) - each list the server's newest 100. Another sign-in can be ended and a
 // device forgotten; "This wasn't me" takes every way in away (WasntMe).
-// Nothing asks for a code (N11): these only take access away - and an owner
-// whose phone was stolen may have none. `role`: the person's (WasntMe says
-// who is told).
+// None asks for a code of its own (N11): these only take access away. On a
+// network this sign-in has not used they wait for the code like every request
+// (the user's Gate 2 answer A2 - api.js asks, then sends them again once).
+// `role`: the person's (WasntMe says who is told).
 // the sign-in watch's events (backend models.SignInEventKind) in words
 const NOTICED = {
   new_device: "Signed in from a new device",
