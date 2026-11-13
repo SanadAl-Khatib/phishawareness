@@ -20,7 +20,7 @@ const SENTENCE = "This sign-in is being used from a network it has not used befo
 const WRONG = "That code is not right. Type the code your authenticator app shows now.";
 const LOCKED = "Too many wrong codes for this account - codes are not checked again for a while.";
 const FAILED = "You were signed out because wrong codes were typed for this sign-in from a network it had not "
-  + "used. If that wasn't you, sign in again and look at your account's Security page.";
+  + "used. If that wasn't you, sign in again and look at the portal's Security page.";
 const HINT = "After 5 wrong codes from this network, this sign-in ends. No phone at hand? Sign out, then sign in "
   + "again with a recovery code.";
 const paused = { status: 401, body: { detail: SENTENCE, code: "confirm_again" } };

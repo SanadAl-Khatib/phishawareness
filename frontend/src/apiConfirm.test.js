@@ -18,7 +18,7 @@ const PAUSED = { status: 401, body: { detail: PAUSED_SAID, code: "confirm_again"
 const WRONG_SAID = "That code is not right. Type the code your authenticator app shows now.";
 const WRONG = { status: 403, body: { detail: WRONG_SAID, code: "wrong_code" } };
 const ENDED_SAID = "You were signed out because wrong codes were typed for this sign-in from a network it had not "
-  + "used. If that wasn't you, sign in again and look at your account's Security page.";
+  + "used. If that wasn't you, sign in again and " + "go to Security. In the console, open Account (top right): Security is on that page.";
 const OK = { body: { status: "ok" } };
 const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
 

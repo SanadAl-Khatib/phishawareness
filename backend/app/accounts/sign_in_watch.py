@@ -85,8 +85,8 @@ _STOPPED_WORDS = {
     K.network_paused: "your sign-in was used from a new network - and the code asked for there was not typed",
 }
 _STOPPED_FACT = ("What it means", "whoever did it knows your password - or, on a new network, has your "
-                 "sign-in; if it was not you, change your password or say \"This wasn't me\" on your "
-                 "Security page")
+                 "sign-in; if it was not you, change your password or say \"This wasn't me\" under "
+                 "Security")         # where Security is: the notice's closing (G2-F 1)
 WASNT_ME = "You said a sign-in to your account wasn't you - it waits for a new password"
 WASNT_ME_ADMIN = "Someone said a sign-in to their account wasn't them"
 _WASNT_ME_DONE = ("What happened", "every sign-in of the account ended, its password stopped working (a "
@@ -99,10 +99,10 @@ NETWORK_CODES = "Wrong codes were typed for your sign-in from a new network - it
 NETWORK_CODES_ADMIN = "Wrong codes were typed for a sign-in from a new network - it was ended"
 _NETWORK_CODES_FACT = ("What it means", "your sign-in was used from a network it had not used, and the "
                        "code asked for there was wrong too often - it was ended at once; if it was not "
-                       "you, look at your account's Security page")
+                       "you, look under Security")
 _DIFFERENT_BROWSER_FACT = ("What it means", "the sign-in's cookie was probably copied to another browser - "
                            "it was ended at once; if you did not switch browsers, check that "
-                           "computer and look at your account's Security page")
+                           "computer and look under Security")
 
 _APP_WORDS = {m.SessionApp.console: "the console", m.SessionApp.portal_admin: "the portal's admin pages"}
 _STEP_WORDS = {"code": "the code from the authenticator app", "set_up": "setting up two-step sign-in"}
@@ -399,7 +399,7 @@ def stopped_notice(to: str, rows: list[m.SignInEvent]) -> mailer.Mail:
         facts.append((f"{where}, {as_utc(row.created_at):%Y-%m-%d %H:%M} UTC",
                       f"{what} ({row.ua_family or 'unknown browser'}, {row.ip_prefix or 'unknown network'})"))
     if len(rows) > LINES_MAX:
-        facts.append(("And", f"{len(rows) - LINES_MAX} more - see your account's Security page"))
+        facts.append(("And", f"{len(rows) - LINES_MAX} more - listed under Security"))
     facts.append(_STOPPED_FACT)
     return templates.security_notice(to, headline=STOPPED, facts=facts)
 

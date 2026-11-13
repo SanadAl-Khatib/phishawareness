@@ -363,7 +363,7 @@ def _network_code_refused(db: Session, session_id: str, subject: str, family: st
         log.warning("admin session %s ended after wrong codes from a new network - PhishAwareness could "
                     "not be told (%s), so nobody was told; its session there ends on its own",
                     session_id, pa.describe(exc))
-    raise SessionEnded(sessions.NETWORK_CODE_FAILED) from None
+    raise SessionEnded(sessions.NETWORK_CODE_FAILED, admin=True) from None
 
 
 # --- overview -----------------------------------------------------------

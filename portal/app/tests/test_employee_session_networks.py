@@ -311,6 +311,8 @@ def test_five_wrong_codes_from_one_network_end_the_whole_session(ann):
     r = _confirm(away, "000000")
     assert (r.status_code, r.json()["code"]) == (401, "network_code_failed")
     assert r.json()["detail"] == security.ENDED_SENTENCES["network_code_failed"]
+    assert r.json()["detail"].endswith("If that wasn't you, sign in again and look at the portal's Security "
+                                       "page.")                                          # G2-F 1
     row = _newest(ann)
     assert row.revoked_reason == "network_code_failed"
     assert browser.get(SESSION).json()["code"] == "network_code_failed"         # the owner too
@@ -323,7 +325,7 @@ def test_five_wrong_codes_from_one_network_end_the_whole_session(ann):
     body = _mail(NETWORK_CODES)
     assert f"Used from: {_defanged(CAFE_NET)}" in body and f"Signed in from: {_defanged(HOME_NET)}" in body
     assert "administrators" in body and "http" not in body
-    assert "see your Security page\n" in body                           # the fact whole, not cut
+    assert "see the portal's Security page\n" in body                  # the fact whole, not cut; G2-F 1
 
 
 def test_nothing_ends_and_nobody_is_told_when_the_end_is_not_committed(ann, monkeypatch):

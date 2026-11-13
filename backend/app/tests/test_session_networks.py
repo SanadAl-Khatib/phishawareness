@@ -36,7 +36,7 @@ from app.main import app
 from app.tests import test_sign_in_watch as watch
 from app.tests.accounts import link_token, make_user, password_step, recovery_codes_for
 from app.tests.test_security_page import NEW_PASSWORD, _resets
-from app.tests.test_session_browser import _session_row, _thief
+from app.tests.test_session_browser import WHERE, _session_row, _thief
 from app.tests.test_sign_in_watch import (
     ALERT,
     AWAY,
@@ -312,12 +312,15 @@ def test_five_wrong_codes_from_one_network_end_the_whole_session(tid, clock):
     r = _confirm(away, "000000")
     assert (r.status_code, r.json()["code"]) == (401, "network_code_failed")
     assert r.json()["detail"] == security.ENDED_SENTENCES[sessions.NETWORK_CODE_FAILED]
+    assert r.json()["detail"].endswith("If that wasn't you, sign in again and go to Security. "
+                                       + WHERE)                                          # G2-F 1
     assert _session_row(victim).revoked_reason == "network_code_failed"
     assert browser.get(f"{A}/session").json()["code"] == "network_code_failed"   # the owner too
     assert _events(victim) == [("network_code_failed", "console", True, True)]    # mailed, listed
     assert _subjects(victim["email"])[-1] == NOTICE + sign_in_watch.NETWORK_CODES
     body = _bodies(victim["email"])[-1]
     assert "198[.]51[.]100[.]0/24" in body or "198.51.100.0/24" in body
+    assert "if it was not you, look under Security\n" in body and WHERE in body           # G2-F 1
     for admin in ("admin", "admin2"):
         assert _subjects(people[admin]["email"]) == [ALERT + sign_in_watch.NETWORK_CODES_ADMIN]
     for nobody in ("gone", "invited", "foreign", "boss", "old_boss"):

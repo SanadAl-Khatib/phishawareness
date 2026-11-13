@@ -2173,9 +2173,10 @@ const Adm = (() => {
       </div>
       <p class="small muted">${OWN_SIGN_INS}</p>`;
   }
-  // an administrator's own sign-ins are PhishAwareness's to list (Phase 7a, N5)
-  const OWN_SIGN_INS='Your own sign-ins to these pages - the devices and networks your account used - are on '
-    +'your Security page in the PhishAwareness console (Account).';
+  // an administrator's own sign-ins are PhishAwareness's to list (Phase 7a, N5) - where
+  // Security is there, in the backend's words (Gate 2, G2-F 1)
+  const OWN_SIGN_INS='Your own sign-ins to these pages - the devices and networks your account used - are under '
+    +'Security in the PhishAwareness console. In the console, open Account (top right): Security is on that page.';
 
   // "Try again" on that card: the button goes with it - the focus to the
   // overview's heading once it is there (re-review RR-2)

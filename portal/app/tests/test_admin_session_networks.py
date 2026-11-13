@@ -33,6 +33,7 @@ from app import security, sessions
 from app.main import app
 from app.tests import test_employee_sign_in_watch as w
 from app.tests.accounts import admin_sign_in
+from app.tests.test_admin_session_browser import WHERE
 
 mail_env, clock = w.mail_env, w.clock
 FIREFOX, HOME, CAFE, CAFE_NET = w.FIREFOX, w.HOME, w.CAFE, w.CAFE_NET
@@ -176,11 +177,14 @@ def test_five_wrong_codes_from_one_network_end_it_and_phishawareness_is_told_why
         assert _confirm(away, "000000").status_code == 403
     r = _confirm(away, "000000")
     assert (r.status_code, r.json()["code"]) == (401, "network_code_failed")
+    assert r.json()["detail"].endswith("If that wasn't you, go to Security in the PhishAwareness console. "
+                                       + WHERE)                                          # G2-F 1
     row = _row()
     assert row.revoked_reason == "network_code_failed"
     assert fake_pa.whys == [(token, "network_code_failed", "Firefox on Windows", CAFE_NET)]
     assert fake_pa.ended[token] == ("network_code_failed", None)
-    assert browser.get(OVERVIEW).json()["code"] == "network_code_failed"     # the owner too, on purpose
+    again = browser.get(OVERVIEW).json()
+    assert again == {"detail": r.json()["detail"], "code": "network_code_failed"}   # the owner too
 
 
 def test_wrong_codes_from_two_networks_are_counted_apart(fake_pa):

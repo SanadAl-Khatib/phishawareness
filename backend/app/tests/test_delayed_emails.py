@@ -28,6 +28,7 @@ from app.db import models as m
 from app.main import app
 from app.tests import test_sign_in_watch as watch
 from app.tests.accounts import make_user, password_step
+from app.tests.test_session_browser import WHERE
 from app.tests.test_session_networks import _confirm, _from
 from app.tests.test_sign_in_watch import (
     AWAY,
@@ -185,7 +186,7 @@ def test_one_email_lists_ten_sign_ins_and_says_how_many_more(tid, clock):
     assert body.count("no code") == 10                                       # the first ten
     assert any(n in body for n in _net("198.18.9.0/24"))
     assert not any(n in body for n in _net("198.18.10.0/24"))
-    assert "\nAnd: 2 more - see your account's Security page\n" in body
+    assert "\nAnd: 2 more - listed under Security\n" in body
     assert _events(user) == [("unfinished", "console", True, True)] * 12     # all told, all listed
 
 
@@ -198,11 +199,13 @@ def _stopped_rows(n):
             for i in range(n)]
 
 
-@pytest.mark.parametrize(("n", "more"), [(10, []), (11, ["And: 1 more - see your account's Security page"])])
+@pytest.mark.parametrize(("n", "more"), [(10, []), (11, ["And: 1 more - listed under Security"])])
 def test_ten_sign_ins_are_listed_and_the_rest_counted(n, more):
     body = sign_in_watch.stopped_notice("ann@example.test", _stopped_rows(n)).body
     assert body.count("no code") == 10
     assert [line for line in body.splitlines() if line.startswith("And")] == more
+    # G2-F 1: the fact sends the person to Security, and the notice says where that is
+    assert 'or say "This wasn\'t me" under Security\n' in body and WHERE in body
 
 
 def test_two_processes_never_both_send(tid, clock, monkeypatch):

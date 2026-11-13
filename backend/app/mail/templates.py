@@ -18,6 +18,10 @@ from app.config import settings
 from app.mail.mailer import InvalidMail, Mail
 
 FOOTER = "--\nPhishAwareness account email. It was sent automatically; replies are not read."
+# Where an account's Security is (Gate 2, G2-F 1): the console has no Security tab - it is a
+# section of the Account view. The same words wherever PhishAwareness sends someone there
+# (api/security.py's sentences, the console's SignedOut.jsx, the portal's admin pages).
+WHERE_SECURITY = "In the console, open Account (top right): Security is on that page."
 ROLE_NAMES = {"super_admin": "super administrator", "org_admin": "organisation administrator",
               "operator": "operator", "dept_viewer": "department viewer"}
 
@@ -141,7 +145,7 @@ def security_notice(to: str, *, headline: str,
         f"{head}\n\n" + _lines(facts) +
         "If this was you, there is nothing to do. If it was not, open PhishAwareness "
         "yourself - type its address or use your own bookmark, not a link in an email - "
-        "go to Security, and tell your administrator.\n\n"
+        f"go to Security, and tell your administrator. {WHERE_SECURITY}\n\n"
         "This notice has no links on purpose: PhishAwareness never puts links in security "
         "notices, so a message like this one that asks you to click something is not "
         "from us.\n\n" + FOOTER)

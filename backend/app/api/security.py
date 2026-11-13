@@ -46,6 +46,7 @@ from app.config import settings
 from app.db import models as m
 from app.db.base import get_db
 from app.logging_config import get_logger
+from app.mail.templates import WHERE_SECURITY
 from app.timeutil import as_utc
 
 log = get_logger(__name__)      # the app's own log stream (review RS2) - not Python's last-resort handler
@@ -89,15 +90,15 @@ ENDED_SENTENCES = {
     sessions.ACCESS_CHANGED: "You were signed out because this account's access was changed.",
     sessions.REMOVED: "You were signed out because this account was disabled or removed.",
     sessions.DIFFERENT_BROWSER: "You were signed out because this sign-in was used from another "
-                                "browser. If that wasn't you, sign in again and look at your "
-                                "account's Security page.",
+                                "browser. If that wasn't you, sign in again and go to Security. "
+                                + WHERE_SECURITY,
     sessions.REPORTED: "You were signed out because this account's owner said a sign-in wasn't "
                        "them. Check your email for the link to choose a new password.",
     sessions.ENDED_BY_OWNER: "You were signed out because this sign-in was ended from the "
                              "account's Security page.",
     sessions.NETWORK_CODE_FAILED: "You were signed out because wrong codes were typed for this "
                                   "sign-in from a network it had not used. If that wasn't you, "
-                                  "sign in again and look at your account's Security page.",
+                                  "sign in again and go to Security. " + WHERE_SECURITY,
     # not an end - the session waits for the owner's code (Phase 7a, N19)
     sessions.CONFIRM_AGAIN: "This sign-in is being used from a network it has not used before. "
                             "Type the code from your authenticator app to go on.",

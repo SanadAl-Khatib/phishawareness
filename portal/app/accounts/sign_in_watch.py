@@ -124,7 +124,7 @@ _STOPPED_WORDS = {
 }
 _STOPPED_FACT = ("What it means", "whoever did it knows your password - or, on a new network, has your "
                                   "sign-in; if it was not you, change your password or say \"This wasn't "
-                                  "me\" on your Security page")
+                                  "me\" on the portal's Security page")
 
 _NEW_NETWORK_FACT = ("New network", "yes - your account had not used it in the last 90 days")
 _COPIED_FACT = ("What it means", "the browser that signed in carried the device cookie the portal "
@@ -135,10 +135,12 @@ _LOCKED_FACT = ("What it means", "until then no code is checked, not even a righ
 # a fact's value is cut at 200 characters by the template (templates.security_notice)
 _DIFFERENT_BROWSER_FACT = ("What it means", "your sign-in's cookie was probably copied to another browser - "
                                             "it was ended and your administrators are told; if you did not "
-                                            "switch browsers, check that computer and your Security page")
+                                            "switch browsers, check that computer and the portal's "
+                                            "Security page")
 _NETWORK_CODES_FACT = ("What it means", "your sign-in was used from a network it had not used and the code "
                                         "asked for there was wrong too often - it was ended and your "
-                                        "administrators are told; if it was not you, see your Security page")
+                                        "administrators are told; if it was not you, see the portal's "
+                                        "Security page")
 _WASNT_ME_DONE = ("What happened", "every sign-in ended, the password stopped working (a link to choose a "
                                    "new one went to this address), devices were forgotten, unused recovery "
                                    "codes cancelled; your administrators are told")
@@ -415,7 +417,7 @@ def stopped_notice(to: str, rows: list[m.PortalSignInEvent]) -> mailer.Mail:
         facts.append((f"{as_utc(row.created_at):%Y-%m-%d %H:%M} UTC",
                       f"{what} ({row.ua_family or 'unknown browser'}, {row.ip_prefix or 'unknown network'})"))
     if len(rows) > LINES_MAX:
-        facts.append(("And", f"{len(rows) - LINES_MAX} more - see your account's Security page"))
+        facts.append(("And", f"{len(rows) - LINES_MAX} more - listed on the portal's Security page"))
     facts.append(_STOPPED_FACT)
     return templates.security_notice(to, headline=STOPPED, facts=facts)
 

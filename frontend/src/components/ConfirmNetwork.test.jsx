@@ -21,7 +21,7 @@ const PAUSED_SAID = "This sign-in is being used from a network it has not used b
 const WRONG_SAID = "That code is not right. Type the code your authenticator app shows now.";
 const LOCKED_SAID = "Too many wrong codes for this account - codes are not checked again for a while.";
 const ENDED_SAID = "You were signed out because wrong codes were typed for this sign-in from a network it had not "
-  + "used. If that wasn't you, sign in again and look at your account's Security page.";
+  + "used. If that wasn't you, sign in again and " + "go to Security. In the console, open Account (top right): Security is on that page.";
 const SCORES = { scored: 7, campaigns: 2, mean_hrs: 41, max_hrs: 80, mean_susceptibility: 0.3,
                  employees_with_breached_submission: 1, band_distribution: {}, scope: null };
 const OK = { body: { status: "ok" } };

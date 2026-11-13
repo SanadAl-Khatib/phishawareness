@@ -387,8 +387,11 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   administrator marks them reviewed (an optional note; `GET
   /api/portal/admin/activity/review`, `POST .../review/{id}/reviewed`). The
   portal sends no daily summary.
-- A portal administrator's own sign-ins (devices, networks) are on their
-  Security page in the PhishAwareness console - the Overview says so.
+- A portal administrator's own sign-ins (devices, networks) are under
+  Security in the PhishAwareness console (Account, top right) - the Overview
+  says so, and so does the sign-out screen when such a sign-in ends for a
+  copied cookie or wrong codes. An employee's emails and sign-out screens
+  name "the portal's Security page".
 
 **Running it (ops notes).** The portal's upkeep thread (every 5 minutes,
 started once the database is ready) sends the delayed emails (one the mail

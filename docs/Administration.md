@@ -104,7 +104,8 @@ have two-step sign-in of their own in the portal - see
 
 PhishAwareness watches every sign-in and every signed-in request, and tells
 the account's owner what it noticed - by email, and on their **Security**
-page.
+page. Every email, notice and sign-out screen that sends someone there says where it is:
+"In the console, open Account (top right): Security is on that page."
 
 **Emails to the owner.** A sign-in from a new device or a new network
 (a network none of the account's sign-ins used in 90 days - at most one

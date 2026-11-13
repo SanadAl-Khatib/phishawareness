@@ -49,6 +49,8 @@ from app.tests.test_sign_in_watch import (
 tid, clock = watch.tid, watch.clock      # its fixtures: an organisation with a portal token, a set clock
 A = "/api/v1/auth"
 FIREFOX_NEXT = FIREFOX.replace("131.0", "132.0")
+# Gate 2, G2-F 1: whatever sends someone to Security says where it is - the console's Account view
+WHERE = "In the console, open Account (top right): Security is on that page."
 
 
 def _thief(token, ua=CHROME, ip=AWAY, bearer=False):
@@ -103,6 +105,8 @@ def test_another_browser_ends_the_session(tid, clock, ua, bearer):
     assert r.status_code == 401
     assert r.json()["code"] == "different_browser"
     assert r.json()["detail"] == security.ENDED_SENTENCES[sessions.DIFFERENT_BROWSER]
+    assert r.json()["detail"] == ("You were signed out because this sign-in was used from another browser. "
+                                  "If that wasn't you, sign in again and go to Security. " + WHERE)  # G2-F 1
     row = _session_row(victim)
     assert (row.revoked_reason, row.revoked_at is not None) == ("different_browser", True)
     again = browser.get(f"{A}/session")                               # the owner's browser too
@@ -123,6 +127,10 @@ def test_the_email_names_both_browsers_and_the_network(tid, clock):
     body = _bodies(user["email"])[-1]
     assert "Firefox on Windows" in body and "Chrome on Windows" in body
     assert "198[.]51[.]100[.]0/24" in body or "198.51.100.0/24" in body
+    # G2-F 1: the fact sends the person to Security, and the notice says where that is
+    assert "check that computer and look under Security\n" in body
+    assert f"go to Security, and tell your administrator. {WHERE}\n" in body
+    assert "Security page" not in body
 
 
 def test_it_is_told_once(tid, clock):

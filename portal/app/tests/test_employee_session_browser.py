@@ -92,6 +92,9 @@ def test_another_browser_ends_the_session(ann, clock, ua, bearer):
     r = _thief(_token(browser), ua=ua, bearer=bearer).get(SESSION)
     assert r.status_code == 401
     assert r.json() == {"detail": security.ENDED_SENTENCES["different_browser"], "code": "different_browser"}
+    assert r.json()["detail"] == ("You were signed out because this sign-in was used from another browser. "
+                                  "If that wasn't you, sign in again and look at the portal's "
+                                  "Security page.")                                        # G2-F 1
     row = _row(ann)
     assert (row.revoked_reason, row.revoked_at is not None) == ("different_browser", True)
     again = browser.get(SESSION)                                       # the owner's browser too
@@ -113,7 +116,7 @@ def test_the_email_names_both_browsers_and_the_network(ann):
     assert "Signed in with: Firefox on Windows" in body and "Used from: Chrome on Windows" in body
     assert f"Network: {_defanged(CAFE_NET)}" in body
     assert "administrators" in body and "http" not in body              # no link, ever
-    assert "your Security page\n" in body                               # the fact whole, not cut
+    assert "check that computer and the portal's Security page\n" in body   # whole, not cut; G2-F 1
 
 
 def test_it_is_told_once(ann):

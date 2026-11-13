@@ -5,6 +5,8 @@ import AuthCard from "./AuthCard.jsx";
 // The screen after the server ended a session (Phase 6a-1): why - in the
 // server's words where it gave them - and sign-in one action away.
 // `reason`: api.js endedReason {code, detail, where}.
+// Where Security is (Gate 2, G2-F 1) - the backend's words (mail/templates.py WHERE_SECURITY).
+const WHERE_SECURITY = "In the console, open Account (top right): Security is on that page.";
 const SCREENS = {
   signed_out: ["You are signed out", "You are signed out. Sign in to continue."],
   idle: ["Signed out after inactivity", "You were signed out after a while without activity. Sign in again."],
@@ -17,7 +19,7 @@ const SCREENS = {
   // Phase 7a (N18, N19)
   different_browser: ["Used from another browser",
                       "You were signed out because this sign-in was used from another browser. If that wasn't "
-                      + "you, sign in again and look at your account's Security page."],
+                      + "you, sign in again and go to Security. " + WHERE_SECURITY],
   reported: ["You said a sign-in wasn't you",
              "You were signed out because this account's owner said a sign-in wasn't them. Check your email "
              + "for the link to choose a new password."],
@@ -25,8 +27,7 @@ const SCREENS = {
                    "You were signed out because this sign-in was ended from the account's Security page."],
   network_code_failed: ["Too many wrong codes",
                         "You were signed out because wrong codes were typed for this sign-in from a network it "
-                        + "had not used. If that wasn't you, sign in again and look at your account's Security "
-                        + "page."],
+                        + "had not used. If that wasn't you, sign in again and go to Security. " + WHERE_SECURITY],
   // the console's own (sessionWatch.js): another tab signed this browser in as someone else
   other_account: ["Signed in to another account",
                   "This browser signed in to another account (in another tab or window), so this page "

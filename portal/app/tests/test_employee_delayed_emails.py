@@ -211,7 +211,7 @@ def test_one_email_lists_ten_sign_ins_and_says_how_many_more(ann, clock):
     body = _mail(STOPPED)
     assert body.count("then no code") == 10                          # the first ten
     assert _defanged("198.18.9.0/24") in body and _defanged("198.18.10.0/24") not in body
-    assert "\nAnd: 2 more - see your account's Security page\n" in body
+    assert "\nAnd: 2 more - listed on the portal's Security page\n" in body
     assert all(e.notified_at is not None and e.listed_at is not None
                for e in _events(ann, "unfinished"))                  # all told, all listed
     assert len(_events(ann, "unfinished")) == 12
@@ -225,11 +225,14 @@ def _stopped_rows(n) -> list[m.PortalSignInEvent]:
             for i in range(n)]
 
 
-@pytest.mark.parametrize(("n", "more"), [(10, []), (11, ["And: 1 more - see your account's Security page"])])
+@pytest.mark.parametrize(("n", "more"), [(10, []),
+                                         (11, ["And: 1 more - listed on the portal's Security page"])])
 def test_ten_sign_ins_are_listed_and_the_rest_counted(n, more):
     body = sign_in_watch.stopped_notice(ANN, _stopped_rows(n)).body
     assert body.count("then no code") == 10
     assert [line for line in body.splitlines() if line.startswith("And")] == more
+    # G2-F 1: the fact names the portal's own Security page
+    assert "or say \"This wasn't me\" on the portal's Security page\n" in body
 
 
 def test_two_processes_never_both_send(ann, clock, monkeypatch):

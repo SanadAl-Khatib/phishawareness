@@ -77,7 +77,8 @@ test("the overview says where an administrator's own sign-ins are listed", async
   page.App.enter("admin");
   await wait(200);
   expect(document.getElementById("view").textContent).toContain("Your own sign-ins to these pages - the devices "
-    + "and networks your account used - are on your Security page in the PhishAwareness console (Account).");
+    + "and networks your account used - are under Security in the PhishAwareness console. In the console, "
+    + "open Account (top right): Security is on that page.");
 });
 
 describe("what waits for review", () => {

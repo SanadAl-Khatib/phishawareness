@@ -39,6 +39,8 @@ LOGOUT = "/api/portal/admin/auth/logout"
 KEEPALIVE = "/api/portal/admin/auth/session/keepalive"
 FIREFOX_NEXT = FIREFOX.replace("131.0", "132.0")
 ADMIN = "ops@acme.test"
+# Gate 2, G2-F 1: an administrator's account is a PhishAwareness account - their Security is in the console
+WHERE = "In the console, open Account (top right): Security is on that page."
 
 
 def _token(browser) -> str:
@@ -84,11 +86,15 @@ def test_another_browser_ends_it_and_phishawareness_is_told_why(fake_pa, path):
     backend = fake_pa.last_token
     r = _thief(_token(browser)).get(path)
     assert r.status_code == 401
-    assert r.json() == {"detail": security.ENDED_SENTENCES["different_browser"], "code": "different_browser"}
+    assert r.json()["code"] == "different_browser"
+    assert r.json()["detail"] == ("You were signed out because this sign-in was used from another browser. "
+                                  "If that wasn't you, go to Security in the PhishAwareness console. "
+                                  + WHERE)                                                  # G2-F 1
     assert _row().revoked_reason == "different_browser"
     assert fake_pa.whys == [(backend, "different_browser", "Chrome on Windows", CAFE_NET)]
     again = browser.get(OVERVIEW)                                      # the owner's browser too
     assert (again.status_code, again.json()["code"]) == (401, "different_browser")
+    assert again.json()["detail"] == r.json()["detail"]                 # the admin's words (G2-F 1)
     assert len(fake_pa.whys) == 1
 
 

@@ -209,11 +209,11 @@ ENDED_SENTENCES = {
     sessions.TWO_STEP_REQUIRED: "You were signed out because two-step sign-in is now required for "
                                 "every account - sign in again to set it up.",
     sessions.DIFFERENT_BROWSER: "You were signed out because this sign-in was used from another "
-                                "browser. If that wasn't you, sign in again and look at your "
-                                "account's Security page.",
+                                "browser. If that wasn't you, sign in again and look at the "
+                                "portal's Security page.",
     sessions.NETWORK_CODE_FAILED: "You were signed out because wrong codes were typed for this "
                                   "sign-in from a network it had not used. If that wasn't you, "
-                                  "sign in again and look at your account's Security page.",
+                                  "sign in again and look at the portal's Security page.",
     sessions.ENDED_BY_OWNER: "You were signed out because this sign-in was ended from the "
                              "account's Security page.",
     sessions.REPORTED: "You were signed out because this account's owner said a sign-in wasn't "
@@ -221,6 +221,17 @@ ENDED_SENTENCES = {
     # not an end - the session waits for the owner's code (Phase 7a, N19)
     sessions.CONFIRM_AGAIN: "This sign-in is being used from a network it has not used before. "
                             "Type the code from your authenticator app to go on.",
+}
+# An administrator's account is a PhishAwareness account: their Security is in the
+# console, not on this portal (Gate 2, G2-F 1 - the backend's words for where it is).
+WHERE_SECURITY = "In the console, open Account (top right): Security is on that page."
+ADMIN_ENDED_SENTENCES = {
+    sessions.DIFFERENT_BROWSER: "You were signed out because this sign-in was used from another "
+                                "browser. If that wasn't you, go to Security in the PhishAwareness "
+                                "console. " + WHERE_SECURITY,
+    sessions.NETWORK_CODE_FAILED: "You were signed out because wrong codes were typed for this "
+                                  "sign-in from a network it had not used. If that wasn't you, go to "
+                                  "Security in the PhishAwareness console. " + WHERE_SECURITY,
 }
 # The reasons a session ENDS - `confirm_again` is none: it is this portal's own
 # pause (Phase 7a, FX13). Another reason PhishAwareness gives is kept as
@@ -240,9 +251,10 @@ class SessionEnded(HTTPException):
     """401 for a request without a usable session; main.py answers it as
     {"detail": sentence, "code": why[, "where": the newer sign-in]}."""
 
-    def __init__(self, code: str, where: dict | None = None):
+    def __init__(self, code: str, where: dict | None = None, *, admin: bool = False):
         code = code if code in ENDED_SENTENCES else sessions.SIGNED_OUT
-        super().__init__(401, ENDED_SENTENCES[code], headers={"WWW-Authenticate": "Bearer"})
+        sentence = ADMIN_ENDED_SENTENCES.get(code) if admin else None    # `admin`: an admin session's 401
+        super().__init__(401, sentence or ENDED_SENTENCES[code], headers={"WWW-Authenticate": "Bearer"})
         self.code = code
         self.where = where
 
@@ -401,7 +413,8 @@ def _session(request: Request, db: Session, kind: str) -> m.PortalSession:
     try:
         row = sessions.find(db, token, kind)
     except sessions.Ended as ended:
-        raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session)) from None
+        raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session),
+                           admin=kind == sessions.ADMIN) from None
     require_same_browser(request, db, row)
     check_tab(request, row)
     if by_cookie:
@@ -460,7 +473,7 @@ def _end_admin_in_another_browser(db: Session, row: m.PortalSession, family: str
             log.warning("admin session %s was used from another browser and ended - PhishAwareness "
                         "could not be told (%s), so nobody was told; its session there ends on its own",
                         row.id, pa.describe(exc))
-    raise SessionEnded(sessions.DIFFERENT_BROWSER)
+    raise SessionEnded(sessions.DIFFERENT_BROWSER, admin=True)
 
 
 def _end_in_another_browser(db: Session, row: m.PortalSession, family: str | None,
