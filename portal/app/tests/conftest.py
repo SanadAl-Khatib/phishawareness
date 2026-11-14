@@ -17,6 +17,10 @@ os.environ.setdefault("PORTAL_SECRET_KEY", "test-only-portal-jwt-key-0123456789a
 os.environ["PORTAL_PASSWORD_BREACH_CHECK"] = "local"
 # the upkeep job's thread never runs on its own in a test: tests call run_once
 os.environ["PORTAL_UPKEEP"] = "0"
+# nor the registries' file (Phase 7b): test_country_refresh.py fakes its server;
+# the country data lives in a folder of the run's own, empty at the start
+os.environ["PORTAL_COUNTRY_DOWNLOAD"] = "0"
+os.environ["PORTAL_COUNTRY_DATA_DIR"] = __import__("tempfile").mkdtemp(prefix="portal-country-data-")
 
 import pytest
 from fastapi.testclient import TestClient

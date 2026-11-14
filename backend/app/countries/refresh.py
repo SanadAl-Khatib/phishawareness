@@ -1,0 +1,439 @@
+"""The registries' file, kept current (Phase 7b, step 2: N183, N184, N196,
+N197, N215; twin of the other app's app/countries/refresh.py).
+
+Once a day (daily, from the upkeep job - in a thread of its own, the download
+is 55 MB) and only while COUNTRY_DOWNLOAD is on:
+1. the small published `.sha256` first; when it is the one of the table in
+   use, nothing more is fetched (N215);
+2. otherwise the NRO's combined file, over HTTPS (the system's certificate
+   authorities, no redirects, a deadline and a size cap - as breach.py asks),
+   into the data folder;
+3. its SHA-256 must be the published one;
+4. N183's checks: the parse must succeed, and each registry's count must be at
+   least MIN_SHARE of the table in use;
+5. the new table is written beside the old one and swapped in only when it is
+   complete (a rename) - then used.
+Whatever fails, the table in use stays - and the log says what failed: at
+once, then about once a FAILURE_LOG_EVERY while it lasts (as the upkeep job
+does). A failed refresh is tried again RETRY later.
+
+The table is saved in the data folder (TABLE) as its arrays, so a start reads
+a few MB, not the 55 MB file; the downloaded file is deleted once read.
+
+With no internet (COUNTRY_DOWNLOAD=0) the operator imports the file - the
+combined one or the five registries' own - with `python -m app.countries
+import <file or folder>...`: the same checks, the same swap.
+
+N184: no data at all, or data older than OLD, never blocks anyone - has_data(),
+data_date() and is_old() say which, for the later steps and the setting page;
+the daily step logs it (no data: an error; old: a warning).
+"""
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+import re
+import ssl
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from array import array
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from app import countries
+from app.countries._here import log, settings
+from app.countries.delegated import REGISTRIES, ParseError, Table, parse
+
+URL = "https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats"
+SHA_URL = URL + ".sha256"
+TIMEOUT_S = 30                # per socket operation
+DEADLINE_S = 15 * 60          # the whole download
+MAX_BYTES = 256 << 20         # the file is ~57 MB (Nov 2026)
+MAX_SHA_BYTES = 1024
+CHUNK = 1 << 20
+MIN_SHARE = 0.8               # a registry's count against the table in use's (N183)
+OLD = timedelta(days=7)       # data older than this is still used - with a warning (N184)
+RETRY = timedelta(hours=1)    # a refresh that failed is tried again this much later
+DAY = timedelta(days=1)
+FAILURE_LOG_EVERY = timedelta(days=1)
+TABLE = "countries.table"     # the saved table, in the data folder
+PART = "nro-delegated-stats.part"
+FORMAT = 1
+_UNREACHABLE = (OSError, http.client.HTTPException, ValueError)
+_HEADERS = {"User-Agent": "PhishAwareness-country-data"}
+_SHA = re.compile(r"([0-9a-fA-F]{64})(\s|\Z)")
+_OFF = ("0", "false", "no", "off")
+_clock = time.monotonic
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
+# the system CAs, hostname checked; proxies from the environment as usual
+_OPENER = urllib.request.build_opener(
+    _NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+
+
+class Refused(Exception):
+    """A new file that may not replace the table in use: what is wrong."""
+
+
+# --- the switches ------------------------------------------------------------------------------------
+def enabled() -> bool:
+    """Is the country check on for this install (N196)? SIGN_IN_COUNTRIES=off
+    makes every organisation behave as Off; anything else leaves each
+    organisation's own setting."""
+    return settings.SIGN_IN_COUNTRIES.strip().lower() not in _OFF
+
+
+def downloading() -> bool:
+    """Does this install fetch the file itself (COUNTRY_DOWNLOAD)?"""
+    return settings.COUNTRY_DOWNLOAD.strip().lower() not in _OFF
+
+
+def data_dir() -> Path:
+    return Path(settings.COUNTRY_DATA_DIR)
+
+
+# --- N184: the data's state ---------------------------------------------------------------------------
+def has_data() -> bool:
+    return countries.current() is not None
+
+
+def data_date() -> date | None:
+    """The date of the file the table in use was read from, None without one."""
+    table = countries.current()
+    return datetime.strptime(table.date, "%Y%m%d").date() if table is not None else None
+
+
+def is_old(now: datetime) -> bool:
+    """Is the table in use older than OLD (no table: not old - it is missing)?"""
+    day = data_date()
+    return day is not None and now.date() - day > OLD
+
+
+def _say_state(now: datetime) -> None:
+    """N184's daily lines."""
+    day = data_date()
+    if day is None:
+        log.error("country data: there is none - the country check is skipped for every organisation until "
+                  "the registries' file is downloaded or imported (python -m app.countries import <file>)")
+    elif now.date() - day > OLD:
+        log.warning("country data: the registries' file is from %s, older than %d days - still used",
+                    day.isoformat(), OLD.days)
+
+
+# --- failures: at once, then about once a day -------------------------------------------------------------
+_log_lock = threading.Lock()
+_failures: dict[str, list] = {}       # the kind of failure -> [when last logged, how many since]
+
+
+def _failed(kind: str, now: datetime, what: str) -> None:
+    with _log_lock:
+        seen = _failures.get(kind)
+        if seen is not None and now - seen[0] < FAILURE_LOG_EVERY:
+            seen[1] += 1
+            return
+        left_out = seen[1] if seen is not None else 0
+        _failures[kind] = [now, 0]
+    more = f" - {left_out} more such failures since the last such line" if left_out else ""
+    stays = "the table in use stays" if has_data() else "there is still no country data"
+    log.warning("country data: %s - %s; tried again later%s", what, stays, more)
+
+
+def _worked() -> None:
+    with _log_lock:
+        _failures.clear()
+
+
+def clear() -> None:
+    """Forget the failures logged (the tests)."""
+    _worked()
+
+
+# --- the saved table ------------------------------------------------------------------------------------
+_ARRAYS = ("v4_first", "v4_last", "v4_code", "v6_first", "v6_last", "v6_code")
+
+
+def _save(table: Table, sha256: str | None, path: Path) -> None:
+    head = {"format": FORMAT, "date": table.date, "sha256": sha256, "counts": table.counts,
+            "codes": list(table.codes), "byteorder": sys.byteorder,
+            "arrays": {name: [getattr(table, name).typecode, len(getattr(table, name))] for name in _ARRAYS}}
+    with open(path, "wb") as f:
+        f.write(json.dumps(head).encode("ascii") + b"\n")
+        for name in _ARRAYS:
+            getattr(table, name).tofile(f)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _read(path: Path) -> tuple[Table, str | None]:
+    """The saved table and the SHA-256 of its file; ValueError when it is not one."""
+    with open(path, "rb") as f:
+        head = json.loads(f.readline())
+        if head.get("format") != FORMAT or head.get("byteorder") != sys.byteorder:
+            raise ValueError("another format")
+        table = Table(codes=tuple(head["codes"]), counts=dict(head["counts"]), date=head["date"])
+        for name in _ARRAYS:
+            typecode, length = head["arrays"][name]
+            data = array(typecode)
+            data.fromfile(f, length)
+            setattr(table, name, data)
+        if f.read(1):
+            raise ValueError("more than the table")
+    return table, head.get("sha256")
+
+
+_installed_sha: str | None = None
+_loaded_stamp: tuple[int, int] | None = None   # (mtime_ns, size) of the saved table read
+
+
+def load() -> bool:
+    """Read the saved table into use - when it is not the one read already
+    (the import command, or another app sharing the folder, may have written
+    it). True when a table is in use. A file that cannot be read leaves the
+    table in use, with an error."""
+    global _installed_sha, _loaded_stamp
+    path = data_dir() / TABLE
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return has_data()
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    if stamp == _loaded_stamp and has_data():
+        return True
+    try:
+        table, sha = _read(path)
+    except (OSError, ValueError, KeyError, TypeError, EOFError) as exc:
+        log.error("country data: the saved table %s could not be read (%s) - it is not used", path,
+                  type(exc).__name__)
+        return has_data()
+    countries.install(table)
+    _installed_sha, _loaded_stamp = sha, stamp
+    return True
+
+
+def _replace(src: Path, dst: Path) -> None:
+    os.replace(src, dst)
+
+
+def _check(table: Table) -> None:
+    """N183: each registry at least MIN_SHARE of the table in use's count."""
+    old = countries.current()
+    if old is None:
+        return
+    for registry in REGISTRIES:
+        before, now = old.counts.get(registry, 0), table.counts.get(registry, 0)
+        if now < before * MIN_SHARE:
+            raise Refused(f"the new file has {now} lines of {registry}, under {MIN_SHARE:.0%} of the "
+                          f"{before} of the table in use")
+
+
+def install_lines(lines, sha256: str | None) -> Table:
+    """Parse, check, write beside the old one, swap - then use (N183). Refused
+    (or ParseError, OSError) when it may not: the table in use stays."""
+    global _installed_sha, _loaded_stamp
+    table = parse(lines)
+    _check(table)
+    folder = data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    new = folder / (TABLE + ".new")
+    _save(table, sha256, new)
+    _replace(new, folder / TABLE)
+    stat = (folder / TABLE).stat()
+    countries.install(table)
+    _installed_sha, _loaded_stamp = sha256, (stat.st_mtime_ns, stat.st_size)
+    return table
+
+
+# --- the download -------------------------------------------------------------------------------------------
+def _why(exc: BaseException) -> str:
+    """What went wrong, for the operator."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code} {exc.reason}"
+    if isinstance(exc, urllib.error.URLError):
+        return f"{type(exc).__name__}: {exc.reason}"
+    return f"{type(exc).__name__}: {exc}"
+
+
+def _published_sha() -> str:
+    req = urllib.request.Request(SHA_URL, headers=_HEADERS, method="GET")
+    with _OPENER.open(req, timeout=TIMEOUT_S) as resp:
+        if resp.status != 200:
+            raise ValueError(f"HTTP {resp.status}")
+        body = resp.read(MAX_SHA_BYTES + 1)
+    found = _SHA.match(body.decode("ascii", "replace").strip()) if len(body) <= MAX_SHA_BYTES else None
+    if found is None:
+        raise ValueError("not a SHA-256")
+    return found.group(1).lower()
+
+
+def _download(path: Path) -> str:
+    """The file into `path`; its SHA-256. ValueError past MAX_BYTES,
+    TimeoutError past DEADLINE_S."""
+    deadline = _clock() + DEADLINE_S
+    digest, size = hashlib.sha256(), 0
+    req = urllib.request.Request(URL, headers=_HEADERS, method="GET")
+    with _OPENER.open(req, timeout=TIMEOUT_S) as resp, open(path, "wb") as out:
+        if resp.status != 200:
+            raise ValueError(f"HTTP {resp.status}")
+        while chunk := resp.read(CHUNK):
+            size += len(chunk)
+            if size > MAX_BYTES:
+                raise ValueError(f"larger than {MAX_BYTES >> 20} MB")
+            if _clock() > deadline:
+                raise TimeoutError(f"it took longer than {DEADLINE_S // 60} minutes")
+            digest.update(chunk)
+            out.write(chunk)
+    return digest.hexdigest()
+
+
+def refresh(now: datetime) -> bool:
+    """Steps 1-5 above; True when the table in use is the published one (or
+    the download is off), False when something failed - logged."""
+    if not downloading():
+        return True
+    try:
+        published = _published_sha()
+    except _UNREACHABLE as exc:
+        _failed("checksum", now, f"the published SHA-256 could not be fetched ({_why(exc)})")
+        return False
+    if published == _installed_sha:
+        _worked()
+        return True
+    folder = data_dir()
+    part = folder / PART
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            got = _download(part)
+        except _UNREACHABLE as exc:
+            _failed("download", now, f"the download failed ({_why(exc)})")
+            return False
+        if got != published:
+            _failed("sha256", now, "the download is not the published file (its SHA-256 differs)")
+            return False
+        try:
+            with open(part, "rb") as f:
+                table = install_lines(f, published)
+        except ParseError as exc:
+            _failed("parse", now, f"the new file could not be read ({exc})")
+            return False
+        except Refused as exc:
+            _failed("refused", now, str(exc))
+            return False
+        except OSError as exc:
+            _failed("write", now, f"the new table could not be saved ({_why(exc)})")
+            return False
+    finally:
+        part.unlink(missing_ok=True)
+    _worked()
+    log.info("country data: the registries' file of %s is in use (%d blocks)", table.date, len(table))
+    return True
+
+
+_next: datetime | None = None          # when the daily step is due again (None: at the first run)
+_running = threading.Lock()
+
+
+def due(now: datetime) -> bool:
+    return _next is None or now >= _next
+
+
+def daily(now: datetime) -> bool:
+    """The daily step: read what another writer saved (the import command, the
+    other app sharing the folder - and, at the first run, what this process
+    saved before it stopped), refresh, say the state (N184). Due again a day
+    later - RETRY later when the refresh failed."""
+    global _next
+    load()
+    done = refresh(now)
+    _say_state(now)
+    _next = now + (DAY if done else RETRY)
+    return done
+
+
+def _start_thread(target) -> None:
+    threading.Thread(target=target, name="country-data", daemon=True).start()
+
+
+def upkeep_step(now: datetime) -> bool:
+    """The upkeep's step, at every run: the saved table read when another
+    writer changed it (the import command, the other app); daily when it is
+    due - in a thread of its own while the download is on (a 55 MB download
+    must not hold the upkeep's other steps), here when it is off. False when
+    not due, or when the last one still runs."""
+    load()                                     # a table imported or saved meanwhile: in use within a run
+    if not due(now):
+        return False
+    if not downloading():
+        daily(now)
+        return True
+    if not _running.acquire(blocking=False):
+        return False
+
+    def run():
+        global _next
+        try:
+            daily(now)
+        except Exception:        # deliberate: a bug must not end silently - the log says why
+            log.exception("country data: the daily step failed")
+            _next = now + RETRY
+        finally:
+            _running.release()
+
+    _start_thread(run)
+    return True
+
+
+# --- the import command ------------------------------------------------------------------------------------
+_FILES = re.compile(r"(nro-delegated-stats|delegated-[a-z]+-extended)[^.]*\Z")
+
+
+def _files(paths: list[str]) -> list[Path]:
+    """The files of `paths` - a folder gives its registry files (not their
+    .md5 / .sha256 / .asc)."""
+    found = []
+    for name in paths:
+        path = Path(name)
+        if path.is_dir():
+            found += sorted(p for p in path.iterdir() if p.is_file() and _FILES.match(p.name))
+        else:
+            found.append(path)
+    return found
+
+
+def import_files(paths: list[str]) -> tuple[bool, str]:
+    """The operator's drop-in: the combined file or the five registries' own,
+    with the download's checks. (done, what to say)."""
+    files = _files(paths)
+    if not files:
+        return False, "no registry file found"
+    sha = None
+    try:
+        if len(files) == 1:
+            with open(files[0], "rb") as f:
+                sha = hashlib.file_digest(f, "sha256").hexdigest()
+    except OSError as exc:
+        return False, f"not imported: {_why(exc)}"
+    load()                                     # the table in use: what the 80 % check compares with
+
+    def lines():
+        for path in files:
+            with open(path, "rb") as f:
+                yield from f
+    try:
+        table = install_lines(lines(), sha)
+    except (ParseError, Refused) as exc:
+        return False, f"not imported: {exc} - the table in use stays"
+    except OSError as exc:
+        return False, f"not imported: {_why(exc)} - the table in use stays"
+    return True, (f"imported {', '.join(p.name for p in files)}: the registries' file of {table.date}, "
+                  f"{len(table)} blocks, in {data_dir()}")

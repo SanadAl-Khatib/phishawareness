@@ -1,0 +1,475 @@
+"""The registries' file, kept current (Phase 7b, step 2: N183, N184, N196,
+N197, N215) - the twin of the other app's app/tests/test_country_refresh.py.
+No test downloads anything: the opener (the outermost I/O) is replaced, as the
+password check's tests replace Have I Been Pwned's."""
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import subprocess
+import sys
+import urllib.error
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from app import countries
+from app.accounts import upkeep
+from app.config import settings
+from app.countries import __main__ as command
+from app.countries import refresh
+
+_PREFIX = ""                                   # this app's settings have none
+
+SAMPLE = Path(__file__).parent / "fixtures" / "delegated-sample.txt"
+BODY = SAMPLE.read_bytes()
+SHA = hashlib.sha256(BODY).hexdigest()
+LINES = BODY.count(b"\n")
+NEW = BODY.replace(b"|FR|ipv4|2.0.0.0|", b"|IT|ipv4|2.0.0.0|")      # the next day's file
+NOW = datetime(2026, 11, 12, 3, 0, tzinfo=timezone.utc)      # two days after the sample's date
+
+
+class _Response(io.BytesIO):
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+class _Opener:
+    """The registry's server: `answers` by address (bytes, or an exception)."""
+
+    def __init__(self):
+        self.answers: dict[str, object] = {}
+        self.asked: list[tuple[str, float]] = []
+
+    def open(self, req, timeout=None):
+        self.asked.append((req.full_url, timeout))
+        answer = self.answers[req.full_url]
+        if isinstance(answer, BaseException):
+            raise answer
+        return _Response(answer)
+
+    def publish(self, body: bytes, sha: str | None = None):
+        self.answers[refresh.URL] = body
+        sha = sha or hashlib.sha256(body).hexdigest()
+        self.answers[refresh.SHA_URL] = f"{sha}  nro-delegated-stats\n".encode()
+
+
+@pytest.fixture
+def server(monkeypatch, tmp_path):
+    """A clean state: the data folder empty, no table in use, the download on,
+    the registry's server faked; what the log says, kept."""
+    fake = _Opener()
+    monkeypatch.setattr(refresh, "_OPENER", fake)
+    monkeypatch.setattr(settings, "COUNTRY_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "1")
+    monkeypatch.setattr(countries, "_table", None)
+    monkeypatch.setattr(refresh, "_installed_sha", None)
+    monkeypatch.setattr(refresh, "_loaded_stamp", None)
+    monkeypatch.setattr(refresh, "_next", None)
+    refresh.clear()
+    said = []
+    for level in ("info", "warning", "error"):
+        monkeypatch.setattr(refresh.log, level, lambda msg, *a, _l=level, **kw: said.append((_l, msg % a)))
+    fake.said = said
+    fake.folder = tmp_path / "data"
+    yield fake
+    refresh.clear()
+
+
+def _warnings(server):
+    return [line for level, line in server.said if level == "warning"]
+
+
+def _shrunk(registry: str, keep: int) -> bytes:
+    """The sample with only `keep` of `registry`'s IPv4 / IPv6 lines."""
+    out, kept = [], 0
+    for line in BODY.decode().splitlines(keepends=True):
+        if line.startswith(registry + "|") and ("|ipv4|" in line or "|ipv6|" in line):
+            kept += 1
+            if kept > keep:
+                continue
+        out.append(line)
+    return "".join(out).encode()
+
+
+# --- a refresh ------------------------------------------------------------------------------------------
+def test_a_new_file_is_checked_saved_and_used(server):
+    server.publish(BODY)
+    assert refresh.refresh(NOW) is True
+    assert countries.country_of("2.1.2.0/24") == "FR"
+    assert [url for url, _ in server.asked] == [refresh.SHA_URL, refresh.URL]      # the checksum first
+    assert all(timeout == refresh.TIMEOUT_S for _, timeout in server.asked)
+    assert sorted(p.name for p in server.folder.iterdir()) == [refresh.TABLE]     # the download is deleted
+    assert refresh.data_date().isoformat() == "2026-11-10"
+
+
+def test_an_unchanged_checksum_downloads_nothing(server):
+    server.publish(BODY)
+    refresh.refresh(NOW)
+    server.asked.clear()
+    assert refresh.refresh(NOW + timedelta(days=1)) is True
+    assert [url for url, _ in server.asked] == [refresh.SHA_URL]
+
+
+def test_a_start_reads_the_saved_table_and_its_checksum(server, monkeypatch):
+    server.publish(BODY)
+    refresh.refresh(NOW)
+    monkeypatch.setattr(countries, "_table", None)          # a new process
+    monkeypatch.setattr(refresh, "_installed_sha", None)
+    monkeypatch.setattr(refresh, "_loaded_stamp", None)
+    assert refresh.load() is True and countries.country_of("24.48.1.0/24") == "CA"
+    server.asked.clear()
+    refresh.refresh(NOW)
+    assert [url for url, _ in server.asked] == [refresh.SHA_URL]
+
+
+def _first_good(server):
+    server.publish(BODY)
+    assert refresh.refresh(NOW)
+    return countries.current()
+
+
+@pytest.mark.parametrize("why, publish, words", [
+    ("a wrong checksum", lambda s: s.publish(NEW, sha="0" * 64), "the download is not the published file"),
+    ("a short file", lambda s: s.publish(NEW[: len(NEW) // 2], sha=hashlib.sha256(NEW).hexdigest()),
+     "the download is not the published file"),
+    ("a parse failure", lambda s: s.publish(BODY + b"arin|US|ipv4|8.0.0|256|20200101|assigned|x|e\n"),
+     f"the new file could not be read (line {LINES + 1}: not a valid ipv4 block)"),
+    ("a registry under 80 %", lambda s: s.publish(_shrunk("ripencc", 5)),
+     "the new file has 5 lines of ripencc, under 80% of the 7 of the table in use"),
+])
+def test_a_bad_new_file_keeps_the_old_table_with_a_warning(server, why, publish, words):
+    old = _first_good(server)
+    publish(server)
+    assert refresh.refresh(NOW + timedelta(days=1)) is False
+    assert countries.current() is old
+    [line] = [w for w in _warnings(server) if "country data:" in w]
+    assert words in line and "the table in use stays" in line
+    assert sorted(p.name for p in server.folder.iterdir()) == [refresh.TABLE]
+    assert refresh._read(server.folder / refresh.TABLE)[1] == SHA                   # the saved one too
+
+
+def test_eighty_percent_of_a_registry_is_enough(server):
+    _first_good(server)
+    server.publish(_shrunk("ripencc", 6))                     # 6 of 7 = 86 %
+    assert refresh.refresh(NOW) is True
+    assert countries.current().counts["ripencc"] == 6
+
+
+def test_the_first_file_has_nothing_to_be_compared_with(server):
+    server.publish(_shrunk("ripencc", 1))
+    assert refresh.refresh(NOW) is True
+
+
+def test_a_crash_between_the_write_and_the_swap_leaves_the_old_table(server, monkeypatch):
+    old = _first_good(server)
+    saved = (server.folder / refresh.TABLE).read_bytes()
+
+    def crash(src, dst):
+        raise OSError("the power went")
+    monkeypatch.setattr(refresh, "_replace", crash)
+    server.publish(NEW)
+    assert refresh.refresh(NOW) is False
+    assert countries.current() is old and countries.country_of("2.1.2.0/24") == "FR"
+    assert (server.folder / refresh.TABLE).read_bytes() == saved
+    [line] = _warnings(server)
+    assert "the new table could not be saved (OSError: the power went)" in line
+    monkeypatch.setattr(refresh, "_replace", os.replace)       # the next day it works
+    assert refresh.refresh(NOW + timedelta(days=1)) is True and countries.country_of("2.1.2.0/24") == "IT"
+
+
+@pytest.mark.parametrize("failure, words", [
+    (urllib.error.URLError("no route"), "the published SHA-256 could not be fetched (URLError: no route)"),
+    (urllib.error.HTTPError(refresh.SHA_URL, 404, "Not Found", {}, None),
+     "the published SHA-256 could not be fetched (HTTP 404 Not Found)"),
+    (TimeoutError("timed out"), "the published SHA-256 could not be fetched (TimeoutError: timed out)"),
+])
+def test_an_unreachable_server_is_said_once_a_day(server, failure, words):
+    server.answers[refresh.SHA_URL] = failure
+    assert refresh.refresh(NOW) is False
+    assert refresh.refresh(NOW + timedelta(hours=1)) is False                    # not said again
+    assert refresh.refresh(NOW + timedelta(days=1, minutes=1)) is False          # about a day later: again
+    first, again = _warnings(server)
+    assert words in first and "there is still no country data" in first
+    assert again.endswith("1 more such failures since the last such line")
+
+
+def test_once_a_download_works_the_next_failure_is_news_at_once(server):
+    server.answers[refresh.SHA_URL] = urllib.error.URLError("down")
+    refresh.refresh(NOW)
+    server.publish(BODY)
+    assert refresh.refresh(NOW + timedelta(minutes=5))
+    server.answers[refresh.SHA_URL] = urllib.error.URLError("down")
+    refresh.refresh(NOW + timedelta(minutes=10))
+    assert len([w for w in _warnings(server) if "could not be fetched" in w]) == 2
+
+
+def test_once_an_unchanged_checksum_is_read_the_next_failure_is_news_at_once(server):
+    _first_good(server)
+    server.answers[refresh.SHA_URL] = urllib.error.URLError("down")
+    refresh.refresh(NOW)
+    server.publish(BODY)
+    assert refresh.refresh(NOW + timedelta(minutes=5))                       # the same file: nothing fetched
+    server.answers[refresh.SHA_URL] = urllib.error.URLError("down")
+    refresh.refresh(NOW + timedelta(minutes=10))
+    assert len([w for w in _warnings(server) if "could not be fetched" in w]) == 2
+
+
+def test_the_download_failing_is_said(server):
+    server.publish(BODY)
+    server.answers[refresh.URL] = urllib.error.HTTPError(refresh.URL, 503, "Service Unavailable", {}, None)
+    assert refresh.refresh(NOW) is False
+    [line] = _warnings(server)
+    assert "the download failed (HTTP 503 Service Unavailable)" in line
+    assert list(server.folder.iterdir()) == []
+
+
+def test_a_file_past_the_size_cap_is_not_read(server, monkeypatch):
+    monkeypatch.setattr(refresh, "MAX_BYTES", len(BODY) - 1)
+    monkeypatch.setattr(refresh, "CHUNK", 100)
+    server.publish(BODY)
+    assert refresh.refresh(NOW) is False
+    assert "the download failed (ValueError: larger than" in _warnings(server)[0]
+    assert countries.current() is None and list(server.folder.iterdir()) == []
+
+
+def test_a_download_past_its_deadline_is_given_up(server, monkeypatch):
+    clock = iter([0, 0, refresh.DEADLINE_S + 1])
+    monkeypatch.setattr(refresh, "_clock", lambda: next(clock))
+    monkeypatch.setattr(refresh, "CHUNK", len(BODY) // 2 + 1)
+    server.publish(BODY)
+    assert refresh.refresh(NOW) is False
+    assert "the download failed (TimeoutError: it took longer than 15 minutes)" in _warnings(server)[0]
+
+
+def test_a_checksum_file_that_is_not_one_is_a_failure(server):
+    server.publish(BODY)
+    server.answers[refresh.SHA_URL] = b"<html>a captive portal</html>"
+    assert refresh.refresh(NOW) is False
+    assert "(ValueError: not a SHA-256)" in _warnings(server)[0]
+    assert [url for url, _ in server.asked] == [refresh.SHA_URL]
+
+
+def test_the_opener_refuses_redirects_and_checks_certificates():
+    handlers = refresh._OPENER.handlers
+    [https] = [h for h in handlers if type(h).__name__ == "HTTPSHandler"]
+    assert https._context.verify_mode.name == "CERT_REQUIRED" and https._context.check_hostname
+    [redirect] = [h for h in handlers if isinstance(h, refresh._NoRedirect)]
+    with pytest.raises(urllib.error.HTTPError, match="redirect refused"):
+        redirect.redirect_request(type("R", (), {"full_url": refresh.URL})(), None, 302, "Found", {},
+                                  "https://elsewhere.example/")
+    assert refresh.URL.startswith("https://") and refresh.MAX_BYTES >= 200 << 20
+
+
+# --- the switches ------------------------------------------------------------------------------------------
+def test_with_the_download_off_nothing_is_asked(server, monkeypatch):
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "0")
+    assert refresh.refresh(NOW) is True and server.asked == []
+
+
+@pytest.mark.parametrize("value, on", [("on", True), ("", True), ("off", False), ("OFF", False), ("0", False),
+                                       ("no", False), ("false", False), ("of", True)])
+def test_sign_in_countries_off_turns_the_feature_off_for_the_install(monkeypatch, value, on):
+    monkeypatch.setattr(settings, "SIGN_IN_COUNTRIES", value)
+    assert refresh.enabled() is on
+
+
+@pytest.mark.parametrize("value, on", [("1", True), ("", True), ("0", False), ("off", False), ("No", False)])
+def test_country_download(monkeypatch, value, on):
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", value)
+    assert refresh.downloading() is on
+
+
+def test_the_data_folder_is_the_setting(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "COUNTRY_DATA_DIR", str(tmp_path / "shared"))
+    assert refresh.data_dir() == tmp_path / "shared"
+
+
+def test_the_tests_never_download():
+    assert os.environ.get(_PREFIX + "COUNTRY_DOWNLOAD") == "0" and not refresh.downloading()
+
+
+def test_dev_loopback_country_gives_loopback_a_country(server, monkeypatch):
+    _first_good(server)
+    monkeypatch.setattr(settings, "DEV_LOOPBACK_COUNTRY", "fr")
+    assert countries.country_of("127.0.0.0/24") == "FR" and countries.country_of("::/48") == "FR"
+    assert countries.country_of("10.0.0.0/24") == countries.PRIVATE           # only loopback
+    monkeypatch.setattr(settings, "DEV_LOOPBACK_COUNTRY", "xx")                # not a country
+    assert countries.country_of("127.0.0.0/24") == countries.PRIVATE
+
+
+def test_dev_loopback_country_is_refused_in_production(server, monkeypatch):
+    monkeypatch.setattr(settings, "DEV_LOOPBACK_COUNTRY", "FR")
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(countries, "_dev_refused", False)
+    said = []
+    monkeypatch.setattr(countries.log, "error", lambda msg, *a: said.append(msg % a))
+    assert countries.country_of("127.0.0.0/24") == countries.PRIVATE
+    assert countries.country_of("127.0.0.0/24") == countries.PRIVATE
+    assert said == ["DEV_LOOPBACK_COUNTRY is set in production - it is not used"]
+
+
+# --- N184: the data's state --------------------------------------------------------------------------------
+def test_no_data_is_said_as_an_error_every_day(server, monkeypatch):
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "0")
+    assert refresh.has_data() is False and refresh.data_date() is None and refresh.is_old(NOW) is False
+    refresh.daily(NOW)
+    [(level, line)] = server.said
+    assert level == "error" and "there is none - the country check is skipped for every organisation" in line
+
+
+def test_data_older_than_seven_days_is_used_with_a_warning(server, monkeypatch):
+    _first_good(server)
+    server.said.clear()
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "0")
+    late = datetime(2026, 11, 17, 23, 59, tzinfo=timezone.utc)                # 7 days after the 10th
+    assert refresh.is_old(late) is False
+    refresh.daily(late)
+    assert server.said == []
+    later = datetime(2026, 11, 18, 0, 1, tzinfo=timezone.utc)
+    assert refresh.is_old(later) is True
+    refresh.daily(later)
+    assert server.said == [("warning", "country data: the registries' file is from 2026-11-10, older than 7 "
+                                       "days - still used")]
+    assert countries.country_of("2.1.2.0/24") == "FR"
+
+
+def test_the_daily_step_is_due_a_day_after_it_worked_an_hour_after_it_failed(server, monkeypatch):
+    monkeypatch.setattr(refresh, "_start_thread", lambda target: target())
+    server.publish(BODY)
+    assert refresh.due(NOW)
+    refresh.upkeep_step(NOW)
+    assert not refresh.due(NOW + timedelta(hours=23)) and refresh.due(NOW + timedelta(days=1))
+    server.answers[refresh.SHA_URL] = urllib.error.URLError("down")
+    refresh.upkeep_step(NOW + timedelta(days=1))
+    assert not refresh.due(NOW + timedelta(days=1, minutes=59))
+    assert refresh.due(NOW + timedelta(days=1, hours=1))
+
+
+def test_the_daily_step_reads_a_table_another_writer_saved(server, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "0")
+    other = tmp_path / "other.txt"
+    other.write_bytes(BODY)
+    assert command.main(["import", str(other)]) == 0                         # in this process, but as if not:
+    countries.install(None)
+    refresh._installed_sha = refresh._loaded_stamp = None
+    refresh.daily(NOW)
+    assert countries.country_of("2.1.2.0/24") == "FR"
+
+
+def test_with_the_download_on_the_step_runs_in_a_thread_of_its_own(server, monkeypatch):
+    ran = []
+    monkeypatch.setattr(refresh, "daily", lambda now: ran.append(now) or True)
+    started = []
+
+    class _Thread:
+        def __init__(self, target, name, daemon):
+            started.append((name, daemon))
+            self.target = target
+
+        def start(self):
+            self.target()
+    monkeypatch.setattr(refresh.threading, "Thread", _Thread)
+    refresh.upkeep_step(NOW)
+    assert started == [("country-data", True)] and ran == [NOW]
+
+
+def test_with_the_download_off_the_step_runs_here(server, monkeypatch):
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "0")
+    monkeypatch.setattr(refresh.threading, "Thread", None)                    # no thread
+    refresh.upkeep_step(NOW)
+    assert not refresh.due(NOW + timedelta(hours=1))
+
+
+def test_every_upkeep_run_reads_a_table_imported_meanwhile(server, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "0")
+    refresh.upkeep_step(NOW)                                                  # done for today
+    path = tmp_path / "nro-delegated-stats"
+    path.write_bytes(BODY)
+    assert command.main(["import", str(path)]) == 0
+    countries.install(None)                                                   # as the running app saw it
+    refresh._loaded_stamp = None
+    assert refresh.upkeep_step(NOW + timedelta(minutes=5)) is False           # not due ...
+    assert countries.country_of("2.1.2.0/24") == "FR"                         # ... but read
+
+
+# --- the import command ------------------------------------------------------------------------------------
+def test_the_import_command_takes_the_combined_file(server, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "0")
+    path = tmp_path / "nro-delegated-stats"
+    path.write_bytes(BODY)
+    assert command.main(["import", str(path)]) == 0
+    assert "the registries' file of 20261110" in capsys.readouterr().out
+    assert countries.country_of("2.1.2.0/24") == "FR"
+    assert refresh._read(server.folder / refresh.TABLE)[1] == SHA     # its checksum: no download needed after
+
+
+def test_the_import_command_takes_a_folder_of_the_five_files(server, tmp_path, capsys):
+    folder = tmp_path / "drop"
+    folder.mkdir()
+    lines = BODY.decode().splitlines(keepends=True)
+    for registry in ("afrinic", "apnic", "arin", "lacnic", "ripencc"):
+        (folder / f"delegated-{registry}-extended-latest").write_text(
+            f"2|{registry}|20261109|9|19830101|20261109|+0000\n"
+            + "".join(line for line in lines if line.startswith(registry + "|")), encoding="ascii")
+        (folder / f"delegated-{registry}-extended-latest.md5").write_text("not a registry file\n")
+    assert command.main(["import", str(folder)]) == 0
+    assert "of 20261109" in capsys.readouterr().out
+    assert countries.country_of("2a00:1000::/48") == "NL"
+
+
+def test_the_import_command_keeps_the_table_on_a_bad_file(server, monkeypatch, tmp_path, capsys):
+    _first_good(server)
+    saved = (server.folder / refresh.TABLE).read_bytes()
+    monkeypatch.setattr(countries, "_table", None)          # the command is a process of its own
+    monkeypatch.setattr(refresh, "_installed_sha", None)
+    monkeypatch.setattr(refresh, "_loaded_stamp", None)
+    bad = tmp_path / "nro-delegated-stats"
+    bad.write_bytes(_shrunk("arin", 1))
+    assert command.main(["import", str(bad)]) == 1
+    assert ("not imported: the new file has 1 lines of arin, under 80% of the 5 of the table in use - the "
+            "table in use stays") in capsys.readouterr().out
+    assert (server.folder / refresh.TABLE).read_bytes() == saved
+
+
+def test_the_import_command_says_a_missing_file(server, tmp_path, capsys):
+    assert command.main(["import", str(tmp_path / "nro-delegated-stats")]) == 1
+    assert "not imported: FileNotFoundError" in capsys.readouterr().out
+
+
+def test_the_upkeep_runs_the_country_step(monkeypatch):
+    runs = []
+    monkeypatch.setattr(upkeep, "_step", lambda what, busy, run, now: runs.append(run))
+    upkeep.Job().run_once(NOW)
+    assert refresh.upkeep_step in runs
+
+
+@pytest.mark.parametrize("argv", [[], ["export"], ["import"]])
+def test_the_import_command_says_how_it_is_used(argv, capsys):
+    assert command.main(argv) == 2
+    assert "python -m app.countries import" in capsys.readouterr().err
+
+
+def test_the_import_command_runs_as_a_module(tmp_path):
+    path = tmp_path / "nro-delegated-stats"
+    path.write_bytes(BODY)
+    env = {**os.environ, _PREFIX + "COUNTRY_DATA_DIR": str(tmp_path / "data")}
+    done = subprocess.run([sys.executable, "-m", "app.countries", "import", str(path)], env=env, timeout=120,
+                          cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "data" / refresh.TABLE).is_file()
+
+
+def test_a_saved_table_that_cannot_be_read_is_not_used(server):
+    server.folder.mkdir()
+    (server.folder / refresh.TABLE).write_bytes(b'{"format": 1}\nnot arrays')
+    assert refresh.load() is False and countries.current() is None
+    [(level, line)] = server.said
+    assert level == "error" and "could not be read (ValueError) - it is not used" in line

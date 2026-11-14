@@ -26,6 +26,10 @@ from starting (the tests turn it off).
   first FIRST_DAILY after the start: each administrator who sees entries new
   on the "To review" list gets ONE email of how many (N20) - every entry, claimed
   by an UPDATE, in one summary only.
+* The country data (Phase 7b, app/countries/refresh.py), at every run: the
+  saved table read when another writer changed it; once a day - an hour later
+  after a failure - the registries' file checked and, when it changed,
+  downloaded in a thread of its own.
 * Their emails are sent here, in this thread, once the claim is committed - an
   email counts as told only once it is sent (N127): one the mail server
   refuses (or none set up) puts its claim back - a delayed email is due again
@@ -52,6 +56,7 @@ from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 
 from app.accounts import sign_in_watch, wrong_passwords
 from app.config import settings
+from app.countries import refresh as country_data
 from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
@@ -403,6 +408,8 @@ class Job:
                 self.cleaned = now
                 if any(done.values()):
                     log.info("upkeep: the 90-day cleanup deleted %s", done)
+        _step("the country data", "the country data waits for the next run - the database was busy (%s)",
+              country_data.upkeep_step, now)
         if now >= self._due(self.summarised, SUMMARY_EVERY):
             if _step("the administrators' summary", "the administrators' summary waits for the next run - "
                      "the database was busy (%s)", summarise, now) is not None:

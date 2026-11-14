@@ -15,16 +15,19 @@ country_of(network) answers for a network as sessions.ip_prefix gives it (the
   reserved block, or a region (EU, AP): outside (N182);
 - None when there is nothing to compare: no address at all (N34), or no data
   loaded yet (N184 - the callers ask the data's state first).
+DEV_LOOPBACK_COUNTRY gives loopback a country, outside production (N197).
+The data is kept current by refresh.py (step 2).
 """
 from __future__ import annotations
 
 import ipaddress
 
+from app.countries._here import log, settings
 from app.countries.delegated import ParseError, Table, parse
 from app.countries.names import NAMES, PRIVATE, UNKNOWN, name_of
 
-__all__ = ["NAMES", "PRIVATE", "UNKNOWN", "ParseError", "Table", "country_of", "current", "install",
-           "name_of", "parse"]
+__all__ = ["NAMES", "PRIVATE", "UNKNOWN", "ParseError", "Table", "country_of", "current",
+           "dev_loopback_country", "install", "name_of", "parse"]
 
 # exactly these count as inside (N182) - not ipaddress's is_private, which also
 # takes in documentation, benchmarking and other reserved ranges
@@ -36,7 +39,10 @@ INSIDE = tuple(ipaddress.ip_network(n) for n in (
     "100.64.0.0/10",                                     # carrier NAT
 ))
 
+LOOPBACK = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128"))
+
 _table: Table | None = None
+_dev_refused = False
 
 
 def current() -> Table | None:
@@ -49,6 +55,22 @@ def install(table: Table | None) -> None:
     or the new one, never half of either."""
     global _table
     _table = table
+
+
+def dev_loopback_country() -> str | None:
+    """DEV_LOOPBACK_COUNTRY (N197): the country a loopback address has, so the
+    browser check on one machine can see Alert and Block - a code of the names
+    table, else none; refused in production (said once)."""
+    global _dev_refused
+    code = settings.DEV_LOOPBACK_COUNTRY.strip().upper()
+    if not code:
+        return None
+    if settings.is_production():
+        if not _dev_refused:
+            _dev_refused = True
+            log.error("DEV_LOOPBACK_COUNTRY is set in production - it is not used")
+        return None
+    return code if code in NAMES else None
 
 
 def _network(network: str):
@@ -70,6 +92,10 @@ def country_of(network: str | None, table: Table | None = None) -> str | None:
     except ValueError:                             # not a network: no country is known for it
         return UNKNOWN
     if any(net.overlaps(inside) for inside in INSIDE):   # overlaps: ::/48, ip_prefix's of ::1, holds ::1
+        if any(net.overlaps(lo) for lo in LOOPBACK):
+            dev = dev_loopback_country()
+            if dev:
+                return dev
         return PRIVATE
     table = table if table is not None else _table
     if table is None:

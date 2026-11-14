@@ -85,6 +85,22 @@ class Settings:
     # run it (the tests).
     UPKEEP = os.getenv("PORTAL_UPKEEP", "1").strip().lower() not in ("0", "false", "no", "off")
 
+    # --- trusted countries (Phase 7b, app/countries) - the portal keeps its own
+    # copy: an employee's sign-in never waits for PhishAwareness. The regional
+    # registries' daily file of address blocks by country: the upkeep job
+    # fetches it once a day over HTTPS unless PORTAL_COUNTRY_DOWNLOAD is 0 /
+    # false / no / off (no internet: `python -m app.countries import <file or
+    # folder>` instead). Kept in PORTAL_COUNTRY_DATA_DIR (it may be the
+    # backend's COUNTRY_DATA_DIR on the same machine).
+    COUNTRY_DOWNLOAD = os.getenv("PORTAL_COUNTRY_DOWNLOAD", "1")
+    COUNTRY_DATA_DIR = (os.getenv("PORTAL_COUNTRY_DATA_DIR", "").strip()
+                        or str(Path(__file__).resolve().parents[1] / "country_data"))
+    # off: every organisation behaves as if its trusted countries were Off (N196)
+    SIGN_IN_COUNTRIES = os.getenv("PORTAL_SIGN_IN_COUNTRIES", "on")
+    # Development only: the country a loopback address has (e.g. FR), so the
+    # trusted-countries check can be tried on one machine; refused in production.
+    DEV_LOOPBACK_COUNTRY = os.getenv("PORTAL_DEV_LOOPBACK_COUNTRY", "")
+
     ENV = os.getenv("PORTAL_ENV", os.getenv("ENV", "development"))
     # Public URL of THIS portal (its single-page app). Account links in
     # emails (activation, password reset) always point here - never at an

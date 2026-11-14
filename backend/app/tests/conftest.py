@@ -18,6 +18,10 @@ os.environ.setdefault("PASSWORD_BREACH_CHECK", "local")
 # No upkeep thread cleaning up behind a test's back: test_upkeep.py runs the
 # job itself, with its own clock.
 os.environ["UPKEEP"] = "0"
+# Nor the registries' file (Phase 7b): test_country_refresh.py fakes its server;
+# the country data lives in a folder of the run's own, empty at the start.
+os.environ["COUNTRY_DOWNLOAD"] = "0"
+os.environ["COUNTRY_DATA_DIR"] = __import__("tempfile").mkdtemp(prefix="pa-country-data-")
 
 
 # --- fixtures for the account flows (Phase 5b-1) ----------------------------

@@ -33,6 +33,10 @@ the next step. A failed run is logged and the next one comes.
   (N127): one the mail server refuses (or none set up) puts its claim back,
   and the events are due again as long after as they have waited (5 minutes
   to an hour) - given up once a day old, an unfinished one still listed (N131).
+* The country data (Phase 7b, app/countries/refresh.py), at every run: the
+  saved table read when another writer changed it; once a day - an hour later
+  after a failure - the registries' file checked and, when it changed,
+  downloaded in a thread of its own.
 * The 90-day cleanup (cleanup), once every CLEANUP_EVERY - the first
   FIRST_CLEANUP after the start: the employees' sign-in events and devices
   older than KEEP, sessions of both kinds that ended more than KEEP ago (their
@@ -58,6 +62,7 @@ from app import pa_client as pa
 from app import sessions
 from app.accounts import sign_in_watch, wrong_passwords
 from app.config import settings
+from app.countries import refresh as country_data
 from app.crypto import CryptoError
 from app.db import SessionLocal
 from app.mail import mailer
@@ -447,6 +452,8 @@ class Job:
               "was busy (%s)", deliver, now)
         _step("the administrators' alerts", "the administrators' alerts wait for the next run - the database "
               "was busy (%s)", tell_administrators, now)
+        _step("the country data", "the country data waits for the next run - the database was busy (%s)",
+              country_data.upkeep_step, now)
         if now >= self._cleanup_due():
             done = _step("the 90-day cleanup", "the 90-day cleanup did not finish - the database was busy "
                          "(%s); the next run tries again", cleanup, now)

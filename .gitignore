@@ -9,6 +9,8 @@ venv/
 *.db.*
 # dev outbox: account email saved instead of sent (holds live links)
 mail_outbox/
+# the registries' country data, downloaded or imported (Phase 7b)
+country_data/
 .pytest_cache/
 .env
 

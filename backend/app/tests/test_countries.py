@@ -205,7 +205,7 @@ def test_the_portal_has_the_same_module_and_sample():
     here = Path(__file__).resolve().parents[1]
     portal = here.parents[1] / "portal" / "app"
     for rel in ("countries/__init__.py", "countries/delegated.py", "countries/names.py",
-                "tests/fixtures/delegated-sample.txt"):
+                "countries/refresh.py", "countries/__main__.py", "tests/fixtures/delegated-sample.txt"):
         assert (portal / rel).read_bytes() == (here / rel).read_bytes(), rel
 
 

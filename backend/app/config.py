@@ -155,6 +155,20 @@ class Settings:
     # else must not run it - the tests.
     UPKEEP: bool = os.getenv("UPKEEP", "1").lower() not in ("0", "false", "no")
 
+    # --- trusted countries (Phase 7b, app/countries) ---
+    # The regional registries' daily file of address blocks by country: the
+    # upkeep job fetches it once a day over HTTPS unless COUNTRY_DOWNLOAD is
+    # 0 / false / no / off (no internet: `python -m app.countries import
+    # <file or folder>` instead). Kept in COUNTRY_DATA_DIR (both apps may share one).
+    COUNTRY_DOWNLOAD: str = os.getenv("COUNTRY_DOWNLOAD", "1")
+    COUNTRY_DATA_DIR: str = (os.getenv("COUNTRY_DATA_DIR", "").strip()
+                             or str(Path(__file__).resolve().parents[1] / "country_data"))
+    # off: every organisation behaves as if its trusted countries were Off (N196)
+    SIGN_IN_COUNTRIES: str = os.getenv("SIGN_IN_COUNTRIES", "on")
+    # Development only: the country a loopback address has (e.g. FR), so the
+    # trusted-countries check can be tried on one machine; refused in production.
+    DEV_LOOPBACK_COUNTRY: str = os.getenv("DEV_LOOPBACK_COUNTRY", "")
+
     _DEV_SECRET = "dev-only-change-me"
     _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
     # Every key value published with PhishAwareness - both apps' defaults and
