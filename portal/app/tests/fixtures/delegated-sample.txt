@@ -1,0 +1,35 @@
+2|nro|20261110|31|19821213|20261110|+0000
+nro|*|asn|*|2|summary
+nro|*|ipv4|*|19|summary
+nro|*|ipv6|*|10|summary
+# A MADE-UP sample in the NRO's delegated-extended format, for the tests (Phase 7b).
+# Not real registrations: the blocks, codes and dates are invented.
+iana|ZZ|asn|0|1|20140311|reserved|ietf|iana
+iana|ZZ|ipv4|0.0.0.0|16777216|19810901|reserved|ietf|iana
+iana|ZZ|ipv6|::|8|19960801|reserved|ietf|iana
+arin|US|asn|1|1|20010920|assigned|a1|e-stats
+arin|US|ipv4|3.0.0.0|16777216|19880223|assigned|a2|e-stats
+arin|CA|ipv4|24.48.0.0|768|20000101|assigned|a3|e-stats
+arin|ZZ|ipv4|24.48.3.0|256|20261110|available|arin|e-stats
+arin|US|ipv4|24.48.4.0|256|20261110|reserved|arin|e-stats
+arin|US|ipv6|2600::|12|20040101|assigned|a4|e-stats
+ripencc|FR|ipv4|2.0.0.0|1048576|20100712|assigned|r1|e-stats
+ripencc|DE|ipv4|5.1.0.0|1280|20120101|assigned|r2|e-stats
+ripencc|DE|ipv4|5.1.5.0|256|20120102|assigned|r3|e-stats
+ripencc|AT|ipv4|5.1.6.0|256|20120103|assigned|r6|e-stats
+ripencc|EU|ipv4|5.2.0.0|256|20120101|assigned|r4|e-stats
+ripencc|NL|ipv6|2a00:1000::|32|20080101|assigned|r5|e-stats
+ripencc|ZZ|ipv6|2a00:2000::|32|20261110|available|ripencc|e-stats
+apnic|JP|ipv4|1.0.16.0|4096|20110412|allocated|p1|e-stats
+apnic|AP|ipv4|1.0.32.0|256|20110412|assigned|p2|e-stats
+apnic|AU|ipv6|2001:dc0::|32|20050101|assigned|p3|e-stats
+apnic|HK|ipv6|2001:7fa:0:1::|64|20020116|assigned|p4|e-stats
+apnic|ZZ|ipv6|2001:7fa::|64|20261110|reserved|apnic|e-stats
+apnic||ipv6|2001:de3::|48|20250703|assigned|p5|e-stats
+lacnic|BR|ipv4|177.0.0.0|768|20100101|assigned|l1|e-stats
+lacnic|ZZ|ipv4|177.0.3.0|256|20261110|reserved|lacnic|e-stats
+lacnic|AR|ipv6|2800:100::|32|20060101|assigned|l2|e-stats
+lacnic|US|asn|99999|1|20060101|assigned|l3|e-stats
+afrinic|ZA|ipv4|41.0.0.0|1536|20070101|assigned|f1|e-stats
+afrinic|ZZ|ipv4|41.0.6.0|256|20261110|available|afrinic|e-stats
+afrinic|KE|ipv6|2c0f:fe00::|32|20070101|assigned|f2|e-stats
