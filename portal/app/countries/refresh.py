@@ -62,7 +62,9 @@ RETRY = timedelta(hours=1)    # a refresh that failed is tried again this much l
 DAY = timedelta(days=1)
 FAILURE_LOG_EVERY = timedelta(days=1)
 TABLE = "countries.table"     # the saved table, in the data folder
-PART = "nro-delegated-stats.part"
+PART = "nro-delegated-stats.{pid}.part"   # the download being written - per process (N237)
+NEW = TABLE + ".{pid}.new"                # the new table being written - per process (N237)
+LEFTOVER = re.compile(r"(nro-delegated-stats|countries\.table)(\.\d+)?\.(part|new)\Z")
 FORMAT = 1
 _UNREACHABLE = (OSError, http.client.HTTPException, ValueError)
 _HEADERS = {"User-Agent": "PhishAwareness-country-data"}
@@ -174,8 +176,14 @@ def _save(table: Table, sha256: str | None, path: Path) -> None:
         os.fsync(f.fileno())
 
 
+_TYPECODES = {name: getattr(Table(), name).typecode for name in _ARRAYS}
+_FAMILIES = (("v4_first", "v4_last", "v4_code"), ("v6_first", "v6_last", "v6_code"))
+
+
 def _read(path: Path) -> tuple[Table, str | None]:
-    """The saved table and the SHA-256 of its file; ValueError when it is not one."""
+    """The saved table and the SHA-256 of its file; ValueError when it is not
+    one - a damaged head too (N238): each array of its own typecode, the three
+    arrays of a family of one length, every code an index into `codes`."""
     with open(path, "rb") as f:
         head = json.loads(f.readline())
         if head.get("format") != FORMAT or head.get("byteorder") != sys.byteorder:
@@ -183,11 +191,19 @@ def _read(path: Path) -> tuple[Table, str | None]:
         table = Table(codes=tuple(head["codes"]), counts=dict(head["counts"]), date=head["date"])
         for name in _ARRAYS:
             typecode, length = head["arrays"][name]
+            if typecode != _TYPECODES[name]:
+                raise ValueError(f"{name} is not of its typecode")
             data = array(typecode)
             data.fromfile(f, length)
             setattr(table, name, data)
         if f.read(1):
             raise ValueError("more than the table")
+    for family in _FAMILIES:
+        if len({len(getattr(table, name)) for name in family}) != 1:
+            raise ValueError(f"{family[0][:2]}'s arrays differ in length")
+        code = getattr(table, family[2])
+        if code and max(code) >= len(table.codes):
+            raise ValueError(f"{family[2]} names a code that is not in the table")
     return table, head.get("sha256")
 
 
@@ -220,6 +236,18 @@ def load() -> bool:
     return True
 
 
+def at_start() -> None:
+    """The app's start, before requests are served: the saved table into use
+    (N236) - a restart must not run without the country check until the first
+    upkeep run. Nothing here stops the start: a missing or broken saved table
+    leaves no table in use, with what load() says."""
+    try:
+        load()
+    except Exception:        # deliberate: the start goes on - the log says why
+        log.exception("country data: the saved table could not be read at the start - the next upkeep run "
+                      "tries again")
+
+
 def _replace(src: Path, dst: Path) -> None:
     os.replace(src, dst)
 
@@ -244,7 +272,7 @@ def install_lines(lines, sha256: str | None) -> Table:
     _check(table)
     folder = data_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    new = folder / (TABLE + ".new")
+    new = folder / NEW.format(pid=os.getpid())
     _save(table, sha256, new)
     _replace(new, folder / TABLE)
     stat = (folder / TABLE).stat()
@@ -309,7 +337,7 @@ def refresh(now: datetime) -> bool:
         _worked()
         return True
     folder = data_dir()
-    part = folder / PART
+    part = folder / PART.format(pid=os.getpid())
     try:
         folder.mkdir(parents=True, exist_ok=True)
         try:
@@ -343,6 +371,22 @@ _next: datetime | None = None          # when the daily step is due again (None:
 _running = threading.Lock()
 
 
+def _clear_leftovers(now: datetime) -> None:
+    """A download or a new table that a stopped process left in the folder
+    (N237): removed once it is older than a day - no live writer takes that
+    long (DEADLINE_S)."""
+    try:
+        found = [p for p in data_dir().iterdir() if LEFTOVER.match(p.name)]
+    except OSError:
+        return                                 # no folder yet: nothing left over
+    for path in found:
+        try:
+            if now.timestamp() - path.stat().st_mtime > DAY.total_seconds():
+                path.unlink()
+        except OSError:
+            pass                               # gone meanwhile, or held: the next day tries again
+
+
 def due(now: datetime) -> bool:
     return _next is None or now >= _next
 
@@ -354,6 +398,7 @@ def daily(now: datetime) -> bool:
     later - RETRY later when the refresh failed."""
     global _next
     load()
+    _clear_leftovers(now)
     done = refresh(now)
     _say_state(now)
     _next = now + (DAY if done else RETRY)

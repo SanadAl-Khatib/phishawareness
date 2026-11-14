@@ -28,6 +28,7 @@ from app.accounts.passwords import log_configuration as log_password_configurati
 from app.accounts.passwords import preload as preload_password_list
 from app.accounts.signup import wait_until_done as wait_for_sign_ups
 from app.config import settings
+from app.countries import refresh as country_data
 from app.crypto import ensure_secrets_encrypted
 from app.db import SessionLocal, init_db
 from app.logging_config import configure_logging
@@ -125,6 +126,9 @@ async def lifespan(app: FastAPI):
     task = None
     if settings.AUTO_SYNC_SECONDS and settings.AUTO_SYNC_SECONDS > 0:
         task = asyncio.create_task(_auto_sync_loop())
+    # the saved country table into use before requests are served (N236);
+    # a missing or broken one never stops the start
+    country_data.at_start()
     # the upkeep job (Phase 7a: delayed sign-in emails, the administrators'
     # alerts, the 90-day cleanup) - once the database is ready, in its own thread
     upkeep.start()

@@ -22,6 +22,7 @@ from app.countries import __main__ as command
 from app.countries import refresh
 
 _PREFIX = ""                                   # this app's settings have none
+_START_FIXTURES = ("fresh_db",)                # what this app's real start needs in the tests
 
 SAMPLE = Path(__file__).parent / "fixtures" / "delegated-sample.txt"
 BODY = SAMPLE.read_bytes()
@@ -471,5 +472,119 @@ def test_a_saved_table_that_cannot_be_read_is_not_used(server):
     server.folder.mkdir()
     (server.folder / refresh.TABLE).write_bytes(b'{"format": 1}\nnot arrays')
     assert refresh.load() is False and countries.current() is None
+    [(level, line)] = server.said
+    assert level == "error" and "could not be read (ValueError) - it is not used" in line
+
+
+# --- the review of steps 1-2 (step 3, item 0): the start, the temp files, a damaged saved table -----------
+@pytest.fixture
+def started(request, monkeypatch):
+    """The app's real start (its lifespan), with no upkeep run to read the
+    table for it."""
+    for name in _START_FIXTURES:
+        request.getfixturevalue(name)
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    monkeypatch.setattr(settings, "UPKEEP", False)
+    return lambda: TestClient(app)
+
+
+def _a_restart(monkeypatch):
+    monkeypatch.setattr(countries, "_table", None)
+    monkeypatch.setattr(refresh, "_installed_sha", None)
+    monkeypatch.setattr(refresh, "_loaded_stamp", None)
+
+
+def test_the_start_reads_the_saved_table_before_it_serves(server, started, monkeypatch):
+    server.publish(BODY)
+    refresh.refresh(NOW)
+    _a_restart(monkeypatch)
+    with started():
+        assert countries.country_of("2.1.2.0/24") == "FR"
+
+
+def test_a_broken_saved_table_does_not_stop_the_start(server, started, monkeypatch):
+    server.folder.mkdir()
+    (server.folder / refresh.TABLE).write_bytes(b'{"format": 1}\nnot arrays')
+    with started():
+        assert countries.current() is None
+    assert any(level == "error" and "could not be read" in line for level, line in server.said)
+
+
+def test_a_data_folder_that_cannot_be_read_does_not_stop_the_start(server, started, monkeypatch):
+    monkeypatch.setattr(settings, "COUNTRY_DATA_DIR", str(server.folder) + "\0")    # stat() raises ValueError
+    errors = []
+    monkeypatch.setattr(refresh.log, "exception", lambda msg, *a, **kw: errors.append(msg % a))
+    with started():
+        assert countries.current() is None
+    assert errors == ["country data: the saved table could not be read at the start - the next upkeep run "
+                      "tries again"]
+
+
+def test_the_download_and_the_new_table_are_named_by_the_process(server, monkeypatch):
+    pid, written = os.getpid(), []
+    real_download, real_save = refresh._download, refresh._save
+    monkeypatch.setattr(refresh, "_download", lambda path: written.append(path.name) or real_download(path))
+    monkeypatch.setattr(refresh, "_save",
+                        lambda table, sha, path: written.append(path.name) or real_save(table, sha, path))
+    server.publish(BODY)
+    assert refresh.refresh(NOW) is True
+    monkeypatch.setattr(refresh.os, "getpid", lambda: 4242)                  # another app, the same folder
+    server.publish(NEW)
+    assert refresh.refresh(NOW) is True
+    assert written == [f"nro-delegated-stats.{pid}.part", f"countries.table.{pid}.new",
+                       "nro-delegated-stats.4242.part", "countries.table.4242.new"]
+    assert sorted(p.name for p in server.folder.iterdir()) == [refresh.TABLE]
+
+
+def test_the_daily_step_removes_leftovers_older_than_a_day(server, monkeypatch):
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "0")
+    server.folder.mkdir()
+    ages = {"nro-delegated-stats.4242.part": 25, "countries.table.4242.new": 25,
+            "nro-delegated-stats.part": 25, "countries.table.new": 25,          # the names before N237
+            "nro-delegated-stats.4343.part": 23, "countries.table.4343.new": 23,   # a writer may still be on
+            "notes.txt": 25, "countries.table.bak": 25}                          # not ours
+    for name, hours in ages.items():
+        path = server.folder / name
+        path.write_bytes(b"x")
+        stamp = (NOW - timedelta(hours=hours)).timestamp()
+        os.utime(path, (stamp, stamp))
+    refresh.daily(NOW)
+    assert sorted(p.name for p in server.folder.iterdir()) == [
+        "countries.table.4343.new", "countries.table.bak", "notes.txt", "nro-delegated-stats.4343.part"]
+
+
+def _damaged(table, how):
+    """The table with one part of it damaged as `how` says."""
+    from array import array
+    if how == "a typecode":
+        table.v4_code = array("I", table.v4_code)
+    elif how == "a signed typecode":
+        table.v6_first = array("q", table.v6_first)
+    elif how == "an IPv4 array short":
+        table.v4_last = table.v4_last[:-1]
+    elif how == "an IPv6 array long":
+        table.v6_code = table.v6_code + array("H", [0])
+    elif how == "an IPv4 code past the codes":
+        table.v4_code[0] = len(table.codes)
+    elif how == "an IPv6 code past the codes":
+        table.v6_code[-1] = len(table.codes)
+    return table
+
+
+DAMAGES = ("a typecode", "a signed typecode", "an IPv4 array short", "an IPv6 array long",
+           "an IPv4 code past the codes", "an IPv6 code past the codes")
+
+
+@pytest.mark.parametrize("how", DAMAGES)
+def test_a_damaged_saved_table_is_refused_and_the_table_in_use_stays(server, how):
+    old = _first_good(server)
+    from app.countries.delegated import parse
+    bad = _damaged(parse(BODY.splitlines(keepends=True)), how)
+    refresh._save(bad, "0" * 64, server.folder / refresh.TABLE)
+    refresh._loaded_stamp = None                                              # as if another writer saved it
+    server.said.clear()
+    assert refresh.load() is True and countries.current() is old
     [(level, line)] = server.said
     assert level == "error" and "could not be read (ValueError) - it is not used" in line

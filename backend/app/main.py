@@ -39,6 +39,7 @@ from app.api.routes_setup import router as setup_router
 from app.api.security import SessionEnded, StepRefused, clear_pending_cookies
 from app.api.security_headers import SecurityHeadersMiddleware
 from app.config import settings
+from app.countries import refresh as country_data
 from app.integrations.beacon import router as beacon_router
 from app.integrations.gophish_webhook import router as gophish_router
 from app.logging_config import configure_logging, get_logger
@@ -82,6 +83,9 @@ async def lifespan(app: FastAPI):
     # console (app/accounts/setup.py); otherwise retire any leftover code
     from app.accounts.setup import on_startup as setup_on_startup
     setup_on_startup()
+    # the saved country table into use before requests are served (N236);
+    # a missing or broken one never stops the start
+    country_data.at_start()
     # the upkeep job (the 90-day cleanup of sign-in records) - after the
     # migration, in its own thread
     upkeep.start()
