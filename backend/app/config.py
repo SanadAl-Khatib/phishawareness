@@ -168,6 +168,13 @@ class Settings:
     # Development only: the country a loopback address has (e.g. FR), so the
     # trusted-countries check can be tried on one machine; refused in production.
     DEV_LOOPBACK_COUNTRY: str = os.getenv("DEV_LOOPBACK_COUNTRY", "")
+    # The second source (N201-N203): an outside lookup service, asked only for
+    # organisations that tick it. COUNTRY_LOOKUP = the provider's name, empty =
+    # off (the default); COUNTRY_LOOKUP_KEY = its key - a secret, never logged
+    # or shown; COUNTRY_LOOKUP_DAILY_MAX = at most this many questions a day.
+    COUNTRY_LOOKUP: str = os.getenv("COUNTRY_LOOKUP", "").strip().lower()
+    COUNTRY_LOOKUP_KEY: str = os.getenv("COUNTRY_LOOKUP_KEY", "").strip()
+    COUNTRY_LOOKUP_DAILY_MAX: int = int(os.getenv("COUNTRY_LOOKUP_DAILY_MAX", "") or "1000")
 
     _DEV_SECRET = "dev-only-change-me"
     _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="

@@ -12,7 +12,7 @@ import unicodedata
 from datetime import datetime
 from typing import Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.accounts.service_tokens import SCOPES as SERVICE_TOKEN_SCOPES
 from app.db.maintenance import normalise_email
@@ -422,6 +422,91 @@ class ScoringSettingsOut(BaseModel):
     default_aggregation: str
     default_blend_alpha: float
     options: list[str] = ["average", "peak", "blend"]
+
+
+# --- trusted countries (Phase 7b, N185-N187) ------------------------------------
+class CountryOut(BaseModel):
+    code: str                                 # ISO 3166-1 alpha-2
+    name: str                                 # "France (FR)" (countries.name_of)
+
+
+class YourAddressOut(BaseModel):
+    """The caller's own network now, by the registries' table: `country` a
+    code, "private" or "unknown" (outside) - None when the request has no
+    address, or there is no country data and the network is not private."""
+    country: Optional[str] = None
+    name: Optional[str] = None                # "Jordan (JO)", "a private network", "an unknown country"
+
+
+class CountryDataOut(BaseModel):
+    """The registries' table (N184): none - Alert and Block cannot be saved."""
+    has_data: bool
+    date: Optional[str] = None                # the file's date, YYYY-MM-DD
+    is_old: bool                              # more than 7 days old: still used
+
+
+class SignInCountriesOut(BaseModel):
+    """An organisation's trusted countries as saved (no row: Off), and what
+    the setting page says around them."""
+    tenant_id: str
+    mode: Literal["off", "alert", "block"]
+    countries: list[CountryOut]
+    time_zone: Optional[str] = None
+    second_source: bool
+    updated_at: Optional[datetime] = None
+    updated_by: Optional[str] = None
+    your_address: YourAddressOut
+    data: CountryDataOut
+    install_off: bool                         # SIGN_IN_COUNTRIES=off: every organisation is Off (N196)
+    lookup_service: bool                      # COUNTRY_LOOKUP is set on this server (N209's tick box)
+
+
+class SignInCountriesIn(BaseModel):
+    """The whole setting, and the saver's own authenticator code (a step-up).
+    Off: no countries. Alert / Block: 1 to 30 codes of the names table, no
+    repeats, and a time zone zoneinfo knows."""
+    mode: Literal["off", "alert", "block"]
+    countries: list[str] = Field(default_factory=list, max_length=30)
+    time_zone: Optional[str] = Field(default=None, max_length=64)
+    second_source: bool = False
+    code: str = Field(min_length=1, max_length=64)
+
+    @field_validator("countries")
+    @classmethod
+    def _codes(cls, v: list[str]) -> list[str]:
+        from app.countries import NAMES
+        unknown = [c for c in v if c not in NAMES]
+        if unknown:
+            raise ValueError(f"not a country code: {', '.join(c[:8] for c in unknown[:5])}")
+        if len(set(v)) != len(v):
+            raise ValueError("a country is listed twice")
+        return v
+
+    @field_validator("time_zone")
+    @classmethod
+    def _zone(cls, v: Optional[str]) -> Optional[str]:
+        from app.accounts.trusted_countries import is_time_zone
+        if v is not None and not is_time_zone(v):
+            raise ValueError("not a time zone this server knows (an IANA name such as Europe/Paris)")
+        return v
+
+    @model_validator(mode="after")
+    def _whole(self) -> "SignInCountriesIn":
+        if self.mode == "off":
+            if self.countries:
+                raise ValueError("Off takes no countries")
+        else:
+            if not self.countries:
+                raise ValueError("Alert and Block need at least one country")
+            if self.time_zone is None:
+                raise ValueError("Alert and Block need a time zone")
+        return self
+
+
+class SignInCountriesRefusedOut(BaseModel):
+    """409: nothing was saved, and the code was not used."""
+    detail: str
+    code: Literal["no_country_data", "own_network_outside", "no_lookup_service"]
 
 
 class ScoringSettingsUpdate(BaseModel):

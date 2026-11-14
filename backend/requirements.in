@@ -16,3 +16,4 @@ alembic
 ldap3
 cryptography
 segno
+tzdata             # the time-zone database zoneinfo needs on Windows (Phase 7b: an organisation's day ends at its midnight)

@@ -22,6 +22,9 @@ os.environ["UPKEEP"] = "0"
 # the country data lives in a folder of the run's own, empty at the start.
 os.environ["COUNTRY_DOWNLOAD"] = "0"
 os.environ["COUNTRY_DATA_DIR"] = __import__("tempfile").mkdtemp(prefix="pa-country-data-")
+# Nor a country lookup service (N202): off; a test that needs one sets it on the settings.
+os.environ["COUNTRY_LOOKUP"] = ""
+os.environ["COUNTRY_LOOKUP_KEY"] = ""
 
 
 # --- fixtures for the account flows (Phase 5b-1) ----------------------------

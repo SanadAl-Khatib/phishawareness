@@ -223,6 +223,27 @@ def employee_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] =
     return Mail(to=to, subject=f"PhishAwareness security alert: {head}", body=body, kind="notice")
 
 
+def sign_in_countries_changed(to: str, *, org_name: str, by: str, before: str, now: str) -> Mail:
+    """An organisation's trusted countries were changed (Phase 7b, N186): its
+    other administrators and the super administrator hear who changed them,
+    from what to what - so nobody turns the check off quietly. `before` /
+    `now`: the setting in words (accounts/trusted_countries.describe). No link."""
+    org = _value(org_name, 80) or "your organisation"
+    who = _value(by, 200)
+    body = (
+        f"{who} changed the trusted sign-in countries of {org}.\n\n"
+        f"Before: {_value(before, 2000)}\n"
+        f"Now: {_value(now, 2000)}\n\n"
+        "If you did not expect this change, ask the person who made it. To see the setting, open "
+        "PhishAwareness yourself - type its address or use your own bookmark, not a link in an "
+        "email.\n\n"
+        "This notice has no links on purpose: PhishAwareness never puts links in security "
+        "notices, so a message like this one that asks you to click something is not "
+        "from us.\n\n" + FOOTER)
+    return Mail(to=to, subject=f"PhishAwareness: the trusted sign-in countries of {org} were changed",
+                body=body, kind="notice")
+
+
 def _lines(facts: Iterable[tuple[str, str]]) -> str:
     """(label, value) facts as one "Label: value" line each, then a blank line."""
     lines = [f"{_value(label, 40)}: {_value(value, 200)}" for label, value in facts]

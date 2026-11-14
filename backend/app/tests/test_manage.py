@@ -409,6 +409,9 @@ _MANAGE_ROUTES = {
     ("GET", "/service-tokens"): ("list_service_tokens", "200"),
     ("POST", "/service-tokens"): ("make_service_token", "201"),
     ("DELETE", "/service-tokens/{token_id}"): ("revoke_service_token", "200"),
+    # the organisation's trusted countries (Phase 7b)
+    ("GET", "/sign-in-countries"): ("get_sign_in_countries", "200"),
+    ("PUT", "/sign-in-countries"): ("set_sign_in_countries", "200"),
 }
 
 
