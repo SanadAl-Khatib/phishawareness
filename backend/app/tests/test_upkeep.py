@@ -71,7 +71,8 @@ def test_events_and_devices_older_than_90_days_go(user):
             s.add(m.Device(user_id=user["id"], app=m.SessionApp.console, cookie_hash=tag * 64,
                            first_seen_at=OLD, last_seen_at=at))
         s.commit()
-    assert upkeep.cleanup(NOW) == {"events": 1, "devices": 1, "sessions": 0, "links": 0}
+    assert upkeep.cleanup(NOW) == {"events": 1, "devices": 1, "sessions": 0, "links": 0, "allowances": 0,
+                                   "networks": 0}
     with base.SessionLocal() as s:
         assert [e.ip_prefix for e in s.query(m.SignInEvent)] == ["b"]
         assert [d.cookie_hash[0] for d in s.query(m.Device)] == ["b"]     # seen recently: kept

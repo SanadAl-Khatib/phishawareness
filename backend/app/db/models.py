@@ -30,6 +30,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy import false as sa_false
 from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -629,6 +630,8 @@ class Device(Base):
     ip_prefix: Mapped[str | None] = mapped_column(String(50))
     first_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
     last_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    # a right code on a network inside a trusted country: trusted until the end of that day (Phase 7b, N188)
+    trusted_until: Mapped[datetime | None] = mapped_column(TZDateTime())
 
 
 class SignInEventKind(str, enum.Enum):
@@ -712,6 +715,77 @@ class SessionNetwork(Base):
     first_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
     confirmed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
     misses: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
+# --- trusted countries (Phase 7b) ------------------------------------------
+class CountryMode(str, enum.Enum):
+    off = "off"
+    alert = "alert"      # a sign-in from outside completes, and is told (N189)
+    block = "block"      # ... waits for an administrator's "Allow until" (N190)
+
+
+class AllowanceScope(str, enum.Enum):
+    listed = "listed"    # the countries listed with it (N212: "these countries only" or "chosen countries")
+    any = "any"          # all countries
+
+
+class SignInCountries(Base):
+    """An organisation's trusted countries (Phase 7b, N185/N209): no row =
+    Off. `countries`: ISO 3166-1 alpha-2 codes; `time_zone`: an IANA name
+    (the end of the day for N188); `second_source`: also ask the lookup
+    service (N201). Who saved it last, and when."""
+    __tablename__ = "sign_in_countries"
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    mode: Mapped[CountryMode] = mapped_column(
+        Enum(CountryMode, native_enum=False, length=10), nullable=False)
+    countries: Mapped[list] = mapped_column(JSON, nullable=False)
+    time_zone: Mapped[str | None] = mapped_column(String(64))
+    second_source: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
+                                                server_default=sa_false())
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    updated_by: Mapped[str | None] = mapped_column(String(200))     # actor, like AuditLog.actor
+
+
+SIGN_IN_ALLOWANCE_ACTIVE = "removed_at IS NULL"
+
+
+class SignInAllowance(Base):
+    """"Allow until <date>" (Phase 7b, N191/N212): a person may sign in from
+    outside the trusted countries - the `countries` listed, or any - until
+    `until`, unless removed first. `event_id`: the "To review" entry it was
+    given on; the 90-day cleanup of events may delete that first (SET NULL)."""
+    __tablename__ = "sign_in_allowances"
+    __table_args__ = (
+        Index("ix_sign_in_allowances_active", "user_id", "until",                # a person's active ones
+              sqlite_where=text(SIGN_IN_ALLOWANCE_ACTIVE), postgresql_where=text(SIGN_IN_ALLOWANCE_ACTIVE)),
+        Index("ix_sign_in_allowances_event_id", "event_id"),                    # the entry's own, SET NULL
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    scope: Mapped[AllowanceScope] = mapped_column(
+        Enum(AllowanceScope, native_enum=False, length=10), nullable=False)
+    countries: Mapped[list | None] = mapped_column(JSON)
+    until: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+    granted_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    removed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    removed_by: Mapped[str | None] = mapped_column(String(200))
+    event_id: Mapped[str | None] = mapped_column(ForeignKey("sign_in_events.id", ondelete="SET NULL"))
+
+
+class NetworkCountry(Base):
+    """What the lookup service answered for a network (/24, /48), remembered
+    for a day (Phase 7b, N204): `country` NULL = it had none."""
+    __tablename__ = "network_countries"
+    __table_args__ = (
+        Index("ix_network_countries_answered_at", "answered_at"),             # the 7-day cleanup
+    )
+    network: Mapped[str] = mapped_column(String(50), primary_key=True)
+    country: Mapped[str | None] = mapped_column(String(2))
+    flag: Mapped[str | None] = mapped_column(String(20))
+    answered_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
 
 
 # --- audit log (guardrail) ----------------------------------------------

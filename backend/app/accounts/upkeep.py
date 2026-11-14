@@ -6,7 +6,9 @@ from starting (the tests turn it off).
 * The 90-day cleanup (cleanup), once every CLEANUP_EVERY - the first
   FIRST_DAILY after the start: sign-in events and devices older than KEEP,
   sessions that ended more than KEEP ago with their networks, account links
-  used, revoked or expired more than KEEP ago. Nothing else - never the audit
+  used, revoked or expired more than KEEP ago; allowances (Phase 7b) that
+  ended - removed or run out - more than KEEP ago, and the lookup's remembered
+  answers older than NETWORK_KEEP. Nothing else - never the audit
   log, the two-step tables or any other record. In batches of BATCH rows,
   each its own short transaction; a busy database ("database is locked") is
   logged and the next run tries again: the cleanup counts as done only when
@@ -66,6 +68,7 @@ from app.timeutil import as_utc
 log = get_logger(__name__)
 
 KEEP = timedelta(days=90)
+NETWORK_KEEP = timedelta(days=7)         # the lookup service's remembered answers (Phase 7b, N204)
 BATCH = 500
 EVERY = timedelta(minutes=5)
 CLEANUP_EVERY = timedelta(days=1)
@@ -79,16 +82,28 @@ def _now() -> datetime:
 
 
 # --- the 90-day cleanup --------------------------------------------------------------
-def _old(cutoff: datetime):
+def _old(now: datetime):
     """What the cleanup deletes: (name, model, which rows)."""
     e, d, s, link = m.SignInEvent, m.Device, m.AuthSession, m.AccountLink
+    a, n = m.SignInAllowance, m.NetworkCountry
+    cutoff = now - KEEP
     return (
         ("events", e, e.created_at < cutoff),
         ("devices", d, d.last_seen_at < cutoff),
         # revoked then - or never revoked and run out by then (expires_at is never before its end)
         ("sessions", s, or_(s.revoked_at < cutoff, and_(s.revoked_at.is_(None), s.expires_at < cutoff))),
         ("links", link, or_(link.expires_at < cutoff, link.used_at < cutoff, link.revoked_at < cutoff)),
+        # Phase 7b: an allowance 90 days after it ended - removed, or run out (N198)
+        ("allowances", a, or_(a.removed_at < cutoff, a.until < cutoff)),
+        # ... the lookup's remembered answers after 7 days (N204)
+        ("networks", n, n.answered_at < now - NETWORK_KEEP),
     )
+
+
+def _key(model):
+    """The column a batch is picked by: the table's primary key."""
+    [column] = model.__table__.primary_key.columns
+    return getattr(model, column.key)
 
 
 def _delete_batch(model, ids: list[str], old) -> int:
@@ -98,20 +113,21 @@ def _delete_batch(model, ids: list[str], old) -> int:
     with base.SessionLocal() as db:
         if model is m.AuthSession:      # a session that ended cannot become recent again
             db.execute(delete(m.SessionNetwork).where(m.SessionNetwork.session_id.in_(ids)))
-        gone = db.execute(delete(model).where(model.id.in_(ids), old)).rowcount
+        gone = db.execute(delete(model).where(_key(model).in_(ids), old)).rowcount
         db.commit()
     return gone
 
 
 def cleanup(now: datetime) -> dict[str, int]:
-    """Delete what is older than KEEP at `now`; how many rows of each kind.
-    OperationalError when the database is busy - the caller tries again."""
+    """Delete what is older than KEEP at `now` (the lookup's answers: older
+    than NETWORK_KEEP); how many rows of each kind. OperationalError when the
+    database is busy - the caller tries again."""
     done = {}
-    for name, model, old in _old(now - KEEP):
+    for name, model, old in _old(now):
         done[name] = 0
         while True:
             with base.SessionLocal() as db:
-                ids = list(db.execute(select(model.id).where(old).limit(BATCH)).scalars())
+                ids = list(db.execute(select(_key(model)).where(old).limit(BATCH)).scalars())
             if ids:
                 done[name] += _delete_batch(model, ids, old)
             if len(ids) < BATCH:
