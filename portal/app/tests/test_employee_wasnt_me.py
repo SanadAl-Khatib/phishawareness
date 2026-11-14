@@ -113,6 +113,9 @@ def test_the_employee_is_told_and_gets_a_one_hour_reset_link(ann):
     assert HEADLINE in _told()
     [notice] = [x["body"] for x in _mails() if x["subject"].endswith(HEADLINE)]
     assert "administrators are told\n" in notice and "authenticator app" in notice and "http" not in notice
+    # Gate 2 J2 (N178): the closing names the portal's Security page
+    assert ("If it was not, open the Awareness Portal yourself - type its address or use your own bookmark, "
+            "not a link in an email - go to its Security page, and tell your administrator.\n\n") in notice
 
 
 def test_the_reset_email_says_the_old_password_no_longer_works(ann):

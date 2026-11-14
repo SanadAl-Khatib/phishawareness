@@ -174,7 +174,7 @@ def security_notice(to: str, *, headline: str,
         f"{head}\n\n" + "".join(f"{line}\n" for line in lines) + ("\n" if lines else "") +
         "If this was you, there is nothing to do. If it was not, open the Awareness Portal "
         "yourself - type its address or use your own bookmark, not a link in an email - "
-        "and tell your administrator.\n\n"
+        "go to its Security page, and tell your administrator.\n\n"
         "This notice has no links on purpose: the portal never puts links in security "
         "notices, so a message like this one that asks you to click something is not "
         "from us.\n\n" + FOOTER)

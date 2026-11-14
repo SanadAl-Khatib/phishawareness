@@ -49,6 +49,10 @@ NEW_NETWORK = "Your account was signed in from a new network"
 COPIED = "Your account was signed in with a device cookie copied from another browser"
 TRIES = "Your password was typed, then too many wrong codes"
 LOCKED = "Code checks for your account are locked after too many wrong codes"
+# every employee notice's closing names the portal's Security page (Gate 2 J2, N178)
+CLOSING = ("If this was you, there is nothing to do. If it was not, open the Awareness Portal yourself - "
+           "type its address or use your own bookmark, not a link in an email - go to its Security page, "
+           "and tell your administrator.\n\n")
 
 
 @pytest.fixture(autouse=True)
@@ -177,6 +181,7 @@ def test_a_new_browser_is_a_new_device_and_the_employee_is_told(ann):
     body = _mail(NEW_DEVICE)
     assert "Browser: Chrome on Windows" in body and f"Network: {_defanged(HOME_NET)}" in body
     assert "New network" not in body and "http" not in body       # no link, ever
+    assert CLOSING in body                                        # Gate 2 J2 (N178)
     [event] = _events(ann)
     assert (event.kind, event.ua_family, event.ip_prefix) == ("new_device", "Chrome on Windows", HOME_NET)
     assert event.notified_at is not None and event.listed_at is None and event.admins_after is None
