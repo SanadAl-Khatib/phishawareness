@@ -134,10 +134,15 @@ def password_reset(to: str, *, link: str, expires_hours: int, set_aside: bool = 
     wasn't me" - the RESET_BY_OWNER marker): ignored, this email would leave the
     account locked out, so it must not say the password stays (7a browser check
     D1, N120). `reason` (_RESET_REASONS): what led to it - the opening says so
-    (G2-F 4). Everything else is the same."""
-    closing = ("Your old password no longer works. Use the link above to choose a new one."
-               if set_aside else
-               "If you did not ask for this, ignore this email: your password stays as it is.")
+    (G2-F 4); with the password still working, an administrator's reset does not
+    tell the owner they asked (Gate 2 J1, N177). Everything else is the same."""
+    if set_aside:
+        closing = "Your old password no longer works. Use the link above to choose a new one."
+    elif reason == "admin":
+        closing = ("If you did not expect this, you can ignore this email: your password stays as "
+                   "it is. Ask your administrator if you are unsure.")
+    else:
+        closing = "If you did not ask for this, ignore this email: your password stays as it is."
     body = (
         "Hello,\n\n"
         f"{_RESET_REASONS[reason]}\n\n"
