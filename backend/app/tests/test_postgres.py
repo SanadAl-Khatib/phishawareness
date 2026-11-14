@@ -594,6 +594,96 @@ def test_two_employee_alerts_at_once_send_one_on_postgres(monkeypatch, dev_mail)
     assert alerts_at_once(tid, monkeypatch) == ["sent", "throttled"]
 
 
+def test_the_lookups_counts_and_answers_hold_when_many_race_on_postgres(monkeypatch):
+    """Phase 7b, step 3b: on Postgres an UPDATE of a row that is not there yet
+    locks nothing, so the day's first questions, its first refusals and a
+    network's first answers race to INSERT - the losers update instead (the
+    IntegrityError paths of lookup._reserve, _not_asked and _remember). The
+    cap holds, every count is kept, and nothing is said."""
+    import threading
+    from datetime import date, datetime, timezone
+
+    from sqlalchemy import delete
+
+    from app.countries import lookup
+    day, net, n = date(2031, 1, 2), "81.2.99.0/24", 12
+    at = datetime(2031, 1, 2, 9, tzinfo=timezone.utc)
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_DAILY_MAX", 5)
+    said = []
+    monkeypatch.setattr(lookup, "_failed", lambda kind, *a, **kw: said.append(kind))
+    with base.SessionLocal() as s:
+        s.execute(delete(m.CountryLookupDay).where(m.CountryLookupDay.day == day))
+        s.execute(delete(m.NetworkCountry).where(m.NetworkCountry.network == net))
+        s.commit()
+    start, taken, errors = threading.Barrier(n), [], []
+
+    def one(i):
+        try:
+            start.wait(10)
+            taken.append(lookup._reserve(day))
+            lookup._not_asked(day)
+            lookup._remember(net, "FR" if i % 2 else lookup.NO_COUNTRY, at)
+        except Exception as exc:        # deliberate: the test's own report of a thread's failure
+            errors.append(repr(exc))
+    workers = [threading.Thread(target=one, args=(i,)) for i in range(n)]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join(60)
+    assert errors == [] and said == []
+    assert taken.count(True) == 5
+    with base.SessionLocal() as s:
+        row = s.get(m.CountryLookupDay, day)
+        assert (row.asked, row.not_asked) == (5, n)
+        assert s.get(m.NetworkCountry, net).country in ("FR", None)
+
+
+@pytest.mark.parametrize("case", ["question", "refusal", "answer"])
+def test_the_lookups_first_row_of_a_day_or_a_network_is_won_by_another_on_postgres(monkeypatch, case):
+    """The race above, made certain: another session holds an uncommitted
+    INSERT of the same row, the lookup's UPDATE finds nothing and its INSERT
+    waits on that row; once the other commits, the INSERT fails - and the
+    lookup adds to the other's row (lookup._reserve, _not_asked, _remember)."""
+    import threading
+    import time
+    from datetime import date, datetime, timezone
+
+    from sqlalchemy import delete, insert, select
+
+    from app.countries import lookup
+    day, net = date(2031, 1, 3), "81.2.98.0/24"
+    at = datetime(2031, 1, 3, 9, tzinfo=timezone.utc)
+    said, got = [], []
+    monkeypatch.setattr(lookup, "_failed", lambda kind, *a, **kw: said.append(kind))
+    d, n = m.CountryLookupDay.__table__, m.NetworkCountry.__table__
+    with base.engine.begin() as c:
+        c.execute(delete(d).where(d.c.day == day))
+        c.execute(delete(n).where(n.c.network == net))
+    held, call = {
+        "question": (insert(d).values(day=day, asked=2, not_asked=0),
+                     lambda: got.append(lookup._reserve(day))),
+        "refusal": (insert(d).values(day=day, asked=2, not_asked=3), lambda: lookup._not_asked(day)),
+        "answer": (insert(n).values(network=net, country="JO", answered_at=at),
+                   lambda: lookup._remember(net, "FR", at)),
+    }[case]
+    with base.engine.connect() as other:
+        tx = other.begin()
+        other.execute(held)
+        worker = threading.Thread(target=call)
+        worker.start()
+        time.sleep(1)                              # the lookup's INSERT now waits on the held row
+        tx.commit()
+    worker.join(30)
+    assert said == []
+    with base.engine.connect() as c:
+        if case == "answer":
+            assert c.execute(select(n.c.country).where(n.c.network == net)).scalar() == "FR"
+        else:
+            row = c.execute(select(d.c.asked, d.c.not_asked).where(d.c.day == day)).one()
+            assert tuple(row) == ((3, 0) if case == "question" else (2, 4))
+            assert got == ([True] if case == "question" else [])
+
+
 def _sign_in_while_held(monkeypatch, user, change, *, wait_s=1.0):
     """`change()` (an admin's request, on its own thread) is held just after it
     ended the person's sessions - inside its transaction - while the person

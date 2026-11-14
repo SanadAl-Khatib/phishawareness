@@ -5,7 +5,7 @@ ended, the lookup's remembered answers after 7 days."""
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import delete, inspect, select
+from sqlalchemy import delete, inspect, select, text
 
 import app.db.base as base
 from app.accounts import upkeep
@@ -128,6 +128,29 @@ def test_the_cleanup_of_lookups_works_in_batches(person, monkeypatch):
                                    answered_at=NOW - timedelta(days=8)))
         s.commit()
     assert upkeep.cleanup(NOW)["networks"] == 5
+
+
+def test_the_lookups_days_are_a_table_of_their_own(person):
+    insp = inspect(base.engine)
+    assert {c["name"]: c["nullable"] for c in insp.get_columns("country_lookup_days")} == {
+        "day": False, "asked": False, "not_asked": False}
+    assert insp.get_pk_constraint("country_lookup_days")["constrained_columns"] == ["day"]
+    with base.SessionLocal() as s:                       # the counts start at 0 by the database's own default
+        s.execute(text("INSERT INTO country_lookup_days (day) VALUES (:day)"), {"day": NOW.date()})
+        s.commit()
+        day = m.CountryLookupDay
+        assert tuple(s.execute(select(day.asked, day.not_asked)).one()) == (0, 0)
+
+
+def test_the_lookups_days_go_after_90_days(person, monkeypatch):
+    monkeypatch.setattr(upkeep, "BATCH", 2)
+    with base.SessionLocal() as s:
+        for back in (91, 92, 93, 90, 89, 0):
+            s.add(m.CountryLookupDay(day=(NOW - timedelta(days=back)).date(), asked=back, not_asked=1))
+        s.commit()
+    assert upkeep.cleanup(NOW)["lookup_days"] == 3
+    with base.SessionLocal() as s:
+        assert sorted(s.scalars(select(m.CountryLookupDay.asked))) == [0, 89, 90]
 
 
 def test_a_device_keeps_its_day_trust(person):

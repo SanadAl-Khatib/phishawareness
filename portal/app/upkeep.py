@@ -41,7 +41,9 @@ the next step. A failed run is logged and the next one comes.
   FIRST_CLEANUP after the start: the employees' sign-in events and devices
   older than KEEP, sessions of both kinds that ended more than KEEP ago (their
   networks go with them - the foreign key's cascade), account links used,
-  revoked or expired more than KEEP ago. Nothing else - never the audit log,
+  revoked or expired more than KEEP ago; the lookup service's remembered
+  answers older than NETWORK_KEEP and its days' counts older than KEEP (Phase
+  7b, app/countries/lookup.py). Nothing else - never the audit log,
   the two-step tables, the accounts or any other record. In batches of
   CLEANUP_BATCH rows, each its own short transaction; a busy database is logged
   and the next run tries again: the cleanup counts as done only when every
@@ -79,6 +81,7 @@ FAILURE_LOG_EVERY = timedelta(days=1)  # the same failure, logged at most this o
 UNREADABLE = ("a service token this server cannot read (PORTAL_ENCRYPTION_KEY may have changed since it "
               "was saved)")
 KEEP = timedelta(days=90)              # sign-in records older than this go (N47)
+NETWORK_KEEP = timedelta(days=7)       # the lookup service's remembered answers (Phase 7b, N204)
 CLEANUP_BATCH = 500
 CLEANUP_EVERY = timedelta(days=1)
 FIRST_CLEANUP = timedelta(minutes=1)   # the first cleanup: this long after the start
@@ -366,38 +369,50 @@ def _put_back(ids: list[str], exc: Exception, then: str, *, given_up: bool = Fal
 
 
 # --- the 90-day cleanup (N47) ----------------------------------------------------------------
-def _old(cutoff: datetime):
+def _old(now: datetime):
     """What the cleanup deletes: (name, model, which rows)."""
     e, d, s, link = m.PortalSignInEvent, m.PortalDevice, m.PortalSession, m.AccountLink
+    n, day = m.PortalNetworkCountry, m.PortalCountryLookupDay
+    cutoff = now - KEEP
     return (
         ("events", e, e.created_at < cutoff),
         ("devices", d, d.last_seen_at < cutoff),
         # revoked then - or never revoked and run out by then (expires_at is never before its end)
         ("sessions", s, or_(s.revoked_at < cutoff, and_(s.revoked_at.is_(None), s.expires_at < cutoff))),
         ("links", link, or_(link.expires_at < cutoff, link.used_at < cutoff, link.revoked_at < cutoff)),
+        # Phase 7b: the lookup's remembered answers after 7 days (N204), its days' counts after 90
+        ("networks", n, n.answered_at < now - NETWORK_KEEP),
+        ("lookup_days", day, day.day < cutoff.date()),
     )
 
 
-def _delete_batch(model, ids: list[str], old) -> int:
+def _key(model):
+    """The column a batch is picked by: the table's primary key."""
+    [column] = model.__table__.primary_key.columns
+    return getattr(model, column.key)
+
+
+def _delete_batch(model, ids: list, old) -> int:
     """One batch, in its own transaction (a session's networks go with it:
     ON DELETE CASCADE - the portal turns SQLite's foreign keys on). The DELETE
     repeats the age condition `old` (review DB3): a row renewed since it was
     picked - a device that signed in meanwhile - stays. How many went."""
     with SessionLocal() as db:
-        gone = db.execute(delete(model).where(model.id.in_(ids), old)).rowcount
+        gone = db.execute(delete(model).where(_key(model).in_(ids), old)).rowcount
         db.commit()
     return gone
 
 
 def cleanup(now: datetime) -> dict[str, int]:
-    """Delete what is older than KEEP at `now`; how many rows of each kind.
-    OperationalError when the database is busy - the caller tries again."""
+    """Delete what is older than KEEP at `now` (the lookup's answers: older
+    than NETWORK_KEEP); how many rows of each kind. OperationalError when the
+    database is busy - the caller tries again."""
     done = {}
-    for name, model, old in _old(now - KEEP):
+    for name, model, old in _old(now):
         done[name] = 0
         while True:
             with SessionLocal() as db:
-                ids = list(db.execute(select(model.id).where(old).limit(CLEANUP_BATCH)).scalars())
+                ids = list(db.execute(select(_key(model)).where(old).limit(CLEANUP_BATCH)).scalars())
             if ids:
                 done[name] += _delete_batch(model, ids, old)
             if len(ids) < CLEANUP_BATCH:

@@ -21,6 +21,9 @@ os.environ["PORTAL_UPKEEP"] = "0"
 # the country data lives in a folder of the run's own, empty at the start
 os.environ["PORTAL_COUNTRY_DOWNLOAD"] = "0"
 os.environ["PORTAL_COUNTRY_DATA_DIR"] = __import__("tempfile").mkdtemp(prefix="portal-country-data-")
+# nor a country lookup service (N202): off; test_country_lookup.py fakes its opener
+os.environ["PORTAL_COUNTRY_LOOKUP"] = ""
+os.environ["PORTAL_COUNTRY_LOOKUP_KEY"] = ""
 
 import pytest
 from fastapi.testclient import TestClient

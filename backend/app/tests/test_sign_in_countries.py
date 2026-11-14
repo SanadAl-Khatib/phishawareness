@@ -411,9 +411,23 @@ def test_the_super_administrator_is_not_covered_and_may_save_from_outside(org, t
 def test_the_lookup_tick_needs_a_lookup_service(org, table, monkeypatch):
     boss = Browser(org["boss"], FR)
     _refused_and_code_kept(boss, org["tid"], "no_lookup_service", **ALERT, second_source=True)
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")           # a provider without its key: none
+    _refused_and_code_kept(boss, org["tid"], "no_lookup_service", **ALERT, second_source=True)
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "key-0f9e8d7c6b5a")
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "another")          # a provider not known: none
+    _refused_and_code_kept(boss, org["tid"], "no_lookup_service", **ALERT, second_source=True)
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")
     assert boss.put(org["tid"], **ALERT, second_source=True).status_code == 200
     assert _row(org["tid"])[3] is True
+
+
+@pytest.mark.parametrize("name, key, shown", [
+    ("ipinfo", "key-0f9e8d7c6b5a", True), ("ipinfo", "", False), ("another", "key-0f9e8d7c6b5a", False)])
+def test_the_page_says_a_lookup_service_only_with_its_provider_and_key(org, table, monkeypatch, name, key,
+                                                                         shown):
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP", name)
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", key)
+    assert Browser(org["boss"], FR).get(org["tid"]).json()["lookup_service"] is shown
 
 
 # --- the API: what a setting must be ---------------------------------------------------------------

@@ -31,8 +31,7 @@ from app.api import schemas as s
 from app.api import two_step
 from app.api.manage.common import _ADMIN, _audit
 from app.api.security import CurrentUser, StepRefused, client_ip, enforce_tenant
-from app.config import settings
-from app.countries import refresh
+from app.countries import lookup, refresh
 from app.db import models as m
 from app.db.base import get_db
 from app.mail import templates
@@ -85,7 +84,7 @@ def _out(tenant_id: str, setting: tc.Setting, network: str | None) -> s.SignInCo
         data=s.CountryDataOut(has_data=refresh.has_data(), date=day.isoformat() if day else None,
                               is_old=refresh.is_old(_now())),
         install_off=not refresh.enabled(),
-        lookup_service=bool(settings.COUNTRY_LOOKUP))
+        lookup_service=lookup.available())
 
 
 def _told(db: Session, tenant_id: str, saver_id: str) -> list[str]:
@@ -132,7 +131,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
                      second_source=body.second_source)
     if new.on and not refresh.has_data():
         raise _refused(NO_COUNTRY_DATA, "no_country_data")
-    if new.second_source and not settings.COUNTRY_LOOKUP:
+    if new.second_source and not lookup.available():
         raise _refused(NO_LOOKUP_SERVICE, "no_lookup_service")
     if new.on and not user.is_super_admin:
         where = tc.inside(new, network)

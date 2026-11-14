@@ -100,6 +100,14 @@ class Settings:
     # Development only: the country a loopback address has (e.g. FR), so the
     # trusted-countries check can be tried on one machine; refused in production.
     DEV_LOOPBACK_COUNTRY = os.getenv("PORTAL_DEV_LOOPBACK_COUNTRY", "")
+    # The second source (N201-N203, app/countries/lookup.py): an outside lookup
+    # service, asked only for organisations that tick it. PORTAL_COUNTRY_LOOKUP =
+    # the provider's name ("ipinfo"), empty = off (the default);
+    # PORTAL_COUNTRY_LOOKUP_KEY = its key - a secret, never logged or shown;
+    # PORTAL_COUNTRY_LOOKUP_DAILY_MAX = at most this many questions a day.
+    COUNTRY_LOOKUP = os.getenv("PORTAL_COUNTRY_LOOKUP", "").strip().lower()
+    COUNTRY_LOOKUP_KEY = os.getenv("PORTAL_COUNTRY_LOOKUP_KEY", "").strip()
+    COUNTRY_LOOKUP_DAILY_MAX = int(os.getenv("PORTAL_COUNTRY_LOOKUP_DAILY_MAX", "") or "10000")
 
     ENV = os.getenv("PORTAL_ENV", os.getenv("ENV", "development"))
     # Public URL of THIS portal (its single-page app). Account links in

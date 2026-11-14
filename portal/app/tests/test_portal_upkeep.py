@@ -311,7 +311,8 @@ def test_events_and_devices_older_than_90_days_go(ann):
             s.add(m.PortalSignInEvent(user_id=ann, kind="wrong_password", created_at=at, ip_prefix=tag))
             s.add(m.PortalDevice(user_id=ann, cookie_hash=tag * 64, first_seen_at=OLD, last_seen_at=at))
         s.commit()
-    assert upkeep.cleanup(T0) == {"events": 1, "devices": 1, "sessions": 0, "links": 0}
+    assert upkeep.cleanup(T0) == {"events": 1, "devices": 1, "sessions": 0, "links": 0, "networks": 0,
+                                  "lookup_days": 0}
     with dbm.SessionLocal() as s:
         assert [e.ip_prefix for e in s.query(m.PortalSignInEvent)] == ["b"]
         assert [d.cookie_hash[0] for d in s.query(m.PortalDevice)] == ["b"]      # seen lately: kept
@@ -362,6 +363,37 @@ def test_the_record_two_step_sign_in_and_the_accounts_are_never_cleaned_up(ann):
     upkeep.cleanup(T0)
     assert (_count(m.PortalAuditLog), _count(m.PortalRecoveryCode), _count(m.PortalUserTotp),
             _count(m.PortalUser)) == before
+
+
+def test_the_lookups_answers_go_after_7_days_and_its_days_after_90(ann, monkeypatch):
+    monkeypatch.setattr(upkeep, "CLEANUP_BATCH", 2)
+    n, day = m.PortalNetworkCountry, m.PortalCountryLookupDay
+    try:
+        with dbm.SessionLocal() as s:
+            for i, back in enumerate((8, 9, 10, 6)):
+                s.add(n(network=f"198.51.{i}.0/24", country="FR" if i else None,
+                        answered_at=T0 - timedelta(days=back)))
+            for back in (91, 92, 93, 90, 0):
+                s.add(day(day=(T0 - timedelta(days=back)).date(), asked=back, not_asked=1))
+            s.commit()
+        done = upkeep.cleanup(T0)
+        assert (done["networks"], done["lookup_days"]) == (3, 3)
+        with dbm.SessionLocal() as s:
+            assert [row.network for row in s.query(n)] == ["198.51.3.0/24"]
+            assert sorted(row.asked for row in s.query(day)) == [0, 90]
+    finally:
+        with dbm.SessionLocal() as s:
+            s.query(n).delete()
+            s.query(day).delete()
+            s.commit()
+
+
+def test_the_lookups_tables_are_made_with_the_portals(ann):
+    from sqlalchemy import inspect
+    tables = set(inspect(dbm.engine).get_table_names())
+    assert {"portal_network_countries", "portal_country_lookup_days"} <= tables
+    assert {c["name"] for c in inspect(dbm.engine).get_columns("portal_country_lookup_days")} == {
+        "day", "asked", "not_asked"}
 
 
 def test_the_cleanup_works_in_batches(ann, monkeypatch):

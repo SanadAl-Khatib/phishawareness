@@ -8,7 +8,8 @@ from starting (the tests turn it off).
   sessions that ended more than KEEP ago with their networks, account links
   used, revoked or expired more than KEEP ago; allowances (Phase 7b) that
   ended - removed or run out - more than KEEP ago, and the lookup's remembered
-  answers older than NETWORK_KEEP. Nothing else - never the audit
+  answers older than NETWORK_KEEP and its days' counts older than KEEP
+  (UTC days). Nothing else - never the audit
   log, the two-step tables or any other record. In batches of BATCH rows,
   each its own short transaction; a busy database ("database is locked") is
   logged and the next run tries again: the cleanup counts as done only when
@@ -97,6 +98,8 @@ def _old(now: datetime):
         ("allowances", a, or_(a.removed_at < cutoff, a.until < cutoff)),
         # ... the lookup's remembered answers after 7 days (N204)
         ("networks", n, n.answered_at < now - NETWORK_KEEP),
+        # ... and the lookup's days' counts after 90 days (step 3b)
+        ("lookup_days", m.CountryLookupDay, m.CountryLookupDay.day < (now - KEEP).date()),
     )
 
 

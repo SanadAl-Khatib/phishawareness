@@ -8,12 +8,13 @@ ever stored here.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     Float,
     ForeignKey,
     Index,
@@ -383,6 +384,30 @@ class PortalAuditLog(Base):
     detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
     session_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+
+class PortalNetworkCountry(Base):
+    """What the lookup service answered for a network (/24, /48), remembered
+    for a day (Phase 7b, N204; the backend's network_countries): `country`
+    NULL = it had none. The cleanup deletes rows older than 7 days."""
+    __tablename__ = "portal_network_countries"
+    __table_args__ = (
+        Index("ix_portal_network_countries_answered_at", "answered_at"),   # the 7-day cleanup
+    )
+    network: Mapped[str] = mapped_column(String(50), primary_key=True)
+    country: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    flag: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    answered_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+
+
+class PortalCountryLookupDay(Base):
+    """One day (UTC) of the lookup service (Phase 7b, N208, step 3b; the
+    backend's country_lookup_days): how many questions were sent, and how
+    many could not be asked. The daily cap reads it. Rows go after 90 days."""
+    __tablename__ = "portal_country_lookup_days"
+    day: Mapped[date] = mapped_column(Date(), primary_key=True)
+    asked: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    not_asked: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
 
 
 class Module(Base):

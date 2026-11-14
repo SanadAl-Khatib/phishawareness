@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     Enum,
     Float,
     ForeignKey,
@@ -786,6 +787,16 @@ class NetworkCountry(Base):
     country: Mapped[str | None] = mapped_column(String(2))
     flag: Mapped[str | None] = mapped_column(String(20))
     answered_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+
+
+class CountryLookupDay(Base):
+    """One day (UTC) of the lookup service (Phase 7b, N208, step 3b): how
+    many questions were sent, and how many could not be asked. The daily cap
+    reads it; so will the daily summary. Rows go after 90 days."""
+    __tablename__ = "country_lookup_days"
+    day: Mapped[date] = mapped_column(Date(), primary_key=True)
+    asked: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    not_asked: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
 
 
 # --- audit log (guardrail) ----------------------------------------------
