@@ -21,14 +21,25 @@ the portal re-checks it (/portal-session) and ends it (/portal-session/logout).
 from __future__ import annotations
 
 import secrets
-from typing import Optional
+from datetime import datetime
+from typing import NamedTuple, Optional
 
 from fastapi import APIRouter, Body, Depends, Form, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.accounts import mfa, networks, qr, sessions, sign_in_watch, totp, wrong_passwords
+from app.accounts import (
+    devices,
+    mfa,
+    networks,
+    qr,
+    sessions,
+    sign_in_watch,
+    totp,
+    trusted_countries,
+    wrong_passwords,
+)
 from app.accounts.passwords import MAX_LENGTH, normalise
 from app.api import audit_context, two_step
 from app.api import schemas as s
@@ -63,6 +74,7 @@ from app.api.security import (
     verify_password,
 )
 from app.config import settings
+from app.countries import standing
 from app.db import models as m
 from app.db.base import get_db
 from app.mail import mailer, templates
@@ -83,6 +95,9 @@ FROM_ANOTHER_SITE = ("This sign-in did not come from the console's own page - op
                      "there.")
 SET_UP_FIRST = ("This account has not set up two-step sign-in yet - sign in to the "
                 "PhishAwareness console once to set it up, then sign in here.")
+# Block (Phase 7b, N190, N21's sentence): {countries} as trusted_countries.names says them
+NEEDS_APPROVAL = ("Your organisation needs an administrator to approve sign-ins from outside {countries}. "
+                  "Your administrators have been told - sign in again once they have approved it.")
 
 
 def _profile(role, tenant_id, email, department_scope, session: m.AuthSession) -> dict:
@@ -252,9 +267,58 @@ def _promote(db: Session, request: Request, row: m.AuthSession) -> tuple[str, m.
         raise start_again() from None
 
 
+class _Countries(NamedTuple):
+    """Where a sign-in stands against the trusted countries (_countries)."""
+    outside: sign_in_watch.Outside | None = None    # let in from outside: on record (_signed_in)
+    trust_until: datetime | None = None             # inside: its device is trusted until then (N188)
+    refusal: StepRefused | None = None              # Block: refused - the sign-in has ended
+
+
+def _countries(db: Session, user: m.User, sign_in: m.AuthSession, *, network: str | None,
+               family: str | None) -> _Countries:
+    """THE country check of a sign-in (Phase 7b, N188-N191), once the password
+    AND the code are right and before it becomes a session (N190: no answer
+    before that differs from today). `network`: where the code came from.
+    Off (no organisation, no setting, the install's switch) and no country data
+    (N184): nothing. Inside: on - and, with a network, the device is trusted
+    until the end of the organisation's day. Outside: Alert - on, on record;
+    Block with an allowance that covers it - on, on the Security page; Block
+    without - REFUSED: the sign-in ends (`outside_country`), the code stays
+    used, the owner and the administrators are told. Under the person's lock,
+    in the caller's transaction."""
+    setting = trusted_countries.effective(db, user.tenant_id)
+    if not setting.on:
+        return _Countries()
+    where = standing.stand(True, setting.countries, network)
+    if where.where == standing.SKIPPED:
+        return _Countries()
+    now = sessions._now()
+    if where.where == standing.INSIDE:
+        return _Countries(trust_until=None if network is None
+                          else trusted_countries.end_of_day(setting.time_zone, now))
+    if setting.mode == m.CountryMode.alert.value:
+        return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode))
+    if trusted_countries.covered(db, user.id, where.outside, now):
+        return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode, allowed=True))
+    sessions.revoke(db, sign_in.id, sessions.OUTSIDE_COUNTRY)
+    notices = sign_in_watch.outside_country(
+        db, user, app=m.SessionApp(sign_in.app), session_id=sign_in.id, family=family, network=network,
+        outside=sign_in_watch.Outside(where, setting.countries, setting.mode))
+    said = NEEDS_APPROVAL.format(countries=trusted_countries.names(setting.countries))
+    return _Countries(refusal=StepRefused(403, said, "needs_approval", forget=True, notices=notices))
+
+
+def _checked_countries(db: Session, request: Request, user: m.User, row: m.AuthSession) -> _Countries:
+    """_countries for the console's second step: the network and browser of
+    the request that typed the code - the ones its session would get."""
+    return _countries(db, user, row, network=sessions.ip_prefix(client_ip(request)),
+                      family=sessions.ua_family(request.headers.get("user-agent")))
+
+
 def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,
                how: str | None = None, device: str | None = None,
-               tracked: bool = True) -> tuple[list[mailer.Mail], str | None]:
+               tracked: bool = True,
+               countries: _Countries = _Countries()) -> tuple[list[mailer.Mail], str | None]:
     """Someone has signed in - the ONE place every completed sign-in passes:
     the console's (login_code, totp_confirm) and the portal admin's (verify).
     `session` is the session it made: its address and browser are the
@@ -267,9 +331,14 @@ def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,
     network only (app/accounts/sign_in_watch.py). Returns (the notices for
     the caller to send - two_step.notify - once it has COMMITTED: nothing is
     mailed for a sign-in that rolls back; the device cookie for the browser
-    to keep, None: none). In the caller's transaction."""
+    to keep, None: none). `countries`: what _countries found - put on record
+    from outside, or the device trusted for the day. In the caller's
+    transaction."""
     audit_context.note_session(session.id)       # the audit rows of this request say so
-    watched = sign_in_watch.signed_in(db, user, session, device=device, tracked=tracked)
+    watched = sign_in_watch.signed_in(db, user, session, device=device, tracked=tracked,
+                                      outside=countries.outside)
+    if countries.trust_until is not None and watched.device is not None:
+        devices.trust(db, user.id, m.SessionApp(session.app), watched.device, countries.trust_until)
     notices = list(watched.notices)
     if how == mfa.BY_RECOVERY_CODE:
         notices.append(_recovery_code_used(db, user, session, app))
@@ -307,10 +376,17 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
         except mfa.Refused as refused:
             refusal = _refusal(db, row, user, refused)
         else:
-            token, session = _promote(db, request, row)
-            notices, device = _signed_in(db, user, session, "console", how, device_value(request))
-            if how == mfa.BY_RECOVERY_CODE:
-                left = mfa.recovery_codes_left(db, user.id)
+            countries = _checked_countries(db, request, user, row)
+            if countries.refusal is not None:        # Block: the code stays used (N190)
+                refusal = countries.refusal
+                if how == mfa.BY_RECOVERY_CODE:      # ... and a recovery code is told as spent
+                    refusal.notices += (_recovery_code_used(db, user, row, "console"),)
+            else:
+                token, session = _promote(db, request, row)
+                notices, device = _signed_in(db, user, session, "console", how, device_value(request),
+                                             countries=countries)
+                if how == mfa.BY_RECOVERY_CODE:
+                    left = mfa.recovery_codes_left(db, user.id)
     db.commit()                          # a counted miss stays counted
     if refusal is not None:
         raise two_step.refuse(refusal)
@@ -381,10 +457,18 @@ def totp_confirm(body: s.CodeIn, request: Request, response: Response,
         except mfa.Refused as refused:
             refusal = _refusal(db, row, user, refused)
         else:
-            token, session = _promote(db, request, row)
-            notices, device = _signed_in(db, user, session, "console", device=device_value(request))
-            db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email,
-                              action="two_step_set_up"))
+            countries = _checked_countries(db, request, user, row)
+            if countries.refusal is not None:
+                # Block: the set-up is undone - whoever had only the password must not leave an
+                # authenticator of theirs on the account (N280); it is set up again once allowed
+                mfa.reset(db, user.id)
+                refusal = countries.refusal
+            else:
+                token, session = _promote(db, request, row)
+                notices, device = _signed_in(db, user, session, "console", device=device_value(request),
+                                             countries=countries)
+                db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email,
+                                  action="two_step_set_up"))
     db.commit()
     if refusal is not None:
         raise two_step.refuse(refusal)

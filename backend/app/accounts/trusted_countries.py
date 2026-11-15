@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 from functools import lru_cache
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import countries
@@ -85,6 +86,19 @@ def inside(setting: Setting, network: str | None) -> str:
     An Off setting has nothing outside it. The registries' files alone: the
     second source's part is app/countries/standing.stand (N205)."""
     return standing.stand(setting.on, setting.countries, network).where
+
+
+def covered(db: Session, user_id: str, outside, now: datetime) -> bool:
+    """Does an active allowance of the person let a sign-in from outside
+    through Block (N212)? Active = not removed, `until` still to come; it
+    covers when its scope is "any", or its list holds EVERY one of `outside`
+    (the countries that were outside - one or two, N205)."""
+    a = m.SignInAllowance
+    rows = db.execute(select(a.scope, a.countries).where(
+        a.user_id == user_id, a.removed_at.is_(None), a.until > now)).all()
+    wanted = set(outside)
+    return any(m.AllowanceScope(scope) == m.AllowanceScope.any or wanted <= set(listed or ())
+               for scope, listed in rows)
 
 
 def names(codes) -> str:

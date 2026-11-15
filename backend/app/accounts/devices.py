@@ -88,3 +88,14 @@ def remember(db: Session, user_id: str, app: m.SessionApp, value: str, *, family
     db.add(row)
     db.flush()
     return row, True
+
+
+def trust(db: Session, user_id: str, app: m.SessionApp, value, until: datetime) -> None:
+    """The person's device with this cookie is trusted until `until` (Phase
+    7b, N188: a sign-in from inside the trusted countries trusts it until the
+    end of the organisation's day). Nothing for a cookie that is no device of
+    theirs. In the caller's transaction, under the person's lock."""
+    row = find(db, user_id, app, value)
+    if row is not None:
+        row.trusted_until = until
+        db.flush()

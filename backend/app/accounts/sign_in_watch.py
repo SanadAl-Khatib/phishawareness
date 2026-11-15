@@ -329,6 +329,8 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
     if seen is not None:
         return folded
     now, stopped = _now(), outside.block and not outside.allowed
+    if stopped and session_id is not None:
+        _forget_unfinished(db, user.id, [session_id])        # a stopped sign-in is told now, not later
     kind = K.blocked_country if stopped else K.outside_country
     detail = {"country": where.files, "outside": list(where.outside)}
     if where.second is not None and where.second != NO_COUNTRY:

@@ -82,6 +82,7 @@ CONFIRM_AGAIN = "confirm_again"          # NOT an end: used from a network it ha
 # how an UNFINISHED sign-in ended (told to the sign-in's own page, never a 401 "code")
 COMPLETED = "completed"                  # it became a session (promote)
 TOO_MANY_CODES = "too_many_codes"        # it used up its tries (miss)
+OUTSIDE_COUNTRY = "outside_country"      # Block stopped it: outside the trusted countries (Phase 7b, N190)
 
 ACTIVE_ONLY = (m.SessionStage.active,)
 # password right, the second step still to come (Phase 6b): a sign-in that

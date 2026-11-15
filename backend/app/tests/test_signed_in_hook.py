@@ -113,9 +113,9 @@ def passed(monkeypatch):
     seen = []
     real = getattr(routes_auth, "_signed_in", None)
 
-    def spy(db, user, session, app, how=None, device=None, tracked=True):
+    def spy(db, user, session, app, how=None, device=None, tracked=True, **more):
         seen.append((user.email, session.id, session.stage, app, session.ip, how))
-        return real(db, user, session, app, how, device, tracked) if real else ([], None)
+        return real(db, user, session, app, how, device, tracked, **more) if real else ([], None)
     monkeypatch.setattr(routes_auth, "_signed_in", spy, raising=False)
     return seen
 
@@ -154,7 +154,7 @@ def _notice(user):
     return templates.security_notice(user.email, headline="Someone signed in", facts=[("Where", "here")])
 
 
-def _returns_a_notice(db, user, session, app, how=None, device=None, tracked=True):
+def _returns_a_notice(db, user, session, app, how=None, device=None, tracked=True, **more):
     """A stand-in for the one place: one notice, no device cookie."""
     return [_notice(user)], None
 

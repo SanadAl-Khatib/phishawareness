@@ -814,7 +814,7 @@ class StepRefusedOut(BaseModel):
     over, the password comes first again."""
     detail: str
     code: Literal["start_again", "wrong_code", "locked", "no_secret", "set_up_first", "not_for_the_portal",
-                  "not_this_sign_in", "wrong_step"]
+                  "not_this_sign_in", "wrong_step", "needs_approval"]
     tries_left: Optional[int] = None         # wrong_code: tries this sign-in (or new app's key) still has
     until: Optional[datetime] = None         # locked: when codes are checked again
     why: Optional[Literal["role", "other_organisation"]] = None    # not_for_the_portal: what rules it out
@@ -888,7 +888,10 @@ STEP_REFUSALS = {
                          "left), or this sign-in is over (`start_again`)."},
     403: {"model": StepRefusedOut,
           "description": "The request does not carry the CSRF value of the sign-in this browser is in "
-                         "the middle of (`not_this_sign_in`) - nothing was checked, counted or ended."},
+                         "the middle of (`not_this_sign_in`) - nothing was checked, counted or ended. "
+                         "Or the code was right but the sign-in came from outside the organisation's "
+                         "trusted countries under Block (`needs_approval`): it has ended, the code is "
+                         "used, the administrators were told."},
     409: {"model": StepRefusedOut,
           "description": "No secret is waiting for this sign-in (`no_secret`) - ask for it first; or "
                          "the sign-in is at the other step (`wrong_step`) - it goes on there."},
