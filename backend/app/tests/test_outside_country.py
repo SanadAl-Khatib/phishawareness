@@ -62,13 +62,14 @@ def _session(user, network="3.200.1.7"):
 
 
 def _write(user, session_id, standing=IN_US, *, mode="alert", allowed=False, network=US_NET,
-           trusted=TRUSTED):
+           trusted=TRUSTED, running=False):
     """The writer, in a transaction of its own, then the emails after the commit."""
     with base.SessionLocal() as s:
         person = s.get(m.User, user["id"])
         notices = sign_in_watch.outside_country(
             s, person, app=m.SessionApp.console, session_id=session_id, family="Firefox on Windows",
-            network=network, outside=sign_in_watch.Outside(standing, trusted, mode, allowed))
+            network=network, outside=sign_in_watch.Outside(standing, trusted, mode, allowed),
+            **({"running": True} if running else {}))
         s.commit()
     two_step.notify(*notices)
     assert mailer.wait_until_sent()     # delivered before the next test's outbox
@@ -199,12 +200,24 @@ def test_an_allowance_under_alert_changes_nothing(org):
 
 
 # --- once per session and network; safe against two writers --------------------------------------
-def test_one_session_and_network_is_written_once(org):
+def test_one_session_network_and_kind_is_written_once(org):
+    """Per session, network AND kind (N303): two writers of one moment write the same kind - one row."""
     sid = _session(org["amy"])
     _write(org["amy"], sid)
     assert _write(org["amy"], sid) == []
-    assert _write(org["amy"], sid, mode="block") == []
+    assert _write(org["amy"], sid, mode="block", allowed=True) == []         # also `outside_country`
     assert len(_events(org["amy"])) == 1
+
+
+def test_a_session_let_in_then_refused_is_written_and_told_again(org, clock):
+    """A session let in (Alert, an allowance) whose organisation turns to Block, or whose allowance ends, is
+    refused - and its administrators must have been told (N303)."""
+    sid = _session(org["amy"])
+    _write(org["amy"], sid)
+    clock[0] += timedelta(minutes=1)
+    assert len(_write(org["amy"], sid, mode="block")) == 3        # the owner and two administrators
+    assert [k for k, *_ in _events(org["amy"])] == [K.outside_country, K.blocked_country]
+    assert _write(org["amy"], sid, mode="block") == []
 
 
 def test_another_network_of_the_session_is_written_again(org, clock):
@@ -546,3 +559,42 @@ def test_without_outside_the_sign_in_is_as_today(org, clock):
     body = _body("amy@northwind.test")
     assert "New network: yes" in body and "New device:" not in body
     assert templates.IF_YOU + " " + IF_NOT in body
+
+
+# --- a running session's words (step 5, N304) -------------------------------------------------------
+def test_a_running_session_refused_has_the_sessions_words(org):
+    sid = _session(org["amy"])
+    _write(org["amy"], sid, mode="block", running=True)
+    assert _events(org["amy"])[0][3] == {"country": "US", "outside": ["US"], "running": True, "admins": True}
+    assert _subjects() == sorted([
+        ("amy@northwind.test", NOTICE + sign_in_watch.RUNNING_BLOCKED),
+        ("boss@northwind.test", ALERT + sign_in_watch.RUNNING_BLOCKED_ADMIN),
+        ("boss2@northwind.test", ALERT + sign_in_watch.RUNNING_BLOCKED_ADMIN)])
+    body = _body("amy@northwind.test")
+    assert "Signed in to: the console\n" in body and "Signing in to" not in body
+    assert sign_in_watch.RUNNING_BLOCKED_IF_YOU in body and sign_in_watch.BLOCKED_IF_YOU not in body
+    assert "What to do: " in _body("boss@northwind.test")
+
+
+def test_a_running_session_let_in_has_the_sessions_words(org):
+    _write(org["amy"], _session(org["amy"]), running=True)
+    assert _subjects()[0] == ("amy@northwind.test", NOTICE + sign_in_watch.RUNNING_OUTSIDE)
+    assert ("boss@northwind.test", ALERT + sign_in_watch.RUNNING_OUTSIDE_ADMIN) in _subjects()
+    body = _body("amy@northwind.test")
+    assert "Signed in to: the console\n" in body and templates.IF_YOU in body
+
+
+def test_running_is_said_only_for_a_running_session(org):
+    _write(org["amy"], _session(org["amy"]), mode="block")
+    assert "running" not in _events(org["amy"])[0][3]
+    assert "Signing in to: the console\n" in _body("amy@northwind.test")
+
+
+def test_a_running_sessions_refusal_deletes_no_unfinished_event(org):
+    sid = _session(org["amy"])
+    with base.SessionLocal() as s:
+        s.add(m.SignInEvent(user_id=org["amy"]["id"], app=m.SessionApp.console, kind=K.unfinished,
+                            session_id=sid, ip_prefix=US_NET, created_at=NOW, notify_after=NOW))
+        s.commit()
+    _write(org["amy"], sid, mode="block", running=True)
+    assert sorted(k.value for k, *_ in _events(org["amy"])) == ["blocked_country", "unfinished"]

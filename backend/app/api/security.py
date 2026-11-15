@@ -102,6 +102,9 @@ ENDED_SENTENCES = {
     # not an end - the session waits for the owner's code (Phase 7a, N19)
     sessions.CONFIRM_AGAIN: "This sign-in is being used from a network it has not used before. "
                             "Type the code from your authenticator app to go on.",
+    # not an end either - Block refuses the request; the session goes on from a trusted network (N192)
+    sessions.OUTSIDE_COUNTRY: "This network is outside the countries your organisation trusts. An "
+                              "administrator must approve it. Your administrators have been told.",
 }
 
 
@@ -448,7 +451,7 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This account has no department yet - "
                                                        "ask your administrator to set one.")
     if network:
-        require_known_network(request, db, row)
+        require_known_network(request, db, row, account)
     tenant_id = request.path_params.get("tenant_id")
     if account.role == m.UserRole.super_admin and isinstance(tenant_id, str):
         from app.accounts import oversight
@@ -481,20 +484,80 @@ def require_same_browser(request: Request, db: Session, row: m.AuthSession) -> N
     _end_in_another_browser(db, row, family, client_ip(request))
 
 
-def require_known_network(request: Request, db: Session, row: m.AuthSession) -> None:
+def require_known_network(request: Request, db: Session, row: m.AuthSession, account: m.User) -> None:
     """A console session used from a network it does not know (Phase 7a,
     N19; accounts/networks.py) waits for the owner's code: 401
     `confirm_again` - not an end - before the request does anything, and it
     is no activity. The network is noted for the session. Every request
     waits - End, Forget and "This wasn't me" too (the user's Gate 2 answer
     A2 withdrew N126) - but the sign-out, and the portal's admin sessions
-    (the portal checks those)."""
+    (the portal checks those). FIRST the country check
+    (require_inside_country): a network outside the trusted countries is
+    refused under Block even when it is otherwise known (N192)."""
     from app.accounts import networks
     network = sessions.ip_prefix(client_ip(request))
+    require_inside_country(request, db, row, account, network)
     if networks.known(db, row, network):
         return
     networks.note_pause(db, row, network)
     raise SessionEnded(sessions.CONFIRM_AGAIN)
+
+
+def require_inside_country(request: Request, db: Session, row: m.AuthSession, account: m.User,
+                           network: str | None) -> None:
+    """The country check of a running console session (Phase 7b, N192, N205,
+    N207): where `network` stands NOW - the files and, with the lookup
+    ticked, its REMEMBERED answer (trusted_countries.where_now: it never
+    waits and sends nothing). Off, no data, no address, inside: nothing.
+    Outside: put on record (_outside_on_record); under Block without an
+    allowance that covers it the request is refused - 401 `outside_country`,
+    NOT an end: the session is not revoked, the request does nothing else
+    and is no activity, and it goes on from a trusted network. Alert, or an
+    allowance: on to N19's check."""
+    from app.accounts import sign_in_watch, trusted_countries
+    setting, where = trusted_countries.where_now(db, account.tenant_id, network)
+    if where.where != trusted_countries.OUTSIDE:
+        return
+    block = setting.mode == m.CountryMode.block.value
+    allowed = block and trusted_countries.covered(db, account.id, where.outside, sessions._now())
+    outside = sign_in_watch.Outside(where, setting.countries, setting.mode, allowed)
+    _outside_on_record(request, db, row, account, network, outside)
+    if outside.kind == m.SignInEventKind.blocked_country:
+        raise SessionEnded(sessions.OUTSIDE_COUNTRY)
+
+
+def _outside_on_record(request: Request, db: Session, row: m.AuthSession, account: m.User,
+                       network: str | None, outside) -> None:
+    """The ONE writer (sign_in_watch.outside_country, running=True) puts the
+    session's use of `network` on record - once per session, network and
+    kind (N303). First a plain read in the request's own session: when the
+    event is there already, nothing is written - no write lock for every
+    request. Else a short write of its own beside the request (base.side_write,
+    as networks.note_pause), waiting at most sessions.TOUCH_WAIT_MS; the
+    emails after ITS commit. A busy database: skipped and logged - the next
+    request tries again."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.accounts import sign_in_watch
+    from app.api import two_step
+    from app.db import base
+    if sign_in_watch.on_record(db, account.id, row.id, network, outside.kind):
+        return
+    family = sessions.ua_family(request.headers.get("user-agent"))
+
+    def write(conn) -> list:
+        notices = sign_in_watch.outside_country(db, account, app=m.SessionApp(row.app), session_id=row.id,
+                                                family=family, network=network, outside=outside,
+                                                running=True)
+        db.flush()
+        return notices
+    try:
+        notices = base.side_write(db, write, sessions.TOUCH_WAIT_MS)
+    except SQLAlchemyError as exc:
+        log.warning("session %s: its use of a network outside the trusted countries was not put on record "
+                    "(%s) - the next request tries again", row.id, type(exc).__name__)
+        return
+    two_step.notify(*notices)
 
 
 def _end_in_another_browser(db: Session, row: m.AuthSession, family: str | None,

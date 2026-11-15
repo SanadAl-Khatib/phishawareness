@@ -94,6 +94,20 @@ BLOCKED_IF_YOU = ("If this was you, an administrator of your organisation must a
 BLOCKED_ADMIN_FACT = ("What to do", "if the owner really is there, you can allow it: in the console, open "
                       "To review - the choice is on this sign-in's entry")
 NEW_DEVICE_FACT = ("New device", "yes - this browser had not signed in to your account before")
+# a RUNNING session's (Phase 7b step 5, N304): the words of a session, not of a sign-in
+RUNNING_OUTSIDE = "Your signed-in account was used from outside the countries your organisation trusts"
+RUNNING_OUTSIDE_ADMIN = "A signed-in account was used from outside the countries its organisation trusts"
+RUNNING_BLOCKED = ("Your signed-in account was refused on a network outside the countries your organisation "
+                   "trusts")
+RUNNING_BLOCKED_ADMIN = ("A signed-in account was refused on a network outside the countries its "
+                         "organisation trusts")
+RUNNING_BLOCKED_IF_YOU = ("If this was you, an administrator of your organisation must allow it first - "
+                          "your administrators have been told. You can go on from there once they have "
+                          "allowed it.")
+# the owner's headline, the administrators' - by (running, stopped)
+_OUTSIDE_WORDS = {(False, False): (OUTSIDE, OUTSIDE_ADMIN), (False, True): (BLOCKED, BLOCKED_ADMIN),
+                  (True, False): (RUNNING_OUTSIDE, RUNNING_OUTSIDE_ADMIN),
+                  (True, True): (RUNNING_BLOCKED, RUNNING_BLOCKED_ADMIN)}
 DELAY = timedelta(minutes=15)            # a sign-in that stopped part-way: told this long after (N7)
 DELAYED_EVERY = timedelta(hours=1)       # at most one such email per person
 DELAYED_GIVE_UP = timedelta(days=1)      # refused when its event is this old: given up, still listed (N131)
@@ -160,6 +174,11 @@ class Outside(NamedTuple):
     def let_in(self) -> bool:
         """Block, and an allowance covers it: on record, nobody told."""
         return self.block and self.allowed
+
+    @property
+    def kind(self) -> K:
+        """The event it is: `blocked_country` when Block stops it, else `outside_country`."""
+        return K.blocked_country if self.block and not self.allowed else K.outside_country
 
 
 class _Fold(NamedTuple):
@@ -308,8 +327,19 @@ def _tell(db: Session, user, session: m.AuthSession, app: m.SessionApp, kind: K,
 
 
 # --- outside the trusted countries (Phase 7b) ----------------------------------------
+def on_record(db: Session, user_id: str, session_id: str, network: str | None, kind: K) -> bool:
+    """Is there already the session's `kind` event on `network` (N273, N303)?
+    A plain read - the events' (user_id, kind, created_at) index finds the
+    person's rows of that kind."""
+    e = m.SignInEvent
+    return db.execute(select(e.id).where(
+        e.user_id == user_id, e.kind == kind, e.session_id == session_id,
+        e.ip_prefix.is_(None) if network is None else e.ip_prefix == network).limit(1)).first() is not None
+
+
 def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | None, family: str | None,
-                    network: str | None, outside: Outside, fold: _Fold | None = None) -> list[mailer.Mail]:
+                    network: str | None, outside: Outside, fold: _Fold | None = None,
+                    running: bool = False) -> list[mailer.Mail]:
     """THE writer of a sign-in's - or a running session's - use of a network
     outside the trusted countries (N189, N190, N207): at most one event per
     session and network, whoever writes it first (the person's lock, taken
@@ -320,25 +350,28 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
     Block stops it, else `outside_country`. Returns the emails, for the
     caller to send once it has COMMITTED. `fold`: the sign-in's new-device or
     new-network notice - inside the owner's email when that goes, else on its
-    own as before."""
+    own as before. `running`: it is about a session that is signed in (a
+    request of it, or the lookup's late answer under Block - N304): the
+    session's words, `"running": true` in the detail, and no `unfinished`
+    event is touched."""
     sessions.lock_person(db, user.id)
     folded = [] if fold is None else [_notice(fold.row, user.email, fold.headline, fold.facts)]
-    e, where = m.SignInEvent, outside.standing
-    # the once-check is for a SESSION's event - its two writers, a request and the late answer. With
-    # no session (/verify has no unfinished sign-in) every call is an attempt of its own: each is put
-    # on record; the throttles (_told_of) still bound the mail (step 4 review)
-    if session_id is not None and db.execute(select(e.id).where(
-            e.user_id == user.id, e.kind.in_((K.outside_country, K.blocked_country)),
-            e.session_id == session_id,
-            e.ip_prefix.is_(None) if network is None else e.ip_prefix == network).limit(1)).first():
+    where, kind = outside.standing, outside.kind
+    stopped = kind == K.blocked_country
+    # the once-check is for a SESSION's event - its two writers, a request and the late answer - per
+    # kind (N303: a session let in, then refused, is told of the refusal). With no session (/verify
+    # has no unfinished sign-in) every call is an attempt of its own: each is put on record; the
+    # throttles (_told_of) still bound the mail (step 4 review, N305)
+    if session_id is not None and on_record(db, user.id, session_id, network, kind):
         return folded
-    now, stopped = _now(), outside.block and not outside.allowed
-    if stopped and session_id is not None:
+    now = _now()
+    if stopped and session_id is not None and not running:
         _forget_unfinished(db, user.id, [session_id])        # a stopped sign-in is told now, not later
-    kind = K.blocked_country if stopped else K.outside_country
     detail = {"country": where.files, "outside": list(where.outside)}
     if where.second is not None and where.second != NO_COUNTRY:
         detail["second"] = where.second
+    if running:
+        detail["running"] = True
     if outside.let_in:
         detail["allowed"] = True
         _event(db, user.id, app, kind, session_id=session_id, family=family, network=network, now=now,
@@ -352,20 +385,20 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
         detail["admins"] = True
     row = _event(db, user.id, app, kind, session_id=session_id, family=family, network=network, now=now,
                  detail=detail, mailed=mail, listed=True)
-    facts = [("Signing in to" if stopped else "Signed in to", _APP_WORDS[app]), ("From", _from(where)),
-             ("Trusted countries", _trusted(tuple(outside.trusted))),
+    facts = [("Signing in to" if stopped and not running else "Signed in to", _APP_WORDS[app]),
+             ("From", _from(where)), ("Trusted countries", _trusted(tuple(outside.trusted))),
              ("Browser", family or "unknown"), ("Network", network or "unknown")]
+    headline, admin_headline = _OUTSIDE_WORDS[(running, stopped)]
     notices = []
     if mail:
         lines, told = ([], (row.id,)) if fold is None else (fold.lines, (row.id, fold.row.id))
-        notice = templates.security_notice(user.email, headline=BLOCKED if stopped else OUTSIDE,
-                                           facts=facts + lines,
-                                           if_you=BLOCKED_IF_YOU if stopped else templates.IF_YOU)
+        if_you = (templates.IF_YOU if not stopped else RUNNING_BLOCKED_IF_YOU if running else BLOCKED_IF_YOU)
+        notice = templates.security_notice(user.email, headline=headline, facts=facts + lines, if_you=if_you)
         notices.append(replace(notice, not_sent=partial(_untold, *told)))
         folded = []
     about = [("Account", user.email), *facts, *([BLOCKED_ADMIN_FACT] if stopped else [])]
-    headline = BLOCKED_ADMIN if stopped else OUTSIDE_ADMIN
-    return [*notices, *folded, *(templates.admin_alert(to, headline=headline, facts=about) for to in admins)]
+    return [*notices, *folded, *(templates.admin_alert(to, headline=admin_headline, facts=about)
+                                 for to in admins)]
 
 
 def _from(where: Standing) -> str:

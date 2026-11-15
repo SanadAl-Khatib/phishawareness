@@ -299,13 +299,8 @@ def _countries(db: Session, user: m.User, *, app: m.SessionApp, judged: str | No
     source - never waited for here (the caller waited before the lock, N207);
     inside by the files with no answer yet: `late` - the caller asks once it
     has committed, and the answer is dealt with when it comes (_late_answer)."""
-    setting = trusted_countries.effective(db, user.tenant_id)
-    if not setting.on:
-        return _Countries()
-    answer = lookup.remembered(judged, db=db) if setting.second_source else None
-    where = standing.stand(True, setting.countries, judged, second_source=setting.second_source,
-                           available=lookup.available(), answer=answer)
-    if where.where == standing.SKIPPED:
+    setting, where = trusted_countries.where_now(db, user.tenant_id, judged)
+    if not setting.on or where.where == standing.SKIPPED:
         return _Countries()
     now = sessions._now()
     if where.where == standing.INSIDE:
@@ -396,8 +391,9 @@ def _late_answer(answer, *, user_id: str, app: m.SessionApp, session_id: str, ju
     on record - once per session and network, whoever comes first (a request
     of that session, step 5) - in a short transaction of its own, with the
     emails after its commit; the day trust this sign-in gave its device is
-    cleared. Under Block that session's next request is refused (step 5 asks
-    trusted_countries.outside_now). An answer that agrees, the service's "no
+    cleared. Under Block that session's next request is refused
+    (security.require_inside_country reads the remembered answer). An answer
+    that agrees, the service's "no
     country", or none: nothing (standing.stand says inside)."""
     with db_base.SessionLocal() as db:
         user = db.get(m.User, user_id)
@@ -409,9 +405,12 @@ def _late_answer(answer, *, user_id: str, app: m.SessionApp, session_id: str, ju
         if where.where != standing.OUTSIDE:
             return
         allowed = trusted_countries.covered(db, user.id, where.outside, sessions._now())   # Block only
+        # under Block the session it is about is signed in - a running session's words (N304); under
+        # Alert the sign-in's own
         notices = sign_in_watch.outside_country(
             db, user, app=app, session_id=session_id, family=family, network=network,
-            outside=sign_in_watch.Outside(where, setting.countries, setting.mode, allowed))
+            outside=sign_in_watch.Outside(where, setting.countries, setting.mode, allowed),
+            running=setting.mode == m.CountryMode.block.value)
         if trusted is not None and device is not None:
             devices.untrust(db, user.id, app, device, trusted)
         db.commit()

@@ -697,7 +697,7 @@ class SessionEndedOut(BaseModel):
     detail: str
     code: Literal["signed_out", "idle", "expired", "signed_in_elsewhere", "password_changed",
                   "access_changed", "removed", "different_browser", "reported", "ended_by_owner",
-                  "network_code_failed", "confirm_again"]
+                  "network_code_failed", "confirm_again", "outside_country"]
     where: Optional[EndedWhere] = None       # signed in elsewhere: when, which browser, which network
 
 
@@ -853,7 +853,11 @@ class PasswordProblems(BaseModel):
 _REFUSALS = {
     400: "The request cannot be done as asked - the message says why (for a link: one "
          "message whatever the reason).",
-    401: "Not signed in, or the account can no longer sign in.",
+    401: "Not signed in, or the account can no longer sign in (why, in `code`). Two codes are no end - "
+         "the session waits: `confirm_again`, the owner's code for a network it has not used; "
+         "`outside_country`, a network outside the organisation's trusted countries under Block - an "
+         "administrator must allow it (the request did nothing; the session goes on from a trusted "
+         "network).",
     403: "Not allowed - the message says why (for setup: the code is not right).",
     404: "Not found, or not open (setup is closed; an id that does not exist).",
     409: "Conflict - the message says what (an address or name already taken, an account "

@@ -373,10 +373,10 @@ def test_a_late_outside_answer_under_block_is_put_on_record_and_clears_the_day_t
     _settle()
     assert late == ["US"]
     assert _events(org["amy"]) == [(K.blocked_country, {"country": "FR", "second": "US", "outside": ["US"],
-                                                        "admins": True})]
+                                                        "running": True, "admins": True})]
     assert _trusted(org["amy"]) == [None]
     assert [x["subject"] for x in sent_mail("amy@northwind.test")] == [
-        "PhishAwareness security notice: " + sign_in_watch.BLOCKED]
+        "PhishAwareness security notice: " + sign_in_watch.RUNNING_BLOCKED]    # N304
     with base.SessionLocal() as s:
         event = s.query(m.SignInEvent).filter_by(kind=K.blocked_country).one()
         assert (event.ip_prefix, event.ua_family) == (FR_NET, "Firefox on Windows")
@@ -393,6 +393,9 @@ def test_a_late_outside_answer_under_alert_is_put_on_record(org, provider, late)
     _until(lambda: late)
     _settle()
     assert [k for k, _ in _events(org["amy"])] == [K.outside_country]
+    assert "running" not in _events(org["amy"])[0][1]                   # the sign-in's words (N304)
+    assert [x["subject"] for x in sent_mail("amy@northwind.test")] == [
+        "PhishAwareness security notice: " + sign_in_watch.OUTSIDE]
     assert _trusted(org["amy"]) == [None]
     assert len(sent_mail("boss@northwind.test")) == 1
 
@@ -468,7 +471,7 @@ def test_a_late_answer_under_block_with_an_allowance_is_quiet(org, provider, lat
     _until(lambda: late)
     _settle()
     assert _events(org["amy"]) == [(K.outside_country, {"country": "FR", "second": "US", "outside": ["US"],
-                                                        "allowed": True})]
+                                                        "running": True, "allowed": True})]
     assert sent_mail("amy@northwind.test") == []
 
 

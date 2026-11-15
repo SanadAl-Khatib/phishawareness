@@ -88,17 +88,24 @@ def inside(setting: Setting, network: str | None) -> str:
     return standing.stand(setting.on, setting.countries, network).where
 
 
-def outside_now(db: Session, tenant_id: str | None, network: str | None) -> bool:
-    """Is `network` outside the organisation's trusted countries NOW - by the
-    files, and, with the lookup ticked, by its remembered answer (N205)? For
-    the check of a running session's network (step 5): it never waits and
-    sends no question. Off, no data, no address: False."""
+def where_now(db: Session, tenant_id: str | None, network: str | None) -> tuple[Setting, standing.Standing]:
+    """(the setting that applies, where `network` stands against it NOW) - by
+    the files, and, with the lookup ticked, by its REMEMBERED answer (N205):
+    it never waits and sends no question. THE one place a request or a
+    sign-in asks (step 5's running sessions, routes_auth._countries). Off:
+    INSIDE with nothing to ask."""
     setting = effective(db, tenant_id)
     if not setting.on:
-        return False
+        return setting, standing.Standing(INSIDE)
     answer = lookup.remembered(network, db=db) if setting.second_source else None
-    return standing.stand(True, setting.countries, network, second_source=setting.second_source,
-                          available=lookup.available(), answer=answer).where == OUTSIDE
+    return setting, standing.stand(True, setting.countries, network, second_source=setting.second_source,
+                                   available=lookup.available(), answer=answer)
+
+
+def outside_now(db: Session, tenant_id: str | None, network: str | None) -> bool:
+    """Is `network` outside the organisation's trusted countries NOW (where_now)?
+    Off, no data, no address: False."""
+    return where_now(db, tenant_id, network)[1].where == OUTSIDE
 
 
 def covered(db: Session, user_id: str, outside, now: datetime) -> bool:
