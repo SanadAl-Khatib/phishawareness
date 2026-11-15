@@ -7,6 +7,9 @@ Gate 1 answer Q1): the networks a console session may be used from.
   last sign_in_watch.LOOK_BACK. Networks are compared as sessions.ip_prefix
   makes them (/24, /48 - never the exact address: IPv6 privacy addresses change
   daily). No address at all: nothing to compare - known (logged once).
+  Phase 7b (N188): also known - a network inside the organisation's trusted
+  countries, on a device trusted until the end of the organisation's day
+  (day_trusted).
 * Any other network PAUSES the session (security.require_known_network). The
   first paused request notes the network for the session (a row without
   confirmed_at: the upkeep job tells the owner of a pause nobody answered) -
@@ -28,6 +31,7 @@ from app.accounts import sessions, sign_in_watch
 from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
+from app.timeutil import as_utc
 
 log = get_logger(__name__)
 
@@ -40,10 +44,12 @@ _no_address_said = False
 
 
 def known(db: Session, session: m.AuthSession, network: str | None, *,
-          now: datetime | None = None) -> bool:
+          now: datetime | None = None, tenant_id: str | None = None, device: str | None = None,
+          family: str | None = None) -> bool:
     """May `session` be used from `network` without asking for the code? With
     no usable address (None) there is nothing to compare: yes - said once per
-    process in the log (N34, review FX14)."""
+    process in the log (N34, review FX14). A network the three rules do not
+    know is known on a device trusted for the day (day_trusted, N188)."""
     global _no_address_said
     if network is None:
         if not _no_address_said:
@@ -56,7 +62,28 @@ def known(db: Session, session: m.AuthSession, network: str | None, *,
     if db.execute(select(n.id).where(n.session_id == session.id, n.ip_prefix == network,
                                      n.confirmed_at.is_not(None)).limit(1)).first() is not None:
         return True
-    return sign_in_watch.network_seen(db, session.user_id, network, session.id, now or sessions._now())
+    when = now or sessions._now()
+    if sign_in_watch.network_seen(db, session.user_id, network, session.id, when):
+        return True
+    return day_trusted(db, session, network, tenant_id=tenant_id, device=device, family=family, now=when)
+
+
+def day_trusted(db: Session, session: m.AuthSession, network: str, *, tenant_id: str | None,
+                device: str | None, family: str | None, now: datetime) -> bool:
+    """The day trust (Phase 7b, N188): `network` is known when ALL hold - the
+    organisation's countries setting is on; `network` is INSIDE its trusted
+    countries by both sources NOW (trusted_countries.where_now: SKIPPED, no
+    data, is not inside); and the request's device cookie (`device`) is the
+    person's device in the session's app, of the request's browser family
+    (`family` - a copied cookie in another browser is no trust), with its
+    `trusted_until` still to come. Anything else: N19's rule as before."""
+    from app.accounts import devices, trusted_countries
+    setting, where = trusted_countries.where_now(db, tenant_id, network)
+    if not setting.on or where.where != trusted_countries.INSIDE:
+        return False
+    row = devices.find(db, session.user_id, m.SessionApp(session.app), device)
+    return (row is not None and sessions.same_browser(row.ua_family, family)
+            and row.trusted_until is not None and as_utc(row.trusted_until) > now)
 
 
 def note_pause(db: Session, session: m.AuthSession, network: str, *,

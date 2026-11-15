@@ -778,7 +778,8 @@ def confirm_network(body: s.CodeIn, request: Request, user: CurrentUser = Depend
     session, network = user.session, sessions.ip_prefix(client_ip(request))
     refusal, notices = None, []
     with _short_wait(db):
-        if networks.known(db, session, network):
+        if networks.known(db, session, network, tenant_id=user.tenant_id, device=device_value(request),
+                          family=sessions.ua_family(request.headers.get("user-agent"))):
             return {"status": "ok"}
         try:
             mfa.check(db, user.id, body.code, recovery=False)

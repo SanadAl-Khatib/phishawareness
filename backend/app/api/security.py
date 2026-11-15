@@ -497,7 +497,8 @@ def require_known_network(request: Request, db: Session, row: m.AuthSession, acc
     from app.accounts import networks
     network = sessions.ip_prefix(client_ip(request))
     require_inside_country(request, db, row, account, network)
-    if networks.known(db, row, network):
+    if networks.known(db, row, network, tenant_id=account.tenant_id, device=device_value(request),
+                      family=sessions.ua_family(request.headers.get("user-agent"))):
         return
     networks.note_pause(db, row, network)
     raise SessionEnded(sessions.CONFIRM_AGAIN)
