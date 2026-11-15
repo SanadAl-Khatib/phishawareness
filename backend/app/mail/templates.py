@@ -152,14 +152,19 @@ def password_reset(to: str, *, link: str, expires_hours: int, set_aside: bool = 
     return Mail(to=to, subject="Reset your PhishAwareness password", body=body, kind="reset")
 
 
+IF_YOU = "If this was you, there is nothing to do."
+
+
 def security_notice(to: str, *, headline: str,
-                    facts: Iterable[tuple[str, str]] = ()) -> Mail:
+                    facts: Iterable[tuple[str, str]] = (), if_you: str = IF_YOU) -> Mail:
     """Something happened to the account (a sign-in, a password change...).
-    `facts` are (label, value) lines such as ("Browser", "Chrome on Windows")."""
+    `facts` are (label, value) lines such as ("Browser", "Chrome on Windows").
+    `if_you`: what the owner does if it was them - by default nothing; a
+    sign-in that was stopped says what lets it through (Phase 7b, N190)."""
     head = _value(headline, 120)
     body = (
         f"{head}\n\n" + _lines(facts) +
-        "If this was you, there is nothing to do. If it was not, open PhishAwareness "
+        f"{_value(if_you, 400)} If it was not, open PhishAwareness "
         "yourself - type its address or use your own bookmark, not a link in an email - "
         f"go to Security, and tell your administrator. {WHERE_SECURITY}\n\n"
         "This notice has no links on purpose: PhishAwareness never puts links in security "

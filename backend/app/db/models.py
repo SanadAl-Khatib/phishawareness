@@ -652,6 +652,8 @@ class SignInEventKind(str, enum.Enum):
     wrong_password = "wrong_password"  # wrong passwords for the account in one minute - `count` (Q5)
     heavy_guessing = "heavy_guessing"  # wrong_passwords.HEAVY of them within an hour (Q5) - listed
     wasnt_me_mail_failed = "wasnt_me_mail_failed"   # "This wasn't me": its reset link not sent - listed
+    outside_country = "outside_country"   # signed in from outside the trusted countries (Phase 7b, N189)
+    blocked_country = "blocked_country"   # ... and stopped there: Block (N190)
 
 
 # the job's queue of emails still to send, and the administrators' "To review" list

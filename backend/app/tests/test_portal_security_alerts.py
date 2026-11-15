@@ -36,7 +36,10 @@ from app.tests.test_sign_in_watch import ALERT, PORTAL_TOKEN, _org
 
 tid, clock = watch.tid, watch.clock      # their fixtures: Northwind with a portal token, a set clock
 RITA, OMAR, GONE = "rita.lane@northwind.test", "omar.diaz@northwind.test", "lee.gone@northwind.test"
-KINDS = sorted(kind.value for kind in sign_in_watch.HIGH_RISK)
+# Q2's five: the high-risk kinds but Phase 7b's two country kinds - the portal's step adds those to
+# the closed list (N194: the backend takes them before the portal sends them)
+COUNTRY_KINDS = {"outside_country", "blocked_country"}
+KINDS = sorted(kind.value for kind in sign_in_watch.HIGH_RISK if kind.value not in COUNTRY_KINDS)
 OTHER_TOKEN = "contoso-portal-token-0123456789abcdef"
 
 
