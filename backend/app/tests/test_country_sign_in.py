@@ -337,10 +337,12 @@ def test_a_blocked_recovery_code_is_used_up_and_told(org):
     assert _code_step(org["amy"], US, codes[0])[2].status_code == 403
     with base.SessionLocal() as s:
         assert mfa.recovery_codes_left(s, org["amy"]["id"]) == 9
-    subjects = sorted(x["subject"] for x in _mail("amy@northwind.test"))
-    assert subjects == sorted(["PhishAwareness security notice: " + sign_in_watch.BLOCKED,
-                               "PhishAwareness security notice: A recovery code was used to sign in to "
-                               "your account"])
+    mails = _mail("amy@northwind.test")
+    assert sorted(x["subject"] for x in mails) == sorted([
+        "PhishAwareness security notice: " + sign_in_watch.BLOCKED,
+        "PhishAwareness security notice: A recovery code was used to sign in to your account"])
+    spent = [x["body"] for x in mails if x["subject"].endswith("to your account")][0]
+    assert "Signed in to: the console\nBrowser: Firefox on Windows\nNetwork: 3[.]200[.]1[.]0/24\n" in spent
 
 
 @pytest.mark.parametrize("password_from, code_from, status", [(FR, US, 403), (US, FR, 200)])
@@ -358,6 +360,8 @@ def test_a_blocked_sign_in_is_recorded_with_the_browser_and_network_that_typed_t
     with base.SessionLocal() as s:
         event = s.query(m.SignInEvent).filter_by(kind=K.blocked_country).one()
         assert (event.ua_family, event.ip_prefix) == ("Firefox on Windows", "3.200.1.0/24")
+        sign_in = s.query(m.AuthSession).filter_by(user_id=org["amy"]["id"]).one()
+        assert event.session_id == sign_in.id and sign_in.revoked_reason == sessions.OUTSIDE_COUNTRY
     assert "Browser: Firefox on Windows\n" in _mail("amy@northwind.test")[0]["body"]
 
 

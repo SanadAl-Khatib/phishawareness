@@ -274,22 +274,26 @@ class _Countries(NamedTuple):
     refusal: StepRefused | None = None              # Block: refused - the sign-in has ended
 
 
-def _countries(db: Session, user: m.User, sign_in: m.AuthSession, *, network: str | None,
-               family: str | None) -> _Countries:
-    """THE country check of a sign-in (Phase 7b, N188-N191), once the password
-    AND the code are right and before it becomes a session (N190: no answer
-    before that differs from today). `network`: where the code came from.
+def _countries(db: Session, user: m.User, *, app: m.SessionApp, judged: str | None, network: str | None,
+               family: str | None, sign_in: m.AuthSession | None = None) -> _Countries:
+    """THE country check of a sign-in (Phase 7b, N188-N191, N193) - the
+    console's and the portal administrators' - once the password AND the code
+    are right and before a session is made (N190: no answer before that
+    differs from today). `judged`: the network that is checked; `network`: the
+    one the sign-in records (the portal's unproved forwarding judges the
+    caller's own address and records none - N193, N124); `sign_in`: the
+    console's unfinished sign-in (None: /verify has none).
     Off (no organisation, no setting, the install's switch) and no country data
     (N184): nothing. Inside: on - and, with a network, the device is trusted
     until the end of the organisation's day. Outside: Alert - on, on record;
     Block with an allowance that covers it - on, on the Security page; Block
-    without - REFUSED: the sign-in ends (`outside_country`), the code stays
-    used, the owner and the administrators are told. Under the person's lock,
-    in the caller's transaction."""
+    without - REFUSED: an unfinished sign-in ends (`outside_country`), the code
+    stays used, the owner and the administrators are told. Under the person's
+    lock, in the caller's transaction."""
     setting = trusted_countries.effective(db, user.tenant_id)
     if not setting.on:
         return _Countries()
-    where = standing.stand(True, setting.countries, network)
+    where = standing.stand(True, setting.countries, judged)
     if where.where == standing.SKIPPED:
         return _Countries()
     now = sessions._now()
@@ -300,10 +304,11 @@ def _countries(db: Session, user: m.User, sign_in: m.AuthSession, *, network: st
         return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode))
     if trusted_countries.covered(db, user.id, where.outside, now):
         return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode, allowed=True))
-    sessions.revoke(db, sign_in.id, sessions.OUTSIDE_COUNTRY)
+    if sign_in is not None:
+        sessions.revoke(db, sign_in.id, sessions.OUTSIDE_COUNTRY)
     notices = sign_in_watch.outside_country(
-        db, user, app=m.SessionApp(sign_in.app), session_id=sign_in.id, family=family, network=network,
-        outside=sign_in_watch.Outside(where, setting.countries, setting.mode))
+        db, user, app=app, session_id=None if sign_in is None else sign_in.id, family=family,
+        network=network, outside=sign_in_watch.Outside(where, setting.countries, setting.mode))
     said = NEEDS_APPROVAL.format(countries=trusted_countries.names(setting.countries))
     return _Countries(refusal=StepRefused(403, said, "needs_approval", forget=True, notices=notices))
 
@@ -311,8 +316,9 @@ def _countries(db: Session, user: m.User, sign_in: m.AuthSession, *, network: st
 def _checked_countries(db: Session, request: Request, user: m.User, row: m.AuthSession) -> _Countries:
     """_countries for the console's second step: the network and browser of
     the request that typed the code - the ones its session would get."""
-    return _countries(db, user, row, network=sessions.ip_prefix(client_ip(request)),
-                      family=sessions.ua_family(request.headers.get("user-agent")))
+    network = sessions.ip_prefix(client_ip(request))
+    return _countries(db, user, app=m.SessionApp(row.app), judged=network, network=network,
+                      family=sessions.ua_family(request.headers.get("user-agent")), sign_in=row)
 
 
 def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,
@@ -341,13 +347,16 @@ def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,
         devices.trust(db, user.id, m.SessionApp(session.app), watched.device, countries.trust_until)
     notices = list(watched.notices)
     if how == mfa.BY_RECOVERY_CODE:
-        notices.append(_recovery_code_used(db, user, session, app))
+        notices.append(_recovery_code_used(db, user, app, family=session.ua_family,
+                                           network=session.ip_prefix))
     return notices, watched.device
 
 
-def _recovery_code_used(db: Session, user: m.User, session: m.AuthSession, app: str) -> mailer.Mail:
-    """A recovery code signed `user` in: on the record, and - once the caller
-    has committed - a notice to the account (no link; decision "Email")."""
+def _recovery_code_used(db: Session, user: m.User, app: str, *, family: str | None,
+                        network: str | None) -> mailer.Mail:
+    """A recovery code signed `user` in - or was spent on a sign-in Block
+    stopped (N284): on the record, and - once the caller has committed - a
+    notice to the account (no link; decision "Email")."""
     left = mfa.recovery_codes_left(db, user.id)
     db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email, action="recovery_code_used",
                       detail={"app": app, "left": left}))
@@ -355,8 +364,8 @@ def _recovery_code_used(db: Session, user: m.User, session: m.AuthSession, app: 
         user.email, headline="A recovery code was used to sign in to your account",
         facts=[("Signed in to", "the portal's admin pages" if app == "portal_admin"
                 else "the console"),
-               ("Browser", session.ua_family or "unknown"),
-               ("Network", session.ip_prefix or "unknown"),
+               ("Browser", family or "unknown"),
+               ("Network", network or "unknown"),
                ("Recovery codes left", str(left))])
 
 
@@ -380,7 +389,9 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
             if countries.refusal is not None:        # Block: the code stays used (N190)
                 refusal = countries.refusal
                 if how == mfa.BY_RECOVERY_CODE:      # ... and a recovery code is told as spent
-                    refusal.notices += (_recovery_code_used(db, user, row, "console"),)
+                    refusal.notices += (_recovery_code_used(
+                        db, user, "console", family=sessions.ua_family(request.headers.get("user-agent")),
+                        network=sessions.ip_prefix(client_ip(request))),)
             else:
                 token, session = _promote(db, request, row)
                 notices, device = _signed_in(db, user, session, "console", how, device_value(request),
@@ -736,7 +747,10 @@ def _never_admitted(user: m.User, forwarded) -> str | None:
                                        "(`set_up_first`) - that is done in the console; or the "
                                        "portal could never admit it (`not_for_the_portal`, with "
                                        "`why`: `role` or `other_organisation`) - no code was "
-                                       "looked at."}})
+                                       "looked at. Or the password and the code were right but the "
+                                       "sign-in came from outside the organisation's trusted "
+                                       "countries under Block (`needs_approval`): no session, the "
+                                       "code is used, the administrators were told."}})
 def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
            code: str = Form("", max_length=64), db: Session = Depends(get_db)):
     """The portal's admin sign-in: the password AND the second step in one
@@ -792,11 +806,22 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
                 sign_in_watch.bad_code(db, user, family=sessions.ua_family(ua), network=network)
             refusal = HTTPException(401, VERIFY_REFUSED)
         else:
-            # unproved: the caller is the portal server - its network is no admin's (review S2, N124)
-            token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin, ip=ip, ua=ua,
-                                            network=forwarded is not None)
-            notices, device = _signed_in(db, user, session, "portal_admin", how, presented,
-                                         tracked=presented is not None)
+            # the country check (N193): the forwarded network when proved - else the CALLER's own
+            # address is judged, while nothing records it (N124)
+            judged = network if forwarded else sessions.ip_prefix(client_ip(request))
+            countries = _countries(db, user, app=m.SessionApp.portal_admin, judged=judged, network=network,
+                                   family=sessions.ua_family(ua))
+            if countries.refusal is not None:        # Block: no session; the code stays used (N190)
+                refusal, notices = countries.refusal, list(countries.refusal.notices)
+                if how == mfa.BY_RECOVERY_CODE:
+                    notices.append(_recovery_code_used(db, user, "portal_admin",
+                                                       family=sessions.ua_family(ua), network=network))
+            else:
+                # unproved: the caller is the portal server - its network is no admin's (review S2, N124)
+                token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin, ip=ip, ua=ua,
+                                                network=forwarded is not None)
+                notices, device = _signed_in(db, user, session, "portal_admin", how, presented,
+                                             tracked=presented is not None, countries=countries)
     db.commit()                          # a counted miss stays counted
     two_step.notify(*notices)
     if refusal is not None:
