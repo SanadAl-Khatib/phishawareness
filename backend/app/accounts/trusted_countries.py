@@ -23,11 +23,11 @@ from functools import lru_cache
 from sqlalchemy.orm import Session
 
 from app import countries
-from app.countries import refresh
+from app.countries import refresh, standing
 from app.db import models as m
 
 MAX_COUNTRIES = 30
-INSIDE, OUTSIDE, SKIPPED = "inside", "outside", "skipped"
+INSIDE, OUTSIDE, SKIPPED = standing.INSIDE, standing.OUTSIDE, standing.SKIPPED
 
 
 @dataclass(frozen=True)
@@ -82,15 +82,9 @@ def inside(setting: Setting, network: str | None) -> str:
     private network, or a country of the list; OUTSIDE - a country not in
     the list, or one the files do not name (UNKNOWN, N182); SKIPPED - there
     is no country data (N184: the caller skips the check and says so).
-    An Off setting has nothing outside it."""
-    if not setting.on or not network:
-        return INSIDE
-    code = countries.country_of(network)
-    if code == countries.PRIVATE:
-        return INSIDE
-    if code is None:                          # a network, and no table: nothing to compare with
-        return SKIPPED
-    return INSIDE if code in setting.countries else OUTSIDE
+    An Off setting has nothing outside it. The registries' files alone: the
+    second source's part is app/countries/standing.stand (N205)."""
+    return standing.stand(setting.on, setting.countries, network).where
 
 
 def names(codes) -> str:

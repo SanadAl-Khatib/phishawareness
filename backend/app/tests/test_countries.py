@@ -206,7 +206,8 @@ def test_the_portal_has_the_same_module_and_sample():
     portal = here.parents[1] / "portal" / "app"
     for rel in ("countries/__init__.py", "countries/delegated.py", "countries/names.py",
                 "countries/refresh.py", "countries/__main__.py", "countries/lookup.py",
-                "tests/test_country_lookup.py", "tests/fixtures/delegated-sample.txt"):
+                "countries/standing.py", "tests/test_country_lookup.py",
+                "tests/test_country_standing.py", "tests/fixtures/delegated-sample.txt"):
         assert (portal / rel).read_bytes() == (here / rel).read_bytes(), rel
 
 
