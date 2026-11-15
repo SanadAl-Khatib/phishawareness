@@ -638,6 +638,33 @@ def test_the_lookups_counts_and_answers_hold_when_many_race_on_postgres(monkeypa
         assert s.get(m.NetworkCountry, net).country in ("FR", None)
 
 
+def test_the_late_answer_and_a_request_write_one_event_on_postgres(monkeypatch, dev_mail):
+    """Phase 7b, step 4 (N207, N273): READ COMMITTED would show neither writer
+    the other's uncommitted event - the person's row FOR UPDATE makes the
+    second wait, then find the first's row: one event per session and network."""
+    from pathlib import Path
+
+    from app import countries
+    from app.countries import parse
+    from app.tests.test_country_lookup_sign_in import late_answer_and_a_request_at_once
+    sample = Path(__file__).parent / "fixtures" / "delegated-sample.txt"
+    monkeypatch.setattr(countries, "_table", None)
+    countries.install(parse(sample.read_text(encoding="ascii").splitlines()))
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Late answers")
+        db.add(tenant)
+        db.flush()
+        db.add(m.SignInCountries(tenant_id=tenant.id, mode=m.CountryMode.block, countries=["FR", "DE"],
+                                 time_zone="Europe/Paris", second_source=True))
+        db.commit()
+        tid = tenant.id
+    person = make_user(tid, "operator")
+    make_user(tid, "org_admin")
+    for _ in range(3):
+        said, written = late_answer_and_a_request_at_once(person["id"])
+        assert said[-1] == "callback" and written == 1        # both ran; one event
+
+
 @pytest.mark.parametrize("case", ["question", "refusal", "answer"])
 def test_the_lookups_first_row_of_a_day_or_a_network_is_won_by_another_on_postgres(monkeypatch, case):
     """The race above, made certain: another session holds an uncommitted

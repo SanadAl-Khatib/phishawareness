@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime
+from functools import partial
 from typing import NamedTuple, Optional
 
 from fastapi import APIRouter, Body, Depends, Form, HTTPException, Request, Response
@@ -74,7 +75,8 @@ from app.api.security import (
     verify_password,
 )
 from app.config import settings
-from app.countries import standing
+from app.countries import lookup, standing
+from app.db import base as db_base
 from app.db import models as m
 from app.db.base import get_db
 from app.mail import mailer, templates
@@ -98,6 +100,7 @@ SET_UP_FIRST = ("This account has not set up two-step sign-in yet - sign in to t
 # Block (Phase 7b, N190, N21's sentence): {countries} as trusted_countries.names says them
 NEEDS_APPROVAL = ("Your organisation needs an administrator to approve sign-ins from outside {countries}. "
                   "Your administrators have been told - sign in again once they have approved it.")
+LOOKUP_WAIT_S = 2        # Block waits this long at most for the lookup's answer at a sign-in (N207)
 
 
 def _profile(role, tenant_id, email, department_scope, session: m.AuthSession) -> dict:
@@ -198,6 +201,7 @@ def login(request: Request, response: Response, form: OAuth2PasswordRequestForm 
                                         ua=request.headers.get("user-agent"))
         sign_in_watch.unfinished(db, user, session)    # told later if it stops here (Phase 7a, N7)
     db.commit()
+    _ask_early(db, user, session.ip_prefix)          # the lookup, in the background (Phase 7b, N207)
     set_pending_cookies(response, token, session)
     return _step(user, session)
 
@@ -272,6 +276,7 @@ class _Countries(NamedTuple):
     outside: sign_in_watch.Outside | None = None    # let in from outside: on record (_signed_in)
     trust_until: datetime | None = None             # inside: its device is trusted until then (N188)
     refusal: StepRefused | None = None              # Block: refused - the sign-in has ended
+    late: str | None = None                         # on by the files alone: ask about this network after
 
 
 def _countries(db: Session, user: m.User, *, app: m.SessionApp, judged: str | None, network: str | None,
@@ -289,17 +294,24 @@ def _countries(db: Session, user: m.User, *, app: m.SessionApp, judged: str | No
     Block with an allowance that covers it - on, on the Security page; Block
     without - REFUSED: an unfinished sign-in ends (`outside_country`), the code
     stays used, the owner and the administrators are told. Under the person's
-    lock, in the caller's transaction."""
+    lock, in the caller's transaction.
+    With the lookup ticked (N201, N205), its remembered answer is the second
+    source - never waited for here (the caller waited before the lock, N207);
+    inside by the files with no answer yet: `late` - the caller asks once it
+    has committed, and the answer is dealt with when it comes (_late_answer)."""
     setting = trusted_countries.effective(db, user.tenant_id)
     if not setting.on:
         return _Countries()
-    where = standing.stand(True, setting.countries, judged)
+    answer = lookup.remembered(judged, db=db) if setting.second_source else None
+    where = standing.stand(True, setting.countries, judged, second_source=setting.second_source,
+                           available=lookup.available(), answer=answer)
     if where.where == standing.SKIPPED:
         return _Countries()
     now = sessions._now()
     if where.where == standing.INSIDE:
         return _Countries(trust_until=None if network is None
-                          else trusted_countries.end_of_day(setting.time_zone, now))
+                          else trusted_countries.end_of_day(setting.time_zone, now),
+                          late=judged if where.ask and where.second is None else None)
     if setting.mode == m.CountryMode.alert.value:
         return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode))
     if trusted_countries.covered(db, user.id, where.outside, now):
@@ -319,6 +331,91 @@ def _checked_countries(db: Session, request: Request, user: m.User, row: m.AuthS
     network = sessions.ip_prefix(client_ip(request))
     return _countries(db, user, app=m.SessionApp(row.app), judged=network, network=network,
                       family=sessions.ua_family(request.headers.get("user-agent")), sign_in=row)
+
+
+# --- the lookup service at a sign-in (Phase 7b, N201, N205, N207) ---------------
+def _to_ask(db: Session, user: m.User, network: str | None) -> tuple[bool, trusted_countries.Setting]:
+    """(is the lookup to be asked about `network` for `user` - N201: a
+    service, the organisation's tick, the files put it inside by a country's
+    code; the setting that applies)."""
+    setting = trusted_countries.effective(db, user.tenant_id)
+    return standing.stand(setting.on, setting.countries, network, second_source=setting.second_source,
+                          available=lookup.available()).ask, setting
+
+
+def _ask_early(db: Session, user: m.User, network: str | None) -> None:
+    """The password was right and the unfinished sign-in is committed: the
+    question goes out in the background, for Alert and for Block - its answer
+    is normally there before the code is typed (N207). Nothing in the
+    password step's answer changes."""
+    ask, _ = _to_ask(db, user, network)
+    if ask:
+        lookup.ask(network)
+
+
+def _wait_for_the_lookup(db: Session, user: m.User, network: str | None) -> None:
+    """Block only: wait at most LOOKUP_WAIT_S for the lookup's answer about
+    `network` when there is no fresh one (N207). Called BEFORE the person's
+    lock is taken - no database write lock is held, so other writers go on -
+    and whatever the code turns out to be (the same wait for a right and a
+    wrong one: N190). No answer in time: the files decide, the question goes
+    on in the background."""
+    ask, setting = _to_ask(db, user, network)
+    if ask and setting.mode == m.CountryMode.block.value and lookup.remembered(network, db=db) is None:
+        lookup.wait(network, LOOKUP_WAIT_S)
+
+
+def _wait_at_the_second_step(db: Session, request: Request, stage: m.SessionStage) -> None:
+    """_wait_for_the_lookup for the console's second step: this browser's
+    unfinished sign-in, read without a lock (no sign-in: the step answers)."""
+    try:
+        row = unfinished_sign_in(request, db, (stage,))
+    except StepRefused:
+        return
+    user = db.get(m.User, row.user_id)
+    if user is not None:
+        _wait_for_the_lookup(db, user, sessions.ip_prefix(client_ip(request)))
+
+
+def _ask_late(countries: _Countries, user: m.User, session: m.AuthSession, device: str | None) -> None:
+    """A sign-in went on by the files alone (N207): its question goes on with
+    a callback - _late_answer - once the sign-in is committed."""
+    if countries.late is None:
+        return
+    lookup.ask(countries.late, partial(
+        _late_answer, user_id=user.id, app=m.SessionApp(session.app), session_id=session.id,
+        judged=countries.late, network=session.ip_prefix, family=session.ua_family, device=device,
+        trusted=countries.trust_until))
+
+
+def _late_answer(answer, *, user_id: str, app: m.SessionApp, session_id: str, judged: str,
+                 network: str | None, family: str | None, device: str | None,
+                 trusted: datetime | None) -> None:
+    """The lookup's late answer about a sign-in that went on (N207), in a
+    worker's thread: when it puts the network outside, the ONE writer puts it
+    on record - once per session and network, whoever comes first (a request
+    of that session, step 5) - in a short transaction of its own, with the
+    emails after its commit; the day trust this sign-in gave its device is
+    cleared. Under Block that session's next request is refused (step 5 asks
+    trusted_countries.outside_now). An answer that agrees, the service's "no
+    country", or none: nothing (standing.stand says inside)."""
+    with db_base.SessionLocal() as db:
+        user = db.get(m.User, user_id)
+        if user is None or user.status != m.UserStatus.active:
+            return
+        setting = trusted_countries.effective(db, user.tenant_id)
+        where = standing.stand(setting.on, setting.countries, judged, second_source=setting.second_source,
+                               available=True, answer=answer)
+        if where.where != standing.OUTSIDE:
+            return
+        allowed = trusted_countries.covered(db, user.id, where.outside, sessions._now())   # Block only
+        notices = sign_in_watch.outside_country(
+            db, user, app=app, session_id=session_id, family=family, network=network,
+            outside=sign_in_watch.Outside(where, setting.countries, setting.mode, allowed))
+        if trusted is not None and device is not None:
+            devices.untrust(db, user.id, app, device, trusted)
+        db.commit()
+    two_step.notify(*notices)
 
 
 def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,
@@ -378,6 +475,7 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
     Wrong: counted - this sign-in gets a few tries, and too many wrong codes
     lock the account's code checks for a while."""
     refusal = left = None
+    _wait_at_the_second_step(db, request, m.SessionStage.pending)      # before the lock (N207)
     with _short_wait(db):
         row, user = _second_step(db, request, m.SessionStage.pending)
         try:
@@ -402,6 +500,7 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
     if refusal is not None:
         raise two_step.refuse(refusal)
     two_step.notify(*notices)
+    _ask_late(countries, user, session, device)
     set_session_cookies(response, token, session)
     set_device_cookie(response, device)
     clear_pending_cookies(request, response)
@@ -459,6 +558,7 @@ def totp_confirm(body: s.CodeIn, request: Request, response: Response,
     sign-in is set up, they are signed in, and the ten recovery codes are
     shown - this once."""
     refusal = None
+    _wait_at_the_second_step(db, request, m.SessionStage.enrol)        # before the lock (N207)
     with _short_wait(db):
         row, user = _second_step(db, request, m.SessionStage.enrol)
         try:
@@ -484,6 +584,7 @@ def totp_confirm(body: s.CodeIn, request: Request, response: Response,
     if refusal is not None:
         raise two_step.refuse(refusal)
     two_step.notify(*notices)
+    _ask_late(countries, user, session, device)
     set_session_cookies(response, token, session)
     set_device_cookie(response, device)
     clear_pending_cookies(request, response)
@@ -779,7 +880,12 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     network = sessions.ip_prefix(ip) if forwarded else None
     # the admin's device cookie - only from the portal that proved itself (N5)
     presented = forwarded_device(request.headers) if forwarded else None
-    refusal, notices = None, []
+    # the country check (N193): the forwarded network when proved - else the CALLER's own address is
+    # judged, while nothing records it (N124). Block's wait for the lookup comes now: the password is
+    # right, the code not yet looked at, and no write lock is held (N207)
+    judged = network if forwarded else sessions.ip_prefix(client_ip(request))
+    _wait_for_the_lookup(db, user, judged)
+    refusal, notices, countries = None, [], _Countries()
     with _short_wait(db):
         user = _checked_account(db, user, VERIFY_REFUSED)
         why = _never_admitted(user, forwarded)
@@ -806,9 +912,6 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
                 sign_in_watch.bad_code(db, user, family=sessions.ua_family(ua), network=network)
             refusal = HTTPException(401, VERIFY_REFUSED)
         else:
-            # the country check (N193): the forwarded network when proved - else the CALLER's own
-            # address is judged, while nothing records it (N124)
-            judged = network if forwarded else sessions.ip_prefix(client_ip(request))
             countries = _countries(db, user, app=m.SessionApp.portal_admin, judged=judged, network=network,
                                    family=sessions.ua_family(ua))
             if countries.refusal is not None:        # Block: no session; the code stays used (N190)
@@ -826,6 +929,7 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
     two_step.notify(*notices)
     if refusal is not None:
         raise refusal
+    _ask_late(countries, user, session, device)
     return {**_portal_answer(db, user.id, user.role, user.tenant_id, user.email,
                              user.department_scope, session), "session_token": token,
             "device": device}

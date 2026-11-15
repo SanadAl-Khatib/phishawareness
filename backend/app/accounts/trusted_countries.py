@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import countries
-from app.countries import refresh, standing
+from app.countries import lookup, refresh, standing
 from app.db import models as m
 
 MAX_COUNTRIES = 30
@@ -86,6 +86,19 @@ def inside(setting: Setting, network: str | None) -> str:
     An Off setting has nothing outside it. The registries' files alone: the
     second source's part is app/countries/standing.stand (N205)."""
     return standing.stand(setting.on, setting.countries, network).where
+
+
+def outside_now(db: Session, tenant_id: str | None, network: str | None) -> bool:
+    """Is `network` outside the organisation's trusted countries NOW - by the
+    files, and, with the lookup ticked, by its remembered answer (N205)? For
+    the check of a running session's network (step 5): it never waits and
+    sends no question. Off, no data, no address: False."""
+    setting = effective(db, tenant_id)
+    if not setting.on:
+        return False
+    answer = lookup.remembered(network, db=db) if setting.second_source else None
+    return standing.stand(True, setting.countries, network, second_source=setting.second_source,
+                          available=lookup.available(), answer=answer).where == OUTSIDE
 
 
 def covered(db: Session, user_id: str, outside, now: datetime) -> bool:

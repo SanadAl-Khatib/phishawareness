@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import models as m
+from app.timeutil import as_utc
 
 PREFIX = "pad_"
 LIFE = timedelta(days=365)                    # the cookie's; renewed at every completed sign-in
@@ -98,4 +99,14 @@ def trust(db: Session, user_id: str, app: m.SessionApp, value, until: datetime) 
     row = find(db, user_id, app, value)
     if row is not None:
         row.trusted_until = until
+        db.flush()
+
+
+def untrust(db: Session, user_id: str, app: m.SessionApp, value, given: datetime) -> None:
+    """The day trust `given` to the person's device with this cookie is
+    cleared - the lookup's late answer put that sign-in's network outside
+    (Phase 7b, N207). A trust given since (another value) stays."""
+    row = find(db, user_id, app, value)
+    if row is not None and row.trusted_until is not None and as_utc(row.trusted_until) == as_utc(given):
+        row.trusted_until = None
         db.flush()
