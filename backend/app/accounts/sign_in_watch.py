@@ -314,7 +314,9 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
     outside the trusted countries (N189, N190, N207): at most one event per
     session and network, whoever writes it first (the person's lock, taken
     here, makes two writers - a request and the lookup's late answer - wait
-    for each other; the second finds the first's row). `blocked_country` when
+    for each other; the second finds the first's row). Without a session
+    (`session_id` None: the portal's one-call sign-in) every call writes its
+    event - one call per attempt. `blocked_country` when
     Block stops it, else `outside_country`. Returns the emails, for the
     caller to send once it has COMMITTED. `fold`: the sign-in's new-device or
     new-network notice - inside the owner's email when that goes, else on its
@@ -322,11 +324,13 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
     sessions.lock_person(db, user.id)
     folded = [] if fold is None else [_notice(fold.row, user.email, fold.headline, fold.facts)]
     e, where = m.SignInEvent, outside.standing
-    seen = db.execute(select(e.id).where(
-        e.user_id == user.id, e.kind.in_((K.outside_country, K.blocked_country)),
-        e.session_id.is_(None) if session_id is None else e.session_id == session_id,
-        e.ip_prefix.is_(None) if network is None else e.ip_prefix == network).limit(1)).first()
-    if seen is not None:
+    # the once-check is for a SESSION's event - its two writers, a request and the late answer. With
+    # no session (/verify has no unfinished sign-in) every call is an attempt of its own: each is put
+    # on record; the throttles (_told_of) still bound the mail (step 4 review)
+    if session_id is not None and db.execute(select(e.id).where(
+            e.user_id == user.id, e.kind.in_((K.outside_country, K.blocked_country)),
+            e.session_id == session_id,
+            e.ip_prefix.is_(None) if network is None else e.ip_prefix == network).limit(1)).first():
         return folded
     now, stopped = _now(), outside.block and not outside.allowed
     if stopped and session_id is not None:

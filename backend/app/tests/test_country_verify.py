@@ -229,3 +229,36 @@ def test_a_blocked_recovery_code_is_used_up_and_told(org):
     assert len(spent) == 1
     assert ("Signed in to: the portal's admin pages\nBrowser: Firefox on Windows\n"
             "Network: 3[.]200[.]1[.]0/24\n") in spent[0]
+
+
+# --- every blocked sign-in is on record (step 4 review, item 0 of step 5) ---------------------------------
+def _blocked_mail(to):
+    return [x for x in _mail(to) if x["subject"].endswith(sign_in_watch.BLOCKED)
+            or x["subject"].endswith(sign_in_watch.BLOCKED_ADMIN)]
+
+
+@pytest.mark.parametrize("how", ["proved", "no_token", "wrong_token"])
+def test_every_blocked_sign_in_is_put_on_record(org, clock, how):
+    """/verify has no unfinished sign-in, so its event has no session: the once-check (two writers of ONE
+    session) must not make a later attempt from the same network - or, unproved, from any - unrecorded and
+    untold, while its 403 says "Your administrators have been told"."""
+    _set(org["tid"], "block")
+    amy = _who(org, "amy")
+
+    def attempt():
+        if how == "proved":
+            return _verify(amy, forwarded=US)
+        return _verify(amy, caller=US, forwarded=FR if how == "wrong_token" else None,
+                       token="wrong-token-0123456789abcdef0123" if how == "wrong_token" else TOKEN)
+
+    assert attempt().json()["code"] == "needs_approval"
+    clock[0] += timedelta(minutes=5)
+    assert attempt().json()["code"] == "needs_approval"
+    assert [e[0] for e in _events(amy)] == [K.blocked_country, K.blocked_country]
+    assert len(_blocked_mail("amy@northwind.test")) == 1          # the second: on record, inside the hour
+    assert len(_blocked_mail("boss@northwind.test")) == 1
+    clock[0] += sign_in_watch.BLOCKED_EVERY + timedelta(minutes=2)
+    assert attempt().json()["code"] == "needs_approval"
+    assert [e[0] for e in _events(amy)] == [K.blocked_country] * 3
+    assert len(_blocked_mail("amy@northwind.test")) == 2          # past the hour: told again
+    assert len(_blocked_mail("boss@northwind.test")) == 2

@@ -256,10 +256,12 @@ def test_no_network_and_a_network_are_two(org):
     assert len(_events(org["amy"])) == 2
 
 
-def test_no_session_is_written_once_per_network(org):
+def test_without_a_session_every_call_is_written(org):
+    """No session (the portal's one-call sign-in): each call is an attempt of its own - on record every
+    time; the throttle keeps the second quiet (step 4 review)."""
     _write(org["amy"], None)
     assert _write(org["amy"], None) == []
-    assert len(_events(org["amy"])) == 1
+    assert len(_events(org["amy"])) == 2
 
 
 def test_two_writers_at_once_write_one_event(org):
