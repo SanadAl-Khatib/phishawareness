@@ -436,6 +436,10 @@ class YourAddressOut(BaseModel):
     address, or there is no country data and the network is not private."""
     country: Optional[str] = None
     name: Optional[str] = None                # "Jordan (JO)", "a private network", "an unknown country"
+    # the lookup service's remembered answer, when the organisation ticked it (N209): a code, or
+    # "none" (the service names no country) - None when it has none (yet); never waited for
+    second: Optional[str] = None
+    second_name: Optional[str] = None         # "France (FR)", "no country"
 
 
 class CountryDataOut(BaseModel):
@@ -459,6 +463,7 @@ class SignInCountriesOut(BaseModel):
     data: CountryDataOut
     install_off: bool                         # SIGN_IN_COUNTRIES=off: every organisation is Off (N196)
     lookup_service: bool                      # COUNTRY_LOOKUP is set on this server (N209's tick box)
+    warning: Optional[str] = None             # a save: the lookup did not answer in time (N209)
 
 
 class SignInCountriesIn(BaseModel):

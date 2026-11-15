@@ -31,7 +31,7 @@ from app.api import schemas as s
 from app.api import two_step
 from app.api.manage.common import _ADMIN, _audit
 from app.api.security import CurrentUser, StepRefused, client_ip, enforce_tenant
-from app.countries import lookup, refresh
+from app.countries import lookup, refresh, standing
 from app.db import models as m
 from app.db.base import get_db
 from app.mail import templates
@@ -46,6 +46,10 @@ NO_LOOKUP_SERVICE = ("This server has no lookup service set up, so it cannot als
 OWN_NETWORK_OUTSIDE = ("Your own address now is outside the countries you chose: this setting would "
                        "stop you too. Add your country, or save it from inside one of them. "
                        "Nothing was saved.")
+NO_ANSWER = ("The lookup service did not answer in time, so your own address was checked with the "
+             "registry files only. The setting was saved.")
+NO_COUNTRY_NAME = "no country"            # the lookup service names none for the network
+LOOKUP_WAIT_S = 2                         # a save waits this long at most for the lookup (N209)
 
 _REFUSALS = {
     **s.refusals(401, 404, 503),
@@ -72,19 +76,30 @@ def _tenant(db: Session, tenant_id: str) -> m.Tenant:
     return tenant
 
 
-def _out(tenant_id: str, setting: tc.Setting, network: str | None) -> s.SignInCountriesOut:
+def _second_name(answer: str | None) -> str | None:
+    if answer is None:
+        return None
+    return NO_COUNTRY_NAME if answer == lookup.NO_COUNTRY else countries.name_of(answer)
+
+
+def _out(db: Session, tenant_id: str, setting: tc.Setting, network: str | None,
+         warning: str | None = None) -> s.SignInCountriesOut:
+    """The page's answer. With the tick on, "your address now" gives the
+    lookup's answer too - the remembered one only: it never waits (N209)."""
     where = countries.country_of(network)
+    second = lookup.remembered(network, db=db) if setting.second_source else None
     day = refresh.data_date()
     return s.SignInCountriesOut(
         tenant_id=tenant_id, mode=setting.mode,
         countries=[s.CountryOut(code=c, name=countries.name_of(c)) for c in setting.countries],
         time_zone=setting.time_zone, second_source=setting.second_source,
         updated_at=setting.updated_at, updated_by=setting.updated_by,
-        your_address=s.YourAddressOut(country=where, name=countries.name_of(where) if where else None),
+        your_address=s.YourAddressOut(country=where, name=countries.name_of(where) if where else None,
+                                      second=second, second_name=_second_name(second)),
         data=s.CountryDataOut(has_data=refresh.has_data(), date=day.isoformat() if day else None,
                               is_old=refresh.is_old(_now())),
         install_off=not refresh.enabled(),
-        lookup_service=lookup.available())
+        lookup_service=lookup.available(), warning=warning)
 
 
 def _told(db: Session, tenant_id: str, saver_id: str) -> list[str]:
@@ -110,7 +125,7 @@ def get_sign_in_countries(tenant_id: str, request: Request, db: Session = Depend
     a lookup service. Administrators only."""
     enforce_tenant(user, tenant_id)
     _tenant(db, tenant_id)
-    return _out(tenant_id, tc.stored(db, tenant_id), sessions.ip_prefix(client_ip(request)))
+    return _out(db, tenant_id, tc.stored(db, tenant_id), sessions.ip_prefix(client_ip(request)))
 
 
 def _refused(detail: str, code: str) -> StepRefused:
@@ -139,6 +154,9 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
             raise _refused(NO_COUNTRY_DATA, "no_country_data")
         if where == tc.OUTSIDE:
             raise _refused(OWN_NETWORK_OUTSIDE, "own_network_outside")
+    warning = None
+    if new.on and new.second_source and not user.is_super_admin:
+        warning = _own_network_by_the_lookup(new, network)
     mails = []
     with two_step.short_wait(db):                          # a busy database: 503, nothing done
         sessions.lock_person(db, user.id)                  # the saver's row first (sessions' order),
@@ -166,4 +184,22 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     if refusal is not None:
         raise two_step.refuse(refusal)
     two_step.notify(*mails)
-    return _out(tenant_id, tc.stored(db, tenant_id), network)
+    return _out(db, tenant_id, tc.stored(db, tenant_id), network, warning)
+
+
+def _own_network_by_the_lookup(new: tc.Setting, network: str | None) -> str | None:
+    """N209, N187 with both sources: the files put the saver's own network
+    inside; when the lookup is to be asked about it, wait for its answer - at
+    most LOOKUP_WAIT_S, BEFORE the save's transaction (no write lock held,
+    N207). Outside by the service: refused (409 own_network_outside), nothing
+    saved, the code not used. No answer in time: saved by the files' answer,
+    with NO_ANSWER for the page. Its "no country": no opinion - saved."""
+    if not standing.stand(True, new.countries, network, second_source=True, available=lookup.available()).ask:
+        return None
+    answer = lookup.wait(network, LOOKUP_WAIT_S)
+    if answer is None:
+        return NO_ANSWER
+    if standing.stand(True, new.countries, network, second_source=True, available=True,
+                      answer=answer).where == standing.OUTSIDE:
+        raise _refused(OWN_NETWORK_OUTSIDE, "own_network_outside")
+    return None

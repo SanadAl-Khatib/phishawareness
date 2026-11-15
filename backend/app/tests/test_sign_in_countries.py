@@ -20,7 +20,7 @@ from app import countries
 from app.accounts import trusted_countries as tc
 from app.api.manage import sign_in_countries as route
 from app.config import settings
-from app.countries import parse
+from app.countries import lookup, parse
 from app.db import models as m
 from app.mail import mailer
 from app.main import app
@@ -205,9 +205,9 @@ def test_an_administrator_reads_the_setting_and_their_address_now(org, table, cl
     assert r.json() == {
         "tenant_id": org["tid"], "mode": "off", "countries": [], "time_zone": None,
         "second_source": False, "updated_at": None, "updated_by": None,
-        "your_address": {"country": "FR", "name": "France (FR)"},
+        "your_address": {"country": "FR", "name": "France (FR)", "second": None, "second_name": None},
         "data": {"has_data": True, "date": "2026-11-10", "is_old": False},
-        "install_off": False, "lookup_service": False}
+        "install_off": False, "lookup_service": False, "warning": None}
 
 
 @pytest.mark.parametrize("ip, country, name", [
@@ -216,7 +216,7 @@ def test_an_administrator_reads_the_setting_and_their_address_now(org, table, cl
 ])
 def test_the_address_now_says_a_private_network_or_an_unknown_country(org, table, ip, country, name):
     assert Browser(org["boss"], ip).get(org["tid"]).json()["your_address"] == {
-        "country": country, "name": name}
+        "country": country, "name": name, "second": None, "second_name": None}
 
 
 def test_the_page_says_when_the_data_is_old_missing_or_switched_off(org, table, clock, monkeypatch):
@@ -228,7 +228,7 @@ def test_the_page_says_when_the_data_is_old_missing_or_switched_off(org, table, 
     monkeypatch.setattr(countries, "_table", None)
     j = boss.get(org["tid"]).json()
     assert j["data"] == {"has_data": False, "date": None, "is_old": False}
-    assert j["your_address"] == {"country": None, "name": None}
+    assert j["your_address"] == {"country": None, "name": None, "second": None, "second_name": None}
 
 
 def test_the_page_says_a_lookup_service_is_set_never_its_key(org, table, monkeypatch):
@@ -417,8 +417,13 @@ def test_the_lookup_tick_needs_a_lookup_service(org, table, monkeypatch):
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "another")          # a provider not known: none
     _refused_and_code_kept(boss, org["tid"], "no_lookup_service", **ALERT, second_source=True)
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")
+    from app.tests.test_country_lookup_sign_in import _Provider, _settle
+    monkeypatch.setattr(lookup, "_OPENER", _Provider())               # the save asks it (N209): never outside
+    lookup.clear()
     assert boss.put(org["tid"], **ALERT, second_source=True).status_code == 200
     assert _row(org["tid"])[3] is True
+    _settle()
+    lookup.clear()
 
 
 @pytest.mark.parametrize("name, key, shown", [

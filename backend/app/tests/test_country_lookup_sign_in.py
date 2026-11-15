@@ -57,7 +57,8 @@ class _Response:
 
 
 class _Provider:
-    """The lookup service: `country` for every address asked (None: its own "no country"); each
+    """The lookup service: `country` for every address asked (None: its own "no country" -
+    lookup.NO_COUNTRY); each
     request recorded; `gate`, when set, holds a request until it is opened."""
 
     def __init__(self):
@@ -71,6 +72,8 @@ class _Provider:
         fields = {"ip": first, "country": "x"}
         if self.country is not None:
             fields["country_code"] = self.country
+        else:                                         # the provider's own "no country" (an anycast block)
+            fields["anycast"] = True
         return _Response(json.dumps(fields).encode())
 
 
