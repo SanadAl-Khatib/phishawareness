@@ -933,11 +933,12 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
 @router.get("/portal-session", response_model=s.PortalSessionOut, responses=s.refusals(401))
 def portal_session(user: CurrentUser = Depends(get_portal_admin), db: Session = Depends(get_db)):
     """The portal re-checks its admin's session (Bearer = that session's
-    token): who, and until when; 401 with why once it has ended. Counts as
-    the admin's activity."""
+    token): who, and until when, and the admin's active allowances (Phase
+    7b); 401 with why once it has ended. Counts as the admin's activity."""
     out = _portal_answer(db, user.id, user.role, user.tenant_id, user.email,
                          user.department_scope, user.session)
     out["idle_until"] = (as_utc(user.session.last_seen_at) + sessions.IDLE).isoformat()
+    out["allowed"] = trusted_countries.allowances(db, user.id, sessions._now())    # Phase 7b (N342)
     return out
 
 

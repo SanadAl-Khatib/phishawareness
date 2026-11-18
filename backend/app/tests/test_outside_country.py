@@ -180,12 +180,12 @@ def test_many_trusted_countries_are_said_without_being_cut_off(org):
     assert line.endswith(" more") and "…" not in line
     named = len(line.split(", "))                 # "A, B, ..., K and n more": K is the last one named
     assert line.endswith(f" and {30 - named} more") and 1 < named < 30
-    assert len(sign_in_watch._trusted(codes)) <= sign_in_watch.TRUSTED_WORDS_MAX
+    assert len(sign_in_watch.trusted_words(codes)) <= sign_in_watch.TRUSTED_WORDS_MAX
 
 
 def test_a_few_trusted_countries_are_all_named():
-    assert sign_in_watch._trusted(("FR",)) == "France (FR)"
-    assert sign_in_watch._trusted(("FR", "DE", "IT")) == "France (FR), Germany (DE) and Italy (IT)"
+    assert sign_in_watch.trusted_words(("FR",)) == "France (FR)"
+    assert sign_in_watch.trusted_words(("FR", "DE", "IT")) == "France (FR), Germany (DE) and Italy (IT)"
 
 
 def test_an_organisation_administrators_own_tells_the_super_administrator_too(org):

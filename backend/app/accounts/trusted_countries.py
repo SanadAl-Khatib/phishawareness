@@ -155,6 +155,17 @@ def covered(db: Session, user_id: str, outside, now: datetime) -> bool:
                for scope, listed in rows)
 
 
+def allowances(db: Session, user_id: str, now: datetime) -> list[dict]:
+    """The person's active allowances, newest first - scope, countries,
+    until: the portal's admins have theirs in the portal-session answer
+    (N191, N342)."""
+    a = m.SignInAllowance
+    rows = db.execute(select(a.scope, a.countries, a.until).where(
+        a.user_id == user_id, a.removed_at.is_(None), a.until > now).order_by(a.created_at.desc(), a.id))
+    return [{"scope": m.AllowanceScope(scope).value, "countries": listed, "until": until}
+            for scope, listed, until in rows]
+
+
 def names(codes) -> str:
     """"France (FR), Germany (DE) and Jordan (JO)" - as name_of says them."""
     said = [countries.name_of(code) for code in codes]

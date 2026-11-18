@@ -64,7 +64,8 @@ def test_every_401_that_means_an_ended_session_is_described_so():
     ("/api/v1/auth/session", "get", PROFILE | {"idle_until", "now"}),
     ("/api/v1/auth/session/keepalive", "post", PROFILE | {"idle_until", "now"}),
     ("/api/v1/auth/verify", "post", PROFILE | {"user_id", "session_token", "device", "reported_at", "now"}),
-    ("/api/v1/auth/portal-session", "get", PROFILE | {"user_id", "idle_until", "reported_at", "now"}),
+    ("/api/v1/auth/portal-session", "get", PROFILE | {"user_id", "idle_until", "reported_at", "now",
+                                                      "allowed"}),          # Phase 7b (N342)
 ])
 def test_the_session_answers_are_described_as_they_are_sent(path, method, fields):
     spec = app.openapi()

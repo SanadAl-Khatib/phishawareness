@@ -36,8 +36,8 @@ from app.tests.test_sign_in_watch import ALERT, PORTAL_TOKEN, _org
 
 tid, clock = watch.tid, watch.clock      # their fixtures: Northwind with a portal token, a set clock
 RITA, OMAR, GONE = "rita.lane@northwind.test", "omar.diaz@northwind.test", "lee.gone@northwind.test"
-# Q2's five: the high-risk kinds but Phase 7b's two country kinds - the portal's step adds those to
-# the closed list (N194: the backend takes them before the portal sends them)
+# Q2's five: the high-risk kinds but Phase 7b's two country kinds - those are on the closed list too
+# (step 6, N341), told with where the network is: app/tests/test_portal_countries.py
 COUNTRY_KINDS = {"outside_country", "blocked_country"}
 KINDS = sorted(kind.value for kind in sign_in_watch.HIGH_RISK if kind.value not in COUNTRY_KINDS)
 OTHER_TOKEN = "contoso-portal-token-0123456789abcdef"
@@ -101,10 +101,11 @@ def test_an_employees_high_risk_event_goes_to_the_organisations_active_administr
     assert _audited(roster) == [("portal-service", RITA, "copied_device", 2)]
 
 
-def test_the_closed_list_is_q2s_five_each_worded_on_its_own():
-    assert sorted(get_args(routes_portal.EmployeeAlertKind)) == KINDS
-    assert sorted(routes_portal.EMPLOYEE_ALERTS) == KINDS
-    assert len(set(routes_portal.EMPLOYEE_ALERTS.values())) == len(KINDS)
+def test_the_closed_list_is_q2s_five_and_the_two_country_kinds_each_worded_on_its_own():
+    kinds = sorted([*KINDS, *COUNTRY_KINDS])
+    assert sorted(get_args(routes_portal.EmployeeAlertKind)) == kinds
+    assert sorted(routes_portal.EMPLOYEE_ALERTS) == kinds
+    assert len(set(routes_portal.EMPLOYEE_ALERTS.values())) == len(kinds)
 
 
 @pytest.mark.parametrize("kind", KINDS)

@@ -41,12 +41,13 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.accounts import sessions
+from app.accounts import sessions, sign_in_watch, trusted_countries
+from app.countries import NAMES, UNKNOWN
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
@@ -219,7 +220,9 @@ def portal_set_inperson_flag(tenant_id: str, employee_id: str,
 
 # --- write: a high-risk event on an employee's portal sign-in (Phase 7a, N12) --------
 EmployeeAlertKind = Literal["copied_device", "code_lock", "different_browser", "network_code_failed",
-                            "wasnt_me"]          # Q2's five - sign_in_watch.HIGH_RISK
+                            "wasnt_me",          # Q2's five - sign_in_watch.HIGH_RISK
+                            "outside_country", "blocked_country"]   # ... and Phase 7b's two (N194, N341)
+COUNTRY_KINDS = ("outside_country", "blocked_country")
 EMPLOYEE_ALERTS = {
     "copied_device": "An employee's portal sign-in used a device cookie copied from another browser",
     "code_lock": "Code checks for an employee's portal sign-in were locked after too many wrong codes",
@@ -227,7 +230,13 @@ EMPLOYEE_ALERTS = {
     "network_code_failed": ("Wrong codes were typed for an employee's portal sign-in from a new network "
                             "- it was ended"),
     "wasnt_me": "An employee said a portal sign-in wasn't them",
+    "outside_country": ("An employee signed in to the portal from outside the countries the organisation "
+                        "trusts"),
+    "blocked_country": ("An employee's portal sign-in was stopped: it came from outside the countries the "
+                        "organisation trusts"),
 }
+EMPLOYEE_BLOCKED_FACT = ("What to do", "if the employee really is there, you can allow it: on the portal's "
+                         "admin pages, open Activity - the choice is on this sign-in's entry")
 ALERT_ACTION = "portal_security_alert"
 ALERT_EVERY = timedelta(hours=1)         # per organisation, employee and kind
 ALERTS_A_DAY = 50                        # per organisation: a stolen service token cannot flood admins
@@ -247,6 +256,24 @@ class SecurityAlertIn(BaseModel):
     browser: str | None = Field(default=None, max_length=60)
     network: str | None = Field(default=None, max_length=50)
     at: datetime | None = None
+    country: str | None = Field(default=None, max_length=7, description=(
+        "outside_country and blocked_country only - and required there (Phase 7b): where the registries' "
+        "files place the network, a two-letter code or \"unknown\"."))
+    second: str | None = Field(default=None, max_length=2, description=(
+        "outside_country and blocked_country only: where the lookup service places the network, when it was "
+        "asked and answered - a two-letter code (Phase 7b, N205)."))
+
+    @model_validator(mode="after")
+    def _where(self) -> "SecurityAlertIn":
+        if self.kind not in COUNTRY_KINDS:
+            if self.country is not None or self.second is not None:
+                raise ValueError("country and second go with outside_country and blocked_country only")
+            return self
+        if self.country not in NAMES and self.country != UNKNOWN:
+            raise ValueError('country: a two-letter code, or "unknown"')
+        if self.second is not None and self.second not in NAMES:
+            raise ValueError("second: a two-letter code")
+        return self
 
 
 class SecurityAlertOut(BaseModel):
@@ -293,14 +320,17 @@ def _employee_admins(db, tenant_id: str) -> list[str]:
 
 
 @router.post("/security-alerts", response_model=SecurityAlertOut, responses={
-    422: {"description": "Not one of the five kinds or a value too long - or, with the code "
+    422: {"description": "Not one of the seven kinds, a value too long, or where the network is "
+                         "(`country`, `second`) missing or wrong for a country kind or given for another - "
+                         "or, with the code "
                          "`not_on_roster` (the one refusal the portal gives an alert up for), no active "
                          "employee with that address on this organisation's roster. Nothing sent."},
     503: {"description": "None of the administrators could be emailed - nothing on the record: try again."}})
 def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = Depends(get_db),
                           tenant: m.Tenant = Depends(require_portal_token)):
     """A high-risk event on an employee's portal sign-in (Phase 7a, N12; Q2's
-    five kinds): PhishAwareness words it and tells the organisation's active
+    five kinds, and Phase 7b's two country kinds with where the network is -
+    N341): PhishAwareness words it and tells the organisation's active
     administrators - no link. At most one per employee and kind an hour and
     ALERTS_A_DAY per organisation a day: more is `throttled` - not sent, not
     on the record. The emails go before the answer, once the record is
@@ -318,13 +348,22 @@ def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = D
         log.warning("portal security alert (%s) for organisation %s throttled", body.kind, tenant_id)
         return {"status": "throttled", "admins": 0}
     admins = _employee_admins(db, tenant_id)
-    facts = [("Employee", email), ("Organisation", tenant.name), ("Browser", body.browser or "unknown"),
-             ("Network", body.network or "unknown"), ("When", f"{at:%Y-%m-%d %H:%M} UTC")]
+    facts = [("Employee", email), ("Organisation", tenant.name)]
+    where = {}
+    if body.kind in COUNTRY_KINDS:                       # Phase 7b (N341): where it was, and what is trusted
+        where = {"country": body.country, "second": body.second}
+        trusted = trusted_countries.stored(db, tenant_id).countries
+        facts += [("From", sign_in_watch.from_words(body.country, body.second)),
+                  *([("Trusted countries", sign_in_watch.trusted_words(trusted))] if trusted else [])]
+    facts += [("Browser", body.browser or "unknown"), ("Network", body.network or "unknown"),
+              ("When", f"{at:%Y-%m-%d %H:%M} UTC")]
+    if body.kind == "blocked_country":
+        facts.append(EMPLOYEE_BLOCKED_FACT)
     mails = [templates.employee_alert(to, headline=EMPLOYEE_ALERTS[body.kind], facts=facts) for to in admins]
     record = m.AuditLog(id=str(uuid.uuid4()), tenant_id=tenant_id, actor=_SERVICE_ACTOR, action=ALERT_ACTION,
                         created_at=now, detail={"email": email, "kind": body.kind, "browser": body.browser,
                                                 "network": body.network, "at": at.isoformat(),
-                                                "admins": len(admins)})
+                                                "admins": len(admins), **where})
     db.add(record)
     db.commit()           # on the record first (nothing is mailed for what rolls back) - and the lock let go
     went = _mailed(mails)
@@ -366,3 +405,27 @@ def _off_the_record(db, record_id: str, tenant_id: str, kind: str) -> None:
         return
     log.warning("portal security alert (%s) for organisation %s reached no administrator - off the record, "
                 "the portal tries again", kind, tenant_id)
+
+
+# --- read: the organisation's trusted countries, for the portal's own checks (Phase 7b, N194) --------
+class PortalSignInCountriesOut(BaseModel):
+    """The organisation's trusted countries as it saved them (Phase 7b, N194,
+    N340) - Off, with no countries, time zone or tick, when it has none. The
+    portal applies its own install switch (SIGN_IN_COUNTRIES, N196) and its
+    own country data; it reads this at every upkeep run (5 minutes)."""
+    mode: Literal["off", "alert", "block"]
+    countries: list[str]
+    time_zone: str | None = None
+    second_source: bool = Field(default=False, description=(
+        "Also ask the lookup service (N209) - where the portal has one set up of its own."))
+
+
+@router.get("/sign-in-countries", response_model=PortalSignInCountriesOut,
+            responses={404: {"description": "No such organisation."}})
+def portal_sign_in_countries(tenant_id: str, db: Session = Depends(get_db),
+                             tenant: m.Tenant = Depends(require_portal_token)):
+    """The organisation's setting, for the portal's own checks of its
+    employees' and administrators' sign-ins (Phase 7b, N194)."""
+    setting = trusted_countries.stored(db, tenant.id)
+    return {"mode": setting.mode, "countries": list(setting.countries), "time_zone": setting.time_zone,
+            "second_source": setting.second_source}

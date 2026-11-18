@@ -150,7 +150,7 @@ def test_the_portal_rechecks_its_session_and_that_counts_as_activity(portal, tid
                         "tenant_id": tid, "department_scope": None,
                         "signed_in_until": _z(start + timedelta(hours=8)),
                         "idle_until": _z(start + timedelta(minutes=59)),
-                        "reported_at": None, "now": _z(clock[0])}
+                        "reported_at": None, "now": _z(clock[0]), "allowed": []}       # Phase 7b: none
     clock[0] = start + timedelta(minutes=58)
     assert portal.get(CHECK, headers=_bearer(token)).status_code == 200
     clock[0] = start + timedelta(minutes=58 + 31)

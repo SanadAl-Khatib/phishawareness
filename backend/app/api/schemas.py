@@ -733,11 +733,26 @@ class VerifyOut(ProfileOut):
     now: datetime = Field(description=_PORTAL_NOW)
 
 
+class PortalAllowance(BaseModel):
+    """One of the admin's active allowances (Phase 7b, N191): `scope`
+    "listed" (`countries`) or "any"; `until` - its end (UTC)."""
+    scope: Literal["listed", "any"]
+    countries: Optional[list[str]] = None
+    until: datetime
+
+
+_ALLOWED = ("The admin's active allowances - \"Allow until\" (Phase 7b, N191, N342), newest first; empty: "
+            "none. The portal lets its admin's running session through Block on a network outside the "
+            "trusted countries when one of them covers it: `any`, or a `listed` one holding every country "
+            "that is outside (N212).")
+
+
 class PortalSessionOut(ProfileOut):
     user_id: str
     idle_until: datetime
     reported_at: Optional[datetime] = Field(None, description=_REPORTED_AT)
     now: datetime = Field(description=_PORTAL_NOW)
+    allowed: list[PortalAllowance] = Field(default=[], description=_ALLOWED)
 
 
 # --- the sign-in's two steps (Phase 6b; decision "2FA") -------------------------
@@ -785,9 +800,11 @@ class PortalStepUpIn(CodeIn):
     """What the portal asks before its administrator changes an employee's
     two-step sign-in (Phase 6c) or the portal's PhishAwareness connection
     (P10), or before the admin's portal session goes on from a network it
-    had not used (Phase 7a, N19): the admin's own code, what it is for, and
-    whose account it concerns - as the portal names it, for the record."""
-    at: Literal["reset_two_step", "connection", "network"]
+    had not used (Phase 7a, N19), or before the admin allows an employee to
+    sign in from any country - "allow_any" (Phase 7b, N213, N343): the
+    admin's own code, what it is for, and whose account it concerns - as the
+    portal names it, for the record."""
+    at: Literal["reset_two_step", "connection", "network", "allow_any"]
     employee: str | None = Field(default=None, max_length=200)
 
 

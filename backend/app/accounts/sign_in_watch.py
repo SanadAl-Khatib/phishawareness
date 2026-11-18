@@ -425,7 +425,8 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
     row = _event(db, user.id, app, kind, session_id=session_id, family=family, network=network, now=now,
                  detail=detail, mailed=mail, listed=True)
     facts = [("Signing in to" if stopped and not running else "Signed in to", _APP_WORDS[app]),
-             ("From", _from(where)), ("Trusted countries", _trusted(tuple(outside.trusted))),
+             ("From", from_words(where.files, where.second)),
+             ("Trusted countries", trusted_words(tuple(outside.trusted))),
              ("Browser", family or "unknown"), ("Network", network or "unknown")]
     headline, admin_headline = _OUTSIDE_WORDS[(running, stopped)]
     notices = []
@@ -461,18 +462,18 @@ def where_from(row: m.SignInEvent) -> dict | None:
     return None if files is None else {"files": _place(files), "lookup": None, "outside": []}
 
 
-def _from(where: Standing) -> str:
-    """Where the network is, in words: both answers when they differ (N205)."""
-    second = where.second
-    if second is None or second == NO_COUNTRY or second == where.files:
-        return name_of(where.files)
-    return f"registered in {name_of(where.files)}; the lookup service places it in {name_of(second)}"
+def from_words(files: str, second: str | None) -> str:
+    """Where a network is, in words: both answers when they differ (N205) -
+    a sign-in's here, an employee's as the portal reports it (N12, N341)."""
+    if second is None or second == NO_COUNTRY or second == files:
+        return name_of(files)
+    return f"registered in {name_of(files)}; the lookup service places it in {name_of(second)}"
 
 
 TRUSTED_WORDS_MAX = 190      # an email's fact holds 200 characters (templates._lines)
 
 
-def _trusted(codes: tuple) -> str:
+def trusted_words(codes: tuple) -> str:
     """The trusted countries in words - with many, the first of them and how
     many more, so the line is never cut off."""
     said, k = trusted_countries.names(codes), len(codes)
