@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.accounts import sessions
 from app.db import models as m
 from app.timeutil import as_utc
 
@@ -91,15 +92,29 @@ def remember(db: Session, user_id: str, app: m.SessionApp, value: str, *, family
     return row, True
 
 
-def trust(db: Session, user_id: str, app: m.SessionApp, value, until: datetime) -> None:
-    """The person's device with this cookie is trusted until `until` (Phase
-    7b, N188: a sign-in from inside the trusted countries trusts it until the
-    end of the organisation's day). Nothing for a cookie that is no device of
-    theirs. In the caller's transaction, under the person's lock."""
+def of_browser(db: Session, user_id: str, app: m.SessionApp, value, family: str | None) -> m.Device | None:
+    """The person's device in `app` that carries this cookie AND was first
+    seen as the browser `family` names (sessions.same_browser) - None
+    otherwise: a cookie copied into another browser is no device of this one
+    (Phase 7b, N311). What the day trust asks, and what it is given to."""
     row = find(db, user_id, app, value)
-    if row is not None:
-        row.trusted_until = until
-        db.flush()
+    return row if row is not None and sessions.same_browser(row.ua_family, family) else None
+
+
+def trust(db: Session, user_id: str, app: m.SessionApp, value, until: datetime, *,
+          family: str | None) -> bool:
+    """The person's device with this cookie, of the browser `family` names
+    (of_browser), is trusted until `until` (Phase 7b, N188: a sign-in, or the
+    code to go on, from inside the trusted countries trusts it until the end
+    of the organisation's day). True when it was; nothing - and no row is
+    made - for a cookie that is no device of theirs in this browser. In the
+    caller's transaction, under the person's lock."""
+    row = of_browser(db, user_id, app, value, family)
+    if row is None:
+        return False
+    row.trusted_until = until
+    db.flush()
+    return True
 
 
 def untrust(db: Session, user_id: str, app: m.SessionApp, value, given: datetime) -> None:

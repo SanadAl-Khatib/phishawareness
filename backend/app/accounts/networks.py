@@ -9,7 +9,8 @@ Gate 1 answer Q1): the networks a console session may be used from.
   daily). No address at all: nothing to compare - known (logged once).
   Phase 7b (N188): also known - a network inside the organisation's trusted
   countries, on a device trusted until the end of the organisation's day
-  (day_trusted).
+  (day_trusted). A right code typed from inside gives that trust: the
+  sign-in's, or the code to go on's (routes_auth.confirm_network).
 * Any other network PAUSES the session (security.require_known_network). The
   first paused request notes the network for the session (a row without
   confirmed_at: the upkeep job tells the owner of a pause nobody answered) -
@@ -81,9 +82,8 @@ def day_trusted(db: Session, session: m.AuthSession, network: str, *, tenant_id:
     setting, where = trusted_countries.where_now(db, tenant_id, network)
     if not setting.on or where.where != trusted_countries.INSIDE:
         return False
-    row = devices.find(db, session.user_id, m.SessionApp(session.app), device)
-    return (row is not None and sessions.same_browser(row.ua_family, family)
-            and row.trusted_until is not None and as_utc(row.trusted_until) > now)
+    row = devices.of_browser(db, session.user_id, m.SessionApp(session.app), device, family)
+    return row is not None and row.trusted_until is not None and as_utc(row.trusted_until) > now
 
 
 def note_pause(db: Session, session: m.AuthSession, network: str, *,

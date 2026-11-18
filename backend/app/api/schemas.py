@@ -1044,7 +1044,10 @@ SECURITY_END_REFUSALS = {
 NETWORK_CONFIRM_REFUSALS = {
     401: {"model": SessionEndedOut,
           "description": "No usable session (why, in `code`) - or this wrong code was the 5th from "
-                         "this network, and the sign-in has ended (`network_code_failed`)."},
+                         "this network, and the sign-in has ended (`network_code_failed`). "
+                         "`outside_country` is no end: this network is outside the organisation's "
+                         "trusted countries under Block - an administrator must allow it; no code was "
+                         "looked at."},
     403: {"model": ErrorOrStepRefused,
           "description": "The code is not right (`wrong_code`) - this network stays paused; the 5th "
                          "wrong code from it ends the sign-in. (A 403 without `code`: the request "

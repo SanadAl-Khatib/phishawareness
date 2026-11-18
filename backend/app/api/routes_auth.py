@@ -66,6 +66,7 @@ from app.api.security import (
     is_password_hash,
     portal_forwarded,
     presented_token,
+    require_inside_country,
     require_same_browser,
     set_device_cookie,
     set_pending_cookies,
@@ -440,7 +441,8 @@ def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,
     watched = sign_in_watch.signed_in(db, user, session, device=device, tracked=tracked,
                                       outside=countries.outside)
     if countries.trust_until is not None and watched.device is not None:
-        devices.trust(db, user.id, m.SessionApp(session.app), watched.device, countries.trust_until)
+        devices.trust(db, user.id, m.SessionApp(session.app), watched.device, countries.trust_until,
+                      family=session.ua_family)
     notices = list(watched.notices)
     if how == mfa.BY_RECOVERY_CODE:
         notices.append(_recovery_code_used(db, user, app, family=session.ua_family,
@@ -774,12 +776,20 @@ def confirm_network(body: s.CodeIn, request: Request, user: CurrentUser = Depend
     code (a recovery code is for signing in). A wrong one is on the record
     and counted twice - for that network, and on the account's escalating
     lock; the 5th from one network ends the sign-in (`network_code_failed`)
-    and tells the person and their administrators."""
+    and tells the person and their administrators.
+    The trusted countries (Phase 7b, N188, N192): the country check of every
+    request comes first - from outside under Block, without an allowance, 401
+    `outside_country` before any code is looked at or counted. A right code
+    from a network inside them trusts the request's device - this person's,
+    of this browser - until the end of the organisation's day (no device row
+    is made); from outside (Alert, or an allowance) it confirms the network
+    only."""
     session, network = user.session, sessions.ip_prefix(client_ip(request))
+    device, family = device_value(request), sessions.ua_family(request.headers.get("user-agent"))
+    setting, where = require_inside_country(request, db, session, db.get(m.User, user.id), network)
     refusal, notices = None, []
     with _short_wait(db):
-        if networks.known(db, session, network, tenant_id=user.tenant_id, device=device_value(request),
-                          family=sessions.ua_family(request.headers.get("user-agent"))):
+        if networks.known(db, session, network, tenant_id=user.tenant_id, device=device, family=family):
             return {"status": "ok"}
         try:
             mfa.check(db, user.id, body.code, recovery=False)
@@ -803,6 +813,9 @@ def confirm_network(body: s.CodeIn, request: Request, user: CurrentUser = Depend
                     refusal = SessionEnded(sessions.NETWORK_CODE_FAILED)
         else:
             networks.confirmed(db, session.id, network)
+            if setting.on and where.where == trusted_countries.INSIDE:          # the day trust (N188)
+                devices.trust(db, user.id, m.SessionApp(session.app), device,
+                              trusted_countries.end_of_day(setting.time_zone, sessions._now()), family=family)
     db.commit()                          # a counted miss stays counted
     two_step.notify(*notices)
     if refusal is not None:

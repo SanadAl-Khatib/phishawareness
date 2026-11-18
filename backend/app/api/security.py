@@ -505,7 +505,7 @@ def require_known_network(request: Request, db: Session, row: m.AuthSession, acc
 
 
 def require_inside_country(request: Request, db: Session, row: m.AuthSession, account: m.User,
-                           network: str | None) -> None:
+                           network: str | None) -> tuple:
     """The country check of a running console session (Phase 7b, N192, N205,
     N207): where `network` stands NOW - the files and, with the lookup
     ticked, its REMEMBERED answer (trusted_countries.where_now: it never
@@ -514,17 +514,22 @@ def require_inside_country(request: Request, db: Session, row: m.AuthSession, ac
     allowance that covers it the request is refused - 401 `outside_country`,
     NOT an end: the session is not revoked, the request does nothing else
     and is no activity, and it goes on from a trusted network. Alert, or an
-    allowance: on to N19's check."""
+    allowance: on to N19's check. Every request of the session asks it
+    (require_known_network), and so does the code to go on
+    (routes_auth.confirm_network) before it looks at a code. Returns (the
+    setting, where the network stands) - what the code to go on's day trust
+    asks (N188)."""
     from app.accounts import sign_in_watch, trusted_countries
     setting, where = trusted_countries.where_now(db, account.tenant_id, network)
     if where.where != trusted_countries.OUTSIDE:
-        return
+        return setting, where
     block = setting.mode == m.CountryMode.block.value
     allowed = block and trusted_countries.covered(db, account.id, where.outside, sessions._now())
     outside = sign_in_watch.Outside(where, setting.countries, setting.mode, allowed)
     _outside_on_record(request, db, row, account, network, outside)
     if outside.kind == m.SignInEventKind.blocked_country:
         raise SessionEnded(sessions.OUTSIDE_COUNTRY)
+    return setting, where
 
 
 def _outside_on_record(request: Request, db: Session, row: m.AuthSession, account: m.User,
@@ -601,7 +606,8 @@ def get_confirming_user(request: Request, header_token: Optional[str] = Depends(
                         db: Session = Depends(get_db)) -> CurrentUser:
     """The session that brings the owner's code for a network it has not used
     (POST /auth/session/confirm, N19): every check but that one, and no
-    activity."""
+    activity. The country check (require_inside_country) is the route's own
+    first step - it needs the answer for the day trust (Phase 7b, N188)."""
     return _authenticate(request, header_token, db, touch=False, network=False)
 
 
