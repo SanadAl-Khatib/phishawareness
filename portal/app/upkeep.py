@@ -48,7 +48,10 @@ the next step. A failed run is logged and the next one comes.
   FIRST_CLEANUP after the start: the employees' sign-in events and devices
   older than KEEP, sessions of both kinds that ended more than KEEP ago (their
   networks go with them - the foreign key's cascade), account links used,
-  revoked or expired more than KEEP ago; the lookup service's remembered
+  revoked or expired more than KEEP ago; "Allow until" allowances KEEP after
+  they ended - removed or run out (Phase 7b, N198) - while an Activity entry
+  an allowance is active on stays as long as it is (its Remove is there, N214,
+  N336); the lookup service's remembered
   answers older than NETWORK_KEEP and its days' counts older than KEEP (Phase
   7b, app/countries/lookup.py). Nothing else - never the audit log,
   the two-step tables, the accounts or any other record. In batches of
@@ -427,15 +430,19 @@ def _put_back(ids: list[str], exc: Exception, then: str, *, given_up: bool = Fal
 def _old(now: datetime):
     """What the cleanup deletes: (name, model, which rows)."""
     e, d, s, link = m.PortalSignInEvent, m.PortalDevice, m.PortalSession, m.AccountLink
-    n, day = m.PortalNetworkCountry, m.PortalCountryLookupDay
+    n, day, a = m.PortalNetworkCountry, m.PortalCountryLookupDay, m.PortalSignInAllowance
     cutoff = now - KEEP
+    # Phase 7b (N214, N336): an entry an allowance is active on stays while it is - its Remove is there
+    active = select(a.event_id).where(a.event_id.is_not(None), a.removed_at.is_(None), a.until > now)
     return (
-        ("events", e, e.created_at < cutoff),
+        ("events", e, and_(e.created_at < cutoff, e.id.not_in(active))),
         ("devices", d, d.last_seen_at < cutoff),
         # revoked then - or never revoked and run out by then (expires_at is never before its end)
         ("sessions", s, or_(s.revoked_at < cutoff, and_(s.revoked_at.is_(None), s.expires_at < cutoff))),
         ("links", link, or_(link.expires_at < cutoff, link.used_at < cutoff, link.revoked_at < cutoff)),
-        # Phase 7b: the lookup's remembered answers after 7 days (N204), its days' counts after 90
+        # Phase 7b: an allowance 90 days after it ended - removed, or run out (N198)
+        ("allowances", a, or_(a.removed_at < cutoff, a.until < cutoff)),
+        # ... the lookup's remembered answers after 7 days (N204), its days' counts after 90
         ("networks", n, n.answered_at < now - NETWORK_KEEP),
         ("lookup_days", day, day.day < cutoff.date()),
     )

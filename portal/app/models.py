@@ -14,6 +14,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     Float,
     ForeignKey,
@@ -290,7 +291,11 @@ class PortalDevice(Base):
     the browser; the row keeps its SHA-256 (app/accounts/devices.py).
     `ua_family`: the browser it was first seen as; `ip_prefix` and
     `last_seen_at`: its latest completed sign-in. An administrator's devices
-    are PhishAwareness's (N5) - none here."""
+    are PhishAwareness's (N5) - none here. `trusted_until` (Phase 7b, N188):
+    a right code typed on it from inside the trusted countries trusts it until
+    the end of the organisation's day - N19 then asks for no code on another
+    network inside them until then; NULL = not trusted (db._patch_schema adds
+    the column to an existing portal.db)."""
     __tablename__ = "portal_devices"
     __table_args__ = (
         Index("uq_portal_devices_user_cookie", "user_id", "cookie_hash", unique=True),
@@ -304,6 +309,7 @@ class PortalDevice(Base):
     ip_prefix: Mapped[str | None] = mapped_column(String(50), nullable=True)
     first_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
     last_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    trusted_until: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
 
 # the job's queue of emails still to send, the administrators' list, and what
@@ -357,6 +363,46 @@ class PortalSignInEvent(Base):
     review_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     admins_after: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     admins_told_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+
+
+# "Allow until" (Phase 7b, N212): the countries listed with it ("these countries only" or
+# "chosen countries" - one stored shape), or any country
+ALLOW_LISTED = "listed"
+ALLOW_ANY = "any"
+SIGN_IN_ALLOWANCE_ACTIVE = "removed_at IS NULL"
+
+
+class PortalSignInAllowance(Base):
+    """"Allow until <date>" for an employee (Phase 7b, N191/N212; the backend's
+    sign_in_allowances, for the portal): the employee may sign in from outside
+    the trusted countries - the `countries` listed (scope ALLOW_LISTED), or
+    any (ALLOW_ANY) - until `until`, unless removed first. Given on the
+    Activity review by the portal's organisation administrators: PhishAwareness
+    accounts, so `granted_by` and `removed_by` are their addresses. An
+    administrator's own allowances are PhishAwareness's (N193, N342) - none
+    here. `event_id`: the Activity entry it was given on - the 90-day cleanup
+    keeps that entry while the allowance is active (its Remove is there,
+    N214), and may delete it after (SET NULL). The cleanup deletes an
+    allowance 90 days after it ended (N198)."""
+    __tablename__ = "portal_sign_in_allowances"
+    __table_args__ = (
+        CheckConstraint("scope IN ('listed', 'any')", name="ck_portal_sign_in_allowances_scope"),
+        Index("ix_portal_sign_in_allowances_active", "user_id", "until",          # an employee's active ones
+              sqlite_where=text(SIGN_IN_ALLOWANCE_ACTIVE), postgresql_where=text(SIGN_IN_ALLOWANCE_ACTIVE)),
+        Index("ix_portal_sign_in_allowances_event_id", "event_id"),              # the entry's own, SET NULL
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("portal_users.id", ondelete="CASCADE"), nullable=False)
+    scope: Mapped[str] = mapped_column(String(10), nullable=False)
+    countries: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    until: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+    granted_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    removed_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    removed_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    event_id: Mapped[str | None] = mapped_column(
+        ForeignKey("portal_sign_in_events.id", ondelete="SET NULL"), nullable=True)
 
 
 class PortalAuditLog(Base):

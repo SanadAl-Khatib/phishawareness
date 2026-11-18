@@ -216,6 +216,12 @@ def _patch_schema() -> None:
         if scols and "reported_at" not in scols:
             conn.exec_driver_sql("ALTER TABLE portal_sessions ADD COLUMN reported_at DATETIME")
 
+        # Phase 7b (N188): a device trusted until the end of the organisation's day -
+        # a portal_devices table made at the 7a build has no such column (none trusted)
+        dcols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_devices)")}
+        if dcols and "trusted_until" not in dcols:
+            conn.exec_driver_sql("ALTER TABLE portal_devices ADD COLUMN trusted_until DATETIME")
+
         # Phase 7a review DB5 (FX11): the Activity list, open or reviewed, newest
         # first - a portal_sign_in_events table made at the 7a build has no such index
         ecols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_sign_in_events)")}

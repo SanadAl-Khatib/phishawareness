@@ -311,8 +311,8 @@ def test_events_and_devices_older_than_90_days_go(ann):
             s.add(m.PortalSignInEvent(user_id=ann, kind="wrong_password", created_at=at, ip_prefix=tag))
             s.add(m.PortalDevice(user_id=ann, cookie_hash=tag * 64, first_seen_at=OLD, last_seen_at=at))
         s.commit()
-    assert upkeep.cleanup(T0) == {"events": 1, "devices": 1, "sessions": 0, "links": 0, "networks": 0,
-                                  "lookup_days": 0}
+    assert upkeep.cleanup(T0) == {"events": 1, "devices": 1, "sessions": 0, "links": 0, "allowances": 0,
+                                  "networks": 0, "lookup_days": 0}
     with dbm.SessionLocal() as s:
         assert [e.ip_prefix for e in s.query(m.PortalSignInEvent)] == ["b"]
         assert [d.cookie_hash[0] for d in s.query(m.PortalDevice)] == ["b"]      # seen lately: kept
