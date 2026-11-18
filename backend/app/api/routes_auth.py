@@ -355,7 +355,7 @@ def _ask_early(db: Session, user: m.User, network: str | None) -> None:
     password step's answer changes."""
     ask, _ = _to_ask(db, user, network)
     if ask:
-        lookup.ask(network)
+        lookup.ask(network, account=user.id)
 
 
 def _wait_for_the_lookup(db: Session, user: m.User, network: str | None) -> None:
@@ -367,7 +367,7 @@ def _wait_for_the_lookup(db: Session, user: m.User, network: str | None) -> None
     on in the background."""
     ask, setting = _to_ask(db, user, network)
     if ask and setting.mode == m.CountryMode.block.value and lookup.remembered(network, db=db) is None:
-        lookup.wait(network, LOOKUP_WAIT_S)
+        lookup.wait(network, LOOKUP_WAIT_S, account=user.id)
 
 
 def _wait_at_the_second_step(db: Session, request: Request, stage: m.SessionStage) -> None:
@@ -391,7 +391,7 @@ def _ask_late(countries: _Countries, user: m.User, session: m.AuthSession, devic
     lookup.ask(countries.late, partial(
         security.late_answer, user_id=user.id, app=m.SessionApp(session.app), session_id=session.id,
         judged=countries.late, network=session.ip_prefix, family=session.ua_family, device=device,
-        trusted=countries.trust_until, sign_in=True))
+        trusted=countries.trust_until, sign_in=True), account=user.id)
 
 
 def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,

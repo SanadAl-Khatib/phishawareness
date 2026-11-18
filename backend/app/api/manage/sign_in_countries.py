@@ -165,7 +165,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
             raise _refused(OWN_NETWORK_OUTSIDE, "own_network_outside")
     warning = None
     if new.on and new.second_source and not user.is_super_admin:
-        warning = _own_network_by_the_lookup(new, network)
+        warning = _own_network_by_the_lookup(new, network, user.id)
     mails = []
     with two_step.short_wait(db):                          # a busy database: 503, nothing done
         sessions.lock_person(db, user.id)                  # the saver's row first (sessions' order),
@@ -196,7 +196,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     return _out(db, tenant_id, tc.stored(db, tenant_id), network, warning)
 
 
-def _own_network_by_the_lookup(new: tc.Setting, network: str | None) -> str | None:
+def _own_network_by_the_lookup(new: tc.Setting, network: str | None, saver: str) -> str | None:
     """N209, N187 with both sources: the files put the saver's own network
     inside; when the lookup is to be asked about it, wait for its answer - at
     most LOOKUP_WAIT_S, BEFORE the save's transaction (no write lock held,
@@ -205,7 +205,7 @@ def _own_network_by_the_lookup(new: tc.Setting, network: str | None) -> str | No
     with NO_ANSWER for the page. Its "no country": no opinion - saved."""
     if not standing.stand(True, new.countries, network, second_source=True, available=lookup.available()).ask:
         return None
-    answer = lookup.wait(network, LOOKUP_WAIT_S)
+    answer = lookup.wait(network, LOOKUP_WAIT_S, account=saver)
     if answer is None:
         return NO_ANSWER
     if standing.stand(True, new.countries, network, second_source=True, available=True,

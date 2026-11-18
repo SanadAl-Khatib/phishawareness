@@ -36,7 +36,9 @@ used. The upkeep job deletes the rows after 7 days.
 
 No answer (N208): a timeout, a network or HTTPS error, an HTTP error, a
 refused token, the provider's limit, an answer that does not parse, the daily
-cap, the breaker, no service set up, too many questions waiting. The breaker:
+cap, one account's daily questions (ACCOUNT_DAILY_MAX, counted in this
+process: networks are many - the early review's S4), the breaker, no service
+set up, too many questions waiting. The breaker:
 after BREAKER_AFTER failures in a row no question is sent for BREAKER_FOR.
 Each kind is logged at once, then about once a FAILURE_LOG_EVERY while it
 lasts, with how many were left out (as refresh.py does); a good answer clears
@@ -51,12 +53,15 @@ sent. The upkeep job deletes the rows after 90 days.
 What callers have:
 - available(): a known provider AND a token on this server;
 - remembered(network): the fresh answer, if there is one (None otherwise);
-- ask(network, then=None): in the background - at most one question in
-  flight per network; `then(answer)` is called once, in a worker's thread
-  (never the caller's, which may hold a lock), with the answer or None;
-- wait(network, seconds): ask, and wait at most that long - None at once
-  when nothing may be asked, the breaker is open, today's cap is reached or
-  every worker is busy (the question still goes, in the background);
+- ask(network, then=None, account=None): in the background - at most one
+  question in flight per network; `then(answer)` is called once, in a
+  worker's thread (never the caller's, which may hold a lock), with the
+  answer or None; `account`: whose question it is - a new question counts on
+  it (joining one in flight, or a remembered answer, costs nothing);
+- wait(network, seconds, account=None): ask, and wait at most that long -
+  None at once when nothing may be asked, the breaker is open, today's cap
+  or the account's is reached or every worker is busy (the question still
+  goes, in the background);
 - state(): the provider's name, its credit line, when the last answer came,
   today's and yesterday's counts - for the setting page and the daily summary.
 """
@@ -95,6 +100,8 @@ FAILURE_LOG_EVERY = timedelta(days=1)
 WORKERS = 4                            # questions sent at once
 MAX_WAITING = 64                       # questions in flight at most (sent or queued)
 MEMORY = 10_000                        # networks in the in-process copy at most
+ACCOUNT_DAILY_MAX = 50                 # new questions one account may cause a day, in this process (S4)
+ACCOUNTS = 10_000                      # accounts counted at most (the other days' go first)
 NO_COUNTRY = "none"                    # the provider's own "no country"
 _CODE = re.compile(r"[A-Z]{2}\Z")
 _POOL = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="country-lookup")
@@ -177,6 +184,7 @@ _KINDS = {
     "http": "the service answered with an error{why}",
     "answer": "the service's answer could not be read{why}",
     "cap": "today's questions (COUNTRY_LOOKUP_DAILY_MAX) are all used",
+    "account": "one account's questions today (ACCOUNT_DAILY_MAX) are all used",
     "breaker": "questions failed several times in a row - none is sent for a few minutes",
     "busy": "too many questions are waiting",
     "database": "a count or an answer could not be read or written{why}",
@@ -446,6 +454,24 @@ class _Question:
 
 
 _in_flight: dict[str, _Question] = {}
+_by_account: dict[str, tuple[date, int]] = {}      # account -> (the day, its new questions that day)
+
+
+def _spend(account: str, day: date) -> bool:
+    """One of `account`'s questions of `day` (under _lock): False once its
+    ACCOUNT_DAILY_MAX are used. At most ACCOUNTS accounts are counted: the
+    other days' go first, then all (bounded memory)."""
+    seen = _by_account.get(account)
+    used = seen[1] if seen is not None and seen[0] == day else 0
+    if used >= ACCOUNT_DAILY_MAX:
+        return False
+    if account not in _by_account and len(_by_account) >= ACCOUNTS:
+        for old in [a for a, (d, _) in _by_account.items() if d != day]:
+            del _by_account[old]
+        if len(_by_account) >= ACCOUNTS:
+            _by_account.clear()
+    _by_account[account] = (day, used + 1)
+    return True
 
 
 def _question(net: str) -> str | None:
@@ -513,9 +539,10 @@ def _refusal(now: datetime) -> str | None:
     return None
 
 
-def _start(net: str | None, then) -> tuple[_Question | None, str | None]:
+def _start(net: str | None, then, account: str | None = None) -> tuple[_Question | None, str | None]:
     """(the question in flight, None) - or (None, the answer at once: a
-    remembered one, or None when nothing is asked)."""
+    remembered one, or None when nothing is asked). A NEW question counts on
+    `account` (S4)."""
     if net is None or _special(net):
         return None, None
     now = _now()
@@ -532,6 +559,8 @@ def _start(net: str | None, then) -> tuple[_Question | None, str | None]:
                 q.then.append(then)
             return q, None
         refusal = _refusal(now)
+        if refusal is None and account is not None and not _spend(account, now.date()):
+            refusal = "account"
         if refusal is None:
             q = _in_flight[net] = _Question()
             if then is not None:
@@ -544,21 +573,23 @@ def _start(net: str | None, then) -> tuple[_Question | None, str | None]:
     return q, None
 
 
-def ask(network, then=None) -> None:
+def ask(network, then=None, *, account: str | None = None) -> None:
     """Ask in the background (see the module's text). `then(answer)`, when
-    given, is called once in a worker's thread: a code, NO_COUNTRY, or None."""
-    q, answer = _start(network_of(network), then)
+    given, is called once in a worker's thread: a code, NO_COUNTRY, or None.
+    `account`: whose question it is (S4)."""
+    q, answer = _start(network_of(network), then, account)
     if q is None and then is not None:
         _POOL.submit(_call, then, answer)
 
 
-def wait(network, seconds: float) -> str | None:
+def wait(network, seconds: float, *, account: str | None = None) -> str | None:
     """Ask and wait at most `seconds`: a code, NO_COUNTRY, or None (no answer
-    in time - the question goes on in the background)."""
+    in time - the question goes on in the background). `account`: whose
+    question it is (S4)."""
     net = network_of(network)
     with _lock:
         queued = net is not None and net not in _in_flight and len(_in_flight) >= WORKERS
-    q, answer = _start(net, None)
+    q, answer = _start(net, None, account)
     if q is None:
         return answer
     if queued:                                          # behind every worker: nobody waits (N207)
@@ -606,6 +637,7 @@ def clear() -> None:
     global _in_row, _open_until, _capped_on, _said_unknown
     with _lock:
         _memory.clear()
+        _by_account.clear()
         _in_row, _open_until, _capped_on = 0, None, None
     _said_unknown = False
     _worked()

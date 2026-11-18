@@ -366,6 +366,51 @@ def test_too_many_questions_waiting_are_not_asked(service, monkeypatch):
     assert _counts(service) == (1, 1)
 
 
+def test_one_account_may_cause_only_so_many_questions_a_day(service, monkeypatch):
+    """The early review's S4 (b): networks are many (residential proxies,
+    one IPv6 /32 holds 65,536 /48s) - so one account's questions are counted
+    too, in this process, apart from the install's cap."""
+    monkeypatch.setattr(lookup, "ACCOUNT_DAILY_MAX", 2)
+    for third in ("1", "2", "3"):
+        lookup.wait(f"81.2.{third}.9", 2, account="amy")
+    assert len(service.fake.requests) == 2                         # the third: the files decide
+    assert lookup.wait("81.2.3.9", 2, account="amy") is None
+    line, = [x for x in _lines(service, "warning") if "one account" in x]
+    assert "one account's questions today (ACCOUNT_DAILY_MAX) are all used" in line and "amy" not in line
+    _drain()
+    assert _counts(service) == (2, 2)                              # counted as not asked (N208)
+    got = []
+    lookup.ask("81.2.4.9", got.append, account="amy")
+    _drain()
+    assert got == [None] and len(service.fake.requests) == 2
+    assert lookup.wait("81.2.1.9", 2, account="amy") == "DE"       # a remembered answer costs nothing
+    assert lookup.wait("81.2.5.9", 2, account="bob") == "DE"       # another account asks
+    assert lookup.wait("81.2.6.9", 2) == "DE"                      # ... and a question of no account
+    service.clock[0] = NOW + timedelta(days=1)                     # the next day: again
+    assert lookup.wait("81.2.7.9", 2, account="amy") == "DE" and len(service.fake.requests) == 5
+
+
+def test_a_question_in_flight_is_joined_without_counting(service, monkeypatch):
+    monkeypatch.setattr(lookup, "ACCOUNT_DAILY_MAX", 1)
+    service.fake.gate = threading.Event()
+    lookup.ask(ADDRESS, account="bob")
+    lookup.ask(ADDRESS, account="amy")                             # joins bob's
+    service.fake.gate.set()
+    _drain()
+    assert lookup.wait("81.2.70.9", 2, account="amy") == "DE" and len(service.fake.requests) == 2
+
+
+def test_the_accounts_counted_are_bounded(service, monkeypatch):
+    monkeypatch.setattr(lookup, "ACCOUNTS", 2)
+    for i, who in enumerate(("amy", "bob", "cy")):
+        lookup.wait(f"81.2.{i + 1}.9", 2, account=who)
+        assert len(lookup._by_account) <= 2
+    service.clock[0] = NOW + timedelta(days=1)
+    for i, who in enumerate(("dee", "eve")):
+        lookup.wait(f"81.2.{i + 10}.9", 2, account=who)
+    assert sorted(lookup._by_account) == ["dee", "eve"]           # the old day's went first
+
+
 # --- no answer -----------------------------------------------------------------------------------------
 def _http(code, msg="nope"):
     return urllib.error.HTTPError(lookup.API + FIRST, code, msg, {}, io.BytesIO(b""))

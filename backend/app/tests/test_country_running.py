@@ -417,3 +417,75 @@ def test_the_401_says_what_outside_country_means():
     spec = app.openapi()
     said = spec["paths"]["/api/v1/auth/session"]["get"]["responses"]["401"]["description"]
     assert "`outside_country`" in said and "`confirm_again`" in said
+
+
+# --- the early review's S4 (a): many networks outside, one session (N326, N327) -----------------------------
+def _hourly_networks(browser, clock, first, count, answer=REFUSED_401):
+    """`count` requests of the session, each from another US network, ten seconds apart."""
+    for i in range(first, first + count):
+        clock[0] += timedelta(seconds=10)
+        assert _code(_from(browser, f"3.200.{i}.7").get(f"{A}/session")) == answer   # the setting applies
+
+
+@pytest.mark.parametrize("mode, answer", [("block", REFUSED_401), ("alert", PAUSED)])
+def test_a_session_on_many_networks_outside_is_put_on_record_at_most_so_often_an_hour(
+        people, tid, clock, monkeypatch, mode, answer):
+    amy = people["amy"]
+    browser = _signed_in(amy, clock)
+    _set(tid, mode)
+    said = []
+    monkeypatch.setattr(sign_in_watch.log, "warning", lambda msg, *a, **kw: said.append(msg % a))
+    monkeypatch.setattr(sign_in_watch, "_over_said", [None, 0])
+    cap = sign_in_watch.OUTSIDE_PER_SESSION_HOUR
+    assert cap == 20
+    _hourly_networks(browser, clock, 1, cap + 5, answer)
+    assert len(_events(amy)) == cap                                    # past it: no row ...
+    words = sign_in_watch.RUNNING_BLOCKED if mode == "block" else sign_in_watch.RUNNING_OUTSIDE
+    assert _subjects("amy@northwind.test") == [NOTICE + words]         # ... and no email
+    [line] = [x for x in said if "networks outside" in x]
+    assert f"more than {cap} networks outside" in line and _session(amy).id not in line
+    for _ in range(3):                                                 # an hour on, kept alive from home
+        clock[0] += timedelta(minutes=20)
+        assert _keepalive(browser).status_code == 200
+    _hourly_networks(browser, clock, 100, 1, answer)
+    assert len(_events(amy)) == cap + 1                                # on record again
+    assert len([x for x in said if "networks outside" in x]) == 1     # said once, not at each
+
+
+def test_each_session_has_its_own_cap(people, tid, clock, monkeypatch):
+    amy = people["amy"]
+    monkeypatch.setattr(sign_in_watch, "OUTSIDE_PER_SESSION_HOUR", 2)
+    first = _signed_in(amy, clock)
+    _set(tid, "block")
+    _hourly_networks(first, clock, 1, 3)
+    assert len(_events(amy)) == 2
+    clock[0] += timedelta(minutes=1)
+    second = _signed_in(amy, clock)                                    # another session of the person
+    _hourly_networks(second, clock, 10, 1)
+    assert len(_events(amy)) == 3
+
+
+def test_the_writers_reads_are_bounded_index_searches(people, tid, clock):
+    """No read of the writer scans a person's events beyond its window: each
+    is an index search with a lower bound on the time (SQLite's plan)."""
+    from sqlalchemy import event
+    amy = people["amy"]
+    browser = _signed_in(amy, clock)
+    _set(tid, "block")
+    seen = []
+
+    def spy(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT") and "sign_in_events.user_id = " in statement:
+            seen.append((statement, parameters))
+    event.listen(base.engine, "before_cursor_execute", spy)
+    try:
+        assert _code(_from(browser, US).get(f"{A}/session")) == REFUSED_401
+    finally:
+        event.remove(base.engine, "before_cursor_execute", spy)
+    assert seen
+    with base.engine.connect() as c:
+        for statement, parameters in seen:
+            plan = " | ".join(row[-1] for row in c.exec_driver_sql("EXPLAIN QUERY PLAN " + statement,
+                                                                   parameters))
+            wanted = "USING INDEX ix_sign_in_events_user_kind (user_id=? AND kind=? AND created_at>"
+            assert wanted in plan, plan

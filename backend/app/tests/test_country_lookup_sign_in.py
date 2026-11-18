@@ -203,10 +203,10 @@ def _waits(monkeypatch):
     """Each lookup.wait(network, seconds) asked, and an event set as each begins."""
     calls, begun, real = [], threading.Event(), lookup.wait
 
-    def spy(network, seconds):
+    def spy(network, seconds, **kw):
         calls.append((network, seconds))
         begun.set()
-        return real(network, seconds)
+        return real(network, seconds, **kw)
     monkeypatch.setattr(lookup, "wait", spy)
     return calls, begun
 
@@ -390,6 +390,27 @@ def test_without_the_tick_a_network_outside_is_never_waited_for(org, provider, m
     _sign_in(org["amy"], US)
     _settle()
     assert calls == [] and provider.requests == []
+
+
+# --- the early review's S4 (b): one account's questions a day (N328) --------------------------------------
+def test_a_sign_ins_questions_count_on_the_persons_account(org, provider, monkeypatch):
+    monkeypatch.setattr(lookup, "ACCOUNT_DAILY_MAX", 1)
+    _set(org["tid"], "block")
+    assert _sign_in(org["amy"], FR).status_code == 200
+    assert _sign_in(org["amy"], "2.1.3.9").status_code == 200            # France too: the files decide
+    assert _sign_in(org["boss"], "2.1.4.9").status_code == 200           # another account still asks
+    _settle()
+    assert provider.requests == ["2.1.2.0", "2.1.4.0"]
+
+
+def test_with_the_accounts_questions_used_a_sign_in_asks_nothing_early_waiting_or_late(org, provider,
+                                                                                         monkeypatch):
+    monkeypatch.setattr(lookup, "ACCOUNT_DAILY_MAX", 0)
+    for mode in ("alert", "block"):
+        _set(org["tid"], mode)
+        assert _sign_in(org["amy"], FR).status_code == 200                # the files decide
+    _settle()
+    assert provider.requests == []
 
 
 def test_alert_never_waits(org, provider, monkeypatch):

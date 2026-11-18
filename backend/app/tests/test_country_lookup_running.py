@@ -156,6 +156,17 @@ def test_nothing_is_asked_unless_it_is_to_be(people, tid, clock, provider, late,
     assert provider.requests == [] and late == []
 
 
+def test_a_running_sessions_questions_count_on_the_persons_account(people, tid, clock, provider, late,
+                                                                    monkeypatch):
+    amy = people["amy"]
+    browser = _ticked(amy, tid, clock, "alert")
+    monkeypatch.setattr(lookup, "ACCOUNT_DAILY_MAX", 1)                 # the early review's S4 (b), N328
+    for ip in (PARIS, LYON):
+        _from(browser, ip).get(f"{A}/session")
+        _settle()
+    assert provider.requests == [PARIS_FIRST]                           # Lyon's: the files decide
+
+
 def test_the_memo_is_bounded(people, tid, clock, provider, late, monkeypatch):
     amy = people["amy"]
     browser = _ticked(amy, tid, clock, "alert")

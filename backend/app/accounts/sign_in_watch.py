@@ -41,6 +41,7 @@ browser's own claim: this tells a different browser apart, it proves nothing.
 """
 from __future__ import annotations
 
+import threading
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -85,6 +86,8 @@ HIGH_RISK = frozenset({K.copied_device, K.code_lock, K.different_browser, K.netw
 # outside the trusted countries (Phase 7b, N189, N190, N199)
 OUTSIDE_EVERY = timedelta(hours=24)      # Alert: one owner's, one administrators' email a person, country
 BLOCKED_EVERY = timedelta(hours=1)       # Block: the same, per hour
+OUTSIDE_PER_SESSION_HOUR = 20            # a session's outside events an hour at most (S4, N326) ...
+OVER_LOG_EVERY = timedelta(days=1)       # ... and the line that says so: at once, then about once a day
 OUTSIDE = "Your account was signed in from outside the countries your organisation trusts"
 OUTSIDE_ADMIN = "An account was signed in from outside the countries its organisation trusts"
 BLOCKED = "A sign-in to your account was stopped: it came from outside the countries your organisation trusts"
@@ -332,9 +335,42 @@ def on_record(db: Session, user_id: str, session_id: str, network: str | None, k
     A plain read - the events' (user_id, kind, created_at) index finds the
     person's rows of that kind."""
     e = m.SignInEvent
-    return db.execute(select(e.id).where(
-        e.user_id == user_id, e.kind == kind, e.session_id == session_id,
+    return db.execute(select(e.id).where(        # no session lives past ABSOLUTE: a bounded search (S4)
+        e.user_id == user_id, e.kind == kind, e.created_at >= _now() - sessions.ABSOLUTE,
+        e.session_id == session_id,
         e.ip_prefix.is_(None) if network is None else e.ip_prefix == network).limit(1)).first() is not None
+
+
+_over_lock = threading.Lock()
+_over_said: list = [None, 0]             # [when last said, how many since] (S4)
+
+
+def _session_full(db: Session, user_id: str, session_id: str, now: datetime) -> bool:
+    """S4 (N326): has the session put OUTSIDE_PER_SESSION_HOUR outside events
+    on record in the last hour? Networks are many (residential proxies; an
+    IPv6 /32 holds 65,536 /48s), so "once per network" bounds nothing for one
+    stolen session. A bounded index search: at most that many rows."""
+    e = m.SignInEvent
+    rows = db.execute(select(e.id).where(
+        e.user_id == user_id, e.kind.in_((K.outside_country, K.blocked_country)),
+        e.created_at >= now - timedelta(hours=1), e.session_id == session_id)
+        .limit(OUTSIDE_PER_SESSION_HOUR)).all()
+    return len(rows) >= OUTSIDE_PER_SESSION_HOUR
+
+
+def _over(now: datetime) -> None:
+    """The line past the cap - at once, then about once a day while it lasts,
+    with how many were left out; never the session, the person or a network."""
+    with _over_lock:
+        when, since = _over_said
+        if when is not None and now - when < OVER_LOG_EVERY:
+            _over_said[1] += 1
+            return
+        _over_said[:] = [now, 0]
+    more = f" - {since} more since the last such line" if since else ""
+    log.warning("sign-in watch: a session was used from more than %d networks outside the trusted countries "
+                "within an hour - the setting still applies to each, but no more of them are put on record "
+                "or mailed that hour%s", OUTSIDE_PER_SESSION_HOUR, more)
 
 
 def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | None, family: str | None,
@@ -365,6 +401,9 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
     if session_id is not None and on_record(db, user.id, session_id, network, kind):
         return folded
     now = _now()
+    if session_id is not None and _session_full(db, user.id, session_id, now):
+        _over(now)                                            # S4: no row, no email - the refusal stands
+        return folded
     if stopped and session_id is not None and not running:
         _forget_unfinished(db, user.id, [session_id])        # a stopped sign-in is told now, not later
     detail = {"country": where.files, "outside": list(where.outside)}
@@ -427,8 +466,9 @@ def _told_of(db: Session, user_id: str, kind: K, since: datetime, countries, *, 
     `since` of a `kind` event from each of `countries`? The throttle is per
     person and country: a sign-in from a country not told of yet is told."""
     e = m.SignInEvent
-    q = select(e.detail).where(e.user_id == user_id, e.kind == kind)
-    q = q.where(e.created_at >= since) if admins else q.where(e.notified_at >= since)
+    # these kinds are mailed when written (notified_at == created_at): both read the index's window (S4)
+    q = select(e.detail).where(e.user_id == user_id, e.kind == kind, e.created_at >= since)
+    q = q if admins else q.where(e.notified_at >= since)
     told = set()
     for detail in db.execute(q).scalars():
         if not admins or (detail or {}).get("admins"):

@@ -610,7 +610,7 @@ def ask_for_session(row: m.AuthSession, user_id: str, network: str | None, where
     from app.countries import lookup
     lookup.ask(network, partial(late_answer, user_id=user_id, app=m.SessionApp(row.app), session_id=row.id,
                                 judged=network, network=network, family=family, device=device,
-                                trusted=trusted))
+                                trusted=trusted), account=user_id)
 
 
 def late_answer(answer, *, user_id: str, app: m.SessionApp, session_id: str, judged: str,

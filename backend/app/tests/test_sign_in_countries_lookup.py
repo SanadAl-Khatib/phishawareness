@@ -48,10 +48,10 @@ def provider(monkeypatch):
 def _waits(monkeypatch):
     calls, begun, real = [], threading.Event(), lookup.wait
 
-    def spy(network, seconds):
+    def spy(network, seconds, **kw):
         calls.append((network, seconds))
         begun.set()
-        return real(network, seconds)
+        return real(network, seconds, **kw)
     monkeypatch.setattr(lookup, "wait", spy)
     return calls, begun
 
@@ -72,6 +72,13 @@ def test_the_services_outside_answer_refuses_and_keeps_the_code(org, table, prov
     boss = Browser(org["boss"], FR)
     code = _refused_and_code_kept(boss, org["tid"], "own_network_outside", **setting, **TICKED)
     assert boss.put(org["tid"], code=code, **setting).status_code == 200       # the code still works
+
+
+def test_the_saves_question_counts_on_the_savers_account(org, table, provider, monkeypatch):
+    monkeypatch.setattr(lookup, "ACCOUNT_DAILY_MAX", 0)                 # the early review's S4 (b), N328
+    r = Browser(org["boss"], FR).put(org["tid"], **BLOCK, **TICKED)
+    assert (r.status_code, r.json()["warning"]) == (200, route.NO_ANSWER)
+    assert provider.requests == []
 
 
 def test_no_answer_in_time_saves_by_the_files_with_a_warning(org, table, provider):
