@@ -10,6 +10,7 @@ import hmac
 import random
 import secrets
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app import models as m
 from app import remediation as rem
-from app import sessions, two_step
+from app import security, sessions, two_step
 from app.accounts import (
     devices,
     mfa,
@@ -33,7 +34,7 @@ from app.accounts import (
 )
 from app.accounts.passwords import MAX_LENGTH, normalise
 from app.config import settings
-from app.countries import standing
+from app.countries import lookup, standing
 from app.db import get_db
 from app.sanitize import safe_video_embed
 from app.security import (
@@ -211,6 +212,7 @@ def login(body: LoginIn, request: Request, response: Response,
         signup.confirm_after_sign_in(email)
         raise HTTPException(403, CONFIRM_FIRST)
     user, token, session = _start_session(db, request, user)
+    _ask_early(db, user, session.ip_prefix)          # the lookup, in the background (Phase 7b, N207)
     set_pending_cookies(response, token, session)
     return _step(user, session)
 
@@ -310,6 +312,7 @@ class _Countries(NamedTuple):
     outside: sign_in_watch.Outside | None = None    # let in from outside: on record (_signed_in)
     trust_until: datetime | None = None             # inside: its device is trusted until then (N188)
     refusal: StepRefused | None = None              # Block: refused - the sign-in has ended
+    late: str | None = None                         # on by the files alone: ask about this network after
 
 
 def _countries(db: Session, request: Request, user: m.PortalUser, row: m.PortalSession) -> _Countries:
@@ -333,7 +336,8 @@ def _countries(db: Session, request: Request, user: m.PortalUser, row: m.PortalS
     now = sessions._now()
     if where.where == standing.INSIDE:
         return _Countries(trust_until=None if network is None
-                          else trusted_countries.end_of_day(setting.time_zone, now))
+                          else trusted_countries.end_of_day(setting.time_zone, now),
+                          late=network if where.ask and where.second is None else None)
     if setting.mode == "alert":
         return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode))
     if trusted_countries.covered(db, user.id, where.outside, now):
@@ -344,6 +348,71 @@ def _countries(db: Session, request: Request, user: m.PortalUser, row: m.PortalS
         network=network, outside=sign_in_watch.Outside(where, setting.countries, setting.mode))
     return _Countries(refusal=StepRefused(403, NEEDS_APPROVAL, "needs_approval", forget=True,
                                           notices=notices))
+
+
+# --- the lookup service at a sign-in (Phase 7b, N201, N205, N207) ---------------
+LOOKUP_WAIT_S = 2        # Block waits this long at most for the lookup's answer at a sign-in (N207)
+
+
+def _to_ask(db: Session, network: str | None) -> tuple[bool, trusted_countries.Setting]:
+    """(is the lookup to be asked about `network` - N201: a service on this
+    portal, the organisation's tick, the files put it inside by a country's
+    code; the setting that applies). Under Block with the tick, a network
+    the files put OUTSIDE is asked about too (the early review's S5, N325):
+    the code step then waits alike from inside and from outside, so its
+    timing cannot map the trusted countries for whoever holds only the
+    password. That answer can only add a stop (N205). The effective tick
+    holds only where this portal has a service of its own (N351)."""
+    setting = trusted_countries.effective(db)
+    where = standing.stand(setting.on, setting.countries, network, second_source=setting.second_source,
+                           available=lookup.available())
+    alike = where.where == standing.OUTSIDE and setting.mode == "block" and setting.second_source
+    return where.ask or alike, setting
+
+
+def _ask_early(db: Session, user: m.PortalUser, network: str | None) -> None:
+    """The password was right and the unfinished sign-in is committed: the
+    question goes out in the background, for Alert and for Block - its answer
+    is normally there before the code is typed (N207). Counted on the
+    employee (S4). Nothing in the password step's answer changes."""
+    ask, _ = _to_ask(db, network)
+    if ask:
+        lookup.ask(network, account=user.id)
+
+
+def _wait_for_the_lookup(db: Session, user: m.PortalUser, network: str | None) -> None:
+    """Block only: wait at most LOOKUP_WAIT_S for the lookup's answer about
+    `network` when there is no fresh one (N207) - BEFORE the person's lock is
+    taken (no write lock held) and whatever the code turns out to be (N190).
+    No answer in time: the files decide; the question goes on."""
+    ask, setting = _to_ask(db, network)
+    if ask and setting.mode == "block" and lookup.remembered(network, db=db) is None:
+        lookup.wait(network, LOOKUP_WAIT_S, account=user.id)
+
+
+def _wait_at_the_second_step(db: Session, request: Request, stage: str) -> None:
+    """_wait_for_the_lookup for the second step: this browser's unfinished
+    sign-in, read without a lock (no sign-in: the step answers), and the
+    network of the request that types the code (N281)."""
+    try:
+        row = unfinished_sign_in(request, db, (stage,))
+    except StepRefused:
+        return
+    user = db.get(m.PortalUser, row.subject)
+    if user is not None:
+        _wait_for_the_lookup(db, user, sessions.ip_prefix(client_ip(request)))
+
+
+def _ask_late(countries: _Countries, user: m.PortalUser, session: m.PortalSession,
+              device: str | None) -> None:
+    """A sign-in went on by the files alone (N207): its question goes on
+    with a callback - security.late_answer - once the sign-in is committed."""
+    if countries.late is None:
+        return
+    lookup.ask(countries.late, partial(
+        security.late_answer, user_id=user.id, session_id=session.id, judged=countries.late,
+        network=session.ip_prefix, family=session.ua_family, device=device, trusted=countries.trust_until,
+        sign_in=True), account=user.id)
 
 
 def _recovery_code_spent(db: Session, request: Request, user: m.PortalUser, row: m.PortalSession):
@@ -396,6 +465,7 @@ def login_code(body: CodeIn, request: Request, response: Response,
     this sign-in gets a few tries, and too many wrong codes lock the
     account's code checks for a while."""
     refusal = left = None
+    _wait_at_the_second_step(db, request, sessions.PENDING)          # before the lock (N207)
     with short_wait(db):
         row, user = _second_step(db, request, sessions.PENDING)
         try:
@@ -417,6 +487,7 @@ def login_code(body: CodeIn, request: Request, response: Response,
     if refusal is not None:
         raise two_step.refuse(refusal)
     two_step.notify(*notices)
+    _ask_late(countries, user, session, device)
     set_session_cookies(response, sessions.EMPLOYEE, token, session)
     set_device_cookie(response, device)
     clear_pending_cookies(request, response)
@@ -468,6 +539,7 @@ def totp_confirm(body: CodeIn, request: Request, response: Response,
     sign-in is set up, they are signed in, and the ten recovery codes are
     shown - this once."""
     refusal = None
+    _wait_at_the_second_step(db, request, sessions.ENROL)            # before the lock (N207)
     with short_wait(db):
         row, user = _second_step(db, request, sessions.ENROL)
         try:
@@ -492,6 +564,7 @@ def totp_confirm(body: CodeIn, request: Request, response: Response,
     if refusal is not None:
         raise two_step.refuse(refusal)
     two_step.notify(*notices)
+    _ask_late(countries, user, session, device)
     set_session_cookies(response, sessions.EMPLOYEE, token, session)
     set_device_cookie(response, device)
     clear_pending_cookies(request, response)

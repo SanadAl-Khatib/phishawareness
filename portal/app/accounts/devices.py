@@ -82,6 +82,17 @@ def trust(db: Session, user_id: str, value, until: datetime, *, family: str | No
     return True
 
 
+def untrust(db: Session, user_id: str, value, given: datetime) -> None:
+    """The day trust `given` to the employee's device with this cookie is
+    cleared - the lookup's late answer put that sign-in's network outside
+    (Phase 7b, N207). A trust given since (another value) stays."""
+    from app.timeutil import as_utc
+    row = find(db, user_id, value)
+    if row is not None and row.trusted_until is not None and as_utc(row.trusted_until) == as_utc(given):
+        row.trusted_until = None
+        db.flush()
+
+
 def any_for(db: Session, user_id: str) -> bool:
     """Has the employee any device (yet)?"""
     return db.execute(select(m.PortalDevice.id).where(

@@ -134,6 +134,15 @@ BLOCKED = "A sign-in to your account was stopped: it came from outside the count
 BLOCKED_IF_YOU = ("If this was you, an administrator of your organisation must allow sign-ins from there "
                   "first - your administrators have been told. Sign in again once they have allowed it.")
 NEW_DEVICE_FACT = ("New device", "yes - this browser had not signed in to your account before")
+RUNNING_OUTSIDE = "Your signed-in account was used from outside the countries your organisation trusts"
+RUNNING_BLOCKED = ("Your signed-in account was refused on a network outside the countries your organisation "
+                   "trusts")
+RUNNING_BLOCKED_IF_YOU = ("If this was you, an administrator of your organisation must allow it first - "
+                          "your administrators have been told. You can go on from there once they have "
+                          "allowed it.")
+# the employee's headline - by (running, stopped)
+_OUTSIDE_WORDS = {(False, False): OUTSIDE, (False, True): BLOCKED, (True, False): RUNNING_OUTSIDE,
+                  (True, True): RUNNING_BLOCKED}
 COPIED = "Your account was signed in with a device cookie copied from another browser"
 TRIES_USED_UP = "Your password was typed, then too many wrong codes"
 LOCKED = "Code checks for your account are locked after too many wrong codes"
@@ -386,7 +395,8 @@ def _over(now: datetime) -> None:
 
 
 def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family: str | None,
-                    network: str | None, outside: Outside, fold: _Fold | None = None) -> list[mailer.Mail]:
+                    network: str | None, outside: Outside, fold: _Fold | None = None,
+                    running: bool = False) -> list[mailer.Mail]:
     """THE writer of an employee's use of a network outside the trusted
     countries (N189, N190, N207): at most one event per session, network and
     kind, whoever writes it first (the person's lock, taken here, makes two
@@ -399,7 +409,10 @@ def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family:
     allowance: on the Security page only, nobody told. Returns the emails, for
     the caller to send once it has COMMITTED. `fold`: the sign-in's
     new-device or new-network notice - inside the employee's email when that
-    goes, else on its own as before."""
+    goes, else on its own as before. `running`: it is about a session that is
+    signed in (the lookup's late answer under Block - N304): the session's
+    words, `"running": true` in the detail, and no `unfinished` event is
+    touched."""
     sessions.lock_subject(db, sessions.EMPLOYEE, user.id)
     folded = [] if fold is None else [_notice(fold.row, user.email, fold.headline, fold.facts)]
     where, kind = outside.standing, outside.kind
@@ -410,11 +423,13 @@ def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family:
     if _session_full(db, user.id, session_id, now):
         _over(now)                                            # S4: no row, no email - the refusal stands
         return folded
-    if stopped:
+    if stopped and not running:
         _forget_unfinished(db, user.id, [session_id])        # a stopped sign-in is told now, not later
     detail = {"country": where.files, "outside": list(where.outside)}
     if where.second is not None and where.second != NO_COUNTRY:
         detail["second"] = where.second
+    if running:
+        detail["running"] = True
     if outside.let_in:
         detail["allowed"] = True
         _event(db, user.id, kind, session_id=session_id, family=family, network=network, now=now,
@@ -432,9 +447,9 @@ def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family:
     facts = [("From", from_words(where.files, where.second)),
              ("Trusted countries", trusted_words(tuple(outside.trusted))), *_where(family, network)]
     lines, told = ([], (row.id,)) if fold is None else (fold.lines, (row.id, fold.row.id))
-    notice = templates.security_notice(user.email, headline=BLOCKED if stopped else OUTSIDE,
-                                       facts=facts + lines,
-                                       if_you=BLOCKED_IF_YOU if stopped else templates.IF_YOU)
+    if_you = templates.IF_YOU if not stopped else RUNNING_BLOCKED_IF_YOU if running else BLOCKED_IF_YOU
+    notice = templates.security_notice(user.email, headline=_OUTSIDE_WORDS[(running, stopped)],
+                                       facts=facts + lines, if_you=if_you)
     return [replace(notice, not_sent=partial(_untold, *told))]
 
 

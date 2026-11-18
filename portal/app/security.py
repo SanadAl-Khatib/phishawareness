@@ -516,6 +516,45 @@ def _employee(request: Request, db: Session, *, touch: bool, stay: bool = False,
     return user, row
 
 
+def late_answer(answer, *, user_id: str, session_id: str, judged: str, network: str | None,
+                family: str | None, device: str | None, trusted: datetime | None,
+                sign_in: bool = False) -> None:
+    """The lookup's LATE answer about an employee's network (Phase 7b, N207),
+    in a worker's thread - ONE function (security.late_answer of the backend,
+    for the portal): a sign-in that went on by the files
+    (routes_employee._ask_late: `sign_in`). When it puts `judged` outside
+    under the setting as it is NOW (Off meanwhile, the tick taken off, an
+    account gone meanwhile: nothing), the ONE writer puts it on record for
+    that session and network - once per session, network and kind - in a
+    short transaction of its own, with the emails after its commit; the day
+    trust given with the question (on `device`, until `trusted`) is
+    cleared. Under Block the words are a signed-in session's (N304); under
+    Alert a sign-in's own. An answer that agrees, the service's "no
+    country", or none: nothing."""
+    from app import two_step
+    from app.accounts import devices, sign_in_watch, trusted_countries
+    from app.countries import standing
+    from app.db import SessionLocal
+    with SessionLocal() as db:
+        user = db.get(m.PortalUser, user_id)
+        if user is None or user.status == m.STATUS_DEPARTED:
+            return
+        setting = trusted_countries.effective(db)
+        where = standing.stand(setting.on, setting.countries, judged, second_source=setting.second_source,
+                               available=True, answer=answer)
+        if where.where != standing.OUTSIDE:
+            return
+        allowed = trusted_countries.covered(db, user.id, where.outside, sessions._now())   # Block only
+        notices = sign_in_watch.outside_country(
+            db, user, session_id=session_id, family=family, network=network,
+            outside=sign_in_watch.Outside(where, setting.countries, setting.mode, allowed),
+            running=not sign_in or setting.mode == "block")
+        if trusted is not None and device is not None:
+            devices.untrust(db, user.id, device, trusted)
+        db.commit()
+    two_step.notify(*notices)
+
+
 def require_known_network(request: Request, db: Session, row: m.PortalSession) -> None:
     """A session used from a network it does not know (Phase 7a, N19;
     app/accounts/networks.py) waits for the owner's code: 401
