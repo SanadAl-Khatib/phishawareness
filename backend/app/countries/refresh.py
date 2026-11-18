@@ -47,7 +47,7 @@ from pathlib import Path
 from app import countries
 from app.countries import fetch
 from app.countries._here import log, settings
-from app.countries.delegated import REGISTRIES, ParseError, Table, parse
+from app.countries.delegated import NOT_A_COUNTRY, REGISTRIES, ParseError, Table, parse
 
 URL = "https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats"
 SHA_URL = URL + ".sha256"
@@ -69,6 +69,8 @@ FORMAT = 1
 _UNREACHABLE = (OSError, http.client.HTTPException, ValueError)
 _HEADERS = {"User-Agent": "PhishAwareness-country-data"}
 _SHA = re.compile(r"([0-9a-fA-F]{64})(\s|\Z)")
+_CODE = re.compile(r"[A-Z]{2}\Z")            # a country's code, as delegated.parse reads it
+_DATE = re.compile(r"\d{8}\Z")
 _OFF = ("0", "false", "no", "off")
 _clock = time.monotonic
 
@@ -175,11 +177,15 @@ _FAMILIES = (("v4_first", "v4_last", "v4_code"), ("v6_first", "v6_last", "v6_cod
 
 
 def _read(path: Path) -> tuple[Table, str | None]:
-    """The saved table and the SHA-256 of its file; ValueError when it is not
-    one - a damaged head too (N238): each array of its own typecode, the three
-    arrays of a family of one length, every code an index into `codes`."""
+    """The saved table and the SHA-256 of its file; ValueError (or TypeError)
+    when it is not one - a damaged head too (N238): each array of its own
+    typecode, the three arrays of a family of one length, every code an index
+    into `codes`; and, as a downloaded file is checked (the early review's
+    S6), what parse() could have made - see _as_parsed."""
     with open(path, "rb") as f:
         head = json.loads(f.readline())
+        if not isinstance(head, dict):
+            raise ValueError("not a table")
         if head.get("format") != FORMAT or head.get("byteorder") != sys.byteorder:
             raise ValueError("another format")
         table = Table(codes=tuple(head["codes"]), counts=dict(head["counts"]), date=head["date"])
@@ -198,7 +204,32 @@ def _read(path: Path) -> tuple[Table, str | None]:
         code = getattr(table, family[2])
         if code and max(code) >= len(table.codes):
             raise ValueError(f"{family[2]} names a code that is not in the table")
+    _as_parsed(table)
     return table, head.get("sha256")
+
+
+def _as_parsed(table: Table) -> None:
+    """S6: a saved table is one parse() could have made, or ValueError (a
+    TypeError for a value of another kind): each code a country's - two
+    upper-case letters, not a region - and each once; the counts not below
+    zero; the date a day, YYYYMMDD; each family's blocks in order, none
+    ending before it starts, none sharing an address with the one before.
+    Once a load, O(n)."""
+    if len(set(table.codes)) != len(table.codes):
+        raise ValueError("a code twice")
+    if not all(_CODE.match(code) and code not in NOT_A_COUNTRY for code in table.codes):
+        raise ValueError("a code that is not a country's")
+    if not all(count >= 0 for count in table.counts.values()):
+        raise ValueError("a count below zero")
+    if not _DATE.match(table.date):
+        raise ValueError("not a date")
+    datetime.strptime(table.date, "%Y%m%d")
+    for first_name, last_name, _ in _FAMILIES:
+        before = -1
+        for first, last in zip(getattr(table, first_name), getattr(table, last_name), strict=True):
+            if first <= before or last < first:
+                raise ValueError(f"{first_name[:2]}'s blocks are out of order")
+            before = last
 
 
 _installed_sha: str | None = None

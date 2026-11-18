@@ -619,6 +619,86 @@ DAMAGES = ("a typecode", "a signed typecode", "an IPv4 array short", "an IPv6 ar
            "an IPv4 code past the codes", "an IPv6 code past the codes")
 
 
+def _foreign(table, how):
+    """The table changed as `how` says - each a table parse() could never
+    have made (the early review's S6)."""
+    if how == "a code that is not a country's":
+        table.codes = ("private",) + table.codes[1:]
+    elif how == "a region's code":
+        table.codes = ("EU",) + table.codes[1:]
+    elif how == "a code in lower case":
+        table.codes = (table.codes[0].lower(),) + table.codes[1:]
+    elif how == "a code that is a list":
+        table.codes = ([table.codes[0]],) + table.codes[1:]
+    elif how == "a code twice":
+        table.codes = (table.codes[1],) + table.codes[1:]
+    elif how == "IPv4 blocks out of order":
+        for name in ("v4_first", "v4_last", "v4_code"):
+            arr = getattr(table, name)
+            arr[0], arr[1] = arr[1], arr[0]
+    elif how == "IPv6 blocks that overlap":
+        table.v6_last[0] = table.v6_first[1] + 1
+    elif how == "two IPv6 blocks that share an address":
+        table.v6_first[1] = table.v6_last[0]
+    elif how == "an IPv4 block that ends before it starts":
+        table.v4_last[0] = table.v4_first[0] - 1
+    elif how == "a count below zero":
+        table.counts = {**table.counts, "ripencc": -1}
+    elif how == "a count in words":
+        table.counts = {**table.counts, "ripencc": "many"}
+    elif how == "a date that is not one":
+        table.date = "2026-11-10"
+    elif how == "a day that does not exist":
+        table.date = "20261340"
+    elif how == "a date of seven digits":
+        table.date = "2026111"                          # strptime alone would read it
+    return table
+
+
+FOREIGN = ("a code that is not a country's", "a region's code", "a code in lower case",
+           "a code that is a list", "a code twice", "IPv4 blocks out of order", "IPv6 blocks that overlap",
+           "two IPv6 blocks that share an address", "an IPv4 block that ends before it starts",
+           "a count below zero", "a count in words", "a date that is not one", "a day that does not exist",
+           "a date of seven digits")
+
+
+@pytest.mark.parametrize("how", FOREIGN)
+def test_a_saved_table_parse_could_not_have_made_is_refused(server, how):
+    """The early review's S6: a damaged or foreign countries.table could map
+    blocks to any code, "private" included - and the backend shares the data
+    folder with the portal (N181). Refused as a damaged one is: the table in
+    use stays - and with none, there is no data, which never blocks (N184)."""
+    from app.countries.delegated import parse
+    old = _first_good(server)
+    bad = _foreign(parse(BODY.splitlines(keepends=True)), how)
+    refresh._save(bad, "0" * 64, server.folder / refresh.TABLE)
+    refresh._loaded_stamp = None                                              # as if another writer saved it
+    server.said.clear()
+    assert refresh.load() is True and countries.current() is old
+    [(level, line)] = server.said
+    assert level == "error" and "could not be read (" in line and line.endswith(") - it is not used")
+    countries.install(None)                                                   # no table in use: none comes
+    assert refresh.load() is False and countries.current() is None
+
+
+def test_a_saved_head_that_is_not_an_object_is_refused(server):
+    server.folder.mkdir()
+    (server.folder / refresh.TABLE).write_bytes(b"[1, 2]\n")
+    assert refresh.load() is False and countries.current() is None
+    [(level, line)] = server.said
+    assert level == "error" and "could not be read (ValueError) - it is not used" in line
+
+
+def test_a_good_saved_table_is_still_read(server, monkeypatch):
+    table = _first_good(server)
+    monkeypatch.setattr(countries, "_table", None)
+    refresh._loaded_stamp = None
+    assert refresh.load() is True
+    again = countries.current()
+    assert again is not table and again.codes == table.codes and again.v6_last == table.v6_last
+    assert countries.country_of("2.1.2.0/24") == "FR"
+
+
 @pytest.mark.parametrize("how", DAMAGES)
 def test_a_damaged_saved_table_is_refused_and_the_table_in_use_stays(server, how):
     old = _first_good(server)
