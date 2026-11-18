@@ -42,7 +42,7 @@ from app.accounts import (
     wrong_passwords,
 )
 from app.accounts.passwords import MAX_LENGTH, normalise
-from app.api import audit_context, two_step
+from app.api import audit_context, security, two_step
 from app.api import schemas as s
 from app.api.csrf import verify_csrf
 from app.api.security import (
@@ -77,7 +77,6 @@ from app.api.security import (
 )
 from app.config import settings
 from app.countries import lookup, standing
-from app.db import base as db_base
 from app.db import models as m
 from app.db.base import get_db
 from app.mail import mailer, templates
@@ -299,7 +298,7 @@ def _countries(db: Session, user: m.User, *, app: m.SessionApp, judged: str | No
     With the lookup ticked (N201, N205), its remembered answer is the second
     source - never waited for here (the caller waited before the lock, N207);
     inside by the files with no answer yet: `late` - the caller asks once it
-    has committed, and the answer is dealt with when it comes (_late_answer)."""
+    has committed, and the answer is dealt with when it comes (security.late_answer)."""
     setting, where = trusted_countries.where_now(db, user.tenant_id, judged)
     if not setting.on or where.where == standing.SKIPPED:
         return _Countries()
@@ -375,47 +374,14 @@ def _wait_at_the_second_step(db: Session, request: Request, stage: m.SessionStag
 
 def _ask_late(countries: _Countries, user: m.User, session: m.AuthSession, device: str | None) -> None:
     """A sign-in went on by the files alone (N207): its question goes on with
-    a callback - _late_answer - once the sign-in is committed."""
+    a callback - security.late_answer, the one late answer of a sign-in and a
+    running session - once the sign-in is committed."""
     if countries.late is None:
         return
     lookup.ask(countries.late, partial(
-        _late_answer, user_id=user.id, app=m.SessionApp(session.app), session_id=session.id,
+        security.late_answer, user_id=user.id, app=m.SessionApp(session.app), session_id=session.id,
         judged=countries.late, network=session.ip_prefix, family=session.ua_family, device=device,
-        trusted=countries.trust_until))
-
-
-def _late_answer(answer, *, user_id: str, app: m.SessionApp, session_id: str, judged: str,
-                 network: str | None, family: str | None, device: str | None,
-                 trusted: datetime | None) -> None:
-    """The lookup's late answer about a sign-in that went on (N207), in a
-    worker's thread: when it puts the network outside, the ONE writer puts it
-    on record - once per session and network, whoever comes first (a request
-    of that session, step 5) - in a short transaction of its own, with the
-    emails after its commit; the day trust this sign-in gave its device is
-    cleared. Under Block that session's next request is refused
-    (security.require_inside_country reads the remembered answer). An answer
-    that agrees, the service's "no
-    country", or none: nothing (standing.stand says inside)."""
-    with db_base.SessionLocal() as db:
-        user = db.get(m.User, user_id)
-        if user is None or user.status != m.UserStatus.active:
-            return
-        setting = trusted_countries.effective(db, user.tenant_id)
-        where = standing.stand(setting.on, setting.countries, judged, second_source=setting.second_source,
-                               available=True, answer=answer)
-        if where.where != standing.OUTSIDE:
-            return
-        allowed = trusted_countries.covered(db, user.id, where.outside, sessions._now())   # Block only
-        # under Block the session it is about is signed in - a running session's words (N304); under
-        # Alert the sign-in's own
-        notices = sign_in_watch.outside_country(
-            db, user, app=app, session_id=session_id, family=family, network=network,
-            outside=sign_in_watch.Outside(where, setting.countries, setting.mode, allowed),
-            running=setting.mode == m.CountryMode.block.value)
-        if trusted is not None and device is not None:
-            devices.untrust(db, user.id, app, device, trusted)
-        db.commit()
-    two_step.notify(*notices)
+        trusted=countries.trust_until, sign_in=True))
 
 
 def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,
@@ -783,11 +749,13 @@ def confirm_network(body: s.CodeIn, request: Request, user: CurrentUser = Depend
     from a network inside them trusts the request's device - this person's,
     of this browser - until the end of the organisation's day (no device row
     is made); from outside (Alert, or an allowance) it confirms the network
-    only."""
+    only. Inside by the files with no answer from the lookup yet, a trust so
+    given goes with a question of its own: an answer that puts the network
+    outside clears it (security.ask_for_session, N207). Nothing waits."""
     session, network = user.session, sessions.ip_prefix(client_ip(request))
     device, family = device_value(request), sessions.ua_family(request.headers.get("user-agent"))
     setting, where = require_inside_country(request, db, session, db.get(m.User, user.id), network)
-    refusal, notices = None, []
+    refusal, notices, trusted = None, [], None
     with _short_wait(db):
         if networks.known(db, session, network, tenant_id=user.tenant_id, device=device, family=family):
             return {"status": "ok"}
@@ -814,12 +782,16 @@ def confirm_network(body: s.CodeIn, request: Request, user: CurrentUser = Depend
         else:
             networks.confirmed(db, session.id, network)
             if setting.on and where.where == trusted_countries.INSIDE:          # the day trust (N188)
-                devices.trust(db, user.id, m.SessionApp(session.app), device,
-                              trusted_countries.end_of_day(setting.time_zone, sessions._now()), family=family)
+                until = trusted_countries.end_of_day(setting.time_zone, sessions._now())
+                if devices.trust(db, user.id, m.SessionApp(session.app), device, until, family=family):
+                    trusted = until
     db.commit()                          # a counted miss stays counted
     two_step.notify(*notices)
     if refusal is not None:
         raise refusal
+    if trusted is not None:              # after the commit: its callback must find the trust (N207)
+        security.ask_for_session(session, user.id, network, where, family=family, device=device,
+                                 trusted=trusted)
     return {"status": "ok"}
 
 

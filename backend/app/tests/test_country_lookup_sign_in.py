@@ -24,7 +24,7 @@ import app.db.base as base
 from app import countries
 from app.accounts import sessions, sign_in_watch
 from app.accounts import trusted_countries as tc
-from app.api import routes_auth
+from app.api import routes_auth, security
 from app.config import settings
 from app.countries import lookup, parse
 from app.db import models as m
@@ -108,15 +108,16 @@ def provider(monkeypatch):
 
 @pytest.fixture
 def late(monkeypatch):
-    """Each late answer, once routes_auth._late_answer has dealt with it."""
-    done, real = [], routes_auth._late_answer
+    """Each late answer, once security.late_answer (the one late answer of a sign-in and a running
+    session) has dealt with it."""
+    done, real = [], security.late_answer
 
     def spy(answer, **kw):
         try:
             real(answer, **kw)
         finally:
             done.append(answer)
-    monkeypatch.setattr(routes_auth, "_late_answer", spy)
+    monkeypatch.setattr(security, "late_answer", spy)
     return done
 
 
@@ -491,9 +492,10 @@ def test_a_day_trust_given_since_stays(org, provider, late, clock):
 
 
 def late_answer_and_a_request_at_once(user_id: str) -> tuple[list, int]:
-    """The late answer (routes_auth._late_answer, "US" for France's network) and a request of the same
-    session (step 5's writer call) at the same moment: (what each said, the events written). The
-    person's organisation must be on Block with the tick, France trusted, and the country data in."""
+    """The late answer (security.late_answer for a sign-in, "US" for France's network) and a request
+    of the same session (step 5's writer call) at the same moment: (what each said, the events
+    written). The person's organisation must be on Block with the tick, France trusted, and the
+    country data in."""
     with base.SessionLocal() as s:
         _, row = sessions.issue(s, user_id, m.SessionApp.console, ip=FR, ua=FIREFOX)
         s.commit()
@@ -502,9 +504,9 @@ def late_answer_and_a_request_at_once(user_id: str) -> tuple[list, int]:
 
     def the_callback():
         start.wait()
-        routes_auth._late_answer("US", user_id=user_id, app=m.SessionApp.console, session_id=sid,
-                                 judged=FR_NET, network=FR_NET, family="Firefox on Windows", device=None,
-                                 trusted=None)
+        security.late_answer("US", user_id=user_id, app=m.SessionApp.console, session_id=sid,
+                             judged=FR_NET, network=FR_NET, family="Firefox on Windows", device=None,
+                             trusted=None, sign_in=True)
         done.append("callback")
 
     def a_request():

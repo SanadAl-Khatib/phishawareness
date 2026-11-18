@@ -31,7 +31,10 @@ import hashlib
 import hmac
 import ipaddress
 import os
+import threading
 from base64 import urlsafe_b64decode, urlsafe_b64encode
+from datetime import datetime
+from functools import partial
 from typing import NoReturn, Optional
 
 from fastapi import Depends, HTTPException, Request, Response, status
@@ -516,12 +519,15 @@ def require_inside_country(request: Request, db: Session, row: m.AuthSession, ac
     and is no activity, and it goes on from a trusted network. Alert, or an
     allowance: on to N19's check. Every request of the session asks it
     (require_known_network), and so does the code to go on
-    (routes_auth.confirm_network) before it looks at a code. Returns (the
-    setting, where the network stands) - what the code to go on's day trust
-    asks (N188)."""
+    (routes_auth.confirm_network) before it looks at a code. Inside by the
+    files with nothing remembered yet, the lookup's question goes out in the
+    background (ask_for_session). Returns (the setting, where the network
+    stands) - what the code to go on's day trust asks (N188)."""
     from app.accounts import sign_in_watch, trusted_countries
     setting, where = trusted_countries.where_now(db, account.tenant_id, network)
     if where.where != trusted_countries.OUTSIDE:
+        ask_for_session(row, account.id, network, where,
+                        family=sessions.ua_family(request.headers.get("user-agent")))
         return setting, where
     block = setting.mode == m.CountryMode.block.value
     allowed = block and trusted_countries.covered(db, account.id, where.outside, sessions._now())
@@ -563,6 +569,88 @@ def _outside_on_record(request: Request, db: Session, row: m.AuthSession, accoun
         log.warning("session %s: its use of a network outside the trusted countries was not put on record "
                     "(%s) - the next request tries again", row.id, type(exc).__name__)
         return
+    two_step.notify(*notices)
+
+
+# --- the lookup service for a running session (Phase 7b, N207) ------------------------------------------
+ASKED_MAX = 4096         # (session, network) pairs a request asked about, kept in this process at most
+_asked: dict[tuple[str, str], None] = {}          # oldest first
+_asked_lock = threading.Lock()
+
+
+def _first_time(session_id: str, network: str) -> bool:
+    """True the first time a request of `session_id` asks about `network` in
+    this process - a small memo; past ASKED_MAX the oldest pair is forgotten."""
+    key = (session_id, network)
+    with _asked_lock:
+        if key in _asked:
+            return False
+        while len(_asked) >= ASKED_MAX:
+            del _asked[next(iter(_asked))]
+        _asked[key] = None
+        return True
+
+
+def ask_for_session(row: m.AuthSession, user_id: str, network: str | None, where, *, family: str | None,
+                    device: str | None = None, trusted: datetime | None = None) -> None:
+    """The lookup's question about a network a RUNNING session uses (N207):
+    only when it is not the session's own (its sign-in asked), the files put
+    it inside by a country's code, the tick is on and a service is there
+    (`where.ask`), and nothing is remembered for it yet (`where.second`) - in
+    the background, with late_answer as its callback; nothing waits for it.
+    A request asks once per session and network in this process (the memo):
+    never a question or a callback per request. The code to go on that gave a
+    day trust asks with a callback of its own (`device`, `trusted`) that
+    clears that trust when the answer puts the network outside - once: the
+    network is known from then on."""
+    if network == row.ip_prefix or not where.ask or where.second is not None:
+        return
+    if trusted is None and not _first_time(row.id, network):
+        return
+    from app.countries import lookup
+    lookup.ask(network, partial(late_answer, user_id=user_id, app=m.SessionApp(row.app), session_id=row.id,
+                                judged=network, network=network, family=family, device=device,
+                                trusted=trusted))
+
+
+def late_answer(answer, *, user_id: str, app: m.SessionApp, session_id: str, judged: str,
+                network: str | None, family: str | None, device: str | None,
+                trusted: datetime | None, sign_in: bool = False) -> None:
+    """The lookup's LATE answer (N207), in a worker's thread - ONE function
+    for a sign-in that went on by the files (routes_auth._ask_late:
+    `sign_in`) and for a running session's request or code to go on
+    (ask_for_session). When it puts `judged` outside under the setting as it
+    is NOW (Off meanwhile, the tick taken off, an account disabled
+    meanwhile: nothing), the ONE writer puts it on record for that session
+    and network - once per session, network and kind, whoever comes first (a
+    request of that session) - in a short transaction of its own, with the
+    emails after its commit; the day trust given with the question (on
+    `device`, until `trusted`) is cleared. The words are a signed-in
+    session's (N304) - a sign-in's own under Alert. From then on Block
+    refuses that session's next request from there (require_inside_country
+    reads the remembered answer). An answer that agrees, the service's "no
+    country", or none: nothing."""
+    from app.accounts import sign_in_watch, trusted_countries
+    from app.api import two_step
+    from app.countries import standing
+    from app.db import base
+    with base.SessionLocal() as db:
+        user = db.get(m.User, user_id)
+        if user is None or user.status != m.UserStatus.active:
+            return
+        setting = trusted_countries.effective(db, user.tenant_id)
+        where = standing.stand(setting.on, setting.countries, judged, second_source=setting.second_source,
+                               available=True, answer=answer)
+        if where.where != standing.OUTSIDE:
+            return
+        allowed = trusted_countries.covered(db, user.id, where.outside, sessions._now())   # Block only
+        notices = sign_in_watch.outside_country(
+            db, user, app=app, session_id=session_id, family=family, network=network,
+            outside=sign_in_watch.Outside(where, setting.countries, setting.mode, allowed),
+            running=not sign_in or setting.mode == m.CountryMode.block.value)
+        if trusted is not None and device is not None:
+            devices.untrust(db, user.id, app, device, trusted)
+        db.commit()
     two_step.notify(*notices)
 
 

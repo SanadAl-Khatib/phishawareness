@@ -665,6 +665,39 @@ def test_the_late_answer_and_a_request_write_one_event_on_postgres(monkeypatch, 
         assert said[-1] == "callback" and written == 1        # both ran; one event
 
 
+def test_the_late_answer_and_a_real_refused_request_write_one_event_on_postgres(monkeypatch, dev_mail):
+    """Phase 7b, step 5 (N207): the race above with the REAL request path - a request of the session
+    refused under Block by the remembered answer (its plain read, then its side write, at most
+    TOUCH_WAIT_MS for the lock) and the late answer at once: the person's row FOR UPDATE inside the ONE
+    writer makes the second wait, then find the first's row - one event."""
+    from pathlib import Path
+
+    from app import countries
+    from app.countries import lookup, parse
+    from app.tests.test_country_lookup_running import HOME_NET, late_answer_and_a_refused_request_at_once
+    sample = Path(__file__).parent / "fixtures" / "delegated-sample.txt"
+    monkeypatch.setattr(countries, "_table", None)
+    countries.install(parse(sample.read_text(encoding="ascii").splitlines()))
+    lookup.clear()
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Late answers, running sessions")
+        db.add(tenant)
+        db.flush()
+        db.add(m.SignInCountries(tenant_id=tenant.id, mode=m.CountryMode.block, countries=["FR", "DE"],
+                                 time_zone="Europe/Paris", second_source=True))
+        db.merge(m.NetworkCountry(network=HOME_NET, country="US", answered_at=lookup._now()))
+        db.commit()
+        tid = tenant.id
+    person = make_user(tid, "operator")
+    make_user(tid, "org_admin")
+    try:
+        for _ in range(3):
+            said, written = late_answer_and_a_refused_request_at_once(person["id"])
+            assert said == ["callback", "outside_country"] and written == 1
+    finally:
+        lookup.clear()
+
+
 @pytest.mark.parametrize("case", ["question", "refusal", "answer"])
 def test_the_lookups_first_row_of_a_day_or_a_network_is_won_by_another_on_postgres(monkeypatch, case):
     """The race above, made certain: another session holds an uncommitted
