@@ -97,9 +97,11 @@ FROM_ANOTHER_SITE = ("This sign-in did not come from the console's own page - op
                      "there.")
 SET_UP_FIRST = ("This account has not set up two-step sign-in yet - sign in to the "
                 "PhishAwareness console once to set it up, then sign in here.")
-# Block (Phase 7b, N190, N21's sentence): {countries} as trusted_countries.names says them
-NEEDS_APPROVAL = ("Your organisation needs an administrator to approve sign-ins from outside {countries}. "
-                  "Your administrators have been told - sign in again once they have approved it.")
+# Block (Phase 7b, N190, N21's sentence) - it names no country: whoever typed the code may not be the
+# person, and the trusted list would tell them where to move (the early review's S1, N324)
+NEEDS_APPROVAL = ("This sign-in is from outside the countries your organisation trusts. An administrator "
+                  "must approve it. Your administrators have been told - sign in again once they have "
+                  "approved it.")
 LOOKUP_WAIT_S = 2        # Block waits this long at most for the lookup's answer at a sign-in (N207)
 
 
@@ -316,8 +318,8 @@ def _countries(db: Session, user: m.User, *, app: m.SessionApp, judged: str | No
     notices = sign_in_watch.outside_country(
         db, user, app=app, session_id=None if sign_in is None else sign_in.id, family=family,
         network=network, outside=sign_in_watch.Outside(where, setting.countries, setting.mode))
-    said = NEEDS_APPROVAL.format(countries=trusted_countries.names(setting.countries))
-    return _Countries(refusal=StepRefused(403, said, "needs_approval", forget=True, notices=notices))
+    return _Countries(refusal=StepRefused(403, NEEDS_APPROVAL, "needs_approval", forget=True,
+                                          notices=notices))
 
 
 def _checked_countries(db: Session, request: Request, user: m.User, row: m.AuthSession) -> _Countries:
@@ -332,10 +334,18 @@ def _checked_countries(db: Session, request: Request, user: m.User, row: m.AuthS
 def _to_ask(db: Session, user: m.User, network: str | None) -> tuple[bool, trusted_countries.Setting]:
     """(is the lookup to be asked about `network` for `user` - N201: a
     service, the organisation's tick, the files put it inside by a country's
-    code; the setting that applies)."""
+    code; the setting that applies). Under Block with the tick, a network the
+    files put OUTSIDE is asked about too (the early review's S5, N325): the
+    code step then waits for the answer from inside and from outside alike,
+    so its timing cannot map the trusted countries for whoever holds only the
+    password. That answer can only add a stop (N205): the files decide."""
     setting = trusted_countries.effective(db, user.tenant_id)
-    return standing.stand(setting.on, setting.countries, network, second_source=setting.second_source,
-                          available=lookup.available()).ask, setting
+    available = lookup.available()
+    where = standing.stand(setting.on, setting.countries, network, second_source=setting.second_source,
+                           available=available)
+    alike = (where.where == standing.OUTSIDE and setting.mode == m.CountryMode.block.value
+             and setting.second_source and available)
+    return where.ask or alike, setting
 
 
 def _ask_early(db: Session, user: m.User, network: str | None) -> None:

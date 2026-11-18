@@ -31,8 +31,8 @@ NOW = datetime(2026, 11, 12, 10, 0, tzinfo=timezone.utc)
 PARIS_MIDNIGHT = datetime(2026, 11, 12, 23, 0, tzinfo=timezone.utc)
 TOKEN = "portal-service-token-0123456789abcdef"
 FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
-NEEDS = ("Your organisation needs an administrator to approve sign-ins from outside France (FR) and "
-         "Germany (DE). Your administrators have been told - sign in again once they have approved it.")
+NEEDS = ("This sign-in is from outside the countries your organisation trusts. An administrator must approve "
+         "it. Your administrators have been told - sign in again once they have approved it.")
 
 
 @pytest.fixture

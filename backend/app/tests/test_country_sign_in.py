@@ -46,8 +46,8 @@ FR, US, UNLISTED, OFFICE = "2.1.2.9", "3.200.1.7", "9.9.9.9", "10.1.2.3"
 NOW = datetime(2026, 11, 12, 10, 0, tzinfo=timezone.utc)         # two days after the sample's date
 PARIS_MIDNIGHT = datetime(2026, 11, 12, 23, 0, tzinfo=timezone.utc)
 FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
-NEEDS = ("Your organisation needs an administrator to approve sign-ins from outside France (FR) and "
-         "Germany (DE). Your administrators have been told - sign in again once they have approved it.")
+NEEDS = ("This sign-in is from outside the countries your organisation trusts. An administrator must approve "
+         "it. Your administrators have been told - sign in again once they have approved it.")
 
 
 @pytest.fixture
@@ -275,7 +275,9 @@ def test_block_refuses_with_the_sentence(org, step):
     who = org[WHO[step]]
     _, _, done = STEPS[step](who, US)
     assert (done.status_code, done.json()) == (403, {"detail": NEEDS, "code": "needs_approval"})
-    assert routes_auth.NEEDS_APPROVAL.format(countries="France (FR) and Germany (DE)") == NEEDS
+    assert routes_auth.NEEDS_APPROVAL == NEEDS
+    for trusted in ("France", "FR", "Germany", "DE"):         # S1: whoever typed the code learns no country
+        assert trusted not in done.text
     assert _sign_ins(who) == [("pending" if step == "code" else "enrol", sessions.OUTSIDE_COUNTRY)]
     assert _events(who) == [(K.blocked_country, {"country": "US", "outside": ["US"], "admins": True}, True)]
     assert [x["subject"] for x in _mail(who["email"])] == [

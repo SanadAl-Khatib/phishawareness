@@ -35,7 +35,7 @@ from app.tests.accounts import LOGIN_CODE, code_for, make_user, password_step, s
 K = m.SignInEventKind
 SAMPLE = Path(__file__).parent / "fixtures" / "delegated-sample.txt"
 FR, US, OFFICE = "2.1.2.9", "3.200.1.7", "10.1.2.3"
-FR_NET = "2.1.2.0/24"
+FR_NET, US_NET = "2.1.2.0/24", "3.200.1.0/24"
 NOW = datetime(2026, 11, 12, 10, 0, tzinfo=timezone.utc)
 PARIS_MIDNIGHT = datetime(2026, 11, 12, 23, 0, tzinfo=timezone.utc)
 TOKEN = "portal-service-token-0123456789abcdef"
@@ -231,7 +231,8 @@ def test_a_wrong_password_sends_nothing(org, provider):
 
 @pytest.mark.parametrize("ip, mode, second_source", [
     (FR, "block", False),           # the organisation did not tick it
-    (US, "block", True),            # the files put it outside already: never sent
+    (US, "alert", True),            # the files put it outside already: never sent (Block: S5 below)
+    (US, "block", False),           # ... nor without the tick
     (OFFICE, "block", True),        # a private network
     (FR, "off", True),              # Off
 ])
@@ -333,6 +334,62 @@ def test_without_an_answer_in_time_block_goes_on_by_the_files(org, provider, mon
     assert time.monotonic() - started >= routes_auth.LOOKUP_WAIT_S
     assert calls == [(FR_NET, routes_auth.LOOKUP_WAIT_S)]
     assert _events(org["amy"]) == [] and _trusted(org["amy"]) == [PARIS_MIDNIGHT]
+
+
+# --- the early review's S5 (N325): under Block with the tick, the code step's wait tells nothing ---------
+@pytest.mark.parametrize("ip, net, first", [(FR, FR_NET, "2.1.2.0"), (US, US_NET, "3.200.1.0")])
+def test_block_with_the_tick_waits_the_same_whatever_the_files_say(org, provider, monkeypatch, ip, net,
+                                                                  first):
+    """A wrong code right after the password: the answer took the provider's
+    round trip only when the files put the network inside - a map of the
+    trusted countries for whoever holds the password. Now the question goes
+    out and is waited for from inside and from outside alike."""
+    _set(org["tid"], "block")
+    calls, _ = _waits(monkeypatch)
+    provider.gate = threading.Event()                         # no answer yet
+    browser, first_step = _password(org["amy"], ip)
+    started = time.monotonic()
+    assert _code(browser, first_step, org["amy"], "000000").status_code == 401
+    assert time.monotonic() - started >= routes_auth.LOOKUP_WAIT_S
+    assert calls == [(net, routes_auth.LOOKUP_WAIT_S)] and provider.requests == [first]
+
+
+def test_an_answer_about_a_network_the_files_put_outside_never_lets_it_in(org, provider):
+    _set(org["tid"], "block")
+    provider.country = "FR"                                   # the service would say: trusted
+    done = _sign_in(org["amy"], US)
+    assert (done.status_code, done.json()["code"]) == (403, "needs_approval")
+    assert _events(org["amy"]) == [(K.blocked_country, {"country": "US", "second": "FR", "outside": ["US"],
+                                                        "admins": True})]
+    assert provider.requests == ["3.200.1.0"]
+
+
+def test_verify_with_block_and_the_tick_waits_for_a_network_outside_too(org, provider, monkeypatch):
+    _set(org["tid"], "block")
+    calls, _ = _waits(monkeypatch)
+    provider.gate = threading.Event()
+    started = time.monotonic()
+    done = _verify(org["amy"], US)
+    assert (done.status_code, done.json()["code"]) == (403, "needs_approval")
+    assert time.monotonic() - started >= routes_auth.LOOKUP_WAIT_S
+    assert calls == [(US_NET, routes_auth.LOOKUP_WAIT_S)]
+
+
+def test_without_a_service_nothing_waits_for_a_network_outside_either(org, provider, monkeypatch):
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "")
+    calls, _ = _waits(monkeypatch)
+    _set(org["tid"], "block")
+    assert _sign_in(org["amy"], US).status_code == 403
+    assert calls == [] and provider.requests == []
+
+
+@pytest.mark.parametrize("mode", ["alert", "block"])
+def test_without_the_tick_a_network_outside_is_never_waited_for(org, provider, monkeypatch, mode):
+    _set(org["tid"], mode, second_source=False)
+    calls, _ = _waits(monkeypatch)
+    _sign_in(org["amy"], US)
+    _settle()
+    assert calls == [] and provider.requests == []
 
 
 def test_alert_never_waits(org, provider, monkeypatch):
