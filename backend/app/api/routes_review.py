@@ -17,6 +17,12 @@ administrator looks after.
   (`blocked_country`) of an account the administrator reviews: the person may
   sign in from outside the trusted countries until a date of the
   organisation's own days. See allow_until.
+* Remove (N191, N214): any administrator who reviews the person's entries
+  removes an active allowance - from the next sign-in or request it lets
+  nothing through; the owner is told. Each entry carries its active
+  allowances in every state, and `state=allowed` lists the entries an
+  allowance is active on - reviewed or not, whatever their age (the 90-day
+  cleanup keeps such an entry while it is: accounts/upkeep.py).
 """
 from __future__ import annotations
 
@@ -50,6 +56,9 @@ OWN_ENTRY = "Nobody approves their own sign-in - another administrator must."
 BAD_DATE = "Pick a date from today to 30 days from now, by your organisation's own days."
 ALLOWED = "You may sign in from outside the countries your organisation trusts"
 WIDER_ADMIN = "An account may sign in from more countries than it was stopped from"
+# Remove (N191, N214)
+NO_ALLOWANCE = "No such allowance is active for an account you review."
+WITHDRAWN = "Your permission to sign in from outside the countries your organisation trusts was withdrawn"
 _ALLOW_REFUSALS = {
     **s.refusals(401, 404, 503),
     403: {"model": s.ErrorOrStepRefused,
@@ -72,21 +81,53 @@ def _theirs(user: CurrentUser):
     return and_(u.tenant_id == user.tenant_id, u.id != user.id)
 
 
+def _active(now: datetime):
+    """An allowance still in force: not removed, `until` still to come."""
+    a = m.SignInAllowance
+    return and_(a.removed_at.is_(None), a.until > now)
+
+
+def _allowance(row: m.SignInAllowance) -> dict:
+    return {"id": row.id, "scope": m.AllowanceScope(row.scope).value, "countries": row.countries,
+            "until": row.until, "granted_by": row.granted_by}
+
+
+def _allowances(db: Session, entry_ids: list[str], now: datetime) -> dict[str, list[dict]]:
+    """Each entry's active allowances, newest first (as the entries) - one
+    read for the page."""
+    a = m.SignInAllowance
+    given: dict[str, list[dict]] = {}
+    for row in db.execute(select(a).where(a.event_id.in_(entry_ids), _active(now))
+                          .order_by(a.created_at.desc(), a.id)).scalars():
+        given.setdefault(row.event_id, []).append(_allowance(row))
+    return given
+
+
 @router.get("", response_model=s.ReviewList, responses=s.refusals(401, 403))
-def review_list(state: Literal["open", "reviewed"] = "open", user: CurrentUser = Depends(_ADMINS),
+def review_list(state: Literal["open", "reviewed", "allowed"] = "open", user: CurrentUser = Depends(_ADMINS),
                 db: Session = Depends(get_db)):
-    """The entries that wait for review - or those reviewed - newest first."""
-    e, u, t = m.SignInEvent, m.User, m.Tenant
+    """The entries that wait for review - or those reviewed, or those an
+    allowance is active on (N214) - newest first, each with its active
+    allowances."""
+    e, u, t, a = m.SignInEvent, m.User, m.Tenant, m.SignInAllowance
+    now = sessions._now()
+    # `allowed`: by the active allowances (a few rows), not by the 90 days - Remove stays in reach
+    which = ((e.id.in_(select(a.event_id).where(_active(now))),)
+             if state == "allowed" else
+             (e.created_at >= now - sign_in_watch.LOOK_BACK,
+              e.reviewed_at.is_(None) if state == "open" else e.reviewed_at.is_not(None)))
     q = (select(e, u.email, u.role, t.name).join(u, u.id == e.user_id).outerjoin(t, t.id == u.tenant_id)
-         .where(e.listed_at.is_not(None), e.created_at >= sessions._now() - sign_in_watch.LOOK_BACK,
-                e.reviewed_at.is_(None) if state == "open" else e.reviewed_at.is_not(None), _theirs(user))
+         .where(e.listed_at.is_not(None), _theirs(user), *which)
          .order_by(e.created_at.desc()).limit(LIST_MAX))
+    rows = db.execute(q).all()
+    given = _allowances(db, [row.id for row, *_ in rows], now)
     return {"entries": [
         {"id": row.id, "account": email, "role": role.value, "organisation": organisation,
          "kind": row.kind.value, "high": row.kind in sign_in_watch.HIGH_RISK, "app": row.app.value,
          "browser": row.ua_family, "network": row.ip_prefix, "at": row.created_at, "count": row.count,
-         "reviewed_at": row.reviewed_at, "reviewed_by": row.reviewed_by, "note": row.review_note}
-        for row, email, role, organisation in db.execute(q)]}
+         "reviewed_at": row.reviewed_at, "reviewed_by": row.reviewed_by, "note": row.review_note,
+         "allowances": given.get(row.id, [])}
+        for row, email, role, organisation in rows]}
 
 
 @router.post("/{entry_id}/reviewed", response_model=s.ReviewDone, responses=s.refusals(401, 403, 404, 503))
@@ -191,3 +232,42 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
     two_step.notify(*mails)
     return {"status": "allowed", "allowance": {"id": allowance_id, "scope": scope.value, "countries": codes,
                                                "until": until, "granted_by": user.email}}
+
+
+def _last_day(until: datetime, zone: str) -> date:
+    """The organisation's day an allowance lasts to the end of: its `until`
+    is the next midnight there (N330)."""
+    return (until - timedelta(microseconds=1)).astimezone(ZoneInfo(zone)).date()
+
+
+@router.post("/allowances/{allowance_id}/remove", response_model=s.AllowanceRemoved,
+             responses=s.refusals(401, 403, 404, 503))
+def remove_allowance(allowance_id: str, user: CurrentUser = Depends(_ADMINS), db: Session = Depends(get_db)):
+    """Remove an active allowance of an account whose entries you review -
+    whoever gave it: from the next sign-in or request it lets nothing
+    through. On the record; its owner is told (N338). 404 when it is not
+    active any more (removed, run out), or not of an account you review -
+    your own included."""
+    a, u = m.SignInAllowance, m.User
+    now = sessions._now()
+    with two_step.short_wait(db):
+        found = db.execute(select(a, u).join(u, u.id == a.user_id).where(
+            a.id == allowance_id, _theirs(user))).first()
+        done = found is not None and db.execute(
+            update(a).where(a.id == allowance_id, _active(now)).values(removed_at=now, removed_by=user.email)
+            .execution_options(synchronize_session=False)).rowcount == 1        # one of two at once
+        if not done:
+            raise HTTPException(404, NO_ALLOWANCE)
+        allowance, person = found
+        day = _last_day(allowance.until, trusted_countries.stored(db, person.tenant_id).time_zone or "UTC")
+        any_country = m.AllowanceScope(allowance.scope) == m.AllowanceScope.any
+        db.add(m.AuditLog(tenant_id=person.tenant_id, actor=user.email, action="sign_in_allowance_removed",
+                          detail={"account": person.email, "scope": m.AllowanceScope(allowance.scope).value,
+                                  "countries": allowance.countries, "until": day.isoformat(),
+                                  "given_by": allowance.granted_by}))
+        where = "any country" if any_country else trusted_countries.names(allowance.countries)
+        mail = templates.security_notice(person.email, headline=WITHDRAWN, facts=[
+            ("Was allowed", f"from {where} until the end of {_day(day)}"), ("Withdrawn by", user.email)])
+    db.commit()
+    two_step.notify(mail)
+    return {"status": "removed"}

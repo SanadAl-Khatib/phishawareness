@@ -4,7 +4,8 @@ Tests call run_once with their own clock; the UPKEEP setting keeps the thread
 from starting (the tests turn it off).
 
 * The 90-day cleanup (cleanup), once every CLEANUP_EVERY - the first
-  FIRST_DAILY after the start: sign-in events and devices older than KEEP,
+  FIRST_DAILY after the start: sign-in events and devices older than KEEP (an
+  event an allowance is active on stays while it is - Phase 7b, N214),
   sessions that ended more than KEEP ago with their networks, account links
   used, revoked or expired more than KEEP ago; allowances (Phase 7b) that
   ended - removed or run out - more than KEEP ago, and the lookup's remembered
@@ -88,8 +89,10 @@ def _old(now: datetime):
     e, d, s, link = m.SignInEvent, m.Device, m.AuthSession, m.AccountLink
     a, n = m.SignInAllowance, m.NetworkCountry
     cutoff = now - KEEP
+    # Phase 7b (N214, N336): an entry an allowance is active on stays while it is - its Remove is there
+    active = select(a.event_id).where(a.event_id.is_not(None), a.removed_at.is_(None), a.until > now)
     return (
-        ("events", e, e.created_at < cutoff),
+        ("events", e, and_(e.created_at < cutoff, e.id.not_in(active))),
         ("devices", d, d.last_seen_at < cutoff),
         # revoked then - or never revoked and run out by then (expires_at is never before its end)
         ("sessions", s, or_(s.revoked_at < cutoff, and_(s.revoked_at.is_(None), s.expires_at < cutoff))),

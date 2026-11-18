@@ -1286,3 +1286,43 @@ def test_a_cleanup_that_rolls_back_leaves_the_device_to_the_sign_in_on_postgres(
     worker.join(10)
     assert done["result"] == (device_id, False) and waiting is True
     assert _device(device_id).last_seen_at == now
+
+
+def test_an_allowance_shows_on_its_entry_and_is_removed_once_on_postgres(client):
+    """Phase 7b step 6 item 2 (N335-N337) on Postgres: the list's `allowed` state and each entry's active
+    allowances, Remove's one-winner UPDATE, and the cleanup keeping an entry while an allowance on it
+    is active - its condition read as a SELECT (the shared database's other rows are not deleted)."""
+    from sqlalchemy import select
+
+    from app.accounts import sign_in_watch, upkeep
+    now = datetime.now(timezone.utc)
+    tid = _tenant_row("allowance organisation")
+    boss, amy = make_user(tid, "org_admin"), make_user(tid, "operator")
+    with base.SessionLocal() as s:
+        entry = sign_in_watch._event(s, amy["id"], m.SessionApp.console, m.SignInEventKind.blocked_country,
+                                     session_id=None, family=None, network="198.51.100.0/24",
+                                     now=now - timedelta(days=91),
+                                     detail={"country": "US", "outside": ["US"]}, listed=True)
+        s.flush()
+        allowance = m.SignInAllowance(user_id=amy["id"], scope=m.AllowanceScope.listed, countries=["US"],
+                                      until=now + timedelta(days=3), granted_by="someone", created_at=now,
+                                      event_id=entry.id)
+        s.add(allowance)
+        s.commit()
+        entry_id, allowance_id = entry.id, allowance.id
+    auth = {"Authorization": f"Bearer {login(client, boss)}"}
+    [listed] = client.get("/api/v1/review", params={"state": "allowed"}, headers=auth).json()["entries"]
+    assert (listed["id"], [a["id"] for a in listed["allowances"]]) == (entry_id, [allowance_id])
+    assert listed["allowances"][0]["countries"] == ["US"]
+    events = next(old for name, _, old in upkeep._old(now) if name == "events")
+    e = m.SignInEvent
+
+    def old_enough():
+        with base.SessionLocal() as s:
+            return s.execute(select(e.id).where(e.id == entry_id, events)).scalars().all()
+    assert old_enough() == []                                   # kept: its allowance is active
+    assert client.post(f"/api/v1/review/allowances/{allowance_id}/remove", headers=auth).status_code == 200
+    assert client.post(f"/api/v1/review/allowances/{allowance_id}/remove", headers=auth).status_code == 404
+    events = next(old for name, _, old in upkeep._old(now) if name == "events")
+    assert old_enough() == [entry_id]                           # ... and no longer once it is removed
+    assert client.get("/api/v1/review", params={"state": "allowed"}, headers=auth).json()["entries"] == []

@@ -71,6 +71,9 @@ def test_an_organisations_setting_goes_with_it(person):
 
 
 def test_an_allowance_outlives_the_review_entry_it_was_given_on(person):
+    """Step 6 (N214, N336): the entry stays while its allowance is active -
+    Remove is on it; once the allowance has ended the entry goes, and the
+    allowance keeps its own 90 days without it."""
     with base.SessionLocal() as s:
         event = m.SignInEvent(user_id=person["id"], app=m.SessionApp.console, kind="blocked_country",
                               created_at=OLD, detail={"country": "FR"})
@@ -78,7 +81,8 @@ def test_an_allowance_outlives_the_review_entry_it_was_given_on(person):
         s.flush()
         _allowance(s, person["id"], "a", until=NOW + timedelta(days=3), event_id=event.id)
         s.commit()
-    assert upkeep.cleanup(NOW)["events"] == 1
+    assert upkeep.cleanup(NOW)["events"] == 0
+    assert upkeep.cleanup(NOW + timedelta(days=4))["events"] == 1
     with base.SessionLocal() as s:
         [kept] = s.scalars(select(m.SignInAllowance)).all()
         assert kept.event_id is None and kept.granted_by == "admin-a"

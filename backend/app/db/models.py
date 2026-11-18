@@ -757,7 +757,8 @@ class SignInAllowance(Base):
     """"Allow until <date>" (Phase 7b, N191/N212): a person may sign in from
     outside the trusted countries - the `countries` listed, or any - until
     `until`, unless removed first. `event_id`: the "To review" entry it was
-    given on; the 90-day cleanup of events may delete that first (SET NULL)."""
+    given on - the 90-day cleanup of events keeps it while the allowance is
+    active (its Remove is there, N214), and may delete it after (SET NULL)."""
     __tablename__ = "sign_in_allowances"
     __table_args__ = (
         Index("ix_sign_in_allowances_active", "user_id", "until",                # a person's active ones

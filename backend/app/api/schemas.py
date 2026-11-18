@@ -1000,9 +1000,21 @@ class WasntMeDone(SecurityDone):
 
 
 # --- the administrators' "To review" list (Phase 7a, N20; api/routes_review.py) ----------
+class AllowanceOut(BaseModel):
+    """An allowance: `scope` "listed" (these or chosen countries: `countries`)
+    or "any"; `until` - its end (UTC); who gave it."""
+    id: str
+    scope: Literal["listed", "any"]
+    countries: Optional[list[str]] = None
+    until: datetime
+    granted_by: str
+
+
 class ReviewEntry(BaseModel):
     """Something the sign-in watch noticed about an account the administrator
-    looks after - `high`: one of the high-risk kinds."""
+    looks after - `high`: one of the high-risk kinds. `allowances`: the
+    active ones given on this entry ("Allow until", Phase 7b - each with its
+    Remove: POST /api/v1/review/allowances/{id}/remove)."""
     id: str
     account: str
     role: str
@@ -1017,10 +1029,13 @@ class ReviewEntry(BaseModel):
     reviewed_at: Optional[datetime] = None
     reviewed_by: Optional[str] = None
     note: Optional[str] = None
+    allowances: list[AllowanceOut] = []
 
 
 class ReviewList(BaseModel):
-    """The last 90 days' entries - open, or reviewed - newest 100."""
+    """The entries, newest 100: `open` / `reviewed` - the last 90 days';
+    `allowed` - those an allowance is active on, reviewed or not and whatever
+    their age."""
     entries: list[ReviewEntry]
 
 
@@ -1065,20 +1080,16 @@ class AllowIn(BaseModel):
         return self
 
 
-class AllowanceOut(BaseModel):
-    """An allowance: `scope` "listed" (these or chosen countries: `countries`)
-    or "any"; `until` - its end (UTC); who gave it."""
-    id: str
-    scope: Literal["listed", "any"]
-    countries: Optional[list[str]] = None
-    until: datetime
-    granted_by: str
-
-
 class AllowDone(BaseModel):
     """The allowance is given; the entry is reviewed (if it was not)."""
     status: Literal["allowed"]
     allowance: AllowanceOut
+
+
+class AllowanceRemoved(BaseModel):
+    """The allowance is removed: from the next sign-in or request it lets
+    nothing through; its owner is told."""
+    status: Literal["removed"]
 
 
 SECURITY_END_REFUSALS = {
