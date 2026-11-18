@@ -176,6 +176,21 @@ def test_chosen_countries_wider_than_the_entry_tell_the_other_administrators(org
     assert _sign_in(amy, TOKYO)[1].status_code == 200
 
 
+def test_an_administrator_allowed_wider_is_not_told_as_one_of_the_others(org):
+    """N333 (the main session's reading of item 1): the super administrator
+    allows an organisation administrator wider than the entry - that person
+    has the owner's notice, never the administrators' alert about themselves;
+    the giver none either."""
+    entry = _blocked(org["boss"])
+    assert _allow(org["root"], entry, scope="chosen", countries=["US", "JP"]).status_code == 200
+    mine = _bodies("boss@northwind.test")
+    assert [s for s, _ in mine if routes_review.WIDER_ADMIN in s] == []
+    assert [s for s, _ in mine if routes_review.ALLOWED in s] == [NOTICE + routes_review.ALLOWED]
+    [(_, body)] = [x for x in _bodies("boss2@northwind.test") if routes_review.WIDER_ADMIN in x[0]]
+    assert "What: root@example[.]test allowed boss@northwind[.]test to sign in from" in body
+    assert [x for x in _bodies("root@example.test") if routes_review.WIDER_ADMIN in x[0]] == []
+
+
 def test_chosen_countries_within_the_entry_tell_no_administrator(org):
     entry = _blocked(org["amy"])
     assert _allow(org["boss"], entry, scope="chosen", countries=["US"]).status_code == 200

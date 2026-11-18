@@ -115,13 +115,15 @@ def _day(day: date) -> str:
     return f"{day.day} {day.strftime('%B %Y')}"
 
 
-def _others(db: Session, tenant_id: str | None, giver_id: str) -> list[str]:
+def _others(db: Session, tenant_id: str | None, giver_id: str, person_id: str) -> list[str]:
     """N213: the organisation's other active administrators and the super
-    administrator - never the one who gave it."""
+    administrator - never the one who gave it, and never the person it is for
+    (an organisation administrator's own entry, allowed by the super
+    administrator: they have the owner's notice - N333)."""
     u = m.User
     admins = [] if tenant_id is None else db.execute(select(u.email).where(
         u.tenant_id == tenant_id, u.role == m.UserRole.org_admin, u.status == m.UserStatus.active,
-        u.id != giver_id).order_by(u.email)).scalars().all()
+        u.id != giver_id, u.id != person_id).order_by(u.email)).scalars().all()
     supers = db.execute(select(u.email).where(
         u.role == m.UserRole.super_admin, u.status == m.UserStatus.active, u.id != giver_id)
         .order_by(u.email)).scalars().all()
@@ -182,7 +184,7 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
                 mails += [templates.admin_alert(to, headline=WIDER_ADMIN, facts=[
                     ("Account", person.email), ("What", said),
                     ("Stopped from", trusted_countries.names(outside))])
-                    for to in _others(db, person.tenant_id, user.id)]
+                    for to in _others(db, person.tenant_id, user.id, person.id)]
     db.commit()                                            # a counted miss stays counted
     if refusal is not None:
         raise two_step.refuse(refusal)
