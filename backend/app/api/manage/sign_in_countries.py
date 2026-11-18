@@ -8,8 +8,11 @@ code (a step-up, as an administrator's reset of two-step sign-in: a session
 alone, left open or stolen, cannot turn Block off; a wrong code counts on the
 saver's account). Refused with nothing saved and the code not used (409):
 Alert or Block without country data (`no_country_data`); the lookup tick
-without a lookup service on this server (`no_lookup_service`); an
-organisation administrator whose own network is outside the new list
+without a lookup service on this server (`no_lookup_service`); Alert or
+Block when the saver's own request came with no client address
+(`no_address` - the early review's S2: this server would then check nobody,
+for any saver); an organisation administrator whose own network is outside
+the new list
 (`own_network_outside` - N187; not for the super administrator, who is not
 covered). Every change is on the record with its old and new values, and the
 organisation's other active administrators and the super administrator are
@@ -46,6 +49,9 @@ NO_LOOKUP_SERVICE = ("This server has no lookup service set up, so it cannot als
 OWN_NETWORK_OUTSIDE = ("Your own address now is outside the countries you chose: this setting would "
                        "stop you too. Add your country, or save it from inside one of them. "
                        "Nothing was saved.")
+NO_ADDRESS = ("This server cannot see the address your request came from, so Alert and Block would check "
+              "nobody. It may be behind a proxy it does not trust: check FORWARDED_ALLOW_IPS. "
+              "Nothing was saved.")
 NO_ANSWER = ("The lookup service did not answer in time, so your own address was checked with the "
              "registry files only. The setting was saved.")
 NO_COUNTRY_NAME = "no country"            # the lookup service names none for the network
@@ -58,7 +64,8 @@ _REFUSALS = {
     409: {"model": s.SignInCountriesRefusedOut,
           "description": "Nothing was saved, and the code was not used: no country data "
                          "(`no_country_data`), no lookup service on this server (`no_lookup_service`), "
-                         "or your own network is outside the new list (`own_network_outside`)."},
+                         "no client address seen on your request (`no_address`: this server would check "
+                         "nobody), or your own network is outside the new list (`own_network_outside`)."},
     429: {"model": s.ErrorOrStepRefused,
           "description": "Too many attempts from this address (`detail` only) - or too many wrong "
                          "codes for YOUR account (`locked`, with `until`)."},
@@ -148,6 +155,8 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
         raise _refused(NO_COUNTRY_DATA, "no_country_data")
     if new.second_source and not lookup.available():
         raise _refused(NO_LOOKUP_SERVICE, "no_lookup_service")
+    if new.on and network is None:                         # S2: every sign-in would go on unchecked (N34)
+        raise _refused(NO_ADDRESS, "no_address")
     if new.on and not user.is_super_admin:
         where = tc.inside(new, network)
         if where == tc.SKIPPED:                            # the data went away meanwhile

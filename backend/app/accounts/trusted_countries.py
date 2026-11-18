@@ -12,9 +12,13 @@ module the sign-in checks ask.
   country data: N184 - the check is skipped, which is NOT inside).
 - `end_of_day(time_zone, now)`: the next midnight in the organisation's time
   zone, as a UTC time (N188's "trusted until the end of the day").
+A sign-in or a request that reaches the check with no client address while
+the setting is on goes on unchecked (N34) - and is said in the log at once,
+then about once a day while it lasts (the early review's S2).
 """
 from __future__ import annotations
 
+import threading
 import zoneinfo
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
@@ -26,8 +30,11 @@ from sqlalchemy.orm import Session
 from app import countries
 from app.countries import lookup, refresh, standing
 from app.db import models as m
+from app.logging_config import get_logger
 
+log = get_logger(__name__)
 MAX_COUNTRIES = 30
+NO_ADDRESS_LOG_EVERY = timedelta(days=1)
 INSIDE, OUTSIDE, SKIPPED = standing.INSIDE, standing.OUTSIDE, standing.SKIPPED
 
 
@@ -88,6 +95,31 @@ def inside(setting: Setting, network: str | None) -> str:
     return standing.stand(setting.on, setting.countries, network).where
 
 
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+_no_address_lock = threading.Lock()
+_no_address: list = [None, 0]          # [when last said, how many since] (S2)
+
+
+def _unchecked(tenant_id: str | None) -> None:
+    """S2: no client address while the setting is on - said at once, then
+    about once a day, with how many were left out: this server may see no
+    client addresses at all (a Unix socket, a proxy it does not trust)."""
+    now = _now()
+    with _no_address_lock:
+        when, since = _no_address
+        if when is not None and now - when < NO_ADDRESS_LOG_EVERY:
+            _no_address[1] += 1
+            return
+        _no_address[:] = [now, 0]
+    more = f" - {since} more since the last such line" if since else ""
+    log.warning("sign-in countries: a sign-in or a request of organisation %s came with no client address "
+                "while Alert or Block is on - it was not checked by country (does this server see client "
+                "addresses? check FORWARDED_ALLOW_IPS)%s", tenant_id, more)
+
+
 def where_now(db: Session, tenant_id: str | None, network: str | None) -> tuple[Setting, standing.Standing]:
     """(the setting that applies, where `network` stands against it NOW) - by
     the files, and, with the lookup ticked, by its REMEMBERED answer (N205):
@@ -97,6 +129,8 @@ def where_now(db: Session, tenant_id: str | None, network: str | None) -> tuple[
     setting = effective(db, tenant_id)
     if not setting.on:
         return setting, standing.Standing(INSIDE)
+    if not network:
+        _unchecked(tenant_id)
     answer = lookup.remembered(network, db=db) if setting.second_source else None
     return setting, standing.stand(True, setting.countries, network, second_source=setting.second_source,
                                    available=lookup.available(), answer=answer)

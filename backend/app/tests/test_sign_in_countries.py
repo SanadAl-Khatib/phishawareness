@@ -9,7 +9,7 @@ replaced: the client's address (the test client's), the clock, the mail
 (the dev outbox)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -461,3 +461,79 @@ def test_thirty_countries_are_allowed(org, table):
     assert Browser(org["boss"], FR).put(org["tid"], mode="alert", countries=many,
                                         time_zone="UTC").status_code == 200
     assert len(_row(org["tid"])[1]) == 30
+
+
+# --- the early review's S2: a server that sees no client address (N323) -------------------------------------
+class Unseen(Browser):
+    """`user` signed in through a server that sees no usable client address:
+    none at all (uvicorn on a Unix socket), or a proxy's value that is not an
+    address ("unknown", "ip:port")."""
+
+    def __init__(self, user, address):
+        self.user = user
+        self.client = TestClient(app, client=None if address is None else (address, 50000))
+        self.auth = {"Authorization": f"Bearer {login(self.client, user)}"}
+
+
+NO_ADDRESSES = [None, "unknown", "203.0.113.9:4431"]
+
+
+@pytest.mark.parametrize("address", NO_ADDRESSES)
+@pytest.mark.parametrize("who", ["boss", "root"])
+def test_alert_or_block_is_refused_when_the_server_sees_no_client_address(org, table, address, who):
+    unseen = Unseen(org[who], address)
+    for mode in ("alert", "block"):
+        _refused_and_code_kept(unseen, org["tid"], "no_address", **{**ALERT, "mode": mode})
+    r = unseen.put(org["tid"], **ALERT)
+    assert r.json()["detail"] == route.NO_ADDRESS
+    assert "FORWARDED_ALLOW_IPS" in route.NO_ADDRESS and route.NO_ADDRESS.endswith("Nothing was saved.")
+    assert unseen.put(org["tid"], mode="off", time_zone="Europe/Paris").status_code == 200   # Off is saved
+
+
+def test_no_address_is_refused_before_the_lookup_is_asked(org, table, monkeypatch):
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "tok-test")
+    asked = []
+    monkeypatch.setattr(lookup, "wait", lambda network, seconds, **kw: asked.append(network))
+    _refused_and_code_kept(Unseen(org["boss"], None), org["tid"], "no_address", **ALERT, second_source=True)
+    assert asked == []
+
+
+def test_the_409_names_no_address_in_the_openapi_description(org):
+    assert "no_address" in route._REFUSALS[409]["description"]
+    from app.api import schemas as s
+    assert "no_address" in s.SignInCountriesRefusedOut.model_fields["code"].annotation.__args__
+
+
+@pytest.fixture
+def said(monkeypatch):
+    lines, now = [], [NOW]
+    monkeypatch.setattr(tc, "log", type("Log", (), {
+        "warning": staticmethod(lambda msg, *a, **kw: lines.append(msg % a))})(), raising=False)
+    monkeypatch.setattr(tc, "_now", lambda: now[0], raising=False)
+    monkeypatch.setattr(tc, "_no_address", [None, 0], raising=False)
+    return lines, now
+
+
+def test_a_sign_in_with_no_address_while_the_setting_is_on_is_said_about_once_a_day(org, table, said):
+    lines, now = said
+    _save(org["tid"], mode=m.CountryMode.block, countries=["FR"], time_zone="Europe/Paris")
+    Unseen(org["boss2"], None)                       # signed in: N34 lets it through, unchecked
+    [line] = lines
+    assert org["tid"] in line and "no client address" in line and "FORWARDED_ALLOW_IPS" in line
+    Unseen(org["boss2"], "unknown").get(org["tid"])  # a sign-in and a request more, the same day
+    assert len(lines) == 1
+    now[0] = NOW + timedelta(days=1)
+    Unseen(org["boss2"], None)
+    assert len(lines) == 2 and lines[1].endswith(" more since the last such line")
+    assert int(lines[1].rsplit(" - ", 1)[1].split()[0]) >= 2         # the sign-in and the request left out
+
+
+def test_with_the_setting_off_or_with_an_address_nothing_is_said(org, table, said):
+    lines, _ = said
+    Unseen(org["boss2"], None)                       # no row: Off
+    _save(org["tid"], mode=m.CountryMode.off, countries=["FR"], time_zone="Europe/Paris")
+    Unseen(org["boss2"], None)
+    _save(org["tid"], mode=m.CountryMode.alert, countries=["FR"], time_zone="Europe/Paris")
+    Browser(org["boss2"], FR).get(org["tid"])
+    assert lines == []

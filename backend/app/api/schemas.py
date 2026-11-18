@@ -511,7 +511,7 @@ class SignInCountriesIn(BaseModel):
 class SignInCountriesRefusedOut(BaseModel):
     """409: nothing was saved, and the code was not used."""
     detail: str
-    code: Literal["no_country_data", "own_network_outside", "no_lookup_service"]
+    code: Literal["no_country_data", "own_network_outside", "no_lookup_service", "no_address"]
 
 
 class ScoringSettingsUpdate(BaseModel):
