@@ -29,7 +29,10 @@ from starting (the tests turn it off).
 * The administrators' summary (summarise), once every SUMMARY_EVERY - the
   first FIRST_DAILY after the start: each administrator who sees entries new
   on the "To review" list gets ONE email of how many (N20) - every entry, claimed
-  by an UPDATE, in one summary only.
+  by an UPDATE, in one summary only. With it - or alone - the lines about the
+  sign-in countries check of each organisation whose setting is on (Phase 7b:
+  no country data, the lookup's misses of yesterday), once a day for each
+  organisation: its record of the day is the claim (N344-N346).
 * The country data (Phase 7b, app/countries/refresh.py), at every run: the
   saved table read when another writer changed it; once a day - an hour later
   after a failure - the registries' file checked and, when it changed,
@@ -52,6 +55,7 @@ from starting (the tests turn it off).
 from __future__ import annotations
 
 import threading
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -60,11 +64,13 @@ from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 
 from app.accounts import sign_in_watch, wrong_passwords
 from app.config import settings
+from app.countries import lookup as country_lookup
 from app.countries import refresh as country_data
 from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
 from app.mail import mailer, templates
+from app.tenancy import lock_roster
 from app.timeutil import as_utc
 
 log = get_logger(__name__)
@@ -243,36 +249,132 @@ def _claim_for_summary(db, now: datetime) -> list[str]:
         .execution_options(synchronize_session=False)).rowcount == 1]
 
 
+# Phase 7b (N184, N208; N344-N346): the summary's lines about the sign-in countries check
+NO_COUNTRY_DATA = ("This PhishAwareness server has no country data. Sign-ins are not checked by country "
+                   "until it has some: Alert and Block do nothing now. Ask the server's operator to check "
+                   "the download of the registries' file.")
+COUNTRY_CLAIM = "country_summary"        # an organisation's record that its lines went (the claim of the day)
+COUNTRY_EVERY = SUMMARY_EVERY - timedelta(hours=1)    # ... once a day, whichever process's summary says them
+
+
+def not_asked(times: int) -> str:
+    return (f"The lookup service could not be asked {times} {'time' if times == 1 else 'times'} yesterday - "
+            "those sign-ins were checked with the registry files only.")
+
+
+def _country_lines(db, now: datetime) -> dict[str, list[str]]:
+    """The lines each organisation whose setting is on hears today, by its
+    id (in that order): no country data at all on this server (N184); with
+    the lookup ticked, how often it could not be asked yesterday (N208)."""
+    if not country_data.enabled():
+        return {}
+    c = m.SignInCountries
+    data, missed, lines = country_data.has_data(), None, {}
+    for tenant_id, second_source in db.execute(select(c.tenant_id, c.second_source)
+                                               .where(c.mode != m.CountryMode.off).order_by(c.tenant_id)):
+        said = [] if data else [NO_COUNTRY_DATA]
+        if second_source:
+            if missed is None:
+                missed = country_lookup.state(now=now, db=db).not_asked_yesterday
+            if missed:
+                said.append(not_asked(missed))
+        if said:
+            lines[tenant_id] = said
+    return lines
+
+
+def _claim_lines(db, tenant_id: str, lines: list[str], now: datetime) -> str | None:
+    """The organisation's lines, claimed for the day: under its lock, its
+    record of them - unless one was written within COUNTRY_EVERY (another
+    process said them). The record's id; None: not this process's to say."""
+    lock_roster(db, tenant_id)
+    a = m.AuditLog
+    if db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == COUNTRY_CLAIM,
+                                     a.created_at > now - COUNTRY_EVERY).limit(1)).first() is not None:
+        return None
+    claim = str(uuid.uuid4())
+    db.add(m.AuditLog(id=claim, tenant_id=tenant_id, actor="upkeep", action=COUNTRY_CLAIM, created_at=now,
+                      detail={"no_country_data": NO_COUNTRY_DATA in lines, "lines": len(lines)}))
+    return claim
+
+
+def _organisation_admins(db, tenant_id: str) -> list[str]:
+    """Who hears an organisation's lines: its active organisation
+    administrators - the active super administrator when it has none."""
+    u = m.User
+    told = list(db.execute(select(u.email).where(
+        u.tenant_id == tenant_id, u.role == m.UserRole.org_admin, u.status == m.UserStatus.active)
+        .order_by(u.email)).scalars())
+    return told or list(db.execute(select(u.email).where(
+        u.role == m.UserRole.super_admin, u.status == m.UserStatus.active).order_by(u.email)).scalars())
+
+
 def summarise(now: datetime) -> int:
     """Tell each administrator, in ONE email, how much is new on their "To
     review" list (N20) - the list's own audience (admins_to_tell); every entry
-    in one summary only. The claim is committed before the emails go (N127):
-    an entry any of its administrators got stays summarised - one refused
+    in one summary only. With it - or alone - the lines about the sign-in
+    countries check of each organisation they look after (Phase 7b, N344-N346),
+    once a day. The claims are committed before the emails go (N127): an
+    entry any of its administrators got stays summarised - one refused
     administrator does not make the others get it again; an entry NONE of
-    them got goes back, into the next summary. How many emails went."""
+    them got goes back, into the next summary - and so do an organisation's
+    lines. How many emails went."""
     e = m.SignInEvent
     with base.SessionLocal() as db:
         seen: dict[str, dict] = {}
+
+        def theirs(admin: str) -> dict:
+            return seen.setdefault(admin, {"accounts": set(), "events": set(), "high": 0, "notes": [],
+                                           "claims": set()})
+        # the organisations' locks first, by id - then the entries' claims: one order for every process
+        for tenant_id, lines in _country_lines(db, now).items():
+            claim = _claim_lines(db, tenant_id, lines, now)
+            for admin in _organisation_admins(db, tenant_id) if claim is not None else ():
+                told = theirs(admin)
+                told["claims"].add(claim)
+                told["notes"] += [line for line in lines if line not in told["notes"]]
         for row in db.execute(select(e).where(e.id.in_(_claim_for_summary(db, now)))).scalars():
             account = db.get(m.User, row.user_id)
             for admin in sign_in_watch.admins_to_tell(db, account) if account is not None else ():
-                theirs = seen.setdefault(admin, {"accounts": set(), "events": set(), "high": 0})
-                theirs["accounts"].add(account.id)
-                theirs["events"].add(row.id)
-                theirs["high"] += row.kind in sign_in_watch.HIGH_RISK
+                told = theirs(admin)
+                told["accounts"].add(account.id)
+                told["events"].add(row.id)
+                told["high"] += row.kind in sign_in_watch.HIGH_RISK
         mails = [(templates.review_summary(to, accounts=len(t["accounts"]), events=len(t["events"]),
-                                           high=t["high"]), t["events"]) for to, t in sorted(seen.items())]
-        db.commit()                          # the claim first: nothing is held while the mail server is asked
-    sent, got, missed = 0, set(), set()
-    for mail, events in mails:
+                                           high=t["high"], notes=t["notes"]), t["events"], t["claims"])
+                 for to, t in sorted(seen.items())]
+        db.commit()                      # the claims first: nothing is held while the mail server is asked
+    sent, got, missed, kept, lost = 0, set(), set(), set(), set()
+    for mail, events, claims in mails:
         if _sent(mail):
             sent += 1
             got |= events
+            kept |= claims
         else:
             missed |= events
+            lost |= claims
     if missed - got:
         _put_back(sorted(missed - got), "they go in the next summary", summarised_at=None)
+    if lost - kept:
+        _unclaim(sorted(lost - kept))
     return sent
+
+
+def _unclaim(claims: list[str]) -> None:
+    """The country lines of these organisations reached none of their
+    administrators: their records go, in a short write of its own, so the
+    next summary says them (N346). Should that fail, the log says so."""
+    try:
+        with base.SessionLocal() as db:
+            db.execute(delete(m.AuditLog).where(m.AuditLog.id.in_(claims)))
+            db.commit()
+    except SQLAlchemyError as exc:
+        log.error("upkeep: the sign-in countries lines of %d organisation(s) reached no administrator, "
+                  "and could not be put back (%s) - they are said again tomorrow", len(claims),
+                  type(exc).__name__)
+        return
+    log.warning("upkeep: the sign-in countries lines of %d organisation(s) reached no administrator - the "
+                "next summary says them", len(claims))
 
 
 def _sent(mail) -> bool:

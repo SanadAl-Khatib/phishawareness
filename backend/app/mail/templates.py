@@ -174,21 +174,32 @@ def security_notice(to: str, *, headline: str,
                 kind="notice")
 
 
-def review_summary(to: str, *, accounts: int, events: int, high: int) -> Mail:
+REVIEW_SUBJECT = "PhishAwareness: sign-in events wait for your review"
+COUNTRIES_SUBJECT = "PhishAwareness: the sign-in countries check needs a look"   # Phase 7b, N345
+
+
+def review_summary(to: str, *, accounts: int, events: int, high: int, notes: Iterable[str] = ()) -> Mail:
     """The administrators' daily summary of what is new on their "To review"
-    list (Phase 7a, N20): how much - never what, and no link."""
-    what = (f"{events} {'entry' if events == 1 else 'entries'} about {accounts} "
-            f"{'account' if accounts == 1 else 'accounts'}")
-    body = (
-        f"New on your To review list in PhishAwareness since the last summary: {what} - {high} of "
-        "them high risk.\n\n"
+    list (Phase 7a, N20): how much - never what, and no link. `notes`: lines
+    about the sign-in countries check (Phase 7b, N184, N208), after the
+    entries - with no entry, the email is about them alone (N345)."""
+    parts = []
+    if events:
+        what = (f"{events} {'entry' if events == 1 else 'entries'} about {accounts} "
+                f"{'account' if accounts == 1 else 'accounts'}")
+        parts.append(f"New on your To review list in PhishAwareness since the last summary: {what} - "
+                     f"{high} of them high risk.")
+    parts += notes
+    parts.append(
         "Open PhishAwareness yourself - type its address or use your own bookmark, not a link in an "
         "email - and look under To review: each entry says what happened, and you mark it reviewed "
-        "there.\n\n"
-        "This summary has no links on purpose: PhishAwareness never puts links in security notices, "
-        "so a message like this one that asks you to click something is not from us.\n\n" + FOOTER)
-    return Mail(to=to, subject="PhishAwareness: sign-in events wait for your review", body=body,
-                kind="notice")
+        "there." if events else
+        "Open PhishAwareness yourself - type its address or use your own bookmark, not a link in an "
+        "email - and look at the sign-in countries under Manage, then Settings.")
+    parts.append("This summary has no links on purpose: PhishAwareness never puts links in security notices, "
+                 "so a message like this one that asks you to click something is not from us.")
+    return Mail(to=to, subject=REVIEW_SUBJECT if events else COUNTRIES_SUBJECT,
+                body="\n\n".join(parts) + "\n\n" + FOOTER, kind="notice")
 
 
 def admin_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] = ()) -> Mail:
