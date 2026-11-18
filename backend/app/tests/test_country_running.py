@@ -38,10 +38,11 @@ from app.countries import lookup, parse
 from app.db import models as m
 from app.main import app
 from app.tests import test_sign_in_watch as watch
-from app.tests.accounts import make_user, sent_mail
+from app.tests.accounts import make_user, password_step, sent_mail
 from app.tests.test_country_verify import SAMPLE
+from app.tests.test_session_browser import _thief
 from app.tests.test_session_networks import _from
-from app.tests.test_sign_in_watch import _browser, _sign_in
+from app.tests.test_sign_in_watch import CHROME, FIREFOX, _browser, _second_step, _sign_in
 
 tid, clock = watch.tid, watch.clock      # an organisation with a portal token, a set clock (mfa, totp too)
 K = m.SignInEventKind
@@ -240,6 +241,55 @@ def test_a_busy_database_skips_the_record_and_the_next_request_writes_it(people,
     assert [k for k, *_ in _events(amy)] == [K.blocked_country]
 
 
+# --- what comes before the check (N307's order), and what is no running session -----------------------
+@pytest.mark.parametrize("bearer", [False, True], ids=["cookie", "bearer"])
+def test_the_pending_token_of_a_sign_in_block_stopped_is_signed_out(people, tid, clock, bearer):
+    """Block ends an UNFINISHED sign-in with the reason `outside_country` (routes_auth._countries).
+    Its token presented as a session's is plainly `signed_out` - never `outside_country`, which on a
+    session's request means "not an end": sessions.find asks for the stage before the end reason."""
+    amy = people["amy"]
+    _set(tid, "block")
+    browser = _browser(ip=US)
+    first = password_step(browser, amy["email"], amy["password"])
+    r = browser.post(f"{A}/login/code", headers=_second_step(browser, first),
+                     json={"code": watch._code(amy["totp_secret"], clock)})
+    assert _code(r) == (403, "needs_approval")
+    with base.SessionLocal() as s:
+        row = s.query(m.AuthSession).filter_by(user_id=amy["id"]).one()
+        assert (row.stage, row.revoked_reason) == (m.SessionStage.pending, sessions.OUTSIDE_COUNTRY)
+    pending = first.cookies.get(security.cookie_name(security.PENDING_COOKIE))
+    r = _thief(pending, ua=FIREFOX, ip=US, bearer=bearer).get(f"{A}/session")
+    assert _code(r) == (401, sessions.SIGNED_OUT)
+    assert r.json()["detail"] == security.ENDED_SENTENCES[sessions.SIGNED_OUT]
+
+
+def test_another_browser_from_outside_under_block_ends_the_session_as_anywhere(people, tid, clock):
+    """N307: the same-browser check comes first - a copied cookie used from outside under Block ends the
+    session (`different_browser`); the country check never runs (no `blocked_country` event)."""
+    amy = people["amy"]
+    browser = _signed_in(amy, clock)
+    _set(tid, "block")
+    r = _thief(browser.cookies.get("pa_session"), ua=CHROME, ip=US).get(f"{A}/session")
+    assert _code(r) == (401, sessions.DIFFERENT_BROWSER)
+    assert _session(amy).revoked_reason == sessions.DIFFERENT_BROWSER
+    assert _events(amy) == []
+    assert _subjects("amy@northwind.test") == [NOTICE + sign_in_watch.DIFFERENT_BROWSER]
+
+
+def test_a_cookie_request_without_the_csrf_value_is_refused_before_the_country_check(people, tid, clock):
+    """N307: by cookie, a state change without the session's CSRF value is refused by the CSRF check
+    before anything is written - no event, no email. With the value, Block refuses it."""
+    amy = people["amy"]
+    browser = _signed_in(amy, clock)
+    _set(tid, "block")
+    away = _from(browser, US)
+    r = away.post(f"{A}/session/keepalive")
+    assert r.status_code == 403 and "CSRF" in r.json()["detail"]
+    assert _events(amy) == []
+    assert _subjects("amy@northwind.test") == [] and _subjects("boss@northwind.test") == []
+    assert _code(_keepalive(away)) == REFUSED_401
+
+
 # --- what lets it on to N19's check ----------------------------------------------------------------
 def test_alert_puts_it_on_record_and_goes_on_to_the_network_check(people, tid, clock):
     amy = people["amy"]
@@ -273,6 +323,21 @@ def test_an_allowance_lifts_only_block_quietly(people, tid, clock):
     assert _events(amy) == [(K.outside_country, US_NET,
                              {"country": "US", "outside": ["US"], "running": True, "allowed": True}, False)]
     assert _subjects("amy@northwind.test") == []
+
+
+@pytest.mark.parametrize("codes", [["US"], ["JP", "US", "IT"]], ids=["these_countries_only", "chosen"])
+def test_a_listed_allowance_with_the_country_lifts_block_quietly(people, tid, clock, codes):
+    """m.AllowanceScope has two names, `listed` and `any`: "these countries only" (here one country)
+    and "chosen countries" are one stored shape - `listed` (N212). Each lets a running session from
+    there on to N19, quietly, as `any` does."""
+    amy = people["amy"]
+    browser = _signed_in(amy, clock)
+    _set(tid, "block")
+    _allow(amy, clock[0] + timedelta(days=7), m.AllowanceScope.listed, codes)
+    assert _code(_from(browser, US).get(f"{A}/session")) == PAUSED      # on to N19
+    assert _events(amy) == [(K.outside_country, US_NET,
+                             {"country": "US", "outside": ["US"], "running": True, "allowed": True}, False)]
+    assert _subjects("amy@northwind.test") == [] and _subjects("boss@northwind.test") == []
 
 
 def test_an_allowance_of_other_countries_does_not_cover_it(people, tid, clock):
