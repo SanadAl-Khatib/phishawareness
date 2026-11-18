@@ -9,7 +9,7 @@ or raw credential - this endpoint must never become a capture sink.
 from __future__ import annotations
 
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -1032,6 +1032,53 @@ class ReviewIn(BaseModel):
 class ReviewDone(BaseModel):
     """The entry is off the list."""
     status: Literal["reviewed"]
+
+
+class AllowIn(BaseModel):
+    """"Allow until" on a blocked entry (Phase 7b, N191, N212, N213): `scope`
+    "these" - the countries that were outside at the entry -, "chosen" - the
+    `countries`, 1 to 30 codes of the names table - or "any" - with `code`,
+    YOUR authenticator's code now (a wrong one counts on your account);
+    `until`: a date of the organisation's own days, from today to 30 days on
+    (allowed to its end); `note`: what you found, as when you mark it
+    reviewed."""
+    scope: Literal["these", "chosen", "any"]
+    countries: Optional[list[str]] = Field(default=None, max_length=30)
+    until: date
+    note: Optional[str] = Field(default=None, max_length=500)
+    code: Optional[str] = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def _the_list(self) -> "AllowIn":
+        if self.scope != "chosen":
+            if self.countries is not None:
+                raise ValueError('countries go with the scope "chosen" only')
+            return self
+        from app.countries import NAMES
+        if not self.countries:
+            raise ValueError("choose 1 to 30 countries")
+        unknown = [c for c in self.countries if c not in NAMES]
+        if unknown:
+            raise ValueError(f"not a country code: {', '.join(c[:8] for c in unknown[:5])}")
+        if len(set(self.countries)) != len(self.countries):
+            raise ValueError("a country is listed twice")
+        return self
+
+
+class AllowanceOut(BaseModel):
+    """An allowance: `scope` "listed" (these or chosen countries: `countries`)
+    or "any"; `until` - its end (UTC); who gave it."""
+    id: str
+    scope: Literal["listed", "any"]
+    countries: Optional[list[str]] = None
+    until: datetime
+    granted_by: str
+
+
+class AllowDone(BaseModel):
+    """The allowance is given; the entry is reviewed (if it was not)."""
+    status: Literal["allowed"]
+    allowance: AllowanceOut
 
 
 SECURITY_END_REFUSALS = {

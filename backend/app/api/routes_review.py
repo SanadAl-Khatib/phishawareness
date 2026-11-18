@@ -13,21 +13,29 @@ administrator looks after.
   sign_in_watch.LOOK_BACK - newest LIST_MAX. `high`: the Q2 kinds.
 * Reviewed - with an optional note: off the list, by whom and when, once; on
   the record in the account's organisation.
+* "Allow until" (Phase 7b, N191, N212, N213) - on a blocked entry
+  (`blocked_country`) of an account the administrator reviews: the person may
+  sign in from outside the trusted countries until a date of the
+  organisation's own days. See allow_until.
 """
 from __future__ import annotations
 
+import uuid
+from datetime import date, datetime, time, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import and_, exists, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
-from app.accounts import sessions, sign_in_watch
+from app.accounts import sessions, sign_in_watch, trusted_countries
 from app.api import schemas as s
 from app.api import two_step
 from app.api.security import CurrentUser, require_roles
 from app.db import models as m
 from app.db.base import get_db
+from app.mail import templates
 
 router = APIRouter(prefix="/api/v1/review", tags=["review"])
 
@@ -35,6 +43,21 @@ K = m.SignInEventKind
 LIST_MAX = 100
 NOT_FOUND = "No such entry waits for your review."
 _ADMINS = require_roles("org_admin")          # and the super administrator
+# "Allow until" (Phase 7b, N191, N212, N213)
+ALLOW_DAYS = 30                               # the furthest date, from the organisation's today
+AT_ANY = "allow_any"                          # the step-up's `at` for "all countries" (closed)
+OWN_ENTRY = "Nobody approves their own sign-in - another administrator must."
+BAD_DATE = "Pick a date from today to 30 days from now, by your organisation's own days."
+ALLOWED = "You may sign in from outside the countries your organisation trusts"
+WIDER_ADMIN = "An account may sign in from more countries than it was stopped from"
+_ALLOW_REFUSALS = {
+    **s.refusals(401, 404, 503),
+    403: {"model": s.ErrorOrStepRefused,
+          "description": "Not allowed - your own entry (nobody approves themselves) - or, for `any`, the "
+                         "code is not right (`wrong_code`): nothing was kept."},
+    429: {"model": s.ErrorOrStepRefused,
+          "description": "Too many wrong codes for YOUR account (`locked`, with `until`)."},
+}
 
 
 def _theirs(user: CurrentUser):
@@ -86,3 +109,83 @@ def mark_reviewed(entry_id: str, body: s.ReviewIn, user: CurrentUser = Depends(_
                           detail={"account": email, "kind": K(kind).value, "note": note is not None}))
     db.commit()
     return {"status": "reviewed"}
+
+
+def _day(day: date) -> str:
+    return f"{day.day} {day.strftime('%B %Y')}"
+
+
+def _others(db: Session, tenant_id: str | None, giver_id: str) -> list[str]:
+    """N213: the organisation's other active administrators and the super
+    administrator - never the one who gave it."""
+    u = m.User
+    admins = [] if tenant_id is None else db.execute(select(u.email).where(
+        u.tenant_id == tenant_id, u.role == m.UserRole.org_admin, u.status == m.UserStatus.active,
+        u.id != giver_id).order_by(u.email)).scalars().all()
+    supers = db.execute(select(u.email).where(
+        u.role == m.UserRole.super_admin, u.status == m.UserStatus.active, u.id != giver_id)
+        .order_by(u.email)).scalars().all()
+    return [*admins, *supers]
+
+
+@router.post("/{entry_id}/allow", response_model=s.AllowDone, responses=_ALLOW_REFUSALS)
+def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADMINS),
+                db: Session = Depends(get_db)):
+    """"Allow until" on a blocked entry: the person may sign in from outside
+    the trusted countries - `these` that were outside at the entry, `chosen`
+    ones, or `any` (with YOUR code) - until the end of `until` in the
+    organisation's time zone. One transaction: the allowance, the entry
+    marked reviewed (if it was not: a review given stays), the record; then
+    the owner is emailed, and - when it is wider than the entry - the other
+    administrators too. Only a blocked entry of an account you review (404
+    otherwise); nobody approves themselves (403)."""
+    e, u = m.SignInEvent, m.User
+    owner = db.execute(select(e.user_id).where(e.id == entry_id, e.listed_at.is_not(None))).scalar()
+    if owner is not None and owner == user.id:
+        raise HTTPException(403, OWN_ENTRY)
+    found = db.execute(select(e, u).join(u, u.id == e.user_id).where(
+        e.id == entry_id, e.listed_at.is_not(None), e.kind == K.blocked_country, _theirs(user))).first()
+    if found is None:
+        raise HTTPException(404, NOT_FOUND)
+    entry, person = found
+    zone = trusted_countries.stored(db, person.tenant_id).time_zone or "UTC"
+    now = sessions._now()
+    today = now.astimezone(ZoneInfo(zone)).date()
+    if not today <= body.until <= today + timedelta(days=ALLOW_DAYS):
+        raise HTTPException(422, BAD_DATE)
+    outside = list((entry.detail or {}).get("outside") or ())
+    scope = m.AllowanceScope.any if body.scope == "any" else m.AllowanceScope.listed
+    codes = None if body.scope == "any" else outside if body.scope == "these" else list(body.countries)
+    until = trusted_countries.end_of_day(zone, datetime.combine(body.until, time(12), tzinfo=ZoneInfo(zone)))
+    wider = codes is None or not set(codes) <= set(outside)
+    note = (body.note or "").strip() or None
+    allowance_id, refusal, mails = str(uuid.uuid4()), None, []
+    with two_step.short_wait(db):
+        sessions.lock_person(db, user.id)                  # the giver's row: a step-up counts there
+        if scope == m.AllowanceScope.any:
+            refusal, _ = two_step.step_up(db, user, body.code or "", AT_ANY, account=person.email)
+        if refusal is None:
+            db.add(m.SignInAllowance(id=allowance_id, user_id=person.id, scope=scope, countries=codes,
+                                     until=until, granted_by=user.email, created_at=now, event_id=entry.id))
+            db.execute(update(e).where(e.id == entry.id, e.reviewed_at.is_(None))
+                       .values(reviewed_at=now, reviewed_by=user.email, review_note=note)
+                       .execution_options(synchronize_session=False))
+            db.add(m.AuditLog(tenant_id=person.tenant_id, actor=user.email, action="sign_in_allowed",
+                              detail={"account": person.email, "scope": scope.value, "countries": codes,
+                                      "until": body.until.isoformat(), "note": note is not None}))
+            where = "any country" if codes is None else trusted_countries.names(codes)
+            day = _day(body.until)
+            mails = [templates.security_notice(person.email, headline=ALLOWED, facts=[
+                ("Allowed", f"from {where} until the end of {day}"), ("Allowed by", user.email)])]
+            if wider:
+                said = f"{user.email} allowed {person.email} to sign in from {where} until the end of {day}"
+                mails += [templates.admin_alert(to, headline=WIDER_ADMIN, facts=[
+                    ("Account", person.email), ("What", said),
+                    ("Stopped from", trusted_countries.names(outside))])
+                    for to in _others(db, person.tenant_id, user.id)]
+    db.commit()                                            # a counted miss stays counted
+    if refusal is not None:
+        raise two_step.refuse(refusal)
+    two_step.notify(*mails)
+    return {"status": "allowed", "allowance": {"id": allowance_id, "scope": scope.value, "countries": codes,
+                                               "until": until, "granted_by": user.email}}
