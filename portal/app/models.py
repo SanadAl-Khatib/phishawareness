@@ -558,3 +558,10 @@ class Setting(Base):
     onboarding_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
     inperson_after_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
+    # Phase 7b (N194): the organisation's trusted countries as PhishAwareness last
+    # answered (mode, countries, time_zone, second_source) and when - read by the
+    # upkeep job at every run (app/accounts/trusted_countries.py); NULL = never read,
+    # or PhishAwareness has no such setting: Off. An existing portal.db gains both
+    # columns in db._patch_schema.
+    sign_in_countries: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    sign_in_countries_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)

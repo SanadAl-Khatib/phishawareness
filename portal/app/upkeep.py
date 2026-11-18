@@ -37,6 +37,13 @@ the next step. A failed run is logged and the next one comes.
   saved table read when another writer changed it; once a day - an hour later
   after a failure - the registries' file checked and, when it changed,
   downloaded in a thread of its own.
+* The organisation's trusted countries (Phase 7b, N194: read_sign_in_countries),
+  at every run: PhishAwareness's setting read and kept in the settings row
+  (app/accounts/trusted_countries.py) - a change made in the console reaches
+  the portal within one run. No database connection is held while it is asked.
+  PhishAwareness away, refusing or answering something else: the copy read last
+  stays; a 404 (a PhishAwareness older than the setting): Off. Said at once,
+  then about once a day while it lasts.
 * The 90-day cleanup (cleanup), once every CLEANUP_EVERY - the first
   FIRST_CLEANUP after the start: the employees' sign-in events and devices
   older than KEEP, sessions of both kinds that ended more than KEEP ago (their
@@ -62,7 +69,7 @@ from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 from app import models as m
 from app import pa_client as pa
 from app import sessions
-from app.accounts import sign_in_watch, wrong_passwords
+from app.accounts import sign_in_watch, trusted_countries, wrong_passwords
 from app.config import settings
 from app.countries import refresh as country_data
 from app.crypto import CryptoError
@@ -257,6 +264,54 @@ def _told(event_id: str, now: datetime) -> int:
                     event_id, type(exc).__name__)
         return 0
     return changed
+
+
+# --- the organisation's trusted countries (Phase 7b, N194) ---------------------------------------
+def read_sign_in_countries(now: datetime | None = None) -> bool:
+    """Read the organisation's trusted countries from PhishAwareness and keep
+    them in the settings row (N194, N349): the portal's checks read that copy
+    (accounts/trusted_countries.py), so it survives a restart and an outage of
+    PhishAwareness. The connection is read in a short session closed before
+    the call: no database connection is held while PhishAwareness is asked.
+    PhishAwareness away, busy, refusing the token, answering what is not the
+    setting - or no service token here, or one this server cannot read: the
+    copy read last stays (never read: Off). A 404 - a PhishAwareness older
+    than the setting, or no such organisation: the copy goes - Off (N350).
+    Each failure is said at once, then about once a day while it lasts, and is
+    news again once a read worked. True when it was read now."""
+    now = now or _now()
+    try:
+        with SessionLocal() as db:
+            conn = pa.resolve_conn(db)
+    except CryptoError:
+        conn = None
+    try:
+        if conn is None:
+            raise pa.PAError(UNREADABLE, kind="not_configured")
+        answer = pa.sign_in_countries(conn)
+    except pa.PAError as exc:
+        if exc.status == 404:
+            with SessionLocal() as db:
+                trusted_countries.keep(db, None, now)
+            _failed("sign_in_countries:gone", now, "sign-in countries: PhishAwareness has no such setting "
+                    "for this portal's organisation (HTTP 404 - it may be older than this portal) - Off: no "
+                    "sign-in is checked by country")
+            return False
+        with SessionLocal() as db:
+            stays = ("the setting read last stays" if trusted_countries.stored(db).on
+                     else "Off: no sign-in is checked by country")
+        if exc.kind == "not_configured":
+            _failed("sign_in_countries:not_configured", now, "sign-in countries: PhishAwareness is not "
+                    "asked - the portal has %s - %s", "no service token or organisation for it"
+                    if conn is not None else UNREADABLE, stays)
+        else:
+            _failed(f"sign_in_countries:{exc.kind}:{exc.status}", now, "sign-in countries: PhishAwareness "
+                    "could not be asked (%s) - %s", pa.describe(exc), stays)
+        return False
+    with SessionLocal() as db:
+        trusted_countries.keep(db, answer, now)
+    _worked("sign_in_countries")
+    return True
 
 
 # --- the delayed emails (N7, N19, N51) ---------------------------------------------------------
@@ -469,6 +524,8 @@ class Job:
               "was busy (%s)", tell_administrators, now)
         _step("the country data", "the country data waits for the next run - the database was busy (%s)",
               country_data.upkeep_step, now)
+        _step("the sign-in countries", "the sign-in countries read wait for the next run - the database was "
+              "busy (%s)", read_sign_in_countries, now)
         if now >= self._cleanup_due():
             done = _step("the 90-day cleanup", "the 90-day cleanup did not finish - the database was busy "
                          "(%s); the next run tries again", cleanup, now)

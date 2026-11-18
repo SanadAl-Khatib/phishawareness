@@ -255,6 +255,18 @@ def _no_dns(monkeypatch):
                         lambda host: {ipaddress.ip_address("93.184.216.34")})
 
 
+SAYS_OFF = {"mode": "off", "countries": [], "time_zone": None, "second_source": False}
+
+
+@pytest.fixture(autouse=True)
+def _phishawareness_says_off(monkeypatch):
+    """The upkeep job reads the organisation's trusted countries from
+    PhishAwareness at every run (Phase 7b, N194): in the tests PhishAwareness
+    says Off - no call goes out - unless a test says otherwise
+    (test_portal_sign_in_countries.py drives the real call, httpx faked)."""
+    monkeypatch.setattr(pa, "sign_in_countries", lambda conn: dict(SAYS_OFF), raising=False)
+
+
 @pytest.fixture
 def fake_pa(monkeypatch):
     fp = FakePA()

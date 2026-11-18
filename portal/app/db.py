@@ -227,6 +227,12 @@ def _patch_schema() -> None:
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN pa_service_token TEXT")
+        # Phase 7b (N194): the copy of the organisation's trusted countries - a
+        # settings table made before it has neither column (Off until the next read)
+        if "sign_in_countries" not in cols:
+            conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN sign_in_countries JSON")
+        if "sign_in_countries_at" not in cols:
+            conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN sign_in_countries_at DATETIME")
 
         # Scrub the credentials the token replaced. A portal.db created before
         # the service-token change still holds the operator's PhishAwareness

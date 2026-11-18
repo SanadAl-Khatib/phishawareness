@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 from datetime import datetime
 
 import httpx
@@ -460,6 +461,37 @@ def test_connection(db) -> dict:
     except PAError as e:
         out.update(ok=False, error=str(e))
     return out
+
+
+COUNTRY_MODES = ("off", "alert", "block")
+MAX_COUNTRIES = 30                       # the setting holds 1 to 30 (the backend's MAX_COUNTRIES)
+MAX_TIME_ZONE = 64
+_CODE = re.compile(r"[A-Z]{2}\Z")
+
+
+def sign_in_countries(db) -> dict:
+    """The organisation's trusted countries as PhishAwareness has them saved
+    (Phase 7b, N194, N340): GET .../portal/sign-in-countries with the service
+    token. Returns {"mode", "countries", "time_zone", "second_source"} -
+    checked first (N349): a mode of the three; Alert and Block with 1 to 30
+    two-letter codes (none would put every network outside); a time zone's
+    name, or none; the tick, true or false. PAError otherwise:
+    "not_configured", "network", "http" (404: a PhishAwareness older than the
+    setting, or no such organisation) or "answer" - not that shape: it is not
+    taken."""
+    conn = _conn(db)
+    answer = _req(conn, "GET", f"{conn.portal_base}/sign-in-countries")
+    ok = isinstance(answer, dict)
+    mode, codes = (answer.get("mode"), answer.get("countries")) if ok else (None, None)
+    zone, tick = (answer.get("time_zone"), answer.get("second_source")) if ok else (None, None)
+    if not (mode in COUNTRY_MODES and isinstance(codes, list) and len(codes) <= MAX_COUNTRIES
+            and all(isinstance(code, str) and _CODE.match(code) for code in codes)
+            and (codes or mode == "off")
+            and (zone is None or (isinstance(zone, str) and 0 < len(zone) <= MAX_TIME_ZONE))
+            and isinstance(tick, bool)):
+        raise PAError("GET sign-in-countries: PhishAwareness did not answer with the setting",
+                      status=200, detail="sign-in-countries: not the setting", kind="answer")
+    return {"mode": mode, "countries": list(codes), "time_zone": zone, "second_source": tick}
 
 
 ALERT_DONE = ("sent", "throttled")
