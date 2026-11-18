@@ -8,7 +8,8 @@ their own account only.
   sign_in_watch.LOOK_BACK, the completed sign-ins of that time, the sign-in
   watch's events and - a list of their own, so they never crowd those out -
   the wrong passwords typed for the account, per minute (Q5): the newest
-  LIST_MAX of each.
+  LIST_MAX of each. Each event says where its network is (Phase 7b:
+  sign_in_watch.where_from).
 * End another running sign-in or an unfinished one (`ended_by_owner`); forget
   a device (its next sign-in is a new device again). This sign-in ends by
   signing out.
@@ -103,7 +104,8 @@ def security_page(user: CurrentUser = Depends(get_current_user), db: Session = D
                       "at": row.created_at, "ended": sessions.why_ended(row, now)} for row in sign_ins],
         "events": [{"kind": row.kind.value, "app": row.app.value, "browser": row.ua_family,
                     "network": row.ip_prefix, "at": row.created_at, "count": row.count,
-                    "waiting": row.kind == m.SignInEventKind.unfinished and row.session_id in waiting}
+                    "waiting": row.kind == m.SignInEventKind.unfinished and row.session_id in waiting,
+                    "country": sign_in_watch.where_from(row)}                 # Phase 7b: where it was
                    for row in events],
         "wrong_passwords": [{"app": row.app.value, "browser": row.ua_family, "network": row.ip_prefix,
                              "at": row.created_at, "count": row.count} for row in wrong],

@@ -955,6 +955,26 @@ class SecuritySignIn(BaseModel):
     ended: Optional[str] = None
 
 
+class Place(BaseModel):
+    """A country as the lists say it (Phase 7b, N195): `code` - two letters,
+    or "private" / "unknown" - and `name`: "France (FR)", "a private
+    network", "an unknown country"."""
+    code: str
+    name: str
+
+
+class EventCountry(BaseModel):
+    """Where an event's network is (Phase 7b, N339). `outside_country` and
+    `blocked_country` say it as it was then: `files` - the registries'
+    answer; `lookup` - the lookup service's, when it was asked and placed it
+    (N205); `outside` - the countries that were outside the trusted ones
+    (one or two: what "these countries" allows, N212). Every other kind: the
+    registries' answer for its network now (`files` only)."""
+    files: Optional[Place] = None
+    lookup: Optional[Place] = None
+    outside: list[Place] = []
+
+
 class SecurityEvent(BaseModel):
     """Something the sign-in watch noticed (accounts/sign_in_watch.py)."""
     kind: str
@@ -966,6 +986,8 @@ class SecurityEvent(BaseModel):
     # an `unfinished` sign-in that can still be completed: waiting for its code, not
     # stopped (G2-F 2) - false for every other kind
     waiting: bool = False
+    # where its network is (Phase 7b) - None: no network, or no country data
+    country: Optional[EventCountry] = None
 
 
 class SecurityWrongPasswords(BaseModel):
@@ -1012,9 +1034,10 @@ class AllowanceOut(BaseModel):
 
 class ReviewEntry(BaseModel):
     """Something the sign-in watch noticed about an account the administrator
-    looks after - `high`: one of the high-risk kinds. `allowances`: the
-    active ones given on this entry ("Allow until", Phase 7b - each with its
-    Remove: POST /api/v1/review/allowances/{id}/remove)."""
+    looks after - `high`: one of the high-risk kinds. `country`: where its
+    network is (Phase 7b; None - no network, or no country data).
+    `allowances`: the active ones given on this entry ("Allow until", Phase
+    7b - each with its Remove: POST /api/v1/review/allowances/{id}/remove)."""
     id: str
     account: str
     role: str
@@ -1029,6 +1052,7 @@ class ReviewEntry(BaseModel):
     reviewed_at: Optional[datetime] = None
     reviewed_by: Optional[str] = None
     note: Optional[str] = None
+    country: Optional[EventCountry] = None
     allowances: list[AllowanceOut] = []
 
 

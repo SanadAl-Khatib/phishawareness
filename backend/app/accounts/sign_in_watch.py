@@ -52,7 +52,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.accounts import devices, sessions, trusted_countries
-from app.countries import name_of
+from app.countries import country_of, name_of
 from app.countries.lookup import NO_COUNTRY
 from app.countries.standing import Standing
 from app.db import base
@@ -438,6 +438,27 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
     about = [("Account", user.email), *facts, *([BLOCKED_ADMIN_FACT] if stopped else [])]
     return [*notices, *folded, *(templates.admin_alert(to, headline=admin_headline, facts=about)
                                  for to in admins)]
+
+
+COUNTRY_KINDS = frozenset({K.outside_country, K.blocked_country})
+
+
+def _place(code: str | None) -> dict | None:
+    return {"code": code, "name": name_of(code)} if code else None
+
+
+def where_from(row: m.SignInEvent) -> dict | None:
+    """Where an event's network is, for the Security page and "To review"
+    (Phase 7b, N195, N205; N339): the two country kinds as they were written
+    - the files' answer, the lookup service's, the countries outside; any
+    other kind the files' answer for its network now (in memory, no read).
+    None: nothing to say (no network, or no country data)."""
+    if row.kind in COUNTRY_KINDS:
+        detail = row.detail or {}
+        return {"files": _place(detail.get("country")), "lookup": _place(detail.get("second")),
+                "outside": [_place(code) for code in detail.get("outside") or ()]}
+    files = country_of(row.ip_prefix)
+    return None if files is None else {"files": _place(files), "lookup": None, "outside": []}
 
 
 def _from(where: Standing) -> str:
