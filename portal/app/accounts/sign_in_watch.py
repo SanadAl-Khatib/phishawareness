@@ -33,6 +33,14 @@ their sign-ins - and, when it is high risk, their administrators.
   that unfinished sign-in ran out, by the upkeep job (still_news says when
   not; stopped_notice is the one email) - its event is deleted when the
   sign-in is completed or its tries are used up (told at once then).
+* A sign-in from outside the organisation's trusted countries (Phase 7b, N189,
+  N190 - outside_country, THE writer of its two kinds): Alert lets it in - on
+  record and on the administrators' list, the employee told (a new-device or
+  new-network email of the same sign-in goes inside that one, N189), at most
+  once per OUTSIDE_EVERY per country; Block stops it - the same, as
+  blocked_country, at most once per BLOCKED_EVERY per country; Block with an
+  allowance lets it in quietly (on the Security page only). Once per session,
+  network and kind; at most OUTSIDE_PER_SESSION_HOUR a session an hour (S4).
 * Copied cookies, too many wrong codes, locks and the ended sessions wait on the administrators'
   list (listed_at - N20, the Activity list). The high-risk ones (HIGH_RISK,
   Q2) are also for the organisation's administrators: the portal does not
@@ -50,6 +58,7 @@ browser's own claim: this tells a different browser apart, it proves nothing.
 from __future__ import annotations
 
 import logging
+import threading
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -61,7 +70,10 @@ from sqlalchemy.orm import Session
 
 from app import models as m
 from app import sessions
-from app.accounts import devices
+from app.accounts import devices, trusted_countries
+from app.countries import name_of
+from app.countries.lookup import NO_COUNTRY
+from app.countries.standing import Standing
 from app.db import SessionLocal
 from app.mail import mailer, templates
 from app.timeutil import as_utc
@@ -83,16 +95,20 @@ WRONG_PASSWORD_KIND = "wrong_password"   # wrong passwords typed for the account
 UNFINISHED_KIND = "unfinished"           # the password was right, the second step still to come - told later
 HEAVY_GUESSING_KIND = "heavy_guessing"   # many wrong passwords on the account in an hour - listed (Q5)
 WASNT_ME_MAIL_FAILED_KIND = "wasnt_me_mail_failed"   # "This wasn't me": its reset link not sent - listed
+OUTSIDE_KIND = "outside_country"         # from outside the trusted countries, let in (Phase 7b, N189)
+BLOCKED_KIND = "blocked_country"         # ... stopped by Block (N190) - both listed, high risk
 # what the organisation's administrators hear of too, through PhishAwareness (Q2) -
 # exactly the kinds its alert endpoint takes (N12; a test reads them from its source)
-HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, NETWORK_CODES_KIND, WASNT_ME_KIND})
+HIGH_RISK = frozenset({COPIED_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND, NETWORK_CODES_KIND, WASNT_ME_KIND,
+                       OUTSIDE_KIND, BLOCKED_KIND})
+COUNTRY_KINDS = (OUTSIDE_KIND, BLOCKED_KIND)
 # the Security page's events list: every kind but the wrong passwords (their own list) -
 # named, so ix_portal_sign_in_events_user_kind reads only these (review DB5): an
 # account under guessing has many wrong_password rows. A new kind goes here too (a
 # test reads the *_KIND names)
 EVENT_KINDS = (NEW_DEVICE_KIND, NEW_NETWORK_KIND, COPIED_KIND, TRIES_KIND, LOCK_KIND, DIFFERENT_BROWSER_KIND,
                NETWORK_PAUSED_KIND, NETWORK_CODES_KIND, DEVICE_FORGOTTEN_KIND, WASNT_ME_KIND, UNFINISHED_KIND,
-               HEAVY_GUESSING_KIND, WASNT_ME_MAIL_FAILED_KIND)
+               HEAVY_GUESSING_KIND, WASNT_ME_MAIL_FAILED_KIND, OUTSIDE_KIND, BLOCKED_KIND)
 DELAY = timedelta(minutes=15)            # a sign-in that stopped part-way: told this long after (N7)
 DELAYED_EVERY = timedelta(hours=1)       # at most one such email per employee
 DELAYED_GIVE_UP = timedelta(days=1)      # refused when its event is this old: given up, still listed (N131)
@@ -105,10 +121,19 @@ LOOK_BACK = timedelta(days=90)           # a network, a browser "seen before" (N
 NEW_DEVICE_EVERY = timedelta(hours=24)   # per employee and browser (N14)
 NEW_NETWORK_EVERY = timedelta(hours=24)  # per account (Q4 b)
 TRIES_EVERY = timedelta(hours=1)         # per employee (N7)
+OUTSIDE_EVERY = timedelta(hours=24)      # Alert: one employee's email, one administrators' alert a country
+BLOCKED_EVERY = timedelta(hours=1)       # Block: the same, per hour
+OUTSIDE_PER_SESSION_HOUR = 20            # a session's outside events an hour at most (S4, N326) ...
+OVER_LOG_EVERY = timedelta(days=1)       # ... and the line that says so: at once, then about once a day
 
 # the emails' headlines - the backend's words
 NEW_DEVICE = "Your account was signed in from a new device"
 NEW_NETWORK = "Your account was signed in from a new network"
+OUTSIDE = "Your account was signed in from outside the countries your organisation trusts"
+BLOCKED = "A sign-in to your account was stopped: it came from outside the countries your organisation trusts"
+BLOCKED_IF_YOU = ("If this was you, an administrator of your organisation must allow sign-ins from there "
+                  "first - your administrators have been told. Sign in again once they have allowed it.")
+NEW_DEVICE_FACT = ("New device", "yes - this browser had not signed in to your account before")
 COPIED = "Your account was signed in with a device cookie copied from another browser"
 TRIES_USED_UP = "Your password was typed, then too many wrong codes"
 LOCKED = "Code checks for your account are locked after too many wrong codes"
@@ -156,15 +181,53 @@ class Watched(NamedTuple):
     device: str                      # the device cookie for the browser to keep
 
 
+class Outside(NamedTuple):
+    """A sign-in from outside the trusted countries: where its network stands
+    (app/countries/standing.stand - OUTSIDE), the organisation's trusted codes
+    and mode ("alert" | "block"). `allowed`: an allowance of the employee
+    covers it (N212) - it counts under Block only."""
+    standing: Standing
+    trusted: tuple
+    mode: str
+    allowed: bool = False
+
+    @property
+    def block(self) -> bool:
+        return self.mode == "block"
+
+    @property
+    def let_in(self) -> bool:
+        """Block, and an allowance covers it: on record, nobody told."""
+        return self.block and self.allowed
+
+    @property
+    def kind(self) -> str:
+        """The event it is: BLOCKED_KIND when Block stops it, else OUTSIDE_KIND."""
+        return BLOCKED_KIND if self.block and not self.allowed else OUTSIDE_KIND
+
+
+class _Fold(NamedTuple):
+    """A sign-in's new-device or new-network notice, about to go: `lines` is
+    what it adds when it goes inside the sign-in's outside email (N189)."""
+    row: m.PortalSignInEvent
+    headline: str
+    facts: list
+    lines: list
+
+
 def _now() -> datetime:
     return sessions._now()
 
 
 # --- a completed sign-in ------------------------------------------------------------
-def signed_in(db: Session, user: m.PortalUser, session: m.PortalSession, *, device) -> Watched:
+def signed_in(db: Session, user: m.PortalUser, session: m.PortalSession, *, device,
+              outside: Outside | None = None) -> Watched:
     """Look at a completed sign-in: `session` is the session it made (its
     address and browser are the employee's own), `device` the device cookie
-    its browser presented (anything that is no device cookie counts as none)."""
+    its browser presented (anything that is no device cookie counts as none).
+    `outside`: it came from outside the trusted countries and was let in -
+    outside_country puts it on record, and its new-device or new-network
+    email goes inside that one (N189)."""
     now = as_utc(session.created_at)
     family, network = session.ua_family, session.ip_prefix
     before = _signed_in_before(db, user.id, session.id)
@@ -187,7 +250,12 @@ def signed_in(db: Session, user: m.PortalUser, session: m.PortalSession, *, devi
     s = m.PortalSession
     _forget_unfinished(db, user.id, select(s.id).where(s.kind == sessions.EMPLOYEE, s.subject == user.id,
                                                        s.replaced_by == session.id))
-    notices = [] if kind is None else _tell(db, user, session, kind, new_network, now)
+    notices, fold = ([], None) if kind is None else _tell(db, user, session, kind, new_network, now)
+    if outside is not None:
+        notices += outside_country(db, user, session_id=session.id, family=family, network=network,
+                                   outside=outside, fold=fold)
+    elif fold is not None:
+        notices.append(_notice(fold.row, user.email, fold.headline, fold.facts))
     return Watched(notices, value)
 
 
@@ -254,24 +322,156 @@ def device_forgotten(db: Session, user_id: str, device: m.PortalDevice) -> None:
 
 
 def _tell(db: Session, user: m.PortalUser, session: m.PortalSession, kind: str, new_network: bool,
-          now: datetime) -> list[mailer.Mail]:
+          now: datetime) -> tuple[list[mailer.Mail], _Fold | None]:
+    """The sign-in's event of `kind`: (the emails it sends at once, the
+    new-device or new-network notice that is to go - None: none - for the
+    caller to send, or to fold into an outside email)."""
     family, network = session.ua_family, session.ip_prefix
     facts = _where(family, network)
     if kind == COPIED_KIND:
         row = _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
                      detail={"new_network": new_network}, mailed=True, listed=True)
-        return [_notice(row, user.email, COPIED, [*facts, _COPIED_FACT])]
+        return [_notice(row, user.email, COPIED, [*facts, _COPIED_FACT])], None
     if kind == NEW_DEVICE_KIND:
         mail = not _mailed_since(db, user.id, kind, now - NEW_DEVICE_EVERY, family=family)
         row = _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
                      detail={"new_network": new_network}, mailed=mail)
-        if new_network:
-            facts.append(_NEW_NETWORK_FACT)
-        return [_notice(row, user.email, NEW_DEVICE, facts)] if mail else []
+        lines = [NEW_DEVICE_FACT, _NEW_NETWORK_FACT] if new_network else [NEW_DEVICE_FACT]
+        return [], _Fold(row, NEW_DEVICE, facts + lines[1:], lines) if mail else None
     mail = not _mailed_since(db, user.id, kind, now - NEW_NETWORK_EVERY)       # per account (Q4 b)
     row = _event(db, user.id, kind, session_id=session.id, family=family, network=network, now=now,
                  mailed=mail)
-    return [_notice(row, user.email, NEW_NETWORK, facts)] if mail else []
+    return [], _Fold(row, NEW_NETWORK, facts, [_NEW_NETWORK_FACT]) if mail else None
+
+
+# --- outside the trusted countries (Phase 7b) ----------------------------------------
+def on_record(db: Session, user_id: str, session_id: str, network: str | None, kind: str) -> bool:
+    """Is there already the session's `kind` event on `network` (N273, N303)?
+    A plain read - the events' (user_id, kind, created_at) index finds the
+    employee's rows of that kind."""
+    e = m.PortalSignInEvent
+    return db.execute(select(e.id).where(        # no session lives past ABSOLUTE: a bounded search (S4)
+        e.user_id == user_id, e.kind == kind, e.created_at >= _now() - sessions.ABSOLUTE,
+        e.session_id == session_id,
+        e.ip_prefix.is_(None) if network is None else e.ip_prefix == network).limit(1)).first() is not None
+
+
+_over_lock = threading.Lock()
+_over_said: list = [None, 0]             # [when last said, how many since] (S4)
+
+
+def _session_full(db: Session, user_id: str, session_id: str, now: datetime) -> bool:
+    """S4 (N326): has the session put OUTSIDE_PER_SESSION_HOUR outside events
+    on record in the last hour? A bounded index search."""
+    e = m.PortalSignInEvent
+    rows = db.execute(select(e.id).where(
+        e.user_id == user_id, e.kind.in_(COUNTRY_KINDS), e.created_at >= now - timedelta(hours=1),
+        e.session_id == session_id).limit(OUTSIDE_PER_SESSION_HOUR)).all()
+    return len(rows) >= OUTSIDE_PER_SESSION_HOUR
+
+
+def _over(now: datetime) -> None:
+    """The line past the cap - at once, then about once a day while it lasts,
+    with how many were left out; never the session, the employee or a network."""
+    with _over_lock:
+        when, since = _over_said
+        if when is not None and now - when < OVER_LOG_EVERY:
+            _over_said[1] += 1
+            return
+        _over_said[:] = [now, 0]
+    more = f" - {since} more since the last such line" if since else ""
+    log.warning("sign-in watch: a session was used from more than %d networks outside the trusted countries "
+                "within an hour - the setting still applies to each, but no more of them are put on record "
+                "or mailed that hour%s", OUTSIDE_PER_SESSION_HOUR, more)
+
+
+def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family: str | None,
+                    network: str | None, outside: Outside, fold: _Fold | None = None) -> list[mailer.Mail]:
+    """THE writer of an employee's use of a network outside the trusted
+    countries (N189, N190, N207): at most one event per session, network and
+    kind, whoever writes it first (the person's lock, taken here, makes two
+    writers wait for each other; the second finds the first's row) - at most
+    OUTSIDE_PER_SESSION_HOUR a session an hour (S4). BLOCKED_KIND when Block
+    stops it, else OUTSIDE_KIND; listed on the Activity list; the employee
+    told and - through PhishAwareness, the outbox (`admins_after`, N12) - the
+    organisation's administrators, each at most once per OUTSIDE_EVERY
+    (Alert) or BLOCKED_EVERY (Block) per country (N276). Block with an
+    allowance: on the Security page only, nobody told. Returns the emails, for
+    the caller to send once it has COMMITTED. `fold`: the sign-in's
+    new-device or new-network notice - inside the employee's email when that
+    goes, else on its own as before."""
+    sessions.lock_subject(db, sessions.EMPLOYEE, user.id)
+    folded = [] if fold is None else [_notice(fold.row, user.email, fold.headline, fold.facts)]
+    where, kind = outside.standing, outside.kind
+    stopped = kind == BLOCKED_KIND
+    if on_record(db, user.id, session_id, network, kind):
+        return folded
+    now = _now()
+    if _session_full(db, user.id, session_id, now):
+        _over(now)                                            # S4: no row, no email - the refusal stands
+        return folded
+    if stopped:
+        _forget_unfinished(db, user.id, [session_id])        # a stopped sign-in is told now, not later
+    detail = {"country": where.files, "outside": list(where.outside)}
+    if where.second is not None and where.second != NO_COUNTRY:
+        detail["second"] = where.second
+    if outside.let_in:
+        detail["allowed"] = True
+        _event(db, user.id, kind, session_id=session_id, family=family, network=network, now=now,
+               detail=detail, admins=False)
+        return folded
+    since = now - (BLOCKED_EVERY if stopped else OUTSIDE_EVERY)
+    mail = not _told_of(db, user.id, kind, since, where.outside)
+    admins = not _told_of(db, user.id, kind, since, where.outside, admins=True)
+    if admins:
+        detail["admins"] = True
+    row = _event(db, user.id, kind, session_id=session_id, family=family, network=network, now=now,
+                 detail=detail, mailed=mail, listed=True, admins=admins)
+    if not mail:
+        return folded
+    facts = [("From", from_words(where.files, where.second)),
+             ("Trusted countries", trusted_words(tuple(outside.trusted))), *_where(family, network)]
+    lines, told = ([], (row.id,)) if fold is None else (fold.lines, (row.id, fold.row.id))
+    notice = templates.security_notice(user.email, headline=BLOCKED if stopped else OUTSIDE,
+                                       facts=facts + lines,
+                                       if_you=BLOCKED_IF_YOU if stopped else templates.IF_YOU)
+    return [replace(notice, not_sent=partial(_untold, *told))]
+
+
+def from_words(files: str, second: str | None) -> str:
+    """Where a network is, in words: both answers when they differ (N205)."""
+    if second is None or second == NO_COUNTRY or second == files:
+        return name_of(files)
+    return f"registered in {name_of(files)}; the lookup service places it in {name_of(second)}"
+
+
+TRUSTED_WORDS_MAX = 190      # an email's fact holds 200 characters (templates._value)
+
+
+def trusted_words(codes: tuple) -> str:
+    """The trusted countries in words - with many, the first of them and how
+    many more, so the line is never cut off."""
+    said, k = trusted_countries.names(codes), len(codes)
+    while len(said) > TRUSTED_WORDS_MAX and k > 1:
+        k -= 1
+        said = ", ".join(name_of(code) for code in codes[:k]) + f" and {len(codes) - k} more"
+    return said
+
+
+def _told_of(db: Session, user_id: str, kind: str, since: datetime, countries, *,
+             admins: bool = False) -> bool:
+    """Was the employee - or, `admins`, their administrators - told since
+    `since` of a `kind` event from each of `countries`? The throttle is per
+    employee and country: a sign-in from a country not told of yet is told."""
+    e = m.PortalSignInEvent
+    # these kinds are mailed when written (notified_at == created_at): both read the index's window (S4)
+    q = select(e.detail).where(e.user_id == user_id, e.kind == kind, e.created_at >= since)
+    q = q if admins else q.where(e.notified_at >= since)
+    told = set()
+    for detail in db.execute(q).scalars():
+        if not admins or (detail or {}).get("admins"):
+            told.update((detail or {}).get("outside") or ())
+    return set(countries) <= told
 
 
 # --- the password right, then too many wrong codes; a lock --------------------------
@@ -445,29 +645,33 @@ def _notice(row: m.PortalSignInEvent, to: str, headline: str, facts: list) -> ma
                    not_sent=partial(_untold, row.id))
 
 
-def _untold(event_id: str) -> None:
-    """The notice of the event `event_id` was not delivered (the mailer found
-    out - Mail.not_sent): it counts as not told again, in a short write of its
-    own. Should that write fail, the mailer logs it - this line has named the
-    event already."""
-    log.warning("sign-in event %s: its notice was not delivered - it counts as not told", event_id)
+def _untold(*event_ids: str) -> None:
+    """The notice of the events `event_ids` was not delivered (the mailer
+    found out - Mail.not_sent): they count as not told again, in a short write
+    of their own. Should that write fail, the mailer logs it - this line has
+    named the events already."""
+    log.warning("sign-in event %s: its notice was not delivered - it counts as not told",
+                ", ".join(event_ids))
     e = m.PortalSignInEvent
     with SessionLocal() as db:
-        db.execute(update(e).where(e.id == event_id).values(notified_at=None)
+        db.execute(update(e).where(e.id.in_(event_ids)).values(notified_at=None)
                    .execution_options(synchronize_session=False))
         db.commit()
 
 
 def _event(db: Session, user_id: str, kind: str, *, session_id: str | None, family: str | None,
            network: str | None, now: datetime, detail: dict | None = None, mailed: bool = False,
-           listed: bool = False, notify_after: datetime | None = None) -> m.PortalSignInEvent:
+           listed: bool = False, notify_after: datetime | None = None,
+           admins: bool | None = None) -> m.PortalSignInEvent:
     """One event row; a high-risk kind also waits for the administrators
-    (admins_after = now: the upkeep job gives it to PhishAwareness);
+    (admins_after = now: the upkeep job gives it to PhishAwareness) - unless
+    `admins` says otherwise (the country kinds' own throttle, N276);
     `notify_after`: when the upkeep job is to tell the employee of it."""
     row = m.PortalSignInEvent(id=str(uuid.uuid4()), user_id=user_id, kind=kind, session_id=session_id,
                               ua_family=family, ip_prefix=network, detail=detail, created_at=now,
                               notify_after=notify_after, notified_at=now if mailed else None,
                               listed_at=now if listed else None,
-                              admins_after=now if kind in HIGH_RISK else None)
+                              admins_after=now if (kind in HIGH_RISK if admins is None else admins)
+                              else None)
     db.add(row)
     return row

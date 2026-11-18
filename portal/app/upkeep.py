@@ -201,9 +201,10 @@ def tell_administrators(now: datetime | None = None) -> int:
         _failed("no_token", now, "administrators' alerts: %d wait, but the PhishAwareness connection has %s",
                 stuck, "no service token or organisation" if conn is not None else UNREADABLE)
     done = 0
-    for event_id, kind, email, family, network, at in claimed:
+    for event_id, kind, email, family, network, at, detail in claimed:
         try:
-            pa.security_alert(conn, kind=kind, email=email, browser=family, network=network, at=at)
+            pa.security_alert(conn, kind=kind, email=email, browser=family, network=network, at=at,
+                              **_where_of(kind, detail))
         except pa.PAError as exc:
             if exc.status != REFUSED:            # kept by its kind and status: another one is news at once
                 _failed(f"unreachable:{exc.kind}:{exc.status}", now, "administrators' alerts: PhishAwareness "
@@ -220,6 +221,20 @@ def tell_administrators(now: datetime | None = None) -> int:
         _worked("unreachable")
         done += _told(event_id, now)
     return done
+
+
+def _where_of(kind: str, detail: dict | None) -> dict:
+    """Where the network of a country kind's event is, as PhishAwareness takes
+    it (Phase 7b, N341): `country` - the registries' code, or "unknown" -
+    and `second` - the lookup service's code, when it placed it. Nothing for
+    the other kinds."""
+    if kind not in sign_in_watch.COUNTRY_KINDS:
+        return {}
+    detail = detail or {}
+    where = {"country": detail.get("country") or "unknown"}
+    if detail.get("second"):
+        where["second"] = detail["second"]
+    return where
 
 
 def _claim(now: datetime) -> tuple[pa.PAConn | None, list, int]:
@@ -245,7 +260,7 @@ def _claim(now: datetime) -> tuple[pa.PAConn | None, list, int]:
         claimed = [event_id for event_id, after in due if db.execute(
             update(e).where(e.id == event_id, e.admins_told_at.is_(None), e.admins_after == after)
             .values(admins_after=now + CLAIM_FOR)).rowcount == 1]
-        rows = db.execute(select(e.id, e.kind, u.email, e.ua_family, e.ip_prefix, e.created_at)
+        rows = db.execute(select(e.id, e.kind, u.email, e.ua_family, e.ip_prefix, e.created_at, e.detail)
                           .join(u, u.id == e.user_id).where(e.id.in_(claimed))
                           .order_by(e.created_at)).all()
         db.commit()

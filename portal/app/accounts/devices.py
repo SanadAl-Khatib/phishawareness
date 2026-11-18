@@ -61,6 +61,27 @@ def find(db: Session, user_id: str, value) -> m.PortalDevice | None:
         m.PortalDevice.cookie_hash == hash_value(value))).scalar_one_or_none()
 
 
+def of_browser(db: Session, user_id: str, value, family: str | None) -> m.PortalDevice | None:
+    """The employee's device that carries this cookie AND was first seen as
+    this browser (sessions.same_browser) - a cookie copied into another
+    browser is no device of it (Phase 7b, N311, N313)."""
+    from app import sessions
+    row = find(db, user_id, value)
+    return row if row is not None and sessions.same_browser(row.ua_family, family) else None
+
+
+def trust(db: Session, user_id: str, value, until: datetime, *, family: str | None) -> bool:
+    """The day trust (Phase 7b, N188): the employee's device of this browser
+    that carries this cookie is trusted until `until`; whether it was. In the
+    caller's transaction. No device row is made."""
+    row = of_browser(db, user_id, value, family)
+    if row is None:
+        return False
+    row.trusted_until = until
+    db.flush()
+    return True
+
+
 def any_for(db: Session, user_id: str) -> bool:
     """Has the employee any device (yet)?"""
     return db.execute(select(m.PortalDevice.id).where(

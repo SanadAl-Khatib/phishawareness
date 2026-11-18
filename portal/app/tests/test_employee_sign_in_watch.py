@@ -378,8 +378,11 @@ def test_the_high_risk_kinds_are_the_ones_phishawareness_takes():
     both packages are `app`)."""
     src = (Path(__file__).resolve().parents[3] / "backend" / "app" / "api" /
            "routes_portal.py").read_text(encoding="utf-8")
-    literal = re.search(r"EmployeeAlertKind = Literal\[([^\]]+)\]", src).group(1)
-    assert set(re.findall(r'"([a-z_]+)"', literal)) == watch.HIGH_RISK
+    taken = set()
+    for name in ("EmployeeAlertKind", "CountryAlertKind"):           # Q2's five, 7b's two (N347)
+        literal = re.search(name + r" = Literal\[([^\]]+)\]", src).group(1)
+        taken |= set(re.findall(r'"([a-z_]+)"', literal))
+    assert taken == watch.HIGH_RISK
 
 
 # --- what each rule looks at ------------------------------------------------------------

@@ -97,6 +97,7 @@ REPORTED = "reported"                    # the owner said a sign-in wasn't them 
 CONFIRM_AGAIN = "confirm_again"
 # how an unfinished sign-in ended (6c)
 COMPLETED = "completed"                  # it became a session (promote)
+OUTSIDE_COUNTRY = "outside_country"      # Block stopped it: outside the trusted countries (Phase 7b, N190)
 TOO_MANY_CODES = "too_many_codes"        # it used up its tries (miss)
 
 

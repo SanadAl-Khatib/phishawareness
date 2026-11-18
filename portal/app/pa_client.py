@@ -498,7 +498,7 @@ ALERT_DONE = ("sent", "throttled")
 
 
 def security_alert(db, *, kind: str, email: str, browser: str | None, network: str | None,
-                   at) -> str:
+                   at, country: str | None = None, second: str | None = None) -> str:
     """Tell the organisation's administrators of a high-risk event on an
     employee's sign-in (Phase 7a, N12) - through PhishAwareness, which knows
     who they are and words the email: POST .../portal/security-alerts with
@@ -508,9 +508,12 @@ def security_alert(db, *, kind: str, email: str, browser: str | None, network: s
     it is done with); PAError otherwise (422: no active employee with that
     address on the roster)."""
     conn = _conn(db)
-    answer = _req(conn, "POST", f"{conn.portal_base}/security-alerts",
-                  json={"kind": kind, "email": email, "browser": browser, "network": network,
-                        "at": at.isoformat()})
+    body = {"kind": kind, "email": email, "browser": browser, "network": network, "at": at.isoformat()}
+    if country is not None:                  # the country kinds only (Phase 7b, N341): where the network is
+        body["country"] = country
+    if second is not None:
+        body["second"] = second
+    answer = _req(conn, "POST", f"{conn.portal_base}/security-alerts", json=body)
     status = answer.get("status") if isinstance(answer, dict) else None
     if status not in ALERT_DONE:
         raise PAError("POST security-alerts: PhishAwareness did not say sent or throttled",

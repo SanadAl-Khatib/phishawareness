@@ -132,11 +132,13 @@ def notify(*mails: mailer.Mail | None) -> None:
             log.exception("security notice (%s) not queued: %s", mail.subject, exc)
 
 
-def recovery_code_notice(user: m.PortalUser, session: m.PortalSession, left: int) -> mailer.Mail:
-    """A recovery code signed `user` in: no link (the portal's notices never
-    carry one)."""
+def recovery_code_notice(user: m.PortalUser, left: int, *, family: str | None,
+                         network: str | None) -> mailer.Mail:
+    """A recovery code signed `user` in - or was spent on a sign-in Block
+    stopped (Phase 7b, N284): no link (the portal's notices never carry one).
+    `family` and `network`: the browser and network that typed it."""
     return templates.security_notice(
         user.email, headline="A recovery code was used to sign in to your account",
-        facts=[("Browser", session.ua_family or "unknown"),
-               ("Network", session.ip_prefix or "unknown"),
+        facts=[("Browser", family or "unknown"),
+               ("Network", network or "unknown"),
                ("Recovery codes left", str(left))])

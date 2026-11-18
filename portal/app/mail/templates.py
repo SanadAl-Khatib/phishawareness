@@ -164,15 +164,21 @@ def password_reset(to: str, *, link: str, expires_hours: int, set_aside: bool = 
     return Mail(to=to, subject="Reset your Awareness Portal password", body=body, kind="reset")
 
 
+IF_YOU = "If this was you, there is nothing to do."
+
+
 def security_notice(to: str, *, headline: str,
-                    facts: Iterable[tuple[str, str]] = ()) -> Mail:
+                    facts: Iterable[tuple[str, str]] = (), if_you: str = IF_YOU) -> Mail:
     """Something happened to the account (a repeated sign-up, a password
-    change...). `facts` are (label, value) lines such as ("When", "...")."""
+    change...). `facts` are (label, value) lines such as ("When", "...").
+    `if_you`: what the employee does if it was them - by default nothing; a
+    sign-in Block stopped says what lets it through instead (Phase 7b, N278's
+    twin)."""
     head = _value(headline, 120)
     lines = [f"{_value(label, 40)}: {_value(value, 200)}" for label, value in facts]
     body = (
         f"{head}\n\n" + "".join(f"{line}\n" for line in lines) + ("\n" if lines else "") +
-        "If this was you, there is nothing to do. If it was not, open the Awareness Portal "
+        f"{_value(if_you, 400)} If it was not, open the Awareness Portal "
         "yourself - type its address or use your own bookmark, not a link in an email - "
         "go to its Security page, and tell your administrator.\n\n"
         "This notice has no links on purpose: the portal never puts links in security "
