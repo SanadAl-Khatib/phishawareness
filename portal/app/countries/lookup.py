@@ -11,10 +11,11 @@ CREDIT, with a link to CREDIT_URL, wherever its answers are shown.
 What leaves the server (N203): only the first address of the network that
 sessions.ip_prefix gives (the /24 of an IPv4 address, the /48 of an IPv6
 one), in one HTTPS GET to the fixed host of API; the token in the
-Authorization header, never in the address. The opener as breach.py's: the
+Authorization header, never in the address. The opener is fetch.py's: the
 system's certificate authorities, no redirects, TIMEOUT_S per socket
-operation, DEADLINE_S for the whole answer, MAX_BODY at most. The provider
-also sees this server's own address and the time.
+operation, DEADLINE_S for the whole question - every read held to the time
+left (the early review's S3) -, MAX_BODY at most. The provider also sees this
+server's own address and the time.
 
 Who may be asked about (N201): this module refuses a special address itself -
 a network whose first address is not a global one (country_of's PRIVATE
@@ -65,11 +66,9 @@ import http.client
 import ipaddress
 import json
 import re
-import ssl
 import threading
 import time
 import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -77,6 +76,7 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from app.countries import fetch
 from app.countries._here import log, session, settings, tables
 
 PROVIDER = "ipinfo"                    # COUNTRY_LOOKUP's one accepted name
@@ -85,7 +85,7 @@ CREDIT = "IP address data is powered by IPinfo"
 CREDIT_URL = "https://ipinfo.io"
 API = "https://api.ipinfo.io/lite/"
 TIMEOUT_S = 3                          # per socket operation
-DEADLINE_S = 5                         # the whole answer, once connected
+DEADLINE_S = 5                         # the whole question, every read held to the time left (S3)
 MAX_BODY = 4096                        # an answer is ~250 bytes
 CHUNK = 1024
 FRESH = timedelta(hours=24)            # an answer younger than this is used (N204)
@@ -101,14 +101,8 @@ _POOL = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="country-look
 _clock = time.monotonic
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
-
-
-# the system CAs, hostname checked; proxies from the environment as usual
-_OPENER = urllib.request.build_opener(
-    _NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+# the system CAs, hostname checked; no redirects; proxies from the environment as usual; the deadline
+_OPENER = fetch.opener()
 
 
 class _Unreadable(ValueError):
@@ -274,11 +268,11 @@ def _held() -> None:
 # --- the question --------------------------------------------------------------------------------------
 def _ask(first: str) -> bytes:
     """One GET for `first`; the answer's body. ValueError past MAX_BODY,
-    TimeoutError past DEADLINE_S."""
-    req = urllib.request.Request(API + first, method="GET", headers={
+    TimeoutError past DEADLINE_S - every read waits only the time left."""
+    deadline = fetch.Deadline(DEADLINE_S, TIMEOUT_S, _clock, f"{DEADLINE_S} s")
+    req = fetch.Request(API + first, deadline, {
         "Authorization": "Bearer " + settings.COUNTRY_LOOKUP_KEY.strip(),
         "Accept": "application/json", "User-Agent": "PhishAwareness-country-lookup"})
-    deadline = _clock() + DEADLINE_S
     body = b""
     with _OPENER.open(req, timeout=TIMEOUT_S) as resp:
         if resp.status != 200:
@@ -287,8 +281,7 @@ def _ask(first: str) -> bytes:
             body += chunk
             if len(body) > MAX_BODY:
                 raise _Unreadable(f"larger than {MAX_BODY} bytes")
-            if _clock() > deadline:
-                raise TimeoutError(f"it took longer than {DEADLINE_S} s")
+            deadline.check()                            # an answer that is not the socket's too
     return body
 
 

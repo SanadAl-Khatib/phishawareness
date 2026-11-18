@@ -5,8 +5,9 @@ Once a day (daily, from the upkeep job - in a thread of its own, the download
 is 55 MB) and only while COUNTRY_DOWNLOAD is on:
 1. the small published `.sha256` first; when it is the one of the table in
    use, nothing more is fetched (N215);
-2. otherwise the NRO's combined file, over HTTPS (the system's certificate
-   authorities, no redirects, a deadline and a size cap - as breach.py asks),
+2. otherwise the NRO's combined file, over HTTPS (fetch.py's opener: the
+   system's certificate authorities, no redirects, a deadline that holds for
+   every read - the early review's S3 - and a size cap, as breach.py asks),
    into the data folder;
 3. its SHA-256 must be the published one;
 4. N183's checks: the parse must succeed, and each registry's count must be at
@@ -35,24 +36,23 @@ import http.client
 import json
 import os
 import re
-import ssl
 import sys
 import threading
 import time
 import urllib.error
-import urllib.request
 from array import array
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from app import countries
+from app.countries import fetch
 from app.countries._here import log, settings
 from app.countries.delegated import REGISTRIES, ParseError, Table, parse
 
 URL = "https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/nro-delegated-stats"
 SHA_URL = URL + ".sha256"
 TIMEOUT_S = 30                # per socket operation
-DEADLINE_S = 15 * 60          # the whole download
+DEADLINE_S = 15 * 60          # each request in all (the checksum, the download) - every read held to it
 MAX_BYTES = 256 << 20         # the file is ~57 MB (Nov 2026)
 MAX_SHA_BYTES = 1024
 CHUNK = 1 << 20
@@ -73,14 +73,8 @@ _OFF = ("0", "false", "no", "off")
 _clock = time.monotonic
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
-
-
-# the system CAs, hostname checked; proxies from the environment as usual
-_OPENER = urllib.request.build_opener(
-    _NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+# the system CAs, hostname checked; no redirects; proxies from the environment as usual; the deadline
+_OPENER = fetch.opener()
 
 
 class Refused(Exception):
@@ -291,9 +285,12 @@ def _why(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
+def _deadline() -> fetch.Deadline:
+    return fetch.Deadline(DEADLINE_S, TIMEOUT_S, _clock, f"{DEADLINE_S // 60} minutes")
+
+
 def _published_sha() -> str:
-    req = urllib.request.Request(SHA_URL, headers=_HEADERS, method="GET")
-    with _OPENER.open(req, timeout=TIMEOUT_S) as resp:
+    with _OPENER.open(fetch.Request(SHA_URL, _deadline(), _HEADERS), timeout=TIMEOUT_S) as resp:
         if resp.status != 200:
             raise ValueError(f"HTTP {resp.status}")
         body = resp.read(MAX_SHA_BYTES + 1)
@@ -305,10 +302,10 @@ def _published_sha() -> str:
 
 def _download(path: Path) -> str:
     """The file into `path`; its SHA-256. ValueError past MAX_BYTES,
-    TimeoutError past DEADLINE_S."""
-    deadline = _clock() + DEADLINE_S
+    TimeoutError past DEADLINE_S - every read waits only the time left."""
+    deadline = _deadline()
     digest, size = hashlib.sha256(), 0
-    req = urllib.request.Request(URL, headers=_HEADERS, method="GET")
+    req = fetch.Request(URL, deadline, _HEADERS)
     with _OPENER.open(req, timeout=TIMEOUT_S) as resp, open(path, "wb") as out:
         if resp.status != 200:
             raise ValueError(f"HTTP {resp.status}")
@@ -316,8 +313,7 @@ def _download(path: Path) -> str:
             size += len(chunk)
             if size > MAX_BYTES:
                 raise ValueError(f"larger than {MAX_BYTES >> 20} MB")
-            if _clock() > deadline:
-                raise TimeoutError(f"it took longer than {DEADLINE_S // 60} minutes")
+            deadline.check()                     # an answer that is not the socket's too
             digest.update(chunk)
             out.write(chunk)
     return digest.hexdigest()

@@ -9,7 +9,9 @@ import io
 import os
 import subprocess
 import sys
+import time
 import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -19,7 +21,8 @@ from app import countries
 from app.accounts import upkeep
 from app.config import settings
 from app.countries import __main__ as command
-from app.countries import refresh
+from app.countries import fetch, refresh
+from app.tests.drip import Drip, head
 
 _PREFIX = ""                                   # this app's settings have none
 _START_FIXTURES = ("fresh_db",)                # what this app's real start needs in the tests
@@ -30,6 +33,7 @@ SHA = hashlib.sha256(BODY).hexdigest()
 LINES = BODY.count(b"\n")
 NEW = BODY.replace(b"|FR|ipv4|2.0.0.0|", b"|IT|ipv4|2.0.0.0|")      # the next day's file
 NOW = datetime(2026, 11, 12, 3, 0, tzinfo=timezone.utc)      # two days after the sample's date
+REAL_OPENER = refresh._OPENER                 # the module's own (the fixture replaces it)
 
 
 class _Response(io.BytesIO):
@@ -250,6 +254,45 @@ def test_a_download_past_its_deadline_is_given_up(server, monkeypatch):
     assert "the download failed (TimeoutError: it took longer than 15 minutes)" in _warnings(server)[0]
 
 
+def _held_to(monkeypatch, seconds):
+    """The module's own opener, a timeout of half a second a read, `seconds`
+    in all."""
+    monkeypatch.setattr(refresh, "_OPENER", REAL_OPENER)
+    monkeypatch.setattr(refresh, "TIMEOUT_S", 0.5)
+    monkeypatch.setattr(refresh, "DEADLINE_S", seconds)
+
+
+def test_a_dripped_checksum_ends_at_the_deadline(server, monkeypatch):
+    """The early review's S3: the published SHA-256 sent a byte at a time held
+    the daily step for hours (a server of the test's own on loopback)."""
+    _held_to(monkeypatch, 1)
+    sha = f"{SHA}  nro-delegated-stats\n".encode()
+    with Drip(b"", head(len(sha)) + sha) as published:
+        monkeypatch.setattr(refresh, "SHA_URL", published.url)
+        started = time.monotonic()
+        assert refresh.refresh(NOW) is False
+        took = time.monotonic() - started
+    assert took < 2
+    [line] = _warnings(server)
+    assert "the published SHA-256 could not be fetched (TimeoutError" in line
+    assert published.request.startswith(b"GET / HTTP/1.1")
+
+
+def test_a_dripped_download_ends_at_the_deadline(server, monkeypatch):
+    _held_to(monkeypatch, 1)
+    sha = f"{SHA}  nro-delegated-stats\n".encode()
+    with Drip(head(len(sha)) + sha) as published, Drip(head(len(BODY)), BODY) as the_file:
+        monkeypatch.setattr(refresh, "SHA_URL", published.url)
+        monkeypatch.setattr(refresh, "URL", the_file.url)
+        started = time.monotonic()
+        assert refresh.refresh(NOW) is False
+        took = time.monotonic() - started
+    assert took < 2
+    [line] = _warnings(server)
+    assert "the download failed (TimeoutError" in line
+    assert countries.current() is None and list(server.folder.iterdir()) == []
+
+
 def test_a_checksum_file_that_is_not_one_is_a_failure(server):
     server.publish(BODY)
     server.answers[refresh.SHA_URL] = b"<html>a captive portal</html>"
@@ -260,9 +303,9 @@ def test_a_checksum_file_that_is_not_one_is_a_failure(server):
 
 def test_the_opener_refuses_redirects_and_checks_certificates():
     handlers = refresh._OPENER.handlers
-    [https] = [h for h in handlers if type(h).__name__ == "HTTPSHandler"]
+    [https] = [h for h in handlers if isinstance(h, urllib.request.HTTPSHandler)]
     assert https._context.verify_mode.name == "CERT_REQUIRED" and https._context.check_hostname
-    [redirect] = [h for h in handlers if isinstance(h, refresh._NoRedirect)]
+    [redirect] = [h for h in handlers if isinstance(h, fetch.NoRedirect)]
     with pytest.raises(urllib.error.HTTPError, match="redirect refused"):
         redirect.redirect_request(type("R", (), {"full_url": refresh.URL})(), None, 302, "Found", {},
                                   "https://elsewhere.example/")

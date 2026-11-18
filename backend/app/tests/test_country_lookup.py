@@ -24,12 +24,14 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.config import settings
-from app.countries import _here, lookup
+from app.countries import _here, fetch, lookup
+from app.tests.drip import Drip, head
 
 NOW = datetime(2026, 11, 15, 9, 0, tzinfo=timezone.utc)
 KEY = "tok-5f4e3d2c1b0a9988"
 ADDRESS, NETWORK, FIRST = "81.2.69.160", "81.2.69.0/24", "81.2.69.0"
 V6, V6_NETWORK, V6_FIRST = "2a01:4f8:1:2::5", "2a01:4f8:1::/48", "2a01:4f8:1::"
+REAL_OPENER = lookup._OPENER                     # the module's own (the fixture replaces it)
 
 
 class _Response:
@@ -177,11 +179,11 @@ def test_the_opener_checks_the_certificate_and_refuses_redirects():
     handlers = lookup._OPENER.handlers
     https, = [h for h in handlers if isinstance(h, urllib.request.HTTPSHandler)]
     assert https._context.verify_mode == ssl.CERT_REQUIRED and https._context.check_hostname
-    assert any(isinstance(h, lookup._NoRedirect) for h in handlers)
+    assert any(isinstance(h, fetch.NoRedirect) for h in handlers)
     assert not any(type(h) is urllib.request.HTTPRedirectHandler for h in handlers)
     with pytest.raises(urllib.error.HTTPError):
-        lookup._NoRedirect().redirect_request(urllib.request.Request(lookup.API + FIRST), None, 302, "Found",
-                                              {}, "https://elsewhere.test/")
+        fetch.NoRedirect().redirect_request(urllib.request.Request(lookup.API + FIRST), None, 302, "Found",
+                                            {}, "https://elsewhere.test/")
 
 
 @pytest.mark.parametrize("address", ["10.1.2.3", "127.0.0.1", "192.168.1.1", "100.64.1.1", "172.16.0.9",
@@ -417,6 +419,33 @@ def test_the_answer_has_a_deadline(service, monkeypatch):
     service.fake.answers = [_Response(_body(country_code="DE"))]
     assert lookup.wait(ADDRESS, 2) is None
     assert "did not answer in time" in _lines(service, "warning")[0]
+
+
+@pytest.mark.parametrize("phase", ["the head", "the body"])
+def test_a_drip_ends_at_the_deadline_and_is_said_as_a_timeout(service, monkeypatch, phase):
+    """The early review's S3: a peer that sent the answer a byte at a time,
+    each inside the timeout of one read, held a worker for hours. A server of
+    the test's own on loopback (no outside call); the module's own opener."""
+    body = _body(country_code="DE")
+    at_once, dripped = (b"", head(len(body)) + body) if phase == "the head" else (head(len(body)), body)
+    monkeypatch.setattr(lookup, "_OPENER", REAL_OPENER)
+    monkeypatch.setattr(lookup, "TIMEOUT_S", 0.5)
+    monkeypatch.setattr(lookup, "DEADLINE_S", 1)
+    came, got = threading.Event(), []
+
+    def then(answer):
+        got.append((answer, time.monotonic() - started))
+        came.set()
+    with Drip(at_once, dripped) as server:
+        monkeypatch.setattr(lookup, "API", server.url + "lite/")
+        started = time.monotonic()
+        lookup.ask(ADDRESS, then)
+        assert came.wait(3), "the worker was still held"
+    (answer, took), = got
+    assert answer is None and took < 2
+    line, = _lines(service, "warning")
+    assert "the service did not answer in time (TimeoutError" in line
+    assert _counts(service) == (1, 1) and server.request.startswith(b"GET /lite/81.2.69.0 HTTP/1.1")
 
 
 def test_a_bug_while_asking_is_said_and_no_answer(service):
