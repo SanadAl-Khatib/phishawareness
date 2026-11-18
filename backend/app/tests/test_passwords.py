@@ -384,8 +384,9 @@ def test_a_drip_ends_at_the_deadline_in_the_worker_too(hibp, monkeypatch, phase)
 
     class Watched(ThreadPoolExecutor):
         def submit(self, fn, /, *args, **kwargs):
+            asked = time.monotonic()                     # the worker's own time (the list may load first)
             future = super().submit(fn, *args, **kwargs)
-            future.add_done_callback(lambda f: (got.append((f.exception(), time.monotonic() - started)),
+            future.add_done_callback(lambda f: (got.append((f.exception(), time.monotonic() - asked)),
                                                 ended.set()))
             return future
     pool = Watched(max_workers=1)
@@ -393,7 +394,6 @@ def test_a_drip_ends_at_the_deadline_in_the_worker_too(hibp, monkeypatch, phase)
     try:
         with Drip(at_once, dripped) as server:
             monkeypatch.setattr(breach, "API", server.url + "range/")
-            started = time.monotonic()
             assert check(GOOD) == []                                     # the bundled list decides
             assert ended.wait(2), "the worker was still held"
     finally:
@@ -402,7 +402,11 @@ def test_a_drip_ends_at_the_deadline_in_the_worker_too(hibp, monkeypatch, phase)
     assert isinstance(exc, TimeoutError) and took < 2
     assert server.request.startswith(f"GET /range/{_sha1(GOOD)[:5]} HTTP/1.1".encode())
     warning, = hibp.warnings
-    assert "took longer than 1 s" in warning and _sha1(GOOD)[:5] not in warning
+    # the caller's wait or the worker's deadline, whichever ended first: either way a timeout
+    # ("took longer than 1 s"; or the worker's TimeoutError - its own words, or the socket's
+    # "timed out" when the last read had less time left than the drip's gap)
+    assert "took longer than 1 s" in warning or "could not be asked (TimeoutError: " in warning
+    assert _sha1(GOOD)[:5] not in warning
 
 
 def test_redirects_are_never_followed():
