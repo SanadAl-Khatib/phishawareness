@@ -12,7 +12,10 @@ import gzip
 import hashlib
 import re
 import socket
+import threading
+import time
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,6 +24,10 @@ import pytest
 from app.accounts import breach
 from app.accounts import passwords as pw
 from app.config import settings
+from app.countries import fetch
+from app.tests.drip import Drip, head
+
+REAL_OPENER = breach._OPENER                      # the module's own (the hibp fixture replaces it)
 
 BACKEND_LIST = (Path(__file__).resolve().parents[3] / "backend" / "app" / "data"
                 / "common_passwords.txt.gz")
@@ -346,8 +353,49 @@ def test_the_service_is_asked_about_the_password_as_it_is_stored(hibp):
     assert req.full_url.endswith("/" + _sha1(GOOD)[:5])
 
 
+@pytest.mark.parametrize("phase", ["the head", "the body"])
+def test_a_drip_ends_at_the_deadline_in_the_worker_too(hibp, monkeypatch, phase):
+    """Phase 7b (N334's twin, step 7 item 0): the caller stopped waiting at
+    DEADLINE_S, but a peer that sent its answer a byte at a time, each inside
+    the timeout of one read, held one of the four workers as long as it liked.
+    A server of the test's own on loopback (no outside call); the module's own
+    opener; the pool is watched, not replaced in what it runs."""
+    body = (f"{'0' * 35}:0\r\n" * 40).encode()
+    at_once, dripped = (b"", head(len(body)) + body) if phase == "the head" else (head(len(body)), body)
+    monkeypatch.setattr(breach, "_OPENER", REAL_OPENER)
+    monkeypatch.setattr(breach, "TIMEOUT_S", 0.5)
+    monkeypatch.setattr(breach, "DEADLINE_S", 1)
+    ended, got = threading.Event(), []
+
+    class Watched(ThreadPoolExecutor):
+        def submit(self, fn, /, *args, **kwargs):
+            asked = time.monotonic()                     # the worker's own time (the list may load first)
+            future = super().submit(fn, *args, **kwargs)
+            future.add_done_callback(lambda f: (got.append((f.exception(), time.monotonic() - asked)),
+                                                ended.set()))
+            return future
+    pool = Watched(max_workers=1)
+    monkeypatch.setattr(breach, "_POOL", pool)
+    try:
+        with Drip(at_once, dripped) as server:
+            monkeypatch.setattr(breach, "API", server.url + "range/")
+            assert check(GOOD) == []                                     # the bundled list decides
+            assert ended.wait(2), "the worker was still held"
+    finally:
+        pool.shutdown(wait=False)
+    (exc, took), = got
+    assert isinstance(exc, TimeoutError) and took < 2
+    assert server.request.startswith(f"GET /range/{_sha1(GOOD)[:5]} HTTP/1.1".encode())
+    warning, = hibp.warnings
+    # the caller's wait or the worker's deadline, whichever ended first: either way a timeout
+    # ("took longer than 1 s"; or the worker's TimeoutError - its own words, or the socket's
+    # "timed out" when the last read had less time left than the drip's gap)
+    assert "took longer than 1 s" in warning or "could not be asked (TimeoutError: " in warning
+    assert _sha1(GOOD)[:5] not in warning
+
+
 def test_redirects_are_never_followed():
-    assert any(isinstance(h, breach._NoRedirect) for h in breach._OPENER.handlers)
+    assert any(isinstance(h, fetch.NoRedirect) for h in breach._OPENER.handlers)
 
 
 def test_an_unknown_mode_means_the_stronger_check(monkeypatch):
