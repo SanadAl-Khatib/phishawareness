@@ -103,7 +103,10 @@ def test_an_employees_high_risk_event_goes_to_the_organisations_active_administr
 
 def test_the_closed_list_is_q2s_five_and_the_two_country_kinds_each_worded_on_its_own():
     kinds = sorted([*KINDS, *COUNTRY_KINDS])
-    assert sorted(get_args(routes_portal.EmployeeAlertKind)) == kinds
+    assert sorted(get_args(routes_portal.AlertKind)) == kinds
+    # 7a's contract with the portal (its test reads EmployeeAlertKind) stays Q2's five (N347)
+    assert sorted(get_args(routes_portal.EmployeeAlertKind)) == KINDS
+    assert sorted(get_args(routes_portal.CountryAlertKind)) == sorted(COUNTRY_KINDS)
     assert sorted(routes_portal.EMPLOYEE_ALERTS) == kinds
     assert len(set(routes_portal.EMPLOYEE_ALERTS.values())) == len(kinds)
 

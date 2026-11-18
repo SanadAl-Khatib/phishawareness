@@ -37,7 +37,7 @@ from __future__ import annotations
 import hmac
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Literal, get_args
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
@@ -219,10 +219,13 @@ def portal_set_inperson_flag(tenant_id: str, employee_id: str,
 
 
 # --- write: a high-risk event on an employee's portal sign-in (Phase 7a, N12) --------
+# Q2's five - sign_in_watch.HIGH_RISK: 7a's contract with the portal (its test reads this line)
 EmployeeAlertKind = Literal["copied_device", "code_lock", "different_browser", "network_code_failed",
-                            "wasnt_me",          # Q2's five - sign_in_watch.HIGH_RISK
-                            "outside_country", "blocked_country"]   # ... and Phase 7b's two (N194, N341)
-COUNTRY_KINDS = ("outside_country", "blocked_country")
+                            "wasnt_me"]
+# ... and Phase 7b's two, taken before the portal sends them (N194, N341, N347)
+CountryAlertKind = Literal["outside_country", "blocked_country"]
+AlertKind = Literal[EmployeeAlertKind, CountryAlertKind]          # the closed list: all seven
+COUNTRY_KINDS = get_args(CountryAlertKind)
 EMPLOYEE_ALERTS = {
     "copied_device": "An employee's portal sign-in used a device cookie copied from another browser",
     "code_lock": "Code checks for an employee's portal sign-in were locked after too many wrong codes",
@@ -251,7 +254,7 @@ class SecurityAlertIn(BaseModel):
     them), and when - the portal may tell it late, and its clock may run
     ahead of this one: a time still to come here is told as now (it is only
     shown)."""
-    kind: EmployeeAlertKind
+    kind: AlertKind
     email: str = Field(max_length=200)
     browser: str | None = Field(default=None, max_length=60)
     network: str | None = Field(default=None, max_length=50)
