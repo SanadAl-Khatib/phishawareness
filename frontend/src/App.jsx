@@ -220,6 +220,20 @@ export default function App({ initialLink = null }) {
     return () => window.removeEventListener("phish-unauthorized", onExpire);
   }, []);
 
+  // Block refused this network (api.js outsideSaid() - Phase 7b, N192): no
+  // end - the server's sentence is said until a request goes through again.
+  const [outside, setOutside] = useState("");
+  useEffect(() => {
+    const onOutside = (e) => setOutside(e.detail?.sentence || "");
+    const onBack = () => setOutside("");
+    window.addEventListener("phish-outside-country", onOutside);
+    window.addEventListener("phish-outside-over", onBack);
+    return () => {
+      window.removeEventListener("phish-outside-country", onOutside);
+      window.removeEventListener("phish-outside-over", onBack);
+    };
+  }, []);
+
   // A request waits for the owner's code (api.js paused()): asked for over
   // the console until it comes - or the session ends.
   useEffect(() => {
@@ -473,6 +487,8 @@ export default function App({ initialLink = null }) {
               <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
             </div>
           )}
+          {/* not an end: it goes once a request from a trusted network goes through */}
+          {outside && <div className="banner banner-error" role="alert">{outside}</div>}
           {/* a plain live region (a view's own status region stays the only one),
               filled just after it is on screen; its buttons are not part of what is announced */}
           <div className={codesLeft !== null ? "banner banner-info" : undefined}>

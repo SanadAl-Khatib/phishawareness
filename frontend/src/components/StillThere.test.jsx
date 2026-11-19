@@ -328,6 +328,20 @@ describe("two minutes before the idle end", () => {
     expect(within(screen.getByRole("alertdialog")).getByRole("alert"))
       .toHaveTextContent("The server cannot be reached - check the connection and try again.");
   });
+
+  test("a stay Block refuses on this network says the server's sentence - no end, the dialog stays (Phase 7b)",
+    async () => {
+      const said = "This network is outside the countries your organisation trusts. An administrator must "
+        + "approve it. Your administrators have been told.";
+      const { server } = session();
+      await open();
+      await at(T0 + 28 * MIN);
+      server.on(KEEP, { status: 401, body: { detail: said, code: "outside_country" } });
+      fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+      await wait(0);
+      expect(within(screen.getByRole("alertdialog")).getByRole("alert")).toHaveTextContent(said);
+      expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
+    });
 });
 
 describe("other tabs and activity", () => {

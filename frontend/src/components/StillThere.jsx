@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { OUTSIDE_COUNTRY } from "../api.js";
 import { focusBack } from "../hooks.js";
 import { IDLE_MS } from "../sessionWatch.js";
 import { localTime } from "../time.js";
@@ -52,8 +53,9 @@ export default function StillThere({ idleUntil, deadline, signedInUntil, endsAt,
     try {
       await onStay();
     } catch (e) {
-      // a 401 has already signed the console out, saying why (api.js)
-      if (alive.current && e?.status !== 401) setErr(e.message);
+      // a 401 has already signed the console out, saying why (api.js) - all but Block's refusal of this
+      // network (Phase 7b): no end, and nothing was kept - said here, in the dialog
+      if (alive.current && (e?.status !== 401 || e.code === OUTSIDE_COUNTRY)) setErr(e.message);
     } finally {
       if (alive.current) setBusy(false);
     }

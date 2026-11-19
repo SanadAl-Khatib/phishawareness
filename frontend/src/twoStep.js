@@ -60,11 +60,13 @@ export function keyWaitsUntil(until) {
 // server's own when the sign-in is over, the console's when this page's
 // sign-in is no longer the one this browser is in the middle of (another tab
 // began one since: the server answers `not_this_sign_in` and ends nothing -
-// review FX14). null: it can go on.
+// review FX14). Block stopped it from a network outside the countries the
+// organisation trusts (Phase 7b, N190 - `needs_approval`): it has ended too, and
+// the server's sentence says what comes next. null: it can go on.
 const OTHER_SIGN_IN = "Another sign-in was started in this browser, so this one cannot go on - sign in again with your "
   + "password.";
 export function signInOver(e) {
-  if (e.code === "start_again") return e.message;
+  if (e.code === "start_again" || e.code === "needs_approval") return e.message;
   return e.code === "not_this_sign_in" ? OTHER_SIGN_IN : null;
 }
 

@@ -38,11 +38,15 @@ let generation = 0;
 // N19 - see paused()): it is over once the account at this browser changes -
 // the requests that waited end with a 401 (the console has said why).
 let pause = null;
+// Block refused this account's last request on this network (Phase 7b, N192 -
+// see outsideSaid()): what the console says until a request goes through.
+let outside = false;
 function nextAccount() {
   generation += 1;
   const over = pause;
   pause = null;
   over?.reject(new ApiError(401, SIGNED_OUT));
+  outsideOver();                // the next account starts with nothing said
 }
 
 // The account THIS tab shows (review FX20): the stored one when the page
@@ -246,8 +250,18 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
   const asked = generation;
   const before = confirms;              // the confirms heard before this request went (FX16)
   const res = await send(path, opts);
-  if (res.ok) return res;
+  if (res.ok) {
+    if (!noSession && generation === asked) outsideOver();    // this network is let in again
+    return res;
+  }
   const body = await bodyOf(res);
+  // not an end either (Phase 7b, N192): Block refused this network - the session goes on, and the
+  // next request from a trusted network simply works
+  if (res.status === 401 && !noSession && body?.code === OUTSIDE_COUNTRY) {
+    const sentence = textOrNull(body.detail) || OUTSIDE_SENTENCE;
+    if (generation === asked) outsideSaid(sentence);
+    throw new ApiError(401, sentence, { code: OUTSIDE_COUNTRY });
+  }
   // not an end: the request waits for the owner's code, then goes again (N19)
   if (res.status === 401 && !noSession && mayPause && body?.code === CONFIRM_AGAIN && generation === asked) {
     if (oneTimeCode && confirms !== before) {
@@ -285,6 +299,28 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
 const CONFIRM_AGAIN = "confirm_again";
 const CONFIRM_SENTENCE = "This sign-in is being used from a network it has not used before. Type the code from "
   + "your authenticator app to go on.";
+// A network outside the countries the organisation trusts, under Block (Phase
+// 7b, N192): the server refuses a request from it - a 401 `outside_country`,
+// which is NOT an end either: nothing is signed out, the request fails with
+// the server's sentence, and the next request from a trusted network simply
+// works. The App hears "phish-outside-country" (`detail.sentence`) and says it
+// until a request of this account goes through ("phish-outside-over") - or
+// the account leaves this tab. The code to go on is refused so too, before any
+// code is looked at: its question stays.
+export const OUTSIDE_COUNTRY = "outside_country";
+const OUTSIDE_SENTENCE = "This network is outside the countries your organisation trusts. An administrator must "
+  + "approve it. Your administrators have been told.";
+function outsideSaid(sentence) {
+  outside = true;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("phish-outside-country", { detail: { sentence } }));
+  }
+}
+function outsideOver() {
+  if (!outside) return;
+  outside = false;
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("phish-outside-over"));
+}
 // A step-up that was paused (`oneTimeCode`, N125): the page's own refusal - the
 // form empties its field for the next code.
 export const NOT_RESENT = "not_resent";
@@ -360,6 +396,10 @@ async function shownAgain() {
     return;
   }
   const body = await bodyOf(res);
+  if (res.status === 401 && body?.code === OUTSIDE_COUNTRY) {      // no end: the question stays (N192)
+    if (generation === asked) outsideSaid(textOrNull(body.detail) || OUTSIDE_SENTENCE);
+    return;
+  }
   if (res.status === 401 && body?.code !== CONFIRM_AGAIN && generation === asked) {
     handleUnauthorized(endedReason(body));
   }
@@ -596,8 +636,9 @@ export async function whoseSessionNow(email) {
     const now = await req("/api/v1/auth/session", { noSession: true });
     return sameEmail(now?.email, email) ? "mine" : "other";
   } catch (e) {
-    // a pause for this network's code is no end (FX18): the console asks for it once it opens
-    return e?.status === 401 && e.code !== CONFIRM_AGAIN ? "none" : "mine";
+    // a pause for this network's code is no end (FX18): the console asks for it once it opens -
+    // nor is a network Block refuses (Phase 7b): the console says so once it opens
+    return e?.status === 401 && e.code !== CONFIRM_AGAIN && e.code !== OUTSIDE_COUNTRY ? "none" : "mine";
   }
 }
 export const keepAlive = () => req("/api/v1/auth/session/keepalive", { method: "POST" });
