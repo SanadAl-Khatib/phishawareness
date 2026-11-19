@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { endSignIn, getSecurity } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
-import { appOf, browserOf, networkOf, timesOf } from "../signIns.js";
+import { appOf, browserOf, lookupSaid, networkOf, outsideOf, timesOf, whereOf } from "../signIns.js";
 import { localDateTime } from "../time.js";
 import ForgetDevice from "./ForgetDevice.jsx";
+import IpinfoCredit from "./IpinfoCredit.jsx";
 import WasntMe from "./WasntMe.jsx";
 
 // A signed-in person's own Security page (Phase 7a, N17) - the Account view,
@@ -18,6 +19,10 @@ import WasntMe from "./WasntMe.jsx";
 // network this sign-in has not used they wait for the code like every request
 // (the user's Gate 2 answer A2 - api.js asks, then sends them again once).
 // `role`: the person's (WasntMe says who is told).
+// Phase 7b (N195, N205, N339): each event says where its network was - the
+// registries' answer, the lookup service's when it differs (then the page
+// carries IPinfo's credit line) - and, from outside the trusted countries,
+// what was outside.
 // the sign-in watch's events (backend models.SignInEventKind) in words
 const NOTICED = {
   new_device: "Signed in from a new device",
@@ -34,8 +39,13 @@ const NOTICED = {
   bad_code: "Your password was typed - then a wrong code",
   network_paused: "Your sign-in was asked for the code on a new network",
   heavy_guessing: "Many wrong passwords within an hour",
+  // Phase 7b (N189, N190)
+  outside_country: "Signed in from outside the countries your organisation trusts",
+  blocked_country: "Stopped: a sign-in from outside the countries your organisation trusts",
 };
 const NOTICED_ELSE = "Something about your sign-ins was noticed";        // a kind of a later version
+// an event's network, said where it was (Phase 7b): "" when nothing is known
+const whereAll = (row) => [whereOf(row.country), outsideOf(row.country)].filter(Boolean).map((s) => ` ${s}`).join("");
 // an unfinished sign-in the server says can still be completed (`waiting`, Gate 2 G2-F 2) has not
 // stopped - it stands under "Waiting for a code"; a row without the field reads as before
 const NOTICED_WAITING = "Your password was typed - the sign-in is waiting for its code";
@@ -230,9 +240,10 @@ export default function SecurityPanel({ role }) {
                      empty="Nothing was noticed in the last 90 days.">
               {page.events.map((row, i) => (
                 <Item key={i} title={`${noticed(row)}${timesOf(row)}`}
-                      detail={`${appOf(row)}, ${browserOf(row)}, ${networkOf(row)}. ${at(row.at)}.`} />
+                      detail={`${appOf(row)}, ${browserOf(row)}, ${networkOf(row)}. ${at(row.at)}.${whereAll(row)}`} />
               ))}
             </Section>
+            {page.events.some((row) => lookupSaid(row.country)) && <IpinfoCredit />}
             <Section id="sec-wrong" title="Wrong passwords" rows={page.wrong_passwords}
                      empty="No wrong passwords in the last 90 days."
                      hint="Counted per minute. A few are usually typing slips; many can mean someone is guessing.">
