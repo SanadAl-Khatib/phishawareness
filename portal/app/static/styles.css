@@ -189,3 +189,18 @@ ul.sec-list{list-style:none;padding:0;margin:6px 0 14px}
 .sec-what{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
 .sec-what>span{display:block}
 .sec-what>span.badge{display:inline-block;margin-left:4px}
+/* Phase 7b: "Allow until" and Remove on the review list - dialogs never wider than the screen, their
+   words break anywhere (1.4.10 at 320 px); a choice or a box reads as an option, not a field: not an
+   upper label, its box not a field's full width; an entry's allowances on a line of their own */
+#allow-dlg,#remove-dlg{max-width:min(480px,calc(100% - 2em))}
+#allow-dlg h2,#allow-dlg p,#allow-dlg label,#remove-dlg h2,#remove-dlg p,#remove-dlg li{overflow-wrap:anywhere}
+#allow-err,#remove-err{color:var(--bad)}
+#allow-err:empty,#remove-err:empty,#allow-status:empty,#remove-status:empty{margin:0}
+fieldset.field{border:0;padding:0;margin:10px 0 0;min-width:0}
+fieldset.field legend{color:var(--muted);font-size:.85rem;padding:0;margin-bottom:4px}
+label.check{display:flex;align-items:center;gap:8px;margin:6px 0;color:var(--text);font-size:inherit}
+label.check input{width:auto;margin:0;flex:none}
+ul.plain-list{list-style:none;padding:0;margin:4px 0}
+ul.allowances{flex:1 1 100%;list-style:none;padding:0;margin:0}
+ul.allowances li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:4px 0}
+.credit{margin:8px 0 0}

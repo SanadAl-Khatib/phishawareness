@@ -2327,7 +2327,7 @@ const Adm = (() => {
   // actAsked moves on (FX36): an Activity answer still on its way belongs to
   // the sign-in that asked - it lands nowhere (the page's only call counter)
   function forget(){ shownEmp=null; resetting=null; marking=null; rvState='open'; rvEntries=[]; actAsked+=1;
-                     pageRun+=1; }
+                     pageRun+=1; allowing=null; removing=null; }
   const RESET_NO_ANSWER='The portal did not answer - try again with a new code: the one you typed may have been used.';
   const RESET_WAIT='Wait a moment - your code is being checked.';
   const sameAddress=(a)=>String(a||'').trim().toLowerCase()===String((App.state.admin||{}).email||'').trim().toLowerCase();
@@ -2451,6 +2451,82 @@ const Adm = (() => {
   // who did it: the employee themself, or (a reset) the administrator
   const by=(r)=>r.actor_email && String(r.actor_email).toLowerCase()!==String(r.subject_email||'').toLowerCase()
     ? r.actor_email : 'the employee';
+  // --- where a network was (Phase 7b, N195, N205, N339 - the console's N390, N391) ---------------
+  // The countries' English names by ISO 3166-1 alpha-2 code: the portal's app/countries/names.py,
+  // written here by a script - a page test checks they are the same (change it there first).
+  const COUNTRY_NAMES={
+    AD:"Andorra", AE:"United Arab Emirates", AF:"Afghanistan", AG:"Antigua and Barbuda", AI:"Anguilla",
+    AL:"Albania", AM:"Armenia", AO:"Angola", AQ:"Antarctica", AR:"Argentina", AS:"American Samoa", AT:"Austria",
+    AU:"Australia", AW:"Aruba", AX:"Åland Islands", AZ:"Azerbaijan", BA:"Bosnia and Herzegovina",
+    BB:"Barbados", BD:"Bangladesh", BE:"Belgium", BF:"Burkina Faso", BG:"Bulgaria", BH:"Bahrain", BI:"Burundi",
+    BJ:"Benin", BL:"Saint Barthélemy", BM:"Bermuda", BN:"Brunei", BO:"Bolivia",
+    BQ:"Bonaire, Sint Eustatius and Saba", BR:"Brazil", BS:"Bahamas", BT:"Bhutan", BV:"Bouvet Island",
+    BW:"Botswana", BY:"Belarus", BZ:"Belize", CA:"Canada", CC:"Cocos (Keeling) Islands",
+    CD:"Democratic Republic of the Congo", CF:"Central African Republic", CG:"Congo", CH:"Switzerland",
+    CI:"Côte d'Ivoire", CK:"Cook Islands", CL:"Chile", CM:"Cameroon", CN:"China", CO:"Colombia",
+    CR:"Costa Rica", CU:"Cuba", CV:"Cabo Verde", CW:"Curaçao", CX:"Christmas Island", CY:"Cyprus",
+    CZ:"Czechia", DE:"Germany", DJ:"Djibouti", DK:"Denmark", DM:"Dominica", DO:"Dominican Republic", DZ:"Algeria",
+    EC:"Ecuador", EE:"Estonia", EG:"Egypt", EH:"Western Sahara", ER:"Eritrea", ES:"Spain", ET:"Ethiopia",
+    FI:"Finland", FJ:"Fiji", FK:"Falkland Islands", FM:"Micronesia", FO:"Faroe Islands", FR:"France", GA:"Gabon",
+    GB:"United Kingdom", GD:"Grenada", GE:"Georgia", GF:"French Guiana", GG:"Guernsey", GH:"Ghana", GI:"Gibraltar",
+    GL:"Greenland", GM:"Gambia", GN:"Guinea", GP:"Guadeloupe", GQ:"Equatorial Guinea", GR:"Greece",
+    GS:"South Georgia and the South Sandwich Islands", GT:"Guatemala", GU:"Guam", GW:"Guinea-Bissau", GY:"Guyana",
+    HK:"Hong Kong", HM:"Heard Island and McDonald Islands", HN:"Honduras", HR:"Croatia", HT:"Haiti", HU:"Hungary",
+    ID:"Indonesia", IE:"Ireland", IL:"Israel", IM:"Isle of Man", IN:"India", IO:"British Indian Ocean Territory",
+    IQ:"Iraq", IR:"Iran", IS:"Iceland", IT:"Italy", JE:"Jersey", JM:"Jamaica", JO:"Jordan", JP:"Japan", KE:"Kenya",
+    KG:"Kyrgyzstan", KH:"Cambodia", KI:"Kiribati", KM:"Comoros", KN:"Saint Kitts and Nevis", KP:"North Korea",
+    KR:"South Korea", KW:"Kuwait", KY:"Cayman Islands", KZ:"Kazakhstan", LA:"Laos", LB:"Lebanon", LC:"Saint Lucia",
+    LI:"Liechtenstein", LK:"Sri Lanka", LR:"Liberia", LS:"Lesotho", LT:"Lithuania", LU:"Luxembourg", LV:"Latvia",
+    LY:"Libya", MA:"Morocco", MC:"Monaco", MD:"Moldova", ME:"Montenegro", MF:"Saint Martin", MG:"Madagascar",
+    MH:"Marshall Islands", MK:"North Macedonia", ML:"Mali", MM:"Myanmar", MN:"Mongolia", MO:"Macao",
+    MP:"Northern Mariana Islands", MQ:"Martinique", MR:"Mauritania", MS:"Montserrat", MT:"Malta", MU:"Mauritius",
+    MV:"Maldives", MW:"Malawi", MX:"Mexico", MY:"Malaysia", MZ:"Mozambique", NA:"Namibia", NC:"New Caledonia",
+    NE:"Niger", NF:"Norfolk Island", NG:"Nigeria", NI:"Nicaragua", NL:"Netherlands", NO:"Norway", NP:"Nepal",
+    NR:"Nauru", NU:"Niue", NZ:"New Zealand", OM:"Oman", PA:"Panama", PE:"Peru", PF:"French Polynesia",
+    PG:"Papua New Guinea", PH:"Philippines", PK:"Pakistan", PL:"Poland", PM:"Saint Pierre and Miquelon",
+    PN:"Pitcairn", PR:"Puerto Rico", PS:"Palestine", PT:"Portugal", PW:"Palau", PY:"Paraguay", QA:"Qatar",
+    RE:"Réunion", RO:"Romania", RS:"Serbia", RU:"Russia", RW:"Rwanda", SA:"Saudi Arabia",
+    SB:"Solomon Islands", SC:"Seychelles", SD:"Sudan", SE:"Sweden", SG:"Singapore",
+    SH:"Saint Helena, Ascension and Tristan da Cunha", SI:"Slovenia", SJ:"Svalbard and Jan Mayen", SK:"Slovakia",
+    SL:"Sierra Leone", SM:"San Marino", SN:"Senegal", SO:"Somalia", SR:"Suriname", SS:"South Sudan",
+    ST:"São Tomé and Príncipe", SV:"El Salvador", SX:"Sint Maarten", SY:"Syria", SZ:"Eswatini",
+    TC:"Turks and Caicos Islands", TD:"Chad", TF:"French Southern Territories", TG:"Togo", TH:"Thailand",
+    TJ:"Tajikistan", TK:"Tokelau", TL:"Timor-Leste", TM:"Turkmenistan", TN:"Tunisia", TO:"Tonga",
+    TR:"Türkiye", TT:"Trinidad and Tobago", TV:"Tuvalu", TW:"Taiwan", TZ:"Tanzania", UA:"Ukraine",
+    UG:"Uganda", UM:"United States Minor Outlying Islands", US:"United States", UY:"Uruguay", UZ:"Uzbekistan",
+    VA:"Holy See", VC:"Saint Vincent and the Grenadines", VE:"Venezuela", VG:"British Virgin Islands",
+    VI:"United States Virgin Islands", VN:"Viet Nam", VU:"Vanuatu", WF:"Wallis and Futuna", WS:"Samoa", YE:"Yemen",
+    YT:"Mayotte", ZA:"South Africa", ZM:"Zambia", ZW:"Zimbabwe"
+  };
+  const NO_COUNTRY='none', UNKNOWN_COUNTRY='unknown';
+  // A country as the page says it: "France (FR)" - a code the table does not hold, as itself.
+  const countryName=(code)=>COUNTRY_NAMES[code] ? COUNTRY_NAMES[code]+' ('+code+')' : String(code);
+  // Names in a row: "A", "A and B", "A, B and C".
+  const countryNames=(names)=>names.length<2 ? names.join('')
+    : names.slice(0,-1).join(', ')+' and '+names[names.length-1];
+  // The lookup service's answer, when it differs from the registries' - then IPinfo's credit line shows.
+  const lookupSaid=(c)=>!!(c && c.lookup) && c.lookup.code!==NO_COUNTRY && c.lookup.code!==(c.files && c.files.code);
+  // Where an entry's network was, in words ('' when nothing is known) - the server's place names.
+  function whereOf(c){
+    if(lookupSaid(c)){
+      const placed='the lookup service places it in '+c.lookup.name;
+      return c.files ? 'Where: registered in '+c.files.name+'; '+placed+'.' : 'Where: '+placed+'.';
+    }
+    return c && c.files ? 'Where: '+c.files.name+'.' : '';
+  }
+  // The countries that were outside the trusted ones at a country entry ('' for any other).
+  function outsideOf(c){
+    const out=(c && c.outside) || [];
+    return out.length ? 'Outside the trusted countries: '+countryNames(out.map((p)=>p.name))+'.' : '';
+  }
+  // IPinfo's credit line: its free data's licence (CC BY-SA 4.0) REQUIRES it wherever an answer of the
+  // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
+  const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
+  // An active allowance in words (N394): until when in the viewer's time - the organisation's day ends then.
+  const allowedOf=(a)=>'Allowed from '+(a.scope==='any' ? 'any country'
+    : countryNames((a.countries||[]).map(countryName)))+' until '+App.when(a.until)+' - by '
+    +(a.granted_by || 'an administrator')+'.';
+
   // --- what waits for review (Phase 7a, N20 - the console's "To review" list):
   // what the sign-in watch put on the administrators' list about employees'
   // accounts in the last 90 days (a sign-in that stopped after the password,
@@ -2471,29 +2547,50 @@ const Adm = (() => {
     network_paused:'A sign-in was asked for the code on a new network',
     heavy_guessing:'Many wrong passwords within an hour',
     wasnt_me_mail_failed:"They said a sign-in wasn't them - the link to choose a new password could not be sent",
+    outside_country:'Signed in from outside the trusted countries',                  // Phase 7b (N391)
+    blocked_country:'Stopped: a sign-in from outside the trusted countries',
   };
   const ABOUT_ELSE="Something about the account's sign-ins was noticed";    // a kind of a later version
-  const REVIEW_LISTS=[['open','Waiting for review'],['reviewed','Reviewed']];
+  // the third list (Phase 7b, N214): the entries an allowance is active on, whatever their age
+  const REVIEW_LISTS=[['open','Waiting for review'],['reviewed','Reviewed'],['allowed','Allowed']];
+  const REVIEW_NONE={open:'Nothing waits for your review.', reviewed:'Nothing was reviewed in the last 90 days.',
+                     allowed:'No allowance is active now.'};
   const MARKED='Marked as reviewed. It is on the Reviewed list now.';
   const REVIEW_WAIT='Wait a moment - it is being marked.';
   let rvState='open', rvEntries=[], marking=null, markBusy=false, markFrom=null;
   const aboutOf=(e)=>(ABOUT[e.kind] || ABOUT_ELSE)+(e.count>1 ? ' ('+e.count+' times)' : '');
   const fromOf=(e)=>(e.browser || 'Unknown browser')+', '+(e.network ? 'network '+e.network : 'unknown network');
+  // An entry's active allowances (Phase 7b, N394), each with Remove - described by its own words.
+  const allowancesHtml=(e)=>(e.allowances||[]).length ? `<ul class="allowances" role="list">${e.allowances.map((a)=>
+    `<li><span id="allowance-${App.esc(a.id)}">${App.esc(allowedOf(a))}</span> <button type="button" class="ghost" `
+    +`data-n="${NONCE}" data-act="Adm.askRemove" data-args='["${App.esc(e.id)}","${App.esc(a.id)}"]' `
+    +`aria-describedby="allowance-${App.esc(a.id)}">Remove</button></li>`).join('')}</ul>` : '';
   function reviewHtml(entries){
     const open=rvState==='open';
-    const item=(e)=>`<li class="sec-item"><div class="sec-what" id="rv-${App.esc(e.id)}">`
+    // where its network was, and what was outside (Phase 7b, N391); "Allow until" on a sign-in
+    // Block stopped - in every list: the server allows a reviewed entry too (N392)
+    const item=(e)=>{
+      const where=whereOf(e.country), out=outsideOf(e.country);
+      return `<li class="sec-item"><div class="sec-what" id="rv-${App.esc(e.id)}">`
       +`<b>${App.esc(e.account)}</b>${e.high ? ' <span class="badge Critical">High risk</span>' : ''} `
       +`<span>${App.esc(aboutOf(e))}</span> <span class="small muted">${App.esc(fromOf(e))}. ${App.esc(App.when(e.at))}.</span>`
+      +(where ? ` <span class="small muted">${App.esc(where)}</span>` : '')
+      +(out ? ` <span class="small muted">${App.esc(out)}</span>` : '')
       +(e.reviewed_at ? ` <span class="small muted">Reviewed by ${App.esc(e.reviewed_by || 'an administrator')}, `
                         +`${App.esc(App.when(e.reviewed_at))}.${e.note ? ' Note: '+App.esc(e.note) : ''}</span>` : '')
       +`</div>${open ? ` <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.askReview" `
-                       +`data-args='["${App.esc(e.id)}"]' aria-describedby="rv-${App.esc(e.id)}">Mark reviewed</button>` : ''}</li>`;
+                       +`data-args='["${App.esc(e.id)}"]' aria-describedby="rv-${App.esc(e.id)}">Mark reviewed</button>` : ''}`
+      +(e.kind==='blocked_country' ? ` <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.askAllow" `
+                       +`data-args='["${App.esc(e.id)}"]' aria-describedby="rv-${App.esc(e.id)}">Allow until</button>` : '')
+      +`${allowancesHtml(e)}</li>`;
+    };
     return `<section id="rv" aria-labelledby="rv-h">
         <h3 id="rv-h" tabindex="-1">To review</h3>
         <p class="muted small">What the sign-in watch noticed about employees' accounts in the last 90 days. Look into each entry - ask the person whether it was them - then mark it reviewed.</p>
         <div class="row" role="group" aria-label="Which entries">${REVIEW_LISTS.map(([k,l])=>`<button type="button" class="tab${rvState===k?' active':''}" aria-pressed="${rvState===k}" data-n="${NONCE}" data-act="Adm.showReview" data-args='["${k}"]'>${l}</button>`).join('')}</div>
         ${entries.length ? `<ul class="sec-list" id="rv-list" role="list">${entries.map(item).join('')}</ul>`
-          : `<p class="muted">${open ? 'Nothing waits for your review.' : 'Nothing was reviewed in the last 90 days.'}</p>`}
+          : `<p class="muted">${REVIEW_NONE[rvState] || REVIEW_NONE.open}</p>`}
+        ${entries.some((e)=>lookupSaid(e.country)) ? CREDIT_HTML : ''}
       </section>`;
   }
   // the other list: the page again - the focus stays on the button pressed
@@ -2584,6 +2681,276 @@ const Adm = (() => {
     if(!shown) return;
     const h=$id('rv-h'); if(h) h.focus();
     App.say(gone || MARKED, gone ? 'alert' : 'status');
+  }
+
+  // A refusal said in a dialog: emptied, the text a moment later (announced), the focus on it.
+  function sayIn(id, text){
+    const p=$id(id);
+    p.textContent='';
+    setTimeout(()=>{ p.textContent=text; },100);
+    p.focus();
+  }
+  // After a change: the lists again (the entry's buttons with them - the focus goes to the list's
+  // heading) and what happened said - not when signed out meanwhile (FX37), nor over the lists'
+  // failure card, which has said why (RF2).
+  async function listAgain(said, alert){
+    const was=pageRun;
+    const shown=await activity();
+    if(was!==pageRun || !shown) return;
+    const h=$id('rv-h'); if(h) h.focus();
+    App.say(said, alert ? 'alert' : 'status');
+  }
+
+  // --- "Allow until" on a sign-in Block stopped (Phase 7b, N191, N212, N213 - the console's N392,
+  // N393): the employee may sign in from outside the trusted countries until the end of a day -
+  // from the countries that were outside then ("these", preselected: one step), chosen ones (a
+  // picker, 1 to 30, the stopped ones ticked already) or all countries - which is Block switched
+  // off for them, so it needs YOUR code (PhishAwareness checks it). The day: 7 on unless changed, at
+  // most 30, by the organisation's own days - the server checks and says so (the field goes by the
+  // viewer's days and has no min / max: the page's own check could only say "Check this field.").
+  // The entry is marked reviewed with it, with the note. Every refusal is said in the dialog, the
+  // focus on it; a wrong code empties the field; gone meanwhile (404): the list again, said there.
+  const ALLOW_TITLE='Allow sign-ins from outside the trusted countries?';
+  const ALLOW_DAYS=7, PICK_MAX=30, PICK_SHOWN=12;
+  const CHOOSE_ONE='Choose at least one country.';
+  const ALLOWED_SAID='Allowed. While it lasts, the entry is on the Allowed list - with Remove.';
+  const ALLOW_WAIT='Wait a moment - it is being allowed.';
+  const BY_NAME=Object.keys(COUNTRY_NAMES).sort((a,b)=>COUNTRY_NAMES[a].localeCompare(COUNTRY_NAMES[b]));
+  let allowing=null, allowBusy=false, allowFrom=null, picked=[], listed=[];
+  // the day `n` days from the viewer's today, as a date field holds it
+  function dayIn(n){
+    const d=new Date();
+    d.setDate(d.getDate()+n);
+    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  }
+  function allowDialog(){
+    let d=$id('allow-dlg');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='allow-dlg'; d.className='card';
+    d.setAttribute('aria-labelledby','allow-h');
+    d.setAttribute('aria-describedby','allow-p');
+    // Escape = Cancel - not while it is being allowed
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeAllow(); });
+    d.addEventListener('keydown', App.escapeKey(closeAllow));         // FX20
+    // the choice, a country's box, the search - this page's own listeners (no handler in the markup)
+    d.addEventListener('change',(ev)=>{
+      const t=ev.target;
+      if(t.name==='allow-scope') allowScope(t.value);
+      else if(t.name==='allow-country') pick(t.value, t.checked);
+    });
+    d.addEventListener('input',(ev)=>{ if(ev.target.id==='allow-find') findCountries(); });
+    document.body.appendChild(d);
+    return d;
+  }
+  function askAllow(id){
+    const e=rvEntries.find((x)=>x.id===id);
+    if(!e || e.kind!=='blocked_country') return;
+    allowing=e; allowBusy=false;
+    const outside=(e.country && e.country.outside) || [];
+    // an unknown country cannot be chosen (N212): "these" covers it
+    picked=outside.map((p)=>p.code).filter((code)=>code!==UNKNOWN_COUNTRY);
+    listed=[...picked];
+    const these=countryNames(outside.map((p)=>p.name)) || 'the countries it came from';
+    const choice=(value, label, on)=>`<label class="check"><input type="radio" name="allow-scope" value="${value}"`
+      +`${on ? ' checked' : ''}> ${App.esc(label)}</label>`;
+    const d=allowDialog();
+    d.innerHTML = `<h2 id="allow-h">${ALLOW_TITLE}</h2>
+      <p id="allow-p">${App.esc(aboutOf(e))} - ${App.esc(e.account)}, ${App.esc(App.when(e.at))}.</p>
+      <form data-n="${NONCE}" data-submit="Adm.doAllow" novalidate>
+        <fieldset class="field"><legend>Allow sign-ins from</legend>
+          ${choice('these', 'These countries only: '+these, true)}${choice('chosen', 'Chosen countries')}${choice('any', 'All countries')}
+        </fieldset>
+        <div id="allow-more"></div>
+        <label for="allow-date">Until the end of</label>
+        <input id="allow-date" type="date" required data-missing="Pick the last day it allows." value="${dayIn(ALLOW_DAYS)}" aria-describedby="allow-date-hint allow-date-error">
+        <p class="small field-error" id="allow-date-error"></p>
+        <p class="small muted" id="allow-date-hint">At most 30 days from today, by your organisation's own days.</p>
+        <label for="allow-note">Note (optional)</label>
+        <textarea id="allow-note" rows="2" maxlength="500" aria-describedby="allow-note-hint"></textarea>
+        <p class="small muted" id="allow-note-hint">What you found - it goes with the entry, marked reviewed. The other administrators see it.</p>
+        <p class="small muted" id="allow-status" role="status"></p>
+        <p class="small" id="allow-err" role="alert" tabindex="-1"></p>
+        <div class="row"><button type="submit" class="primary">Allow</button>
+        <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeAllow">Cancel</button></div>
+      </form>`;
+    allowFrom=document.activeElement;
+    App.modal(d);
+    d.querySelector('input[name="allow-scope"]:checked').focus();
+  }
+  // What a choice needs under it: the picker (chosen countries) or your code (all countries).
+  function allowScope(value){
+    const more=$id('allow-more');
+    if(!more) return;
+    if(value==='chosen'){
+      more.innerHTML = `<fieldset class="field"><legend>The countries to allow (1 to 30)</legend>
+          <ul class="plain-list" id="allow-listed">${listed.map(box).join('')}</ul>
+          <label for="allow-find">Find a country by name or code</label>
+          <input id="allow-find" type="search" maxlength="60" autocomplete="off" aria-describedby="allow-count">
+          <div id="allow-matches"></div>
+          <p class="small muted" id="allow-count" aria-live="polite">${picked.length} chosen - at most ${PICK_MAX}.</p>
+        </fieldset>`;
+    } else if(value==='any'){
+      more.innerHTML = `<label for="allow-code">Your code from your authenticator app</label>
+        <input id="allow-code" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Type the code your authenticator app shows now." aria-describedby="allow-code-hint allow-code-error">
+        <p class="small field-error" id="allow-code-error"></p>
+        <p class="small muted" id="allow-code-hint">All countries switches Block off for this person until then, so it needs your own code.</p>`;
+    } else {
+      more.innerHTML='';
+    }
+  }
+  // The picker (N393): the countries listed so far stay in place as boxes - ticked or not (a box
+  // that vanished would take the focus with it); typing a name or a code shows at most 12 others;
+  // one ticked there joins the list above and the focus goes back to the search; at 30 chosen the
+  // rest cannot be ticked.
+  const box=(code)=>{
+    const on=picked.includes(code);
+    return `<li><label class="check"><input type="checkbox" name="allow-country" value="${App.esc(code)}"`
+      +`${on ? ' checked' : ''}${!on && picked.length>=PICK_MAX ? ' disabled' : ''}> ${App.esc(countryName(code))}</label></li>`;
+  };
+  function pick(code, on){
+    picked = on ? [...picked.filter((c)=>c!==code), code] : picked.filter((c)=>c!==code);
+    if(on && !listed.includes(code)){
+      listed.push(code);
+      $id('allow-listed').innerHTML=listed.map(box).join('');
+      findCountries();
+      $id('allow-find').focus();
+    } else {
+      for(const b of $id('allow-dlg').querySelectorAll('input[name="allow-country"]')){
+        b.disabled = !b.checked && picked.length>=PICK_MAX;
+      }
+    }
+    $id('allow-count').textContent=picked.length+' chosen - at most '+PICK_MAX+'.';
+  }
+  function findCountries(){
+    const f=$id('allow-find'), out=$id('allow-matches');
+    if(!f || !out) return;
+    const typed=f.value.trim().toLowerCase();
+    if(!typed){ out.innerHTML=''; return; }
+    const found=BY_NAME.filter((code)=>!listed.includes(code)
+      && (code.toLowerCase()===typed || COUNTRY_NAMES[code].toLowerCase().includes(typed))).slice(0, PICK_SHOWN);
+    out.innerHTML = found.length ? `<ul class="plain-list">${found.map(box).join('')}</ul>`
+      : '<p class="small muted">No other country matches that.</p>';
+  }
+  function closeAllow(){
+    if(allowBusy){ App.say(ALLOW_WAIT); return; }
+    const d=$id('allow-dlg');
+    if(d && d.open) d.close();
+    allowing=null;
+    if(allowFrom && allowFrom.isConnected) allowFrom.focus();
+  }
+  async function doAllow(){
+    const e=allowing;
+    if(!e || allowBusy) return;
+    const chosen=$id('allow-dlg').querySelector('input[name="allow-scope"]:checked');
+    const scope=chosen ? chosen.value : 'these';
+    if(scope==='chosen' && !picked.length){ sayIn('allow-err', CHOOSE_ONE); return; }
+    const body={scope, until:$id('allow-date').value};
+    if(scope==='chosen') body.countries=[...picked];
+    const note=$id('allow-note').value.trim();
+    if(note) body.note=note;
+    if(scope==='any') body.code=$id('allow-code').value.trim();
+    allowBusy=true;
+    App.say('Allowing...');                // the dialog's own status line
+    let gone=null;
+    // all countries: a step-up's code - never sent again after the code to go on (N125)
+    try{ await api('/api/portal/admin/activity/review/'+encodeURIComponent(e.id)+'/allow',
+                   {method:'POST', body, oneTimeCode: scope==='any'}); }
+    catch(x){
+      allowBusy=false;
+      if(allowing!==e || x.handled) return;   // signed out meanwhile: that screen
+      if(x.status!==404){
+        App.say('');
+        const code=$id('allow-code');
+        if(code && (x.code==='wrong_code' || x.code==='not_resent')) code.value='';     // each code works once
+        const said=App.refusalText(x);
+        // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
+        if(!$id('allow-dlg').open){ App.say(said,'alert'); return; }
+        sayIn('allow-err', said);
+        return;
+      }
+      gone=x.message;
+    }
+    allowBusy=false;
+    if(allowing!==e) return;
+    App.say('');
+    const d=$id('allow-dlg');
+    if(d && d.open) d.close();
+    allowing=null;
+    await listAgain(gone || ALLOWED_SAID, gone!==null);
+  }
+
+  // --- Remove an active allowance, asked first (Phase 7b, N191, N214 - the console's N394; as Forget
+  // asks, 7a's G2-C): whose, what it allows, what removing does - Cancel first. Done, or gone
+  // meanwhile (404): the dialog goes, the list comes again and says so; any other refusal is said in
+  // the dialog, the focus on it.
+  const REMOVE_POINTS=['From the next sign-in or request it lets nothing through: from outside the trusted '
+    +'countries, Block stops them again.', 'They are told by email.'];
+  const REMOVED_SAID='Removed. From the next sign-in or request it lets nothing through; the person is told.';
+  const REMOVE_WAIT='Wait a moment - it is being removed.';
+  let removing=null, removeBusy=false, removeFrom=null;
+  function removeDialog(){
+    let d=$id('remove-dlg');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='remove-dlg'; d.className='card';
+    d.setAttribute('aria-labelledby','remove-h');
+    d.setAttribute('aria-describedby','remove-p remove-points');
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeRemove(); });
+    d.addEventListener('keydown', App.escapeKey(closeRemove));
+    document.body.appendChild(d);
+    return d;
+  }
+  function askRemove(entryId, allowanceId){
+    const e=rvEntries.find((x)=>x.id===entryId);
+    const a=e && (e.allowances||[]).find((x)=>x.id===allowanceId);
+    if(!a) return;
+    removing=a; removeBusy=false;
+    const d=removeDialog();
+    d.innerHTML = `<h2 id="remove-h">Remove this allowance?</h2>
+      <p id="remove-p"><b>${App.esc(e.account)}</b> <span class="muted">${App.esc(allowedOf(a))}</span></p>
+      <ul id="remove-points">${REMOVE_POINTS.map((t)=>`<li>${t}</li>`).join('')}</ul>
+      <p class="small muted" id="remove-status" role="status"></p>
+      <p class="small" id="remove-err" role="alert" tabindex="-1"></p>
+      <div class="row"><button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeRemove">Cancel</button>
+      <button type="button" class="danger" data-n="${NONCE}" data-act="Adm.doRemove">Yes, remove it</button></div>`;
+    removeFrom=document.activeElement;
+    App.modal(d);
+    d.querySelector('button').focus();      // Cancel first
+  }
+  function closeRemove(){
+    if(removeBusy){ App.say(REMOVE_WAIT); return; }
+    const d=$id('remove-dlg');
+    if(d && d.open) d.close();
+    removing=null;
+    if(removeFrom && removeFrom.isConnected) removeFrom.focus();
+  }
+  async function doRemove(){
+    const a=removing;
+    if(!a || removeBusy) return;
+    removeBusy=true;
+    App.say('Removing...');
+    let gone=null;
+    try{ await api('/api/portal/admin/activity/review/allowances/'+encodeURIComponent(a.id)+'/remove', {method:'POST'}); }
+    catch(x){
+      removeBusy=false;
+      if(removing!==a || x.handled) return;
+      if(x.status!==404){
+        App.say('');
+        const said=x.status ? x.message : 'The portal did not answer - try again.';
+        if(!$id('remove-dlg').open){ App.say(said,'alert'); return; }
+        sayIn('remove-err', said);
+        return;
+      }
+      gone=x.message;
+    }
+    removeBusy=false;
+    if(removing!==a) return;
+    App.say('');
+    const d=$id('remove-dlg');
+    if(d && d.open) d.close();
+    removing=null;
+    await listAgain(gone || REMOVED_SAID, gone!==null);
   }
 
   // The page's two lists. Only the answer to the latest call is shown (FX17,
@@ -2871,6 +3238,7 @@ const Adm = (() => {
   return { authScreen, doLogin, home, tab, overview, retry, sync, employees, employeeDetail,
            askReset, closeReset, doReset, activity, retryActivity, forget, mine,
            showReview, askReview, closeReview, doReview,
+           askAllow, closeAllow, doAllow, askRemove, closeRemove, doRemove,
            assign, policies, createPolicy, uploadPolicy, deactivatePolicy,
            modules, createModule, deactivateModule, ticketing, saveTicketConfig,
            testTicket, settings, saveSettings, testSettings };
