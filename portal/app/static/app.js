@@ -821,10 +821,84 @@ const App = (() => {
     if(Emp.takeLink()){ Emp.linkPage(); } else if(Emp.unfinished()){ Emp.resume(); } else { landing(); }
   }
 
+  // --- where a network was (Phase 7b, N195, N205, N339 - the console's N390, N391): the Activity review's
+  // entries and the employee's own Security page (N410) say it alike ---------------------------------------
+  // The countries' English names by ISO 3166-1 alpha-2 code: the portal's app/countries/names.py,
+  // written here by a script - a page test checks they are the same (change it there first).
+  const COUNTRY_NAMES={
+    AD:"Andorra", AE:"United Arab Emirates", AF:"Afghanistan", AG:"Antigua and Barbuda", AI:"Anguilla",
+    AL:"Albania", AM:"Armenia", AO:"Angola", AQ:"Antarctica", AR:"Argentina", AS:"American Samoa", AT:"Austria",
+    AU:"Australia", AW:"Aruba", AX:"Åland Islands", AZ:"Azerbaijan", BA:"Bosnia and Herzegovina",
+    BB:"Barbados", BD:"Bangladesh", BE:"Belgium", BF:"Burkina Faso", BG:"Bulgaria", BH:"Bahrain", BI:"Burundi",
+    BJ:"Benin", BL:"Saint Barthélemy", BM:"Bermuda", BN:"Brunei", BO:"Bolivia",
+    BQ:"Bonaire, Sint Eustatius and Saba", BR:"Brazil", BS:"Bahamas", BT:"Bhutan", BV:"Bouvet Island",
+    BW:"Botswana", BY:"Belarus", BZ:"Belize", CA:"Canada", CC:"Cocos (Keeling) Islands",
+    CD:"Democratic Republic of the Congo", CF:"Central African Republic", CG:"Congo", CH:"Switzerland",
+    CI:"Côte d'Ivoire", CK:"Cook Islands", CL:"Chile", CM:"Cameroon", CN:"China", CO:"Colombia",
+    CR:"Costa Rica", CU:"Cuba", CV:"Cabo Verde", CW:"Curaçao", CX:"Christmas Island", CY:"Cyprus",
+    CZ:"Czechia", DE:"Germany", DJ:"Djibouti", DK:"Denmark", DM:"Dominica", DO:"Dominican Republic", DZ:"Algeria",
+    EC:"Ecuador", EE:"Estonia", EG:"Egypt", EH:"Western Sahara", ER:"Eritrea", ES:"Spain", ET:"Ethiopia",
+    FI:"Finland", FJ:"Fiji", FK:"Falkland Islands", FM:"Micronesia", FO:"Faroe Islands", FR:"France", GA:"Gabon",
+    GB:"United Kingdom", GD:"Grenada", GE:"Georgia", GF:"French Guiana", GG:"Guernsey", GH:"Ghana", GI:"Gibraltar",
+    GL:"Greenland", GM:"Gambia", GN:"Guinea", GP:"Guadeloupe", GQ:"Equatorial Guinea", GR:"Greece",
+    GS:"South Georgia and the South Sandwich Islands", GT:"Guatemala", GU:"Guam", GW:"Guinea-Bissau", GY:"Guyana",
+    HK:"Hong Kong", HM:"Heard Island and McDonald Islands", HN:"Honduras", HR:"Croatia", HT:"Haiti", HU:"Hungary",
+    ID:"Indonesia", IE:"Ireland", IL:"Israel", IM:"Isle of Man", IN:"India", IO:"British Indian Ocean Territory",
+    IQ:"Iraq", IR:"Iran", IS:"Iceland", IT:"Italy", JE:"Jersey", JM:"Jamaica", JO:"Jordan", JP:"Japan", KE:"Kenya",
+    KG:"Kyrgyzstan", KH:"Cambodia", KI:"Kiribati", KM:"Comoros", KN:"Saint Kitts and Nevis", KP:"North Korea",
+    KR:"South Korea", KW:"Kuwait", KY:"Cayman Islands", KZ:"Kazakhstan", LA:"Laos", LB:"Lebanon", LC:"Saint Lucia",
+    LI:"Liechtenstein", LK:"Sri Lanka", LR:"Liberia", LS:"Lesotho", LT:"Lithuania", LU:"Luxembourg", LV:"Latvia",
+    LY:"Libya", MA:"Morocco", MC:"Monaco", MD:"Moldova", ME:"Montenegro", MF:"Saint Martin", MG:"Madagascar",
+    MH:"Marshall Islands", MK:"North Macedonia", ML:"Mali", MM:"Myanmar", MN:"Mongolia", MO:"Macao",
+    MP:"Northern Mariana Islands", MQ:"Martinique", MR:"Mauritania", MS:"Montserrat", MT:"Malta", MU:"Mauritius",
+    MV:"Maldives", MW:"Malawi", MX:"Mexico", MY:"Malaysia", MZ:"Mozambique", NA:"Namibia", NC:"New Caledonia",
+    NE:"Niger", NF:"Norfolk Island", NG:"Nigeria", NI:"Nicaragua", NL:"Netherlands", NO:"Norway", NP:"Nepal",
+    NR:"Nauru", NU:"Niue", NZ:"New Zealand", OM:"Oman", PA:"Panama", PE:"Peru", PF:"French Polynesia",
+    PG:"Papua New Guinea", PH:"Philippines", PK:"Pakistan", PL:"Poland", PM:"Saint Pierre and Miquelon",
+    PN:"Pitcairn", PR:"Puerto Rico", PS:"Palestine", PT:"Portugal", PW:"Palau", PY:"Paraguay", QA:"Qatar",
+    RE:"Réunion", RO:"Romania", RS:"Serbia", RU:"Russia", RW:"Rwanda", SA:"Saudi Arabia",
+    SB:"Solomon Islands", SC:"Seychelles", SD:"Sudan", SE:"Sweden", SG:"Singapore",
+    SH:"Saint Helena, Ascension and Tristan da Cunha", SI:"Slovenia", SJ:"Svalbard and Jan Mayen", SK:"Slovakia",
+    SL:"Sierra Leone", SM:"San Marino", SN:"Senegal", SO:"Somalia", SR:"Suriname", SS:"South Sudan",
+    ST:"São Tomé and Príncipe", SV:"El Salvador", SX:"Sint Maarten", SY:"Syria", SZ:"Eswatini",
+    TC:"Turks and Caicos Islands", TD:"Chad", TF:"French Southern Territories", TG:"Togo", TH:"Thailand",
+    TJ:"Tajikistan", TK:"Tokelau", TL:"Timor-Leste", TM:"Turkmenistan", TN:"Tunisia", TO:"Tonga",
+    TR:"Türkiye", TT:"Trinidad and Tobago", TV:"Tuvalu", TW:"Taiwan", TZ:"Tanzania", UA:"Ukraine",
+    UG:"Uganda", UM:"United States Minor Outlying Islands", US:"United States", UY:"Uruguay", UZ:"Uzbekistan",
+    VA:"Holy See", VC:"Saint Vincent and the Grenadines", VE:"Venezuela", VG:"British Virgin Islands",
+    VI:"United States Virgin Islands", VN:"Viet Nam", VU:"Vanuatu", WF:"Wallis and Futuna", WS:"Samoa", YE:"Yemen",
+    YT:"Mayotte", ZA:"South Africa", ZM:"Zambia", ZW:"Zimbabwe"
+  };
+  const NO_COUNTRY='none', UNKNOWN_COUNTRY='unknown';
+  // A country as the page says it: "France (FR)" - a code the table does not hold, as itself.
+  const countryName=(code)=>COUNTRY_NAMES[code] ? COUNTRY_NAMES[code]+' ('+code+')' : String(code);
+  // Names in a row: "A", "A and B", "A, B and C".
+  const countryNames=(names)=>names.length<2 ? names.join('')
+    : names.slice(0,-1).join(', ')+' and '+names[names.length-1];
+  // The lookup service's answer, when it differs from the registries' - then IPinfo's credit line shows.
+  const lookupSaid=(c)=>!!(c && c.lookup) && c.lookup.code!==NO_COUNTRY && c.lookup.code!==(c.files && c.files.code);
+  // Where an entry's network was, in words ('' when nothing is known) - the server's place names.
+  function whereOf(c){
+    if(lookupSaid(c)){
+      const placed='the lookup service places it in '+c.lookup.name;
+      return c.files ? 'Where: registered in '+c.files.name+'; '+placed+'.' : 'Where: '+placed+'.';
+    }
+    return c && c.files ? 'Where: '+c.files.name+'.' : '';
+  }
+  // The countries that were outside the trusted ones at a country entry ('' for any other).
+  function outsideOf(c){
+    const out=(c && c.outside) || [];
+    return out.length ? 'Outside the trusted countries: '+countryNames(out.map((p)=>p.name))+'.' : '';
+  }
+  // IPinfo's credit line: its free data's licence (CC BY-SA 4.0) REQUIRES it wherever an answer of the
+  // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
+  const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
+
   return { UNREADABLE, allLists, state, api, only, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, confirmCode, ended,
-           escapeKey };
+           escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,
+           outsideOf, CREDIT_HTML };
 })();
 
 
@@ -1615,8 +1689,13 @@ const Emp = (() => {
     network_paused:'Your sign-in was asked for the code on a new network',
     heavy_guessing:'Many wrong passwords within an hour',
     wasnt_me_mail_failed:'The link to choose a new password could not be sent',     // FX27
+    outside_country:'Signed in from outside the countries your organisation trusts',       // Phase 7b (N410)
+    blocked_country:'Stopped: a sign-in from outside the countries your organisation trusts',
   };
   const NOTICED_ELSE='Something about your sign-ins was noticed';        // a kind of a later version
+  // where an event's network was, what was outside, IPinfo's credit line (Phase 7b, N410): App's words
+  const {lookupSaid, whereOf, outsideOf, CREDIT_HTML}=App;
+  const placeOf=(r)=>[whereOf(r.country), outsideOf(r.country)].filter(Boolean).map((x)=>' '+x).join('');
   // an unfinished sign-in the server says can still be completed (`waiting`, Gate 2 G2-F 2) has
   // not stopped - it stands under "Waiting for a code"; a row without the field reads as before
   const NOTICED_WAITING='Your password was typed - the sign-in is waiting for its code';
@@ -1706,9 +1785,10 @@ const Emp = (() => {
   }
   // "Try again" goes when pressed: the focus is handed to the heading first
   function secReload(){ $id('sec-title').focus(); return loadSecurity(); }
-  const secSection=(id, title, rows, empty, hint, item)=>`<section aria-labelledby="sec-h-${id}">
+  // `foot`: under the list (the credit line - N410)
+  const secSection=(id, title, rows, empty, hint, item, foot='')=>`<section aria-labelledby="sec-h-${id}">
       <h4 id="sec-h-${id}">${title}</h4>${hint ? `<p class="small muted">${hint}</p>` : ''}
-      ${rows.length ? `<ul class="sec-list" role="list">${rows.map(item).join('')}</ul>` : `<p class="small muted">${empty}</p>`}
+      ${rows.length ? `<ul class="sec-list" role="list">${rows.map(item).join('')}</ul>` : `<p class="small muted">${empty}</p>`}${foot}
     </section>`;
   // a row: what it is, where it came from - and its button, described by them
   const secItem=(id, title, detail, btn='')=>`<li class="sec-item"><div class="sec-what"${id ? ` id="${id}"` : ''}>`
@@ -1739,7 +1819,8 @@ const Emp = (() => {
         (r)=>secItem('', w(r.at), `${browserOf(r,true)}, ${networkOf(r)}. `
                                   +`${r.ended ? ENDED[r.ended] || 'Ended.' : 'Still signed in.'}`))
       + secSection('seen', 'What was noticed', sec.events, 'Nothing was noticed in the last 90 days.', '',
-        (r)=>secItem('', noticed(r)+timesOf(r), `${browserOf(r,true)}, ${networkOf(r)}. ${w(r.at)}.`))
+        (r)=>secItem('', noticed(r)+timesOf(r), `${browserOf(r,true)}, ${networkOf(r)}. ${w(r.at)}.${placeOf(r)}`),
+        sec.events.some((r)=>lookupSaid(r.country)) ? CREDIT_HTML : '')
       + secSection('wrong', 'Wrong passwords', sec.wrong_passwords, 'No wrong passwords in the last 90 days.',
         'Counted per minute. A few are usually typing slips; many can mean someone is guessing.',
         (r)=>secItem('', r.count===1 ? '1 wrong password' : r.count+' wrong passwords',
@@ -2451,77 +2532,8 @@ const Adm = (() => {
   // who did it: the employee themself, or (a reset) the administrator
   const by=(r)=>r.actor_email && String(r.actor_email).toLowerCase()!==String(r.subject_email||'').toLowerCase()
     ? r.actor_email : 'the employee';
-  // --- where a network was (Phase 7b, N195, N205, N339 - the console's N390, N391) ---------------
-  // The countries' English names by ISO 3166-1 alpha-2 code: the portal's app/countries/names.py,
-  // written here by a script - a page test checks they are the same (change it there first).
-  const COUNTRY_NAMES={
-    AD:"Andorra", AE:"United Arab Emirates", AF:"Afghanistan", AG:"Antigua and Barbuda", AI:"Anguilla",
-    AL:"Albania", AM:"Armenia", AO:"Angola", AQ:"Antarctica", AR:"Argentina", AS:"American Samoa", AT:"Austria",
-    AU:"Australia", AW:"Aruba", AX:"Åland Islands", AZ:"Azerbaijan", BA:"Bosnia and Herzegovina",
-    BB:"Barbados", BD:"Bangladesh", BE:"Belgium", BF:"Burkina Faso", BG:"Bulgaria", BH:"Bahrain", BI:"Burundi",
-    BJ:"Benin", BL:"Saint Barthélemy", BM:"Bermuda", BN:"Brunei", BO:"Bolivia",
-    BQ:"Bonaire, Sint Eustatius and Saba", BR:"Brazil", BS:"Bahamas", BT:"Bhutan", BV:"Bouvet Island",
-    BW:"Botswana", BY:"Belarus", BZ:"Belize", CA:"Canada", CC:"Cocos (Keeling) Islands",
-    CD:"Democratic Republic of the Congo", CF:"Central African Republic", CG:"Congo", CH:"Switzerland",
-    CI:"Côte d'Ivoire", CK:"Cook Islands", CL:"Chile", CM:"Cameroon", CN:"China", CO:"Colombia",
-    CR:"Costa Rica", CU:"Cuba", CV:"Cabo Verde", CW:"Curaçao", CX:"Christmas Island", CY:"Cyprus",
-    CZ:"Czechia", DE:"Germany", DJ:"Djibouti", DK:"Denmark", DM:"Dominica", DO:"Dominican Republic", DZ:"Algeria",
-    EC:"Ecuador", EE:"Estonia", EG:"Egypt", EH:"Western Sahara", ER:"Eritrea", ES:"Spain", ET:"Ethiopia",
-    FI:"Finland", FJ:"Fiji", FK:"Falkland Islands", FM:"Micronesia", FO:"Faroe Islands", FR:"France", GA:"Gabon",
-    GB:"United Kingdom", GD:"Grenada", GE:"Georgia", GF:"French Guiana", GG:"Guernsey", GH:"Ghana", GI:"Gibraltar",
-    GL:"Greenland", GM:"Gambia", GN:"Guinea", GP:"Guadeloupe", GQ:"Equatorial Guinea", GR:"Greece",
-    GS:"South Georgia and the South Sandwich Islands", GT:"Guatemala", GU:"Guam", GW:"Guinea-Bissau", GY:"Guyana",
-    HK:"Hong Kong", HM:"Heard Island and McDonald Islands", HN:"Honduras", HR:"Croatia", HT:"Haiti", HU:"Hungary",
-    ID:"Indonesia", IE:"Ireland", IL:"Israel", IM:"Isle of Man", IN:"India", IO:"British Indian Ocean Territory",
-    IQ:"Iraq", IR:"Iran", IS:"Iceland", IT:"Italy", JE:"Jersey", JM:"Jamaica", JO:"Jordan", JP:"Japan", KE:"Kenya",
-    KG:"Kyrgyzstan", KH:"Cambodia", KI:"Kiribati", KM:"Comoros", KN:"Saint Kitts and Nevis", KP:"North Korea",
-    KR:"South Korea", KW:"Kuwait", KY:"Cayman Islands", KZ:"Kazakhstan", LA:"Laos", LB:"Lebanon", LC:"Saint Lucia",
-    LI:"Liechtenstein", LK:"Sri Lanka", LR:"Liberia", LS:"Lesotho", LT:"Lithuania", LU:"Luxembourg", LV:"Latvia",
-    LY:"Libya", MA:"Morocco", MC:"Monaco", MD:"Moldova", ME:"Montenegro", MF:"Saint Martin", MG:"Madagascar",
-    MH:"Marshall Islands", MK:"North Macedonia", ML:"Mali", MM:"Myanmar", MN:"Mongolia", MO:"Macao",
-    MP:"Northern Mariana Islands", MQ:"Martinique", MR:"Mauritania", MS:"Montserrat", MT:"Malta", MU:"Mauritius",
-    MV:"Maldives", MW:"Malawi", MX:"Mexico", MY:"Malaysia", MZ:"Mozambique", NA:"Namibia", NC:"New Caledonia",
-    NE:"Niger", NF:"Norfolk Island", NG:"Nigeria", NI:"Nicaragua", NL:"Netherlands", NO:"Norway", NP:"Nepal",
-    NR:"Nauru", NU:"Niue", NZ:"New Zealand", OM:"Oman", PA:"Panama", PE:"Peru", PF:"French Polynesia",
-    PG:"Papua New Guinea", PH:"Philippines", PK:"Pakistan", PL:"Poland", PM:"Saint Pierre and Miquelon",
-    PN:"Pitcairn", PR:"Puerto Rico", PS:"Palestine", PT:"Portugal", PW:"Palau", PY:"Paraguay", QA:"Qatar",
-    RE:"Réunion", RO:"Romania", RS:"Serbia", RU:"Russia", RW:"Rwanda", SA:"Saudi Arabia",
-    SB:"Solomon Islands", SC:"Seychelles", SD:"Sudan", SE:"Sweden", SG:"Singapore",
-    SH:"Saint Helena, Ascension and Tristan da Cunha", SI:"Slovenia", SJ:"Svalbard and Jan Mayen", SK:"Slovakia",
-    SL:"Sierra Leone", SM:"San Marino", SN:"Senegal", SO:"Somalia", SR:"Suriname", SS:"South Sudan",
-    ST:"São Tomé and Príncipe", SV:"El Salvador", SX:"Sint Maarten", SY:"Syria", SZ:"Eswatini",
-    TC:"Turks and Caicos Islands", TD:"Chad", TF:"French Southern Territories", TG:"Togo", TH:"Thailand",
-    TJ:"Tajikistan", TK:"Tokelau", TL:"Timor-Leste", TM:"Turkmenistan", TN:"Tunisia", TO:"Tonga",
-    TR:"Türkiye", TT:"Trinidad and Tobago", TV:"Tuvalu", TW:"Taiwan", TZ:"Tanzania", UA:"Ukraine",
-    UG:"Uganda", UM:"United States Minor Outlying Islands", US:"United States", UY:"Uruguay", UZ:"Uzbekistan",
-    VA:"Holy See", VC:"Saint Vincent and the Grenadines", VE:"Venezuela", VG:"British Virgin Islands",
-    VI:"United States Virgin Islands", VN:"Viet Nam", VU:"Vanuatu", WF:"Wallis and Futuna", WS:"Samoa", YE:"Yemen",
-    YT:"Mayotte", ZA:"South Africa", ZM:"Zambia", ZW:"Zimbabwe"
-  };
-  const NO_COUNTRY='none', UNKNOWN_COUNTRY='unknown';
-  // A country as the page says it: "France (FR)" - a code the table does not hold, as itself.
-  const countryName=(code)=>COUNTRY_NAMES[code] ? COUNTRY_NAMES[code]+' ('+code+')' : String(code);
-  // Names in a row: "A", "A and B", "A, B and C".
-  const countryNames=(names)=>names.length<2 ? names.join('')
-    : names.slice(0,-1).join(', ')+' and '+names[names.length-1];
-  // The lookup service's answer, when it differs from the registries' - then IPinfo's credit line shows.
-  const lookupSaid=(c)=>!!(c && c.lookup) && c.lookup.code!==NO_COUNTRY && c.lookup.code!==(c.files && c.files.code);
-  // Where an entry's network was, in words ('' when nothing is known) - the server's place names.
-  function whereOf(c){
-    if(lookupSaid(c)){
-      const placed='the lookup service places it in '+c.lookup.name;
-      return c.files ? 'Where: registered in '+c.files.name+'; '+placed+'.' : 'Where: '+placed+'.';
-    }
-    return c && c.files ? 'Where: '+c.files.name+'.' : '';
-  }
-  // The countries that were outside the trusted ones at a country entry ('' for any other).
-  function outsideOf(c){
-    const out=(c && c.outside) || [];
-    return out.length ? 'Outside the trusted countries: '+countryNames(out.map((p)=>p.name))+'.' : '';
-  }
-  // IPinfo's credit line: its free data's licence (CC BY-SA 4.0) REQUIRES it wherever an answer of the
-  // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
-  const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
+  // --- where a network was (Phase 7b): App's helpers - the employee's Security page says it too (N410) ------
+  const {COUNTRY_NAMES, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf, outsideOf, CREDIT_HTML}=App;
   // An active allowance in words (N394): until when in the viewer's time - the organisation's day ends then.
   const allowedOf=(a)=>'Allowed from '+(a.scope==='any' ? 'any country'
     : countryNames((a.countries||[]).map(countryName)))+' until '+App.when(a.until)+' - by '

@@ -7,9 +7,10 @@ too).
 * GET: the running sign-in (an employee has one at a time - this one), the
   unfinished ones (the password typed, the code not yet), the devices of the last
   sign_in_watch.LOOK_BACK, the completed sign-ins of that time (and why each ended),
-  the sign-in watch's events and - a list of their own, so they never crowd those
-  out - the wrong passwords typed for the account, per minute: the newest LIST_MAX
-  of each. Ids are row ids, never a token or a hash.
+  the sign-in watch's events - each with where its network is, as the Activity list
+  says it (Phase 7b, N410: sign_in_watch.where_from) - and - a list of their own, so
+  they never crowd those out - the wrong passwords typed for the account, per minute:
+  the newest LIST_MAX of each. Ids are row ids, never a token or a hash.
 * End an unfinished sign-in (`ended_by_owner`); forget a device (its next sign-in
   is a new device again). This sign-in ends by signing out.
 No code of their own is asked (N11): these only take access away - and an owner whose
@@ -83,7 +84,8 @@ def security_page(signed=Depends(signed_employee), db: Session = Depends(get_db)
                       "ended": sessions.why_ended(row, now)} for row in sign_ins],
         "events": [{"kind": row.kind, "browser": row.ua_family, "network": row.ip_prefix,
                     "at": _at(row.created_at), "count": row.count,
-                    "waiting": row.kind == sign_in_watch.UNFINISHED_KIND and row.session_id in waiting}
+                    "waiting": row.kind == sign_in_watch.UNFINISHED_KIND and row.session_id in waiting,
+                    "country": sign_in_watch.where_from(row)}                 # Phase 7b: where it was (N410)
                    for row in events],
         "wrong_passwords": [{"browser": row.ua_family, "network": row.ip_prefix, "at": _at(row.created_at),
                              "count": row.count} for row in wrong],
