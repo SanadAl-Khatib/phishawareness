@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import date, datetime, timezone
 
 import pytest
 from sqlalchemy import text
@@ -19,6 +20,7 @@ import app.db.base as base
 from app.api.manage import sign_in_countries as route
 from app.config import settings
 from app.countries import lookup
+from app.db import models as m
 from app.tests import test_sign_in_countries as page
 from app.tests.test_country_lookup_sign_in import _Provider, _settle
 from app.tests.test_sign_in_countries import ALERT, FR, OFFICE, Browser, _refused_and_code_kept, _row
@@ -157,3 +159,65 @@ def test_without_the_tick_the_page_gives_no_second_answer(org, table, provider):
     assert boss.put(org["tid"], **ALERT, **TICKED).status_code == 200
     assert boss.put(org["tid"], **ALERT).status_code == 200
     assert boss.get(org["tid"]).json()["your_address"]["second"] is None
+
+
+# --- the page: the lookup's state (N208; N389, approved by the main session) ------------------------
+# The clock is page.NOW, 12 November 10:00 UTC: "yesterday" is 11 November (the lookup's days are UTC).
+def _at(*args):
+    return datetime(*args, tzinfo=timezone.utc)
+
+
+def _kept(*answers, days=()):
+    """Answers the lookup service gave (network, country, when) and its days' counts (day, asked,
+    not asked), as the lookup module writes them - any process's."""
+    with base.SessionLocal() as s:
+        s.add_all([m.NetworkCountry(network=n, country=c, answered_at=at) for n, c, at in answers])
+        s.add_all([m.CountryLookupDay(day=d, asked=a, not_asked=n) for d, a, n in days])
+        s.commit()
+
+
+THREE_DAYS = [(date(2026, 11, 12), 9, 5), (date(2026, 11, 11), 40, 3), (date(2026, 11, 10), 50, 7)]
+
+
+def test_the_page_gives_the_last_answer_and_yesterdays_misses(org, table, clock, provider):
+    _kept(("2.1.2.0/24", "FR", _at(2026, 11, 12, 9, 30)), ("5.1.4.0/24", None, _at(2026, 11, 11, 22, 0)),
+          days=THREE_DAYS)
+    j = Browser(org["boss"], FR).get(org["tid"]).json()
+    assert j["lookup"] == {"provider": "IPinfo Lite", "credit": "IP address data is powered by IPinfo",
+                           "credit_url": "https://ipinfo.io", "service": True,
+                           "last_answer": "2026-11-12T09:30:00Z", "not_asked_yesterday": 3}
+    assert provider.requests == []                            # the page asked nothing
+
+
+def test_the_saves_answer_gives_the_lookups_state_too(org, table, clock, provider):
+    _kept(("2.1.2.0/24", "FR", _at(2026, 11, 11, 8, 0)), days=THREE_DAYS)
+    r = Browser(org["boss"], FR).put(org["tid"], **ALERT)
+    assert r.status_code == 200, r.text
+    lk = r.json()["lookup"]
+    assert (lk["service"], lk["last_answer"], lk["not_asked_yesterday"]) == (True, "2026-11-11T08:00:00Z", 3)
+
+
+def test_the_days_counts_follow_the_clock(org, table, clock, provider):
+    _kept(days=THREE_DAYS)
+    boss = Browser(org["boss"], FR)
+    clock[0] = _at(2026, 11, 13, 0, 5)                        # past midnight UTC: 12 November is yesterday
+    assert boss.get(org["tid"]).json()["lookup"]["not_asked_yesterday"] == 5
+    clock[0] = _at(2026, 11, 20, 10, 0)                       # no row for yesterday: none missed
+    assert boss.get(org["tid"]).json()["lookup"]["not_asked_yesterday"] == 0
+
+
+def test_without_a_service_the_page_still_gives_what_was_kept(org, table, clock):
+    _kept(("2.1.2.0/24", "FR", _at(2026, 11, 12, 9, 30)), days=THREE_DAYS)     # the key was taken away since
+    lk = Browser(org["boss"], FR).get(org["tid"]).json()["lookup"]
+    assert (lk["provider"], lk["service"], lk["last_answer"], lk["not_asked_yesterday"]) == (
+        "IPinfo Lite", False, "2026-11-12T09:30:00Z", 3)
+
+
+def test_the_lookups_state_has_its_openapi_words(org):
+    from app.main import app
+    schemas = app.openapi()["components"]["schemas"]
+    assert schemas["SignInCountriesOut"]["properties"]["lookup"]["$ref"].endswith("/LookupStateOut")
+    words = " ".join(schemas["LookupStateOut"]["description"].split())
+    for said in ("credit line", "wherever its answers are shown", "yesterday (UTC)", "registry files only",
+                 "never its key"):
+        assert said in words

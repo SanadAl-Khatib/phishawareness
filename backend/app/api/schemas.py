@@ -449,6 +449,22 @@ class CountryDataOut(BaseModel):
     is_old: bool                              # more than 7 days old: still used
 
 
+class LookupStateOut(BaseModel):
+    """The lookup service's state, for the setting page (N208): the one
+    provider this server can ask (named even when it has none set up), the
+    credit line its terms require wherever its answers are shown, with its
+    link; whether this server has it set up (the provider and its key -
+    never its key); when its last answer came (any process; None: none is
+    kept); and how many questions could not be asked yesterday (UTC) - those
+    sign-ins were checked with the registry files only."""
+    provider: str                             # "IPinfo Lite"
+    credit: str                               # "IP address data is powered by IPinfo"
+    credit_url: str                           # "https://ipinfo.io"
+    service: bool                             # as lookup_service
+    last_answer: Optional[datetime] = None
+    not_asked_yesterday: int
+
+
 class SignInCountriesOut(BaseModel):
     """An organisation's trusted countries as saved (no row: Off), and what
     the setting page says around them."""
@@ -464,6 +480,7 @@ class SignInCountriesOut(BaseModel):
     install_off: bool                         # SIGN_IN_COUNTRIES=off: every organisation is Off (N196)
     lookup_service: bool                      # COUNTRY_LOOKUP is set on this server (N209's tick box)
     warning: Optional[str] = None             # a save: the lookup did not answer in time (N209)
+    lookup: LookupStateOut                    # the lookup service's state (N208)
 
 
 class SignInCountriesIn(BaseModel):

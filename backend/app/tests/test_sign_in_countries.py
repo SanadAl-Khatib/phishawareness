@@ -207,7 +207,11 @@ def test_an_administrator_reads_the_setting_and_their_address_now(org, table, cl
         "second_source": False, "updated_at": None, "updated_by": None,
         "your_address": {"country": "FR", "name": "France (FR)", "second": None, "second_name": None},
         "data": {"has_data": True, "date": "2026-11-10", "is_old": False},
-        "install_off": False, "lookup_service": False, "warning": None}
+        "install_off": False, "lookup_service": False, "warning": None,
+        # the lookup's state (N208, N389): the one provider named even when this server has none
+        "lookup": {"provider": "IPinfo Lite", "credit": "IP address data is powered by IPinfo",
+                   "credit_url": "https://ipinfo.io", "service": False, "last_answer": None,
+                   "not_asked_yesterday": 0}}
 
 
 @pytest.mark.parametrize("ip, country, name", [
@@ -432,7 +436,9 @@ def test_the_page_says_a_lookup_service_only_with_its_provider_and_key(org, tabl
                                                                          shown):
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP", name)
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", key)
-    assert Browser(org["boss"], FR).get(org["tid"]).json()["lookup_service"] is shown
+    j = Browser(org["boss"], FR).get(org["tid"]).json()
+    assert j["lookup_service"] is shown and j["lookup"]["service"] is shown
+    assert j["lookup"]["provider"] == "IPinfo Lite"                   # named either way (N389)
 
 
 # --- the API: what a setting must be ---------------------------------------------------------------

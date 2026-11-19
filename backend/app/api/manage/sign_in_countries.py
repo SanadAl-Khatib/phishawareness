@@ -92,10 +92,13 @@ def _second_name(answer: str | None) -> str | None:
 def _out(db: Session, tenant_id: str, setting: tc.Setting, network: str | None,
          warning: str | None = None) -> s.SignInCountriesOut:
     """The page's answer. With the tick on, "your address now" gives the
-    lookup's answer too - the remembered one only: it never waits (N209)."""
+    lookup's answer too - the remembered one only: it never waits (N209).
+    The lookup's state is read from the tables every process writes (N208)."""
     where = countries.country_of(network)
     second = lookup.remembered(network, db=db) if setting.second_source else None
     day = refresh.data_date()
+    state = lookup.state(now=_now(), db=db)
+    service = state.provider is not None
     return s.SignInCountriesOut(
         tenant_id=tenant_id, mode=setting.mode,
         countries=[s.CountryOut(code=c, name=countries.name_of(c)) for c in setting.countries],
@@ -106,7 +109,10 @@ def _out(db: Session, tenant_id: str, setting: tc.Setting, network: str | None,
         data=s.CountryDataOut(has_data=refresh.has_data(), date=day.isoformat() if day else None,
                               is_old=refresh.is_old(_now())),
         install_off=not refresh.enabled(),
-        lookup_service=lookup.available(), warning=warning)
+        lookup_service=service, warning=warning,
+        lookup=s.LookupStateOut(provider=lookup.NAME, credit=state.credit, credit_url=state.credit_url,
+                                service=service, last_answer=state.last_answer,
+                                not_asked_yesterday=state.not_asked_yesterday))
 
 
 def _told(db: Session, tenant_id: str, saver_id: str) -> list[str]:
@@ -128,8 +134,10 @@ def get_sign_in_countries(tenant_id: str, request: Request, db: Session = Depend
                           user: CurrentUser = Depends(_ADMIN)):
     """The organisation's trusted countries as saved (no row: Off), your own
     network now by the registries' table, the data's state, whether the
-    install's switch has turned the check off, and whether this server has
-    a lookup service. Administrators only."""
+    install's switch has turned the check off, whether this server has a
+    lookup service, and the lookup's state (`lookup`: its credit line, its
+    last answer, yesterday's questions it could not be asked). The page asks
+    the lookup nothing. Administrators only."""
     enforce_tenant(user, tenant_id)
     _tenant(db, tenant_id)
     return _out(db, tenant_id, tc.stored(db, tenant_id), sessions.ip_prefix(client_ip(request)))
