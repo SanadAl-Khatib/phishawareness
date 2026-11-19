@@ -754,13 +754,25 @@ def confirm_network(body: CodeIn, request: Request, signed=Depends(confirming_em
     and counted twice - for that network, and on the account's escalating
     lock; the 5th from one network ends the sign-in (`network_code_failed`)
     and tells the employee - and, through PhishAwareness, their
-    administrators."""
+    administrators.
+    The trusted countries (Phase 7b, N188, N192 - the backend's
+    confirm_network): the country check of every request comes first - from
+    outside under Block, without an allowance, 401 `outside_country` before
+    any code is looked at or counted. A right code from a network inside them
+    trusts the request's device - the employee's, of this browser - until the
+    end of the organisation's day (no device row is made); from outside
+    (Alert, or an allowance) it confirms the network only. Inside by the files
+    with no answer from the lookup yet, a trust so given goes with a question
+    of its own: an answer that puts the network outside clears it
+    (security.ask_for_session, N207). Nothing waits."""
     user, session = signed
     ip = client_ip(request)
     network = sessions.ip_prefix(ip)
-    refusal, notices = None, []
+    device, family = device_value(request), sessions.ua_family(request.headers.get("user-agent"))
+    setting, where = security.require_inside_country(request, db, session, user, network)
+    refusal, notices, trusted = None, [], None
     with short_wait(db):
-        if networks.known(db, session, network):
+        if networks.known(db, session, network, device=device, family=family):
             return {"status": "ok"}
         try:
             mfa.check(db, user.id, body.code, recovery=False)
@@ -785,10 +797,16 @@ def confirm_network(body: CodeIn, request: Request, signed=Depends(confirming_em
                     refusal = SessionEnded(sessions.NETWORK_CODE_FAILED)
         else:
             networks.confirmed(db, session.id, network)
+            if setting.on and where.where == standing.INSIDE:          # the day trust (N188)
+                until = trusted_countries.end_of_day(setting.time_zone, sessions._now())
+                if devices.trust(db, user.id, device, until, family=family):
+                    trusted = until
     db.commit()                          # a counted miss stays counted
     two_step.notify(*notices)
     if refusal is not None:
         raise refusal
+    if trusted is not None:              # after the commit: its callback must find the trust (N207)
+        security.ask_for_session(session, network, where, family=family, device=device, trusted=trusted)
     return {"status": "ok"}
 
 

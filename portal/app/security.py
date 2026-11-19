@@ -36,8 +36,10 @@ import hashlib
 import hmac
 import logging
 import os
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from functools import partial
 from typing import NoReturn
 
 from fastapi import Depends, HTTPException, Request, Response
@@ -221,6 +223,10 @@ ENDED_SENTENCES = {
     # not an end - the session waits for the owner's code (Phase 7a, N19)
     sessions.CONFIRM_AGAIN: "This sign-in is being used from a network it has not used before. "
                             "Type the code from your authenticator app to go on.",
+    # not an end either - Block refuses the request; the session goes on from a trusted network
+    # (Phase 7b, N192 - the backend's words)
+    sessions.OUTSIDE_COUNTRY: "This network is outside the countries your organisation trusts. An "
+                              "administrator must approve it. Your administrators have been told.",
 }
 # An administrator's account is a PhishAwareness account: their Security is in the
 # console, not on this portal (Gate 2, G2-F 1 - the backend's words for where it is).
@@ -234,9 +240,10 @@ ADMIN_ENDED_SENTENCES = {
                                   "Security in the PhishAwareness console. " + WHERE_SECURITY,
 }
 # The reasons a session ENDS - `confirm_again` is none: it is this portal's own
-# pause (Phase 7a, FX13). Another reason PhishAwareness gives is kept as
-# signed_out (review S4 / PY4): the session ends here, and its 401 says so.
-END_REASONS = frozenset(ENDED_SENTENCES) - {sessions.CONFIRM_AGAIN}
+# pause (Phase 7a, FX13); nor is `outside_country` (Phase 7b, N192). Another
+# reason PhishAwareness gives is kept as signed_out (review S4 / PY4): the
+# session ends here, and its 401 says so.
+END_REASONS = frozenset(ENDED_SENTENCES) - {sessions.CONFIRM_AGAIN, sessions.OUTSIDE_COUNTRY}
 
 
 def end_reason(code: str) -> str:
@@ -510,7 +517,7 @@ def _employee(request: Request, db: Session, *, touch: bool, stay: bool = False,
     if user.status == m.STATUS_DEPARTED:  # left the organisation (M6)
         raise HTTPException(403, "this account is closed")
     if network:
-        require_known_network(request, db, row)
+        require_known_network(request, db, row, user)
     if touch:
         sessions.touch(db, row, stay=stay)
     return user, row
@@ -522,7 +529,8 @@ def late_answer(answer, *, user_id: str, session_id: str, judged: str, network: 
     """The lookup's LATE answer about an employee's network (Phase 7b, N207),
     in a worker's thread - ONE function (security.late_answer of the backend,
     for the portal): a sign-in that went on by the files
-    (routes_employee._ask_late: `sign_in`). When it puts `judged` outside
+    (routes_employee._ask_late: `sign_in`), and a running session's request
+    or code to go on (ask_for_session). When it puts `judged` outside
     under the setting as it is NOW (Off meanwhile, the tick taken off, an
     account gone meanwhile: nothing), the ONE writer puts it on record for
     that session and network - once per session, network and kind - in a
@@ -555,19 +563,129 @@ def late_answer(answer, *, user_id: str, session_id: str, judged: str, network: 
     two_step.notify(*notices)
 
 
-def require_known_network(request: Request, db: Session, row: m.PortalSession) -> None:
+def require_known_network(request: Request, db: Session, row: m.PortalSession,
+                          user: m.PortalUser | None = None) -> None:
     """A session used from a network it does not know (Phase 7a, N19;
     app/accounts/networks.py) waits for the owner's code: 401
     `confirm_again` - not an end - before the request does anything, and it
     is no activity. The network is noted for the session. Every request
     waits - End, Forget and "This wasn't me" too (the user's Gate 2 answer
-    A2 withdrew N126) - but the sign-out."""
+    A2 withdrew N126) - but the sign-out. FIRST an employee's country check
+    (require_inside_country, Phase 7b): a network outside the trusted
+    countries is refused under Block even when it is otherwise known (N192).
+    A device trusted for the day knows every network inside them (N188)."""
     from app.accounts import networks
     network = sessions.ip_prefix(client_ip(request))
-    if networks.known(db, row, network):
+    if user is not None:
+        require_inside_country(request, db, row, user, network)
+    if networks.known(db, row, network, device=device_value(request),
+                      family=sessions.ua_family(request.headers.get("user-agent"))):
         return
     networks.note_pause(db, row, network)
     raise SessionEnded(sessions.CONFIRM_AGAIN)
+
+
+def require_inside_country(request: Request, db: Session, row: m.PortalSession, user: m.PortalUser,
+                           network: str | None) -> tuple:
+    """The country check of an employee's running session (Phase 7b, N192,
+    N205, N207 - the backend's security.require_inside_country): where
+    `network` stands NOW - the files and, with the lookup ticked, its
+    REMEMBERED answer (trusted_countries.where_now: it never waits and sends
+    nothing). Off, no data, no address, inside: nothing. Outside: put on
+    record (_outside_on_record); under Block without an allowance that covers
+    it the request is refused - 401 `outside_country`, NOT an end: the session
+    is not revoked, the request does nothing else and is no activity, and it
+    goes on from a trusted network. Alert, or an allowance: on to N19's
+    check. Every request of the session asks it (require_known_network), and
+    so does the code to go on (routes_employee.confirm_network) before it
+    looks at a code. Inside by the files with nothing remembered yet, the
+    lookup's question goes out in the background (ask_for_session). Returns
+    (the setting, where the network stands) - what the code to go on's day
+    trust asks (N188)."""
+    from app.accounts import sign_in_watch, trusted_countries
+    setting, where = trusted_countries.where_now(db, network)
+    family = sessions.ua_family(request.headers.get("user-agent"))
+    if where.where != trusted_countries.OUTSIDE:
+        ask_for_session(row, network, where, family=family)
+        return setting, where
+    block = setting.mode == "block"
+    allowed = block and trusted_countries.covered(db, user.id, where.outside, sessions._now())
+    outside = sign_in_watch.Outside(where, setting.countries, setting.mode, allowed)
+    _outside_on_record(db, row, user, network, outside, family)
+    if outside.kind == sign_in_watch.BLOCKED_KIND:
+        raise SessionEnded(sessions.OUTSIDE_COUNTRY)
+    return setting, where
+
+
+def _outside_on_record(db: Session, row: m.PortalSession, user: m.PortalUser, network: str | None,
+                       outside, family: str | None) -> None:
+    """The ONE writer (sign_in_watch.outside_country, running=True) puts the
+    session's use of `network` on record - once per session, network and
+    kind (N303). First a plain read in the request's own session: when the
+    event is there already, nothing is written - no write lock for every
+    request (the events' (user_id, kind, created_at) index finds the
+    employee's rows of that kind). Else a short write of its own beside the
+    request (db.side_write, as networks.note_pause), waiting at most
+    sessions.TOUCH_WAIT_MS; the emails after ITS commit. A busy database:
+    skipped and logged - the next request tries again."""
+    from app import two_step
+    from app.accounts import sign_in_watch
+    if sign_in_watch.on_record(db, user.id, row.id, network, outside.kind):
+        return
+
+    def write(conn) -> list:
+        notices = sign_in_watch.outside_country(db, user, session_id=row.id, family=family, network=network,
+                                                outside=outside, running=True)
+        db.flush()
+        return notices
+    try:
+        notices = side_write(db, write, sessions.TOUCH_WAIT_MS)
+    except SQLAlchemyError as exc:
+        log.warning("session %s: its use of a network outside the trusted countries was not put on record "
+                    "(%s) - the next request tries again", row.id, type(exc).__name__)
+        return
+    two_step.notify(*notices)
+
+
+# --- the lookup service for a running session (Phase 7b, N207) ------------------------------------------
+ASKED_MAX = 4096         # (session, network) pairs a request asked about, kept in this process at most
+_asked: dict[tuple[str, str], None] = {}          # oldest first
+_asked_lock = threading.Lock()
+
+
+def _first_time(session_id: str, network: str) -> bool:
+    """True the first time a request of `session_id` asks about `network` in
+    this process - a small memo; past ASKED_MAX the oldest pair is forgotten."""
+    key = (session_id, network)
+    with _asked_lock:
+        if key in _asked:
+            return False
+        while len(_asked) >= ASKED_MAX:
+            del _asked[next(iter(_asked))]
+        _asked[key] = None
+        return True
+
+
+def ask_for_session(row: m.PortalSession, network: str | None, where, *, family: str | None,
+                    device: str | None = None, trusted: datetime | None = None) -> None:
+    """The lookup's question about a network an employee's RUNNING session
+    uses (N207): only when it is not the session's own (its sign-in asked),
+    the files put it inside by a country's code, the tick is on and this
+    portal has a service (`where.ask`), and nothing is remembered for it yet
+    (`where.second`) - in the background, with late_answer as its callback;
+    nothing waits for it. A request asks once per session and network in
+    this process (the memo): never a question or a callback per request. The
+    code to go on that gave a day trust asks with a callback of its own
+    (`device`, `trusted`) that clears that trust when the answer puts the
+    network outside - once: the network is known from then on."""
+    if network == row.ip_prefix or not where.ask or where.second is not None:
+        return
+    if trusted is None and not _first_time(row.id, network):
+        return
+    from app.countries import lookup
+    lookup.ask(network, partial(late_answer, user_id=row.subject, session_id=row.id, judged=network,
+                                network=network, family=family, device=device, trusted=trusted),
+               account=row.subject)
 
 
 def current_employee(request: Request, db: Session = Depends(get_db)) -> m.PortalUser:
