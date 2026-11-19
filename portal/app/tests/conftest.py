@@ -78,6 +78,9 @@ class FakePA:
         # what the portal told of its admins' requests from outside the trusted countries (7b, N193):
         # (token, network, browser, country, second); an exception the next ones get
         self.outside, self.outside_refusal = [], None
+        # what the portal told of an "Allow until" wider than its entry (7b, N213, N374): each call's
+        # words, the session's token with them; an exception the next ones get
+        self.allowed_told, self.allowed_refusal = [], None
 
     def _told(self, email) -> dict:
         """What the answers say of the account's latest "This wasn't me" (N129) - with
@@ -183,6 +186,16 @@ class FakePA:
             raise self.outside_refusal
         self.outside.append((token, network, browser, country, second))
 
+    def portal_allowed(self, base, token, verify=True, *, organisation, employee, scope, countries, until,
+                       stopped_from):
+        if self.allowed_refusal is not None:
+            raise self.allowed_refusal
+        if token in self.ended or token not in self.sessions:
+            raise pa.PASessionEnded(self.ended.get(token, ("signed_out", None))[0])
+        self.allowed_told.append({"token": token, "organisation": organisation, "employee": employee,
+                                  "scope": scope, "countries": countries, "until": until,
+                                  "stopped_from": stopped_from})
+
     def portal_logout(self, base, token, verify=True, *, why=None, browser=None, network=None):
         if not self.reachable:
             raise pa.PAUnavailable("PhishAwareness is unavailable")
@@ -280,7 +293,8 @@ def fake_pa(monkeypatch):
     fp = FakePA()
     for name in ("get_by_email", "set_risk_floor",
                  "set_inperson_flag", "list_signals", "test_connection",
-                 "login_verify", "portal_session", "portal_logout", "portal_step_up", "portal_outside"):
+                 "login_verify", "portal_session", "portal_logout", "portal_step_up", "portal_outside",
+                 "portal_allowed"):
         monkeypatch.setattr(pa, name, getattr(fp, name), raising=False)
     return fp
 

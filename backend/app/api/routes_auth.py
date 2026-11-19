@@ -21,7 +21,7 @@ the portal re-checks it (/portal-session) and ends it (/portal-session/logout).
 from __future__ import annotations
 
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from typing import NamedTuple, Optional
 
@@ -45,6 +45,7 @@ from app.accounts.passwords import MAX_LENGTH, normalise
 from app.api import audit_context, security, two_step
 from app.api import schemas as s
 from app.api.csrf import verify_csrf
+from app.api.routes_review import ALLOW_DAYS
 from app.api.security import (
     CurrentUser,
     SessionEnded,
@@ -999,6 +1000,71 @@ def portal_outside(body: s.PortalOutsideIn, user: CurrentUser = Depends(get_port
                                                                     allowed), running=True)
     db.commit()
     two_step.notify(*notices)
+    return {"status": "ok"}
+
+
+# "Allow until" on the portal's Activity review, WIDER than its entry (Phase 7b, N213, N374): told here -
+# only PhishAwareness knows the organisation's administrators (N83)
+PORTAL_WIDER = "An employee may sign in to the portal from more countries than they were stopped from"
+PORTAL_WIDER_FACT = ("What to do", "if it should not be, remove it: on the portal's admin pages, open "
+                                    "Activity - it is on the employee's stopped sign-in")
+NOT_THIS_ORGANISATION = "This account cannot give allowances for that organisation."
+BAD_LAST_DAY = "until: a day from today to 30 days on"
+_GIVERS = (m.UserRole.org_admin.value, m.UserRole.super_admin.value)
+
+
+def _portal_others(db: Session, tenant_id: str, giver_id: str, employee: str) -> list[str]:
+    """N213 for the portal: the organisation's active organisation
+    administrators and the active super administrator(s) - never the one who
+    gave it, and never an administrator whose address is the employee's
+    (the portal told that person as the employee - N333's rule)."""
+    u = m.User
+    admins = db.execute(select(u.email).where(
+        u.tenant_id == tenant_id, u.role == m.UserRole.org_admin, u.status == m.UserStatus.active,
+        u.id != giver_id, func.lower(u.email) != employee).order_by(u.email)).scalars().all()
+    supers = db.execute(select(u.email).where(
+        u.role == m.UserRole.super_admin, u.status == m.UserStatus.active, u.id != giver_id,
+        func.lower(u.email) != employee).order_by(u.email)).scalars().all()
+    return [*admins, *supers]
+
+
+@router.post("/portal-session/allowed", response_model=s.StepUpOut, responses=s.refusals(401, 403, 404, 503))
+def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_portal_admin),
+                   db: Session = Depends(get_db)):
+    """The portal tells of an "Allow until" its administrator - THIS
+    session's account - gave an employee on the portal's Activity review,
+    WIDER than the stopped sign-in it was given on (Phase 7b, N213, N374):
+    the organisation's other active administrators and the active super
+    administrator(s) are told who allowed whom, from where and until when -
+    never the giver, never an administrator whose address is the
+    employee's. The portal tells it BEFORE it keeps the allowance: one
+    administrator cannot open an employee to more of the world quietly. An
+    organisation administrator names their own organisation (403 otherwise),
+    a super administrator the one the portal serves (404: no such); an
+    operator may not (403). On the record (`portal_sign_in_allowed`); the
+    emails after the commit. Counts as the admin's activity."""
+    if user.role not in _GIVERS or (user.role == m.UserRole.org_admin.value
+                                    and user.tenant_id != body.organisation):
+        raise HTTPException(403, NOT_THIS_ORGANISATION)
+    tenant = db.get(m.Tenant, body.organisation)
+    if tenant is None:
+        raise HTTPException(404, "No such organisation.")
+    today = sessions._now().date()       # the organisation's today is within a day of UTC's
+    if not today - timedelta(days=1) <= body.until <= today + timedelta(days=ALLOW_DAYS + 1):
+        raise HTTPException(422, BAD_LAST_DAY)
+    where = "any country" if body.scope == "any" else sign_in_watch.trusted_words(tuple(body.countries))
+    to = _portal_others(db, tenant.id, user.id, body.employee)
+    day = f"{body.until.day} {body.until.strftime('%B %Y')}"
+    facts = [("Employee", body.employee), ("Organisation", tenant.name), ("Allowed by", user.email),
+             ("Allowed from", where), ("Until", f"the end of {day}"),
+             ("Stopped from", trusted_countries.names(body.stopped_from)), PORTAL_WIDER_FACT]
+    mails = [templates.employee_alert(x, headline=PORTAL_WIDER, facts=facts) for x in to]
+    with _short_wait(db):
+        db.add(m.AuditLog(tenant_id=tenant.id, actor=user.email, action="portal_sign_in_allowed", detail={
+            "employee": body.employee, "scope": body.scope, "countries": body.countries,
+            "until": body.until.isoformat(), "stopped_from": body.stopped_from, "admins": len(to)}))
+    db.commit()
+    two_step.notify(*mails)
     return {"status": "ok"}
 
 

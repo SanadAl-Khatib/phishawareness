@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timezone
+import uuid
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal, NoReturn
 
 from fastapi import (
@@ -22,17 +23,19 @@ from fastapi import (
     UploadFile,
 )
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select, update
+from sqlalchemy import and_, select, update
 from sqlalchemy.orm import Session
 
 from app import models as m
 from app import pa_client as pa
 from app import remediation as rem
 from app import sessions, ticket, two_step
-from app.accounts import mfa, networks, sign_in_watch
+from app.accounts import mfa, networks, sign_in_watch, trusted_countries
 from app.config import settings
+from app.countries import NAMES
 from app.crypto import CryptoError
 from app.db import get_db
+from app.mail import templates
 from app.outbound import HostNotAllowed, check_webhook_url
 from app.sanitize import safe_video_embed, sanitize_html
 from app.security import (
@@ -573,22 +576,53 @@ def _at(value) -> str | None:
     return as_utc(value).isoformat() if value is not None else None
 
 
+def _active(now: datetime):
+    """An allowance still in force: not removed, `until` still to come."""
+    a = m.PortalSignInAllowance
+    return and_(a.removed_at.is_(None), a.until > now)
+
+
+def _allowance(row: m.PortalSignInAllowance) -> dict:
+    return {"id": row.id, "scope": row.scope, "countries": row.countries, "until": _at(row.until),
+            "granted_by": row.granted_by}
+
+
+def _allowances(db: Session, entry_ids: list[str], now: datetime) -> dict[str, list[dict]]:
+    """Each entry's active allowances, newest first (as the entries) - one
+    read for the page (N214)."""
+    a = m.PortalSignInAllowance
+    given: dict[str, list[dict]] = {}
+    for row in db.execute(select(a).where(a.event_id.in_(entry_ids), _active(now))
+                          .order_by(a.created_at.desc(), a.id)).scalars():
+        given.setdefault(row.event_id, []).append(_allowance(row))
+    return given
+
+
 @router.get("/activity/review")
-def activity_review(state: Literal["open", "reviewed"] = "open", admin=Depends(current_org_admin),
+def activity_review(state: Literal["open", "reviewed", "allowed"] = "open", admin=Depends(current_org_admin),
                     db: Session = Depends(get_db)):
     """What the sign-in watch put on the administrators' list (listed_at)
     about this portal's employees - the open entries, or (state=reviewed)
     the reviewed ones - of the last 90 days, newest first. `high`: Q2's
-    kinds (PhishAwareness tells the administrators of those at once)."""
-    e, u = m.PortalSignInEvent, m.PortalUser
-    rows = db.execute(select(e, u.email).join(u, u.id == e.user_id).where(
-        e.listed_at.is_not(None), e.created_at >= sessions._now() - sign_in_watch.LOOK_BACK,
-        e.reviewed_at.is_(None) if state == "open" else e.reviewed_at.is_not(None))
-        .order_by(e.created_at.desc()).limit(REVIEW_MAX)).all()
+    kinds (PhishAwareness tells the administrators of those at once).
+    `state=allowed` (Phase 7b, N214): the entries an allowance is active on,
+    reviewed or not, whatever their age - Remove stays in reach. Each entry
+    carries its active allowances and where its network was (`country`)."""
+    e, u, a = m.PortalSignInEvent, m.PortalUser, m.PortalSignInAllowance
+    now = sessions._now()
+    # `allowed`: by the active allowances (a few rows), not by the 90 days
+    which = ((e.id.in_(select(a.event_id).where(_active(now))),)
+             if state == "allowed" else
+             (e.created_at >= now - sign_in_watch.LOOK_BACK,
+              e.reviewed_at.is_(None) if state == "open" else e.reviewed_at.is_not(None)))
+    rows = db.execute(select(e, u.email).join(u, u.id == e.user_id).where(e.listed_at.is_not(None), *which)
+                      .order_by(e.created_at.desc()).limit(REVIEW_MAX)).all()
+    given = _allowances(db, [row.id for row, _ in rows], now)
     return {"entries": [
         {"id": row.id, "account": email, "kind": row.kind, "high": row.kind in sign_in_watch.HIGH_RISK,
          "browser": row.ua_family, "network": row.ip_prefix, "at": _at(row.created_at), "count": row.count,
-         "reviewed_at": _at(row.reviewed_at), "reviewed_by": row.reviewed_by, "note": row.review_note}
+         "reviewed_at": _at(row.reviewed_at), "reviewed_by": row.reviewed_by, "note": row.review_note,
+         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, [])}
         for row, email in rows]}
 
 
@@ -616,6 +650,183 @@ def activity_reviewed(entry_id: str, body: ReviewIn, admin=Depends(current_org_a
                         actor_email=admin.get("email"), kind=kind, note=note is not None)
     db.commit()
     return {"status": "reviewed"}
+
+
+# --- "Allow until" on a blocked entry, and Remove (Phase 7b, N191, N212-N214; N372 onward) ----------
+ALLOW_DAYS = 30                               # the furthest date, from the organisation's today
+AT_ANY = "allow_any"                          # PhishAwareness's step-up for "all countries" (N343)
+OWN_ENTRY = "Nobody approves their own sign-in - another administrator must."
+BAD_DATE = "Pick a date from today to 30 days from now, by your organisation's own days."
+ALLOWED = "You may sign in from outside the countries your organisation trusts"
+WITHDRAWN = "Your permission to sign in from outside the countries your organisation trusts was withdrawn"
+NO_ALLOWANCE = "No such allowance is active."
+# wider than the entry: PhishAwareness tells the other administrators FIRST (N374) - not told, nothing is
+# kept; with "all countries" PhishAwareness may have used the code already (the reset's rule, FX4)
+ALLOW_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was allowed - it tells your other "
+                     "administrators of a wider choice. Try again in a moment.")
+ALLOW_UNAVAILABLE_CODE = ("PhishAwareness did not answer, so nothing was allowed. Try again in a moment with "
+                          "a new code - the one you typed may have been used.")
+ALLOW_BUSY = "The server is busy, so nothing was allowed. Try again in a moment."
+ALLOW_BUSY_CODE = ("The server is busy, so nothing was allowed. Try again in a moment with a new code - the "
+                   "one you typed has been used.")
+
+
+class AllowIn(BaseModel):
+    """"Allow until" (N212): `scope` "these" - the countries that were
+    outside at the entry -, "chosen" - `countries`, 1 to 30 codes - or "any"
+    - with `code`, YOUR authenticator's code now (checked by PhishAwareness;
+    a wrong one counts on your account there); `until`: a date of the
+    organisation's own days, from today to 30 days on (allowed to its end);
+    `note`: what you found, as when you mark it reviewed."""
+    scope: Literal["these", "chosen", "any"]
+    countries: list[str] | None = Field(default=None, max_length=30)
+    until: date
+    note: str | None = Field(default=None, max_length=500)
+    code: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def _the_list(self) -> "AllowIn":
+        if self.scope == "any" and not self.code:
+            raise ValueError('the scope "any" needs your code')
+        if self.scope != "chosen":
+            if self.countries is not None:
+                raise ValueError('countries go with the scope "chosen" only')
+            return self
+        if not self.countries:
+            raise ValueError("choose 1 to 30 countries")
+        unknown = [c for c in self.countries if c not in NAMES]
+        if unknown:
+            raise ValueError(f"not a country code: {', '.join(c[:8] for c in unknown[:5])}")
+        if len(set(self.countries)) != len(self.countries):
+            raise ValueError("a country is listed twice")
+        return self
+
+
+def _day(day: date) -> str:
+    return f"{day.day} {day.strftime('%B %Y')}"
+
+
+def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str, codes, until: date,
+                stopped_from: list[str], unavailable: str) -> None:
+    """N213 through PhishAwareness (N374): an allowance wider than its entry
+    is told to the organisation's other administrators - PhishAwareness
+    knows them, the portal does not (N83) - with this admin's own session,
+    asked of the PhishAwareness this session came from, BEFORE anything is
+    kept here. The session ended there -> it ends here (401); not told ->
+    503 `unavailable`, nothing kept."""
+    base, token = row.pa_base_url, row.backend_token
+    conn = pa.resolve_conn(db)
+    db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
+    try:
+        pa.portal_allowed(base, token, conn.verify_tls, organisation=conn.tenant_id, employee=employee,
+                          scope=scope, countries=codes, until=until, stopped_from=stopped_from)
+    except pa.PASessionEnded as ended:
+        raise admin_session_ended(db, row, ended.code, ended.where) from None
+    except pa.PAError as exc:
+        log.warning("allow until: PhishAwareness was not told of an allowance wider than its entry (%s) - "
+                    "nothing was kept", pa.describe(exc))
+        raise HTTPException(503, unavailable, headers={"Retry-After": "30"}) from None
+
+
+@router.post("/activity/review/{entry_id}/allow")
+def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depends(acting_org_admin),
+                   db: Session = Depends(get_db)):
+    """"Allow until" on a blocked entry (Phase 7b, N191, N212, N213): the
+    employee may sign in from outside the trusted countries - `these` that
+    were outside at the entry, `chosen` ones, or `any` (with YOUR code,
+    checked by PhishAwareness: `at` "allow_any") - until the end of `until`
+    in the organisation's time zone. Wider than the entry: PhishAwareness
+    tells the organisation's other administrators first (N374). Then one
+    transaction: the allowance, the entry marked reviewed (if it was not: a
+    review given stays), the record; then the employee is emailed. Only a
+    listed blocked entry (404 otherwise); nobody approves themselves - the
+    employee's address is yours (403). Organisation administrators, their
+    role as PhishAwareness says it now (acting_org_admin)."""
+    row, who = acting
+    giver = who.get("email") or ""
+    e, u = m.PortalSignInEvent, m.PortalUser
+    found = db.execute(select(e, u).join(u, u.id == e.user_id)
+                       .where(e.id == entry_id, e.listed_at.is_not(None))).first()
+    if found is not None and found[1].email.strip().lower() == giver.strip().lower():
+        raise HTTPException(403, OWN_ENTRY)
+    if found is None or found[0].kind != sign_in_watch.BLOCKED_KIND:
+        raise HTTPException(404, NOT_TO_REVIEW)
+    entry, employee = found
+    zone = trusted_countries.stored(db).time_zone
+    now = sessions._now()
+    today = trusted_countries.today(zone, now)
+    if not today <= body.until <= today + timedelta(days=ALLOW_DAYS):
+        raise HTTPException(422, BAD_DATE)
+    outside = list((entry.detail or {}).get("outside") or ())
+    scope = m.ALLOW_ANY if body.scope == "any" else m.ALLOW_LISTED
+    codes = None if body.scope == "any" else outside if body.scope == "these" else list(body.countries)
+    until = trusted_countries.end_of(zone, body.until)
+    wider = codes is None or not set(codes) <= set(outside)
+    note = (body.note or "").strip() or None
+    entry_id, user_id, email = entry.id, employee.id, employee.email    # its answers end the read
+    with_code = body.scope == "any"
+    if with_code:
+        _own_code(db, row, body.code, at=AT_ANY, employee=email, unavailable=ALLOW_UNAVAILABLE_CODE)
+    if wider:
+        _tell_wider(db, row, employee=email, scope=scope, codes=codes, until=body.until, stopped_from=outside,
+                    unavailable=ALLOW_UNAVAILABLE_CODE if with_code else ALLOW_UNAVAILABLE)
+    allowance_id = str(uuid.uuid4())
+    try:
+        with short_wait(db):
+            employee = db.get(m.PortalUser, user_id)            # read again: PhishAwareness took a while
+            if employee is None or db.get(m.PortalSignInEvent, entry_id) is None:
+                raise HTTPException(404, NOT_TO_REVIEW)
+            db.add(m.PortalSignInAllowance(id=allowance_id, user_id=user_id, scope=scope, countries=codes,
+                                           until=until, granted_by=giver, created_at=now, event_id=entry_id))
+            db.execute(update(e).where(e.id == entry_id, e.reviewed_at.is_(None))
+                       .values(reviewed_at=now, reviewed_by=giver, review_note=note)
+                       .execution_options(synchronize_session=False))
+            two_step.record(db, employee, "sign_in_allowed", actor_id=who.get("id"), actor_email=giver,
+                            ip=client_ip(request), session_id=row.id, scope=scope, countries=codes,
+                            until=body.until.isoformat(), note=note is not None)
+    except HTTPException as exc:
+        if exc.status_code == 503:              # busy: nothing kept - a code was used at PhishAwareness
+            busy = ALLOW_BUSY_CODE if with_code else ALLOW_BUSY
+            raise HTTPException(503, busy, headers=exc.headers) from None
+        raise
+    db.commit()
+    where = "any country" if codes is None else trusted_countries.names(codes)
+    two_step.notify(templates.security_notice(email, headline=ALLOWED, facts=[
+        ("Allowed", f"from {where} until the end of {_day(body.until)}"), ("Allowed by", giver)]))
+    return {"status": "allowed", "allowance": {"id": allowance_id, "scope": scope, "countries": codes,
+                                               "until": _at(until), "granted_by": giver}}
+
+
+@router.post("/activity/review/allowances/{allowance_id}/remove")
+def activity_remove_allowance(allowance_id: str, request: Request, admin=Depends(current_org_admin),
+                              db: Session = Depends(get_db)):
+    """Remove an active allowance - whoever gave it (N191, N214): from the
+    next sign-in or request it lets nothing through. One conditional UPDATE
+    (of two removals at once, one wins); no code - it only takes access away
+    (N11). On the record; the employee is told, nobody else (N338). 404 when
+    it is not active any more (removed, run out), or no such id."""
+    a = m.PortalSignInAllowance
+    now = sessions._now()
+    remover = admin.get("email") or ""
+    with short_wait(db):
+        allowance = db.get(a, allowance_id)
+        done = allowance is not None and db.execute(
+            update(a).where(a.id == allowance_id, _active(now)).values(removed_at=now, removed_by=remover)
+            .execution_options(synchronize_session=False)).rowcount == 1
+        if not done:
+            raise HTTPException(404, NO_ALLOWANCE)
+        employee = db.get(m.PortalUser, allowance.user_id)
+        day = trusted_countries.last_day(trusted_countries.stored(db).time_zone, allowance.until)
+        two_step.record(db, employee, "sign_in_allowance_removed", actor_id=admin.get("id"),
+                        actor_email=remover, ip=client_ip(request), scope=allowance.scope,
+                        countries=allowance.countries, until=day.isoformat(), given_by=allowance.granted_by)
+        where = ("any country" if allowance.scope == m.ALLOW_ANY
+                 else trusted_countries.names(allowance.countries or ()))
+        mail = templates.security_notice(employee.email, headline=WITHDRAWN, facts=[
+            ("Was allowed", f"from {where} until the end of {_day(day)}"), ("Withdrawn by", remover)])
+    db.commit()
+    two_step.notify(mail)
+    return {"status": "removed"}
 
 
 @router.post("/sync")

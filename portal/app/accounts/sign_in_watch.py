@@ -71,7 +71,7 @@ from sqlalchemy.orm import Session
 from app import models as m
 from app import sessions
 from app.accounts import devices, trusted_countries
-from app.countries import name_of
+from app.countries import country_of, name_of
 from app.countries.lookup import NO_COUNTRY
 from app.countries.standing import Standing
 from app.db import SessionLocal
@@ -451,6 +451,25 @@ def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family:
     notice = templates.security_notice(user.email, headline=_OUTSIDE_WORDS[(running, stopped)],
                                        facts=facts + lines, if_you=if_you)
     return [replace(notice, not_sent=partial(_untold, *told))]
+
+
+def _place(code: str | None) -> dict | None:
+    return {"code": code, "name": name_of(code)} if code else None
+
+
+def where_from(row: m.PortalSignInEvent) -> dict | None:
+    """Where an Activity entry's network is (Phase 7b, N339's twin for the
+    portal): the two country kinds as they were written - the files'
+    answer, the lookup service's, the countries outside (what "these
+    countries only" allows, N212); any other kind the files' answer for its
+    network now (in memory, no read). None: nothing to say (no network, or
+    no country data)."""
+    if row.kind in COUNTRY_KINDS:
+        detail = row.detail or {}
+        return {"files": _place(detail.get("country")), "lookup": _place(detail.get("second")),
+                "outside": [_place(code) for code in detail.get("outside") or ()]}
+    files = country_of(row.ip_prefix)
+    return None if files is None else {"files": _place(files), "lookup": None, "outside": []}
 
 
 def from_words(files: str, second: str | None) -> str:

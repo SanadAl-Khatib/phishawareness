@@ -11,7 +11,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import re
-from datetime import datetime
+from datetime import date, datetime
 
 import httpx
 
@@ -335,6 +335,37 @@ def portal_outside(base_url: str, token: str, verify_tls=True, *, network: str, 
     body = {"network": network, "browser": browser, "country": country}
     if second is not None:
         body["second"] = second
+    try:
+        r = httpx.post(url, json=body, headers={"Authorization": f"Bearer {token}"},
+                       timeout=SESSION_CHECK_TIMEOUT, verify=verify_tls)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        raise PAUnavailable(f"no answer ({type(e).__name__})") from None
+    if r.status_code == 401:
+        try:
+            ended = r.json()
+        except ValueError:
+            ended = None
+        ended = ended if isinstance(ended, dict) else {}
+        raise PASessionEnded(ended.get("code") if isinstance(ended.get("code"), str) else "signed_out",
+                             ended.get("where") if isinstance(ended.get("where"), dict) else None)
+    if r.status_code != 200:
+        raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
+
+
+def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: str, employee: str,
+                   scope: str, countries: list[str] | None, until: date, stopped_from: list[str]) -> None:
+    """Tell PhishAwareness that its administrator gave an employee an "Allow
+    until" WIDER than the stopped sign-in it was given on (Phase 7b, N213,
+    N374) - "any", or a list with a country the entry did not have: POST
+    /api/v1/auth/portal-session/allowed with that admin's own session token
+    (the giver is that session's account there). PhishAwareness tells the
+    organisation's other administrators - the portal does not know them
+    (N83). `organisation`: the one this portal serves; `until`: the
+    organisation's last day of it. Raises PASessionEnded (the session there
+    has ended), PAUnavailable (not told). The token is never logged."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/allowed"
+    body = {"organisation": organisation, "employee": employee, "scope": scope, "countries": countries,
+            "until": until.isoformat(), "stopped_from": list(stopped_from)}
     try:
         r = httpx.post(url, json=body, headers={"Authorization": f"Bearer {token}"},
                        timeout=SESSION_CHECK_TIMEOUT, verify=verify_tls)

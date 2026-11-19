@@ -850,6 +850,48 @@ class PortalOutsideIn(BaseModel):
         return self
 
 
+class PortalAllowedIn(BaseModel):
+    """What the portal tells (Phase 7b, N213, N374): its administrator - this
+    session's account - allowed an employee to sign in to the portal from
+    MORE countries than the stopped sign-in came from ("any", or a "listed"
+    one with a country the entry did not have), so the organisation's other
+    administrators hear of it here: the portal does not know their addresses
+    (N83). The portal's words, closed: `organisation` - the one the portal
+    serves (an organisation administrator's own); `employee` - their address;
+    `scope` and its `countries` (1 to 30 codes, listed only); `until` - the
+    organisation's last day of it; `stopped_from` - the countries the sign-in
+    was stopped from (one or two: codes, or "unknown")."""
+    organisation: str = Field(min_length=1, max_length=36)
+    employee: str = Field(max_length=200)
+    scope: Literal["listed", "any"]
+    countries: Optional[list[str]] = Field(default=None, max_length=30)
+    until: date
+    stopped_from: list[str] = Field(min_length=1, max_length=2)
+
+    @model_validator(mode="after")
+    def _closed(self) -> "PortalAllowedIn":
+        from app.countries import NAMES, UNKNOWN
+        from app.db.maintenance import normalise_email
+        from app.mail.mailer import InvalidMail, check_address
+        try:
+            self.employee = check_address(normalise_email(self.employee))
+        except InvalidMail:
+            raise ValueError("employee: one plain email address") from None
+        stopped = self.stopped_from
+        if len(set(stopped)) != len(stopped) or any(c not in NAMES and c != UNKNOWN for c in stopped):
+            raise ValueError('stopped_from: one or two country codes, or "unknown", each once')
+        if self.scope == "any":
+            if self.countries is not None:
+                raise ValueError('countries go with the scope "listed" only')
+            return self
+        codes = self.countries or []
+        if not codes or len(set(codes)) != len(codes) or any(c not in NAMES for c in codes):
+            raise ValueError("countries: 1 to 30 country codes, each once")
+        if set(codes) <= set(stopped):
+            raise ValueError("not wider than the countries the sign-in was stopped from")
+        return self
+
+
 class StepUpOut(BaseModel):
     """The code was the administrator's own, now - and it is used up."""
     status: Literal["ok"]

@@ -22,6 +22,8 @@ PhishAwareness without it (404): Off.
 - `end_of_day(time_zone, now)`: the next midnight in the organisation's time
   zone, as a UTC time (N188) - UTC when it names none, or one this portal
   does not know.
+- `today`, `end_of`, `last_day`: the organisation's days, for "Allow until"
+  (routes_admin, N330).
 A sign-in that reaches the check with no client address while the setting
 is on goes on unchecked (N34) - and is said in the log at once, then about
 once a day while it lasts (the early review's S2).
@@ -32,7 +34,7 @@ import logging
 import threading
 import zoneinfo
 from dataclasses import dataclass, replace
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -41,6 +43,7 @@ from app import countries
 from app import models as m
 from app import remediation as rem
 from app.countries import lookup, refresh, standing
+from app.timeutil import as_utc
 
 log = logging.getLogger(__name__)
 MODES = ("off", "alert", "block")
@@ -165,6 +168,23 @@ def end_of_day(time_zone: str | None, now: datetime) -> datetime:
     local = now.astimezone(zone)
     midnight = datetime.combine(local.date() + timedelta(days=1), time(0), tzinfo=zone)
     return midnight.astimezone(timezone.utc)
+
+
+def today(time_zone: str | None, now: datetime) -> date:
+    """The organisation's date at `now` ("Allow until" counts its days, N330)."""
+    return now.astimezone(_zone(time_zone)).date()
+
+
+def end_of(time_zone: str | None, day: date) -> datetime:
+    """The end of the organisation's `day` - the next midnight there, in UTC:
+    an allowance "until 19 November" lasts to the end of it (N330, N188)."""
+    return end_of_day(time_zone, datetime.combine(day, time(12), tzinfo=_zone(time_zone)))
+
+
+def last_day(time_zone: str | None, until: datetime) -> date:
+    """The organisation's day an allowance lasts to the end of: its `until`
+    is the next midnight there (N330)."""
+    return (as_utc(until) - timedelta(microseconds=1)).astimezone(_zone(time_zone)).date()
 
 
 def keep(db: Session, answer: dict | None, now: datetime) -> None:
