@@ -310,6 +310,88 @@ endpoints actively reject credential-shaped fields.
   the error's text) and the next run tries again; any other database error is
   logged by name about once a day, any other failure with its traceback, and
   the run goes on to the next step.
+- **Trusted countries (Phase 7b):** an organisation can say from which
+  countries its people sign in - to the console, to the portal's administrator
+  pages and to the portal. *The setting* (the console's Manage -> Settings,
+  "Sign-in countries"; the organisation's administrators and the super
+  administrator; `GET` / `PUT .../manage/sign-in-countries`): Off (the
+  default), Alert or Block, 1 to 30 trusted countries, the organisation's time
+  zone (an IANA name - its days end at midnight there), and a tick for the
+  second source below. A save needs the administrator's own authenticator code
+  (a step-up, used once), is on the audit log and is emailed to the other
+  administrators; the portal follows a change within 5 minutes. It refuses
+  what would lock the organisation out or check nothing: Alert or Block with no
+  country data on the server, with no address for the saving administrator, or
+  from a network outside the countries being saved (no lock-out of the one who
+  saves - 409s with their reasons); the tick without a lookup service. *Where an
+  address is:* the network (a /24, or a /48 for IPv6) is looked up in the
+  internet registries' daily file - the NRO's combined "delegated-extended"
+  file (`https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/`), fetched
+  over HTTPS by the upkeep job once a day (`COUNTRY_DOWNLOAD`) when its SHA-256
+  file says it changed, checked against that SHA-256, parsed and checked again
+  (each registry at least 80% of the last good file's blocks; no overlapping
+  blocks) before it replaces the copy in use (`COUNTRY_DATA_DIR`; a server
+  without internet takes it, or the five registries' files, with `python -m
+  app.countries import <file or folder>`). The country is the one the block was
+  registered to - not where it is used. A private network counts as inside; an
+  address the file does not place counts as outside. With no country data the
+  check is skipped - never a lock-out - and the administrators are told (the
+  setting page; the daily summary). *Alert* lets a sign-in from outside the
+  trusted countries go on, emails the person and the administrators and puts
+  it on "To review". *Block* stops it once the password and the code were
+  right (403 `needs_approval`): no session, the code is used - a two-step
+  set-up made there is undone, a recovery code used there is spent and its
+  owner told -, the administrators are emailed and it waits on "To review". Its
+  sentence names no country: whoever typed the code learns nothing of the list
+  (N324). *Running sessions:* every request is checked as its sign-in was;
+  under Block a request from a network outside is refused - a 401
+  `outside_country` that is NOT an end: the session stands, the next request
+  from a trusted network simply works, and both apps' pages say why until one
+  does. *The day trust* (Alert and Block): a device that completed a
+  sign-in, or typed the code to go on (Phase 7a's N19), on a network inside
+  is trusted until the
+  organisation's midnight on every other network inside - the code to go on is
+  not asked there (portal employees too; not the portal's administrators). *The
+  second source (optional):* the operator may set an outside lookup service -
+  IPinfo Lite, the one provider (`COUNTRY_LOOKUP=ipinfo` and its token
+  `COUNTRY_LOOKUP_KEY`; the portal's own `PORTAL_COUNTRY_LOOKUP*`) - and an
+  organisation may tick it. Then only a network's first address (never the
+  client's own address, never who signs in) goes to `https://api.ipinfo.io/lite/`
+  over HTTPS (the token in a header, no redirects, a size cap, a 5-second
+  deadline), at most once a day per network, for networks the file calls inside
+  - and under Block also at a right password from outside, so the time a wrong
+  code takes tells nothing about the list (N325). A sign-in is outside when
+  EITHER source says so: the service can add a stop, never remove one. At a
+  sign-in, Block waits at most 2 seconds for its answer; a later answer counts
+  from the next request. A breaker (3 failures in a row: no question for 5
+  minutes), a daily cap (`COUNTRY_LOOKUP_DAILY_MAX`, 10,000) and a daily cap per
+  account (50) bound it; without its answer the file decides alone, and the
+  daily summary says how often that was. IPinfo's data is under CC BY-SA 4.0:
+  its credit line - "IP address data is powered by IPinfo", linked to
+  `https://ipinfo.io` - is shown wherever one of its answers is (the setting
+  page, both review lists, the console's Security panel), and in these
+  documents. *Allow
+  until:* on a sign-in Block stopped, another administrator (never the person
+  themself) may let that person in from outside until the end of a day at most
+  30 days on (the organisation's days): from the countries that were outside
+  then, from chosen countries (1 to 30), or from all countries - which needs
+  that administrator's own code; the entry is marked reviewed with an optional
+  note, the person is emailed, and an allowance wider than the entry is
+  emailed to the other administrators (and the super administrator) - all on
+  the record. Remove (asked first) ends one at once; the entries an allowance
+  is active on have a list of their own ("Allowed"). *The portal* keeps its own
+  copy of the setting (read from PhishAwareness by its upkeep job), its own
+  country data and its own lookup service, and checks its employees' sign-ins
+  and requests itself - an employee never waits for PhishAwareness; its
+  administrators' sessions are checked too (their allowances are
+  PhishAwareness's), its new events reach the administrators through
+  PhishAwareness (N12's two new kinds), and so does its daily summary.
+  *Switches:* `SIGN_IN_COUNTRIES=off` (backend) and `PORTAL_SIGN_IN_COUNTRIES=off`
+  (portal) make every organisation Off on that install - the emergency switch;
+  `DEV_LOOPBACK_COUNTRY` / `PORTAL_DEV_LOOPBACK_COUNTRY` give a loopback address
+  a country for a test on one machine (development only - refused in
+  production). The super administrator is never checked (no organisation), and
+  neither are service tokens (`pa_svc_`): the check is about people's sign-ins.
 - **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
   (`portal/app/sessions.py`): employees and administrators each get an httpOnly
   session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,
@@ -620,6 +702,69 @@ endpoints actively reject credential-shaped fields.
   after) counts as after it; an answer whose report time cannot be read
   sets nothing aside (the log says so once) - an older PhishAwareness that
   sends none, neither.
+- **Trusted countries - what remains (Phase 7b).** (1) The registries' file
+  says where a block was REGISTERED, not where it is used: clouds,
+  multinationals, satellite and relay services and a phone roaming through its
+  home network put people somewhere else - some honest sign-ins are flagged,
+  and a phone abroad may look inside. Hence Alert first, Block by choice, and
+  "Allow until". (2) A VPN or proxy that leaves the internet inside a trusted
+  country passes - neither source can tell. (3) A block re-assigned to another
+  country is wrong until the next good file; a broken or compromised registry
+  site could mislabel blocks until noticed (false alerts and stops - never
+  lost data). IPv6 blocks smaller than a /48 (exchange points' /64s) count as
+  unknown - outside - unless the /48's first /64 is held (N219); Teredo / 6to4
+  addresses and the registries' EU / AP region codes count outside or unknown.
+  (4) The cost of the day trust: whoever steals a session's cookies AND its
+  device cookie passes the code to go on from any network inside until the
+  organisation's midnight - an organisation that wants the code on every new
+  network keeps Off. A portal administrator has no day trust: their devices
+  are PhishAwareness's (N364), so they are asked on each new network inside,
+  as in 7a. (5) The check is only as good as the client's address: behind a
+  reverse proxy set `FORWARDED_ALLOW_IPS` to the proxy's address - NEVER `*`,
+  which lets any client choose its own address with X-Forwarded-For (a
+  private one counts as inside): Block and the network checks would then check
+  nothing, and the setting page could not see it. A request with no usable
+  address is not checked (the log says so once); the setting page shows "Your
+  address now". (6) The super administrator is never checked (no
+  organisation) and there is one per install: if every administrator of an
+  organisation is abroad under Block, the super administrator, Remove /
+  "Allow until", `SIGN_IN_COUNTRIES=off` or `app.admin_recovery` is the way
+  back. A save cannot lock out the administrator who saves it. (7) An
+  administrator with their password and their phone can switch the check off,
+  or allow one account from all countries for up to 30 days - the other
+  administrators are told, and it is on the record. (8) The portal's service
+  token is the trust anchor for what the portal forwards: a stolen one can
+  forward an inside address for an administrator's sign-in (as in 7a).
+  Service tokens themselves (`pa_svc_`) are never checked by country - the
+  check is about people's sign-ins (the early review's Q1). (9) The lookup
+  service, where an organisation ticks it: IPinfo (a US company) learns the
+  networks its users sign in from and the server's own address - personal
+  data, processed in the United States (its terms:
+  `https://ipinfo.io/terms-of-service`; its data-processing agreement, which
+  every IPinfo account accepts: `https://ipinfo.io/data-processing-agreement`;
+  its privacy policy: `https://ipinfo.io/privacy-policy`). The operator
+  checks their own data-protection duties before setting it up; unticking it,
+  or unsetting
+  `COUNTRY_LOOKUP` / its key, stops it at once - the registries' file alone is
+  a complete check. (10) A wrong or compromised provider can only add stops:
+  false alerts and blocks until an administrator allows the person or unticks
+  it (if it calls everyone outside under Block: the super administrator
+  unticks it, or the operator unsets the key or sets `SIGN_IN_COUNTRIES=off`).
+  A provider that is down, slow or over its limit leaves the file to decide
+  alone - and so does whoever uses up the daily cap; the daily summary says how
+  often. A leaked token lets others use up its limit. (11) Block's 2-second
+  wait at a sign-in: an answer that comes later lets that sign-in in by the
+  file (it has replaced the owner's earlier session); a late "outside" stops
+  it from its next request - a day-trusted device may make a few requests
+  from such a network first. The service's name lookup (DNS) has no timeout of
+  its own: a slow resolver can hold one of its 4 workers past the 5-second
+  deadline (the sign-in itself waits 2 seconds at most). (12) A portal with no
+  lookup service of its own checks by the file alone (N209, N370): there, a
+  late "outside" that PhishAwareness's own service gives for an
+  administrator's sign-in is emailed but not followed by the portal's refusal.
+  (13) The 90-day cleanup keeps an entry while an allowance on it is active
+  (N336) - at most 30 days longer. An allowance's end is the organisation's
+  midnight; the review lists show it in the viewer's own time.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
@@ -650,7 +795,15 @@ endpoints actively reject credential-shaped fields.
       portal alert reaches the administrators, no wrong password is written,
       no daily summary is sent and nothing older than 90 days is deleted.
 - [ ] Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy's
-      address for both apps, so the sign-in watch sees the client's network.
+      address for both apps, so the sign-in watch sees the client's network -
+      never `*` (any client could then choose its address: the network and
+      country checks would check nothing).
+- [ ] Trusted countries (Phase 7b): outbound HTTPS from both apps to
+      `ftp.ripe.net` for the daily country file (or a drop-in with `python -m
+      app.countries import`), its folder (`COUNTRY_DATA_DIR`,
+      `PORTAL_COUNTRY_DATA_DIR`) on persistent storage; with a lookup service,
+      HTTPS to `api.ipinfo.io` and its token kept like the other secrets - and
+      the data-protection check first (§5).
 - [ ] A working **mail** setup for both apps: the alerts, the "This wasn't
       me" reset link and the daily summary are emails.
 - [ ] Use a managed database (Postgres) and back it up; keep the audit log.
