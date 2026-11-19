@@ -132,9 +132,13 @@ test("an account without two-step sign-in is told where to set it up", async () 
 const SETTINGS = { body: { pa_base_url: "https://pa.acme.test", pa_tenant_id: "T-1", pa_service_token_set: true,
                            onboarding_floor: 25, inperson_after_days: 14 } };
 const PUT_SETTINGS = "PUT /api/portal/admin/settings";
+// the page loads the portal's copy of the trusted countries too (Phase 7b, N411 - settings-countries.test.js)
+const COUNTRIES = { body: { mode: "off", countries: [], time_zone: null, second_source: false, read_at: null,
+                            install_off: false, lookup: { provider: "IPinfo Lite", service: false } } };
 
 async function openSettings(routes = {}) {
-  await signIn({ "GET /api/portal/admin/settings": SETTINGS, ...routes });
+  await signIn({ "GET /api/portal/admin/settings": SETTINGS, "GET /api/portal/admin/sign-in-countries": COUNTRIES,
+                 ...routes });
   [...document.querySelectorAll("button")].find((b) => b.textContent === "Settings").click();
   await wait(200);
 }

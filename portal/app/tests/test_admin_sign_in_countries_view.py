@@ -1,0 +1,92 @@
+"""The portal's copy of the trusted countries, for its administrators (Phase 7b,
+step 9 item 4: N411).
+
+GET /api/portal/admin/sign-in-countries - organisation administrators and
+the super administrator (an operator: 403), read-only: the copy of
+PhishAwareness's setting the upkeep job last read (accounts/trusted_countries
+.keep) - mode, countries with their names, time zone, the lookup tick - and
+when it was read (None: never - Off); whether this install's switch
+PORTAL_SIGN_IN_COUNTRIES has the checks off (N196); whether this portal has a
+lookup service of its own (N209, N351) - never its key - with the provider
+and the credit line its terms require. Only PhishAwareness and the settings
+are replaced."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from fastapi.testclient import TestClient
+
+import app.db as dbm
+from app.accounts import trusted_countries
+from app.config import settings
+from app.main import app
+from app.tests import test_employee_sign_in_countries as c
+from app.tests.test_admin_allow_until import _admin
+
+mail_env, table, clock, people = c.mail_env, c.table, c.clock, c.people          # their fixtures
+VIEW = "/api/portal/admin/sign-in-countries"
+READ = datetime(2026, 11, 12, 9, 55, tzinfo=timezone.utc)
+LOOKUP = {"provider": "IPinfo Lite", "credit": "IP address data is powered by IPinfo",
+          "credit_url": "https://ipinfo.io", "service": False}
+
+
+def _keep(answer) -> None:
+    with dbm.SessionLocal() as db:
+        trusted_countries.keep(db, answer, READ)
+
+
+def _view(fake_pa, role="org_admin") -> dict:
+    r = _admin(fake_pa, role=role).get(VIEW)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_never_read_it_is_off_and_says_so(fake_pa, people):
+    assert _view(fake_pa) == {"mode": "off", "countries": [], "time_zone": None, "second_source": False,
+                              "read_at": None, "install_off": False, "lookup": LOOKUP}
+
+
+def test_the_copy_as_it_was_read_and_when(fake_pa, people):
+    _keep({"mode": "block", "countries": ["FR", "DE"], "time_zone": "Europe/Paris", "second_source": True})
+    seen = _view(fake_pa)
+    assert {k: seen[k] for k in ("mode", "countries", "time_zone", "second_source", "read_at")} == {
+        "mode": "block", "countries": [{"code": "FR", "name": "France (FR)"},
+                                       {"code": "DE", "name": "Germany (DE)"}],
+        "time_zone": "Europe/Paris", "second_source": True, "read_at": "2026-11-12T09:55:00+00:00"}
+
+
+def test_phishawareness_without_the_setting_is_off_read_then(fake_pa, people):
+    _keep(None)                                                    # its 404: the copy goes (N350)
+    seen = _view(fake_pa)
+    assert (seen["mode"], seen["countries"], seen["read_at"]) == ("off", [], "2026-11-12T09:55:00+00:00")
+
+
+def test_a_super_administrator_reads_it_an_operator_cannot(fake_pa, people):
+    _keep({"mode": "alert", "countries": ["FR"], "time_zone": "Europe/Paris", "second_source": False})
+    assert _view(fake_pa, role="super_admin")["mode"] == "alert"
+    assert _admin(fake_pa, role="operator").get(VIEW).status_code == 403
+
+
+def test_signed_out_it_is_refused(people):
+    assert TestClient(app, client=(c.FR_IP, 50000)).get(VIEW).status_code == 401
+
+
+def test_this_portals_own_lookup_service_never_its_key(fake_pa, people, monkeypatch):
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "tok-secret-1234")
+    r = _admin(fake_pa).get(VIEW)
+    assert r.json()["lookup"] == {**LOOKUP, "service": True}
+    assert "tok-secret-1234" not in r.text
+
+
+def test_a_provider_without_its_key_is_no_service(fake_pa, people, monkeypatch):
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "")
+    assert _view(fake_pa)["lookup"]["service"] is False
+
+
+def test_this_installs_switch_off_is_said_the_copy_stays(fake_pa, people, monkeypatch):
+    _keep({"mode": "block", "countries": ["FR"], "time_zone": "Europe/Paris", "second_source": False})
+    monkeypatch.setattr(settings, "SIGN_IN_COUNTRIES", "off")
+    seen = _view(fake_pa)
+    assert (seen["install_off"], seen["mode"]) == (True, "block")

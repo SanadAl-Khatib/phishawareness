@@ -3217,7 +3217,60 @@ const Adm = (() => {
         </div>
         <div class="spacer"></div>
         <button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save policy</button>
+      </div>
+      <div class="card" id="sic">
+        <h2>Sign-in countries</h2>
+        <div id="sic-body"><p class="muted">Loading...</p></div>
       </div>`;
+    return signInCountries();
+  }
+  // --- the organisation's trusted countries as this portal holds them (Phase 7b, N411) - read-only:
+  // the setting is PhishAwareness's (Manage, then Settings); the upkeep job reads it every 5 minutes.
+  // It loads on its own: a failure is said in its card, the rest of Settings stays.
+  const SIC_MODES={
+    off:'Off - no sign-in to the portal is checked by country.',
+    alert:'Alert - a sign-in from outside the trusted countries goes on; the employee and the administrators are told.',
+    block:'Block - a sign-in from outside the trusted countries is stopped until an administrator allows it.',
+  };
+  const SIC_WHERE='Set in PhishAwareness under Manage, then Settings - the portal follows a change within 5 minutes.';
+  const SIC_NEVER='Not read from PhishAwareness yet - until it is, the portal checks no sign-in by country.';
+  const SIC_INSTALL_OFF="This portal's own switch (PORTAL_SIGN_IN_COUNTRIES) is off: it checks no sign-in by "
+    +'country, whatever the setting says.';
+  // whether this portal can ask the lookup service itself (N209, N351) - and, the setting on, whether it does
+  function sicLookup(d, on){
+    const lk=d.lookup || {}, second=on && d.second_source===true;
+    if(lk.service) return 'This portal has its own lookup service ('+(lk.provider || 'a lookup service')+')'
+      +(!on ? '.' : second ? ": a sign-in's network is checked with the registry files and the lookup service."
+        : ', but the setting does not use it: the registry files only.');
+    return 'This portal has no lookup service of its own'
+      +(second ? ": the setting's second check is not made here - the registry files only." : '.');
+  }
+  function sicLines(d){
+    const on=d.mode==='alert' || d.mode==='block';
+    const names=(d.countries || []).map((c)=>c.name || c.code);
+    return [SIC_MODES[d.mode] || SIC_MODES.off,
+      on && names.length ? 'Trusted countries: '+countryNames(names)+'.' : '',
+      on && d.time_zone ? 'Time zone: '+d.time_zone+'.' : '',
+      d.read_at ? 'Read from PhishAwareness '+App.when(d.read_at)+'.' : SIC_NEVER,
+      SIC_WHERE,
+      d.install_off ? SIC_INSTALL_OFF : '',
+      sicLookup(d, on && !d.install_off)].filter(Boolean);
+  }
+  async function signInCountries(){
+    const still=mine();
+    let d;
+    try{ d=await api('/api/portal/admin/sign-in-countries'); }
+    catch(e){
+      const box=$id('sic-body');
+      if(e.handled || !still() || !box) return;           // signed out, or another page now
+      const why=e.status ? e.message : 'The portal did not answer.';
+      box.innerHTML=`<p class="muted">${App.esc('Could not load the sign-in countries: '+why)}</p>`;
+      return;
+    }
+    const box=$id('sic-body');
+    if(!still() || !box) return;
+    // IPinfo's credit line goes with the lookup service's state (N210 - the console's settings section)
+    box.innerHTML=sicLines(d).map((l)=>`<p>${App.esc(l)}</p>`).join('')+((d.lookup || {}).service ? CREDIT_HTML : '');
   }
 
   async function saveSettings(){

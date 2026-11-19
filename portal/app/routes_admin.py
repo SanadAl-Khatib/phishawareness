@@ -32,7 +32,7 @@ from app import remediation as rem
 from app import sessions, ticket, two_step
 from app.accounts import mfa, networks, sign_in_watch, trusted_countries
 from app.config import settings
-from app.countries import NAMES
+from app.countries import NAMES, lookup, name_of, refresh
 from app.crypto import CryptoError
 from app.db import get_db
 from app.mail import templates
@@ -1166,3 +1166,28 @@ def update_settings(body: SettingsIn, request: Request, admin=Depends(current_or
 @router.post("/settings/test")
 def test_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     return pa.test_connection(db)
+
+
+@router.get("/sign-in-countries")
+def sign_in_countries_copy(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
+    """The organisation's trusted countries as this portal holds them (Phase
+    7b, N411) - read-only, for its organisation administrators and the super
+    administrator: the copy of PhishAwareness's setting the upkeep job last
+    read (mode, countries with their names, time zone, the lookup tick) and
+    when it was read (None: never - Off); whether this install's switch
+    PORTAL_SIGN_IN_COUNTRIES has the checks off (N196); and whether this
+    portal has a lookup service of its own (N209, N351 - never its key), with
+    the provider and the credit line its terms require. The setting itself is
+    changed in PhishAwareness (Manage, then Settings)."""
+    row = db.get(m.Setting, "singleton")
+    setting = trusted_countries.stored(db)
+    return {
+        "mode": setting.mode,
+        "countries": [{"code": code, "name": name_of(code)} for code in setting.countries],
+        "time_zone": setting.time_zone,
+        "second_source": setting.second_source,
+        "read_at": _at(row.sign_in_countries_at) if row is not None else None,
+        "install_off": not refresh.enabled(),
+        "lookup": {"provider": lookup.NAME, "credit": lookup.CREDIT, "credit_url": lookup.CREDIT_URL,
+                   "service": lookup.available()},
+    }
