@@ -15,6 +15,7 @@ PhishAwareness) - it waits, and this run stops. A run CLAIMS each row first
 and a run that dies leaves it due again. No database connection is held
 while PhishAwareness is asked. Only httpx (the outermost I/O) is faked.
 """
+import logging
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -286,3 +287,50 @@ def test_finished_events_never_take_a_runs_place(backend, ann, monkeypatch):
     waiting = _event(ann, "code_lock")
     assert upkeep.tell_administrators(T0) == 1
     assert backend.calls[0]["body"]["kind"] == "code_lock" and _row(waiting).admins_told_at == T0
+
+
+# --- a refusal that lasts (Phase 7b, step 7 item 6 - 7a's N131 rule): an older PhishAwareness ----------
+OLDER = _Answer(422, {"detail": [{"type": "literal_error", "loc": ["body", "kind"],
+                                  "msg": "Input should be 'copied_device', ..."}]})     # not this kind
+
+
+@pytest.mark.parametrize("waited, again", [(timedelta(minutes=20), timedelta(minutes=20)),
+                                           (timedelta(hours=3), timedelta(hours=1)),
+                                           (timedelta(hours=23, minutes=59), timedelta(hours=1))])
+def test_a_refused_alert_waits_as_long_as_it_has_waited_at_most_an_hour(backend, ann, waited, again):
+    backend.answer = OLDER
+    event = _event(ann, "outside_country")
+    assert upkeep.tell_administrators(T0 + waited) == 0
+    row = _row(event)
+    assert row.admins_told_at is None and row.admins_after == T0 + waited + again
+
+
+def test_an_alert_refused_for_a_day_is_given_up_and_stays_listed(backend, ann, caplog):
+    backend.answer = OLDER
+    event = _event(ann, "blocked_country")
+    with dbm.SessionLocal() as db:
+        db.execute(update(m.PortalSignInEvent).where(m.PortalSignInEvent.id == event)
+                   .values(listed_at=T0, detail={"country": "US", "outside": ["US"]}))
+        db.commit()
+    with caplog.at_level(logging.ERROR, logger="app.upkeep"):
+        assert upkeep.tell_administrators(T0 + timedelta(days=1)) == 0
+    row = _row(event)
+    assert (row.admins_after, row.admins_told_at, row.listed_at) == (None, None, T0)      # not told; listed
+    assert any("given up" in rec.getMessage() and event in rec.getMessage() for rec in caplog.records
+               if rec.levelno == logging.ERROR)
+    assert upkeep.tell_administrators(T0 + timedelta(days=2)) == 0 and len(backend.calls) == 1   # never again
+
+
+def test_a_refusal_after_another_run_took_it_changes_nothing(backend, ann, monkeypatch):
+    backend.answer = OLDER
+    event = _event(ann)
+    backend.during = lambda: _meanwhile_claim(event, T0 + timedelta(hours=2))
+    upkeep.tell_administrators(T0 + timedelta(minutes=20))
+    assert _row(event).admins_after == T0 + timedelta(hours=2)          # the other run's claim stands
+
+
+def _meanwhile_claim(event_id, after):
+    with dbm.SessionLocal() as db:
+        db.execute(update(m.PortalSignInEvent).where(m.PortalSignInEvent.id == event_id)
+                   .values(admins_after=after))
+        db.commit()

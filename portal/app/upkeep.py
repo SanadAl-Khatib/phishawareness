@@ -179,8 +179,10 @@ def tell_administrators(now: datetime | None = None) -> int:
     "throttled": done (admins_told_at); 422 with the code "not_on_roster" -
     the employee is not on the roster: done too, it never will be; another
     422 - PhishAwareness refused that alert for something else (its clock,
-    a value it does not take - review PY1): due again once its claim runs
-    out, and the run goes on with the next one (it answered); anything else
+    a value or a kind it does not take - review PY1): due again after it has
+    waited as long again (at most an hour), given up a day after it happened
+    (_refused - Phase 7b, item 6), and the run goes on with the next one (it
+    answered); anything else
     (no answer, an error, a PhishAwareness older than the endpoint): due
     again once its claim runs out, and this run stops - one failure says
     enough. Without a service token - or with one this server cannot read -
@@ -213,14 +215,46 @@ def tell_administrators(now: datetime | None = None) -> int:
                 break
             if exc.code != NOT_ON_ROSTER:        # this one waits - were the run to stop, the oldest refused
                 _worked("unreachable")           # one would hold back every alert behind it
-                _failed("refused", now, "administrators' alert %s (%s): PhishAwareness refused it (%s) - it "
-                                        "is tried again in a few minutes", event_id, kind, pa.describe(exc))
+                _refused(event_id, kind, at, now, exc)
                 continue
             log.warning("administrators' alert %s (%s) given up: PhishAwareness has no active "
                         "employee with that address on the roster", event_id, kind)
         _worked("unreachable")
         done += _told(event_id, now)
     return done
+
+
+def _refused(event_id: str, kind: str, at: datetime, now: datetime, exc: pa.PAError) -> None:
+    """PhishAwareness refused the alert of `event_id` - a 422 that is not "not
+    on the roster": its clock, or a value or a kind it does not take (an
+    older PhishAwareness - Phase 7b, step 7 item 6). As 7a's refused emails
+    (N131): it waits as long as it has waited since it happened - at least
+    one run, at most DELAYED_EVERY - and one DELAYED_GIVE_UP old is given up:
+    never due again, the administrators not told (admins_told_at stays
+    empty), still on the Activity list; logged as an error, naming it.
+    Written in a short transaction of its own, after the call, while it is
+    still this run's claim; a busy database: logged - the claim runs out and
+    it is tried again."""
+    e = m.PortalSignInEvent
+    waited = now - at
+    given_up = waited >= sign_in_watch.DELAYED_GIVE_UP
+    when = None if given_up else now + min(max(waited, EVERY), sign_in_watch.DELAYED_EVERY)
+    try:
+        with SessionLocal() as db:
+            db.execute(update(e).where(e.id == event_id, e.admins_told_at.is_(None),
+                                       e.admins_after == now + CLAIM_FOR).values(admins_after=when))
+            db.commit()
+    except SQLAlchemyError as error:
+        log.warning("administrators' alert %s: refused, and its next try not written (%s) - it is tried "
+                    "again in a few minutes", event_id, type(error).__name__)
+        return
+    if given_up:
+        log.error("administrators' alert %s (%s) given up: PhishAwareness has refused it for a day (%s) - it "
+                  "may be older than this portal; the event stays on the Activity list", event_id, kind,
+                  pa.describe(exc))
+        return
+    _failed("refused", now, "administrators' alert %s (%s): PhishAwareness refused it (%s) - it is tried "
+            "again at %s UTC", event_id, kind, pa.describe(exc), f"{when:%Y-%m-%d %H:%M}")
 
 
 def _where_of(kind: str, detail: dict | None) -> dict:
