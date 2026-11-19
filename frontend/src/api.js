@@ -619,6 +619,22 @@ export async function getReview(state = "open") {
 // An entry is reviewed, with what the administrator found if they wrote it
 // (no note: none is sent). A 404 when it is not on the list any more.
 export const markReviewed = (id, note) => req(`/api/v1/review/${id}/reviewed`, post(note ? { note } : {}));
+// "Allow until" (Phase 7b, N191, N212, N213) - on a sign-in Block stopped: the
+// person may sign in from outside the trusted countries until the end of
+// `until` (YYYY-MM-DD, of the organisation's days - the server checks today to
+// 30 days on). `scope`: "these" (the countries that were outside then),
+// "chosen" (`countries`, 1 to 30 codes) or "any" - with `code`, YOUR
+// authenticator's (a step-up: never sent again after a pause, N125). The entry
+// is marked reviewed with the note. Refused: 403 (your own entry, or
+// "wrong_code"), 429 "locked", 422 (the date), 404 (not there any more).
+export function allowUntil(id, { scope, countries, until, note, code }) {
+  const body = { scope, until, ...(scope === "chosen" ? { countries } : {}), ...(note ? { note } : {}),
+                 ...(scope === "any" ? { code } : {}) };
+  return req(`/api/v1/review/${id}/allow`, { ...post(body), oneTimeCode: scope === "any" });
+}
+// An active allowance is removed (N191, N214): from the next sign-in or
+// request it lets nothing through; its owner is told. 404: not active any more.
+export const removeAllowance = (id) => req(`/api/v1/review/allowances/${id}/remove`, { method: "POST" });
 
 // How long this browser's session lasts: the profile + signed_in_until,
 // idle_until and now (the server's clock). Asking is NOT activity - it never

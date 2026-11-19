@@ -1,9 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getReview } from "../api.js";
 import { focusIsStill, useLatest } from "../hooks.js";
-import { appOf, browserOf, networkOf, timesOf } from "../signIns.js";
+import {
+  appOf, browserOf, countryName, countryNames, lookupSaid, networkOf, outsideOf, timesOf, whereOf,
+} from "../signIns.js";
 import { localDateTime } from "../time.js";
+import AllowUntil from "./AllowUntil.jsx";
+import IpinfoCredit from "./IpinfoCredit.jsx";
 import MarkReviewed from "./MarkReviewed.jsx";
+import RemoveAllowance from "./RemoveAllowance.jsx";
 
 // The administrators' "To review" list (Phase 7a, N20; Gate 1 Q2, Q4 (a), Q5) -
 // a tab of its own for organisation administrators and the super
@@ -14,6 +19,13 @@ import MarkReviewed from "./MarkReviewed.jsx";
 // first; and the reviewed ones, with who, when and the note. An entry stays
 // until an administrator marks it reviewed (MarkReviewed). `role`: the
 // viewer's - the super administrator sees whose organisation each entry is.
+// Phase 7b (N191, N212-N214, N339): each entry says where its network was -
+// the registries' answer, the lookup service's when it differs (then the list
+// carries IPinfo's credit line) and, at a country event, what was outside the
+// trusted countries; a sign-in Block stopped has "Allow until" (AllowUntil),
+// in every list; each entry carries its active allowances, each with Remove
+// (RemoveAllowance) - and the entries an allowance is active on have a list
+// of their own (Allowed).
 const ABOUT = {
   new_device: "Signed in from a new device",
   new_network: "Signed in from a new network",
@@ -30,14 +42,22 @@ const ABOUT = {
   bad_code: "The password was typed - then a wrong code",
   network_paused: "A sign-in was asked for the code on a new network",
   heavy_guessing: "Many wrong passwords within an hour",
+  // Phase 7b (N189, N190)
+  outside_country: "Signed in from outside the trusted countries",
+  blocked_country: "Stopped: a sign-in from outside the trusted countries",
 };
 const ABOUT_ELSE = "Something about the account's sign-ins was noticed";       // a kind of a later version
 const ROLES = { org_admin: "Organisation admin", operator: "Operator", dept_viewer: "Department viewer" };
-const LISTS = { open: "Waiting for review", reviewed: "Reviewed" };
-const EMPTY = { open: "Nothing waits for your review.", reviewed: "Nothing was reviewed in the last 90 days." };
+const LISTS = { open: "Waiting for review", reviewed: "Reviewed", allowed: "Allowed" };
+const EMPTY = { open: "Nothing waits for your review.", reviewed: "Nothing was reviewed in the last 90 days.",
+                allowed: "No allowance is active now." };
 const MARKED = "Marked as reviewed. It is on the Reviewed list now.";
+const ALLOWED = "Allowed. While it lasts, the entry is on the Allowed list - with Remove.";
+const REMOVED = "Removed. From the next sign-in or request it lets nothing through; the person is told.";
 const at = localDateTime;
 const what = (e) => `${ABOUT[e.kind] || ABOUT_ELSE}${timesOf(e)}`;
+const allowedOf = (a) => `Allowed from ${a.scope === "any" ? "any country" : countryNames((a.countries || [])
+  .map(countryName))} until ${at(a.until)} - by ${a.granted_by}.`;
 
 export default function ReviewList({ role }) {
   const superAdmin = role === "super_admin";
@@ -47,11 +67,13 @@ export default function ReviewList({ role }) {
   const [said, setSaid] = useState("");
   const [err, setErr] = useState("");
   const [marking, setMarking] = useState(null);     // the entry the dialog is about
+  const [allowing, setAllowing] = useState(null);   // ... "Allow until" is about
+  const [removing, setRemoving] = useState(null);   // {entry, allowance} Remove is about
   const latest = useLatest();
   const heading = useRef(null);
   const message = useRef(null);
   const problem = useRef(null);
-  const markFrom = useRef(null);                    // the entry's button that opened the dialog
+  const markFrom = useRef(null);                    // the entry's button that opened a dialog
 
   const load = useCallback((which) => {
     const current = latest();
@@ -69,17 +91,19 @@ export default function ReviewList({ role }) {
     setErr("");
     setState(which);
   }
-  function ask(entry) {
+  function ask(open) {
     markFrom.current = document.activeElement;
     setSaid("");
     setErr("");
-    setMarking(entry);
+    open();
   }
   // The dialog goes - the focus is back on the entry's button, which goes too
   // once the list is read again: then the focus goes to what was said (unless
   // the person has moved it meanwhile).
   async function after(reviewedNow, sentence) {
     setMarking(null);
+    setAllowing(null);
+    setRemoving(null);
     await load(state);
     if (reviewedNow) setSaid(sentence);
     else setErr(sentence);
@@ -136,12 +160,33 @@ export default function ReviewList({ role }) {
                       <strong>{e.account}{e.high && <>{" "}<span className="tag high-risk">High risk</span></>}</strong>
                       {" "}<span>{what(e)}</span>
                       {" "}<span className="dim">{detail(e)}</span>
+                      {whereOf(e.country) && <>{" "}<span className="dim">{whereOf(e.country)}</span></>}
+                      {outsideOf(e.country) && <>{" "}<span className="dim">{outsideOf(e.country)}</span></>}
                       {e.reviewed_at && <>{" "}<span className="dim">{reviewed(e)}</span></>}
+                      {(e.allowances || []).length > 0 && (
+                        <ul className="allowances" role="list">
+                          {e.allowances.map((a) => (
+                            <li key={a.id}>
+                              <span id={`allowance-${a.id}`}>{allowedOf(a)}</span>{" "}
+                              <button type="button" className="btn btn-xs" aria-describedby={`allowance-${a.id}`}
+                                      onClick={() => ask(() => setRemoving({ entry: e, allowance: a }))}>
+                                Remove
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                     {state === "open" && (
                       <button type="button" className="btn btn-xs" aria-describedby={`review-${e.id}`}
-                              onClick={() => ask(e)}>
+                              onClick={() => ask(() => setMarking(e))}>
                         Mark reviewed
+                      </button>
+                    )}
+                    {e.kind === "blocked_country" && (
+                      <button type="button" className="btn btn-xs" aria-describedby={`review-${e.id}`}
+                              onClick={() => ask(() => setAllowing(e))}>
+                        Allow until
                       </button>
                     )}
                   </li>
@@ -150,6 +195,7 @@ export default function ReviewList({ role }) {
             ) : (
               <p className="sec-empty">{EMPTY[state]}</p>
             )}
+            {entries.some((e) => lookupSaid(e.country)) && <IpinfoCredit />}
           </section>
         )}
       </div>
@@ -157,6 +203,18 @@ export default function ReviewList({ role }) {
         <MarkReviewed key={marking.id} entry={marking} summary={`${what(marking)} - ${marking.account}, ${at(marking.at)}.`}
                       onDone={() => after(true, MARKED)} onGone={(sentence) => after(false, sentence)}
                       onCancel={() => setMarking(null)} />
+      )}
+      {allowing && (
+        <AllowUntil key={allowing.id} entry={allowing}
+                    summary={`${what(allowing)} - ${allowing.account}, ${at(allowing.at)}.`}
+                    onDone={() => after(true, ALLOWED)} onGone={(sentence) => after(false, sentence)}
+                    onCancel={() => setAllowing(null)} />
+      )}
+      {removing && (
+        <RemoveAllowance key={removing.allowance.id} allowance={removing.allowance} account={removing.entry.account}
+                         said={allowedOf(removing.allowance)}
+                         onDone={() => after(true, REMOVED)} onGone={(sentence) => after(false, sentence)}
+                         onCancel={() => setRemoving(null)} />
       )}
     </div>
   );
