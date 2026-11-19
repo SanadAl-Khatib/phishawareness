@@ -200,6 +200,10 @@ class PortalSession(Base):
     # their sign-ins made before it are new again (N19). As the sign-in's
     # answer said, then each check's; None: none said
     reported_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    # the admin's active allowances as PhishAwareness's last check answered them (Phase 7b,
+    # N342 - pa_client.allowed: scope, countries, until): the portal lets their running
+    # session through Block with them (security._admin_covered); None: not read yet
+    allowed: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class PortalSessionNetwork(Base):

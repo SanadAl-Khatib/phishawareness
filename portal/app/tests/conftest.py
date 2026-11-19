@@ -75,6 +75,9 @@ class FakePA:
         self.reported = {}
         self.skew = timedelta(0)                     # its clock minus this portal's: the answers' `now`
         self.told_as = {}                            # a field of those said otherwise (an unreadable one)
+        # what the portal told of its admins' requests from outside the trusted countries (7b, N193):
+        # (token, network, browser, country, second); an exception the next ones get
+        self.outside, self.outside_refusal = [], None
 
     def _told(self, email) -> dict:
         """What the answers say of the account's latest "This wasn't me" (N129) - with
@@ -175,6 +178,11 @@ class FakePA:
         if code != "123456":
             raise pa.PAStepRefused(403, "wrong_code", "That code is not right.")
 
+    def portal_outside(self, base, token, verify=True, *, network, browser, country, second):
+        if self.outside_refusal is not None:
+            raise self.outside_refusal
+        self.outside.append((token, network, browser, country, second))
+
     def portal_logout(self, base, token, verify=True, *, why=None, browser=None, network=None):
         if not self.reachable:
             raise pa.PAUnavailable("PhishAwareness is unavailable")
@@ -272,8 +280,8 @@ def fake_pa(monkeypatch):
     fp = FakePA()
     for name in ("get_by_email", "set_risk_floor",
                  "set_inperson_flag", "list_signals", "test_connection",
-                 "login_verify", "portal_session", "portal_logout", "portal_step_up"):
-        monkeypatch.setattr(pa, name, getattr(fp, name))
+                 "login_verify", "portal_session", "portal_logout", "portal_step_up", "portal_outside"):
+        monkeypatch.setattr(pa, name, getattr(fp, name), raising=False)
     return fp
 
 

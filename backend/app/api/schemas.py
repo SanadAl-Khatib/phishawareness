@@ -819,6 +819,37 @@ class PortalLogoutIn(BaseModel):
     network: str | None = Field(default=None, max_length=50)
 
 
+class PortalOutsideIn(BaseModel):
+    """What the portal saw (Phase 7b, N193): its administrator's running
+    session was used from a network outside the organisation's trusted
+    countries - the portal checks its admins' requests itself, by its own
+    country data, and this server sees only the portal server. The network
+    and browser as the portal names them (a /24 or /48, a browser family);
+    where the network is: `country` - the registries' files, a two-letter
+    code or "unknown"; `second` - the lookup service, when it placed it."""
+    network: str = Field(max_length=50)
+    browser: str | None = Field(default=None, max_length=60)
+    country: str = Field(max_length=7)
+    second: str | None = Field(default=None, max_length=2)
+
+    @model_validator(mode="after")
+    def _where(self) -> "PortalOutsideIn":
+        import ipaddress
+
+        from app.countries import NAMES, UNKNOWN
+        try:
+            net = ipaddress.ip_network(self.network)
+        except ValueError:
+            raise ValueError("network: a network as the portal names it (a /24 or a /48)") from None
+        if str(net) != self.network or net.prefixlen != (24 if net.version == 4 else 48):
+            raise ValueError("network: a network as the portal names it (a /24 or a /48)")
+        if self.country not in NAMES and self.country != UNKNOWN:
+            raise ValueError('country: a two-letter code, or "unknown"')
+        if self.second is not None and self.second not in NAMES:
+            raise ValueError("second: a two-letter code")
+        return self
+
+
 class StepUpOut(BaseModel):
     """The code was the administrator's own, now - and it is used up."""
     status: Literal["ok"]

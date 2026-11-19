@@ -966,6 +966,42 @@ def portal_step_up(body: s.PortalStepUpIn, user: CurrentUser = Depends(get_porta
     return {"status": "ok"}
 
 
+@router.post("/portal-session/outside", response_model=s.StepUpOut, responses=s.refusals(401, 503))
+def portal_outside(body: s.PortalOutsideIn, user: CurrentUser = Depends(get_portal_admin),
+                   db: Session = Depends(get_db)):
+    """The portal tells what it saw (Phase 7b, N193, N192): its administrator's
+    running session was used from a network outside the organisation's
+    trusted countries - only the portal sees its admins' requests, as it
+    alone sees their browser (N6, N19). Put on record here as a console
+    session's is: the ONE writer, for this portal admin session and that
+    network, once per session, network and kind - `blocked_country` when
+    Block refuses it there (no allowance of the admin's covers it),
+    `outside_country` otherwise - listed and told to the admin and their
+    administrators under the throttles; an allowance under Block: on the
+    record only. Where the network is comes from the portal's words, judged
+    against the organisation's trusted countries as they are here now: Off
+    (the super administrator's too), or nothing outside any more - nothing.
+    The session is NOT ended. Counts as the admin's activity."""
+    account = db.get(m.User, user.id)
+    notices = []
+    with _short_wait(db):
+        setting = trusted_countries.effective(db, account.tenant_id)
+        codes = set(setting.countries)
+        outside = tuple(dict.fromkeys(code for code in (body.country, body.second)
+                                      if code is not None and code not in codes))
+        if setting.on and outside:
+            where = standing.Standing(standing.OUTSIDE, body.country, body.second, outside)
+            block = setting.mode == m.CountryMode.block.value
+            allowed = block and trusted_countries.covered(db, account.id, outside, sessions._now())
+            notices = sign_in_watch.outside_country(
+                db, account, app=m.SessionApp.portal_admin, session_id=user.session.id, family=body.browser,
+                network=body.network, outside=sign_in_watch.Outside(where, setting.countries, setting.mode,
+                                                                    allowed), running=True)
+    db.commit()
+    two_step.notify(*notices)
+    return {"status": "ok"}
+
+
 # the portal's closed reasons (schemas.PortalLogoutIn.why) -> how the session ends here
 _PORTAL_ENDS = {"different_browser": sessions.DIFFERENT_BROWSER,
                 "network_code_failed": sessions.NETWORK_CODE_FAILED}

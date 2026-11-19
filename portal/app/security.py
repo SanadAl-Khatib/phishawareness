@@ -564,7 +564,7 @@ def late_answer(answer, *, user_id: str, session_id: str, judged: str, network: 
 
 
 def require_known_network(request: Request, db: Session, row: m.PortalSession,
-                          user: m.PortalUser | None = None) -> None:
+                          user: m.PortalUser | None = None, *, ask: bool = True) -> None:
     """A session used from a network it does not know (Phase 7a, N19;
     app/accounts/networks.py) waits for the owner's code: 401
     `confirm_again` - not an end - before the request does anything, and it
@@ -573,11 +573,13 @@ def require_known_network(request: Request, db: Session, row: m.PortalSession,
     A2 withdrew N126) - but the sign-out. FIRST an employee's country check
     (require_inside_country, Phase 7b): a network outside the trusted
     countries is refused under Block even when it is otherwise known (N192).
-    A device trusted for the day knows every network inside them (N188)."""
+    A device trusted for the day knows every network inside them (N188).
+    An administrator's session is checked by country too (N193 - `user`
+    None; `ask`: PhishAwareness may be asked for their allowances)."""
     from app.accounts import networks
     network = sessions.ip_prefix(client_ip(request))
-    if user is not None:
-        require_inside_country(request, db, row, user, network)
+    if user is not None or row.kind == sessions.ADMIN:
+        require_inside_country(request, db, row, user, network, ask=ask)
     if networks.known(db, row, network, device=device_value(request),
                       family=sessions.ua_family(request.headers.get("user-agent"))):
         return
@@ -585,8 +587,8 @@ def require_known_network(request: Request, db: Session, row: m.PortalSession,
     raise SessionEnded(sessions.CONFIRM_AGAIN)
 
 
-def require_inside_country(request: Request, db: Session, row: m.PortalSession, user: m.PortalUser,
-                           network: str | None) -> tuple:
+def require_inside_country(request: Request, db: Session, row: m.PortalSession, user: m.PortalUser | None,
+                           network: str | None, *, ask: bool = True) -> tuple:
     """The country check of an employee's running session (Phase 7b, N192,
     N205, N207 - the backend's security.require_inside_country): where
     `network` stands NOW - the files and, with the lookup ticked, its
@@ -601,20 +603,118 @@ def require_inside_country(request: Request, db: Session, row: m.PortalSession, 
     looks at a code. Inside by the files with nothing remembered yet, the
     lookup's question goes out in the background (ask_for_session). Returns
     (the setting, where the network stands) - what the code to go on's day
-    trust asks (N188)."""
+    trust asks (N188).
+    An ADMINISTRATOR's session (`user` None - N193): the same check, by this
+    portal's own country data and its copy of the setting - the super
+    administrator never (no organisation, N185); the admin's allowances are
+    PhishAwareness's (_admin_covered - `ask`: it may be asked for them now);
+    PhishAwareness puts it on record and tells (_tell_phishawareness) - the
+    portal has no events of its own for its administrators."""
     from app.accounts import sign_in_watch, trusted_countries
+    from app.countries import standing
+    admin = row.kind == sessions.ADMIN
+    if admin and row.role == "super_admin":
+        return trusted_countries.OFF, standing.Standing(standing.INSIDE)
     setting, where = trusted_countries.where_now(db, network)
     family = sessions.ua_family(request.headers.get("user-agent"))
     if where.where != trusted_countries.OUTSIDE:
         ask_for_session(row, network, where, family=family)
         return setting, where
     block = setting.mode == "block"
-    allowed = block and trusted_countries.covered(db, user.id, where.outside, sessions._now())
+    if admin:
+        allowed = block and _admin_covered(db, row, where.outside, ask=ask)
+    else:
+        allowed = block and trusted_countries.covered(db, user.id, where.outside, sessions._now())
     outside = sign_in_watch.Outside(where, setting.countries, setting.mode, allowed)
-    _outside_on_record(db, row, user, network, outside, family)
+    if admin:
+        _tell_phishawareness(db, row, network, outside, family)
+    else:
+        _outside_on_record(db, row, user, network, outside, family)
     if outside.kind == sign_in_watch.BLOCKED_KIND:
-        raise SessionEnded(sessions.OUTSIDE_COUNTRY)
+        raise SessionEnded(sessions.OUTSIDE_COUNTRY, admin=admin)
     return setting, where
+
+
+def _covers(allowed, outside, now: datetime) -> bool:
+    """Does one of the administrator's allowances (pa_client.allowed's
+    shape) let `outside` through Block now - "any", or a list holding every
+    country that is outside (N212)?"""
+    wanted = set(outside)
+    for a in allowed or ():
+        try:
+            until = as_utc(datetime.fromisoformat(a["until"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if until > now and (a.get("scope") == m.ALLOW_ANY or wanted <= set(a.get("countries") or ())):
+            return True
+    return False
+
+
+def _admin_covered(db: Session, row: m.PortalSession, outside, *, ask: bool) -> bool:
+    """Does an active allowance of the administrator's let their request
+    from outside through Block (N212)? Their allowances are PhishAwareness's
+    (`allowed` in the minute's check, N342, kept on the session by _recheck).
+    When the ones kept do not cover it, PhishAwareness is asked (when
+    `ask`) as _recheck asks - at most once per RECHECK_EVERY - or at once
+    when they were never read (the sign-in's answer has none): an allowance
+    given meanwhile counts from the next minute."""
+    now = sessions._now()
+    if _covers(row.allowed, outside, now):
+        return True
+    if not ask:
+        return False
+    _recheck(db, row, force=row.allowed is None)
+    return _covers(row.allowed, outside, now)
+
+
+_told: dict[tuple, datetime | None] = {}   # (session, network, kind) -> None: told; a time: not told then
+_told_lock = threading.Lock()
+
+
+def _note_told(key: tuple, value: datetime | None) -> None:
+    with _told_lock:
+        _told.pop(key, None)
+        while len(_told) >= ASKED_MAX:
+            del _told[next(iter(_told))]
+        _told[key] = value
+
+
+def _tell_phishawareness(db: Session, row: m.PortalSession, network: str | None, outside,
+                         family: str | None) -> None:
+    """An administrator's request from a network outside the trusted
+    countries (N193): PhishAwareness puts it on record and tells - the
+    portal has no events of its own for its administrators (N5) - through
+    the session's own token (pa.portal_outside), once per session, network
+    and kind in this process. Not told (PhishAwareness away, an error):
+    logged, and a later request of the session tries again, at most every
+    CHECK_PAUSE (each would wait for the timeout - review CR-M3). The
+    request's database connection goes back to the pool while it is asked
+    (SEC-M1). A session PhishAwareness says has ended ends here too."""
+    from app.countries.lookup import NO_COUNTRY
+    key, now = (row.id, network, outside.kind), sessions._now()
+    with _told_lock:
+        if key in _told and (_told[key] is None or now - _told[key] < CHECK_PAUSE):
+            return
+    try:
+        token = row.backend_token            # deferred: read only when asked
+    except CryptoError:
+        token = None
+    came_from, where, session_id = row.pa_base_url, outside.standing, row.id
+    if not token or not came_from:           # nothing to tell it with: its next check ends it (_recheck)
+        return
+    db.rollback()
+    try:
+        pa.portal_outside(came_from, token, settings.PA_VERIFY_TLS, network=network, browser=family,
+                          country=where.files,
+                          second=None if where.second in (None, NO_COUNTRY) else where.second)
+    except pa.PASessionEnded as ended:
+        raise admin_session_ended(db, row, ended.code, ended.where) from None
+    except pa.PAError as exc:
+        _note_told(key, now)
+        log.warning("admin session %s: its use of a network outside the trusted countries could not be told "
+                    "to PhishAwareness (%s) - a later request tries again", session_id, pa.describe(exc))
+        return
+    _note_told(key, None)
 
 
 def _outside_on_record(db: Session, row: m.PortalSession, user: m.PortalUser, network: str | None,
@@ -677,12 +777,20 @@ def ask_for_session(row: m.PortalSession, network: str | None, where, *, family:
     this process (the memo): never a question or a callback per request. The
     code to go on that gave a day trust asks with a callback of its own
     (`device`, `trusted`) that clears that trust when the answer puts the
-    network outside - once: the network is known from then on."""
-    if network == row.ip_prefix or not where.ask or where.second is not None:
+    network outside - once: the network is known from then on.
+    An administrator's network is asked about too - the session's own as
+    well: their sign-in asked PhishAwareness's lookup, not this portal's -
+    with no callback: the portal has no events for them, and from the
+    answer on their next request from there is checked by it (N369)."""
+    own = network == row.ip_prefix and row.kind == sessions.EMPLOYEE
+    if own or not where.ask or where.second is not None:
         return
     if trusted is None and not _first_time(row.id, network):
         return
     from app.countries import lookup
+    if row.kind == sessions.ADMIN:           # no callback: the next request reads the answer (N369)
+        lookup.ask(network, account=row.subject)
+        return
     lookup.ask(network, partial(late_answer, user_id=row.subject, session_id=row.id, judged=network,
                                 network=network, family=family, device=device, trusted=trusted),
                account=row.subject)
@@ -845,7 +953,8 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = F
     email = info.get("email") if isinstance(info.get("email"), str) else row.email
     # ... and when the admin last said "This wasn't me" there, by this portal's clock (N129)
     noted = {"backend_checked_at": now, "role": role, "tenant_id": tenant_id, "email": email,
-             "reported_at": pa.reported_at(info, sessions._now())}
+             "reported_at": pa.reported_at(info, sessions._now()),
+             "allowed": pa.allowed(info)}            # Phase 7b (N342): their "Allow until"s
     try:
         side_write(db, lambda conn: conn.execute(
             update(m.PortalSession).where(m.PortalSession.id == row.id).values(**noted)),
@@ -872,7 +981,7 @@ def _admin(request: Request, db: Session, *, touch: bool, recheck: bool = True,
     changes nothing here from that moment; reading keeps the minute."""
     row = _session(request, db, sessions.ADMIN)
     if network:
-        require_known_network(request, db, row)
+        require_known_network(request, db, row, ask=recheck)
     if recheck:
         _recheck(db, row, force=stay or force, change=request.method not in _SAFE_METHODS)
     who = admin_view(row)

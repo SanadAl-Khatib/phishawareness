@@ -297,6 +297,61 @@ def reported_at(answer: dict, heard: datetime) -> datetime | None:
         return None
 
 
+def allowed(answer: dict) -> list[dict]:
+    """The administrator's active allowances as a check answered them
+    (Phase 7b, N342 - "Allow until" at PhishAwareness): each {"scope":
+    "listed" | "any", "countries": codes (listed) or None, "until": an ISO
+    time}. An entry of another shape is left out - a broken answer never
+    lets anyone through; none at all (an older PhishAwareness) is none."""
+    found = answer.get("allowed")
+    kept = []
+    for a in found if isinstance(found, list) else ():
+        if not isinstance(a, dict) or a.get("scope") not in ("listed", "any"):
+            continue
+        codes = a.get("countries")
+        if a["scope"] == "listed" and not (isinstance(codes, list) and codes and all(
+                isinstance(c, str) and (_CODE.match(c) or c == "unknown") for c in codes)):
+            continue
+        try:
+            as_utc(datetime.fromisoformat(a.get("until")))
+        except (TypeError, ValueError):
+            continue
+        kept.append({"scope": a["scope"], "countries": codes if a["scope"] == "listed" else None,
+                     "until": a["until"]})
+    return kept
+
+
+def portal_outside(base_url: str, token: str, verify_tls=True, *, network: str, browser: str | None,
+                   country: str, second: str | None) -> None:
+    """Tell PhishAwareness that its administrator's running session was used
+    from a network outside the organisation's trusted countries (Phase 7b,
+    N193): POST /api/v1/auth/portal-session/outside with that session's own
+    token - the network and browser as the portal names them, where the
+    network is (`country` the files', `second` the lookup's, when it placed
+    it). PhishAwareness puts it on record and tells. Raises PASessionEnded
+    (the session there has ended), PAUnavailable (not told). The token is
+    never logged."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/outside"
+    body = {"network": network, "browser": browser, "country": country}
+    if second is not None:
+        body["second"] = second
+    try:
+        r = httpx.post(url, json=body, headers={"Authorization": f"Bearer {token}"},
+                       timeout=SESSION_CHECK_TIMEOUT, verify=verify_tls)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        raise PAUnavailable(f"no answer ({type(e).__name__})") from None
+    if r.status_code == 401:
+        try:
+            ended = r.json()
+        except ValueError:
+            ended = None
+        ended = ended if isinstance(ended, dict) else {}
+        raise PASessionEnded(ended.get("code") if isinstance(ended.get("code"), str) else "signed_out",
+                             ended.get("where") if isinstance(ended.get("where"), dict) else None)
+    if r.status_code != 200:
+        raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
+
+
 def portal_logout(base_url: str, token: str, verify_tls=True, *, why: str | None = None,
                   browser: str | None = None, network: str | None = None) -> None:
     """Tell PhishAwareness the admin signed out of the portal (or was not

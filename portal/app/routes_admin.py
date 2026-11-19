@@ -54,6 +54,7 @@ from app.security import (
     device_value,
     from_this_page,
     presented_token,
+    require_inside_country,
     require_same_browser,
     set_device_cookie,
     set_session_cookies,
@@ -312,6 +313,8 @@ def confirm_admin_network(body: NetworkCodeIn, request: Request, row=Depends(con
     unreachable PhishAwareness, a session it ended: passed on as they came,
     nothing counted here."""
     network = sessions.ip_prefix(client_ip(request))
+    # the country check first (Phase 7b, N193): from outside under Block, refused before any code is sent
+    require_inside_country(request, db, row, None, network, ask=False)
     if networks.known(db, row, network):
         return {"status": "ok"}
     try:

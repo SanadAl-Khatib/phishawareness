@@ -215,6 +215,10 @@ def _patch_schema() -> None:
         # admin last said "This wasn't me" (earlier rows: none until their next check)
         if scols and "reported_at" not in scols:
             conn.exec_driver_sql("ALTER TABLE portal_sessions ADD COLUMN reported_at DATETIME")
+        # Phase 7b (N342): an admin session keeps the admin's allowances from the last check
+        # (earlier rows: none read until their next check)
+        if scols and "allowed" not in scols:
+            conn.exec_driver_sql("ALTER TABLE portal_sessions ADD COLUMN allowed JSON")
 
         # Phase 7b (N188): a device trusted until the end of the organisation's day -
         # a portal_devices table made at the 7a build has no such column (none trusted)
