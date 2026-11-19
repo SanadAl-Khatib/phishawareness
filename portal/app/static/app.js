@@ -86,6 +86,13 @@ const App = (() => {
       // when a locked account's codes are not checked
       err.triesLeft=data&&Number.isInteger(data.tries_left) ? data.tries_left : null;
       err.until=data&&typeof data.until==='string' ? data.until : null;
+      // not an end either (Phase 7b, N192): Block refused this network - said in the
+      // line while this tab shows the account the request was for
+      if(r.status===401 && err.code===OUTSIDE_COUNTRY){
+        err.message=outsideText(d);
+        if(asked===epoch && (admin ? state.admin : state.empUser)) outsideSaid(err.message);
+        throw err;
+      }
       // not an end: the request waits for the account's code for this network,
       // then goes again (Phase 7a, N19) - never for an account the tab has left
       // meanwhile: nothing more is said about that one
@@ -119,6 +126,7 @@ const App = (() => {
       }
       throw err;
     }
+    if(asked===epoch) outsideOver();       // a request went through: the network is let in (N192)
     return data;
   }
 
@@ -142,6 +150,21 @@ const App = (() => {
 
   // A failed request's sentence - unless the signed-out screen already says it.
   function fail(e){ if(!e.handled) toast(e.message); }
+
+  // --- a network outside the trusted countries (Phase 7b, N192) ----------------
+  // Under Block the portal refuses a request of a running sign-in from such a
+  // network: a 401 `outside_country`, which is NOT an end - nothing is signed
+  // out, the request fails with the server's sentence (its caller says it as
+  // it says any refusal), and the next request from a trusted network simply
+  // works. The sentence stays in ONE alert line (#outside) until a request of
+  // this account goes through, or the account leaves this tab - set once, not
+  // again at each refusal (each would be read out again).
+  const OUTSIDE_COUNTRY='outside_country';
+  const OUTSIDE_SENTENCE='This network is outside the countries your organisation trusts. An administrator must '
+    +'approve it. Your administrators have been told.';
+  const outsideText=(d)=>typeof d==='string' && d.trim() ? d : OUTSIDE_SENTENCE;
+  function outsideSaid(text){ const p=$('outside'); if(p && p.textContent!==text) p.textContent=text; }
+  function outsideOver(){ const p=$('outside'); if(p && p.textContent) p.textContent=''; }
 
   // --- the code again on a network the sign-in has not used (Phase 7a, N19) ----
   // The portal pauses a request from such a network: a 401 `confirm_again`,
@@ -217,6 +240,8 @@ const App = (() => {
     p.probing=false;
     if(!r || pause!==p || asked!==epoch) return;
     if(r.ok){ probe.data=data; pauseOver(p); return; }
+    // Block refused this network (Phase 7b, N192): no end - the question stays
+    if(r.status===401 && data && data.code===OUTSIDE_COUNTRY){ outsideSaid(outsideText(data.detail)); return; }
     if(r.status===401 && data && data.code && data.code!=='confirm_again'){
       ended(p.kind, {detail: typeof data.detail==='string' ? data.detail : '', code:data.code, where:data.where});
     }
@@ -224,6 +249,7 @@ const App = (() => {
   document.addEventListener('visibilitychange', shownAgain);
   function endPause(){
     epoch+=1;
+    outsideOver();                         // nothing said for the account this tab leaves (N192)
     const over=pause;
     pause=null;
     const d=$('confirm-dlg');
@@ -607,6 +633,9 @@ const App = (() => {
     try{ s=await api(sessionPath(w.mode),{quiet:true}); }
     catch(e){
       if(watch!==w || asked!==w.asked) return;
+      // Block refused this network (Phase 7b, N192): no end - the watch goes by
+      // its last answer (its ends, "Still there?") and asks again
+      if(e.status===401 && e.code===OUTSIDE_COUNTRY){ if(w.offset===undefined) later(w, 30000); else timed(w); return; }
       if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
       if(e.status===409){ otherAccount(w.mode); return; }
       later(w, 30000); return;                         // no answer now: ask again soon
@@ -620,6 +649,9 @@ const App = (() => {
     w.offset=Date.parse(s.now) - Date.now();
     w.idleUntil=Date.parse(s.idle_until); w.until=Date.parse(s.signed_in_until);
     state.until=s.signed_in_until; setChrome();
+    timed(w);
+  }
+  function timed(w){
     const left=Math.min(w.idleUntil, w.until) - (Date.now()+w.offset);
     if(left<=WARN_MS){
       // the 8-hour end, once the user was told, is not asked again (review A2)
@@ -705,7 +737,9 @@ const App = (() => {
     }catch(e){
       w.staying=false;
       if(watch!==w) return;
-      if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
+      if(e.status===401 && e.code!==OUTSIDE_COUNTRY){
+        ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return;
+      }
       if(e.status===409){ otherAccount(w.mode); return; }
       // an Escape the browser did not hold closed the dialog: back, to say it -
       // unless an answer meanwhile closed it (another tab: nothing to stay for; RR-1)
@@ -714,7 +748,10 @@ const App = (() => {
         openStill(w);
       }
       if($('still').dataset.end!=='idle') return;     // the 8-hour notice: Stay is no choice there
-      problem((e.status ? e.message : 'The portal did not answer.')+' Choose "Stay signed in" again.');
+      // Block refused this network (Phase 7b, N192): no end - its sentence as it is (from a
+      // trusted network Stay works)
+      problem(e.code===OUTSIDE_COUNTRY ? e.message
+        : (e.status ? e.message : 'The portal did not answer.')+' Choose "Stay signed in" again.');
       return;
     }
     w.staying=false;
@@ -750,6 +787,8 @@ const App = (() => {
     try{ s=await api(sessionPath(mode),{quiet:true}); }
     catch(e){
       if(e.handled) return;           // asked for the code, then signed out meanwhile: that screen is up
+      // Block refuses this network (Phase 7b, N192): no end - it cannot be checked from here
+      if(e.status===401 && e.code===OUTSIDE_COUNTRY){ notChecked(mode, e); return; }
       if(e.status===401 && e.code && e.code!=='signed_out'){
         ended(mode,{detail:e.message, code:e.code, where:e.where}); return;
       }
@@ -982,13 +1021,19 @@ const Emp = (() => {
   // app's code is emptied (each works once: the next try is a new one), a
   // recovery code stays, to be corrected.
   function refused(e, f, from){
-    const over = e.code==='start_again' ? e.message : e.code==='not_this_sign_in' ? OTHER_SIGN_IN : null;
+    const over=signInOver(e);
     if(over!==null){ startAgain(over); return; }
     const typedRecovery = recovery && f.id==='cs';
     const text=App.refusalText(e,{recovery:typedRecovery});
     if(e.code==='wrong_code' && !typedRecovery) f.value='';
     App.refusedAt(f, e, text, from);
   }
+  // Is the sign-in over? Why, in words - it ended (start_again), another
+  // sign-in took this browser's place (not_this_sign_in), or Block stopped it
+  // (Phase 7b, N190: needs_approval - the server's sentence, which names no
+  // country; the code is used) - or null.
+  const signInOver=(e)=>e.code==='start_again' || e.code==='needs_approval' ? e.message
+    : e.code==='not_this_sign_in' ? OTHER_SIGN_IN : null;
   function startAgain(why){
     drop();
     authScreen('login');
@@ -1030,7 +1075,7 @@ const Emp = (() => {
     const {r, d:k, e}=await ask('/api/portal/auth/totp/start');
     if(r!==run) return;                   // a sign-in the page has left (C1)
     if(e){
-      const over = e.code==='start_again' ? e.message : e.code==='not_this_sign_in' ? OTHER_SIGN_IN : null;
+      const over=signInOver(e);
       if(over!==null){ startAgain(over); return; }
       const text=e.status ? e.message : 'The portal did not answer - try again.';
       const box=$id('su-body'), had=box.contains(document.activeElement);
@@ -1112,7 +1157,8 @@ const Emp = (() => {
     try{ d=await App.api('/api/portal/auth/login/state',{quiet:true, asTab:false}); }
     catch(e){
       if(r!==run) return;
-      if(e.code==='start_again' || e.code==='not_this_sign_in'){ startAgain(e.code==='start_again'?e.message:OTHER_SIGN_IN); return; }
+      const over=signInOver(e);
+      if(over!==null){ startAgain(over); return; }
       const text=e.status ? e.message : 'The portal did not answer.';
       App.title('Sign-in not checked');
       App.view().innerHTML = `
@@ -2095,7 +2141,12 @@ const Adm = (() => {
       App.say('');
       App.bind('admin', {...d.admin, signed_in_until:d.signed_in_until});
       if(await home()!==false){ App.focusHeading(); App.say('Signed in.'); }
-    }catch(e){ App.say(e.message,'alert'); }
+    }catch(e){
+      // Block stopped it (Phase 7b, N190, N406): this sign-in has ended - its password
+      // and the code go (the code is used: typed again it is refused); the address stays
+      if(e.code==='needs_approval') for(const id of ['ap','ac']){ const f=$id(id); if(f) f.value=''; }
+      App.say(e.message,'alert');
+    }
   }
 
   const TABS=[['overview','Overview'],['employees','Employees'],['policies','Policies'],

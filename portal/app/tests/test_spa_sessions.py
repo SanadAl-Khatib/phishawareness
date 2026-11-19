@@ -124,15 +124,18 @@ def test_still_there_is_a_modal_alert_dialog_and_escape_stays():
 
 
 def test_still_there_goes_by_the_servers_clock_and_asks_without_counting():
-    poll, heard = _fn("poll"), _fn("heard")      # behaviour: spa-tests/poll.test.js
+    poll, heard, timed = _fn("poll"), _fn("heard"), _fn("timed")      # behaviour: spa-tests/poll.test.js
     assert "Date.parse(s.now) - Date.now()" in heard
-    assert "w.idleUntil=Date.parse(s.idle_until)" in heard and "WARN_MS" in heard
+    # timed(): what the last answer says - also when Block refused a poll (Phase 7b, N408)
+    assert "w.idleUntil=Date.parse(s.idle_until)" in heard and "timed(w);" in heard and "WARN_MS" in timed
     assert "api(sessionPath(w.mode),{quiet:true})" in poll    # a GET: never counts as activity
     assert "e.status===401" in poll and "ended(w.mode" in poll
     stay = _fn("stay")
     assert "'/api/portal/auth/session/keepalive'" in stay and "method:'POST'" in stay
     assert "'/api/portal/admin/auth/session/keepalive'" in stay
-    assert "problem((e.status ? e.message : 'The portal did not answer.')" in stay   # inside the dialog (B1)
+    # inside the dialog (B1) - Block's refusal there too, as it is (Phase 7b, N408)
+    assert "problem(e.code===OUTSIDE_COUNTRY ? e.message" in stay
+    assert ": (e.status ? e.message : 'The portal did not answer.')" in stay
 
 
 def test_the_admin_sign_in_is_a_real_form():
