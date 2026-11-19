@@ -105,7 +105,8 @@ def test_a_change_in_the_console_reaches_the_portal_at_the_next_run(backend):
     backend.answer = _Answer(200, dict(OFF, countries=["JO"], time_zone="Asia/Amman"))   # off, its list kept
     _run(10, job)
     assert _effective() == _countries().OFF and _stored().mode == "off"
-    assert len(backend.calls) == 3
+    # one read a run (the job's daily summary - step 10 - may ask PhishAwareness something else too)
+    assert [call["url"] for call in backend.calls].count(URL) == 3
 
 
 def test_never_read_is_off():

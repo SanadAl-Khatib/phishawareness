@@ -553,8 +553,11 @@ endpoints actively reject credential-shaped fields.
   `PORTAL_ENCRYPTION_KEY`) or has none or no address for it (the portal's
   outbox carries employees' events only); the session here ends anyway, and
   the portal's log says nobody was told, and why (FX30). (7) The
-  portal has no daily summary email: its "To review" entries wait on the
-  Activity page. (8) One `portal_device` cookie serves both portal sign-ins:
+  portal's daily summary goes through PhishAwareness (the portal does not
+  know its administrators): while PhishAwareness cannot be told, or emails
+  none of them, its "To review" entries wait on the Activity page and are
+  counted in the next day's summary - which says how many, never which.
+  (8) One `portal_device` cookie serves both portal sign-ins:
   when PhishAwareness answers an administrator with a fresh device value (its
   copied-cookie case), an employee signing in on that browser then looks like
   a new device (one email). (9) A 429 `locked` from PhishAwareness counts no

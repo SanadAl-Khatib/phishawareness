@@ -44,6 +44,18 @@ the next step. A failed run is logged and the next one comes.
   PhishAwareness away, refusing or answering something else: the copy read last
   stays; a 404 (a PhishAwareness older than the setting): Off. Said at once,
   then about once a day while it lasts.
+* The administrators' daily summary (Phase 7b, N200; summarise), once every
+  SUMMARY_EVERY - the first FIRST_SUMMARY after the start: how many entries
+  are new on the Activity page (each CLAIMED by an UPDATE of its
+  summarised_at: of several processes one tells it), how many are high risk,
+  about how many employees - and, while the organisation's check is on, the
+  portal's own lines (no country data here; its lookup's misses yesterday) -
+  go to PhishAwareness, which words ONE email to each of the organisation's
+  administrators (the portal does not know them - N83). The claims are
+  committed before PhishAwareness is asked; not told - an outage, an older
+  PhishAwareness (404), nobody reached, another process said today's - they
+  go back, and the next day's summary counts them; a failure is said at
+  once, then about once a day. Nothing to say: no call.
 * The 90-day cleanup (cleanup), once every CLEANUP_EVERY - the first
   FIRST_CLEANUP after the start: the employees' sign-in events and devices
   older than KEEP, sessions of both kinds that ended more than KEEP ago (their
@@ -74,6 +86,7 @@ from app import pa_client as pa
 from app import sessions
 from app.accounts import sign_in_watch, trusted_countries, wrong_passwords
 from app.config import settings
+from app.countries import lookup as country_lookup
 from app.countries import refresh as country_data
 from app.crypto import CryptoError
 from app.db import SessionLocal
@@ -95,6 +108,9 @@ NETWORK_KEEP = timedelta(days=7)       # the lookup service's remembered answers
 CLEANUP_BATCH = 500
 CLEANUP_EVERY = timedelta(days=1)
 FIRST_CLEANUP = timedelta(minutes=1)   # the first cleanup: this long after the start
+SUMMARY_EVERY = timedelta(days=1)      # the administrators' daily summary (Phase 7b, N200)
+FIRST_SUMMARY = timedelta(minutes=1)   # ... the first: this long after the start
+SUMMARY_MAX = 100_000                  # entries in one summary: PhishAwareness takes no more
 
 
 def _now() -> datetime:
@@ -366,6 +382,126 @@ def read_sign_in_countries(now: datetime | None = None) -> bool:
     return True
 
 
+# --- the administrators' daily summary (Phase 7b, N200; Q4 = A) -------------------------------------
+def _summary_lines(db, now: datetime) -> tuple[bool, int]:
+    """The portal's own lines while the organisation's check is on - by the
+    portal's copy of the setting and this install's switch (effective: N196,
+    N351): (no country data here - N184; how often this portal's lookup
+    service could not be asked yesterday, with the tick and a service here -
+    N208, N209). Off: nothing to say."""
+    setting = trusted_countries.effective(db)
+    if not setting.on:
+        return False, 0
+    missed = country_lookup.state(now=now, db=db).not_asked_yesterday if setting.second_source else 0
+    return not country_data.has_data(), missed
+
+
+def _new_entries(db, now: datetime) -> list:
+    """The entries new on the Activity page - what it lists: listed, not
+    reviewed, of the last LOOK_BACK - that no summary has told yet: (id,
+    kind, employee), at most SUMMARY_MAX (the rest go in the next one)."""
+    e = m.PortalSignInEvent
+    return db.execute(select(e.id, e.kind, e.user_id).where(
+        e.listed_at.is_not(None), e.reviewed_at.is_(None), e.summarised_at.is_(None),
+        e.created_at >= now - sign_in_watch.LOOK_BACK)
+        # one order (two processes lock alike - DB6) that ix_portal_sign_in_events_to_review gives:
+        # by id alone, SQLite would read every event in the primary key's order
+        .order_by(e.listed_at, e.id).limit(SUMMARY_MAX)).all()
+
+
+def _claim_for_summary(db, rows: list, now: datetime) -> list:
+    """The rows this run tells - each taken by ONE UPDATE of its
+    summarised_at: one another process took first is not among them."""
+    e = m.PortalSignInEvent
+    return [row for row in rows if db.execute(
+        update(e).where(e.id == row.id, e.summarised_at.is_(None)).values(summarised_at=now)
+        .execution_options(synchronize_session=False)).rowcount == 1]
+
+
+def summarise(now: datetime) -> int:
+    """Tell the organisation's administrators, through PhishAwareness, how
+    much is new on the portal's Activity page (Phase 7b, N200, N378): how many
+    entries, how many of them high risk (Q2's kinds), about how many
+    employees - and the portal's own lines (_summary_lines). The portal does
+    not know its administrators (N83): PhishAwareness words ONE email to each
+    of them and says it at most once a day. In ONE short session: what there
+    is to say - nothing: no call; no usable service token: nothing claimed,
+    said at once then about once a day - and the entries CLAIMED, committed
+    before PhishAwareness is asked: no database connection is held during the
+    call (N127). "sent": done. Anything else - "throttled" (another of the
+    portal's processes said today's), no answer, an error, nobody reached
+    (503), an older PhishAwareness (404) - the claims go back (_unclaim), and
+    the next day's summary counts them; a failure is said at once, then about
+    once a day. How many entries were told."""
+    with SessionLocal() as db:
+        try:
+            conn = pa.resolve_conn(db)
+        except CryptoError:
+            conn = None
+        no_data, missed = _summary_lines(db, now)
+        rows = _new_entries(db, now)
+        if not (rows or no_data or missed):
+            return 0
+        if conn is None or not (conn.token and conn.tenant_id):
+            _failed("summary:no_token", now, "administrators' summary: not given to PhishAwareness - the "
+                    "portal has %s; tried again tomorrow", "no service token or organisation for it"
+                    if conn is not None else UNREADABLE)
+            return 0
+        claimed = _claim_for_summary(db, rows, now)
+        db.commit()                          # the claims first: nothing is held while PhishAwareness is asked
+    if not (claimed or no_data or missed):  # another process took them meanwhile - and says them
+        return 0
+    status = None
+    try:
+        status = pa.review_summary(conn, entries=len(claimed),
+                                   high=sum(row.kind in sign_in_watch.HIGH_RISK for row in claimed),
+                                   employees=len({row.user_id for row in claimed}),
+                                   no_country_data=no_data, not_asked=missed)
+    except pa.PAError as exc:
+        _summary_failed(exc, len(claimed), now)
+    finally:
+        if status != "sent" and claimed:     # not told - whatever stopped it: in the next summary
+            _unclaim([row.id for row in claimed], now)
+    if status is None:
+        return 0
+    _worked("summary")
+    if status != "sent":
+        log.info("administrators' summary: another of the portal's processes gave today's - %d new Activity "
+                 "entries go in the next one", len(claimed))
+        return 0
+    return len(claimed)
+
+
+def _summary_failed(exc: pa.PAError, entries: int, now: datetime) -> None:
+    """PhishAwareness was not told (or emailed nobody): said at once, then
+    about once a day while it lasts - kept by kind and status, so another
+    failure is news at once."""
+    then = (f"tried again tomorrow, with the {entries} new Activity {'entry' if entries == 1 else 'entries'}"
+            if entries else "tried again tomorrow")
+    if exc.status == 404:
+        _failed("summary:gone", now, "administrators' summary: PhishAwareness has no summary for this "
+                "portal's organisation (HTTP 404 - it may be older than this portal) - %s", then)
+        return
+    _failed(f"summary:{exc.kind}:{exc.status}", now, "administrators' summary: PhishAwareness could not be "
+            "told (%s) - %s", pa.describe(exc), then)
+
+
+def _unclaim(ids: list[str], now: datetime) -> None:
+    """The summary did not tell these entries: their claims go back - only
+    while they are still this run's - in a short write of its own, so the
+    next summary counts them (N127). Should that fail, the log says so."""
+    e = m.PortalSignInEvent
+    try:
+        with SessionLocal() as db:
+            for start in range(0, len(ids), CLEANUP_BATCH):     # a few hundred bound values at a time
+                db.execute(update(e).where(e.id.in_(ids[start:start + CLEANUP_BATCH]), e.summarised_at == now)
+                           .values(summarised_at=None).execution_options(synchronize_session=False))
+            db.commit()
+    except SQLAlchemyError as exc:
+        log.error("administrators' summary: %d new Activity entries were not told, and could not be put back "
+                  "(%s) - no summary tells them", len(ids), type(exc).__name__)
+
+
 # --- the delayed emails (N7, N19, N51) ---------------------------------------------------------
 def deliver(now: datetime) -> int:
     """Tell what came due by `now`; how many emails went."""
@@ -566,9 +702,13 @@ class Job:
     """What one process's upkeep remembers between runs."""
     started: datetime = field(default_factory=_now)
     cleaned: datetime | None = None
+    summarised: datetime | None = None
 
     def _cleanup_due(self) -> datetime:
         return self.started + FIRST_CLEANUP if self.cleaned is None else self.cleaned + CLEANUP_EVERY
+
+    def _summary_due(self) -> datetime:
+        return self.started + FIRST_SUMMARY if self.summarised is None else self.summarised + SUMMARY_EVERY
 
     def run_once(self, now: datetime | None = None) -> None:
         now = now or _now()
@@ -589,6 +729,10 @@ class Job:
                 self.cleaned = now
                 if any(done.values()):
                     log.info("upkeep: the 90-day cleanup deleted %s", done)
+        if now >= self._summary_due():          # a summary that raised (a busy database): the next run
+            if _step("the administrators' summary", "the administrators' summary waits for the next run - "
+                     "the database was busy (%s)", summarise, now) is not None:
+                self.summarised = now
 
 
 # --- the thread --------------------------------------------------------------------------------

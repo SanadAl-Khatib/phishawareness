@@ -387,8 +387,17 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   after the password and heavy guessing (20 wrong passwords within an hour)
   wait on the **Activity** page's "To review" list until an organisation
   administrator marks them reviewed (an optional note; `GET
-  /api/portal/admin/activity/review`, `POST .../review/{id}/reviewed`). The
-  portal sends no daily summary.
+  /api/portal/admin/activity/review`, `POST .../review/{id}/reviewed`). Once
+  a day the portal's upkeep job gives PhishAwareness how many entries are new
+  on that list - how many are high risk, about how many employees: numbers
+  only - and PhishAwareness emails each of the organisation's administrators
+  one summary with no link (`POST /api/v1/tenants/{tid}/portal/review-summary`,
+  the service token; once a day per organisation). While the organisation's
+  sign-in countries check is on, the summary also says when the portal has no
+  country data, or its lookup service could not be asked the day before.
+  When PhishAwareness is not told (away, older than the summary, or none of
+  the administrators could be emailed), the entries are in the next day's
+  summary - the log says so at once, then about once a day.
 - A portal administrator's own sign-ins (devices, networks) are under
   Security in the PhishAwareness console (Account, top right) - the Overview
   says so, and so does the sign-out screen when such a sign-in ends for a

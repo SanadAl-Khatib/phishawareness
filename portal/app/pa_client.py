@@ -605,3 +605,30 @@ def security_alert(db, *, kind: str, email: str, browser: str | None, network: s
         raise PAError("POST security-alerts: PhishAwareness did not say sent or throttled",
                       status=200, detail="security-alerts: no status", kind="answer")
     return status
+
+
+SUMMARY_DONE = ("sent", "throttled")
+
+
+def review_summary(db, *, entries: int, high: int, employees: int, no_country_data: bool,
+                   not_asked: int) -> str:
+    """Give PhishAwareness the portal's daily summary for the organisation's
+    administrators (Phase 7b, N200, N378): numbers and flags only - how many
+    employee entries are new on the Activity page, how many of them are high
+    risk, about how many employees; no country data here while the check is
+    on; how often this portal's lookup service could not be asked yesterday.
+    PhishAwareness knows who the administrators are (N83) and words the
+    email: POST .../portal/review-summary with the service token. Returns
+    "sent", or "throttled" (said today already - by another of this portal's
+    processes); PAError otherwise (404: a PhishAwareness older than the
+    summary, or no such organisation; 503: no administrator could be
+    emailed)."""
+    conn = _conn(db)
+    answer = _req(conn, "POST", f"{conn.portal_base}/review-summary",
+                  json={"entries": entries, "high": high, "employees": employees,
+                        "no_country_data": no_country_data, "not_asked": not_asked})
+    status = answer.get("status") if isinstance(answer, dict) else None
+    if status not in SUMMARY_DONE:
+        raise PAError("POST review-summary: PhishAwareness did not say sent or throttled",
+                      status=200, detail="review-summary: no status", kind="answer")
+    return status

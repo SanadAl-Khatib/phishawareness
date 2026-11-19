@@ -332,7 +332,10 @@ class PortalSignInEvent(Base):
     the administrators' list (the Activity list) and reviewed - by whom,
     with a note - and, for the high-risk ones (Q2), since when the
     administrators are to hear of it through PhishAwareness (`admins_after`)
-    and when PhishAwareness took it (`admins_told_at`): an outbox (N12).
+    and when PhishAwareness took it (`admins_told_at`): an outbox (N12) - and
+    when an Activity entry went into the administrators' daily summary
+    (`summarised_at` - Phase 7b, N200: upkeep.summarise; an existing
+    portal.db gains it in db._patch_schema).
     `kind` is a plain string (the watch's names). `session_id` names the
     sign-in with no foreign key: sessions are deleted after 90 days."""
     __tablename__ = "portal_sign_in_events"
@@ -367,6 +370,7 @@ class PortalSignInEvent(Base):
     review_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     admins_after: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     admins_told_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    summarised_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
 
 
 # "Allow until" (Phase 7b, N212): the countries listed with it ("these countries only" or

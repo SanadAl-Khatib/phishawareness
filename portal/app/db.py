@@ -233,6 +233,11 @@ def _patch_schema() -> None:
             conn.exec_driver_sql(
                 "CREATE INDEX IF NOT EXISTS ix_portal_sign_in_events_listed "
                 "ON portal_sign_in_events (created_at) WHERE listed_at IS NOT NULL")
+        # Phase 7b (N200): an Activity entry keeps when it went into the administrators'
+        # daily summary - a table made before it has no such column (its open entries
+        # are in the next summary)
+        if ecols and "summarised_at" not in ecols:
+            conn.exec_driver_sql("ALTER TABLE portal_sign_in_events ADD COLUMN summarised_at DATETIME")
 
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:
