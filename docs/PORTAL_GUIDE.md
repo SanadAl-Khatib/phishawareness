@@ -426,6 +426,73 @@ set `FORWARDED_ALLOW_IPS` to the proxy's address, or every employee comes
 from the proxy's network. A request with no usable address goes on as from a
 known network (nothing to compare) - the log says so once.
 
+## 9c. Trusted countries (Phase 7b)
+
+An organisation's administrators set its trusted countries in the
+PhishAwareness console (Manage -> Settings, "Sign-in countries" - see
+`docs/Administration.md`): Off, Alert or Block, 1 to 30 countries, the
+organisation's time zone, and whether IPinfo Lite is asked too. The portal
+keeps its own copy (`portal/app/accounts/trusted_countries.py`, read from
+`GET /api/v1/tenants/{tid}/portal/sign-in-countries` by its upkeep job - a
+change reaches it within 5 minutes), its own country data
+(`portal/app/countries/`, `PORTAL_COUNTRY_DATA_DIR`) and its own lookup
+service (`PORTAL_COUNTRY_LOOKUP`, `PORTAL_COUNTRY_LOOKUP_KEY` - the tick counts
+only where the portal has one): an employee's sign-in never waits for
+PhishAwareness.
+
+- **What an employee sees.** With **Alert**, a sign-in from outside the
+  trusted countries goes on; the employee and the administrators are emailed
+  and it goes on the Activity page's "To review" list. With **Block**, it is
+  stopped once the password and the code were right: the page goes back to
+  the password form and says "This sign-in is from outside the countries your
+  organisation trusts. An administrator must approve it. Your administrators
+  have been told - sign in again once they have approved it." - it never names
+  the trusted countries. The code is used (a set-up of two-step sign-in made
+  there is undone; a recovery code used there is spent, and the employee is
+  told). *What to do:* ask an administrator - or sign in from a trusted
+  network. A running session used from outside under Block is not signed out:
+  each request is refused (401 `outside_country`) and the page says why in one
+  alert line until a request from a trusted network goes through; a page
+  opened there says the sign-in could not be checked. A device that signed in
+  (or typed the code to go on) inside the trusted countries is not asked for
+  the code again on another network inside them until the organisation's
+  midnight.
+- **The portal's administrators** are checked the same way - their sign-in
+  by PhishAwareness (the page says its refusal as it came, and empties the
+  password and the used code), their running session by the portal (their
+  allowances are PhishAwareness's). They get no day trust: their devices are
+  PhishAwareness's.
+- **"Allow until" on the Activity page** (organisation administrators): an
+  entry "Stopped: a sign-in from outside the trusted countries" - in any list
+  - has **Allow until**: these countries only (preselected), chosen countries
+  (1 to 30, by name or code) or all countries (your own code - checked by
+  PhishAwareness, `at` "allow_any"), until the end of a day (a week on unless
+  changed; at most 30 days by the organisation's days), with a note; the entry
+  is marked reviewed and the employee is emailed (`POST
+  /api/portal/admin/activity/review/{id}/allow`). Nobody allows their own
+  sign-in. An allowance wider than the entry is told to the organisation's
+  other administrators through PhishAwareness FIRST - when it cannot be told,
+  nothing is allowed. Each entry shows where its network was ("Where: ...", the
+  lookup service's answer when it differs, with IPinfo's credit line "IP
+  address data is powered by IPinfo" linked to https://ipinfo.io) and its
+  active allowances, each with **Remove** (it asks first; `POST
+  .../review/allowances/{id}/remove`; the employee is told); the **Allowed**
+  list (`?state=allowed`) holds every entry an allowance is active on.
+- **The daily summary** (9b) also says, while the check is on, when the portal
+  has no country data, and how often its lookup service could not be asked the
+  day before. The two new kinds (`outside_country`, `blocked_country`) reach
+  the administrators at once through PhishAwareness (N12).
+- **Not yet on the employee's Security page:** the countries of what was
+  noticed - the API does not carry them yet (a Gate 2 point); the two new kinds
+  read there as "Something about your sign-ins was noticed".
+- **Ops notes:** the portal fetches the registries' file itself (HTTPS to
+  `ftp.ripe.net`, `PORTAL_COUNTRY_DOWNLOAD`; without internet `python -m
+  app.countries import <file or folder>` - the backend's folder may be shared);
+  `PORTAL_SIGN_IN_COUNTRIES=off` makes every organisation Off on this portal
+  (the emergency switch); `PORTAL_DEV_LOOPBACK_COUNTRY` is for development
+  only. Behind a reverse proxy set `FORWARDED_ALLOW_IPS` to the proxy's
+  address - **never `*`** (any client could then choose its own address).
+
 ## 10. Data model (portal database)
 
 | Table | Purpose |

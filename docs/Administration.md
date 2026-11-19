@@ -209,6 +209,127 @@ links - open the console).
   entries in the next day's summary (unless another administrator got them) -
   and the log names the sign-in events that wait.
 
+## Trusted countries (Phase 7b)
+
+An organisation can say from which countries its people sign in - to the
+console, to the portal's administrator pages and to the portal.
+
+**The setting** (Manage -> Settings, "Sign-in countries" - the organisation's
+administrators and the super administrator; operators and viewers do not see
+it):
+- **Off** (the default): sign-ins are not checked by country.
+- **Alert:** a sign-in from outside the trusted countries goes on. The person
+  and the administrators are emailed, and it is listed on "To review".
+- **Block:** a sign-in from outside the trusted countries is stopped - after
+  the right password and code, so the code is used - and so is a request of a
+  running sign-in from outside them. The administrators are emailed; one of
+  them can allow it on "To review" (below). The person is told "This sign-in is
+  from outside the countries your organisation trusts. An administrator must
+  approve it. ..." - never which countries are trusted. A running console or
+  portal stays signed in: it says so until a request from a trusted network
+  goes through.
+- **The trusted countries:** 1 to 30, picked by name or code.
+- **Your organisation's time zone** (an IANA name, such as Europe/Paris): the
+  organisation's days end at midnight there - for a device trusted for the
+  day, and for "Allow until".
+- **Also check with IPinfo Lite** (the second source, below): only when this
+  server has a lookup service set up.
+
+Saving needs **your own code** from your authenticator app (a session left
+open cannot change it); the change is on the audit log, the other
+administrators are emailed, and the portal follows it within 5 minutes. The
+page refuses, in words, what would lock you out or check nothing: Alert or
+Block when the server has no country data, when it sees no address for you,
+or when your own network is outside the countries you are saving. It shows
+"Your address now" (the country this server places you in - check it before
+choosing Block), the country data's date (red when there is none), and the
+lookup service's last answer and yesterday's misses. The super administrator
+is never checked (no organisation).
+
+**Where an address is.** The network of the address (its /24, or /48 for
+IPv6) is looked up in the internet registries' daily file: the country the
+block was **registered** to - not where it is used (clouds, VPNs, roaming
+phones). A private network counts as inside; an address the file does not
+place counts as outside. With no country data the check is skipped - never a
+lock-out - and the setting page and the daily summary say so.
+
+**A device trusted for the day** (Alert and Block). A device that completes a
+sign-in - or types the code to go on - on a network inside the trusted
+countries is not asked for the code again on other networks inside them until
+the organisation's midnight (Phase 7a's code to go on still asks for a new
+network outside them, and everywhere with Off). The portal's administrators
+get no day trust: their devices are PhishAwareness's.
+
+**"Allow until"** (on "To review", on an entry "Stopped: a sign-in from
+outside the trusted countries" - in any list). Another administrator - never
+the person - allows that person to sign in from outside the trusted countries
+until the end of a day (a week on unless you change it; at most 30 days, by
+the organisation's days):
+- **These countries only** - the countries that were outside at that sign-in
+  (preselected);
+- **Chosen countries** - 1 to 30, picked by name or code;
+- **All countries** - Block switched off for that person until then: it needs
+  your own code.
+A note goes with the entry, which is marked reviewed. The person is emailed;
+an allowance wider than the entry is emailed to the other administrators (and
+the super administrator); all of it is on the record. The entry shows its
+active allowances with **Remove** (it asks first; the person is told), and
+the **Allowed** list holds every entry an allowance is active on. The
+portal's Activity page does the same for its employees (the portal's guide,
+section 9c).
+
+**The second source: a lookup service (optional).** The registries' file
+alone is a complete check. An operator may add IPinfo Lite as a second
+opinion: a free IPinfo account, its token in `COUNTRY_LOOKUP_KEY` and
+`COUNTRY_LOOKUP=ipinfo` (the portal: its own `PORTAL_COUNTRY_LOOKUP` and
+`PORTAL_COUNTRY_LOOKUP_KEY`). Then an organisation may tick "Also check with
+IPinfo Lite".
+- *What is sent, to whom, when:* the first address of a new network (its /24
+  or /48 - never the person's own address, a name or an account) goes to
+  IPinfo (`https://api.ipinfo.io/lite/`, a US company; its terms:
+  `https://ipinfo.io/terms-of-service`, its data-processing agreement
+  `https://ipinfo.io/data-processing-agreement`, its privacy policy
+  `https://ipinfo.io/privacy-policy`) - at most once a day per network, for an
+  organisation that ticked it, when a sign-in or a request comes from a
+  network the file places inside (under Block also at a right password from
+  outside). An answer is used for a day. IPinfo also sees this server's
+  address.
+- *What it does:* a sign-in is outside when either the file or IPinfo says so -
+  IPinfo can add a stop, never remove one. Block waits for its answer 2
+  seconds at most at a sign-in; when it does not answer, the file decides.
+- *Its credit line:* IPinfo's data is under CC BY-SA 4.0 and must be credited
+  wherever an answer is shown - "IP address data is powered by IPinfo", linked
+  to `https://ipinfo.io`. The setting page, both review lists and the
+  console's Security panel show it.
+- *Before turning it on,* check your own data-protection duties: these
+  addresses are personal data, processed in the United States. *To stop it:*
+  untick it (one organisation), or unset `COUNTRY_LOOKUP` / its key (the whole
+  server).
+
+**Running it (ops notes).**
+- *The country data:* the upkeep job fetches the registries' combined file
+  (`https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/`, about 55 MB)
+  once a day over HTTPS when its SHA-256 says it changed, checks it and keeps
+  it in `COUNTRY_DATA_DIR` (default `backend/country_data`; the portal's
+  `PORTAL_COUNTRY_DATA_DIR` may be the same folder) - on persistent storage.
+  The last good copy stays in use when a download fails or a file looks wrong;
+  older than 7 days, the setting page says so. Without internet, set
+  `COUNTRY_DOWNLOAD=0` and drop the file in yourself: `python -m app.countries
+  import <file or folder>` (the combined file or the five registries' files).
+- *Outbound HTTPS* from both apps: `ftp.ripe.net`; with a lookup service also
+  `api.ipinfo.io`.
+- *The switches:* `SIGN_IN_COUNTRIES=off` (backend) and
+  `PORTAL_SIGN_IN_COUNTRIES=off` (portal) make every organisation behave as
+  Off on that install - the emergency switch if a setting locks people out.
+  `DEV_LOOPBACK_COUNTRY` (development only - refused in production) gives a
+  loopback address a country, to try it on one machine.
+- *The client's address* decides the country: behind a reverse proxy, set
+  `FORWARDED_ALLOW_IPS` to the proxy's address - **never `*`**: then any
+  client can choose its own address with an X-Forwarded-For header (a private
+  one counts as inside), and Block checks nothing.
+- *The daily summary* says when there is no country data while a check is on,
+  and how often the lookup service could not be asked yesterday.
+
 ## CSV export
 
 The **⬇ Export** button (and `GET /api/v1/tenants/{tid}/manage/export/employees.csv`)
