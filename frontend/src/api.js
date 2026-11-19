@@ -851,6 +851,21 @@ export const getSettings = (tid) => req(`${mg(tid)}/settings`);
 export const updateSettings = (tid, body) =>
   req(`${mg(tid)}/settings`, { method: "PATCH", body: JSON.stringify(body) });
 
+// --- management: the sign-in countries (Phase 7b, N185-N187, N209; administrators) ---
+// The setting as saved, the caller's address now, the country data's state and the lookup's
+// (backend SignInCountriesOut).
+export const getSignInCountries = (tid) => req(`${mg(tid)}/sign-in-countries`);
+// The whole setting, and `code`: YOUR authenticator's (a step-up - never sent again after a pause,
+// N125). Off takes no countries and no time zone. Refused with nothing saved and the code not used:
+// 409 with its `code` (no_country_data, no_lookup_service, no_address, own_network_outside); a wrong
+// code (403 wrong_code) or a lock (429 locked) count as at any step-up.
+export const saveSignInCountries = (tid, { mode, countries, time_zone, second_source, code }) => {
+  const on = mode !== "off";
+  const body = { mode, countries: on ? countries : [], time_zone: on ? time_zone : null,
+                 second_source: on && second_source, code };
+  return req(`${mg(tid)}/sign-in-countries`, { method: "PUT", body: JSON.stringify(body), oneTimeCode: true });
+};
+
 // --- management: GoPhish sync (single-console, read-only pull) ---
 export const getGoPhishStatus = (tid) => req(`${mg(tid)}/integration/gophish/status`);
 export const setGoPhishConfig = (tid, body) =>
