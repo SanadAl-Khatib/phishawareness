@@ -1326,3 +1326,18 @@ def test_an_allowance_shows_on_its_entry_and_is_removed_once_on_postgres(client)
     events = next(old for name, _, old in upkeep._old(now) if name == "events")
     assert old_enough() == [entry_id]                           # ... and no longer once it is removed
     assert client.get("/api/v1/review", params={"state": "allowed"}, headers=auth).json()["entries"] == []
+
+
+def test_two_portal_summaries_at_once_send_one_on_postgres(monkeypatch, dev_mail):
+    """Phase 7b, N200 (step 10): READ COMMITTED does not show one summary the
+    other's uncommitted record of the day - the organisation's lock makes the
+    second wait, then find the first on the record: throttled."""
+    from app.tests.test_portal_review_summary import summaries_at_once
+    from app.tests.test_sign_in_watch import PORTAL_TOKEN
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Summaries at once", portal_service_token=PORTAL_TOKEN)
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    make_user(tid, "org_admin")
+    assert summaries_at_once(tid, monkeypatch) == ["sent", "throttled"]

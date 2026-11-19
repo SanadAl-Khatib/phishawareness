@@ -202,6 +202,39 @@ def review_summary(to: str, *, accounts: int, events: int, high: int, notes: Ite
                 body="\n\n".join(parts) + "\n\n" + FOOTER, kind="notice")
 
 
+PORTAL_REVIEW_SUBJECT = "PhishAwareness: employee sign-in events wait on the portal's Activity page"
+PORTAL_COUNTRIES_SUBJECT = "PhishAwareness: the portal's sign-in countries check needs a look"   # Phase 7b
+
+
+def portal_review_summary(to: str, *, organisation: str, entries: int, employees: int, high: int,
+                          notes: Iterable[str] = ()) -> Mail:
+    """The daily summary of what is new on the organisation's portal's
+    Activity page (Phase 7b, N200 - the portal does not know its
+    administrators' addresses, N83): how much - never what, and no link; the
+    numbers are the portal's, every word is this server's. The organisation
+    is named first - a super administrator may hear it for several (N381).
+    `notes`: the portal's lines about its own sign-in countries check (N184,
+    N208) - with no entry, the email is about them alone."""
+    parts = [f"Organisation: {_value(organisation, 200)}"]
+    if entries:
+        what = (f"{entries} {'entry' if entries == 1 else 'entries'} about {employees} "
+                f"{'employee' if employees == 1 else 'employees'}")
+        parts.append(f"New on the portal's Activity page since the last summary: {what} - {high} of them "
+                     "high risk.")
+    parts += notes
+    parts.append(
+        "Open the portal's admin pages yourself - type their address or use your own bookmark, not a link in "
+        "an email - and look under Activity: each entry says what happened, and you mark it reviewed there."
+        if entries else
+        "The trusted countries are set in PhishAwareness: open it yourself - type its address or use your "
+        "own bookmark, not a link in an email - and look at the sign-in countries under Manage, then "
+        "Settings.")
+    parts.append("This summary has no links on purpose: PhishAwareness never puts links in security notices, "
+                 "so a message like this one that asks you to click something is not from us.")
+    return Mail(to=to, subject=PORTAL_REVIEW_SUBJECT if entries else PORTAL_COUNTRIES_SUBJECT,
+                body="\n\n".join(parts) + "\n\n" + FOOTER, kind="notice")
+
+
 def admin_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] = ()) -> Mail:
     """An administrator is told of a high-risk event on an account of their
     organisation (Phase 7a: a copied device cookie, a lock of its code

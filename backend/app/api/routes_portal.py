@@ -41,7 +41,7 @@ from typing import Literal, get_args
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -376,38 +376,135 @@ def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = D
     return {"status": "sent", "admins": went}
 
 
-def _mailed(mails) -> int:
-    """Each administrator's alert, sent now - an alert counts as sent only once
-    it is (N127). How many went; one the mail server refused is logged, and
-    the next one goes."""
+def _mailed(mails, what: str = "portal security alert") -> int:
+    """Each administrator's alert (or summary - `what`), sent now - it counts
+    as sent only once it is (N127). How many went; one the mail server
+    refused is logged, and the next one goes."""
     went = 0
     for mail in mails:
         try:
             mailer.send(mail)
         except Exception as exc:       # deliberate: one refusal must not keep the others from hearing it
-            log.warning("portal security alert to %s not sent: %s: %s", mailer.mask(mail.to),
-                        type(exc).__name__, exc)
+            log.warning("%s to %s not sent: %s: %s", what, mailer.mask(mail.to), type(exc).__name__, exc)
         else:
             went += 1
     return went
 
 
-def _off_the_record(db, record_id: str, tenant_id: str, kind: str) -> None:
-    """None of the administrators got the alert: it comes off the record (the
-    throttle reads it), in a short write of its own, so the portal's next try
-    is sent. Should that write fail, the log says the next try within the hour
-    is throttled."""
+def _off_the_record(db, record_id: str, tenant_id: str, kind: str, what: str = "portal security alert",
+                    then: str = "a try within the hour is throttled") -> None:
+    """None of the administrators got the alert (or summary - `what`): it
+    comes off the record (the throttle reads it), in a short write of its
+    own, so the portal's next try is sent. Should that write fail, the log
+    says what follows (`then`)."""
     try:
         db.execute(delete(m.AuditLog).where(m.AuditLog.id == record_id))
         db.commit()
     except SQLAlchemyError as exc:
         db.rollback()
-        log.error("portal security alert (%s) for organisation %s reached no administrator and stays on the "
-                  "record - taking it off failed (%s): a try within the hour is throttled",
-                  kind, tenant_id, exc)
+        log.error("%s (%s) for organisation %s reached no administrator and stays on the record - taking it "
+                  "off failed (%s): %s", what, kind, tenant_id, exc, then)
         return
-    log.warning("portal security alert (%s) for organisation %s reached no administrator - off the record, "
-                "the portal tries again", kind, tenant_id)
+    log.warning("%s (%s) for organisation %s reached no administrator - off the record, the portal tries "
+                "again", what, kind, tenant_id)
+
+
+# --- write: the portal's daily summary for its administrators (Phase 7b, N200; Q4 = A) ---------------
+SUMMARY_ACTION = "portal_review_summary"     # the organisation's record of the day: the claim (N346's)
+SUMMARY_EVERY = timedelta(hours=23)          # once a day, whichever of the portal's processes says it
+SUMMARY_MAX = 100_000                        # the numbers' bound: numbers and flags only, no words
+PORTAL_NO_COUNTRY_DATA = ("The portal has no country data. Its sign-ins are not checked by country until it "
+                          "has some: Alert and Block do nothing there now. Ask the operator of the portal's "
+                          "server to check the download of the registries' file.")
+
+
+def portal_not_asked(times: int) -> str:
+    return (f"The portal's lookup service could not be asked {times} {'time' if times == 1 else 'times'} "
+            "yesterday - those sign-ins were checked with the registry files only.")
+
+
+class PortalSummaryIn(BaseModel):
+    """What is new on the portal's Activity page since its last summary, and
+    the portal's own lines (Phase 7b, N200, N184, N208) - numbers and flags
+    only: every word of the email is this server's. `entries`: the new
+    employee entries; `high`: how many of them are high risk; `employees`:
+    about how many employees they are about; `no_country_data`: the portal
+    has no country data while the organisation's check is on; `not_asked`:
+    how often the portal's own lookup service could not be asked
+    yesterday."""
+    model_config = ConfigDict(extra="forbid")
+    entries: int = Field(default=0, ge=0, le=SUMMARY_MAX, strict=True)
+    high: int = Field(default=0, ge=0, le=SUMMARY_MAX, strict=True)
+    employees: int = Field(default=0, ge=0, le=SUMMARY_MAX, strict=True)
+    no_country_data: bool = Field(default=False, strict=True)
+    not_asked: int = Field(default=0, ge=0, le=10 * SUMMARY_MAX, strict=True)
+
+    @model_validator(mode="after")
+    def _numbers(self) -> "PortalSummaryIn":
+        some = self.entries > 0
+        if self.high > self.entries or self.employees > self.entries or some != (self.employees > 0):
+            raise ValueError("high and employees: at most the entries - and entries are about an employee")
+        if not (self.entries or self.no_country_data or self.not_asked):
+            raise ValueError("nothing to say")
+        return self
+
+
+class PortalSummaryOut(BaseModel):
+    """`sent` to `admins` administrators - or `throttled`: the organisation's
+    summary was said within the day already (another of the portal's
+    processes): not sent, not on the record."""
+    status: Literal["sent", "throttled"]
+    admins: int
+
+
+def _said_today(db, tenant_id: str, now: datetime) -> bool:
+    """Is the organisation's summary on the record within SUMMARY_EVERY? (Under
+    its lock: of two at once the second waits, then finds the first.)"""
+    a = m.AuditLog
+    return db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == SUMMARY_ACTION,
+                                         a.created_at > now - SUMMARY_EVERY).limit(1)).first() is not None
+
+
+@router.post("/review-summary", response_model=PortalSummaryOut, responses={
+    422: {"description": "Not the portal's numbers and flags: a value out of range, a word where a number "
+                         "or a flag goes, a field it does not know, or nothing to say. Nothing sent."},
+    503: {"description": "None of the administrators could be emailed - nothing on the record: the portal "
+                         "tries again."}})
+def portal_review_summary(tenant_id: str, body: PortalSummaryIn, db: Session = Depends(get_db),
+                          tenant: m.Tenant = Depends(require_portal_token)):
+    """The portal's daily summary for the organisation's administrators
+    (Phase 7b, N200; Q4 = A): the portal does not know them (N83), so it
+    sends its numbers here and PhishAwareness words ONE email per
+    administrator - the organisation's name, how many employee entries wait
+    on the portal's Activity page, the portal's own lines (no country data
+    there; its lookup's misses yesterday) - with no link, to the organisation's active
+    organisation administrators (the active super administrator(s) when it
+    has none). Once a day per organisation (its record of the day, under the
+    organisation's lock): more is `throttled`. The record is committed
+    first, the emails go before the answer; none could be emailed - off the
+    record again, 503, and the portal tries again (N127)."""
+    now = sessions._now()
+    _lock_organisation(db, tenant_id)
+    if _said_today(db, tenant_id, now):
+        db.rollback()
+        return {"status": "throttled", "admins": 0}
+    admins = _employee_admins(db, tenant_id)
+    notes = [*([PORTAL_NO_COUNTRY_DATA] if body.no_country_data else []),
+             *([portal_not_asked(body.not_asked)] if body.not_asked else [])]
+    mails = [templates.portal_review_summary(to, organisation=tenant.name, entries=body.entries,
+                                             employees=body.employees, high=body.high, notes=notes)
+             for to in admins]
+    said = {**body.model_dump(), "admins": len(admins)}
+    record = m.AuditLog(id=str(uuid.uuid4()), tenant_id=tenant_id, actor=_SERVICE_ACTOR,
+                        action=SUMMARY_ACTION, created_at=now, detail=said)
+    db.add(record)
+    db.commit()           # on the record first (nothing is mailed for what rolls back) - and the lock let go
+    went = _mailed(mails, "portal review summary")
+    if mails and not went:
+        _off_the_record(db, record.id, tenant_id, "daily", "portal review summary",
+                        "the next try today is throttled")
+        raise HTTPException(503, NOT_SENT)
+    return {"status": "sent", "admins": went}
 
 
 # --- read: the organisation's trusted countries, for the portal's own checks (Phase 7b, N194) --------
