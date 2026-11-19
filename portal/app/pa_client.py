@@ -93,6 +93,18 @@ class PANotForThePortal(PAError):
         self.why = why
 
 
+class PANeedsApproval(PAError):
+    """PhishAwareness knows the account, its password and its code, but the
+    sign-in came from outside the organisation's trusted countries under
+    Block (Phase 7b, N190): it started no session, the code is used, the
+    administrators were told. `detail`: its sentence, passed on as it came
+    (it names no country - N324); None when it gave none (N405)."""
+
+    def __init__(self, detail: str | None):
+        super().__init__("the sign-in needs an administrator's approval", status=403, detail=detail,
+                         code="needs_approval")
+
+
 class PASessionEnded(PAError):
     """PhishAwareness says the administrator's portal session there has
     ended: `code` says why (its 401's code), `where` the newer sign-in."""
@@ -188,6 +200,7 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
     address or the connection error would turn the login into a network
     probe. Raises PAError for a rejected sign-in (whichever of the three was
     wrong), PASetUpFirst when the account has no two-step sign-in yet,
+    PANeedsApproval when Block stopped it (Phase 7b - all three were right),
     PAUnavailable otherwise."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/verify"
     try:
@@ -202,6 +215,9 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
     if r.status_code == 403 and _says(r, "not_for_the_portal") \
             and r.json().get("why") in PANotForThePortal.REASONS:
         raise PANotForThePortal(r.json()["why"])
+    if r.status_code == 403 and _says(r, "needs_approval"):
+        detail = r.json().get("detail")
+        raise PANeedsApproval(detail if isinstance(detail, str) and detail.strip() else None)
     if r.status_code in (400, 401, 403, 422):
         raise PAError("incorrect email, password or code")
     if r.status_code != 200:

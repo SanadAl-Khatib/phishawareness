@@ -37,6 +37,7 @@ from app.crypto import CryptoError
 from app.db import get_db
 from app.mail import templates
 from app.outbound import HostNotAllowed, check_webhook_url
+from app.routes_employee import NEEDS_APPROVAL
 from app.sanitize import safe_video_embed, sanitize_html
 from app.security import (
     BUSY,
@@ -182,6 +183,10 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
     except pa.PANotForThePortal as refused:     # said before the code was looked at (review FX21)
         log.info("admin login refused by PhishAwareness: %r (%s)", email, refused.why)
         raise HTTPException(403, _REFUSED[refused.why]) from None
+    except pa.PANeedsApproval as stopped:
+        # Block (Phase 7b, N405): all three were right - said as PhishAwareness said it (no
+        # country in it, N324), never as a wrong one; it started no session there to end
+        raise StepRefused(403, stopped.detail or NEEDS_APPROVAL, "needs_approval") from None
     except pa.PAError:
         raise HTTPException(401, REFUSED) from None
     backend_token = info["session_token"]
