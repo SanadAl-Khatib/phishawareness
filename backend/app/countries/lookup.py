@@ -402,7 +402,10 @@ def _remember(net: str, answer: str, now: datetime) -> None:
 # --- the days' counts ----------------------------------------------------------------------------------
 def _reserve(day: date) -> bool:
     """One question of `day`'s cap, taken before it is sent: False when the
-    cap is reached. SQLAlchemyError when the database cannot count."""
+    cap is reached. SQLAlchemyError when the database cannot count. Decided
+    by the count, not by the row (the database review's D1): on Postgres,
+    under READ COMMITTED, a day another process began after the UPDATE found
+    none is seen by the read - below the cap, a place is taken in it."""
     _, days = tables()
     cap = settings.COUNTRY_LOOKUP_DAILY_MAX
     take = (update(days).where(days.day == day, days.asked < cap).values(asked=days.asked + 1)
@@ -412,8 +415,11 @@ def _reserve(day: date) -> bool:
             if s.execute(take).rowcount == 1:
                 s.commit()
                 return True
-            if s.execute(select(days.day).where(days.day == day)).first() is not None or cap < 1:
+            asked = s.execute(select(days.asked).where(days.day == day)).scalar()
+            if asked is not None or cap < 1:
                 s.rollback()
+                if asked is not None and asked < cap:
+                    continue                            # begun by another process meanwhile: the UPDATE again
                 return False
             s.add(days(day=day, asked=1, not_asked=0))
             try:

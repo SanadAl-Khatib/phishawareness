@@ -1363,3 +1363,35 @@ def test_two_portal_summaries_at_once_send_one_on_postgres(monkeypatch, dev_mail
         tid = tenant.id
     make_user(tid, "org_admin")
     assert summaries_at_once(tid, monkeypatch) == ["sent", "throttled"]
+
+
+def test_a_day_another_process_began_between_the_lookups_two_statements_is_taken_on_postgres(monkeypatch):
+    """FX24 (the database review's D1, N442): another process begins the day between _reserve's UPDATE (no
+    row yet) and its read - READ COMMITTED shows that read the new row, below the cap: a place is taken in
+    it, not "the cap is reached" (which would turn this process's lookup off until the UTC day ends)."""
+    from datetime import date
+
+    from sqlalchemy import delete, event, insert, select
+
+    from app.countries import lookup
+    day, d = date(2031, 2, 3), m.CountryLookupDay.__table__
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_DAILY_MAX", 10)
+    with base.engine.begin() as c:
+        c.execute(delete(d).where(d.c.day == day))                 # the scratch database outlives a run
+    other, begun = base.engine.connect(), []
+
+    def between(conn, cursor, statement, params, context, executemany):
+        if (not begun and cursor.rowcount == 0
+                and " ".join(statement.split()).upper().startswith("UPDATE COUNTRY_LOOKUP_DAYS SET ASKED")):
+            begun.append(True)                                      # the other process begins the day now
+            other.execute(insert(d).values(day=day, asked=1, not_asked=0))
+            other.commit()
+    event.listen(base.engine, "after_cursor_execute", between)
+    try:
+        taken = lookup._reserve(day)
+    finally:
+        event.remove(base.engine, "after_cursor_execute", between)
+        other.close()
+    with base.engine.connect() as c:
+        row = tuple(c.execute(select(d.c.asked, d.c.not_asked).where(d.c.day == day)).one())
+    assert (begun, taken, row) == ([True], True, (2, 0))
