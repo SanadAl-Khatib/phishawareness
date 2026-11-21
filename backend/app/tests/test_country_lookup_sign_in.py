@@ -685,3 +685,74 @@ def test_verify_leaves_a_late_question_too(org, provider, late):
     _until(lambda: late)
     _settle()
     assert [(k, d["second"]) for k, d in _events(org["amy"])] == [(K.outside_country, "US")]
+
+
+# --- FX26 (the database review's D3, N444): the wait holds no database connection ------------------------
+def a_connection(then=None) -> bool:
+    """Another user of the database - the lookup's own worker, another request - gets one of the pool's
+    connections now (one_connection_pool: its only one; it gives up after 2 s); `then(session)` runs with
+    it, committed."""
+    from sqlalchemy.exc import TimeoutError as NoConnection
+    try:
+        with base.SessionLocal() as other:
+            other.execute(text("SELECT 1"))
+            if then is not None:
+                then(other)
+            other.commit()
+    except NoConnection:
+        return False
+    return True
+
+
+def _others_while_waiting(monkeypatch, then=None) -> list:
+    """lookup.wait with no answer in time - while it waits, another user of the database (a_connection);
+    nothing is asked in the background (each lookup.ask is taken as sent)."""
+    had = []
+
+    def wait(network, seconds, **kw):
+        had.append(a_connection(then))
+    monkeypatch.setattr(lookup, "wait", wait)
+    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None: True)
+    return had
+
+
+@pytest.mark.parametrize("step", ["code", "set_up", "verify"])
+def test_while_block_waits_its_connection_is_free_for_others(org, provider, monkeypatch, one_connection_pool,
+                                                            step):
+    """FX26 (the database review's D3, N444): Block's wait for the lookup holds
+    no database connection - a pool of ONE: while the sign-in waits, another
+    user of the database gets it; the sign-in goes on by the files after."""
+    _set(org["tid"], "block")
+    had = _others_while_waiting(monkeypatch)
+    if step == "code":
+        done = _sign_in(org["amy"], FR)
+    elif step == "verify":
+        done = _verify(org["amy"], FR)
+    else:
+        new = make_user(org["tid"], "operator", email="new@northwind.test", two_step=False)
+        browser, first = _password(new, FR)
+        begun = browser.post("/api/v1/auth/totp/start", headers=step_headers(first))
+        code = code_for(begun.json()["secret"].replace(" ", ""))
+        done = browser.post("/api/v1/auth/totp/confirm", json={"code": code}, headers=step_headers(first))
+    assert done.status_code == 200, done.text
+    assert had == [True]
+
+
+def test_a_password_changed_while_verify_waits_refuses_it(org, provider, monkeypatch):
+    """The wait gives the connection back (FX26), and /verify still compares
+    the password it checked - not one read again after the wait: a change
+    written while it waited refuses the sign-in as a wrong password (review
+    FX1; what was read is kept)."""
+    _set(org["tid"], "block")
+    had = _others_while_waiting(monkeypatch, then=lambda other: other.execute(
+        text("UPDATE users SET password_hash = 'changed meanwhile' WHERE id = :u"), {"u": org["amy"]["id"]}))
+    done = _verify(org["amy"], FR)
+    assert had == [True]
+    assert (done.status_code, done.json()["detail"]) == (401, routes_auth.VERIFY_REFUSED)
+
+
+def test_a_request_with_changes_pending_cannot_give_its_connection_back(fresh_db):
+    with base.SessionLocal() as db:
+        db.add(m.Tenant(name="Pending Ltd"))
+        with pytest.raises(RuntimeError, match="changes pending"):
+            base.give_back(db)

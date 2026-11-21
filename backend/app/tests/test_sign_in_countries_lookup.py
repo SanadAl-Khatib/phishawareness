@@ -22,7 +22,7 @@ from app.config import settings
 from app.countries import lookup
 from app.db import models as m
 from app.tests import test_sign_in_countries as page
-from app.tests.test_country_lookup_sign_in import _Provider, _settle
+from app.tests.test_country_lookup_sign_in import _Provider, _settle, a_connection
 from app.tests.test_sign_in_countries import ALERT, FR, OFFICE, Browser, _refused_and_code_kept, _row
 
 clock, org, table = page.clock, page.org, page.table           # its fixtures
@@ -127,6 +127,22 @@ def test_another_writer_gets_through_while_a_save_waits(org, table, provider, mo
         other.commit()
     saving.join(10)
     assert answers == [200]
+
+
+def test_while_a_save_waits_its_connection_is_free_for_others(org, table, provider, monkeypatch,
+                                                              one_connection_pool):
+    """FX26 (the database review's D3, N444): the save's wait for the lookup
+    holds no database connection - a pool of ONE: while it waits, another
+    user of the database gets it; the save goes on after."""
+    had = []
+
+    def wait(network, seconds, **kw):
+        had.append(a_connection())
+        return "FR"
+    monkeypatch.setattr(lookup, "wait", wait)
+    r = Browser(org["boss"], FR).put(org["tid"], **BLOCK, **TICKED)
+    assert r.status_code == 200, r.text
+    assert had == [True] and _row(org["tid"])[0] == "block"
 
 
 # --- the page: "your address now" with both answers -------------------------------------------------

@@ -103,6 +103,18 @@ def side_write(db, write, ms: int):
         raise
 
 
+def give_back(db) -> None:
+    """As the backend's app/db/base.give_back: the request gives its
+    connection back to the pool before it waits for the lookup service (the
+    database review's D3, N444) - no connection held, no transaction open,
+    while it waits. Only where it has written nothing: changes pending
+    raise, as in side_write. What it read is expired (this app's sessions
+    expire on commit): it reads again, under its lock, what it decides on."""
+    if db.new or db.dirty or db.deleted:
+        raise RuntimeError("the request has changes pending - it cannot give its connection back")
+    db.commit()
+
+
 def init_db() -> None:
     from app import models  # noqa: F401  (register mappers)
     _refuse_case_duplicates()      # before anything is created or changed

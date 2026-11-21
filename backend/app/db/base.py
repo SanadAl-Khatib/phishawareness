@@ -94,6 +94,20 @@ def side_write(db, write, ms: int):
         raise
 
 
+def give_back(db) -> None:
+    """The request gives its connection back to the pool before it waits for
+    something outside the database - the lookup service, a few seconds at
+    most (the database review's D3, N444): no connection is held, and no
+    transaction stays open ("idle in transaction" on Postgres), while it
+    waits. Only where it has written nothing: changes pending raise, as in
+    side_write. What it read is kept (expire_on_commit=False) - a sign-in
+    compares the password it checked; what it decides on, it reads again
+    under its lock after the wait."""
+    if db.new or db.dirty or db.deleted:
+        raise RuntimeError("the request has changes pending - it cannot give its connection back")
+    db.commit()
+
+
 engine = create_engine(settings.DATABASE_URL, **engine_options(settings.DATABASE_URL))
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)

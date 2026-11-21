@@ -36,7 +36,7 @@ from app.api.manage.common import _ADMIN, _audit
 from app.api.security import CurrentUser, StepRefused, client_ip, enforce_tenant
 from app.countries import lookup, refresh, standing
 from app.db import models as m
-from app.db.base import get_db
+from app.db.base import get_db, give_back
 from app.mail import templates
 
 router = APIRouter()
@@ -173,7 +173,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
             raise _refused(OWN_NETWORK_OUTSIDE, "own_network_outside")
     warning = None
     if new.on and new.second_source and not user.is_super_admin:
-        warning = _own_network_by_the_lookup(new, network, user.id)
+        warning = _own_network_by_the_lookup(db, new, network, user.id)
     mails = []
     with two_step.short_wait(db):                          # a busy database: 503, nothing done
         sessions.lock_person(db, user.id)                  # the saver's row first (sessions' order),
@@ -204,15 +204,18 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     return _out(db, tenant_id, tc.stored(db, tenant_id), network, warning)
 
 
-def _own_network_by_the_lookup(new: tc.Setting, network: str | None, saver: str) -> str | None:
+def _own_network_by_the_lookup(db: Session, new: tc.Setting, network: str | None, saver: str) -> str | None:
     """N209, N187 with both sources: the files put the saver's own network
     inside; when the lookup is to be asked about it, wait for its answer - at
     most LOOKUP_WAIT_S, BEFORE the save's transaction (no write lock held,
-    N207). Outside by the service: refused (409 own_network_outside), nothing
-    saved, the code not used. No answer in time: saved by the files' answer,
-    with NO_ANSWER for the page. Its "no country": no opinion - saved."""
+    N207) and with no database connection held (give_back - the database
+    review's D3, N444; the save reads again under its locks). Outside by the
+    service: refused (409 own_network_outside), nothing saved, the code not
+    used. No answer in time: saved by the files' answer, with NO_ANSWER for
+    the page. Its "no country": no opinion - saved."""
     if not standing.stand(True, new.countries, network, second_source=True, available=lookup.available()).ask:
         return None
+    give_back(db)
     answer = lookup.wait(network, LOOKUP_WAIT_S, account=saver)
     if answer is None:
         return NO_ANSWER

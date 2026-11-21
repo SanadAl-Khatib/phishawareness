@@ -35,7 +35,7 @@ from app.accounts import (
 from app.accounts.passwords import MAX_LENGTH, normalise
 from app.config import settings
 from app.countries import lookup, standing
-from app.db import get_db
+from app.db import get_db, give_back
 from app.sanitize import safe_video_embed
 from app.security import (
     BUSY,
@@ -384,10 +384,15 @@ def _wait_for_the_lookup(db: Session, user: m.PortalUser, network: str | None) -
     """Block only: wait at most LOOKUP_WAIT_S for the lookup's answer about
     `network` when there is no fresh one (N207) - BEFORE the person's lock is
     taken (no write lock held) and whatever the code turns out to be (N190).
-    No answer in time: the files decide; the question goes on."""
+    No answer in time: the files decide; the question goes on. Nor is a
+    database connection held while it waits (give_back - the database
+    review's D3, N444): the caller reads again, under the lock, what it
+    decides on."""
     ask, setting = _to_ask(db, network)
     if ask and setting.mode == "block" and lookup.remembered(network, db=db) is None:
-        lookup.wait(network, LOOKUP_WAIT_S, account=user.id)
+        account = user.id
+        give_back(db)
+        lookup.wait(network, LOOKUP_WAIT_S, account=account)
 
 
 def _wait_at_the_second_step(db: Session, request: Request, stage: str) -> None:

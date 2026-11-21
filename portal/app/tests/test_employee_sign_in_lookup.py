@@ -333,3 +333,58 @@ def test_a_late_answer_for_an_account_that_left_does_nothing(people, provider, l
     provider.gate.set()
     _until(lambda: late)
     assert c._events() == []
+
+
+# --- FX26 (the database review's D3, N444): the wait holds no database connection ------------------------
+@pytest.fixture
+def one_connection(file_db, monkeypatch):
+    """file_db's database behind a pool of ONE connection that gives up after 2 s (the backend's
+    one_connection_pool)."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import QueuePool
+    tight = create_engine(file_db.url, poolclass=QueuePool, pool_size=1, max_overflow=0, pool_timeout=2,
+                          connect_args={"check_same_thread": False, "timeout": 30})
+    monkeypatch.setattr(dbm, "engine", tight)
+    dbm.SessionLocal.configure(bind=tight)
+    try:
+        yield tight
+    finally:
+        dbm.SessionLocal.configure(bind=file_db)
+        tight.dispose()
+
+
+def _a_connection() -> bool:
+    """Another user of the database - the lookup's own worker, another request - gets one of the pool's
+    connections now."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import TimeoutError as NoConnection
+    try:
+        with dbm.SessionLocal() as other:
+            other.execute(text("SELECT 1"))
+    except NoConnection:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("step", ["code", "set_up"])
+def test_while_block_waits_its_connection_is_free_for_others(people, provider, monkeypatch, fake_pa,
+                                                            one_connection, step):
+    """FX26 (the database review's D3, N444): Block's wait for the lookup holds
+    no database connection - a pool of ONE: while the sign-in waits, another
+    user of the database gets it; the sign-in goes on by the files after."""
+    if step == "set_up":
+        make_employee(fake_pa, c.NEW, two_step=False)
+    _set("block")
+    had = []
+    monkeypatch.setattr(lookup, "wait", lambda network, seconds, **kw: had.append(_a_connection()))
+    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None: True)
+    run = c._code_step if step == "code" else c._set_up_step
+    assert run(FR_IP)[2].status_code == 200
+    assert had == [True]
+
+
+def test_a_request_with_changes_pending_cannot_give_its_connection_back(people):
+    with dbm.SessionLocal() as db:
+        db.add(m.PortalNetworkCountry(network="9.9.9.0/24", country="US", answered_at=lookup._now()))
+        with pytest.raises(RuntimeError, match="changes pending"):
+            dbm.give_back(db)

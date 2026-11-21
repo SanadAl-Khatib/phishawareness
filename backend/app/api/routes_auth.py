@@ -82,7 +82,7 @@ from app.api.security import (
 from app.config import settings
 from app.countries import lookup, standing
 from app.db import models as m
-from app.db.base import get_db
+from app.db.base import get_db, give_back
 from app.logging_config import get_logger
 from app.mail import mailer, templates
 from app.tenancy import lock_roster
@@ -371,10 +371,14 @@ def _wait_for_the_lookup(db: Session, user: m.User, network: str | None) -> None
     lock is taken - no database write lock is held, so other writers go on -
     and whatever the code turns out to be (the same wait for a right and a
     wrong one: N190). No answer in time: the files decide, the question goes
-    on in the background."""
+    on in the background. Nor is a database connection held while it waits
+    (give_back - the database review's D3, N444): the caller reads again,
+    under the lock, what it decides on."""
     ask, setting = _to_ask(db, user, network)
     if ask and setting.mode == m.CountryMode.block.value and lookup.remembered(network, db=db) is None:
-        lookup.wait(network, LOOKUP_WAIT_S, account=user.id)
+        account = user.id
+        give_back(db)
+        lookup.wait(network, LOOKUP_WAIT_S, account=account)
 
 
 def _wait_at_the_second_step(db: Session, request: Request, stage: m.SessionStage) -> None:
