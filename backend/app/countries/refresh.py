@@ -27,7 +27,13 @@ import <file or folder>...`: the same checks, the same swap.
 
 N184: no data at all, or data older than OLD, never blocks anyone - has_data(),
 data_date() and is_old() say which, for the later steps and the setting page;
-the daily step logs it (no data: an error; old: a warning).
+the daily step logs it (no data: an error; old: a warning) - at once, then
+about once a FAILURE_LOG_EVERY while it lasts. A daily step that runs past
+HELD (its download held: a name lookup has no time limit) is logged by the
+upkeep's runs, with the data's state, as the step itself cannot (N440).
+
+A saved table that is not one is not read again until it changes - said at
+once, then about once a FAILURE_LOG_EVERY (the late python review's P6, N430).
 """
 from __future__ import annotations
 
@@ -61,6 +67,7 @@ OLD = timedelta(days=7)       # data older than this is still used - with a warn
 RETRY = timedelta(hours=1)    # a refresh that failed is tried again this much later
 DAY = timedelta(days=1)
 FAILURE_LOG_EVERY = timedelta(days=1)
+HELD = timedelta(hours=1)     # a daily step running longer is held - its two requests have DEADLINE_S each
 TABLE = "countries.table"     # the saved table, in the data folder
 PART = "nro-delegated-stats.{pid}.part"   # the download being written - per process (N237)
 NEW = TABLE + ".{pid}.new"                # the new table being written - per process (N237)
@@ -117,13 +124,26 @@ def is_old(now: datetime) -> bool:
     return day is not None and now.date() - day > OLD
 
 
+_state_said: tuple[str, datetime] | None = None     # N440: the data's state said last - (which, when)
+
+
 def _say_state(now: datetime) -> None:
-    """N184's daily lines."""
+    """N184's lines - each state at once, then about once a FAILURE_LOG_EVERY
+    while it lasts (N440: the hourly retry of a failed refresh does not
+    repeat them); nothing while the data is fresh."""
+    global _state_said
     day = data_date()
+    if day is not None and now.date() - day <= OLD:
+        return
+    state = "none" if day is None else "old"
+    with _log_lock:
+        if _state_said is not None and _state_said[0] == state and now - _state_said[1] < FAILURE_LOG_EVERY:
+            return
+        _state_said = (state, now)
     if day is None:
         log.error("country data: there is none - the country check is skipped for every organisation until "
                   "the registries' file is downloaded or imported (python -m app.countries import <file>)")
-    elif now.date() - day > OLD:
+    else:
         log.warning("country data: the registries' file is from %s, older than %d days - still used",
                     day.isoformat(), OLD.days)
 
@@ -152,8 +172,11 @@ def _worked() -> None:
 
 
 def clear() -> None:
-    """Forget the failures logged (the tests)."""
+    """Forget what was logged and the saved table refused (the tests)."""
+    global _bad_table, _state_said, _held_said
     _worked()
+    with _log_lock:
+        _bad_table = _state_said = _held_said = None
 
 
 # --- the saved table ------------------------------------------------------------------------------------
@@ -234,14 +257,18 @@ def _as_parsed(table: Table) -> None:
 
 _installed_sha: str | None = None
 _loaded_stamp: tuple[int, int] | None = None   # (mtime_ns, size) of the saved table read
+_bad_table: tuple | None = None                # P6: the table refused - (its stamp, why, when last said)
 
 
-def load() -> bool:
+def load(now: datetime | None = None) -> bool:
     """Read the saved table into use - when it is not the one read already
     (the import command, or another app sharing the folder, may have written
     it). True when a table is in use. A file that cannot be read leaves the
-    table in use, with an error."""
-    global _installed_sha, _loaded_stamp
+    table in use, with an error. One that is not a table (P6) is not read
+    again until it changes: said again about once a FAILURE_LOG_EVERY when
+    `now` is given (the upkeep's runs) - a file that could not be opened is
+    tried again at the next run."""
+    global _installed_sha, _loaded_stamp, _bad_table
     path = data_dir() / TABLE
     try:
         stat = path.stat()
@@ -250,14 +277,35 @@ def load() -> bool:
     stamp = (stat.st_mtime_ns, stat.st_size)
     if stamp == _loaded_stamp and has_data():
         return True
+    if _still_bad(stamp, path, now):
+        return has_data()
     try:
         table, sha = _read(path)
     except (OSError, ValueError, KeyError, TypeError, EOFError) as exc:
         log.error("country data: the saved table %s could not be read (%s) - it is not used", path,
                   type(exc).__name__)
+        if not isinstance(exc, OSError):       # held by another program, say: it may be read next time
+            _bad_table = (stamp, type(exc).__name__, now)
         return has_data()
     countries.install(table)
     _installed_sha, _loaded_stamp = sha, stamp
+    return True
+
+
+def _still_bad(stamp: tuple[int, int], path: Path, now: datetime | None) -> bool:
+    """P6: is the saved table at `stamp` the one refused already? Then it is
+    not read - and said again when a FAILURE_LOG_EVERY has passed (or it was
+    refused with no time: at the start, by the import command)."""
+    global _bad_table
+    with _log_lock:
+        if _bad_table is None or _bad_table[0] != stamp:
+            return False
+        _, why, said = _bad_table
+        if now is None or (said is not None and now - said < FAILURE_LOG_EVERY):
+            return True
+        _bad_table = (stamp, why, now)
+    log.error("country data: the saved table %s is still the one that could not be read (%s) - it is not "
+              "used until it changes", path, why)
     return True
 
 
@@ -396,6 +444,8 @@ def refresh(now: datetime) -> bool:
 
 _next: datetime | None = None          # when the daily step is due again (None: at the first run)
 _running = threading.Lock()
+_began: datetime | None = None         # N440: when the last daily step began (read while it runs)
+_held_said: datetime | None = None     # N440: when that step's held line was last said
 
 
 def _clear_leftovers(now: datetime) -> None:
@@ -436,20 +486,44 @@ def _start_thread(target) -> None:
     threading.Thread(target=target, name="country-data", daemon=True).start()
 
 
+def _held(now: datetime) -> bool:
+    """N440: has the daily step running in its thread been on past HELD (its
+    download held, say - a name lookup has no time limit: N416's residual)?
+    Said at once, then about once a FAILURE_LOG_EVERY while it lasts."""
+    global _held_said
+    with _log_lock:
+        began = _began
+        if began is None or now - began < HELD:
+            return False
+        if _held_said is not None and now - _held_said < FAILURE_LOG_EVERY:
+            return True
+        _held_said = now
+    log.error("country data: the daily step started at %s UTC has not ended - its download may be held (a "
+              "name lookup has no time limit); no other daily step starts until it ends or the app restarts",
+              began.strftime("%Y-%m-%d %H:%M"))
+    return True
+
+
 def upkeep_step(now: datetime) -> bool:
     """The upkeep's step, at every run: the saved table read when another
     writer changed it (the import command, the other app); daily when it is
     due - in a thread of its own while the download is on (a 55 MB download
     must not hold the upkeep's other steps), here when it is off. False when
-    not due, or when the last one still runs."""
-    load()                                     # a table imported or saved meanwhile: in use within a run
+    not due, or when the last one still runs - held past HELD, that is said
+    here with the data's state, which the held step cannot say (N440)."""
+    global _began, _held_said
+    load(now)                                 # a table imported or saved meanwhile: in use within a run
     if not due(now):
         return False
     if not downloading():
         daily(now)
         return True
     if not _running.acquire(blocking=False):
+        if _held(now):
+            _say_state(now)
         return False
+    with _log_lock:
+        _began, _held_said = now, None         # a new step: its hold is news at once
 
     def run():
         global _next

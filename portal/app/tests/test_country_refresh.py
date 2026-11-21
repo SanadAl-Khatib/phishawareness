@@ -9,6 +9,7 @@ import io
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -710,3 +711,164 @@ def test_a_damaged_saved_table_is_refused_and_the_table_in_use_stays(server, how
     assert refresh.load() is True and countries.current() is old
     [(level, line)] = server.said
     assert level == "error" and "could not be read (ValueError) - it is not used" in line
+
+
+# --- chat 45, FX9: a saved table that is not one (the late python review's P6, N430), and the data's state
+# --- while a daily step is held (the silent-failure review's Q1, N440) -----------------------------------
+def _errors(server):
+    return [line for level, line in server.said if level == "error"]
+
+
+def _stamped(path, when):
+    """The file's time set to `when`: each write a stamp of its own (a coarse clock may give two quick
+    writes one time)."""
+    ns = int(when.timestamp()) * 1_000_000_000
+    os.utime(path, ns=(ns, ns))
+
+
+def _save_foreign(server, how, when):
+    from app.countries.delegated import parse
+    path = server.folder / refresh.TABLE
+    refresh._save(_foreign(parse(BODY.splitlines(keepends=True)), how), "0" * 64, path)
+    _stamped(path, when)
+    return path
+
+
+def _reads(monkeypatch):
+    """The paths the saved table is read from."""
+    read, real = [], refresh._read
+    monkeypatch.setattr(refresh, "_read", lambda path: read.append(path) or real(path))
+    return read
+
+
+def _refused(path, why="ValueError"):
+    return f"country data: the saved table {path} could not be read ({why}) - it is not used"
+
+
+def _still(path, why="ValueError"):
+    return (f"country data: the saved table {path} is still the one that could not be read ({why}) - it is "
+            "not used until it changes")
+
+
+NONE = ("country data: there is none - the country check is skipped for every organisation until the "
+        "registries' file is downloaded or imported (python -m app.countries import <file>)")
+
+
+def test_a_saved_table_that_is_not_one_is_read_once_and_said_once_a_day(server, monkeypatch):
+    """P6: another writer's table that parse() could not have made (the download off: nothing replaces it)
+    is read once, not at every upkeep run (every 5 minutes); said at once, then about once a day - by the
+    upkeep's run, the daily step not due; a changed file is read again, and a good one used."""
+    from app.countries.delegated import parse
+    old = _first_good(server)
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "0")
+    assert refresh.upkeep_step(NOW) is True                                 # the daily step: done for today
+    path = _save_foreign(server, "a region's code", NOW + timedelta(minutes=1))
+    read = _reads(monkeypatch)
+    for minutes in range(5, 24 * 60, 5):                                    # a day of upkeep runs
+        assert refresh.upkeep_step(NOW + timedelta(minutes=minutes)) is False
+    assert len(read) == 1 and countries.current() is old
+    assert _errors(server) == [_refused(path)]
+    assert refresh.upkeep_step(NOW + timedelta(days=1)) is True             # the daily step: not a day yet
+    assert refresh.upkeep_step(NOW + timedelta(days=1, minutes=5)) is False                # a day since
+    assert _errors(server) == [_refused(path), _still(path)] and len(read) == 1
+    refresh.upkeep_step(NOW + timedelta(days=1, minutes=10))
+    assert len(_errors(server)) == 2
+    _save_foreign(server, "a count below zero", NOW + timedelta(days=1, minutes=11))       # another bad one
+    refresh.upkeep_step(NOW + timedelta(days=1, minutes=15))
+    assert len(read) == 2 and _errors(server)[2:] == [_refused(path)] and countries.current() is old
+    refresh._save(parse(NEW.splitlines(keepends=True)), None, path)                         # a good one
+    _stamped(path, NOW + timedelta(days=1, minutes=16))
+    refresh.upkeep_step(NOW + timedelta(days=1, minutes=20))
+    assert len(read) == 3 and countries.country_of("2.1.2.0/24") == "IT" and len(_errors(server)) == 3
+
+
+def test_a_saved_table_refused_at_the_start_is_said_again_at_the_first_run_only(server, monkeypatch):
+    """The start (and the import command) refuse it with no time: the first upkeep run says it is still
+    the one, then about once a day."""
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "0")
+    server.folder.mkdir()
+    path = _save_foreign(server, "a region's code", NOW - timedelta(hours=1))
+    read = _reads(monkeypatch)
+    refresh.at_start()
+    refresh.upkeep_step(NOW)
+    refresh.upkeep_step(NOW + timedelta(minutes=5))
+    assert _errors(server) == [_refused(path), _still(path), NONE] and len(read) == 1
+    assert countries.current() is None
+
+
+def test_a_saved_table_that_could_not_be_opened_is_read_at_the_next_run(server, monkeypatch):
+    """A file another program holds (an OSError) is not remembered: a good table is not kept out until it
+    changes."""
+    _first_good(server)
+    _a_restart(monkeypatch)
+    path, real, failed = server.folder / refresh.TABLE, refresh._read, []
+
+    def held_once(where):
+        if not failed:
+            failed.append(where)
+            raise PermissionError(13, "the file is held by another program")
+        return real(where)
+    monkeypatch.setattr(refresh, "_read", held_once)
+    assert refresh.load() is False and countries.current() is None
+    assert refresh.load() is True and countries.country_of("2.1.2.0/24") == "FR"
+    assert _errors(server) == [_refused(path, "PermissionError")]
+
+
+def test_no_data_is_said_once_a_day_while_the_refresh_fails_every_hour(server, monkeypatch):
+    """N440: the hourly retry of a failing refresh does not repeat N184's line - said at once, then about
+    once a day."""
+    monkeypatch.setattr(refresh, "_start_thread", lambda target: target())
+    server.answers[refresh.SHA_URL] = urllib.error.URLError("down")
+    for hours in range(24):
+        assert refresh.upkeep_step(NOW + timedelta(hours=hours)) is True      # due an hour after each
+    assert refresh.upkeep_step(NOW + timedelta(days=1)) is True
+    assert [line for line in _errors(server) if line == NONE] == [NONE, NONE]
+    assert len(_warnings(server)) == 2                                        # the refresh's, once a day
+
+
+def test_a_new_state_of_the_data_is_said_at_once(server, monkeypatch):
+    """N440: each state is news at once - an old file imported hours after "there is none" was said is
+    said as old then."""
+    monkeypatch.setattr(settings, "COUNTRY_DOWNLOAD", "0")
+    first = datetime(2026, 11, 17, 18, 0, tzinfo=timezone.utc)
+    refresh.daily(first)
+    refresh.install_lines(BODY.splitlines(keepends=True), SHA)              # the sample: of 10 November
+    refresh.daily(first + timedelta(hours=12))                              # 8 days old
+    assert server.said == [("error", NONE), ("warning", "country data: the registries' file is from "
+                                                        "2026-11-10, older than 7 days - still used")]
+
+
+def test_a_held_daily_step_is_said_by_the_upkeep_with_the_state(server, monkeypatch):
+    """N440 (the silent-failure review's Q1): a daily step held in its thread (a name lookup has no time
+    limit) is said by the upkeep's runs once past HELD - at once, then about once a day - with the data's
+    state, which the held step cannot say; a new state at once. The run that starts a step says nothing
+    (the step does, after its refresh); a new step's hold is news at once."""
+    from app.countries.delegated import parse
+    steps = []
+    monkeypatch.setattr(refresh, "_running", threading.Lock())
+    monkeypatch.setattr(refresh, "_began", None, raising=False)
+    monkeypatch.setattr(refresh, "_start_thread", steps.append)
+    server.publish(BODY)
+    held = ("country data: the daily step started at 2026-11-12 03:00 UTC has not ended - its download may "
+            "be held (a name lookup has no time limit); no other daily step starts until it ends or the app "
+            "restarts")
+
+    def run(minutes):
+        before = len(server.said)
+        refresh.upkeep_step(NOW + timedelta(minutes=minutes))
+        return server.said[before:]
+    assert run(0) == [] and len(steps) == 1                                 # the step starts
+    assert run(5) == [] and run(59) == []
+    assert run(60) == [("error", held), ("error", NONE)]
+    assert run(65) == [] and run(24 * 60) == []
+    assert run(25 * 60) == [("error", held), ("error", NONE)]
+    imported = parse(BODY.splitlines(keepends=True))
+    imported.date = "20261101"                                              # an old file, in use meanwhile
+    countries.install(imported)
+    assert run(25 * 60 + 5) == [("warning", "country data: the registries' file is from 2026-11-01, older "
+                                            "than 7 days - still used")]
+    assert run(25 * 60 + 10) == [] and len(steps) == 1
+    steps[0]()                                                              # it ends: the download in use
+    assert countries.country_of("2.1.2.0/24") == "FR"
+    assert run(26 * 60) == [] and len(steps) == 2                           # due again: a new step
+    assert run(27 * 60) == [("error", held.replace("2026-11-12 03:00", "2026-11-13 05:00"))]
