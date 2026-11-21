@@ -411,6 +411,22 @@ def test_the_accounts_counted_are_bounded(service, monkeypatch):
     assert sorted(lookup._by_account) == ["dee", "eve"]           # the old day's went first
 
 
+def test_past_the_bound_only_the_count_used_longest_ago_goes(service, monkeypatch):
+    """FX10 (the late security review's SQ3, N431): past ACCOUNTS, the count used longest ago goes - a
+    question or a refusal moves an account to the end - never every account's at once: no account's cap
+    restarts mid-day while new accounts come (S4)."""
+    monkeypatch.setattr(lookup, "ACCOUNTS", 3)
+    monkeypatch.setattr(lookup, "ACCOUNT_DAILY_MAX", 1)
+    for i, who in enumerate(("amy", "bob", "cy")):
+        lookup.wait(f"81.2.{i + 1}.9", 2, account=who)
+    assert lookup.wait("81.2.20.9", 2, account="amy") is None        # her cap: refused, and now last
+    lookup.wait("81.2.21.9", 2, account="dee")                      # a new account: bob's count goes
+    assert list(lookup._by_account) == ["cy", "amy", "dee"]
+    for i, who in enumerate(("amy", "cy", "dee")):
+        assert lookup.wait(f"81.2.{i + 30}.9", 2, account=who) is None     # each at its cap: refused
+    assert len(service.fake.requests) == 4
+
+
 # --- no answer -----------------------------------------------------------------------------------------
 def _http(code, msg="nope"):
     return urllib.error.HTTPError(lookup.API + FIRST, code, msg, {}, io.BytesIO(b""))
@@ -502,6 +518,21 @@ def test_a_bug_while_asking_is_said_and_no_answer(service):
     line, = _lines(service, "error")
     assert "a question failed unexpectedly (AttributeError" in line
     assert KEY not in line and FIRST not in line and NETWORK not in line
+
+
+def test_bugs_while_asking_count_as_not_asked_and_feed_the_breaker(service):
+    """FX20 (the silent-failure review's F7, N437): a question that fails unexpectedly is one that could
+    not be asked, and one for the breaker, as every other failure; its line is said once a day."""
+    service.fake.answers = [AttributeError("a bug of ours")]
+    got = []
+    for third in range(4):
+        lookup.ask(f"81.2.{third + 1}.9", got.append)
+        _drain()
+    assert got == [None] * 4
+    assert len(service.fake.requests) == lookup.BREAKER_AFTER         # the fourth: the breaker's refusal
+    assert _counts(service) == (3, 4)                                 # three sent, none answered
+    assert len(_lines(service, "error")) == 1
+    assert any("none is sent for a few minutes" in line for line in _lines(service))
 
 
 def test_the_token_and_the_network_are_in_no_line(service, monkeypatch):

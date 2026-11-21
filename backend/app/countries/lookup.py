@@ -101,7 +101,7 @@ WORKERS = 4                            # questions sent at once
 MAX_WAITING = 64                       # questions in flight at most (sent or queued)
 MEMORY = 10_000                        # networks in the in-process copy at most
 ACCOUNT_DAILY_MAX = 50                 # new questions one account may cause a day, in this process (S4)
-ACCOUNTS = 10_000                      # accounts counted at most (the other days' go first)
+ACCOUNTS = 10_000                      # accounts counted at most (the one counted longest ago goes first)
 NO_COUNTRY = "none"                    # the provider's own "no country"
 _CODE = re.compile(r"[A-Z]{2}\Z")
 _POOL = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="country-lookup")
@@ -459,19 +459,18 @@ _by_account: dict[str, tuple[date, int]] = {}      # account -> (the day, its ne
 
 def _spend(account: str, day: date) -> bool:
     """One of `account`'s questions of `day` (under _lock): False once its
-    ACCOUNT_DAILY_MAX are used. At most ACCOUNTS accounts are counted: the
-    other days' go first, then all (bounded memory)."""
-    seen = _by_account.get(account)
+    ACCOUNT_DAILY_MAX are used. At most ACCOUNTS accounts are counted, in a
+    line by last use - a question or a refusal moves its account to the end:
+    past ACCOUNTS, the one counted longest ago goes (another day's first),
+    never every account's at once, so no cap restarts mid-day (FX10,
+    N431). Bounded memory, O(1)."""
+    seen = _by_account.pop(account, None)
     used = seen[1] if seen is not None and seen[0] == day else 0
-    if used >= ACCOUNT_DAILY_MAX:
-        return False
-    if account not in _by_account and len(_by_account) >= ACCOUNTS:
-        for old in [a for a, (d, _) in _by_account.items() if d != day]:
-            del _by_account[old]
-        if len(_by_account) >= ACCOUNTS:
-            _by_account.clear()
-    _by_account[account] = (day, used + 1)
-    return True
+    if len(_by_account) >= ACCOUNTS:
+        del _by_account[next(iter(_by_account))]
+    spent = used < ACCOUNT_DAILY_MAX
+    _by_account[account] = (day, used + 1 if spent else used)
+    return spent
 
 
 def _question(net: str) -> str | None:
@@ -518,7 +517,10 @@ def _run(net: str, q: _Question) -> None:
     try:
         answer = _question(net)
     except Exception as exc:  # deliberate: a bug must not vanish in the worker - said, without the network
-        _failed("bug", _now(), _why(exc), net)
+        now = _now()          # and, as every other failure, not asked and one for the breaker (FX20, N437)
+        _failed("bug", now, _why(exc), net)
+        _broke(now)
+        _not_asked(now.date())
     finally:
         q.answer = answer
         with _lock:
