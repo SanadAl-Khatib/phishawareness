@@ -605,13 +605,15 @@ def test_two_tells_of_one_widening_at_once_tell_it_once_on_postgres(monkeypatch,
         db.add(tenant)
         db.commit()
         tid = tenant.id
-    boss = make_user(tid, "org_admin", email="boss@widenings.test")
-    make_user(tid, "org_admin", email="boss2@widenings.test")
+    suffix = os.urandom(4).hex()                                    # the scratch database outlives a run
+    other = f"boss2-{suffix}@widenings.test"
+    boss = make_user(tid, "org_admin", email=f"boss-{suffix}@widenings.test")
+    make_user(tid, "org_admin", email=other)
     h = allowed._signed_in(TestClient(app), boss, tid)
     assert allowed.widenings_at_once(tid, h, monkeypatch) == ["ok", "throttled"]
     with base.SessionLocal() as db:
         assert db.query(m.AuditLog).filter_by(tenant_id=tid, action="portal_sign_in_allowed").count() == 1
-    assert len([x for x in sent_mail("boss2@widenings.test") if x["subject"].startswith(allowed.ALERT)]) == 1
+    assert len([x for x in sent_mail(other) if x["subject"].startswith(allowed.ALERT)]) == 1
 
 
 def test_the_lookups_counts_and_answers_hold_when_many_race_on_postgres(monkeypatch):
