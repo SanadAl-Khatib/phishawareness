@@ -398,6 +398,8 @@ endpoints actively reject credential-shaped fields.
   (its forwarding proved at `/verify`) - nothing is kept that was not told.
   *Switches:* `SIGN_IN_COUNTRIES=off` (backend) and `PORTAL_SIGN_IN_COUNTRIES=off`
   (portal) make every organisation Off on that install - the emergency switch;
+  each is its own app's: with the backend's alone off, the portal still checks
+  its sessions, and what it refuses is still put on record here (FX21);
   `DEV_LOOPBACK_COUNTRY` / `PORTAL_DEV_LOOPBACK_COUNTRY` give a loopback address
   a country for a test on one machine (development only - refused in
   production). The super administrator is never checked (no organisation), and

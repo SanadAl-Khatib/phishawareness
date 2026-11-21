@@ -19,6 +19,7 @@ import pytest
 import app.db.base as base
 from app.accounts import sign_in_watch
 from app.api import routes_auth
+from app.config import settings
 from app.db import models as m
 from app.mail import mailer
 from app.main import app
@@ -195,3 +196,37 @@ def test_a_code_outside_the_names_table_is_kept(portal, acme, admin):
     assert _tell(portal, h, network="2.1.2.0/24", country="FR", second="QZ").status_code == 200
     [event] = _events(user)
     assert (event[4]["second"], event[4]["outside"]) == ("QZ", ["QZ"])
+
+
+
+# --- FX21 (the silent-failure review's F8, N438): judged by the setting as saved ----------------------------
+@pytest.mark.parametrize("mode, kind", [("block", "blocked_country"), ("alert", "outside_country")])
+def test_with_this_servers_switch_off_the_portals_report_is_still_put_on_record(portal, acme, admin,
+                                                                                 monkeypatch, mode, kind):
+    """The portal enforces the setting as SAVED (N340), with its own switch:
+    what it refuses is judged here by the same, whatever this server's switch
+    says - on record (an entry to allow), the admin and their administrators
+    told."""
+    user, h = admin
+    tp._trusts(acme, mode=mode)
+    monkeypatch.setattr(settings, "SIGN_IN_COUNTRIES", "off")
+    assert _tell(portal, h).status_code == 200
+    assert [e[0] for e in _events(user)] == [kind]
+    words = sign_in_watch.RUNNING_BLOCKED if mode == "block" else sign_in_watch.RUNNING_OUTSIDE
+    assert NOTICE + words in _subjects(user["email"])
+
+
+@pytest.mark.parametrize("how, why", [("off", "the setting here is Off"),
+                                      ("inside now", "its countries are trusted here")])
+def test_a_report_not_put_on_record_is_said(portal, acme, admin, monkeypatch, how, why):
+    user, h = admin
+    if how == "off":
+        tp._trusts(acme, mode="off", countries=())
+    else:
+        tp._trusts(acme, countries=("FR", "US"))                       # the list changed meanwhile
+    said = []
+    monkeypatch.setattr(routes_auth.log, "warning", lambda msg, *a, **kw: said.append(msg % a))
+    assert _tell(portal, h).status_code == 200 and _events(user) == []
+    assert [x for x in said if "report" in x] == [
+        f"portal admin session {_session_id(user)}: the portal's report of a network outside the trusted "
+        f"countries was not put on record - {why}"]

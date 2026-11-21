@@ -1018,15 +1018,19 @@ def portal_outside(body: s.PortalOutsideIn, user: CurrentUser = Depends(get_port
     `outside_country` otherwise - listed and told to the admin and their
     administrators under the throttles; an allowance under Block: on the
     record only. Where the network is comes from the portal's words, judged
-    against the organisation's trusted countries as they are here now: Off
-    (the super administrator's too), or nothing outside any more - nothing.
+    against the organisation's trusted countries as SAVED here now - what the
+    portal enforces (N340), whatever this server's own switch says (FX21,
+    the silent-failure review's F8, N438): saved Off (the super
+    administrator's too), or nothing outside any more - nothing, said in the
+    log.
     The session is NOT ended. Counts as the admin's activity. A session no
     portal proved is refused (403, FX1)."""
     _through_the_portal(user)
     account = db.get(m.User, user.id)
     notices = []
     with _short_wait(db):
-        setting = trusted_countries.effective(db, account.tenant_id)
+        setting = (trusted_countries.stored(db, account.tenant_id) if account.tenant_id is not None
+                   else trusted_countries.OFF)                  # as saved: what the portal enforces (FX21)
         codes = set(setting.countries)
         outside = tuple(dict.fromkeys(code for code in (body.country, body.second)
                                       if code is not None and code not in codes))
@@ -1038,6 +1042,10 @@ def portal_outside(body: s.PortalOutsideIn, user: CurrentUser = Depends(get_port
                 db, account, app=m.SessionApp.portal_admin, session_id=user.session.id, family=body.browser,
                 network=body.network, outside=sign_in_watch.Outside(where, setting.countries, setting.mode,
                                                                     allowed), running=True)
+        else:
+            log.warning("portal admin session %s: the portal's report of a network outside the trusted "
+                        "countries was not put on record - %s", user.session.id,
+                        "its countries are trusted here" if setting.on else "the setting here is Off")
     db.commit()
     two_step.notify(*notices)
     return {"status": "ok"}
