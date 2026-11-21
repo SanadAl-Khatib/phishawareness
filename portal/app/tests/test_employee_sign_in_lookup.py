@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import threading
 import time
 from datetime import timedelta
@@ -388,3 +389,71 @@ def test_a_request_with_changes_pending_cannot_give_its_connection_back(people):
         db.add(m.PortalNetworkCountry(network="9.9.9.0/24", country="US", answered_at=lookup._now()))
         with pytest.raises(RuntimeError, match="changes pending"):
             dbm.give_back(db)
+
+
+
+# --- FX23 (the late reviews' Q2, N441): the late answer on a busy database --------------------------------
+def _busy(monkeypatch, tries):
+    """From now the database is busy for the first `tries` takes of an employee's lock - the late answer's
+    first write, nothing else takes it here: refused as SQLite refuses a write lock it waited for in vain.
+    Returns (the takes, the lock waits each try set, the pauses between tries - recorded, not slept)."""
+    from sqlalchemy.exc import OperationalError
+
+    from app import sessions
+    taken, waits, pauses = [], [], []
+    real_lock, real_wait = sessions.lock_subject, security.short_lock_wait
+
+    def lock(db, kind, subject):
+        taken.append(subject)
+        if len(taken) <= tries:
+            raise OperationalError("UPDATE portal_users", {}, Exception("database is locked"))
+        return real_lock(db, kind, subject)
+
+    def wait(conn, ms):
+        waits.append(ms)
+        return real_wait(conn, ms)
+    monkeypatch.setattr(sessions, "lock_subject", lock)
+    monkeypatch.setattr(security, "short_lock_wait", wait)
+    monkeypatch.setattr(security, "sleep", pauses.append, raising=False)
+    return taken, waits, pauses
+
+
+@pytest.mark.parametrize("mode, kind", [("alert", "outside_country"), ("block", "blocked_country")])
+def test_a_late_answer_that_meets_a_busy_database_is_tried_again(people, provider, late, monkeypatch, mode,
+                                                                 kind):
+    """FX23 (the late python review's Q2, the silent-failure review's Q2; N441):
+    the late answer's transaction is tried again on a busy database - under
+    Alert it is the only writer of the event and its emails when no request
+    follows (N207); each try waits a short time for the write lock."""
+    _set(mode)
+    provider.gate, provider.country = threading.Event(), "US"
+    assert c._code_step(FR_IP)[2].status_code == 200
+    taken, waits, pauses = _busy(monkeypatch, 1)                      # its first try finds it busy
+    provider.gate.set()
+    _until(lambda: late)
+    _settle()
+    assert [k for k, *_ in c._events()] == [kind]                     # put on record by the second try
+    assert len(c._headlines()) == 1 and c._trusted() == [None]
+    assert len(taken) == 2 and pauses == [security.LATE_PAUSE_S]
+    assert waits == [security.SIGN_IN_WAIT_MS] * 2
+
+
+def test_a_late_answer_the_database_stays_busy_for_is_said_with_its_session(people, provider, late,
+                                                                            monkeypatch, caplog):
+    _set("alert")
+    provider.gate, provider.country = threading.Event(), "US"
+    assert c._code_step(FR_IP)[2].status_code == 200
+    taken, _, pauses = _busy(monkeypatch, 100)                        # busy at every try
+    with caplog.at_level(logging.ERROR, logger="app.security"):
+        provider.gate.set()
+        _until(lambda: late)
+        _settle()
+    with dbm.SessionLocal() as db:
+        sid = db.query(m.PortalSession).filter_by(kind="employee", stage="active").one().id
+    lines = [r.getMessage() for r in caplog.records if "late answer" in r.getMessage()]
+    assert len(lines) == 1, lines
+    assert lines[0] == (f"session {sid}: the lookup's late answer could not be put on record - the database "
+                        "was still busy after 3 tries (OperationalError); nobody was told of it, and a day "
+                        "trust given with the question stays")
+    assert len(taken) == 3 and len(pauses) == 2
+    assert c._events() == [] and c._headlines() == []

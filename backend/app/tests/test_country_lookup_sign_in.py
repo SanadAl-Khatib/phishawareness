@@ -24,7 +24,7 @@ import app.db.base as base
 from app import countries
 from app.accounts import sessions, sign_in_watch
 from app.accounts import trusted_countries as tc
-from app.api import routes_auth, security
+from app.api import routes_auth, security, two_step
 from app.config import settings
 from app.countries import lookup, parse
 from app.db import models as m
@@ -756,3 +756,72 @@ def test_a_request_with_changes_pending_cannot_give_its_connection_back(fresh_db
         db.add(m.Tenant(name="Pending Ltd"))
         with pytest.raises(RuntimeError, match="changes pending"):
             base.give_back(db)
+
+
+
+# --- FX23 (the late reviews' Q2, N441): the late answer on a busy database --------------------------------
+def _busy(monkeypatch, tries):
+    """From now the database is busy for the first `tries` takes of a person's lock - the late answer's
+    first write, nothing else takes it here: refused as SQLite refuses a write lock it waited for in vain.
+    Returns (the takes, the lock waits each try set, the pauses between tries - recorded, not slept)."""
+    from sqlalchemy.exc import OperationalError
+    taken, waits, pauses = [], [], []
+    real_lock, real_wait = sessions.lock_person, base.short_lock_wait
+
+    def lock(db, user_id):
+        taken.append(user_id)
+        if len(taken) <= tries:
+            raise OperationalError("UPDATE users", {}, Exception("database is locked"))
+        return real_lock(db, user_id)
+
+    def wait(conn, ms):
+        waits.append(ms)
+        return real_wait(conn, ms)
+    monkeypatch.setattr(sessions, "lock_person", lock)
+    monkeypatch.setattr(base, "short_lock_wait", wait)
+    monkeypatch.setattr(security, "sleep", pauses.append, raising=False)
+    return taken, waits, pauses
+
+
+@pytest.mark.parametrize("mode, kind", [("alert", K.outside_country), ("block", K.blocked_country)])
+def test_a_late_answer_that_meets_a_busy_database_is_tried_again(org, provider, late, monkeypatch, mode,
+                                                                 kind):
+    """FX23 (the late python review's Q2, the silent-failure review's Q2; N441):
+    the late answer's transaction is tried again on a busy database - under
+    Alert it is the only writer of the event and its emails when no request
+    follows (N207); each try waits a short time for the write lock."""
+    _set(org["tid"], mode)
+    provider.gate = threading.Event()
+    assert _sign_in(org["amy"], FR).status_code == 200
+    taken, waits, pauses = _busy(monkeypatch, 1)                      # its first try finds it busy
+    provider.country = "US"
+    provider.gate.set()
+    _until(lambda: late)
+    _settle()
+    assert [k for k, _ in _events(org["amy"])] == [kind]              # put on record by the second try
+    assert len(sent_mail("amy@northwind.test")) == 1 and len(sent_mail("boss@northwind.test")) == 1
+    assert _trusted(org["amy"]) == [None]                             # the day trust it gave is cleared
+    assert len(taken) == 2 and pauses == [security.LATE_PAUSE_S]
+    assert waits == [two_step.SIGN_IN_WAIT_MS] * 2
+
+
+def test_a_late_answer_the_database_stays_busy_for_is_said_with_its_session(org, provider, late, monkeypatch):
+    _set(org["tid"], "alert")
+    provider.gate = threading.Event()
+    assert _sign_in(org["amy"], FR).status_code == 200
+    taken, _, pauses = _busy(monkeypatch, 100)                        # busy at every try
+    said = []
+    monkeypatch.setattr(security.log, "error", lambda msg, *a, **kw: said.append(msg % a))
+    provider.country = "US"
+    provider.gate.set()
+    _until(lambda: late)
+    _settle()
+    with base.SessionLocal() as s:
+        sid = s.query(m.AuthSession).filter_by(user_id=org["amy"]["id"], stage=m.SessionStage.active).one().id
+    lines = [x for x in said if "late answer" in x]
+    assert len(lines) == 1, said
+    assert lines[0] == (f"session {sid}: the lookup's late answer could not be put on record - the database "
+                        "was still busy after 3 tries (OperationalError); nobody was told of it, and a day "
+                        "trust given with the question stays")
+    assert len(taken) == 3 and len(pauses) == 2
+    assert _events(org["amy"]) == [] and sent_mail("amy@northwind.test") == []

@@ -35,6 +35,7 @@ import threading
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import datetime
 from functools import partial
+from time import sleep
 from typing import NoReturn, Optional
 
 from fastapi import Depends, HTTPException, Request, Response, status
@@ -653,6 +654,10 @@ def ask_for_session(row: m.AuthSession, user_id: str, network: str | None, where
         refused_unsent(row.id, network, now)
 
 
+LATE_TRIES = 3          # the late answer's transaction: tried this often on a busy database (FX23, N441),
+LATE_PAUSE_S = 2.0      # this long apart - each try waits at most SIGN_IN_WAIT_MS for the write lock
+
+
 def late_answer(answer, *, user_id: str, app: m.SessionApp, session_id: str, judged: str,
                 network: str | None, family: str | None, device: str | None,
                 trusted: datetime | None, sign_in: bool = False) -> None:
@@ -669,7 +674,38 @@ def late_answer(answer, *, user_id: str, app: m.SessionApp, session_id: str, jud
     session's (N304) - a sign-in's own under Alert. From then on Block
     refuses that session's next request from there (require_inside_country
     reads the remembered answer). An answer that agrees, the service's "no
-    country", or none: nothing."""
+    country", or none: nothing.
+    A busy database - its write lock held past two_step.SIGN_IN_WAIT_MS (a
+    roster import), on Postgres a lock wait or a deadlock: the transaction
+    is tried again, LATE_TRIES times in all, LATE_PAUSE_S apart (FX23 - the
+    late reviews' Q2, N441) - under Alert it is the only writer of the event
+    and its emails when no request follows (N207). Still busy: an error line
+    that names the session."""
+    from sqlalchemy.exc import OperationalError
+
+    from app.api import two_step
+    for tried in range(1, LATE_TRIES + 1):
+        try:
+            notices = _late_answer_written(answer, user_id=user_id, app=app, session_id=session_id,
+                                           judged=judged, network=network, family=family, device=device,
+                                           trusted=trusted, sign_in=sign_in)
+            break
+        except OperationalError as exc:
+            if tried == LATE_TRIES:
+                log.error("session %s: the lookup's late answer could not be put on record - the database "
+                          "was still busy after %d tries (%s); nobody was told of it, and a day trust given "
+                          "with the question stays", session_id, LATE_TRIES, type(exc).__name__)
+                return
+            sleep(LATE_PAUSE_S)
+    two_step.notify(*notices)
+
+
+def _late_answer_written(answer, *, user_id: str, app: m.SessionApp, session_id: str, judged: str,
+                         network: str | None, family: str | None, device: str | None,
+                         trusted: datetime | None, sign_in: bool) -> list:
+    """late_answer's one transaction: the emails to send once it has
+    committed (none: nothing to put on record). Its writes wait at most
+    two_step.SIGN_IN_WAIT_MS for the database's write lock."""
     from app.accounts import sign_in_watch, trusted_countries
     from app.api import two_step
     from app.countries import standing
@@ -677,21 +713,25 @@ def late_answer(answer, *, user_id: str, app: m.SessionApp, session_id: str, jud
     with base.SessionLocal() as db:
         user = db.get(m.User, user_id)
         if user is None or user.status != m.UserStatus.active:
-            return
+            return []
         setting = trusted_countries.effective(db, user.tenant_id)
         where = standing.stand(setting.on, setting.countries, judged, second_source=setting.second_source,
                                available=True, answer=answer)
         if where.where != standing.OUTSIDE:
-            return
-        allowed = trusted_countries.covered(db, user.id, where.outside, sessions._now())   # Block only
-        notices = sign_in_watch.outside_country(
-            db, user, app=app, session_id=session_id, family=family, network=network,
-            outside=sign_in_watch.Outside(where, setting.countries, setting.mode, allowed),
-            running=not sign_in or setting.mode == m.CountryMode.block.value)
-        if trusted is not None and device is not None:
-            devices.untrust(db, user.id, app, device, trusted)
+            return []
+        restore = base.short_lock_wait(db.connection(), two_step.SIGN_IN_WAIT_MS)   # each try
+        try:
+            allowed = trusted_countries.covered(db, user.id, where.outside, sessions._now())   # Block only
+            notices = sign_in_watch.outside_country(
+                db, user, app=app, session_id=session_id, family=family, network=network,
+                outside=sign_in_watch.Outside(where, setting.countries, setting.mode, allowed),
+                running=not sign_in or setting.mode == m.CountryMode.block.value)
+            if trusted is not None and device is not None:
+                devices.untrust(db, user.id, app, device, trusted)
+        finally:
+            restore()
         db.commit()
-    two_step.notify(*notices)
+    return notices
 
 
 def _end_in_another_browser(db: Session, row: m.AuthSession, family: str | None,

@@ -766,7 +766,9 @@ endpoints actively reject credential-shaped fields.
   wait at a sign-in: an answer that comes later lets that sign-in in by the
   file (it has replaced the owner's earlier session); a late "outside" stops
   it from its next request - a day-trusted device may make a few requests
-  from such a network first. The service's name lookup (DNS) has no timeout of
+  from such a network first. A late answer that meets a busy database is
+  tried twice more, 2 seconds apart (FX23); still busy, it is logged with the
+  session, and nobody is told of it. The service's name lookup (DNS) has no timeout of
   its own: a slow resolver can hold one of its 4 workers past the 5-second
   deadline (the sign-in itself waits 2 seconds at most). (12) A portal with no
   lookup service of its own checks by the file alone (N209, N370): there, a
