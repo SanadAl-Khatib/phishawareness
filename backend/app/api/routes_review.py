@@ -39,6 +39,7 @@ from app.accounts import sessions, sign_in_watch, trusted_countries
 from app.api import schemas as s
 from app.api import two_step
 from app.api.security import CurrentUser, require_roles
+from app.countries import NAMES
 from app.db import models as m
 from app.db.base import get_db
 from app.mail import templates
@@ -197,6 +198,10 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
     if not today <= body.until <= today + timedelta(days=ALLOW_DAYS):
         raise HTTPException(422, BAD_DATE)
     outside = list((entry.detail or {}).get("outside") or ())
+    if body.scope == "chosen":
+        foreign = [c for c in body.countries if c not in NAMES and c not in outside]     # N424
+        if foreign:
+            raise HTTPException(422, f"not a country code: {', '.join(foreign[:5])}")
     scope = m.AllowanceScope.any if body.scope == "any" else m.AllowanceScope.listed
     codes = None if body.scope == "any" else outside if body.scope == "these" else list(body.countries)
     until = trusted_countries.end_of_day(zone, datetime.combine(body.until, time(12), tzinfo=ZoneInfo(zone)))

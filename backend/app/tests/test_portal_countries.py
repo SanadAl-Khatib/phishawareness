@@ -120,10 +120,10 @@ def test_an_unknown_country_and_no_setting_left_are_said_plainly(roster, clock):
 
 
 @pytest.mark.parametrize("extra", [
-    {"kind": "outside_country"}, {"kind": "blocked_country", "country": "XX"},
+    {"kind": "outside_country"}, {"kind": "blocked_country", "country": "X1"},
     {"kind": "outside_country", "country": "fr"}, {"kind": "outside_country", "country": "private"},
     {"kind": "blocked_country", "country": "US", "second": "unknown"},
-    {"kind": "blocked_country", "country": "US", "second": "XX"},
+    {"kind": "blocked_country", "country": "US", "second": "X1"},
     {"kind": "copied_device", "country": "US"}, {"kind": "copied_device", "second": "US"},
 ], ids=["no-country", "not-a-code", "lower-case", "private", "second-unknown", "second-not-a-code",
         "another-kind-with-a-country", "another-kind-with-a-second"])
@@ -228,3 +228,59 @@ def test_every_new_field_and_value_is_in_the_openapi_description():
     assert {"outside_country", "blocked_country"} <= set(alert["properties"]["kind"]["enum"])
     for field in ("country", "second"):
         assert alert["properties"][field].get("description")
+
+
+# --- FX3 (the late reviews' S3 and P2, N424): a country's code that the names table does not hold --------
+def test_a_code_outside_the_names_table_is_taken_and_said_as_itself(roster, clock):
+    people = _org(roster)
+    _trusts(roster)
+    r = _alert(roster, kind="blocked_country", country="RS", second="QZ")
+    assert (r.status_code, r.json()) == (200, {"status": "sent", "admins": 2})
+    [(_, body)] = _bodies(people["admin"]["email"])
+    assert "From: registered in Serbia (RS); the lookup service places it in QZ\n" in body
+
+
+def test_kosovo_is_said_by_its_name(roster, clock):
+    people = _org(roster)
+    assert _alert(roster, kind="outside_country", country="RS", second="XK").status_code == 200
+    [(_, body)] = _bodies(people["admin"]["email"])
+    assert "From: registered in Serbia (RS); the lookup service places it in Kosovo (XK)\n" in body
+
+
+def test_every_code_the_files_or_the_lookup_can_give_is_taken_from_the_portal():
+    """N424's contract: each code delegated.parse can put in a table, and each lookup._parse can answer,
+    is taken by the three models that carry it from the portal - stopped from it, and allowed from it as
+    the entry's own."""
+    import json
+    import string
+    from datetime import date
+
+    from pydantic import ValidationError
+
+    from app.api.schemas import PortalAllowedIn, PortalOutsideIn
+    from app.countries import lookup, parse
+    from app.tests.test_country_verify import SAMPLE
+    letters = [a + b for a in string.ascii_uppercase for b in string.ascii_uppercase]
+    sample = SAMPLE.read_text(encoding="ascii")
+    files = [c for c in letters
+             if c in parse(sample.replace("|FR|ipv4|2.0.0.0|", f"|{c}|ipv4|2.0.0.0|").splitlines()).codes]
+    asked = [c for c in letters
+             if lookup._parse(json.dumps({"ip": "2.1.2.9", "country_code": c}).encode(), "2.1.2.9") == c]
+    assert (len(files), len(asked)) == (676 - 3, 676)                     # all but EU, AP and ZZ; all
+
+    def refused(make, codes):
+        out = []
+        for code in codes:
+            try:
+                make(code)
+            except ValidationError:
+                out.append(code)
+        return out
+    alert = routes_portal.SecurityAlertIn
+    assert refused(lambda c: alert(kind="blocked_country", email=RITA, country=c), files) == []
+    assert refused(lambda c: alert(kind="blocked_country", email=RITA, country="FR", second=c), asked) == []
+    assert refused(lambda c: PortalOutsideIn(network="2.1.2.0/24", country=c), files) == []
+    assert refused(lambda c: PortalOutsideIn(network="2.1.2.0/24", country="FR", second=c), asked) == []
+    assert refused(lambda c: PortalAllowedIn(
+        organisation="acme", employee=RITA, scope="listed", countries=[c, "DE" if c == "FR" else "FR"],
+        until=date(2026, 11, 19), stopped_from=[c]), sorted(set(files) | set(asked))) == []

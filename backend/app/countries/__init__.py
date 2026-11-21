@@ -24,10 +24,10 @@ import ipaddress
 
 from app.countries._here import log, settings
 from app.countries.delegated import ParseError, Table, parse
-from app.countries.names import NAMES, PRIVATE, UNKNOWN, name_of
+from app.countries.names import NAMES, PRIVATE, UNKNOWN, is_code, name_of
 
 __all__ = ["NAMES", "PRIVATE", "UNKNOWN", "ParseError", "Table", "country_of", "current",
-           "dev_loopback_country", "install", "name_of", "parse"]
+           "dev_loopback_country", "install", "is_code", "name_of", "parse"]
 
 # exactly these count as inside (N182) - not ipaddress's is_private, which also
 # takes in documentation, benchmarking and other reserved ranges

@@ -32,7 +32,7 @@ from app import remediation as rem
 from app import sessions, ticket, two_step
 from app.accounts import mfa, networks, sign_in_watch, trusted_countries
 from app.config import settings
-from app.countries import NAMES, lookup, name_of, refresh
+from app.countries import NAMES, is_code, lookup, name_of, refresh
 from app.crypto import CryptoError
 from app.db import get_db
 from app.mail import templates
@@ -681,7 +681,8 @@ ALLOW_BUSY_CODE = ("The server is busy, so nothing was allowed. Try again in a m
 
 class AllowIn(BaseModel):
     """"Allow until" (N212): `scope` "these" - the countries that were
-    outside at the entry -, "chosen" - `countries`, 1 to 30 codes - or "any"
+    outside at the entry -, "chosen" - `countries`, 1 to 30 codes (the names
+    table's, or the entry's own: N424, the route checks it) - or "any"
     - with `code`, YOUR authenticator's code now (checked by PhishAwareness;
     a wrong one counts on your account there); `until`: a date of the
     organisation's own days, from today to 30 days on (allowed to its end);
@@ -702,7 +703,7 @@ class AllowIn(BaseModel):
             return self
         if not self.countries:
             raise ValueError("choose 1 to 30 countries")
-        unknown = [c for c in self.countries if c not in NAMES]
+        unknown = [c for c in self.countries if not is_code(c)]
         if unknown:
             raise ValueError(f"not a country code: {', '.join(c[:8] for c in unknown[:5])}")
         if len(set(self.countries)) != len(self.countries):
@@ -773,6 +774,10 @@ def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depend
     if not today <= body.until <= today + timedelta(days=ALLOW_DAYS):
         raise HTTPException(422, BAD_DATE)
     outside = list((entry.detail or {}).get("outside") or ())
+    if body.scope == "chosen":
+        foreign = [c for c in body.countries if c not in NAMES and c not in outside]     # N424
+        if foreign:
+            raise HTTPException(422, f"not a country code: {', '.join(foreign[:5])}")
     scope = m.ALLOW_ANY if body.scope == "any" else m.ALLOW_LISTED
     codes = None if body.scope == "any" else outside if body.scope == "these" else list(body.countries)
     until = trusted_countries.end_of(zone, body.until)

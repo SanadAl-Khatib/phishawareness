@@ -198,7 +198,8 @@ def test_screens_say_the_name_and_the_code():
     assert name_of("GB") == "United Kingdom (GB)"
     assert name_of(PRIVATE) == "a private network"
     assert name_of(UNKNOWN) == "an unknown country"
-    assert name_of("XK") == "XK"
+    assert name_of("XK") == "Kosovo (XK)"                     # FX3, N424: the lookup service's code for it
+    assert name_of("QZ") == "QZ"                              # a code the table does not hold: as itself
 
 
 def test_the_portal_has_the_same_module_and_sample():
@@ -212,7 +213,15 @@ def test_the_portal_has_the_same_module_and_sample():
         assert (portal / rel).read_bytes() == (here / rel).read_bytes(), rel
 
 
-def test_the_names_are_iso_3166_1s_249():
-    assert len(NAMES) == 249
+def test_the_names_are_iso_3166_1s_249_and_kosovo():
+    assert len(NAMES) == 250 and NAMES["XK"] == "Kosovo"
     assert all(len(code) == 2 and code.isascii() and code.isupper() for code in NAMES)
     assert not set(NAMES) & {"EU", "AP", "ZZ", "UK"}
+
+
+@pytest.mark.parametrize("code, ok", [
+    ("FR", True), ("XK", True), ("QZ", True), ("fr", False), ("F", False), ("FRA", False), ("F1", False),
+    ("\u00c9T", False), ("FR\n", False), ("unknown", False), (None, False), (12, False)])
+def test_a_countrys_code_is_any_two_capital_letters(code, ok):
+    """FX3, N424: what the registries' file and the lookup service give - of the names table or not."""
+    assert countries.is_code(code) is ok

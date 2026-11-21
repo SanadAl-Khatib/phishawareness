@@ -866,8 +866,8 @@ const App = (() => {
     TR:"Türkiye", TT:"Trinidad and Tobago", TV:"Tuvalu", TW:"Taiwan", TZ:"Tanzania", UA:"Ukraine",
     UG:"Uganda", UM:"United States Minor Outlying Islands", US:"United States", UY:"Uruguay", UZ:"Uzbekistan",
     VA:"Holy See", VC:"Saint Vincent and the Grenadines", VE:"Venezuela", VG:"British Virgin Islands",
-    VI:"United States Virgin Islands", VN:"Viet Nam", VU:"Vanuatu", WF:"Wallis and Futuna", WS:"Samoa", YE:"Yemen",
-    YT:"Mayotte", ZA:"South Africa", ZM:"Zambia", ZW:"Zimbabwe"
+    VI:"United States Virgin Islands", VN:"Viet Nam", VU:"Vanuatu", WF:"Wallis and Futuna", WS:"Samoa", XK:"Kosovo",
+    YE:"Yemen", YT:"Mayotte", ZA:"South Africa", ZM:"Zambia", ZW:"Zimbabwe"
   };
   const NO_COUNTRY='none', UNKNOWN_COUNTRY='unknown';
   // A country as the page says it: "France (FR)" - a code the table does not hold, as itself.

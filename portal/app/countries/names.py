@@ -1,7 +1,13 @@
 """The countries' English names, by ISO 3166-1 alpha-2 code (Phase 7b, N195;
 twin of the other app's app/countries/names.py) - a static table, no library.
-Screens and emails say "France (FR)"."""
+Screens and emails say "France (FR)". XK (Kosovo) too: a code the lookup
+service uses that ISO has not assigned, so an organisation can trust it
+(N424). What an administrator picks is a code of this table; what the
+registries' file or the lookup service gives may be any country's code
+(is_code) - said as itself when the table does not hold it."""
 from __future__ import annotations
+
+import re
 
 NAMES: dict[str, str] = {
     "AD": "Andorra", "AE": "United Arab Emirates", "AF": "Afghanistan", "AG": "Antigua and Barbuda",
@@ -71,6 +77,7 @@ NAMES: dict[str, str] = {
     "VG": "British Virgin Islands", "VI": "United States Virgin Islands", "VN": "Viet Nam",
     "VU": "Vanuatu",
     "WF": "Wallis and Futuna", "WS": "Samoa",
+    "XK": "Kosovo",
     "YE": "Yemen", "YT": "Mayotte",
     "ZA": "South Africa", "ZM": "Zambia", "ZW": "Zimbabwe",
 }
@@ -78,6 +85,13 @@ NAMES: dict[str, str] = {
 PRIVATE = "private"     # country_of: a private network - inside (N182)
 UNKNOWN = "unknown"     # country_of: no country the files name - outside (N182)
 _SAID = {PRIVATE: "a private network", UNKNOWN: "an unknown country"}
+_CODE = re.compile(r"[A-Z]{2}")
+
+
+def is_code(code: object) -> bool:
+    """A country's code as the registries' file and the lookup service give
+    it: two upper-case letters, of the names table or not (N424)."""
+    return isinstance(code, str) and _CODE.fullmatch(code) is not None
 
 
 def name_of(country: str) -> str:

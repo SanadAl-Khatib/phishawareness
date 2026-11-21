@@ -439,3 +439,21 @@ def test_phishawareness_says_throttled_or_its_day_is_full(monkeypatch):
     for _ in range(2):
         with pytest.raises(pa.PAUnavailable):
             pa.portal_allowed("https://pa.test", "pas_token", True, **words)
+
+
+def test_chosen_countries_may_carry_the_entrys_own_code_outside_the_names_table(fake_pa, people):
+    """FX3, N424: the network's code is one the names table does not hold (a later registries' file, or
+    the lookup service); the entry's own may be chosen - no other such code - and PhishAwareness is told."""
+    from app import countries
+    from app.countries import parse
+    sample = c.SAMPLE.read_text(encoding="ascii")
+    countries.install(parse(sample.replace("|US|ipv4|3.0.0.0|", "|QZ|ipv4|3.0.0.0|").splitlines()))
+    entry = _blocked()
+    boss = _admin(fake_pa)
+    refused = _allow(boss, entry, scope="chosen", countries=["QY", "JP"])
+    assert refused.status_code == 422 and _allowances() == [] and fake_pa.allowed_told == []
+    r = _allow(boss, entry, scope="chosen", countries=["QZ", "JP"])
+    assert r.status_code == 200, r.text
+    assert _allowances()[0][:2] == ("listed", ["QZ", "JP"])
+    assert [(x["countries"], x["stopped_from"]) for x in fake_pa.allowed_told] == [(["QZ", "JP"], ["QZ"])]
+    assert refused.json() == {"detail": "not a country code: QY"}

@@ -509,7 +509,7 @@ describe("what the page holds", () => {
     const source = readFileSync(join(root, "countries", "names.py"), "utf8");
     const table = source.slice(source.indexOf("NAMES"), source.indexOf("}", source.indexOf("NAMES")));
     const portal = Object.fromEntries([...table.matchAll(/"([A-Z]{2})": "([^"]+)"/g)].map((m) => [m[1], m[2]]));
-    expect(Object.keys(portal)).toHaveLength(249);
+    expect(Object.keys(portal)).toHaveLength(250);
     const js = readFileSync(join(root, "static", "app.js"), "utf8");
     const block = js.slice(js.indexOf("const COUNTRY_NAMES={"), js.indexOf("};", js.indexOf("const COUNTRY_NAMES={")));
     const page = Object.fromEntries([...block.matchAll(/([A-Z]{2}):("(?:[^"\\]|\\.)*")/g)]

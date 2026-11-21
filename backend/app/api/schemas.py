@@ -843,7 +843,8 @@ class PortalOutsideIn(BaseModel):
     country data, and this server sees only the portal server. The network
     and browser as the portal names them (a /24 or /48, a browser family);
     where the network is: `country` - the registries' files, a two-letter
-    code or "unknown"; `second` - the lookup service, when it placed it."""
+    code or "unknown"; `second` - the lookup service, when it placed it - any
+    two upper-case letters, of the names table or not (N424)."""
     network: str = Field(max_length=50)
     browser: str | None = Field(default=None, max_length=60)
     country: str = Field(max_length=7)
@@ -853,16 +854,16 @@ class PortalOutsideIn(BaseModel):
     def _where(self) -> "PortalOutsideIn":
         import ipaddress
 
-        from app.countries import NAMES, UNKNOWN
+        from app.countries import UNKNOWN, is_code
         try:
             net = ipaddress.ip_network(self.network)
         except ValueError:
             raise ValueError("network: a network as the portal names it (a /24 or a /48)") from None
         if str(net) != self.network or net.prefixlen != (24 if net.version == 4 else 48):
             raise ValueError("network: a network as the portal names it (a /24 or a /48)")
-        if self.country not in NAMES and self.country != UNKNOWN:
+        if not is_code(self.country) and self.country != UNKNOWN:
             raise ValueError('country: a two-letter code, or "unknown"')
-        if self.second is not None and self.second not in NAMES:
+        if self.second is not None and not is_code(self.second):
             raise ValueError("second: a two-letter code")
         return self
 
@@ -875,9 +876,10 @@ class PortalAllowedIn(BaseModel):
     administrators hear of it here: the portal does not know their addresses
     (N83). The portal's words, closed: `organisation` - the one the portal
     serves (an organisation administrator's own); `employee` - their address;
-    `scope` and its `countries` (1 to 30 codes, listed only); `until` - the
-    organisation's last day of it; `stopped_from` - the countries the sign-in
-    was stopped from (one or two: codes, or "unknown")."""
+    `scope` and its `countries` (1 to 30 codes, listed only - of the names
+    table, or of `stopped_from`); `until` - the organisation's last day of it;
+    `stopped_from` - the countries the sign-in was stopped from (one or two:
+    codes, of the names table or not, or "unknown" - N424)."""
     organisation: str = Field(min_length=1, max_length=36)
     employee: str = Field(max_length=200)
     scope: Literal["listed", "any"]
@@ -887,7 +889,7 @@ class PortalAllowedIn(BaseModel):
 
     @model_validator(mode="after")
     def _closed(self) -> "PortalAllowedIn":
-        from app.countries import NAMES, UNKNOWN
+        from app.countries import NAMES, UNKNOWN, is_code
         from app.db.maintenance import normalise_email
         from app.mail.mailer import InvalidMail, check_address
         try:
@@ -895,14 +897,14 @@ class PortalAllowedIn(BaseModel):
         except InvalidMail:
             raise ValueError("employee: one plain email address") from None
         stopped = self.stopped_from
-        if len(set(stopped)) != len(stopped) or any(c not in NAMES and c != UNKNOWN for c in stopped):
+        if len(set(stopped)) != len(stopped) or any(not is_code(c) and c != UNKNOWN for c in stopped):
             raise ValueError('stopped_from: one or two country codes, or "unknown", each once')
         if self.scope == "any":
             if self.countries is not None:
                 raise ValueError('countries go with the scope "listed" only')
             return self
-        codes = self.countries or []
-        if not codes or len(set(codes)) != len(codes) or any(c not in NAMES for c in codes):
+        codes, own = self.countries or [], {c for c in stopped if is_code(c)}    # the entry's own: N424
+        if not codes or len(set(codes)) != len(codes) or any(c not in NAMES and c not in own for c in codes):
             raise ValueError("countries: 1 to 30 country codes, each once")
         if set(codes) <= set(stopped):
             raise ValueError("not wider than the countries the sign-in was stopped from")
@@ -1193,7 +1195,8 @@ class ReviewDone(BaseModel):
 class AllowIn(BaseModel):
     """"Allow until" on a blocked entry (Phase 7b, N191, N212, N213): `scope`
     "these" - the countries that were outside at the entry -, "chosen" - the
-    `countries`, 1 to 30 codes of the names table - or "any" - with `code`,
+    `countries`, 1 to 30 codes of the names table or of the entry's own (N424:
+    the route checks that) - or "any" - with `code`,
     YOUR authenticator's code now (a wrong one counts on your account);
     `until`: a date of the organisation's own days, from today to 30 days on
     (allowed to its end); `note`: what you found, as when you mark it
@@ -1210,10 +1213,10 @@ class AllowIn(BaseModel):
             if self.countries is not None:
                 raise ValueError('countries go with the scope "chosen" only')
             return self
-        from app.countries import NAMES
+        from app.countries import is_code
         if not self.countries:
             raise ValueError("choose 1 to 30 countries")
-        unknown = [c for c in self.countries if c not in NAMES]
+        unknown = [c for c in self.countries if not is_code(c)]
         if unknown:
             raise ValueError(f"not a country code: {', '.join(c[:8] for c in unknown[:5])}")
         if len(set(self.countries)) != len(self.countries):

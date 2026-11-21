@@ -48,7 +48,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.accounts import sessions, sign_in_watch, trusted_countries
-from app.countries import NAMES, UNKNOWN
+from app.countries import UNKNOWN, is_code
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
@@ -264,7 +264,7 @@ class SecurityAlertIn(BaseModel):
     at: datetime | None = None
     country: str | None = Field(default=None, max_length=7, description=(
         "outside_country and blocked_country only - and required there (Phase 7b): where the registries' "
-        "files place the network, a two-letter code or \"unknown\"."))
+        "files place the network, a two-letter code (of the names table or not - N424) or \"unknown\"."))
     second: str | None = Field(default=None, max_length=2, description=(
         "outside_country and blocked_country only: where the lookup service places the network, when it was "
         "asked and answered - a two-letter code (Phase 7b, N205)."))
@@ -275,9 +275,9 @@ class SecurityAlertIn(BaseModel):
             if self.country is not None or self.second is not None:
                 raise ValueError("country and second go with outside_country and blocked_country only")
             return self
-        if self.country not in NAMES and self.country != UNKNOWN:
+        if not is_code(self.country) and self.country != UNKNOWN:
             raise ValueError('country: a two-letter code, or "unknown"')
-        if self.second is not None and self.second not in NAMES:
+        if self.second is not None and not is_code(self.second):
             raise ValueError("second: a two-letter code")
         return self
 

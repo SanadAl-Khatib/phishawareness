@@ -159,9 +159,9 @@ def test_only_a_live_portal_admin_session_may_say_it(portal, acme, admin, token)
 @pytest.mark.parametrize("body", [
     {"network": "3.200.1.7/32", "country": "US"},          # an address, not the portal's network
     {"network": "3.200.1.0/16", "country": "US"},
-    {"network": "3.200.1.0/24", "country": "XX"},          # no such country
+    {"network": "3.200.1.0/24", "country": "X1"},          # not a country's code
     {"network": "3.200.1.0/24", "country": "us"},
-    {"network": "3.200.1.0/24", "country": "US", "second": "XX"},
+    {"network": "3.200.1.0/24", "country": "US", "second": "X1"},
     {"network": "3.200.1.0/24"},
     {"network": "not a network", "country": "US"},
 ])
@@ -186,3 +186,12 @@ def test_it_is_in_the_openapi_description():
                                                                                   "country", "second"}
     assert "portal" in spec["paths"]["/api/v1/auth/portal-session/outside"]["post"]["responses"]["403"][
         "description"]
+
+
+def test_a_code_outside_the_names_table_is_kept(portal, acme, admin):
+    """FX3, N424: the lookup service may place a network in a code the names table does not hold."""
+    user, h = admin
+    tp._trusts(acme)
+    assert _tell(portal, h, network="2.1.2.0/24", country="FR", second="QZ").status_code == 200
+    [event] = _events(user)
+    assert (event[4]["second"], event[4]["outside"]) == ("QZ", ["QZ"])

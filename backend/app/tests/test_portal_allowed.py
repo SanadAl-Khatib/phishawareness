@@ -169,7 +169,8 @@ THIRTY_ONE = ["AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR", "AS", 
     {"countries": None}, {"countries": []},
     {"countries": ["XX"]}, {"countries": ["us"]}, {"countries": ["unknown"]}, {"countries": ["JP", "JP"]},
     {"countries": THIRTY_ONE},
-    {"stopped_from": []}, {"stopped_from": ["XX"]}, {"stopped_from": ["US", "US"]},
+    {"stopped_from": []}, {"stopped_from": ["X1"]}, {"stopped_from": ["US", "US"]},
+    {"countries": ["unknown", "JP"], "stopped_from": ["unknown"]},     # an unknown country is never chosen
     {"stopped_from": ["US", "FR", "DE"]},
     {"employee": "ann"}, {"employee": "ann@acme.test, bob@acme.test"},
     {"employee": "ann@acme.test\nBcc: x@y.z"},
@@ -177,8 +178,10 @@ THIRTY_ONE = ["AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR", "AS", 
     {"until": (UNTIL + timedelta(days=25)).isoformat()},     # past today + 31
     {"until": (UNTIL - timedelta(days=9)).isoformat()},      # before yesterday
     {"organisation": ""},
-], ids=["within", "within-two", "any-with-a-list", "no-list", "empty", "not-a-code", "lower-case", "unknown",
+], ids=["within", "within-two", "any-with-a-list", "no-list", "empty", "neither-listed-nor-the-entrys",
+        "lower-case", "unknown",
         "twice", "thirty-one", "stopped-from-none", "stopped-from-not-a-code", "stopped-from-twice",
+        "unknown-of-the-entry",
         "stopped-from-three", "not-an-address", "two-addresses", "a-header", "no-such-scope", "too-late",
         "too-early", "no-organisation"])
 def test_what_is_not_the_portals_word_is_refused(portal, acme, admin, change):
@@ -310,3 +313,14 @@ def test_it_is_in_the_openapi_description():
     assert "day_full" in answers["429"]["description"] and "portal" in answers["403"]["description"]
     assert spec["components"]["schemas"]["PortalAllowedOut"]["properties"]["status"]["enum"] == [
         "ok", "throttled"]
+
+
+def test_the_entrys_own_code_outside_the_names_table_is_taken(portal, acme, admin):
+    """FX3, N424: the sign-in was stopped from a code the names table does not hold; allowing it, and
+    more, is told."""
+    _, h = admin
+    make_user(acme, "org_admin", email="boss2@acme.test")
+    r = _tell(portal, h, acme, countries=["QZ", "JP"], stopped_from=["QZ"])
+    assert (r.status_code, r.json()) == (200, {"status": "ok"})
+    [(_, body)] = _alerts("boss2@acme.test")
+    assert "Allowed from: QZ and Japan (JP)\n" in body and "Stopped from: QZ\n" in body

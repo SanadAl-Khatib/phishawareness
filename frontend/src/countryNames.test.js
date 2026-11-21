@@ -13,6 +13,6 @@ test("every code and name is the backend's, and no other", () => {
   const source = readFileSync(join(process.cwd(), "..", "backend", "app", "countries", "names.py"), "utf8");
   const table = source.slice(source.indexOf("NAMES"), source.indexOf("}", source.indexOf("NAMES")));
   const backend = Object.fromEntries([...table.matchAll(/"([A-Z]{2})": "([^"]+)"/g)].map((m) => [m[1], m[2]]));
-  expect(Object.keys(backend)).toHaveLength(249);
+  expect(Object.keys(backend)).toHaveLength(250);
   expect(NAMES).toEqual(backend);
 });

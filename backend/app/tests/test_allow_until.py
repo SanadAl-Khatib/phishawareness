@@ -284,3 +284,18 @@ def test_an_entry_reviewed_already_keeps_its_review(org):
     assert r.status_code == 200
     assert _allow(org["boss"], entry, scope="these").status_code == 200
     assert _entry(entry) == ("boss2@northwind.test", "seen")
+
+
+def test_chosen_countries_may_carry_the_entrys_own_code_outside_the_names_table(org):
+    """FX3, N424: the network's code is one the names table does not hold (a later registries' file, or
+    the lookup service); the entry's own may be chosen - no other such code."""
+    lines = SAMPLE.read_text(encoding="ascii").replace("|US|ipv4|3.0.0.0|", "|QZ|ipv4|3.0.0.0|").splitlines()
+    countries.install(parse(lines))
+    amy = org["amy"]
+    entry = _blocked(amy)
+    refused = _allow(org["boss"], entry, scope="chosen", countries=["QY", "JP"])
+    assert refused.status_code == 422 and _allowances(amy) == []
+    r = _allow(org["boss"], entry, scope="chosen", countries=["QZ", "JP"])
+    assert r.status_code == 200, r.text
+    assert _allowances(amy)[0][:2] == ("listed", ["QZ", "JP"])
+    assert refused.json() == {"detail": "not a country code: QY"}
