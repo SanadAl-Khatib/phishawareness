@@ -465,6 +465,37 @@ def test_each_session_has_its_own_cap(people, tid, clock, monkeypatch):
     assert len(_events(amy)) == 3
 
 
+@pytest.mark.parametrize("mode, answer", [("block", REFUSED_401), ("alert", PAUSED)])
+def test_past_the_cap_a_request_takes_no_write_lock(people, tid, clock, monkeypatch, mode, answer):
+    """FX6 (the late python review's P3, N427): a network the cap left off the
+    record finds no row in the plain read, so the request reads the session's
+    count as well (sign_in_watch.past_the_cap) and takes no write lock: the
+    writer and the person's lock are not reached. The setting applies all the
+    same, and the cap's line is said once."""
+    amy = people["amy"]
+    browser = _signed_in(amy, clock)
+    _set(tid, mode)
+    said = []
+    monkeypatch.setattr(sign_in_watch.log, "warning", lambda msg, *a, **kw: said.append(msg % a))
+    monkeypatch.setattr(sign_in_watch, "_over_said", [None, 0])
+    cap = sign_in_watch.OUTSIDE_PER_SESSION_HOUR
+    _hourly_networks(browser, clock, 1, cap, answer)                    # the hour's cap, used up
+    assert len(_events(amy)) == cap and not [x for x in said if "networks outside" in x]
+    writers, locks = [], []
+    writer, lock = sign_in_watch.outside_country, sessions.lock_person
+    monkeypatch.setattr(sign_in_watch, "outside_country",
+                        lambda *a, **kw: (writers.append(kw["network"]), writer(*a, **kw))[1])
+    monkeypatch.setattr(sessions, "lock_person",
+                        lambda db, user_id: (locks.append(user_id), lock(db, user_id))[1])
+    away = _from(browser, "3.209.0.7")                                  # ONE more network, again and again
+    for _ in range(5):
+        clock[0] += timedelta(seconds=5)
+        assert _code(away.get(f"{A}/session")) == answer               # the setting applies all the same
+    assert writers == [] and locks == []                                # no side write, no write lock
+    assert len(_events(amy)) == cap
+    assert len([x for x in said if "networks outside" in x]) == 1       # the cap's line, once
+
+
 def test_the_writers_reads_are_bounded_index_searches(people, tid, clock):
     """No read of the writer scans a person's events beyond its window: each
     is an index search with a lower bound on the time (SQLite's plan)."""

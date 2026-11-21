@@ -403,6 +403,34 @@ def test_a_session_on_many_networks_outside_is_put_on_record_at_most_so_often_an
     assert len(_running()) == sign_in_watch.OUTSIDE_PER_SESSION_HOUR + 1
 
 
+def test_past_the_cap_a_request_takes_no_write_lock(people, clock, monkeypatch, caplog):
+    """FX6 (the late python review's P3, N427): a network the cap left off the
+    record finds no row in the plain read, so the request reads the session's
+    count as well (sign_in_watch.past_the_cap) and takes no write lock: the
+    writer and the employee's lock are not reached. The setting applies all
+    the same, and the cap's line is said once."""
+    browser = _signed_in()
+    c._set("block")
+    monkeypatch.setattr(sign_in_watch, "_over_said", [None, 0])
+    cap = sign_in_watch.OUTSIDE_PER_SESSION_HOUR
+    with caplog.at_level(logging.WARNING, logger="app.accounts.sign_in_watch"):
+        for i in range(cap):                                               # the hour's cap, used up
+            assert _said(_from(browser, f"3.201.{i}.10").get(SESSION)) == OUTSIDE_401
+        assert len(_running()) == cap
+        writers, locks = [], []
+        writer, lock = sign_in_watch.outside_country, sessions.lock_subject
+        monkeypatch.setattr(sign_in_watch, "outside_country",
+                            lambda *a, **kw: (writers.append(kw["network"]), writer(*a, **kw))[1])
+        monkeypatch.setattr(sessions, "lock_subject", lambda *a: (locks.append(a[1:]), lock(*a))[1])
+        away = _from(browser, "3.209.0.10")                                # ONE more network, again and again
+        for _ in range(5):
+            clock[0] += timedelta(seconds=5)
+            assert _said(away.get(SESSION)) == OUTSIDE_401                 # the setting applies all the same
+    assert writers == [] and locks == []                                   # no side write, no write lock
+    assert len(_running()) == cap
+    assert sum("no more of them are put on record" in rec.getMessage() for rec in caplog.records) == 1
+
+
 # --- the day trust (N188) -------------------------------------------------------------------------------
 def _trusted_session(clock, at=NOW):
     """Ann signed in from France under Block: her device is trusted until midnight in Paris."""

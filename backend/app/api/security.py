@@ -542,18 +542,21 @@ def _outside_on_record(request: Request, db: Session, row: m.AuthSession, accoun
                        network: str | None, outside) -> None:
     """The ONE writer (sign_in_watch.outside_country, running=True) puts the
     session's use of `network` on record - once per session, network and
-    kind (N303). First a plain read in the request's own session: when the
-    event is there already, nothing is written - no write lock for every
-    request. Else a short write of its own beside the request (base.side_write,
-    as networks.note_pause), waiting at most sessions.TOUCH_WAIT_MS; the
-    emails after ITS commit. A busy database: skipped and logged - the next
-    request tries again."""
+    kind (N303). First plain reads in the request's own session: when the
+    event is there already, or the session is past S4's cap
+    (sign_in_watch.past_the_cap - FX6, N427), nothing is written - no write
+    lock for every request. Else a short write of its own beside the request
+    (base.side_write, as networks.note_pause), waiting at most
+    sessions.TOUCH_WAIT_MS; the emails after ITS commit. A busy database:
+    skipped and logged - the next request tries again."""
     from sqlalchemy.exc import SQLAlchemyError
 
     from app.accounts import sign_in_watch
     from app.api import two_step
     from app.db import base
     if sign_in_watch.on_record(db, account.id, row.id, network, outside.kind):
+        return
+    if sign_in_watch.past_the_cap(db, account.id, row.id):     # its line is said; nothing to write
         return
     family = sessions.ua_family(request.headers.get("user-agent"))
 

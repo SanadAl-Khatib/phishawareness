@@ -348,3 +348,20 @@ def test_a_sign_ins_question_refused_unsent_is_asked_by_its_running_session(peop
         assert _keepalive(browser).status_code == 200
         _settle()
     assert provider.requests == [HOME_NET.split("/")[0]]
+
+
+
+def test_the_writer_keeps_the_cap_for_the_late_answer(people, tid, clock, provider, monkeypatch):
+    """S4 stays the writer's own (FX6, N427): the lookup's late answer comes to
+    it with no read before it - for a session past the cap it puts nothing on
+    record (and two requests at the cap's edge meet there too)."""
+    amy = people["amy"]
+    browser = _ticked(amy, tid, clock, "block")
+    monkeypatch.setattr(sign_in_watch, "_over_said", [None, 0])
+    cap = sign_in_watch.OUTSIDE_PER_SESSION_HOUR
+    running._hourly_networks(browser, clock, 1, cap)                     # the hour's cap, used up
+    assert len(_events(amy)) == cap
+    security.late_answer("US", user_id=amy["id"], app=m.SessionApp.console, session_id=_session(amy).id,
+                         judged=PARIS_NET, network=PARIS_NET, family="Firefox on Windows", device=None,
+                         trusted=None)
+    assert len(_events(amy)) == cap                                      # nothing past the cap

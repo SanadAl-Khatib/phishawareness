@@ -394,6 +394,19 @@ def _over(now: datetime) -> None:
                 "or mailed that hour%s", OUTSIDE_PER_SESSION_HOUR, more)
 
 
+def past_the_cap(db: Session, user_id: str, session_id: str) -> bool:
+    """S4 (N326) - the writer's check, and a running session's request's
+    before the writer (FX6 - the late python review's P3, N427): is the
+    session full (_session_full - a plain, bounded index read)? Then the
+    cap's line is said (_over) and nothing is to be written: a request from
+    a network the cap left off the record takes no write lock."""
+    now = _now()
+    if not _session_full(db, user_id, session_id, now):
+        return False
+    _over(now)
+    return True
+
+
 def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family: str | None,
                     network: str | None, outside: Outside, fold: _Fold | None = None,
                     running: bool = False) -> list[mailer.Mail]:
@@ -419,10 +432,9 @@ def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family:
     stopped = kind == BLOCKED_KIND
     if on_record(db, user.id, session_id, network, kind):
         return folded
+    if past_the_cap(db, user.id, session_id):
+        return folded                                         # S4: no row, no email - the refusal stands
     now = _now()
-    if _session_full(db, user.id, session_id, now):
-        _over(now)                                            # S4: no row, no email - the refusal stands
-        return folded
     if stopped and not running:
         _forget_unfinished(db, user.id, [session_id])        # a stopped sign-in is told now, not later
     detail = {"country": where.files, "outside": list(where.outside)}

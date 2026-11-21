@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 import app.db as dbm
 from app import models as m
 from app import security, sessions
+from app.accounts import sign_in_watch
 from app.countries import lookup
 from app.mail import mailer
 from app.main import app
@@ -244,3 +245,20 @@ def test_a_sign_ins_question_refused_unsent_is_asked_by_its_running_session(peop
         browser.get(SESSION)
         lk._settle()
     assert provider.requests == ["2.1.2.0"]                             # its own network, once
+
+
+
+def test_the_writer_keeps_the_cap_for_the_late_answer(people, provider, clock, monkeypatch):
+    """S4 stays the writer's own (FX6, N427): the lookup's late answer comes to
+    it with no read before it - for a session past the cap it puts nothing on
+    record (and two requests at the cap's edge meet there too)."""
+    browser = _signed_in()
+    lk._set("block")
+    monkeypatch.setattr(sign_in_watch, "_over_said", [None, 0])
+    cap = sign_in_watch.OUTSIDE_PER_SESSION_HOUR
+    for i in range(cap):                                                  # the hour's cap, used up
+        assert _said(_from(browser, f"3.201.{i}.10").get(SESSION)) == OUTSIDE_401
+    assert len(_running()) == cap
+    security.late_answer("US", user_id=c._id(ANN), session_id=s._session().id, judged=DE_NET, network=DE_NET,
+                         family="Firefox on Windows", device=None, trusted=None)
+    assert len(_running()) == cap                                         # nothing past the cap

@@ -721,16 +721,19 @@ def _outside_on_record(db: Session, row: m.PortalSession, user: m.PortalUser, ne
                        outside, family: str | None) -> None:
     """The ONE writer (sign_in_watch.outside_country, running=True) puts the
     session's use of `network` on record - once per session, network and
-    kind (N303). First a plain read in the request's own session: when the
-    event is there already, nothing is written - no write lock for every
-    request (the events' (user_id, kind, created_at) index finds the
-    employee's rows of that kind). Else a short write of its own beside the
-    request (db.side_write, as networks.note_pause), waiting at most
-    sessions.TOUCH_WAIT_MS; the emails after ITS commit. A busy database:
-    skipped and logged - the next request tries again."""
+    kind (N303). First plain reads in the request's own session: when the
+    event is there already, or the session is past S4's cap
+    (sign_in_watch.past_the_cap - FX6, N427), nothing is written - no write
+    lock for every request (the events' (user_id, kind, created_at) index
+    finds the employee's rows of those kinds). Else a short write of its own
+    beside the request (db.side_write, as networks.note_pause), waiting at
+    most sessions.TOUCH_WAIT_MS; the emails after ITS commit. A busy
+    database: skipped and logged - the next request tries again."""
     from app import two_step
     from app.accounts import sign_in_watch
     if sign_in_watch.on_record(db, user.id, row.id, network, outside.kind):
+        return
+    if sign_in_watch.past_the_cap(db, user.id, row.id):        # its line is said; nothing to write
         return
 
     def write(conn) -> list:
