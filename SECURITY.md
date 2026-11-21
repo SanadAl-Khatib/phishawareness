@@ -385,7 +385,11 @@ endpoints actively reject credential-shaped fields.
   and requests itself - an employee never waits for PhishAwareness; its
   administrators' sessions are checked too (their allowances are
   PhishAwareness's), its new events reach the administrators through
-  PhishAwareness (N12's two new kinds), and so does its daily summary.
+  PhishAwareness (N12's two new kinds), and so does its daily summary. A
+  wider allowance given on the portal is told through PhishAwareness first,
+  bounded as N12 is: at most 20 an organisation in 24 hours, the same one
+  once an hour, and only from a session the organisation's portal signed in
+  (its forwarding proved at `/verify`) - nothing is kept that was not told.
   *Switches:* `SIGN_IN_COUNTRIES=off` (backend) and `PORTAL_SIGN_IN_COUNTRIES=off`
   (portal) make every organisation Off on that install - the emergency switch;
   `DEV_LOOPBACK_COUNTRY` / `PORTAL_DEV_LOOPBACK_COUNTRY` give a loopback address

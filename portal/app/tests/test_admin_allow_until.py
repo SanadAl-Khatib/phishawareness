@@ -236,6 +236,20 @@ def test_phishawareness_not_told_keeps_nothing(fake_pa, people, scope):
     assert _notices(routes_admin.ALLOWED) == []
 
 
+@pytest.mark.parametrize("scope", ["chosen", "any"])
+def test_phishawareness_with_its_day_of_wider_allowances_full_keeps_nothing_and_says(fake_pa, people, scope):
+    """FX1 (N422 (b)): PhishAwareness tells at most so many wider allowances an organisation a day; past
+    that it does not tell this one, and an allowance nobody heard of is not kept (N374)."""
+    entry = _blocked()
+    boss = _admin(fake_pa)
+    fake_pa.allowed_refusal = pa.PAError("full", status=429, code=pa.DAY_FULL)
+    body = {"countries": ["US", "JP"]} if scope == "chosen" else {"code": "123456"}
+    r = _allow(boss, entry, scope=scope, **body)
+    assert (r.status_code, r.json()["detail"]) == (429, routes_admin.ALLOW_DAY_FULL)
+    assert _allowances() == [] and _entry(entry) == (None, None) and _records("sign_in_allowed") == []
+    assert _notices(routes_admin.ALLOWED) == []
+
+
 def test_a_session_phishawareness_has_ended_ends_here_and_keeps_nothing(fake_pa, people):
     entry = _blocked()
     boss = _admin(fake_pa)
@@ -405,5 +419,23 @@ def test_phishawareness_is_told_with_the_admins_own_session(monkeypatch):
         pa.portal_allowed("https://pa.test", "pas_token", True, **words)
     assert ended.value.code == "access_changed"
     for _ in range(2):                                         # an error status, no answer at all
+        with pytest.raises(pa.PAUnavailable):
+            pa.portal_allowed("https://pa.test", "pas_token", True, **words)
+
+
+def test_phishawareness_says_throttled_or_its_day_is_full(monkeypatch):
+    """FX1 (N422): `throttled` - its administrators were told of exactly this within the hour - is told,
+    and the portal keeps it; a 429 `day_full` is not told; a 429 without that code is no answer."""
+    answers = [_Answer(200, {"status": "throttled"}), _Answer(429, {"detail": "full", "code": "day_full"}),
+               _Answer(429, {"detail": "Too many attempts"}), _Answer(429)]
+    monkeypatch.setattr(pa.httpx, "post", lambda url, **kw: answers.pop(0))
+    words = {"organisation": "T1", "employee": ANN, "scope": "any", "countries": None,
+             "until": date(2026, 11, 19), "stopped_from": ["US"]}
+    assert pa.portal_allowed("https://pa.test", "pas_token", True, **words) is None
+    with pytest.raises(pa.PAError) as full:
+        pa.portal_allowed("https://pa.test", "pas_token", True, **words)
+    assert (full.value.status, full.value.code) == (429, pa.DAY_FULL)
+    assert not isinstance(full.value, pa.PAUnavailable)
+    for _ in range(2):
         with pytest.raises(pa.PAUnavailable):
             pa.portal_allowed("https://pa.test", "pas_token", True, **words)

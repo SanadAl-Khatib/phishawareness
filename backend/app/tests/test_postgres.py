@@ -594,6 +594,26 @@ def test_two_employee_alerts_at_once_send_one_on_postgres(monkeypatch, dev_mail)
     assert alerts_at_once(tid, monkeypatch) == ["sent", "throttled"]
 
 
+def test_two_tells_of_one_widening_at_once_tell_it_once_on_postgres(monkeypatch, dev_mail):
+    """Phase 7b, FX1 (N422): the portal's "Allow until" wider than its entry, told twice at the same moment
+    - the organisation's row FOR NO KEY UPDATE makes the second wait, then find the first's record:
+    throttled, one alert."""
+    from app.tests import test_portal_allowed as allowed
+    from app.tests.accounts import sent_mail
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Widenings at once")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    boss = make_user(tid, "org_admin", email="boss@widenings.test")
+    make_user(tid, "org_admin", email="boss2@widenings.test")
+    h = allowed._signed_in(TestClient(app), boss, tid)
+    assert allowed.widenings_at_once(tid, h, monkeypatch) == ["ok", "throttled"]
+    with base.SessionLocal() as db:
+        assert db.query(m.AuditLog).filter_by(tenant_id=tid, action="portal_sign_in_allowed").count() == 1
+    assert len([x for x in sent_mail("boss2@widenings.test") if x["subject"].startswith(allowed.ALERT)]) == 1
+
+
 def test_the_lookups_counts_and_answers_hold_when_many_race_on_postgres(monkeypatch):
     """Phase 7b, step 3b: on Postgres an UPDATE of a row that is not there yet
     locks nothing, so the day's first questions, its first refusals and a

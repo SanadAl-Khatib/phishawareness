@@ -671,6 +671,9 @@ ALLOW_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was allowed - it
                      "administrators of a wider choice. Try again in a moment.")
 ALLOW_UNAVAILABLE_CODE = ("PhishAwareness did not answer, so nothing was allowed. Try again in a moment with "
                           "a new code - the one you typed may have been used.")
+ALLOW_DAY_FULL = ("Nothing was allowed: in the last 24 hours your other administrators were told of as many "
+                  "wider allowances as PhishAwareness tells in a day. You can still allow \"These countries "
+                  "only\", or try again later.")
 ALLOW_BUSY = "The server is busy, so nothing was allowed. Try again in a moment."
 ALLOW_BUSY_CODE = ("The server is busy, so nothing was allowed. Try again in a moment with a new code - the "
                    "one you typed has been used.")
@@ -717,7 +720,9 @@ def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str,
     is told to the organisation's other administrators - PhishAwareness
     knows them, the portal does not (N83) - with this admin's own session,
     asked of the PhishAwareness this session came from, BEFORE anything is
-    kept here. The session ended there -> it ends here (401); not told ->
+    kept here. The session ended there -> it ends here (401); its day of
+    wider allowances full -> 429 ALLOW_DAY_FULL, nothing kept (FX1, N422 -
+    a widening told of exactly this within the hour is kept); not told ->
     503 `unavailable`, nothing kept."""
     base, token = row.pa_base_url, row.backend_token
     conn = pa.resolve_conn(db)
@@ -728,6 +733,11 @@ def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str,
     except pa.PASessionEnded as ended:
         raise admin_session_ended(db, row, ended.code, ended.where) from None
     except pa.PAError as exc:
+        if exc.code == pa.DAY_FULL:
+            log.warning("allow until: PhishAwareness told the organisation's administrators of as many wider "
+                        "allowances in the last 24 hours as it tells in a day - this one was not told, "
+                        "nothing was kept")
+            raise HTTPException(429, ALLOW_DAY_FULL) from None
         log.warning("allow until: PhishAwareness was not told of an allowance wider than its entry (%s) - "
                     "nothing was kept", pa.describe(exc))
         raise HTTPException(503, unavailable, headers={"Retry-After": "30"}) from None

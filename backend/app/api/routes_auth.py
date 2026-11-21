@@ -21,11 +21,13 @@ the portal re-checks it (/portal-session) and ends it (/portal-session/logout).
 from __future__ import annotations
 
 import secrets
+import uuid
 from datetime import datetime, timedelta
 from functools import partial
 from typing import NamedTuple, Optional
 
 from fastapi import APIRouter, Body, Depends, Form, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -45,6 +47,7 @@ from app.accounts.passwords import MAX_LENGTH, normalise
 from app.api import audit_context, security, two_step
 from app.api import schemas as s
 from app.api.csrf import verify_csrf
+from app.api.routes_portal import NOT_SENT, _mailed, _off_the_record
 from app.api.routes_review import ALLOW_DAYS
 from app.api.security import (
     CurrentUser,
@@ -80,10 +83,13 @@ from app.config import settings
 from app.countries import lookup, standing
 from app.db import models as m
 from app.db.base import get_db
+from app.logging_config import get_logger
 from app.mail import mailer, templates
+from app.tenancy import lock_roster
 from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+log = get_logger(__name__)
 
 _UNKNOWN_USER_HASH = hash_password(secrets.token_urlsafe(16))
 
@@ -967,7 +973,25 @@ def portal_step_up(body: s.PortalStepUpIn, user: CurrentUser = Depends(get_porta
     return {"status": "ok"}
 
 
-@router.post("/portal-session/outside", response_model=s.StepUpOut, responses=s.refusals(401, 503))
+NOT_THROUGH_THE_PORTAL = "This session was not signed in through the organisation's portal."
+_NOT_PROVED = {403: {"model": s.ErrorOut, "description": (
+    "The session was not signed in through the organisation's portal: /verify had no forwarding proved by "
+    "the organisation's portal service token, so the session has no network (FX1). Nothing is done.")}}
+
+
+def _through_the_portal(user: CurrentUser) -> None:
+    """A portal-admin session that no portal proved at /verify - no
+    forwarding with the organisation's portal service token, so it records
+    no network (N124) - cannot tell of a network or an allowance (FX1, N422
+    (c)): whoever holds an administrator's password and one code can call
+    /verify themselves, and the portal checks its administrators' requests
+    itself (N193), with the sessions it signed in."""
+    if user.session.ip_prefix is None:
+        raise HTTPException(403, NOT_THROUGH_THE_PORTAL)
+
+
+@router.post("/portal-session/outside", response_model=s.StepUpOut,
+             responses={**s.refusals(401, 503), **_NOT_PROVED})
 def portal_outside(body: s.PortalOutsideIn, user: CurrentUser = Depends(get_portal_admin),
                    db: Session = Depends(get_db)):
     """The portal tells what it saw (Phase 7b, N193, N192): its administrator's
@@ -982,7 +1006,9 @@ def portal_outside(body: s.PortalOutsideIn, user: CurrentUser = Depends(get_port
     record only. Where the network is comes from the portal's words, judged
     against the organisation's trusted countries as they are here now: Off
     (the super administrator's too), or nothing outside any more - nothing.
-    The session is NOT ended. Counts as the admin's activity."""
+    The session is NOT ended. Counts as the admin's activity. A session no
+    portal proved is refused (403, FX1)."""
+    _through_the_portal(user)
     account = db.get(m.User, user.id)
     notices = []
     with _short_wait(db):
@@ -1011,6 +1037,13 @@ PORTAL_WIDER_FACT = ("What to do", "if it should not be, remove it: on the porta
 NOT_THIS_ORGANISATION = "This account cannot give allowances for that organisation."
 BAD_LAST_DAY = "until: a day from today to 30 days on"
 _GIVERS = (m.UserRole.org_admin.value, m.UserRole.super_admin.value)
+# bounded as N12 is (FX1, N422): its record is the audit log
+WIDER_ACTION = "portal_sign_in_allowed"
+WIDER_EVERY = timedelta(hours=1)     # the same widening (giver, employee, countries, until) once an hour
+WIDER_A_DAY = 20                     # per organisation, a rolling day: a stolen session floods no admins
+DAY_FULL = "day_full"
+WIDER_DAY_FULL = (f"The organisation's administrators were told of {WIDER_A_DAY} wider allowances in the "
+                  "last 24 hours, the most in a day. This one was not told, so it must not be kept.")
 
 
 def _portal_others(db: Session, tenant_id: str, giver_id: str, employee: str) -> list[str]:
@@ -1028,7 +1061,37 @@ def _portal_others(db: Session, tenant_id: str, giver_id: str, employee: str) ->
     return [*admins, *supers]
 
 
-@router.post("/portal-session/allowed", response_model=s.StepUpOut, responses=s.refusals(401, 403, 404, 503))
+def _widened(db: Session, tenant_id: str, now: datetime) -> list:
+    """The organisation's wider allowances told in the last day (FX1, N422)
+    - (giver, detail, when), the newest first, at most WIDER_A_DAY: no more
+    are told in a day."""
+    a = m.AuditLog
+    return db.execute(select(a.actor, a.detail, a.created_at).where(
+        a.tenant_id == tenant_id, a.action == WIDER_ACTION, a.created_at > now - timedelta(days=1))
+        .order_by(a.created_at.desc()).limit(WIDER_A_DAY)).all()
+
+
+def _told_within_the_hour(told: list, giver: str, body: s.PortalAllowedIn, now: datetime) -> bool:
+    """Was THIS widening - the same giver, employee, countries and last day
+    - told within WIDER_EVERY (FX1, N422 (a))? The scope goes with the
+    countries: "any" has none, "listed" one at least (PortalAllowedIn)."""
+    same = (body.employee, sorted(body.countries or ()), body.until.isoformat())
+    for actor, detail, at in told:
+        d = detail or {}
+        if actor == giver and as_utc(at) > now - WIDER_EVERY and (
+                d.get("employee"), sorted(d.get("countries") or ()), d.get("until")) == same:
+            return True
+    return False
+
+
+@router.post("/portal-session/allowed", response_model=s.PortalAllowedOut, responses={
+    **s.refusals(401, 403, 404), **_NOT_PROVED,
+    429: {"model": s.ErrorOut, "description": (
+        f"`day_full`: the organisation's administrators were told of {WIDER_A_DAY} wider allowances in the "
+        "last 24 hours - this one is not told and not on the record, so the portal must not keep it.")},
+    503: {"model": s.ErrorOut, "description": (
+        "None of the administrators could be emailed (nothing on the record), or the database is busy: "
+        "not told - the portal keeps nothing.")}})
 def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_portal_admin),
                    db: Session = Depends(get_db)):
     """The portal tells of an "Allow until" its administrator - THIS
@@ -1041,8 +1104,15 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
     administrator cannot open an employee to more of the world quietly. An
     organisation administrator names their own organisation (403 otherwise),
     a super administrator the one the portal serves (404: no such); an
-    operator may not (403). On the record (`portal_sign_in_allowed`); the
-    emails after the commit. Counts as the admin's activity."""
+    operator may not (403); a session no portal proved may not (403). On
+    the record (`portal_sign_in_allowed`); the emails before the answer,
+    once the record is committed (N127): none could be sent - off the record
+    again, 503, and the portal keeps nothing. Bounded as N12 is (FX1, N422):
+    the same widening told within the hour is `throttled` - not told again,
+    the portal keeps it; past WIDER_A_DAY in the organisation's last 24
+    hours, 429 `day_full` - not told, the portal keeps nothing (N374: no
+    widening is kept that nobody heard of). Counts as the admin's activity."""
+    _through_the_portal(user)
     if user.role not in _GIVERS or (user.role == m.UserRole.org_admin.value
                                     and user.tenant_id != body.organisation):
         raise HTTPException(403, NOT_THIS_ORGANISATION)
@@ -1059,12 +1129,33 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
              ("Allowed from", where), ("Until", f"the end of {day}"),
              ("Stopped from", trusted_countries.names(body.stopped_from)), PORTAL_WIDER_FACT]
     mails = [templates.employee_alert(x, headline=PORTAL_WIDER, facts=facts) for x in to]
+    now = sessions._now()
+    record = m.AuditLog(id=str(uuid.uuid4()), tenant_id=tenant.id, actor=user.email, action=WIDER_ACTION,
+                        created_at=now, detail={
+                            "employee": body.employee, "scope": body.scope, "countries": body.countries,
+                            "until": body.until.isoformat(), "stopped_from": body.stopped_from,
+                            "admins": len(to)})
     with _short_wait(db):
-        db.add(m.AuditLog(tenant_id=tenant.id, actor=user.email, action="portal_sign_in_allowed", detail={
-            "employee": body.employee, "scope": body.scope, "countries": body.countries,
-            "until": body.until.isoformat(), "stopped_from": body.stopped_from, "admins": len(to)}))
-    db.commit()
-    two_step.notify(*mails)
+        lock_roster(db, tenant.id)           # one decision per organisation at a time, as N12's
+        told = _widened(db, tenant.id, now)
+        bound = ("throttled" if _told_within_the_hour(told, user.email, body, now)
+                 else DAY_FULL if len(told) >= WIDER_A_DAY else None)
+        if bound is None:
+            db.add(record)
+    if bound is not None:
+        db.rollback()                        # nothing written - and the lock let go
+        log.warning("portal wider allowance for organisation %s %s", tenant.id,
+                    "throttled: told within the hour" if bound == "throttled"
+                    else f"refused: {WIDER_A_DAY} told in the last 24 hours")
+        if bound == "throttled":
+            return {"status": "throttled"}
+        return JSONResponse(status_code=429, content={"detail": WIDER_DAY_FULL, "code": DAY_FULL})
+    db.commit()           # on the record first (nothing is mailed for what rolls back) - and the lock let go
+    if mails and not _mailed(mails, "portal wider allowance alert"):
+        _off_the_record(db, record.id, tenant.id, body.scope, what="portal wider allowance alert",
+                        then="the same widening within the hour is answered throttled, and the portal "
+                             "would keep it")
+        raise HTTPException(503, NOT_SENT)
     return {"status": "ok"}
 
 

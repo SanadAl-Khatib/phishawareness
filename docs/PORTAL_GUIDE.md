@@ -472,7 +472,10 @@ PhishAwareness.
   /api/portal/admin/activity/review/{id}/allow`). Nobody allows their own
   sign-in. An allowance wider than the entry is told to the organisation's
   other administrators through PhishAwareness FIRST - when it cannot be told,
-  nothing is allowed. Each entry shows where its network was ("Where: ...", the
+  nothing is allowed. PhishAwareness tells at most 20 wider allowances of an
+  organisation in 24 hours (past that, nothing is allowed - "These countries
+  only" still is); the same one again within the hour is not told twice and
+  is allowed. Each entry shows where its network was ("Where: ...", the
   lookup service's answer when it differs, with IPinfo's credit line "IP
   address data is powered by IPinfo" linked to https://ipinfo.io) and its
   active allowances, each with **Remove** (it asks first; `POST

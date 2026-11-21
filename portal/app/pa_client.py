@@ -368,6 +368,9 @@ def portal_outside(base_url: str, token: str, verify_tls=True, *, network: str, 
         raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
 
 
+DAY_FULL = "day_full"            # PhishAwareness's 429 code: its day of wider allowances is full (FX1)
+
+
 def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: str, employee: str,
                    scope: str, countries: list[str] | None, until: date, stopped_from: list[str]) -> None:
     """Tell PhishAwareness that its administrator gave an employee an "Allow
@@ -377,8 +380,12 @@ def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: 
     (the giver is that session's account there). PhishAwareness tells the
     organisation's other administrators - the portal does not know them
     (N83). `organisation`: the one this portal serves; `until`: the
-    organisation's last day of it. Raises PASessionEnded (the session there
-    has ended), PAUnavailable (not told). The token is never logged."""
+    organisation's last day of it. Told, or told of exactly this within the
+    hour (`throttled`): returns. Raises PASessionEnded (the session there
+    has ended), PAError with the code DAY_FULL (the organisation's
+    administrators were told of as many wider allowances in the last 24
+    hours as PhishAwareness tells in a day - FX1, N422: not told),
+    PAUnavailable (not told). The token is never logged."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/allowed"
     body = {"organisation": organisation, "employee": employee, "scope": scope, "countries": countries,
             "until": until.isoformat(), "stopped_from": list(stopped_from)}
@@ -395,6 +402,13 @@ def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: 
         ended = ended if isinstance(ended, dict) else {}
         raise PASessionEnded(ended.get("code") if isinstance(ended.get("code"), str) else "signed_out",
                              ended.get("where") if isinstance(ended.get("where"), dict) else None)
+    if r.status_code == 429:
+        try:
+            said = r.json()
+        except ValueError:
+            said = None
+        if isinstance(said, dict) and said.get("code") == DAY_FULL:
+            raise PAError("PhishAwareness tells no more wider allowances today", status=429, code=DAY_FULL)
     if r.status_code != 200:
         raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
 

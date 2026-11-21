@@ -18,9 +18,11 @@ import pytest
 
 import app.db.base as base
 from app.accounts import sign_in_watch
+from app.api import routes_auth
 from app.db import models as m
 from app.mail import mailer
 from app.main import app
+from app.tests import test_portal_allowed as allowed
 from app.tests import test_portal_countries as tp
 from app.tests import test_portal_step_up as step_up
 from app.tests.accounts import make_user, sent_mail
@@ -33,8 +35,10 @@ NOTICE = "PhishAwareness security notice: "
 
 @pytest.fixture
 def admin(portal, acme, dev_mail):
-    """An org admin of Acme signed in to the portal: (the admin, the Bearer header); Acme trusts FR and DE."""
-    return step_up._admin_session(portal, acme)
+    """An org admin of Acme signed in to the portal, through the portal (its forwarding proved - FX1):
+    (the admin, the Bearer header); Acme trusts FR and DE."""
+    user = make_user(acme, "org_admin")
+    return user, allowed._signed_in(portal, user, acme)
 
 
 def _tell(portal, h, network=US_NET, country="US", second=None, browser="Firefox on Windows"):
@@ -131,10 +135,17 @@ def test_nothing_when_nothing_is_outside_here(portal, acme, admin, how):
 def test_the_super_administrator_is_never_put_on_record(portal, acme, dev_mail):
     tp._trusts(acme)
     boss = make_user(None, "super_admin")
-    r = portal.post(step_up.VERIFY, data={"username": boss["email"], "password": boss["password"],
-                                          "code": step_up.code_for(boss["totp_secret"])})
-    h = {"Authorization": f"Bearer {r.json()['session_token']}"}
-    assert _tell(portal, h).status_code == 200 and _events(boss) == []
+    assert _tell(portal, allowed._signed_in(portal, boss, acme)).status_code == 200 and _events(boss) == []
+
+
+def test_a_session_no_portal_proved_may_not_say_it(portal, acme, dev_mail):
+    """Anyone with an administrator's password and one code may call /verify themselves: that session has
+    no network (N124), and it tells of no network (FX1)."""
+    tp._trusts(acme)
+    user = make_user(acme, "org_admin")
+    r = _tell(portal, allowed._signed_in(portal, user, acme, proved=False))
+    assert (r.status_code, r.json().get("detail")) == (403, routes_auth.NOT_THROUGH_THE_PORTAL)
+    assert _events(user) == [] and _subjects(user["email"]) == []
 
 
 @pytest.mark.parametrize("token", [None, "pas_not-a-session-token"])
@@ -173,3 +184,5 @@ def test_it_is_in_the_openapi_description():
     assert "/api/v1/auth/portal-session/outside" in spec["paths"]
     assert set(spec["components"]["schemas"]["PortalOutsideIn"]["properties"]) == {"network", "browser",
                                                                                   "country", "second"}
+    assert "portal" in spec["paths"]["/api/v1/auth/portal-session/outside"]["post"]["responses"]["403"][
+        "description"]

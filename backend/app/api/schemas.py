@@ -914,6 +914,16 @@ class StepUpOut(BaseModel):
     status: Literal["ok"]
 
 
+class PortalAllowedOut(BaseModel):
+    """`ok`: the organisation's other administrators were emailed (or there
+    is none to tell). `throttled`: they were told of this same widening -
+    the same giver, employee, countries (none: all countries) and last day
+    - within the hour, so it is not told again (Phase 7b, FX1, N422).
+    Either way the portal may keep the allowance: its administrators heard
+    of it."""
+    status: Literal["ok", "throttled"]
+
+
 class TwoStepSetUp(ProfileOut):
     """Two-step sign-in is set up and the person is signed in. The recovery
     codes are shown this once - the server keeps only their hashes."""
