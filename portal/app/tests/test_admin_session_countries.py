@@ -50,6 +50,8 @@ CONFIRM = "/api/portal/admin/auth/session/confirm"
 LOGOUT = "/api/portal/admin/auth/logout"
 OUTSIDE_401, PAUSED_401, REFUSED = s.OUTSIDE_401, s.PAUSED_401, s.REFUSED
 _said = s._said
+# the allowances end on fixed days (ANY: 8 days after NOW), so a test that judges one takes `clock` - on the
+# real clock they ran out on 20 Nov 2026 (FX52)
 ANY = {"scope": "any", "countries": None, "until": "2026-11-20T10:00:00+00:00"}
 
 
@@ -147,7 +149,7 @@ def test_the_sign_out_is_never_refused(fake_pa, table):
 # --- the admin's allowances are PhishAwareness's ---------------------------------------------------------
 @pytest.mark.parametrize("allowance", [ANY, {"scope": "listed", "countries": ["US", "JP"],
                                               "until": "2026-11-20T10:00:00+00:00"}])
-def test_an_allowance_in_the_checks_answer_lifts_block(fake_pa, table, allowance):
+def test_an_allowance_in_the_checks_answer_lifts_block(fake_pa, table, clock, allowance):
     browser = _signed_in(fake_pa)
     _allow(fake_pa, allowance)
     c._set("block")
@@ -159,7 +161,7 @@ def test_an_allowance_in_the_checks_answer_lifts_block(fake_pa, table, allowance
 @pytest.mark.parametrize("allowance", [
     {"scope": "listed", "countries": ["JP"], "until": "2026-11-20T10:00:00Z"},
     {**ANY, "until": "2026-11-12T09:59:00+00:00"}])                                         # ran out
-def test_an_allowance_that_does_not_cover_it_lifts_nothing(fake_pa, table, allowance):
+def test_an_allowance_that_does_not_cover_it_lifts_nothing(fake_pa, table, clock, allowance):
     browser = _signed_in(fake_pa)
     _allow(fake_pa, allowance)
     c._set("block")
