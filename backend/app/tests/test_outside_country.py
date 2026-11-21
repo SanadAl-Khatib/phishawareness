@@ -370,6 +370,44 @@ def test_the_administrators_throttle_has_its_own_mark(org, clock):
     assert "admins" not in _events(org["amy"])[1][3]
 
 
+def _refusing(monkeypatch, *refused):
+    """The mail server refuses the messages to `refused` (the outermost I/O); the others go."""
+    real = mailer.send
+
+    def send(mail):
+        if mail.to in refused:
+            raise mailer.MailDeliveryError("the mail server did not accept the message")
+        return real(mail)
+    monkeypatch.setattr(mailer, "send", send)
+    return real
+
+
+@pytest.mark.parametrize("mode, later", [("alert", timedelta(hours=2)), ("block", timedelta(minutes=5))])
+def test_administrators_none_reached_count_as_not_told(org, clock, monkeypatch, mode, later):
+    """FX15 (the silent-failure review's F1, N432): N127 for the administrators - the mail server refused
+    EVERY administrator's alert, so the event's mark is taken back and the same country is told to them
+    again (the throttle - a day under Alert, an hour under Block - would have kept it from them)."""
+    real = _refusing(monkeypatch, "boss@northwind.test", "boss2@northwind.test")
+    _write(org["amy"], _session(org["amy"]), mode=mode)
+    assert "admins" not in _events(org["amy"])[0][3]
+    monkeypatch.setattr(mailer, "send", real)                                  # the mail server is back
+    clock[0] += later
+    notices = _write(org["amy"], _session(org["amy"]), mode=mode)
+    assert sorted(n.to for n in notices if n.to != "amy@northwind.test") == ["boss2@northwind.test",
+                                                                              "boss@northwind.test"]
+    assert len(_sent("boss@northwind.test")) == 1 and _events(org["amy"])[1][3]["admins"] is True
+
+
+def test_one_administrator_reached_counts_as_told(org, clock, monkeypatch):
+    """N127's rule for the administrators: one of them reached is the administrators told."""
+    real = _refusing(monkeypatch, "boss2@northwind.test")
+    _write(org["amy"], _session(org["amy"]))
+    assert _events(org["amy"])[0][3]["admins"] is True
+    monkeypatch.setattr(mailer, "send", real)
+    clock[0] += timedelta(hours=2)
+    assert _write(org["amy"], _session(org["amy"])) == []                     # throttled for the day: told
+
+
 def _status(users, status):
     with base.SessionLocal() as s:
         for user in users:

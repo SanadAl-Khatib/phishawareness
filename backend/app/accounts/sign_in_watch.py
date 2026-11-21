@@ -437,8 +437,42 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
         notices.append(replace(notice, not_sent=partial(_untold, *told)))
         folded = []
     about = [("Account", user.email), *facts, *([BLOCKED_ADMIN_FACT] if stopped else [])]
-    return [*notices, *folded, *(templates.admin_alert(to, headline=admin_headline, facts=about)
-                                 for to in admins)]
+    refused = _AllRefused(row.id, len(admins))          # N127 for the administrators too (FX15, N432)
+    return [*notices, *folded, *(replace(templates.admin_alert(to, headline=admin_headline, facts=about),
+                                         not_sent=refused.one) for to in admins)]
+
+
+class _AllRefused:
+    """The administrators' alerts of one event (FX15 - the silent-failure
+    review's F1, N432): N127's rule for them - one administrator reached
+    counts as told; once EVERY alert was refused (the mailer found out -
+    Mail.not_sent), the event's `admins` mark is taken back, so the next
+    such event tells them (the throttle reads the mark)."""
+
+    def __init__(self, event_id: str, alerts: int):
+        self._event_id, self._left = event_id, alerts
+        self._lock = threading.Lock()            # the mailer's thread, or a caller's when the queue is full
+
+    def one(self) -> None:
+        with self._lock:
+            self._left -= 1
+            last = self._left == 0
+        if last:
+            _admins_untold(self._event_id)
+
+
+def _admins_untold(event_id: str) -> None:
+    """None of the administrators' alerts of the event `event_id` was
+    delivered: its `admins` mark is taken back, in a short write of its own
+    (FX15, N432). Should that write fail, the mailer logs it - this line has
+    named the event already."""
+    log.warning("sign-in event %s: none of its administrators' alerts was delivered - they count as not told",
+                event_id)
+    with base.SessionLocal() as db:
+        row = db.get(m.SignInEvent, event_id)
+        if row is not None and (row.detail or {}).get("admins"):
+            row.detail = {key: value for key, value in row.detail.items() if key != "admins"}
+            db.commit()
 
 
 COUNTRY_KINDS = frozenset({K.outside_country, K.blocked_country})
