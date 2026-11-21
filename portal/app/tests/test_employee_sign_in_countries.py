@@ -340,8 +340,14 @@ def test_a_blocked_recovery_code_is_used_up_and_told(people):
     _set("block")
     [code, *_] = recovery_codes_for(_id(ANN))
     assert _code_step(US_IP, code=code)[2].status_code == 403
-    assert _headlines() == sorted([BLOCKED, "A recovery code was used to sign in to your account"])
-    assert "Recovery codes left: 9" in _body("A recovery code was used to sign in to your account")
+    stopped = "A recovery code was used up on a sign-in that was stopped"     # FX17 (F4, N434)
+    assert _headlines() == sorted([BLOCKED, stopped])
+    spent = _body(stopped)
+    assert "Recovery codes left: 9" in spent
+    assert BLOCKED_IF_YOU in spent and "there is nothing to do" not in spent
+    with dbm.SessionLocal() as db:
+        [row] = db.query(m.PortalAuditLog).filter_by(action="recovery_code_used").all()
+        assert row.detail == {"left": 9, "stopped": True}
     _set("off")
     assert _code_step(FR_IP, code=code)[2].status_code == 401
 

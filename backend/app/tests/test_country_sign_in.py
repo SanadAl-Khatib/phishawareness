@@ -340,11 +340,16 @@ def test_a_blocked_recovery_code_is_used_up_and_told(org):
     with base.SessionLocal() as s:
         assert mfa.recovery_codes_left(s, org["amy"]["id"]) == 9
     mails = _mail("amy@northwind.test")
-    assert sorted(x["subject"] for x in mails) == sorted([
+    assert sorted(x["subject"] for x in mails) == sorted([      # FX17 (F4, N434): words of its own
         "PhishAwareness security notice: " + sign_in_watch.BLOCKED,
-        "PhishAwareness security notice: A recovery code was used to sign in to your account"])
-    spent = [x["body"] for x in mails if x["subject"].endswith("to your account")][0]
-    assert "Signed in to: the console\nBrowser: Firefox on Windows\nNetwork: 3[.]200[.]1[.]0/24\n" in spent
+        "PhishAwareness security notice: A recovery code was used up on a sign-in that was stopped"])
+    spent = [x["body"] for x in mails if x["subject"].endswith("on a sign-in that was stopped")][0]
+    assert ("Tried to sign in to: the console\nBrowser: Firefox on Windows\nNetwork: 3[.]200[.]1[.]0/24\n"
+            "Recovery codes left: 9\n") in spent
+    assert sign_in_watch.BLOCKED_IF_YOU in spent and "there is nothing to do" not in spent
+    with base.SessionLocal() as s:
+        [row] = s.query(m.AuditLog).filter_by(action="recovery_code_used").all()
+        assert row.detail == {"app": "console", "left": 9, "stopped": True}
 
 
 @pytest.mark.parametrize("password_from, code_from, status", [(FR, US, 403), (US, FR, 200)])

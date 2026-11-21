@@ -224,11 +224,15 @@ def test_a_blocked_recovery_code_is_used_up_and_told(org):
     codes = recovery_codes_for(amy)
     assert _verify(amy, forwarded=US, code=codes[0]).status_code == 403
     assert _verify(amy, forwarded=FR, code=codes[0]).status_code == 401      # used up
-    spent = [x["body"] for x in _mail("amy@northwind.test")
-             if x["subject"].endswith("A recovery code was used to sign in to your account")]
+    spent = [x["body"] for x in _mail("amy@northwind.test")      # FX17 (F4, N434): words of its own
+             if x["subject"].endswith("A recovery code was used up on a sign-in that was stopped")]
     assert len(spent) == 1
-    assert ("Signed in to: the portal's admin pages\nBrowser: Firefox on Windows\n"
+    assert ("Tried to sign in to: the portal's admin pages\nBrowser: Firefox on Windows\n"
             "Network: 3[.]200[.]1[.]0/24\n") in spent[0]
+    assert sign_in_watch.BLOCKED_IF_YOU in spent[0] and "there is nothing to do" not in spent[0]
+    with base.SessionLocal() as s:
+        [row] = s.query(m.AuditLog).filter_by(action="recovery_code_used").all()
+        assert row.detail == {"app": "portal_admin", "left": 9, "stopped": True}
 
 
 # --- every blocked sign-in is on record (step 4 review, item 0 of step 5) ---------------------------------

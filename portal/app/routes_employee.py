@@ -426,10 +426,11 @@ def _recovery_code_spent(db: Session, request: Request, user: m.PortalUser, row:
     record, and - once the caller has committed - a notice to the employee,
     with the browser and network that typed it."""
     left = mfa.recovery_codes_left(db, user.id)
-    two_step.record(db, user, "recovery_code_used", ip=client_ip(request), session_id=row.id, left=left)
+    two_step.record(db, user, "recovery_code_used", ip=client_ip(request), session_id=row.id, left=left,
+                    stopped=True)
     return two_step.recovery_code_notice(user, left,
                                          family=sessions.ua_family(request.headers.get("user-agent")),
-                                         network=sessions.ip_prefix(client_ip(request)))
+                                         network=sessions.ip_prefix(client_ip(request)), stopped=True)
 
 
 def _signed_in(db: Session, user: m.PortalUser, session: m.PortalSession,

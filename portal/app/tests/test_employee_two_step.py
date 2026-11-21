@@ -172,9 +172,11 @@ def test_a_recovery_code_signs_in_once_and_tells_the_employee(client, fake_pa):
     assert done.status_code == 200, done.text
     assert done.json()["recovery_codes_left"] == 9
     [row] = _audit("recovery_code_used")
-    assert row.subject_email == ANN and row.detail["left"] == 9
+    assert row.subject_email == ANN and row.detail == {"left": 9}
     [mail] = [x for x in _mail() if x["to"] == ANN]
     assert "recovery code" in mail["subject"].lower() and "http" not in mail["body"]
+    assert mail["subject"].endswith(": A recovery code was used to sign in to your account")   # not FX17's
+    assert "If this was you, there is nothing to do." in mail["body"]
     r = password_step(client, ANN)
     again = client.post(CODE, json={"code": codes[0]}, headers=step_headers(r))
     assert (again.status_code, again.json()["code"]) == (401, "wrong_code")

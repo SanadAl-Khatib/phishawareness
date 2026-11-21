@@ -438,21 +438,29 @@ def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,
     return notices, watched.device
 
 
+RECOVERY_CODE_USED = "A recovery code was used to sign in to your account"
+RECOVERY_CODE_STOPPED = "A recovery code was used up on a sign-in that was stopped"     # FX17, N434
+
+
 def _recovery_code_used(db: Session, user: m.User, app: str, *, family: str | None,
-                        network: str | None) -> mailer.Mail:
+                        network: str | None, stopped: bool = False) -> mailer.Mail:
     """A recovery code signed `user` in - or was spent on a sign-in Block
-    stopped (N284): on the record, and - once the caller has committed - a
-    notice to the account (no link; decision "Email")."""
+    stopped (`stopped`, N284): on the record, and - once the caller has
+    committed - a notice to the account (no link; decision "Email"). A
+    stopped sign-in has words of its own - no "signed in", the Block email's
+    "if this was you" - and `stopped` in the record's detail (FX17, the
+    silent-failure review's F4, N434)."""
     left = mfa.recovery_codes_left(db, user.id)
     db.add(m.AuditLog(tenant_id=user.tenant_id, actor=user.email, action="recovery_code_used",
-                      detail={"app": app, "left": left}))
+                      detail={"app": app, "left": left, **({"stopped": True} if stopped else {})}))
     return templates.security_notice(
-        user.email, headline="A recovery code was used to sign in to your account",
-        facts=[("Signed in to", "the portal's admin pages" if app == "portal_admin"
-                else "the console"),
+        user.email, headline=RECOVERY_CODE_STOPPED if stopped else RECOVERY_CODE_USED,
+        facts=[("Tried to sign in to" if stopped else "Signed in to",
+                "the portal's admin pages" if app == "portal_admin" else "the console"),
                ("Browser", family or "unknown"),
                ("Network", network or "unknown"),
-               ("Recovery codes left", str(left))])
+               ("Recovery codes left", str(left))],
+        if_you=sign_in_watch.BLOCKED_IF_YOU if stopped else templates.IF_YOU)
 
 
 @router.post("/login/code", response_model=s.SignedInOut, responses=s.STEP_REFUSALS)
@@ -478,7 +486,7 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
                 if how == mfa.BY_RECOVERY_CODE:      # ... and a recovery code is told as spent
                     refusal.notices += (_recovery_code_used(
                         db, user, "console", family=sessions.ua_family(request.headers.get("user-agent")),
-                        network=sessions.ip_prefix(client_ip(request))),)
+                        network=sessions.ip_prefix(client_ip(request)), stopped=True),)
             else:
                 token, session = _promote(db, request, row)
                 notices, device = _signed_in(db, user, session, "console", how, device_value(request),
@@ -925,7 +933,8 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
                 refusal, notices = countries.refusal, list(countries.refusal.notices)
                 if how == mfa.BY_RECOVERY_CODE:
                     notices.append(_recovery_code_used(db, user, "portal_admin",
-                                                       family=sessions.ua_family(ua), network=network))
+                                                       family=sessions.ua_family(ua), network=network,
+                                                       stopped=True))
             else:
                 # unproved: the caller is the portal server - its network is no admin's (review S2, N124)
                 token, session = sessions.issue(db, user.id, m.SessionApp.portal_admin, ip=ip, ua=ua,

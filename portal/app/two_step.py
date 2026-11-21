@@ -132,13 +132,21 @@ def notify(*mails: mailer.Mail | None) -> None:
             log.exception("security notice (%s) not queued: %s", mail.subject, exc)
 
 
+RECOVERY_CODE_USED = "A recovery code was used to sign in to your account"
+RECOVERY_CODE_STOPPED = "A recovery code was used up on a sign-in that was stopped"     # FX17, N434
+
+
 def recovery_code_notice(user: m.PortalUser, left: int, *, family: str | None,
-                         network: str | None) -> mailer.Mail:
+                         network: str | None, stopped: bool = False) -> mailer.Mail:
     """A recovery code signed `user` in - or was spent on a sign-in Block
-    stopped (Phase 7b, N284): no link (the portal's notices never carry one).
-    `family` and `network`: the browser and network that typed it."""
+    stopped (`stopped` - Phase 7b, N284): no link (the portal's notices never
+    carry one). `family` and `network`: the browser and network that typed
+    it. A stopped sign-in has words of its own - no "signed in", the Block
+    email's "if this was you" (FX17, the silent-failure review's F4, N434)."""
+    from app.accounts.sign_in_watch import BLOCKED_IF_YOU
     return templates.security_notice(
-        user.email, headline="A recovery code was used to sign in to your account",
+        user.email, headline=RECOVERY_CODE_STOPPED if stopped else RECOVERY_CODE_USED,
         facts=[("Browser", family or "unknown"),
                ("Network", network or "unknown"),
-               ("Recovery codes left", str(left))])
+               ("Recovery codes left", str(left))],
+        if_you=BLOCKED_IF_YOU if stopped else templates.IF_YOU)
