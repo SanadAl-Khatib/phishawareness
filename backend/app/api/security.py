@@ -574,21 +574,52 @@ def _outside_on_record(request: Request, db: Session, row: m.AuthSession, accoun
 
 # --- the lookup service for a running session (Phase 7b, N207) ------------------------------------------
 ASKED_MAX = 4096         # (session, network) pairs a request asked about, kept in this process at most
-_asked: dict[tuple[str, str], None] = {}          # oldest first
+_asked: dict[tuple[str, str], datetime | None] = {}    # oldest first; a time: refused unsent then (FX16)
 _asked_lock = threading.Lock()
 
 
-def _first_time(session_id: str, network: str) -> bool:
+def _first_time(session_id: str, network: str, now: datetime) -> bool:
     """True the first time a request of `session_id` asks about `network` in
-    this process - a small memo; past ASKED_MAX the oldest pair is forgotten."""
+    this process - and again once a question the lookup refused unsent has
+    waited its time (_again: FX16); a small memo; past ASKED_MAX the oldest
+    pair is forgotten."""
     key = (session_id, network)
     with _asked_lock:
         if key in _asked:
-            return False
+            refused = _asked.pop(key)
+            if refused is None or not _again(refused, now):
+                _asked[key] = refused
+                return False
         while len(_asked) >= ASKED_MAX:
             del _asked[next(iter(_asked))]
         _asked[key] = None
         return True
+
+
+def refused_unsent(session_id: str, network: str, now: datetime) -> None:
+    """The lookup sent no question about `network` for this session - the
+    breaker, the cap, too many waiting, the account's quota (the
+    silent-failure review's F3, N433): kept with its time, so a later
+    request asks again (_again) - for a sign-in's question, about the
+    session's own network too."""
+    key = (session_id, network)
+    with _asked_lock:
+        _asked.pop(key, None)
+        while len(_asked) >= ASKED_MAX:
+            del _asked[next(iter(_asked))]
+        _asked[key] = now
+
+
+def _refused_unsent(session_id: str, network: str) -> bool:
+    with _asked_lock:
+        return _asked.get((session_id, network)) is not None
+
+
+def _again(refused: datetime, now: datetime) -> bool:
+    """A question refused unsent is asked again after BREAKER_FOR - or once
+    the UTC day has changed, as the caps' day does."""
+    from app.countries import lookup
+    return now - refused >= lookup.BREAKER_FOR or now.date() != refused.date()
 
 
 def ask_for_session(row: m.AuthSession, user_id: str, network: str | None, where, *, family: str | None,
@@ -602,15 +633,21 @@ def ask_for_session(row: m.AuthSession, user_id: str, network: str | None, where
     never a question or a callback per request. The code to go on that gave a
     day trust asks with a callback of its own (`device`, `trusted`) that
     clears that trust when the answer puts the network outside - once: the
-    network is known from then on."""
-    if network == row.ip_prefix or not where.ask or where.second is not None:
+    network is known from then on. A question the lookup refused unsent is
+    asked again once it has waited (refused_unsent, FX16) - the session's own
+    network too, when its sign-in's question was refused so."""
+    if not where.ask or where.second is not None:
         return
-    if trusted is None and not _first_time(row.id, network):
+    if network == row.ip_prefix and not _refused_unsent(row.id, network):
         return
     from app.countries import lookup
-    lookup.ask(network, partial(late_answer, user_id=user_id, app=m.SessionApp(row.app), session_id=row.id,
-                                judged=network, network=network, family=family, device=device,
-                                trusted=trusted), account=user_id)
+    now = lookup._now()
+    if trusted is None and not _first_time(row.id, network, now):
+        return
+    if not lookup.ask(network, partial(late_answer, user_id=user_id, app=m.SessionApp(row.app),
+                                       session_id=row.id, judged=network, network=network, family=family,
+                                       device=device, trusted=trusted), account=user_id):
+        refused_unsent(row.id, network, now)
 
 
 def late_answer(answer, *, user_id: str, app: m.SessionApp, session_id: str, judged: str,

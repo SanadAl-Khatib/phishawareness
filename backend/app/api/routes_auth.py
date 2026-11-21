@@ -395,10 +395,11 @@ def _ask_late(countries: _Countries, user: m.User, session: m.AuthSession, devic
     running session - once the sign-in is committed."""
     if countries.late is None:
         return
-    lookup.ask(countries.late, partial(
-        security.late_answer, user_id=user.id, app=m.SessionApp(session.app), session_id=session.id,
-        judged=countries.late, network=session.ip_prefix, family=session.ua_family, device=device,
-        trusted=countries.trust_until, sign_in=True), account=user.id)
+    if not lookup.ask(countries.late, partial(
+            security.late_answer, user_id=user.id, app=m.SessionApp(session.app), session_id=session.id,
+            judged=countries.late, network=session.ip_prefix, family=session.ua_family, device=device,
+            trusted=countries.trust_until, sign_in=True), account=user.id):
+        security.refused_unsent(session.id, countries.late, lookup._now())   # its running session asks: FX16
 
 
 def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,

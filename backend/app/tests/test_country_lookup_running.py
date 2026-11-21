@@ -21,6 +21,7 @@ mail transport are replaced besides. The country data is the made-up sample (2.x
 from __future__ import annotations
 
 import threading
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -285,3 +286,65 @@ def test_the_late_answer_and_a_real_refused_request_write_one_event(people, tid,
     for _ in range(3):
         said, written = late_answer_and_a_refused_request_at_once(people["amy"]["id"])
         assert said == ["callback", "outside_country"] and written == 1
+
+
+# --- FX16 (the silent-failure review's F3, N433): a question the lookup refused unsent ---------------------
+def _lookup_clock(monkeypatch, at):
+    t = [at]
+    monkeypatch.setattr(lookup, "_now", lambda: t[0])
+    return t
+
+
+def _asks(monkeypatch):
+    """The networks each lookup.ask was given, as it is called (a refused question's callback comes in a
+    worker's thread, later)."""
+    asks, real = [], lookup.ask
+    monkeypatch.setattr(lookup, "ask", lambda net, *a, **kw: asks.append(net) or real(net, *a, **kw))
+    return asks
+
+
+@pytest.mark.parametrize("why", ["breaker", "account"])
+def test_a_question_refused_unsent_is_asked_again_once_it_has_waited(people, tid, clock, provider, late,
+                                                                     monkeypatch, why):
+    """Refused unsent: the breaker - asked again after BREAKER_FOR; the account's quota (and the cap) -
+    once the UTC day has changed, here 2 minutes later at midnight. Not again before."""
+    amy = people["amy"]
+    browser = _ticked(amy, tid, clock, "alert")
+    at = (10, 0) if why == "breaker" else (23, 58)
+    t = _lookup_clock(monkeypatch, datetime(2026, 11, 12, *at, tzinfo=timezone.utc))
+    if why == "breaker":
+        monkeypatch.setattr(lookup, "_open_until", t[0] + lookup.BREAKER_FOR)
+    else:
+        monkeypatch.setattr(lookup, "ACCOUNT_DAILY_MAX", 1)
+        _from(browser, BERLIN).get(f"{A}/session")                       # her account's one question today
+        _settle()
+    asked, asks = list(provider.requests), _asks(monkeypatch)
+    away = _from(browser, PARIS)
+    for _ in range(3):
+        away.get(f"{A}/session")
+        _settle()
+    assert provider.requests == asked and asks == [PARIS_NET]            # refused once, not asked again yet
+    t[0] += lookup.BREAKER_FOR if why == "breaker" else timedelta(minutes=2)
+    for _ in range(2):
+        away.get(f"{A}/session")
+        _settle()
+    assert provider.requests == [*asked, PARIS_FIRST] and asks == [PARIS_NET] * 2       # asked again - once
+
+
+def test_a_sign_ins_question_refused_unsent_is_asked_by_its_running_session(people, tid, clock, provider,
+                                                                            late, monkeypatch):
+    """The sign-in went on by the files and its question was refused unsent (the breaker): once that has
+    waited, the running session asks about its own network - once."""
+    amy = people["amy"]
+    t = _lookup_clock(monkeypatch, datetime(2026, 11, 12, 10, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(lookup, "_open_until", t[0] + lookup.BREAKER_FOR)
+    _set(tid, "alert", second_source=True)
+    browser = _signed_in(amy, clock)
+    assert _keepalive(browser).status_code == 200
+    _settle()
+    assert provider.requests == []                                       # the breaker still open
+    t[0] += lookup.BREAKER_FOR
+    for _ in range(2):
+        assert _keepalive(browser).status_code == 200
+        _settle()
+    assert provider.requests == [HOME_NET.split("/")[0]]

@@ -749,21 +749,52 @@ def _outside_on_record(db: Session, row: m.PortalSession, user: m.PortalUser, ne
 
 # --- the lookup service for a running session (Phase 7b, N207) ------------------------------------------
 ASKED_MAX = 4096         # (session, network) pairs a request asked about, kept in this process at most
-_asked: dict[tuple[str, str], None] = {}          # oldest first
+_asked: dict[tuple[str, str], datetime | None] = {}    # oldest first; a time: refused unsent then (FX16)
 _asked_lock = threading.Lock()
 
 
-def _first_time(session_id: str, network: str) -> bool:
+def _first_time(session_id: str, network: str, now: datetime) -> bool:
     """True the first time a request of `session_id` asks about `network` in
-    this process - a small memo; past ASKED_MAX the oldest pair is forgotten."""
+    this process - and again once a question the lookup refused unsent has
+    waited its time (_again: FX16); a small memo; past ASKED_MAX the oldest
+    pair is forgotten."""
     key = (session_id, network)
     with _asked_lock:
         if key in _asked:
-            return False
+            refused = _asked.pop(key)
+            if refused is None or not _again(refused, now):
+                _asked[key] = refused
+                return False
         while len(_asked) >= ASKED_MAX:
             del _asked[next(iter(_asked))]
         _asked[key] = None
         return True
+
+
+def refused_unsent(session_id: str, network: str, now: datetime) -> None:
+    """The lookup sent no question about `network` for this session - the
+    breaker, the cap, too many waiting, the account's quota (the
+    silent-failure review's F3, N433): kept with its time, so a later
+    request asks again (_again) - for a sign-in's question, about the
+    session's own network too."""
+    key = (session_id, network)
+    with _asked_lock:
+        _asked.pop(key, None)
+        while len(_asked) >= ASKED_MAX:
+            del _asked[next(iter(_asked))]
+        _asked[key] = now
+
+
+def _refused_unsent(session_id: str, network: str) -> bool:
+    with _asked_lock:
+        return _asked.get((session_id, network)) is not None
+
+
+def _again(refused: datetime, now: datetime) -> bool:
+    """A question refused unsent is asked again after BREAKER_FOR - or once
+    the UTC day has changed, as the caps' day does."""
+    from app.countries import lookup
+    return now - refused >= lookup.BREAKER_FOR or now.date() != refused.date()
 
 
 def ask_for_session(row: m.PortalSession, network: str | None, where, *, family: str | None,
@@ -781,19 +812,27 @@ def ask_for_session(row: m.PortalSession, network: str | None, where, *, family:
     An administrator's network is asked about too - the session's own as
     well: their sign-in asked PhishAwareness's lookup, not this portal's -
     with no callback: the portal has no events for them, and from the
-    answer on their next request from there is checked by it (N369)."""
-    own = network == row.ip_prefix and row.kind == sessions.EMPLOYEE
-    if own or not where.ask or where.second is not None:
+    answer on their next request from there is checked by it (N369). A
+    question the lookup refused unsent is asked again once it has waited
+    (refused_unsent, FX16) - an employee session's own network too, when its
+    sign-in's question was refused so."""
+    if not where.ask or where.second is not None:
         return
-    if trusted is None and not _first_time(row.id, network):
+    own = network == row.ip_prefix and row.kind == sessions.EMPLOYEE
+    if own and not _refused_unsent(row.id, network):
         return
     from app.countries import lookup
-    if row.kind == sessions.ADMIN:           # no callback: the next request reads the answer (N369)
-        lookup.ask(network, account=row.subject)
+    now = lookup._now()
+    if trusted is None and not _first_time(row.id, network, now):
         return
-    lookup.ask(network, partial(late_answer, user_id=row.subject, session_id=row.id, judged=network,
-                                network=network, family=family, device=device, trusted=trusted),
-               account=row.subject)
+    if row.kind == sessions.ADMIN:           # no callback: the next request reads the answer (N369)
+        asked = lookup.ask(network, account=row.subject)
+    else:
+        asked = lookup.ask(network, partial(late_answer, user_id=row.subject, session_id=row.id,
+                                            judged=network, network=network, family=family, device=device,
+                                            trusted=trusted), account=row.subject)
+    if not asked:
+        refused_unsent(row.id, network, now)
 
 
 def current_employee(request: Request, db: Session = Depends(get_db)) -> m.PortalUser:

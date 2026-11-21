@@ -581,13 +581,18 @@ def _start(net: str | None, then, account: str | None = None) -> tuple[_Question
     return q, None
 
 
-def ask(network, then=None, *, account: str | None = None) -> None:
+def ask(network, then=None, *, account: str | None = None) -> bool:
     """Ask in the background (see the module's text). `then(answer)`, when
     given, is called once in a worker's thread: a code, NO_COUNTRY, or None.
-    `account`: whose question it is (S4)."""
+    `account`: whose question it is (S4). True when a question is in flight
+    or its answer known now; False when none went out - refused (the
+    breaker, the cap, too many waiting, the account's quota), no service,
+    nothing to ask: the caller may ask again later (the silent-failure
+    review's F3, N433)."""
     q, answer = _start(network_of(network), then, account)
     if q is None and then is not None:
         _POOL.submit(_call, then, answer)
+    return q is not None or answer is not None
 
 
 def wait(network, seconds: float, *, account: str | None = None) -> str | None:

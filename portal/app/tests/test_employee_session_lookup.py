@@ -19,6 +19,7 @@ a file (the worker threads write).
 from __future__ import annotations
 
 import threading
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -42,10 +43,10 @@ _said, _from, _csrf, _running = s._said, s._from, s._csrf, s._running
 
 
 def _asks(monkeypatch) -> list:
-    """Each lookup.ask: (network, has a callback, account) - nothing is really asked."""
+    """Each lookup.ask: (network, has a callback, account) - nothing is really asked; each "went out"."""
     calls = []
     monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None:
-                        calls.append((network, then is not None, account)))
+                        calls.append((network, then is not None, account)) or True)
     return calls
 
 
@@ -201,3 +202,45 @@ def test_the_late_answer_and_a_real_refused_request_write_one_event(people, prov
     for _ in range(3):
         said, written = _late_answer_and_a_refused_request_at_once(c._id(ANN))
         assert said == ["callback", "outside_country"] and written == 1
+
+
+# --- FX16 (the silent-failure review's F3, N433): a question the lookup refused unsent ---------------------
+def _breaker_open(monkeypatch):
+    t = [datetime(2026, 11, 12, 10, 0, tzinfo=timezone.utc)]
+    monkeypatch.setattr(lookup, "_now", lambda: t[0])
+    monkeypatch.setattr(lookup, "_open_until", t[0] + lookup.BREAKER_FOR)
+    return t
+
+
+def test_a_question_refused_unsent_is_asked_again_once_the_breaker_closed(people, provider, late,
+                                                                         monkeypatch):
+    browser = _signed_in()
+    lk._set("alert")
+    t = _breaker_open(monkeypatch)
+    asks, real = [], lookup.ask               # each lookup.ask as it is called (its callback comes later)
+    monkeypatch.setattr(lookup, "ask", lambda net, *a, **kw: asks.append(net) or real(net, *a, **kw))
+    away = _from(browser, DE_IP)
+    for _ in range(3):
+        away.get(SESSION)
+        lk._settle()
+    assert provider.requests == [] and asks == [DE_NET]                 # refused once, not asked again yet
+    t[0] += lookup.BREAKER_FOR
+    for _ in range(2):
+        away.get(SESSION)
+        lk._settle()
+    assert provider.requests == ["5.1.4.0"] and asks == [DE_NET] * 2    # asked again - once
+
+
+def test_a_sign_ins_question_refused_unsent_is_asked_by_its_running_session(people, provider, late,
+                                                                            monkeypatch):
+    t = _breaker_open(monkeypatch)
+    lk._set("alert")
+    browser = _signed_in()                                              # by the files: its question refused
+    browser.get(SESSION)
+    lk._settle()
+    assert provider.requests == []
+    t[0] += lookup.BREAKER_FOR
+    for _ in range(2):
+        browser.get(SESSION)
+        lk._settle()
+    assert provider.requests == ["2.1.2.0"]                             # its own network, once

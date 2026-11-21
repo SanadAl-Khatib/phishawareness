@@ -369,7 +369,10 @@ endpoints actively reject credential-shaped fields.
   from the next request. A breaker (3 failures in a row: no question for 5
   minutes), a daily cap (`COUNTRY_LOOKUP_DAILY_MAX`, 10,000) and a daily cap per
   account (50) bound it; without its answer the file decides alone, and the
-  daily summary says how often that was. IPinfo's data is under CC BY-SA 4.0:
+  daily summary says how often that was. A question they kept back is asked
+  again by the session's next request once 5 minutes have passed or the day
+  has changed - a sign-in's, about the network it signed in from (FX16).
+  IPinfo's data is under CC BY-SA 4.0:
   its credit line - "IP address data is powered by IPinfo", linked to
   `https://ipinfo.io` - is shown wherever one of its answers is (the setting
   page, both review lists, the console's Security panel), and in these
