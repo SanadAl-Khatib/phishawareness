@@ -17,8 +17,9 @@ user management), not just this narrow signal surface. It then:
     then picks up),
   * reports a high-risk event on an employee's portal sign-in, which
     PhishAwareness words and mails to the organisation's administrators
-    (Phase 7a, N12 - at most one per employee and kind an hour, ALERTS_A_DAY
-    per organisation a day).
+    (Phase 7a, N12 - at most one per employee and kind an hour - a country
+    kind: per where its network is - and ALERTS_A_DAY per organisation a
+    day, the two country kinds COUNTRY_ALERTS_A_DAY of their own).
 
 It never adds anyone to the roster (Phase 5c, audit H3: the old
 `POST .../employees/ensure` created a record for any address the portal's
@@ -241,8 +242,10 @@ EMPLOYEE_ALERTS = {
 EMPLOYEE_BLOCKED_FACT = ("What to do", "if the employee really is there, you can allow it: on the portal's "
                          "admin pages, open Activity - the choice is on this sign-in's entry")
 ALERT_ACTION = "portal_security_alert"
-ALERT_EVERY = timedelta(hours=1)         # per organisation, employee and kind
+ALERT_EVERY = timedelta(hours=1)         # per organisation, employee and kind (a country kind's: and place)
 ALERTS_A_DAY = 50                        # per organisation: a stolen service token cannot flood admins
+COUNTRY_ALERTS_A_DAY = 100               # the two country kinds' own day (FX2): the rare kinds keep theirs
+HOUR, DAY = "hour", "day"                # why one is throttled (FX2): told within the hour; the day spent
 NOT_ON_ROSTER = "No active employee with that address is on this organisation's roster."
 ROSTER_CODE = "not_on_roster"            # the one refusal the portal gives an alert up for (review PY1)
 NOT_SENT = "The administrators could not be emailed just now - try again later."
@@ -280,11 +283,15 @@ class SecurityAlertIn(BaseModel):
 
 
 class SecurityAlertOut(BaseModel):
-    """`sent` to `admins` administrators - or `throttled`: not sent (this
-    employee and kind within the hour, or the organisation's day is full).
-    Either way the portal is done with it."""
+    """`sent` to `admins` administrators - or `throttled`: not sent, and
+    `why` (Phase 7b, FX2): "hour" - this employee and kind (a country kind:
+    from the same place by both sources) within the hour, the administrators
+    heard of it; "day" - the organisation's day budget of these kinds is
+    spent (the two country kinds have one of their own), nobody heard of
+    it. Either way the portal is done with it."""
     status: Literal["sent", "throttled"]
     admins: int
+    why: Literal["hour", "day"] | None = None
 
 
 def _lock_organisation(db, tenant_id: str) -> None:
@@ -298,17 +305,27 @@ def _lock_organisation(db, tenant_id: str) -> None:
     lock_roster(db, tenant_id)
 
 
-def _throttled(db, tenant_id: str, email: str, kind: str, now: datetime) -> bool:
-    """Sent ALERTS_A_DAY in the last day already - or about this employee and
-    kind within ALERT_EVERY? The record of what was sent is the audit log."""
+def _throttled(db, tenant_id: str, email: str, kind: str, now: datetime, where: dict) -> str | None:
+    """Why the alert is not sent - HOUR: one about this employee and kind
+    went within ALERT_EVERY (a country kind's: from the same place, `where`
+    - its `country` and `second`; Phase 7b, FX2, N423 (a)); DAY: the
+    organisation's day budget of its kinds is spent - ALERTS_A_DAY for Q2's
+    five, COUNTRY_ALERTS_A_DAY of their own for the two country kinds (N423
+    (b)); None: it is sent. The hour is asked first: the administrators
+    heard of it, whatever the day. The record of what was sent is the audit
+    log."""
     a = m.AuditLog
     sent = db.execute(select(a.detail, a.created_at).where(
         a.tenant_id == tenant_id, a.action == ALERT_ACTION, a.created_at > now - timedelta(days=1))
-        .limit(ALERTS_A_DAY)).all()
-    if len(sent) >= ALERTS_A_DAY:
-        return True
-    return any((detail or {}).get("email") == email and (detail or {}).get("kind") == kind
-               and as_utc(at) > now - ALERT_EVERY for detail, at in sent)
+        .order_by(a.created_at.desc()).limit(ALERTS_A_DAY + COUNTRY_ALERTS_A_DAY)).all()
+    for detail, at in sent:
+        d = detail or {}
+        if (d.get("email") == email and d.get("kind") == kind and as_utc(at) > now - ALERT_EVERY
+                and all(d.get(key) == value for key, value in where.items())):
+            return HOUR
+    country = kind in COUNTRY_KINDS
+    spent = sum(1 for detail, _ in sent if ((detail or {}).get("kind") in COUNTRY_KINDS) == country)
+    return DAY if spent >= (COUNTRY_ALERTS_A_DAY if country else ALERTS_A_DAY) else None
 
 
 def _employee_admins(db, tenant_id: str) -> list[str]:
@@ -322,7 +339,8 @@ def _employee_admins(db, tenant_id: str) -> list[str]:
         u.role == m.UserRole.super_admin, u.status == m.UserStatus.active).order_by(u.email)).scalars())
 
 
-@router.post("/security-alerts", response_model=SecurityAlertOut, responses={
+@router.post("/security-alerts", response_model=SecurityAlertOut, response_model_exclude_none=True,
+             responses={
     422: {"description": "Not one of the seven kinds, a value too long, or where the network is "
                          "(`country`, `second`) missing or wrong for a country kind or given for another - "
                          "or, with the code "
@@ -334,9 +352,10 @@ def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = D
     """A high-risk event on an employee's portal sign-in (Phase 7a, N12; Q2's
     five kinds, and Phase 7b's two country kinds with where the network is -
     N341): PhishAwareness words it and tells the organisation's active
-    administrators - no link. At most one per employee and kind an hour and
-    ALERTS_A_DAY per organisation a day: more is `throttled` - not sent, not
-    on the record. The emails go before the answer, once the record is
+    administrators - no link. At most one per employee and kind an hour (a
+    country kind: per place) and ALERTS_A_DAY per organisation a day (the
+    two country kinds: COUNTRY_ALERTS_A_DAY of their own - FX2): more is
+    `throttled`, with why - not sent, not on the record. The emails go before the answer, once the record is
     committed (N127): `sent` when any administrator got it; none could be
     emailed - off the record again, 503, and the portal tries again."""
     now = sessions._now()
@@ -346,15 +365,17 @@ def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = D
     if employee is None or not employee.active:
         return JSONResponse(status_code=422, content={"detail": NOT_ON_ROSTER, "code": ROSTER_CODE})
     _lock_organisation(db, tenant_id)
-    if _throttled(db, tenant_id, email, body.kind, now):
+    # Phase 7b (N341): where it was - a country kind's throttle goes by it too (FX2, N423)
+    where = {"country": body.country, "second": body.second} if body.kind in COUNTRY_KINDS else {}
+    why = _throttled(db, tenant_id, email, body.kind, now, where)
+    if why is not None:
         db.rollback()
-        log.warning("portal security alert (%s) for organisation %s throttled", body.kind, tenant_id)
-        return {"status": "throttled", "admins": 0}
+        log.warning("portal security alert (%s) for organisation %s throttled: %s", body.kind, tenant_id,
+                    "one went within the hour" if why == HOUR else "the day's budget of its kinds is spent")
+        return {"status": "throttled", "admins": 0, "why": why}
     admins = _employee_admins(db, tenant_id)
     facts = [("Employee", email), ("Organisation", tenant.name)]
-    where = {}
-    if body.kind in COUNTRY_KINDS:                       # Phase 7b (N341): where it was, and what is trusted
-        where = {"country": body.country, "second": body.second}
+    if body.kind in COUNTRY_KINDS:                       # and what is trusted
         trusted = trusted_countries.stored(db, tenant_id).countries
         facts += [("From", sign_in_watch.from_words(body.country, body.second)),
                   *([("Trusted countries", sign_in_watch.trusted_words(trusted))] if trusted else [])]

@@ -263,7 +263,7 @@ def test_an_alert_one_administrator_got_counts_as_sent(roster, clock, relay, sai
     assert [to for to, *_ in relay.taken] == [other] and len(_audited(roster)) == 1
     assert mailer.mask(refused) in said.text
     relay.refuses = lambda to: False
-    assert _alert(roster).json() == {"status": "throttled", "admins": 0}
+    assert _alert(roster).json() == {"status": "throttled", "admins": 0, "why": "hour"}
 
 
 def test_the_organisation_is_free_while_the_mail_server_is_asked(roster, clock, relay, fresh_db):

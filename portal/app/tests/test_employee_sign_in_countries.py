@@ -45,7 +45,7 @@ from app.tests.accounts import (
     step_headers,
 )
 from app.tests.conftest import set_setting
-from app.tests.test_employee_alert_outbox import _PhishAwareness
+from app.tests.test_employee_alert_outbox import _Answer, _PhishAwareness
 
 mail_env = w.mail_env                                  # that module's fixture: the dev outbox
 SAMPLE = Path(__file__).parent / "fixtures" / "delegated-sample.txt"
@@ -425,6 +425,26 @@ def test_the_outbox_says_where_the_network_is(people, monkeypatch):
     sent = sorted((c["body"]["kind"], c["body"]["country"], "second" in c["body"]) for c in fake.calls)
     assert sent == [("blocked_country", "US", False), ("outside_country", "unknown", False)]
     assert {c["body"]["email"] for c in fake.calls} == {ANN}
+
+
+@pytest.mark.parametrize("why, told", [("day", False), ("hour", True), (None, True)])
+def test_a_country_alert_its_day_budget_stopped_is_queued_again(people, clock, monkeypatch, why, told):
+    """FX2 (the late python review's P1 with S2; N423 (c)): PhishAwareness's day budget of the country
+    kinds was spent - the alert is done with, but no administrator heard of it, so its event's `admins`
+    mark is taken back and the next sign-in from that country is queued for them again. Throttled within
+    the hour - or by an older PhishAwareness that says no why: they heard of it, the mark stays."""
+    fake = _PhishAwareness()
+    fake.answer = _Answer(200, {"status": "throttled", "admins": 0, **({"why": why} if why else {})})
+    monkeypatch.setattr(httpx, "request", fake)
+    set_setting(pa_base_url="https://pa.example", pa_service_token="svc-token", pa_tenant_id="T1")
+    _set("alert")
+    us = _browser(US_IP)                                # one browser: its device cookie kept
+    _code_step(US_IP, browser=us)
+    assert upkeep.tell_administrators(NOW + timedelta(seconds=1)) == 1
+    assert ("admins" in _events()[0][1]) is told
+    clock[0] = NOW + timedelta(hours=2)                 # the same country, within Alert's day
+    _code_step(US_IP, browser=us)
+    assert _events()[-1][3] is (not told)               # queued for the administrators again - or not
 
 
 def test_the_high_risk_kinds_include_the_country_ones():

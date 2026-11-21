@@ -192,7 +192,9 @@ def tell_administrators(now: datetime | None = None) -> int:
     CLAIMED first - its admins_after moves CLAIM_FOR ahead, by an UPDATE only
     one process can win - and the claims are committed BEFORE PhishAwareness
     is asked: no database connection is held during the call. "sent" or
-    "throttled": done (admins_told_at); 422 with the code "not_on_roster" -
+    "throttled": done (admins_told_at) - a country kind throttled by its day
+    budget is told to nobody, so its `admins` mark is taken back (FX2,
+    N423); 422 with the code "not_on_roster" -
     the employee is not on the roster: done too, it never will be; another
     422 - PhishAwareness refused that alert for something else (its clock,
     a value or a kind it does not take - review PY1): due again after it has
@@ -220,9 +222,13 @@ def tell_administrators(now: datetime | None = None) -> int:
                 stuck, "no service token or organisation" if conn is not None else UNREADABLE)
     done = 0
     for event_id, kind, email, family, network, at, detail in claimed:
+        untold = False
         try:
-            pa.security_alert(conn, kind=kind, email=email, browser=family, network=network, at=at,
-                              **_where_of(kind, detail))
+            status, why = pa.security_alert(conn, kind=kind, email=email, browser=family, network=network,
+                                            at=at, **_where_of(kind, detail))
+            # stopped by its day budget: no administrator heard of it - only a country kind carries the
+            # `admins` mark that _told then takes back (FX2, N423 (c))
+            untold = status == "throttled" and why == pa.DAY_BUDGET
         except pa.PAError as exc:
             if exc.status != REFUSED:            # kept by its kind and status: another one is news at once
                 _failed(f"unreachable:{exc.kind}:{exc.status}", now, "administrators' alerts: PhishAwareness "
@@ -236,7 +242,7 @@ def tell_administrators(now: datetime | None = None) -> int:
             log.warning("administrators' alert %s (%s) given up: PhishAwareness has no active "
                         "employee with that address on the roster", event_id, kind)
         _worked("unreachable")
-        done += _told(event_id, now)
+        done += _told(event_id, now, untold=untold)
     return done
 
 
@@ -317,15 +323,25 @@ def _claim(now: datetime) -> tuple[pa.PAConn | None, list, int]:
     return conn, rows, 0
 
 
-def _told(event_id: str, now: datetime) -> int:
+def _told(event_id: str, now: datetime, *, untold: bool = False) -> int:
     """Done with it - in its own short transaction, after the call. A busy
     database: logged; the claim runs out and it is sent again (PhishAwareness
-    throttles a second one within the hour). 1 when this run marked it."""
+    throttles a second one within the hour). 1 when this run marked it.
+    `untold`: PhishAwareness's day budget of the country kinds was spent, so
+    no administrator heard of it (FX2, N423 (c)): done with all the same,
+    and its `admins` mark is taken back - the next sign-in from that country
+    is queued again."""
     e = m.PortalSignInEvent
     try:
         with SessionLocal() as db:
             changed = db.execute(update(e).where(e.id == event_id, e.admins_told_at.is_(None))
                                  .values(admins_told_at=now)).rowcount
+            row = db.get(e, event_id) if changed and untold else None
+            if row is not None and (row.detail or {}).get("admins"):
+                row.detail = {key: value for key, value in row.detail.items() if key != "admins"}
+                log.warning("administrators' alert %s (%s): PhishAwareness's day of these alerts is full - "
+                            "no administrator was told; a later sign-in from that country is queued again",
+                            event_id, row.kind)
             db.commit()
     except SQLAlchemyError as exc:
         log.warning("administrators' alert %s: told, but not marked (%s) - it may be sent again",

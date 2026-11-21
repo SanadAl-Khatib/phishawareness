@@ -258,7 +258,10 @@ endpoints actively reject credential-shaped fields.
   PhishAwareness: an outbox row per event, delivered by its upkeep job to
   `POST /api/v1/tenants/{tid}/portal/security-alerts` (the portal service
   token; closed kinds, the roster checked, one alert per employee and kind an
-  hour, 50 per organisation a day); only the roster's refusal (`"code":
+  hour - the two country kinds per employee, kind and place - and 50 per
+  organisation a day, the country kinds 100 of their own; a "throttled"
+  answer says why, and one the day's budget stopped leaves that country
+  untold, so the portal queues it again); only the roster's refusal (`"code":
   "not_on_roster"`) gives an alert up - any other is tried again - and a time
   ahead of PhishAwareness's clock is told as now (review PY1). *A sign-in that stopped after the
   password* (no code, the set-up not finished, a network pause never

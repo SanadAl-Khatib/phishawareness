@@ -611,18 +611,20 @@ def sign_in_countries(db) -> dict:
 
 
 ALERT_DONE = ("sent", "throttled")
+DAY_BUDGET = "day"          # a throttled alert's `why`: its kinds' day budget was spent - not told (FX2)
 
 
 def security_alert(db, *, kind: str, email: str, browser: str | None, network: str | None,
-                   at, country: str | None = None, second: str | None = None) -> str:
+                   at, country: str | None = None, second: str | None = None) -> tuple[str, str | None]:
     """Tell the organisation's administrators of a high-risk event on an
     employee's sign-in (Phase 7a, N12) - through PhishAwareness, which knows
     who they are and words the email: POST .../portal/security-alerts with
     the service token. `kind`: one of sign_in_watch.HIGH_RISK; `browser` and
     `network`: the portal's own words for them; `at`: when it happened.
     Returns PhishAwareness's "status" - "sent", or "throttled" (either way
-    it is done with); PAError otherwise (422: no active employee with that
-    address on the roster)."""
+    it is done with) - and, for "throttled", why when it said so: "hour"
+    (told of within the hour) or DAY_BUDGET (Phase 7b, FX2, N423); PAError
+    otherwise (422: no active employee with that address on the roster)."""
     conn = _conn(db)
     body = {"kind": kind, "email": email, "browser": browser, "network": network, "at": at.isoformat()}
     if country is not None:                  # the country kinds only (Phase 7b, N341): where the network is
@@ -634,7 +636,8 @@ def security_alert(db, *, kind: str, email: str, browser: str | None, network: s
     if status not in ALERT_DONE:
         raise PAError("POST security-alerts: PhishAwareness did not say sent or throttled",
                       status=200, detail="security-alerts: no status", kind="answer")
-    return status
+    why = answer.get("why") if status == "throttled" else None
+    return status, why if isinstance(why, str) else None
 
 
 SUMMARY_DONE = ("sent", "throttled")

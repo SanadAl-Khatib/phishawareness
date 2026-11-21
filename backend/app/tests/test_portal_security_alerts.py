@@ -211,7 +211,7 @@ def test_one_per_employee_and_kind_an_hour(roster, clock):
     people = _org(roster)
     assert _alert(roster).json()["status"] == "sent"
     clock[0] += routes_portal.ALERT_EVERY - timedelta(seconds=1)
-    assert _alert(roster).json() == {"status": "throttled", "admins": 0}
+    assert _alert(roster).json() == {"status": "throttled", "admins": 0, "why": "hour"}
     assert _alert(roster, kind="code_lock").json()["status"] == "sent"       # another kind
     assert _alert(roster, email=OMAR).json()["status"] == "sent"             # another employee
     clock[0] += timedelta(seconds=2)
@@ -226,7 +226,7 @@ def test_at_most_alerts_a_day_per_organisation(roster, clock, monkeypatch):
     monkeypatch.setattr(routes_portal, "ALERTS_A_DAY", 3)
     for kind in KINDS[:3]:
         assert _alert(roster, kind=kind).json()["status"] == "sent"
-    assert _alert(roster, kind=KINDS[3]).json() == {"status": "throttled", "admins": 0}
+    assert _alert(roster, kind=KINDS[3]).json() == {"status": "throttled", "admins": 0, "why": "day"}
     assert _alert(other, email="sam.reed@contoso.test", token=OTHER_TOKEN).json()["status"] == "sent"
     clock[0] += timedelta(days=1)
     assert _alert(roster, kind=KINDS[3]).json()["status"] == "sent"

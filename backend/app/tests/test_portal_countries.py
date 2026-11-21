@@ -139,9 +139,44 @@ def test_the_country_kinds_keep_the_roster_check_and_the_throttle(roster, clock)
     r = _alert(roster, kind="blocked_country", country="US", email="stranger@northwind.test")
     assert (r.status_code, r.json()["code"]) == (422, routes_portal.ROSTER_CODE)
     assert _alert(roster, kind="blocked_country", country="US").json()["status"] == "sent"
-    assert _alert(roster, kind="blocked_country", country="JP").json() == {"status": "throttled", "admins": 0}
-    assert _alert(roster, kind="outside_country", country="JP").json()["status"] == "sent"     # its own kind
+    again = _alert(roster, kind="blocked_country", country="US").json()
+    assert again == {"status": "throttled", "admins": 0, "why": "hour"}              # within the hour
+    assert _alert(roster, kind="outside_country", country="US").json()["status"] == "sent"     # its own kind
     assert len(_bodies(people["admin"]["email"])) == 2
+
+
+def test_a_country_kind_from_another_place_within_the_hour_is_told(roster, clock):
+    """FX2 (the late python review's P1, N423 (a)): the portal throttles its administrators' alert per
+    employee AND country - so N12 keys the country kinds on where the network is, by both sources: a
+    second country within the hour reaches the administrators."""
+    people = _org(roster)
+    _trusts(roster)
+    for where in ({"country": "US"}, {"country": "JP"}, {"country": "FR", "second": "US"},
+                  {"country": "FR", "second": "JP"}):
+        assert _alert(roster, kind="blocked_country", **where).json()["status"] == "sent", where
+    assert _alert(roster, kind="blocked_country", country="FR", second="JP").json()["why"] == "hour"
+    assert len(_bodies(people["admin"]["email"])) == 4
+
+
+def test_the_country_kinds_spend_a_day_budget_of_their_own(roster, clock, monkeypatch):
+    """FX2 (the late security review's S2, N423 (b), (c)): routine country alerts never spend Q2's five
+    rare kinds' budget, and a throttled answer says why - "day" when the budget is spent (nobody was
+    told), "hour" when the administrators heard of it within the hour (asked first)."""
+    people = _org(roster)
+    monkeypatch.setattr(routes_portal, "ALERTS_A_DAY", 3)
+    monkeypatch.setattr(routes_portal, "COUNTRY_ALERTS_A_DAY", 2)
+    for code in ("US", "JP"):
+        assert _alert(roster, kind="outside_country", country=code).json()["status"] == "sent"
+    full = {"status": "throttled", "admins": 0, "why": "day"}
+    assert _alert(roster, kind="outside_country", country="CA").json() == full
+    assert _alert(roster, kind="outside_country", country="JP").json()["why"] == "hour"     # heard of it
+    for kind in alerts.KINDS[:3]:                                        # the rare kinds' budget is whole
+        assert _alert(roster, kind=kind).json()["status"] == "sent", kind
+    assert _alert(roster, kind=alerts.KINDS[3]).json() == full
+    assert _alert(roster, kind="outside_country", country="CA").json() == full    # still the countries' day
+    clock[0] += timedelta(days=1)
+    assert _alert(roster, kind="outside_country", country="CA").json()["status"] == "sent"
+    assert len(_bodies(people["admin"]["email"])) == 6
 
 
 # --- the portal admin's allowances, in the portal-session answer -----------------------------------------
