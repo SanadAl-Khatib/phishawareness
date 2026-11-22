@@ -178,7 +178,9 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     mails = []
     with two_step.short_wait(db):                          # a busy database: 503, nothing done
         sessions.lock_person(db, user.id)                  # the saver's row first (sessions' order),
-        db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update())   # then the org's
+        # then the org's - FOR NO KEY UPDATE, as lock_roster (review DB2): an insert that checks a foreign key
+        # to it (an audit row, a new person) does not wait for the save (the database review's D6, N447)
+        db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update(key_share=True))
         refusal, _ = two_step.step_up(db, user, body.code, AT, organisation=tenant_id)
         if refusal is None:
             old = tc.stored(db, tenant_id)

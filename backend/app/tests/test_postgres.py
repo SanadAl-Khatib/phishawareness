@@ -1395,3 +1395,41 @@ def test_a_day_another_process_began_between_the_lookups_two_statements_is_taken
     with base.engine.connect() as c:
         row = tuple(c.execute(select(d.c.asked, d.c.not_asked).where(d.c.day == day)).one())
     assert (begun, taken, row) == ([True], True, (2, 0))
+
+
+def test_the_setting_save_lets_the_organisations_other_writes_go_on_postgres(monkeypatch, dev_mail):
+    """D6 (N447): the setting's save holds the organisation's row as lock_roster does - FOR NO KEY UPDATE
+    (review DB2) - so an insert that checks a foreign key to it (an audit row here) goes in while the save
+    holds it; before, the save's FOR UPDATE made every such insert wait until its commit."""
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from app import countries
+    from app.api import two_step
+    from app.countries import parse
+    from app.tests import test_sign_in_countries as page
+    monkeypatch.setattr(countries, "_table", None)
+    countries.install(parse(page.SAMPLE.read_text(encoding="ascii").splitlines()))
+    tid = _tenant_row(f"FX29 {uuid.uuid4().hex[:8]}")
+    boss = make_user(tid, "org_admin")
+    real, seen = two_step.step_up, []
+
+    def during(db, *a, **kw):                          # inside the save: the organisation's lock held
+        other = base.SessionLocal()
+        try:
+            other.execute(text("SET LOCAL lock_timeout = '1000ms'"))
+            other.add(m.AuditLog(tenant_id=tid, actor="fx29", action="fx29_probe"))
+            other.flush()
+            seen.append("went in")
+        except OperationalError as exc:
+            seen.append(type(exc.orig).__name__)
+        finally:
+            other.rollback()
+            other.close()
+        return real(db, *a, **kw)
+    monkeypatch.setattr(two_step, "step_up", during)
+    r = page.Browser(boss, page.FR).put(tid, mode="alert", countries=["FR"], time_zone="Europe/Paris")
+    assert r.status_code == 200, r.text
+    assert seen == ["went in"]
