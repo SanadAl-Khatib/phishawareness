@@ -244,6 +244,22 @@ def test_a_busy_database_skips_the_record_and_the_next_request_writes_it(people,
 
 
 # --- what comes before the check, and what is no running session --------------------------------------
+def test_a_service_token_this_server_cannot_read_fails_no_request(people, monkeypatch):
+    """D2 (N443): every request's country check reads the copy alone, never the service token it does not
+    use - with a new PORTAL_ENCRYPTION_KEY set without the rotation (the token cannot be decrypted), the
+    employees' requests go on as before (before: each one failed, decrypting the token)."""
+    from cryptography.fernet import Fernet
+
+    from app.tests.conftest import set_setting
+    browser = _signed_in()
+    c._set("block")
+    set_setting(pa_service_token="svc-token")                       # encrypted with the key of now
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", "")
+    assert browser.get(SESSION).status_code == 200                               # inside: on as before
+    assert _said(_from(browser, US_IP).get(SESSION)) == OUTSIDE_401              # outside: refused as before
+
+
 def test_a_cookie_request_without_the_csrf_value_is_refused_before_the_country_check(people):
     browser = _signed_in()
     c._set("block")

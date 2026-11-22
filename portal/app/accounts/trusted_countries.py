@@ -78,9 +78,13 @@ def _of(copy) -> Setting:
 
 def stored(db: Session) -> Setting:
     """The organisation's setting as PhishAwareness last answered - OFF when
-    it was never read, or PhishAwareness has none (N194)."""
-    row = db.get(m.Setting, "singleton")
-    return OFF if row is None else _of(row.sign_in_countries)
+    it was never read, or PhishAwareness has none (N194). Only the copy's
+    column is read - never the service token, which the checks do not use:
+    every request reads this, and a token this server cannot decrypt (a new
+    PORTAL_ENCRYPTION_KEY) must fail none of them (the database review's D2,
+    N443)."""
+    copy = db.execute(select(m.Setting.sign_in_countries).where(m.Setting.id == "singleton")).scalar()
+    return _of(copy)
 
 
 def effective(db: Session) -> Setting:

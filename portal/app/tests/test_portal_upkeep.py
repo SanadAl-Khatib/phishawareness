@@ -571,8 +571,12 @@ def test_a_service_token_this_key_cannot_read_is_like_none_and_the_run_goes_on(b
         job.run_once(T0 + timedelta(minutes=minutes))
     assert backend.calls == [] and _row(waiting).admins_after == T0      # it waits, unclaimed
     assert _ids(m.PortalSignInEvent) == {waiting}                        # the old one went: the cleanup ran
-    [line] = _lines(caplog, "cannot read")
-    assert line.startswith("administrators' alerts: 1 wait, but ")
+    alerts, countries = _lines(caplog, "cannot read")
+    assert alerts.startswith("administrators' alerts: 1 wait, but ")
+    # FX25 (D2): the setting's read says it too - before, its failure path read the whole settings row, the
+    # token decrypted again, and the step raised instead
+    assert countries.startswith("sign-in countries: PhishAwareness is not asked - the portal has a "
+                                "service token this server cannot read")
 
 
 def test_with_nothing_due_the_connection_is_not_read(backend, ann, caplog, monkeypatch):
