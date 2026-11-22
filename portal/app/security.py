@@ -693,13 +693,15 @@ def _admin_covered(db: Session, row: m.PortalSession, outside, *, ask: bool) -> 
     When the ones kept do not cover it, PhishAwareness is asked (when
     `ask`) as _recheck asks - at most once per RECHECK_EVERY - or at once
     when they were never read (the sign-in's answer has none): an allowance
-    given meanwhile counts from the next minute."""
+    given meanwhile counts from the next minute. A check that got no answer
+    within CHECK_PAUSE forces none (the late python review's P4, N428): what
+    is kept decides then - never read, nothing is covered."""
     now = sessions._now()
     if _covers(row.allowed, outside, now):
         return True
     if not ask:
         return False
-    _recheck(db, row, force=row.allowed is None)
+    _recheck(db, row, force=row.allowed is None and not _failed_lately(row.id, now))
     return _covers(row.allowed, outside, now)
 
 
@@ -972,6 +974,12 @@ def _unanswered(last, now) -> None:
     raise HTTPException(503, UNREACHABLE, headers={"Retry-After": "30"}) from None
 
 
+def _failed_lately(session_id: str, now: datetime) -> bool:
+    """Did a check of this session get no answer within CHECK_PAUSE (review CR-M3)?"""
+    failed = _check_failed.get(session_id)
+    return failed is not None and now - failed < CHECK_PAUSE
+
+
 def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = False) -> None:
     """Ask PhishAwareness whether the admin's session there still stands - at
     most once per RECHECK_EVERY (`force`: now; `change`: now too, but inside
@@ -997,8 +1005,7 @@ def _recheck(db: Session, row: m.PortalSession, *, force: bool, change: bool = F
         # not sent there - the session ends (review SEC-L2)
         _end(db, session_id, sessions.ACCESS_CHANGED)
         raise SessionEnded(sessions.ACCESS_CHANGED, admin=True)
-    failed = _check_failed.get(session_id)
-    if not force and failed is not None and now - failed < CHECK_PAUSE:
+    if not force and _failed_lately(session_id, now):
         _unanswered(last, now)
         return
     try:

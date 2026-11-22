@@ -180,6 +180,27 @@ def test_an_allowance_given_meanwhile_counts_from_the_next_minutes_check(fake_pa
     assert _said(away.get(OVERVIEW)) == PAUSED_401                                # asked again: covered
 
 
+def test_while_phishawareness_cannot_answer_refused_requests_wait_out_check_pause(fake_pa, table, clock):
+    """P4 (N428): allowances never read (the sign-in's answer has none) and PhishAwareness away - the refused
+    requests from outside ask it once, then wait out CHECK_PAUSE, as every other request does (review CR-M3);
+    before, each one forced a check (each up to SESSION_CHECK_TIMEOUT on a worker every request shares).
+    Past the pause it is asked again; once it answers, an allowance counts."""
+    browser = _signed_in(fake_pa)
+    c._set("block")
+    assert _row().allowed is None
+    fake_pa.reachable = False
+    before = len(fake_pa.checks)
+    away = _from(browser, US_IP)
+    assert [_said(away.get(OVERVIEW)) for _ in range(4)] == [OUTSIDE_401] * 4      # not covered: none is kept
+    assert len(fake_pa.checks) == before + 1                                   # one check, then the pause
+    clock[0] += security.CHECK_PAUSE
+    assert _said(away.get(OVERVIEW)) == OUTSIDE_401 and len(fake_pa.checks) == before + 2     # asked again
+    fake_pa.reachable = True
+    _allow(fake_pa, ANY)
+    clock[0] += security.CHECK_PAUSE
+    assert _said(away.get(OVERVIEW)) == PAUSED_401                                 # it answers: covered
+
+
 def test_an_older_phishawareness_without_allowances_covers_nothing(fake_pa, table):
     browser = _signed_in(fake_pa)
     fake_pa.sessions[fake_pa.last_token].pop("allowed", None)
