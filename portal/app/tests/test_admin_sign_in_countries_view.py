@@ -21,10 +21,12 @@ import app.db as dbm
 from app.accounts import trusted_countries
 from app.config import settings
 from app.main import app
+from app.tests import test_employee_session_countries as s
 from app.tests import test_employee_sign_in_countries as c
 from app.tests.test_admin_allow_until import _admin
 
 mail_env, table, clock, people = c.mail_env, c.table, c.clock, c.people          # their fixtures
+service = s.service
 VIEW = "/api/portal/admin/sign-in-countries"
 READ = datetime(2026, 11, 12, 9, 55, tzinfo=timezone.utc)
 LOOKUP = {"provider": "IPinfo Lite", "credit": "IP address data is powered by IPinfo",
@@ -45,7 +47,9 @@ def _view(fake_pa, role="org_admin") -> dict:
 def test_never_read_it_is_off_and_says_so(fake_pa, people):
     assert _view(fake_pa) == {"mode": "off", "countries": [], "time_zone": None, "second_source": False,
                               "read_at": None, "gone_since": None, "install_off": False,
-                              "install_switch_unknown": False, "lookup": LOOKUP}
+                              "install_switch_unknown": False, "lookup": LOOKUP,
+                              "your_address": {"country": "FR", "name": "France (FR)", "second": None,
+                                               "second_name": None}}
 
 
 def test_the_copy_as_it_was_read_and_when(fake_pa, people):
@@ -113,3 +117,30 @@ def test_a_value_the_switch_does_not_know_is_said(fake_pa, people, monkeypatch, 
     monkeypatch.setattr(settings, "SIGN_IN_COUNTRIES", value)
     seen = _view(fake_pa)
     assert (seen["install_off"], seen.get("install_switch_unknown"), seen["mode"]) == (off, unknown, "block")
+
+
+@pytest.mark.parametrize("ip, country, name", [(c.FR_IP, "FR", "France (FR)"),
+                                               ("10.0.0.5", "private", "a private network")])
+def test_the_card_says_the_viewers_address_as_this_portal_sees_it(fake_pa, people, table, ip, country, name):
+    """S4 (N425): the portal shows how IT sees the viewer's address - behind a proxy it does not trust, every
+    address is the proxy's, "a private network" (inside: nothing is checked)."""
+    seen = _admin(fake_pa, ip=ip).get(VIEW).json()
+    assert seen.get("your_address") == {"country": country, "name": name, "second": None, "second_name": None}
+
+
+@pytest.mark.parametrize("ticked, remembered, second, second_name", [
+    (True, "FR", "FR", "France (FR)"), (True, "none", "none", None), (False, "FR", None, None)])
+def test_with_the_tick_and_a_service_here_the_lookups_answer_is_said(fake_pa, people, table, service, ticked,
+                                                                    remembered, second, second_name):
+    _keep({"mode": "alert", "countries": ["FR"], "time_zone": "Europe/Paris", "second_source": ticked})
+    s._remember(s.FR_NET, remembered)
+    seen = _admin(fake_pa).get(VIEW).json()
+    assert seen.get("your_address") == {"country": "FR", "name": "France (FR)", "second": second,
+                                        "second_name": second_name}
+
+
+def test_without_a_service_here_the_lookups_answer_is_not_said(fake_pa, people, table):
+    """The tick counts only where this portal has a lookup service (N209): none here, no second answer."""
+    _keep({"mode": "alert", "countries": ["FR"], "time_zone": "Europe/Paris", "second_source": True})
+    s._remember(s.FR_NET, "FR")
+    assert _admin(fake_pa).get(VIEW).json()["your_address"]["second"] is None

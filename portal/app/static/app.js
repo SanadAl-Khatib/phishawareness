@@ -3238,6 +3238,17 @@ const Adm = (() => {
     +'country, whatever the setting says.';
   const SIC_INSTALL_UNKNOWN="This portal's own switch (PORTAL_SIGN_IN_COUNTRIES) has a value it does not know, so "
     +'it is taken as on: the portal checks sign-ins as the setting says. Its operator sets it to on or off.';
+  // the viewer's address as THIS portal sees it (S4, N425 - the console's "Your address now", N187)
+  const SIC_PRIVATE="If you are not on the portal's own network, this portal may not see real addresses - its "
+    +'operator checks FORWARDED_ALLOW_IPS.';
+  function sicAddress(d, second){
+    const a=d.your_address || {};
+    return ['Your address now, as this portal sees it: '+(a.name || 'not known')+'.',
+      !second ? '' : a.second===null || a.second===undefined ? 'The lookup service has no answer for it yet.'
+        : a.second==='none' ? 'The lookup service names no country for it.'
+        : 'The lookup service places it in '+(a.second_name || a.second)+'.',
+      a.country==='private' ? SIC_PRIVATE : ''];
+  }
   // whether this portal can ask the lookup service itself (N209, N351) - and, the setting on, whether it does
   function sicLookup(d, on){
     const lk=d.lookup || {}, second=on && d.second_source===true;
@@ -3256,6 +3267,7 @@ const Adm = (() => {
       d.read_at ? 'Read from PhishAwareness '+App.when(d.read_at)+'.' : SIC_NEVER,
       d.gone_since ? 'PhishAwareness has no such setting (HTTP 404) since '+App.when(d.gone_since)+'.' : '',
       SIC_WHERE,
+      ...sicAddress(d, on && d.second_source===true && !!(d.lookup || {}).service),
       d.install_off ? SIC_INSTALL_OFF : '',
       d.install_switch_unknown ? SIC_INSTALL_UNKNOWN : '',
       sicLookup(d, on && !d.install_off)].filter(Boolean);

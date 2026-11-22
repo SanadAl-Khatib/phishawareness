@@ -18,7 +18,9 @@ const LOOKUP = { provider: "IPinfo Lite", credit: "IP address data is powered by
                  credit_url: "https://ipinfo.io", service: false };
 const BLOCK = { mode: "block", countries: [{ code: "FR", name: "France (FR)" }, { code: "DE", name: "Germany (DE)" }],
                 time_zone: "Europe/Paris", second_source: false, read_at: "2026-11-19T08:55:00+00:00",
-                gone_since: null, install_off: false, install_switch_unknown: false, lookup: LOOKUP };
+                gone_since: null, install_off: false, install_switch_unknown: false, lookup: LOOKUP,
+                your_address: { country: "FR", name: "France (FR)", second: null, second_name: null } };
+const ADDRESS = "Your address now, as this portal sees it: France (FR).";
 const WHERE = "Set in PhishAwareness under Manage, then Settings - the portal follows a change within 5 minutes.";
 const CREDIT = "IP address data is powered by IPinfo";
 let server, page;
@@ -63,6 +65,7 @@ describe("the portal's copy of the setting (N411)", () => {
       "Time zone: Europe/Paris.",
       "Read from PhishAwareness 19 November 2026 at 08:55.",
       WHERE,
+      ADDRESS,
       "This portal has no lookup service of its own.",
     ]);
     expect($("sic").querySelector(".credit")).toBeNull();
@@ -95,6 +98,7 @@ describe("the portal's copy of the setting (N411)", () => {
       "Off - no sign-in to the portal is checked by country.",
       "Not read from PhishAwareness yet - until it is, the portal checks no sign-in by country.",
       WHERE,
+      ADDRESS,
       "This portal has no lookup service of its own.",
     ]);
   });
@@ -140,6 +144,30 @@ describe("the portal's copy of the setting (N411)", () => {
   test("Off with a service: only that it has one", async () => {
     await settingsPage({ body: { ...BLOCK, mode: "off", countries: [], lookup: { ...LOOKUP, service: true } } });
     expect(lines()).toContain("This portal has its own lookup service (IPinfo Lite).");
+  });
+
+  const DE_TOO = { country: "FR", name: "France (FR)", second: "DE", second_name: "Germany (DE)" };
+  test.each([
+    [{ country: "private", name: "a private network", second: null, second_name: null }, false, false,
+     ["Your address now, as this portal sees it: a private network.",
+      "If you are not on the portal's own network, this portal may not see real addresses - its operator checks "
+        + "FORWARDED_ALLOW_IPS."]],
+    [{ country: null, name: null, second: null, second_name: null }, false, false,
+     ["Your address now, as this portal sees it: not known."]],
+    [DE_TOO, true, true, [ADDRESS, "The lookup service places it in Germany (DE)."]],
+    [{ country: "FR", name: "France (FR)", second: "none", second_name: null }, true, true,
+     [ADDRESS, "The lookup service names no country for it."]],
+    [{ country: "FR", name: "France (FR)", second: null, second_name: null }, true, true,
+     [ADDRESS, "The lookup service has no answer for it yet."]],
+    [DE_TOO, true, false, [ADDRESS]],
+    [DE_TOO, false, true, [ADDRESS]],
+  ])("the viewer's address as this portal sees it (S4, N425): %j, ticked %s, a service here %s", async (address,
+                                                                                    ticked, service, said) => {
+    await settingsPage({ body: { ...BLOCK, second_source: ticked, lookup: { ...LOOKUP, service },
+                                 your_address: address } });
+    const all = lines(), at = all.indexOf(WHERE);
+    expect(all.slice(at + 1, at + 1 + said.length)).toEqual(said);
+    expect(all[at + 1 + said.length]).toMatch(/^This portal has /);                // the lookup's line follows
   });
 
   test("a load that fails says why in its card - the rest of Settings stays", async () => {

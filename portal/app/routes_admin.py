@@ -32,7 +32,7 @@ from app import remediation as rem
 from app import sessions, ticket, two_step
 from app.accounts import mfa, networks, sign_in_watch, trusted_countries
 from app.config import settings
-from app.countries import NAMES, is_code, lookup, name_of, refresh
+from app.countries import NAMES, country_of, is_code, lookup, name_of, refresh
 from app.crypto import CryptoError
 from app.db import get_db
 from app.mail import templates
@@ -1184,7 +1184,7 @@ def test_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db
 
 
 @router.get("/sign-in-countries")
-def sign_in_countries_copy(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
+def sign_in_countries_copy(request: Request, admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     """The organisation's trusted countries as this portal holds them (Phase
     7b, N411) - read-only, for its organisation administrators and the super
     administrator: the copy of PhishAwareness's setting the upkeep job last
@@ -1195,10 +1195,18 @@ def sign_in_countries_copy(admin=Depends(current_org_admin), db: Session = Depen
     PORTAL_SIGN_IN_COUNTRIES has the checks off (N196), or a value it does not
     know - taken as on (F6, N436); and whether this
     portal has a lookup service of its own (N209, N351 - never its key), with
-    the provider and the credit line its terms require. The setting itself is
-    changed in PhishAwareness (Manage, then Settings)."""
+    the provider and the credit line its terms require. And the viewer's
+    address as THIS portal sees it (the late security review's S4, N425 -
+    N187's "your address now"): its country by this portal's files and, with
+    the tick and a lookup service here, the service's remembered answer -
+    behind a proxy it does not trust, every address is the proxy's, "a
+    private network", and nothing is checked. The setting itself is changed
+    in PhishAwareness (Manage, then Settings)."""
     row = db.get(m.Setting, "singleton")
     setting = trusted_countries.stored(db)
+    network = sessions.ip_prefix(client_ip(request))
+    where = country_of(network)
+    second = lookup.remembered(network, db=db) if setting.second_source and lookup.available() else None
     return {
         "mode": setting.mode,
         "countries": [{"code": code, "name": name_of(code)} for code in setting.countries],
@@ -1206,6 +1214,8 @@ def sign_in_countries_copy(admin=Depends(current_org_admin), db: Session = Depen
         "second_source": setting.second_source,
         "read_at": _at(row.sign_in_countries_at) if row is not None else None,
         "gone_since": _at(row.sign_in_countries_gone_at) if row is not None else None,
+        "your_address": {"country": where, "name": name_of(where) if where else None, "second": second,
+                         "second_name": name_of(second) if second and second != lookup.NO_COUNTRY else None},
         "install_off": not refresh.enabled(),
         "install_switch_unknown": refresh.switch_unknown() is not None,
         "lookup": {"provider": lookup.NAME, "credit": lookup.CREDIT, "credit_url": lookup.CREDIT_URL,
