@@ -31,7 +31,7 @@ const setting = (extra = {}) => ({
   tenant_id: "t1", mode: "off", countries: [], time_zone: null, second_source: false, updated_at: null,
   updated_by: null, your_address: { country: "FR", name: "France (FR)", second: null, second_name: null },
   data: { has_data: true, date: "2026-11-10", is_old: false }, install_off: false, lookup_service: false,
-  warning: null, lookup: LOOKUP, ...extra });
+  install_switch_unknown: false, warning: null, lookup: LOOKUP, ...extra });
 const BLOCK = setting({ mode: "block", countries: [FR, DE], time_zone: "Europe/Paris", second_source: true,
                         lookup_service: true, lookup: SERVICE, updated_at: "2026-11-18T08:00:00Z",
                         updated_by: "boss@example.test" });
@@ -151,6 +151,14 @@ describe("what the page says", () => {
     expect(paragraph(sec, "Your address now: a private network.")).toBeTruthy();
     expect(paragraph(sec, "If you are not on the server's own network, this server may not see real addresses - its "
       + "operator checks FORWARDED_ALLOW_IPS.")).toBeTruthy();
+  });
+
+  test("a value this server's switch does not know is said - it is taken as on (F6, N436)", async () => {
+    page({ [PAGE]: { body: setting({ install_switch_unknown: true }) } });
+    const sec = await section();
+    expect(paragraph(sec, "This server's switch (SIGN_IN_COUNTRIES) has a value it does not know, so it is taken as "
+      + "on: what you save here applies. Its operator sets it to on or off.").className).toContain("banner-error");
+    expect(within(sec).queryByText(/switched off for every organisation/)).toBeNull();
   });
 
   test("an unknown country is no private network", async () => {

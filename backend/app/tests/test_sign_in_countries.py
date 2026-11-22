@@ -207,7 +207,7 @@ def test_an_administrator_reads_the_setting_and_their_address_now(org, table, cl
         "second_source": False, "updated_at": None, "updated_by": None,
         "your_address": {"country": "FR", "name": "France (FR)", "second": None, "second_name": None},
         "data": {"has_data": True, "date": "2026-11-10", "is_old": False},
-        "install_off": False, "lookup_service": False, "warning": None,
+        "install_off": False, "install_switch_unknown": False, "lookup_service": False, "warning": None,
         # the lookup's state (N208, N389): the one provider named even when this server has none
         "lookup": {"provider": "IPinfo Lite", "credit": "IP address data is powered by IPinfo",
                    "credit_url": "https://ipinfo.io", "service": False, "last_answer": None,
@@ -233,6 +233,15 @@ def test_the_page_says_when_the_data_is_old_missing_or_switched_off(org, table, 
     j = boss.get(org["tid"]).json()
     assert j["data"] == {"has_data": False, "date": None, "is_old": False}
     assert j["your_address"] == {"country": None, "name": None, "second": None, "second_name": None}
+
+
+@pytest.mark.parametrize("value, off, unknown", [("off", True, False), ("disabled", False, True),
+                                                 ("on", False, False), ("Yes", False, False)])
+def test_the_page_says_a_value_the_switch_does_not_know(org, table, monkeypatch, value, off, unknown):
+    """F6 (N436): a value that is neither on nor off is taken as on - the page says so (before: nothing)."""
+    monkeypatch.setattr(settings, "SIGN_IN_COUNTRIES", value)
+    j = Browser(org["boss"], FR).get(org["tid"]).json()
+    assert (j["install_off"], j.get("install_switch_unknown")) == (off, unknown)
 
 
 def test_the_page_says_a_lookup_service_is_set_never_its_key(org, table, monkeypatch):

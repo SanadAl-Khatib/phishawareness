@@ -397,7 +397,9 @@ endpoints actively reject credential-shaped fields.
   once an hour, and only from a session the organisation's portal signed in
   (its forwarding proved at `/verify`) - nothing is kept that was not told.
   *Switches:* `SIGN_IN_COUNTRIES=off` (backend) and `PORTAL_SIGN_IN_COUNTRIES=off`
-  (portal) make every organisation Off on that install - the emergency switch;
+  (portal) make every organisation Off on that install - the emergency switch
+  (any value but on or off is taken as on - the safe side; the start's log and
+  the setting page say so: FX19);
   each is its own app's: with the backend's alone off, the portal still checks
   its sessions, and what it refuses is still put on record here (FX21);
   `DEV_LOOPBACK_COUNTRY` / `PORTAL_DEV_LOOPBACK_COUNTRY` give a loopback address

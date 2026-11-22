@@ -493,7 +493,8 @@ PhishAwareness.
   app.countries import <file or folder>` - the backend's folder may be shared);
   `PORTAL_SIGN_IN_COUNTRIES=off` makes every organisation Off on this portal
   (the emergency switch - PhishAwareness's own switch does not reach the
-  portal); `PORTAL_DEV_LOOPBACK_COUNTRY` is for development
+  portal; any value but on or off is taken as on, said in the log at the
+  start and on the Settings card); `PORTAL_DEV_LOOPBACK_COUNTRY` is for development
   only. Behind a reverse proxy set `FORWARDED_ALLOW_IPS` to the proxy's
   address - **never `*`** (any client could then choose its own address).
 

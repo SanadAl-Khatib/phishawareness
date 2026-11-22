@@ -872,3 +872,58 @@ def test_a_held_daily_step_is_said_by_the_upkeep_with_the_state(server, monkeypa
     assert countries.country_of("2.1.2.0/24") == "FR"
     assert run(26 * 60) == [] and len(steps) == 2                           # due again: a new step
     assert run(27 * 60) == [("error", held.replace("2026-11-12 03:00", "2026-11-13 05:00"))]
+
+
+# --- the silent-failure review's F6 (FX19, N436): a value the switch does not know --------------------------
+@pytest.mark.parametrize("value, on, unknown", [
+    ("on", True, None), ("", True, None), (" Yes ", True, None), ("1", True, None), ("TRUE", True, None),
+    ("off", False, None), (" OFF ", False, None), ("0", False, None), ("no", False, None),
+    ("False", False, None),
+    ("disabled", True, "disabled"), (" none ", True, "none"), ("of", True, "of")])
+def test_the_switch_knows_on_and_off_and_takes_any_other_value_as_on(monkeypatch, value, on, unknown):
+    """The switch takes on or off and their listed synonyms; any other value keeps the checks on (the safe
+    side) and is named - for the start's line and the setting page."""
+    monkeypatch.setattr(settings, "SIGN_IN_COUNTRIES", value)
+    assert (refresh.enabled(), refresh.switch_unknown()) == (on, unknown)
+
+
+SWITCH_UNKNOWN = ("country data: SIGN_IN_COUNTRIES is 'disabled', a value the switch does not know - it is "
+                  "taken as on: each organisation's own setting applies (off, 0, false or no turns the "
+                  "checks off)")
+
+
+@pytest.mark.parametrize("value, said", [("disabled", [SWITCH_UNKNOWN]), ("off", []), ("on", [])])
+def test_the_start_says_a_value_the_switch_does_not_know(server, started, monkeypatch, value, said):
+    """An operator who sets SIGN_IN_COUNTRIES=disabled to end a lockout learns at the start that the checks
+    are still on - before, the log said nothing (F6). Said once, by the app's real start."""
+    monkeypatch.setattr(settings, "SIGN_IN_COUNTRIES", value)
+    with started():
+        pass
+    assert [line for line in _errors(server) if "SIGN_IN_COUNTRIES" in line] == said
+
+
+def test_a_daily_step_whose_thread_cannot_start_is_started_by_the_next_run(server, monkeypatch):
+    """FX53 (found by fix run 3): a daily step whose thread cannot be started (the system's limit on
+    threads) lets the lock go and is said: the next upkeep run starts it - before, no daily step ran again
+    until the app restarted."""
+    steps = []
+
+    def start(target):
+        if not steps:
+            steps.append(None)
+            raise RuntimeError("can't start new thread")
+        steps.append(target)
+    monkeypatch.setattr(refresh, "_running", threading.Lock())
+    monkeypatch.setattr(refresh, "_began", None, raising=False)
+    monkeypatch.setattr(refresh, "_start_thread", start)
+    server.publish(BODY)
+    try:
+        first = refresh.upkeep_step(NOW)
+    except RuntimeError:
+        first = "raised"                                  # before: out of the step, the lock kept
+    assert first is False                                               # no step: its thread did not start
+    assert refresh.upkeep_step(NOW + timedelta(minutes=5)) is True and len(steps) == 2
+    assert ("error", "country data: the daily step could not be started (RuntimeError) - the next upkeep run "
+                     "tries again") in server.said
+    steps[1]()                                                          # it runs: the download in use
+    assert countries.country_of("2.1.2.0/24") == "FR"

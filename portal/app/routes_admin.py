@@ -1190,7 +1190,8 @@ def sign_in_countries_copy(admin=Depends(current_org_admin), db: Session = Depen
     administrator: the copy of PhishAwareness's setting the upkeep job last
     read (mode, countries with their names, time zone, the lookup tick) and
     when it was read (None: never - Off); whether this install's switch
-    PORTAL_SIGN_IN_COUNTRIES has the checks off (N196); and whether this
+    PORTAL_SIGN_IN_COUNTRIES has the checks off (N196), or a value it does not
+    know - taken as on (F6, N436); and whether this
     portal has a lookup service of its own (N209, N351 - never its key), with
     the provider and the credit line its terms require. The setting itself is
     changed in PhishAwareness (Manage, then Settings)."""
@@ -1203,6 +1204,7 @@ def sign_in_countries_copy(admin=Depends(current_org_admin), db: Session = Depen
         "second_source": setting.second_source,
         "read_at": _at(row.sign_in_countries_at) if row is not None else None,
         "install_off": not refresh.enabled(),
+        "install_switch_unknown": refresh.switch_unknown() is not None,
         "lookup": {"provider": lookup.NAME, "credit": lookup.CREDIT, "credit_url": lookup.CREDIT_URL,
                    "service": lookup.available()},
     }

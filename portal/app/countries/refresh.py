@@ -79,6 +79,7 @@ _SHA = re.compile(r"([0-9a-fA-F]{64})(\s|\Z)")
 _CODE = re.compile(r"[A-Z]{2}\Z")            # a country's code, as delegated.parse reads it
 _DATE = re.compile(r"\d{8}\Z")
 _OFF = ("0", "false", "no", "off")
+_ON = ("", "1", "true", "yes", "on")         # "": set but empty - as unset, the default (on)
 _clock = time.monotonic
 
 
@@ -94,8 +95,17 @@ class Refused(Exception):
 def enabled() -> bool:
     """Is the country check on for this install (N196)? SIGN_IN_COUNTRIES=off
     makes every organisation behave as Off; anything else leaves each
-    organisation's own setting."""
+    organisation's own setting - a value that is neither on nor off too (the
+    safe side), said by switch_unknown()."""
     return settings.SIGN_IN_COUNTRIES.strip().lower() not in _OFF
+
+
+def switch_unknown() -> str | None:
+    """SIGN_IN_COUNTRIES's value when the switch does not know it - neither
+    on nor off (the silent-failure review's F6, N436): enabled() takes it as
+    on, and the start's log and the setting page say so. None: on or off."""
+    value = settings.SIGN_IN_COUNTRIES.strip()
+    return None if value.lower() in _ON + _OFF else value
 
 
 def downloading() -> bool:
@@ -313,7 +323,13 @@ def at_start() -> None:
     """The app's start, before requests are served: the saved table into use
     (N236) - a restart must not run without the country check until the first
     upkeep run. Nothing here stops the start: a missing or broken saved table
-    leaves no table in use, with what load() says."""
+    leaves no table in use, with what load() says. A value of the switch that
+    is neither on nor off is said here, as an error (F6, N436)."""
+    unknown = switch_unknown()
+    if unknown is not None:
+        log.error("country data: SIGN_IN_COUNTRIES is %r, a value the switch does not know - it is "
+                  "taken as on: each organisation's own setting applies (off, 0, false or no turns the "
+                  "checks off)", unknown)
     try:
         load()
     except Exception:        # deliberate: the start goes on - the log says why
@@ -510,7 +526,9 @@ def upkeep_step(now: datetime) -> bool:
     due - in a thread of its own while the download is on (a 55 MB download
     must not hold the upkeep's other steps), here when it is off. False when
     not due, or when the last one still runs - held past HELD, that is said
-    here with the data's state, which the held step cannot say (N440)."""
+    here with the data's state, which the held step cannot say (N440). A
+    thread that cannot be started lets the lock go, said as an error (FX53):
+    the next run starts the step again."""
     global _began, _held_said
     load(now)                                 # a table imported or saved meanwhile: in use within a run
     if not due(now):
@@ -535,7 +553,15 @@ def upkeep_step(now: datetime) -> bool:
         finally:
             _running.release()
 
-    _start_thread(run)
+    try:
+        _start_thread(run)
+    except Exception as exc:  # deliberate: a step whose thread cannot start must not keep the lock (FX53)
+        with _log_lock:
+            _began = None
+        _running.release()
+        log.error("country data: the daily step could not be started (%s) - the next upkeep run tries again",
+                  type(exc).__name__)
+        return False
     return True
 
 

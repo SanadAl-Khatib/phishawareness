@@ -3236,6 +3236,8 @@ const Adm = (() => {
   const SIC_NEVER='Not read from PhishAwareness yet - until it is, the portal checks no sign-in by country.';
   const SIC_INSTALL_OFF="This portal's own switch (PORTAL_SIGN_IN_COUNTRIES) is off: it checks no sign-in by "
     +'country, whatever the setting says.';
+  const SIC_INSTALL_UNKNOWN="This portal's own switch (PORTAL_SIGN_IN_COUNTRIES) has a value it does not know, so "
+    +'it is taken as on: the portal checks sign-ins as the setting says. Its operator sets it to on or off.';
   // whether this portal can ask the lookup service itself (N209, N351) - and, the setting on, whether it does
   function sicLookup(d, on){
     const lk=d.lookup || {}, second=on && d.second_source===true;
@@ -3254,6 +3256,7 @@ const Adm = (() => {
       d.read_at ? 'Read from PhishAwareness '+App.when(d.read_at)+'.' : SIC_NEVER,
       SIC_WHERE,
       d.install_off ? SIC_INSTALL_OFF : '',
+      d.install_switch_unknown ? SIC_INSTALL_UNKNOWN : '',
       sicLookup(d, on && !d.install_off)].filter(Boolean);
   }
   async function signInCountries(){

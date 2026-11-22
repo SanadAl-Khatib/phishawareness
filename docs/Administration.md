@@ -322,7 +322,8 @@ IPinfo Lite".
   `PORTAL_SIGN_IN_COUNTRIES=off` (portal) make every organisation behave as
   Off on that install - the emergency switch if a setting locks people out.
   Each switch is its own app's: to stop the checks at the portal too, set
-  both.
+  both. A switch takes on or off (or 1 / true / yes, 0 / false / no); any
+  other value is taken as on - the start's log and the setting page say so.
   `DEV_LOOPBACK_COUNTRY` (development only - refused in production) gives a
   loopback address a country, to try it on one machine.
 - *The client's address* decides the country: behind a reverse proxy, set

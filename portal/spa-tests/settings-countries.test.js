@@ -18,7 +18,7 @@ const LOOKUP = { provider: "IPinfo Lite", credit: "IP address data is powered by
                  credit_url: "https://ipinfo.io", service: false };
 const BLOCK = { mode: "block", countries: [{ code: "FR", name: "France (FR)" }, { code: "DE", name: "Germany (DE)" }],
                 time_zone: "Europe/Paris", second_source: false, read_at: "2026-11-19T08:55:00+00:00",
-                install_off: false, lookup: LOOKUP };
+                install_off: false, install_switch_unknown: false, lookup: LOOKUP };
 const WHERE = "Set in PhishAwareness under Manage, then Settings - the portal follows a change within 5 minutes.";
 const CREDIT = "IP address data is powered by IPinfo";
 let server, page;
@@ -92,6 +92,15 @@ describe("the portal's copy of the setting (N411)", () => {
     expect(lines().slice(-2)).toEqual([
       "This portal's own switch (PORTAL_SIGN_IN_COUNTRIES) is off: it checks no sign-in by country, whatever the "
         + "setting says.",
+      "This portal has no lookup service of its own.",
+    ]);
+  });
+
+  test("a value this install's own switch does not know is said - it is taken as on (F6, N436)", async () => {
+    await settingsPage({ body: { ...BLOCK, install_switch_unknown: true } });
+    expect(lines().slice(-2)).toEqual([
+      "This portal's own switch (PORTAL_SIGN_IN_COUNTRIES) has a value it does not know, so it is taken as on: the "
+        + "portal checks sign-ins as the setting says. Its operator sets it to on or off.",
       "This portal has no lookup service of its own.",
     ]);
   });

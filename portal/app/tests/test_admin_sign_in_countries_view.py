@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
 import app.db as dbm
@@ -43,7 +44,8 @@ def _view(fake_pa, role="org_admin") -> dict:
 
 def test_never_read_it_is_off_and_says_so(fake_pa, people):
     assert _view(fake_pa) == {"mode": "off", "countries": [], "time_zone": None, "second_source": False,
-                              "read_at": None, "install_off": False, "lookup": LOOKUP}
+                              "read_at": None, "install_off": False, "install_switch_unknown": False,
+                              "lookup": LOOKUP}
 
 
 def test_the_copy_as_it_was_read_and_when(fake_pa, people):
@@ -90,3 +92,13 @@ def test_this_installs_switch_off_is_said_the_copy_stays(fake_pa, people, monkey
     monkeypatch.setattr(settings, "SIGN_IN_COUNTRIES", "off")
     seen = _view(fake_pa)
     assert (seen["install_off"], seen["mode"]) == (True, "block")
+
+
+@pytest.mark.parametrize("value, off, unknown", [("off", True, False), ("disabled", False, True),
+                                                 ("1", False, False)])
+def test_a_value_the_switch_does_not_know_is_said(fake_pa, people, monkeypatch, value, off, unknown):
+    """F6 (N436): PORTAL_SIGN_IN_COUNTRIES neither on nor off is taken as on - the card is told so."""
+    _keep({"mode": "block", "countries": ["FR"], "time_zone": "Europe/Paris", "second_source": False})
+    monkeypatch.setattr(settings, "SIGN_IN_COUNTRIES", value)
+    seen = _view(fake_pa)
+    assert (seen["install_off"], seen.get("install_switch_unknown"), seen["mode"]) == (off, unknown, "block")

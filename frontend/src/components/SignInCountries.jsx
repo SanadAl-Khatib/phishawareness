@@ -38,6 +38,8 @@ const UNCHANGED = "Nothing was changed - the setting was already this.";
 const NO_DATA = "This server has no country data yet, so Alert and Block cannot be saved: they would check nothing.";
 const INSTALL_OFF = "This server has the check switched off for every organisation (SIGN_IN_COUNTRIES=off): what "
   + "you save here applies once its operator switches it on again.";
+const INSTALL_UNKNOWN = "This server's switch (SIGN_IN_COUNTRIES) has a value it does not know, so it is taken as "
+  + "on: what you save here applies. Its operator sets it to on or off.";
 const PRIVATE_HINT = "If you are not on the server's own network, this server may not see real addresses - its "
   + "operator checks FORWARDED_ALLOW_IPS.";
 const TICK_HINT = "Only each network's first address is sent, at most once a day. When it does not answer in "
@@ -161,6 +163,7 @@ export default function SignInCountries({ tenantId }) {
           registries&apos; files.
         </p>
         {cfg.install_off && <p className="banner banner-info flush">{INSTALL_OFF}</p>}
+        {cfg.install_switch_unknown && <p className="banner banner-error flush">{INSTALL_UNKNOWN}</p>}
         <div className="countries-facts">
           {cfg.data.has_data ? <p>{dataLine(cfg.data)}</p> : <p className="banner banner-error flush">{NO_DATA}</p>}
           <p>

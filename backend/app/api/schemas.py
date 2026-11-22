@@ -478,6 +478,7 @@ class SignInCountriesOut(BaseModel):
     your_address: YourAddressOut
     data: CountryDataOut
     install_off: bool                         # SIGN_IN_COUNTRIES=off: every organisation is Off (N196)
+    install_switch_unknown: bool              # a value the switch does not know: taken as on (F6, N436)
     lookup_service: bool                      # COUNTRY_LOOKUP is set on this server (N209's tick box)
     warning: Optional[str] = None             # a save: the lookup did not answer in time (N209)
     lookup: LookupStateOut                    # the lookup service's state (N208)
