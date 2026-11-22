@@ -1433,3 +1433,43 @@ def test_the_setting_save_lets_the_organisations_other_writes_go_on_postgres(mon
     r = page.Browser(boss, page.FR).put(tid, mode="alert", countries=["FR"], time_zone="Europe/Paris")
     assert r.status_code == 200, r.text
     assert seen == ["went in"]
+
+
+def test_two_summaries_at_once_say_an_organisations_lines_once_on_postgres(monkeypatch, dev_mail):
+    """Chat 44's note O4 (FX14): READ COMMITTED does not show one daily summary the other's uncommitted record
+    of an organisation's lines - the organisation's lock (lock_roster, in _claim_lines) makes the second wait,
+    then find the first's record: the lines are said once. Each run waits a moment after its claim, inside the
+    lock, so the other reaches it while it is held."""
+    import time
+    import uuid
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sqlalchemy import select
+
+    from app import countries
+    from app.accounts import upkeep
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name=f"FX14 {uuid.uuid4().hex[:8]}")
+        db.add(tenant)
+        db.flush()
+        db.add(m.SignInCountries(tenant_id=tenant.id, mode=m.CountryMode.alert, countries=["FR"],
+                                 time_zone="Europe/Paris"))
+        db.commit()
+        tid = tenant.id
+    make_user(tid, "org_admin")
+    monkeypatch.setattr(countries, "_table", None)            # no country data: the organisation has a line
+    real = upkeep._organisation_admins
+
+    def slow(db, tenant_id):
+        found = real(db, tenant_id)
+        if tenant_id == tid:
+            time.sleep(0.4)
+        return found
+    monkeypatch.setattr(upkeep, "_organisation_admins", slow)
+    now = datetime.now(timezone.utc)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: upkeep.summarise(now), range(2)))
+    a = m.AuditLog
+    with base.SessionLocal() as db:
+        records = db.execute(select(a.id).where(a.tenant_id == tid, a.action == upkeep.COUNTRY_CLAIM)).all()
+    assert len(records) == 1
