@@ -331,6 +331,15 @@ def test_the_lookups_misses_yesterday_are_said_with_the_tick(backend, people, ta
     assert _told(backend) == [{**NOTHING, "not_asked": 3}]
 
 
+def test_misses_past_phishawarenesss_bound_are_sent_as_the_bound(backend, people, table, service):
+    """P5 (N429): PhishAwareness takes at most 1,000,000 misses (its PortalSummaryIn's bound): more would be
+    refused - the whole summary, entries and all, and again the next day. The portal sends the bound."""
+    _set("alert", second=True)
+    _missed(T0.date() - timedelta(days=1), 1_500_000)
+    assert upkeep.summarise(T0) == 0
+    assert _told(backend) == [{**NOTHING, "not_asked": 1_000_000}]
+
+
 @pytest.mark.parametrize("how", ["no tick", "no service here", "none missed"])
 def test_no_misses_said_without_the_tick_a_service_or_a_miss(backend, people, table, monkeypatch, how):
     _set("alert", second=how != "no tick")

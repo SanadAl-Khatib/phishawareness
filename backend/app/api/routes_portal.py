@@ -434,13 +434,16 @@ def _off_the_record(db, record_id: str, tenant_id: str, kind: str, what: str = "
 SUMMARY_ACTION = "portal_review_summary"     # the organisation's record of the day: the claim (N346's)
 SUMMARY_EVERY = timedelta(hours=23)          # once a day, whichever of the portal's processes says it
 SUMMARY_MAX = 100_000                        # the numbers' bound: numbers and flags only, no words
+NOT_ASKED_MAX = 10 * SUMMARY_MAX             # the lookup's misses: the portal sends at most this (P5, N429)
 PORTAL_NO_COUNTRY_DATA = ("The portal has no country data. Its sign-ins are not checked by country until it "
                           "has some: Alert and Block do nothing there now. Ask the operator of the portal's "
                           "server to check the download of the registries' file.")
 
 
 def portal_not_asked(times: int) -> str:
-    return (f"The portal's lookup service could not be asked {times} {'time' if times == 1 else 'times'} "
+    """At the bound the portal sends the bound: "at least" (P5, N429)."""
+    count = f"at least {times}" if times >= NOT_ASKED_MAX else str(times)
+    return (f"The portal's lookup service could not be asked {count} {'time' if times == 1 else 'times'} "
             "yesterday - those sign-ins were checked with the registry files only.")
 
 
@@ -458,7 +461,7 @@ class PortalSummaryIn(BaseModel):
     high: int = Field(default=0, ge=0, le=SUMMARY_MAX, strict=True)
     employees: int = Field(default=0, ge=0, le=SUMMARY_MAX, strict=True)
     no_country_data: bool = Field(default=False, strict=True)
-    not_asked: int = Field(default=0, ge=0, le=10 * SUMMARY_MAX, strict=True)
+    not_asked: int = Field(default=0, ge=0, le=NOT_ASKED_MAX, strict=True)
 
     @model_validator(mode="after")
     def _numbers(self) -> "PortalSummaryIn":

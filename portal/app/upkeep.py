@@ -115,6 +115,7 @@ SETTING_GONE_AFTER = timedelta(days=1)  # PhishAwareness's own 404 for the setti
 SETTING_GONE = ("Not Found", "tenant not found")
 FIRST_SUMMARY = timedelta(minutes=1)   # ... the first: this long after the start
 SUMMARY_MAX = 100_000                  # entries in one summary: PhishAwareness takes no more
+NOT_ASKED_MAX = 10 * SUMMARY_MAX       # the lookup's misses in one: PhishAwareness takes no more (P5, N429)
 
 
 def _now() -> datetime:
@@ -417,12 +418,14 @@ def _summary_lines(db, now: datetime) -> tuple[bool, int]:
     portal's copy of the setting and this install's switch (effective: N196,
     N351): (no country data here - N184; how often this portal's lookup
     service could not be asked yesterday, with the tick and a service here -
-    N208, N209). Off: nothing to say."""
+    N208, N209) - at most NOT_ASKED_MAX, PhishAwareness's bound (more would
+    refuse the whole summary: P5, N429; it says "at least" there). Off:
+    nothing to say."""
     setting = trusted_countries.effective(db)
     if not setting.on:
         return False, 0
     missed = country_lookup.state(now=now, db=db).not_asked_yesterday if setting.second_source else 0
-    return not country_data.has_data(), missed
+    return not country_data.has_data(), min(missed, NOT_ASKED_MAX)
 
 
 def _new_entries(db, now: datetime) -> list:

@@ -140,6 +140,16 @@ def test_the_portals_lines_alone_have_their_own_subject_and_closing(admins, cloc
     assert _records(admins)[0]["no_country_data"] is True and _records(admins)[0]["not_asked"] == 3
 
 
+@pytest.mark.parametrize("times, said", [(1_000_000, "at least 1000000 times"), (999_999, "999999 times")])
+def test_at_the_bound_the_portals_misses_are_said_as_at_least(admins, clock, times, said):
+    """P5 (N429): the portal sends at most the bound (more is refused, with the whole summary) - so the bound
+    may stand for more."""
+    assert _say(admins, not_asked=times).json()["status"] == "sent"
+    [(_, body)] = _mails(ONE)
+    assert (f"The portal's lookup service could not be asked {said} yesterday - those sign-ins were checked "
+            "with the registry files only.") in body
+
+
 def test_the_lines_follow_the_entries_and_one_time_is_said_so(admins, clock):
     assert _say(admins, entries=2, high=1, employees=2, not_asked=1).json()["status"] == "sent"
     [(subject, body)] = _mails(ONE)
