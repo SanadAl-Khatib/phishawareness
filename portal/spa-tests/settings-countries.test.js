@@ -18,7 +18,7 @@ const LOOKUP = { provider: "IPinfo Lite", credit: "IP address data is powered by
                  credit_url: "https://ipinfo.io", service: false };
 const BLOCK = { mode: "block", countries: [{ code: "FR", name: "France (FR)" }, { code: "DE", name: "Germany (DE)" }],
                 time_zone: "Europe/Paris", second_source: false, read_at: "2026-11-19T08:55:00+00:00",
-                install_off: false, install_switch_unknown: false, lookup: LOOKUP };
+                gone_since: null, install_off: false, install_switch_unknown: false, lookup: LOOKUP };
 const WHERE = "Set in PhishAwareness under Manage, then Settings - the portal follows a change within 5 minutes.";
 const CREDIT = "IP address data is powered by IPinfo";
 let server, page;
@@ -74,6 +74,18 @@ describe("the portal's copy of the setting (N411)", () => {
     expect(lines().slice(0, 2)).toEqual([
       "Alert - a sign-in from outside the trusted countries goes on; the employee and the administrators are told.",
       "Trusted countries: France (FR).",
+    ]);
+  });
+
+  test("PhishAwareness's own 404 is said with since when, apart from the mode (S5, N426)", async () => {
+    await settingsPage({ body: { ...BLOCK, gone_since: "2026-11-19T08:58:00+00:00" } });
+    expect(lines().slice(0, 6)).toEqual([
+      "Block - a sign-in from outside the trusted countries is stopped until an administrator allows it.",
+      "Trusted countries: France (FR) and Germany (DE).",
+      "Time zone: Europe/Paris.",
+      "Read from PhishAwareness 19 November 2026 at 08:55.",
+      "PhishAwareness has no such setting (HTTP 404) since 19 November 2026 at 08:58.",
+      WHERE,
     ]);
   });
 

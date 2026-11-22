@@ -189,8 +189,28 @@ def last_day(time_zone: str | None, until: datetime) -> date:
 
 def keep(db: Session, answer: dict | None, now: datetime) -> None:
     """Keep PhishAwareness's answer (checked: pa_client.sign_in_countries) as
-    the copy, and when it came - None: it has no such setting (Off)."""
+    the copy, and when it came - None: it has no such setting (Off). A read
+    that worked ends a 404 (gone)."""
     row = rem.ensure_setting(db)
     row.sign_in_countries = None if answer is None else dict(answer)
     row.sign_in_countries_at = now
+    row.sign_in_countries_gone_at = None
     db.commit()
+
+
+def gone(db: Session, now: datetime, after: timedelta) -> tuple[datetime, bool]:
+    """PhishAwareness answered, in its own words, that it has no such setting
+    (a 404 - one older than the setting, or no such organisation: S5, N426):
+    (since when it has said so, is the copy gone now). The copy goes - Off -
+    only once it has said so for `after`; until then the copy read last
+    stays, as for any other failure (N350). When it was read stays the last
+    good read's."""
+    row = rem.ensure_setting(db)
+    since = as_utc(row.sign_in_countries_gone_at) if row.sign_in_countries_gone_at is not None else None
+    if since is None:
+        since = row.sign_in_countries_gone_at = now
+    dropped = now - since >= after
+    if dropped:
+        row.sign_in_countries = None
+    db.commit()
+    return since, dropped

@@ -619,3 +619,6 @@ class Setting(Base):
     # columns in db._patch_schema.
     sign_in_countries: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     sign_in_countries_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    # S5 (N426): since when PhishAwareness has answered, in its own words, that it has
+    # no such setting (a 404) - NULL once a read works; a day of it and the copy goes
+    sign_in_countries_gone_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)

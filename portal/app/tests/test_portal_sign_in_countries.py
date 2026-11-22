@@ -143,17 +143,60 @@ def test_it_is_said_once_then_about_once_a_day_and_news_again_once_it_worked(bac
     assert len(_lines(caplog, "could not be asked")) == 3
 
 
-def test_a_phishawareness_without_the_setting_404_is_off(backend, caplog):
+def _row():
+    with dbm.SessionLocal() as db:
+        row = db.get(m.Setting, "singleton")
+        return row.sign_in_countries_at, row.sign_in_countries_gone_at
+
+
+@pytest.mark.parametrize("detail", ["Not Found", "tenant not found"])
+def test_phishawarenesss_own_404_is_off_once_it_has_lasted_a_day(backend, caplog, detail):
+    """S5 (N426): a 404 in PhishAwareness's own words - one older than the setting (FastAPI's "Not Found"),
+    or no such organisation - keeps the copy for a day (before: Off at once), then Off; when it was read
+    stays the last good read's; a read that works ends it."""
     _run(0)
-    backend.answer = _Answer(404, {"detail": "Not Found"})
+    backend.answer = _Answer(404, {"detail": detail})
     _run(5)
-    assert _effective() == _countries().OFF and _stored() == _countries().OFF
-    _run(10)
+    assert _said(_effective()) == _as(BLOCK)                              # the copy read last stays
+    _run(60 * 24 + 4)
+    assert _effective().mode == "block" and _row() == (T0, T0 + timedelta(minutes=5))
     [line] = _lines(caplog, "sign-in countries")
-    assert "HTTP 404" in line and "Off" in line
+    assert line == ("sign-in countries: PhishAwareness has no such setting for this portal's organisation "
+                    "(HTTP 404 - it may be older than this portal) - the setting read last stays until that "
+                    "has lasted a day")
+    _run(60 * 24 + 5)                                                    # a day since the first 404: Off
+    assert _effective() == _countries().OFF and _stored() == _countries().OFF
+    assert _lines(caplog, "sign-in countries")[1:] == [
+        "sign-in countries: PhishAwareness has had no such setting for this portal's organisation since "
+        "2026-11-18 09:05 UTC (HTTP 404 - it may be older than this portal) - Off: no sign-in is checked by "
+        "country"]
+    assert _row() == (T0, T0 + timedelta(minutes=5))
     backend.answer = _Answer(200, dict(BLOCK))                           # updated: read again at the next run
-    _run(15)
-    assert _effective().mode == "block"
+    _run(60 * 24 + 10)
+    assert _effective().mode == "block" and _row() == (T0 + timedelta(days=1, minutes=10), None)
+
+
+class _Page(_Answer):
+    """A proxy's own page: not JSON."""
+
+    def json(self):
+        raise ValueError("not JSON")
+
+
+@pytest.mark.parametrize("answer", [_Page(404, "<html>Not Found</html>"),
+                                    _Answer(404, {"detail": "no route"}),
+                                    _Answer(404, {"error": "Not Found"}), _Answer(404, ["Not Found"])])
+def test_a_404_in_other_words_keeps_the_copy_as_any_failure(backend, caplog, answer):
+    """S5 (N426): a proxy's 404 (an allow-list of paths, a deploy) is no answer of PhishAwareness's - the copy
+    read last stays, for good, and the card is not told of a gone setting."""
+    _run(0)
+    backend.answer = answer
+    for minutes in (5, 60 * 24 * 2):
+        _run(minutes)
+    assert _said(_effective()) == _as(BLOCK) and _row() == (T0, None)
+    lines = _lines(caplog, "sign-in countries")
+    assert len(lines) == 2 and all("could not be asked" in line and "the setting read last stays" in line
+                                   for line in lines)
 
 
 def test_without_a_service_token_nothing_is_asked_and_never_read_is_off(backend, caplog):
@@ -257,6 +300,22 @@ def test_an_existing_portal_database_gains_the_columns_at_its_next_start(tmp_pat
     with db_engine.connect() as conn:
         rows = conn.exec_driver_sql("SELECT pa_tenant_id, sign_in_countries FROM settings").all()
     assert rows == [("T9", None)]
+
+
+def test_a_portal_database_of_the_7b_build_gains_the_404s_column(tmp_path, monkeypatch):
+    """S5 (N426): since when PhishAwareness has answered its own 404 is kept in the row (a restart, another
+    process) - a settings table made before FX5 gains the column at the next start."""
+    url = f"sqlite:///{tmp_path / 'portal.db'}"
+    db_engine = create_engine(url, future=True)
+    monkeypatch.setattr(dbm, "engine", db_engine)
+    monkeypatch.setattr(cfg, "DATABASE_URL", url)
+    dbm.init_db()
+    assert "sign_in_countries_gone_at" in _columns(db_engine)                      # new: create_all
+    with db_engine.begin() as conn:                             # as the 7b build made it
+        conn.exec_driver_sql("ALTER TABLE settings DROP COLUMN sign_in_countries_gone_at")
+    dbm._patch_schema()
+    dbm._patch_schema()                                         # a second start changes nothing
+    assert "sign_in_countries_gone_at" in _columns(db_engine)
 
 
 def test_a_copy_that_is_not_a_setting_is_off():

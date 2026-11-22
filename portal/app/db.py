@@ -260,6 +260,8 @@ def _patch_schema() -> None:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN sign_in_countries JSON")
         if "sign_in_countries_at" not in cols:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN sign_in_countries_at DATETIME")
+        if "sign_in_countries_gone_at" not in cols:      # S5 (N426): PhishAwareness's own 404, since when
+            conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN sign_in_countries_gone_at DATETIME")
 
         # Scrub the credentials the token replaced. A portal.db created before
         # the service-token change still holds the operator's PhishAwareness

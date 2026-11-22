@@ -3254,6 +3254,7 @@ const Adm = (() => {
       on && names.length ? 'Trusted countries: '+countryNames(names)+'.' : '',
       on && d.time_zone ? 'Time zone: '+d.time_zone+'.' : '',
       d.read_at ? 'Read from PhishAwareness '+App.when(d.read_at)+'.' : SIC_NEVER,
+      d.gone_since ? 'PhishAwareness has no such setting (HTTP 404) since '+App.when(d.gone_since)+'.' : '',
       SIC_WHERE,
       d.install_off ? SIC_INSTALL_OFF : '',
       d.install_switch_unknown ? SIC_INSTALL_UNKNOWN : '',

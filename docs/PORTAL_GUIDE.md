@@ -438,7 +438,11 @@ change reaches it within 5 minutes), its own country data
 (`portal/app/countries/`, `PORTAL_COUNTRY_DATA_DIR`) and its own lookup
 service (`PORTAL_COUNTRY_LOOKUP`, `PORTAL_COUNTRY_LOOKUP_KEY` - the tick counts
 only where the portal has one): an employee's sign-in never waits for
-PhishAwareness.
+PhishAwareness. When PhishAwareness answers, in its own words, that it has
+no such setting (HTTP 404 - one older than the portal, or no such
+organisation), the copy stays for a day, then the portal is Off; the Settings
+card says since when. Any other 404 (a proxy's page) keeps the copy, as any
+other failure does.
 
 - **What an employee sees.** With **Alert**, a sign-in from outside the
   trusted countries goes on; the employee and the administrators are emailed

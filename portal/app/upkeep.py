@@ -109,6 +109,10 @@ CLEANUP_BATCH = 500
 CLEANUP_EVERY = timedelta(days=1)
 FIRST_CLEANUP = timedelta(minutes=1)   # the first cleanup: this long after the start
 SUMMARY_EVERY = timedelta(days=1)      # the administrators' daily summary (Phase 7b, N200)
+SETTING_GONE_AFTER = timedelta(days=1)  # PhishAwareness's own 404 for the setting this long: Off (S5, N426)
+# a 404 in PhishAwareness's own words: FastAPI's for a path it does not have (one older than the
+# setting) and require_portal_token's for no such organisation - a proxy's page is no such answer
+SETTING_GONE = ("Not Found", "tenant not found")
 FIRST_SUMMARY = timedelta(minutes=1)   # ... the first: this long after the start
 SUMMARY_MAX = 100_000                  # entries in one summary: PhishAwareness takes no more
 
@@ -359,10 +363,13 @@ def read_sign_in_countries(now: datetime | None = None) -> bool:
     the call: no database connection is held while PhishAwareness is asked.
     PhishAwareness away, busy, refusing the token, answering what is not the
     setting - or no service token here, or one this server cannot read: the
-    copy read last stays (never read: Off). A 404 - a PhishAwareness older
-    than the setting, or no such organisation: the copy goes - Off (N350).
-    Each failure is said at once, then about once a day while it lasts, and is
-    news again once a read worked. True when it was read now."""
+    copy read last stays (never read: Off). A 404 in PhishAwareness's own
+    words (SETTING_GONE - one older than the setting, or no such
+    organisation): the copy goes - Off (N350) - once it has lasted
+    SETTING_GONE_AFTER (S5, N426); any other 404 (a proxy's page, say) is a
+    failure like the others. Each failure is said at once, then about once a
+    day while it lasts, and is news again once a read worked. True when it
+    was read now."""
     now = now or _now()
     try:
         with SessionLocal() as db:
@@ -374,12 +381,18 @@ def read_sign_in_countries(now: datetime | None = None) -> bool:
             raise pa.PAError(UNREADABLE, kind="not_configured")
         answer = pa.sign_in_countries(conn)
     except pa.PAError as exc:
-        if exc.status == 404:
+        if exc.status == 404 and exc.detail in SETTING_GONE:
             with SessionLocal() as db:
-                trusted_countries.keep(db, None, now)
-            _failed("sign_in_countries:gone", now, "sign-in countries: PhishAwareness has no such setting "
-                    "for this portal's organisation (HTTP 404 - it may be older than this portal) - Off: no "
-                    "sign-in is checked by country")
+                since, dropped = trusted_countries.gone(db, now, SETTING_GONE_AFTER)
+            if dropped:
+                _failed("sign_in_countries:off", now, "sign-in countries: PhishAwareness has had no such "
+                        "setting for this portal's organisation since %s UTC (HTTP 404 - it may be older "
+                        "than this portal) - Off: no sign-in is checked by country",
+                        since.strftime("%Y-%m-%d %H:%M"))
+            else:
+                _failed("sign_in_countries:gone", now, "sign-in countries: PhishAwareness has no such "
+                        "setting for this portal's organisation (HTTP 404 - it may be older than this "
+                        "portal) - the setting read last stays until that has lasted a day")
             return False
         with SessionLocal() as db:
             stays = ("the setting read last stays" if trusted_countries.stored(db).on
