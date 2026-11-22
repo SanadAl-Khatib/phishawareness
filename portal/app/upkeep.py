@@ -442,12 +442,20 @@ def _new_entries(db, now: datetime) -> list:
 
 
 def _claim_for_summary(db, rows: list, now: datetime) -> list:
-    """The rows this run tells - each taken by ONE UPDATE of its
-    summarised_at: one another process took first is not among them."""
+    """The rows this run tells - claimed CLEANUP_BATCH at a time: each batch
+    ONE set-based UPDATE of summarised_at, committed at once (the database
+    review's D5, N446 - a sign-in waits for one batch at most, never for the
+    whole backlog in one write); this run's are the ones it marked `now`, so
+    one another process took first is not among them."""
     e = m.PortalSignInEvent
-    return [row for row in rows if db.execute(
-        update(e).where(e.id == row.id, e.summarised_at.is_(None)).values(summarised_at=now)
-        .execution_options(synchronize_session=False)).rowcount == 1]
+    mine: set = set()
+    for start in range(0, len(rows), CLEANUP_BATCH):
+        ids = [row.id for row in rows[start:start + CLEANUP_BATCH]]
+        db.execute(update(e).where(e.id.in_(ids), e.summarised_at.is_(None)).values(summarised_at=now)
+                   .execution_options(synchronize_session=False))
+        mine.update(db.execute(select(e.id).where(e.id.in_(ids), e.summarised_at == now)).scalars())
+        db.commit()
+    return [row for row in rows if row.id in mine]
 
 
 def summarise(now: datetime) -> int:
@@ -479,8 +487,8 @@ def summarise(now: datetime) -> int:
                     "portal has %s; tried again tomorrow", "no service token or organisation for it"
                     if conn is not None else UNREADABLE)
             return 0
+        # the claims committed first, a batch at a time: nothing is held while PhishAwareness is asked
         claimed = _claim_for_summary(db, rows, now)
-        db.commit()                          # the claims first: nothing is held while PhishAwareness is asked
     if not (claimed or no_data or missed):  # another process took them meanwhile - and says them
         return 0
     status = None

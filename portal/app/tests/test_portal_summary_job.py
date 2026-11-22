@@ -253,6 +253,34 @@ def test_at_most_summary_max_entries_go_in_one_summary_the_rest_in_the_next(back
     assert [b["entries"] for b in _told(backend)] == [2, 1]
 
 
+def test_the_claims_are_short_writes_of_a_batch_each(backend, people, monkeypatch):
+    """D5 (N446): the claims are one set-based UPDATE per CLEANUP_BATCH entries, each committed at once - a
+    sign-in waits for one batch at most, never for a backlog of up to SUMMARY_MAX single UPDATEs in one
+    write (before: one UPDATE an entry, all of them in one transaction)."""
+    from sqlalchemy import event
+    monkeypatch.setattr(upkeep, "CLEANUP_BATCH", 2)
+    for n in range(5):
+        _entry(people["ann"] if n % 2 else people["bob"], entry_id=f"e{n}")
+    steps = []
+
+    def statement(conn, cursor, sql, params, context, many):
+        if sql.lstrip().upper().startswith("UPDATE PORTAL_SIGN_IN_EVENTS SET SUMMARISED_AT"):
+            steps.append("claim")
+
+    def commit(conn):
+        steps.append("commit")
+    event.listen(dbm.engine, "before_cursor_execute", statement)
+    event.listen(dbm.engine, "commit", commit)
+    try:
+        assert upkeep.summarise(T0) == 5
+    finally:
+        event.remove(dbm.engine, "before_cursor_execute", statement)
+        event.remove(dbm.engine, "commit", commit)
+    assert steps == ["claim", "commit"] * 3                                   # 2 + 2 + 1, each its own write
+    assert _told(backend) == [{**NOTHING, "entries": 5, "high": 5, "employees": 2}]
+    assert [_summarised(f"e{n}") for n in range(5)] == [T0] * 5
+
+
 def test_without_a_service_token_nothing_is_claimed_or_asked(backend, people, caplog):
     set_setting(pa_service_token=None)
     with caplog.at_level(logging.WARNING, logger="app.upkeep"):
