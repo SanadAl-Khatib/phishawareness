@@ -5,13 +5,24 @@ const NONCE = Array.from(crypto.getRandomValues(new Uint8Array(12)),
                          (b) => b.toString(16).padStart(2, '0')).join('');
 
 const App = (() => {
-  const K = { emp: 'portal_emp_token', adm: 'portal_admin_token', admMeta: 'portal_admin_meta' };
-  const state = { mode: null, empToken: null, adminToken: null, empUser: null, admin: null };
+  // Signed in = a session on the server (Phase 6a-2): its token is in an
+  // httpOnly cookie no script can read. Nothing about it is kept here - the
+  // keys below held the old 12-hour tokens and are wiped at load.
+  const LEGACY = ['portal_emp_token', 'portal_admin_token', 'portal_admin_meta'];
+  // empUser / admin: the account THIS tab shows (sent as X-Portal-As)
+  const state = { mode: null, empUser: null, admin: null, until: null };
   const $ = (id) => document.getElementById(id);
   const view = () => $('view');
 
   function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g,c=>(
     {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  // A value the page puts into a class name: one the style sheet knows, or
+  // none (6c review FX6 / S6) - a risk band is stored as PhishAwareness sent
+  // it; escaped, an unknown one could still add any class of this page.
+  const BANDS=['Low','Moderate','High','Critical'];
+  const STATUSES=['onboarding','active','remediation','flagged','departed'];
+  const bandClass=(b)=>BANDS.includes(b) ? b : '';
+  const statusClass=(s)=>STATUSES.includes(s) ? s : '';
 
   // The toast is a persistent live region too: it only fades (display:none would
   // take it out of the accessibility tree) and, like say(), gets its text a
@@ -23,9 +34,41 @@ const App = (() => {
     t._h=setTimeout(()=>{ t.classList.add('off'); t.textContent=''; },100+ms);
   }
 
-  async function api(path, {method='GET', body=null, token=null, form=null}={}){
-    const opt={ method, headers:{} };
-    if(token){ opt.headers['Authorization']='Bearer '+token; }
+  // A cookie's value - the production name (__Host-) first.
+  function cookie(name){
+    for(const n of ['__Host-'+name, name]){
+      const hit=document.cookie.split('; ').find((c)=>c.startsWith(n+'='));
+      if(hit) return decodeURIComponent(hit.slice(n.length+1));
+    }
+    return '';
+  }
+
+  // Every request goes with the session cookie; a change also with the CSRF
+  // value the server bound to that session, and with the account this tab
+  // shows - the server refuses it (409) if the browser is now signed in to
+  // another one. A 401 that says why shows the signed-out screen (unless
+  // `quiet`: the caller handles it); the error comes back marked `handled`.
+  // `asTab:false` - for whoever is signed in here, not this tab's account.
+  // `csrf`: the value to send instead of the session's (a sign-in's second
+  // step sends the proof of the sign-in this page began - Emp below).
+  // `as`: the account to name instead of this tab's (a sign-in the page had
+  // left, finished late, is signed out as itself - Emp.unwanted, review C1).
+  // `pause:false`: never paused for the account's code (the code's own request
+  // - it is the answer, and would wait for itself). `oneTimeCode`: the request
+  // carries a code of two-step sign-in (a step-up) - after a pause it is NOT
+  // sent again (Phase 7a, N125): the code that answered the pause has used
+  // that code's time (each code works once, never an earlier one after a
+  // later), so it would be refused as wrong and counted on the account's
+  // lock. It fails with the code 'not_resent', for the next code.
+  async function api(path, {method='GET', body=null, form=null, quiet=false, asTab=true, csrf=null, as=null,
+                            pause=true, oneTimeCode=false}={}){
+    const admin=path.startsWith('/api/portal/admin/');
+    const asked=epoch;
+    const before=confirms;            // the right codes heard before this request went (FX16)
+    const opt={ method, headers:{}, credentials:'same-origin' };
+    if(method!=='GET'){ opt.headers['X-CSRF-Token']=csrf!=null ? csrf : cookie(admin?'portal_admin_csrf':'portal_csrf'); }
+    const who = as!=null ? as : !asTab ? null : admin ? (state.admin&&state.admin.id) : (state.empUser&&state.empUser.id);
+    if(who){ opt.headers['X-Portal-As']=who; }
     if(form){ opt.body=form; }
     else if(body!=null){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
     const r=await fetch(path,opt);
@@ -37,9 +80,239 @@ const App = (() => {
         : (d && Array.isArray(d.password)) ? d.password.join(' ')
         : Array.isArray(d) ? d.map((x)=>((x.loc||[]).slice(-1)[0]||'')+': '+x.msg).join('; ')
         : ('HTTP '+r.status);
-      const err=new Error(msg); err.status=r.status; err.detail=d; throw err;
+      const err=new Error(msg); err.status=r.status; err.detail=d;
+      err.code=data&&data.code; err.where=data&&data.where;
+      // a refused code (Phase 6c): the tries this sign-in has left, or until
+      // when a locked account's codes are not checked
+      err.triesLeft=data&&Number.isInteger(data.tries_left) ? data.tries_left : null;
+      err.until=data&&typeof data.until==='string' ? data.until : null;
+      // not an end either (Phase 7b, N192): Block refused this network - said in the
+      // line while this tab shows the account the request was for
+      if(r.status===401 && err.code===OUTSIDE_COUNTRY){
+        err.message=outsideText(d);
+        if(asked===epoch && (admin ? state.admin : state.empUser)) outsideSaid(err.message);
+        throw err;
+      }
+      // not an end: the request waits for the account's code for this network,
+      // then goes again (Phase 7a, N19) - never for an account the tab has left
+      // meanwhile: nothing more is said about that one
+      if(r.status===401 && err.code==='confirm_again' && pause){
+        if(asked!==epoch){ err.handled=true; throw err; }
+        const notResent=()=>{ const no=new Error(CODE_FIRST); no.status=428; no.code='not_resent'; return no; };
+        // sent before the last right code: that code covers it - once more, nothing
+        // asked (FX16; sent again it counts from now, so a second pause asks); a
+        // step-up's code has had its time used: not sent (N125)
+        if(confirms!==before){
+          if(oneTimeCode) throw notResent();
+          return api(path, {method, body, form, quiet, asTab, csrf, as});
+        }
+        // a plain read may be the one asked again when the tab is shown (FX16 - shownAgain)
+        const probe = method==='GET' && !oneTimeCode ? {path, opt} : null;
+        await paused(admin?'admin':'employee', msg, probe);
+        if(probe && probe.data!==undefined) return probe.data;       // its own answer, got when the tab was shown
+        if(oneTimeCode) throw notResent();
+        return api(path, {method, body, form, quiet, asTab, csrf, as});
+      }
+      // an end (or another account) said for a sign-in the tab has left meanwhile
+      // - signed out, or another sign-in since: nothing more is said about it,
+      // and the next one goes on (FX37)
+      if(!quiet && r.status===401 && err.code){
+        if(asked===epoch) ended(admin?'admin':'employee', {detail:msg, code:err.code, where:err.where});
+        err.handled=true;
+      }
+      if(!quiet && r.status===409 && err.code==='other_account'){
+        if(asked===epoch) otherAccount(admin?'admin':'employee');
+        err.handled=true;
+      }
+      throw err;
     }
+    if(asked===epoch) outsideOver();       // a request went through: the network is let in (N192)
     return data;
+  }
+
+  // An answer of the wrong shape - a proxy's sign-in page, an older or broken
+  // server (Phase 7a, FX29): the page says it could not be loaded.
+  const UNREADABLE='The portal sent an answer this page cannot read.';
+  // (a null answer throws here - inside the callers' try, so it is "could not be loaded" too)
+  const allLists=(d, keys)=>keys.every((k)=>Array.isArray(d[k]));
+
+  // A request's answer kept for the sign-in that asked (FX37): `now()` reads
+  // the page's sign-in counter (Emp's and Adm's forget() move it on). The pair
+  // for .then(): an answer - or a refusal - that comes once the counter has
+  // moved is thrown as handled (signed out: that screen says so), so the
+  // callers' own sign-out path drops it - nothing drawn, said or thrown.
+  function only(now){
+    const run=now(), late=()=>now()!==run;
+    const gone=()=>{ const e=new Error('Signed out.'); e.handled=true; return e; };
+    return [(d)=>{ if(late()) throw gone(); return d; },
+            (e)=>{ if(late() && e) e.handled=true; throw e; }];
+  }
+
+  // A failed request's sentence - unless the signed-out screen already says it.
+  function fail(e){ if(!e.handled) toast(e.message); }
+
+  // --- a network outside the trusted countries (Phase 7b, N192) ----------------
+  // Under Block the portal refuses a request of a running sign-in from such a
+  // network: a 401 `outside_country`, which is NOT an end - nothing is signed
+  // out, the request fails with the server's sentence (its caller says it as
+  // it says any refusal), and the next request from a trusted network simply
+  // works. The sentence stays in ONE alert line (#outside) until a request of
+  // this account goes through, or the account leaves this tab - set once, not
+  // again at each refusal (each would be read out again).
+  const OUTSIDE_COUNTRY='outside_country';
+  const OUTSIDE_SENTENCE='This network is outside the countries your organisation trusts. An administrator must '
+    +'approve it. Your administrators have been told.';
+  const outsideText=(d)=>typeof d==='string' && d.trim() ? d : OUTSIDE_SENTENCE;
+  function outsideSaid(text){ const p=$('outside'); if(p && p.textContent!==text) p.textContent=text; }
+  function outsideOver(){ const p=$('outside'); if(p && p.textContent) p.textContent=''; }
+
+  // --- the code again on a network the sign-in has not used (Phase 7a, N19) ----
+  // The portal pauses a request from such a network: a 401 `confirm_again`,
+  // NOT an end - the sign-in goes on once the account's code for that network
+  // has come. Every request paused meanwhile waits on ONE question, the code
+  // dialog; a right code sends each of them again (a paused request did
+  // nothing on the server). It is over when the tab's account changes - a
+  // sign-out, an ended session (the 5th wrong code's too), another account, a
+  // new sign-in: the waiting requests end quietly (that screen says why). An
+  // employee's code is checked by the portal, an administrator's by
+  // PhishAwareness. There is nothing to cancel to - every request waits for
+  // the code - so Escape does nothing; "Sign out" is the other way out (a
+  // recovery code works at the next sign-in).
+  const CODE_HINT='After 5 wrong codes from this network, this sign-in ends. No phone at hand? Sign out, then '
+    +'sign in again with a recovery code.';
+  // a step-up that was paused (`oneTimeCode`, N125) - never answered: not sent
+  const CODE_FIRST='This network needed your code first, so nothing was changed - type the next code your app '
+    +'shows.';
+  const STILL_NEEDED='Your code is still needed - everything waits for it.';
+  // An Escape keydown on one of the page's modal dialogs (Phase 7a, FX20): the
+  // page's own answer `act`, and no close request. Chrome and Edge hold a
+  // dialog's `cancel` only once per click or key typed - a second Escape in a
+  // row closed it anyway (their close watcher); a cancelled keydown never asks
+  // to close. `cancel` stays for a close request that comes another way.
+  const escapeKey=(act)=>(ev)=>{ if(ev.key==='Escape'){ ev.preventDefault(); act(); } };
+  // confirms: the right codes this page has heard (its own, or one another tab
+  // typed - shownAgain): a request sent before the latest that comes back
+  // paused is covered by it (FX16).
+  let pause=null, epoch=0, confirmFrom=null, confirms=0;
+  // `probe`: a paused plain read ({path, opt}); the latest is what is asked again
+  // when the tab is shown (shownAgain).
+  function paused(kind, sentence, probe=null){
+    if(!pause){
+      let resolve, reject;
+      const promise=new Promise((yes, no)=>{ resolve=yes; reject=no; });
+      pause={kind, promise, resolve, reject, busy:false, probe:null, probing:false};
+      askCode(kind, sentence);
+    }
+    if(probe) pause.probe=probe;            // the latest paused read
+    return pause.promise;
+  }
+  // The question is answered: the dialog goes, the focus goes back, every
+  // paused request goes again.
+  function pauseOver(p){
+    confirms+=1;
+    if(pause!==p) return;
+    pause=null;
+    say('');
+    const d=$('confirm-dlg');
+    if(d&&d.open) d.close();
+    if(confirmFrom&&confirmFrom.isConnected) confirmFrom.focus();
+    p.resolve();
+  }
+  // A second tab of the same sign-in (FX16): the code typed there ends the
+  // pause for the sign-in, not here. Shown again while its question waits, the
+  // page asks ONE paused plain read again: a 200 - the question is over here
+  // too (that answer is the read's own; the others go again); paused still -
+  // the question stays; an end - the signed-out screen says why.
+  async function shownAgain(){
+    const p=pause;
+    if(!p || !p.probe || p.probing || document.visibilityState!=='visible') return;
+    p.probing=true;
+    // taken once, before it goes (FX38): a read paused meanwhile becomes the
+    // latest probe - it must not be handed this one's answer
+    const probe=p.probe;
+    const asked=epoch;
+    let r=null, data={};
+    try{
+      r=await fetch(probe.path, probe.opt);
+      const txt=await r.text();
+      try{ data=txt?JSON.parse(txt):{}; }catch(e){ data={detail:txt}; }
+    }catch(e){ r=null; }                 // no answer: the question stays
+    p.probing=false;
+    if(!r || pause!==p || asked!==epoch) return;
+    if(r.ok){ probe.data=data; pauseOver(p); return; }
+    // Block refused this network (Phase 7b, N192): no end - the question stays
+    if(r.status===401 && data && data.code===OUTSIDE_COUNTRY){ outsideSaid(outsideText(data.detail)); return; }
+    if(r.status===401 && data && data.code && data.code!=='confirm_again'){
+      ended(p.kind, {detail: typeof data.detail==='string' ? data.detail : '', code:data.code, where:data.where});
+    }
+  }
+  document.addEventListener('visibilitychange', shownAgain);
+  function endPause(){
+    epoch+=1;
+    outsideOver();                         // nothing said for the account this tab leaves (N192)
+    const over=pause;
+    pause=null;
+    const d=$('confirm-dlg');
+    if(d&&d.open) d.close();
+    if(over){ const e=new Error('Signed out.'); e.status=401; e.handled=true; over.reject(e); }
+  }
+  function codeDialog(){
+    let d=$('confirm-dlg');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='confirm-dlg'; d.className='card';
+    d.setAttribute('aria-labelledby','confirm-h');
+    d.setAttribute('aria-describedby','confirm-p');
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); });
+    d.addEventListener('keydown', escapeKey(()=>{}));
+    // closed anyway - a close request the page could not hold (FX20): while the
+    // code is still needed it comes back at once and says so; else every
+    // request would wait with no question to answer
+    d.addEventListener('close',()=>{ if(pause){ modal(d); $('cc').focus(); say(STILL_NEEDED); } });
+    document.body.appendChild(d);
+    return d;
+  }
+  function askCode(kind, sentence){
+    const d=codeDialog();
+    d.innerHTML=`<h2 id="confirm-h">Type your code to go on</h2>
+      <p id="confirm-p">${esc(sentence)}</p>
+      <form data-n="${NONCE}" data-submit="App.confirmCode" novalidate>
+        <label for="cc">Code from your authenticator app</label>
+        <input id="cc" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code from your authenticator app." aria-describedby="cc-hint cc-error">
+        <p class="small field-error" id="cc-error"></p>
+        <p class="small muted" id="cc-hint">${kind==='admin'?'PhishAwareness checks it. ':''}${CODE_HINT}</p>
+        <p class="small muted" id="confirm-status" role="status"></p>
+        <p class="small" id="confirm-err" role="alert"></p>
+        <div class="row"><button type="submit" class="primary">Go on</button>
+        <button type="button" class="ghost" data-n="${NONCE}" data-act="App.logout">Sign out</button></div>
+      </form>`;
+    confirmFrom=document.activeElement;
+    modal(d); $('cc').focus();
+  }
+  // Right: every paused request goes again. A wrong code is said at the
+  // field and emptied (each code works once) - after no answer, or a busy
+  // PhishAwareness, too: the code may have been used before the answer was
+  // lost (as the reset's, S2 / FX4). The 5th wrong code from the network ends
+  // the sign-in: the signed-out screen says so (api - not quiet).
+  async function confirmCode(){
+    const p=pause;
+    if(!p || p.busy) return;
+    const f=$('cc'), from=document.activeElement;
+    p.busy=true;
+    say('Checking your code...');          // the dialog's own status line
+    try{
+      await api(p.kind==='admin'?'/api/portal/admin/auth/session/confirm':'/api/portal/auth/session/confirm',
+                {method:'POST', body:{code:f.value.trim()}, pause:false});
+    }catch(e){
+      p.busy=false;
+      if(pause!==p || e.handled) return;     // signed out meanwhile, or that screen says why
+      say('');
+      if(e.code==='wrong_code' || e.status===503 || !e.status) f.value='';
+      refusedAt(f, e, refusalText(e), from);
+      return;
+    }
+    p.busy=false;
+    pauseOver(p);
   }
 
   // Messages go into the page's persistent live regions (announced because
@@ -50,7 +323,23 @@ const App = (() => {
   function say(text, kind='status'){
     clearTimeout(sayLater);
     $('say').textContent=''; $('oops').textContent='';
-    if(text){ sayLater=setTimeout(()=>{ $(kind==='alert'?'oops':'say').textContent=text; },100); }
+    // a status while a modal dialog is open: in that dialog's own status line
+    // (the page behind it is inert - 6c review A5)
+    const top=topModal(), box=kind==='status' && top ? top.querySelector('[role="status"]') : null;
+    if(box) box.textContent='';
+    if(text){ sayLater=setTimeout(()=>{ (box || $(kind==='alert'?'oops':'say')).textContent=text; },100); }
+  }
+  // The modal dialogs in the order they were opened: showModal puts each above
+  // the ones before it, and only the top one is read (6c review A5).
+  const modals=[];
+  function modal(d){
+    d.showModal();
+    const i=modals.indexOf(d); if(i>=0) modals.splice(i,1);
+    modals.push(d);
+  }
+  function topModal(){
+    for(let i=modals.length-1; i>=0; i--) if(modals[i].open) return modals[i];
+    return null;
   }
 
   // A form's fields, checked before it is sent (the forms are novalidate: the
@@ -59,7 +348,8 @@ const App = (() => {
   // focused (review RF12). The words are ours, in English: the browser's own
   // message is in the browser's language inside a lang=en page (re-review A4).
   function problemWith(f){
-    if(f.validity.valueMissing) return f.dataset.missing || 'Fill in this field.';
+    // only spaces in a field that must hold something is "missing" too
+    if(f.validity.valueMissing || (f.required && !f.value.trim())) return f.dataset.missing || 'Fill in this field.';
     if(f.validity.typeMismatch && f.type==='email') return 'Enter an address like name@company.com.';
     return 'Check this field.';
   }
@@ -73,9 +363,147 @@ const App = (() => {
       if(bad && !first) first=f;
     }
     if(!first) return true;
-    say(problemWith(first), 'alert');
+    shout(problemWith(first));
     first.focus();
     return false;
+  }
+  // An alert. While a modal dialog is open it goes into the TOP dialog's alert
+  // region: the page behind a modal is inert, its live regions are not read
+  // (review B1, 6c review A5) - emptied first, the text a moment later, like
+  // say(). `seen: false` - shown already (a field's error): heard, not seen
+  // twice (6c review A3).
+  let shoutLater=null;
+  function shout(text, {seen=true}={}){
+    const top=topModal(), box=top && top.querySelector('[role="alert"]');
+    if(!box){ say(text,'alert'); return; }
+    box.classList.toggle('sr-only', !seen);
+    clearTimeout(shoutLater); box.textContent='';
+    shoutLater=setTimeout(()=>{ box.textContent=text; },100);
+  }
+  // Modal dialogs other than "Still there?" (the reset of an employee's
+  // two-step sign-in): closed when the screen behind them goes - a signed-
+  // out screen under a modal could not be reached.
+  function closeDialogs(){
+    for(const d of document.querySelectorAll('dialog[open]')) if(d.id!=='still') d.close();
+  }
+
+  // The server refused what a field holds (Phase 6c: a code): said in the
+  // field's #<id>-error, the field marked invalid, the sentence announced -
+  // and the focus back in the field, unless it was moved elsewhere while the
+  // answer was on its way (`from`: where it was when the request was sent).
+  function fieldProblem(f, text, from){
+    const box=document.getElementById(f.id+'-error');
+    if(box) box.textContent=text;
+    f.setAttribute('aria-invalid','true');
+    shout(text, {seen:false});
+    backTo(f, from);
+  }
+  function backTo(f, from){
+    const now=document.activeElement;
+    if(!from || now===from || now===document.body || now===null) f.focus();
+  }
+  // A refused code: only a wrong one is a problem with what the field holds
+  // (fieldProblem). Anything else - no answer, busy, locked, an account that
+  // is not this administrator's to reset - is said in the alert line, and the
+  // field is not marked: nothing in it is wrong (6c review A3, WCAG 3.3.1; an
+  // earlier mark went when the form was sent - checkFields).
+  function refusedAt(f, e, text, from){
+    if(e.code==='wrong_code'){ fieldProblem(f, text, from); return; }
+    shout(text);
+    backTo(f, from);
+  }
+
+  // --- what the screens of two-step sign-in share (Phase 6c) -------------------
+  const WRONG_RECOVERY_CODE='That recovery code is not right - check it and type it again.';
+  // The sentence for a refused code: the server's own, plus what the page
+  // knows - how many tries this sign-in still has, or from when (the time,
+  // with the date when that is not today) a locked account's codes are checked
+  // again. `recovery`: a recovery code was typed - the server's sentence speaks
+  // of the authenticator app. No answer at all: said so.
+  function refusalText(e, {recovery=false}={}){
+    if(!e.status) return 'The portal did not answer - try again.';
+    if(e.code==='wrong_code'){
+      const said=recovery ? WRONG_RECOVERY_CODE : e.message;
+      if(e.triesLeft===null) return said;
+      return said+' '+(e.triesLeft===1 ? '1 try' : e.triesLeft+' tries')+' left.';
+    }
+    if(e.code==='locked' && e.until && !isNaN(Date.parse(e.until))){
+      const today=day(e.until)===day(new Date().toISOString());
+      return e.message+' Try again after '+(today ? clock(e.until) : when(e.until))+'.';
+    }
+    return e.message;
+  }
+  // Is what was typed an authenticator app's code - six digits (any script's,
+  // spaces aside), as the server tells the two kinds apart?
+  const looksLikeAppCode=(typed)=>/^\p{Nd}{6}$/u.test(typed.replace(/\s/g,''));
+  // How many recovery codes are left - from two down, with the advice.
+  function codesLeftText(n){
+    const count = n===0 ? 'no recovery codes' : n===1 ? '1 recovery code' : n+' recovery codes';
+    return 'You have '+count+' left.'+(n<=2 ? ' Make new ones under "Two-step sign-in" - without one, a lost '
+      +'phone locks you out until an administrator resets your two-step sign-in.' : '');
+  }
+  // A QR code drawn from the server's rows of modules ("1" = dark; app/
+  // accounts/qr.py): nothing is loaded, so the content security policy lets
+  // it show. Always dark on light, inside the light border of four modules a
+  // reader needs (the rows come without it) - G30.
+  const QR_NAME="QR code with this account's key for the authenticator app - the same key is written below";
+  function qrSvg(rows){
+    const B=4, size=rows.length+2*B;
+    let d='';                         // one rectangle per run of dark modules
+    rows.forEach((row,y)=>{
+      let x=0;
+      while(x<row.length){
+        if(row[x]!=='1'){ x+=1; continue; }
+        let w=1;
+        while(row[x+w]==='1') w+=1;
+        d+=`M${x+B} ${y+B}h${w}v1h-${w}z`;
+        x+=w;
+      }
+    });
+    return `<svg class="qr" role="img" aria-label="${esc(QR_NAME)}" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges">`
+      +`<rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  }
+  // The key as the authenticator app needs it: the QR code to scan, and the
+  // same key as text (in groups of four) with "Copy key" - `id`: the key's
+  // element, `act`: the copy action.
+  function keyHtml(k, id, act){
+    return `${qrSvg(k.qr)}
+      <p class="small muted">Cannot scan it? Type this key into the app instead (time-based, 6 digits):</p>
+      <p class="key-row"><code class="key" id="${id}">${esc(k.secret)}</code>
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="${act}">Copy key</button></p>`;
+  }
+  async function copyKey(secret){
+    try{ await navigator.clipboard.writeText(secret.replace(/\s/g,'')); say('Key copied.'); }
+    // no clipboard (a page not served over HTTPS), or the browser refused
+    catch(e){ say('Could not copy it - select the key and copy it yourself.'); }
+  }
+  // Recovery codes, shown once (the server keeps only their hashes): listed,
+  // copied, or saved as a text file.
+  const CODES_FILE='awareness-portal-recovery-codes.txt';
+  const REVOKE_AFTER_MS=60000;          // how long the file's address outlives the click
+  function codesHtml(codes, prefix){
+    return `<p>Each of these codes signs you in once when you cannot use your authenticator app. They are shown only now - keep them somewhere safe, not on the phone that has the app.</p>
+      <ul class="codes" role="list" aria-label="Recovery codes">${codes.map((c)=>`<li><code>${esc(c)}</code></li>`).join('')}</ul>
+      <div class="row"><button type="button" class="ghost" data-n="${NONCE}" data-act="${prefix}.copyCodes">Copy</button>
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="${prefix}.downloadCodes">Download as a text file</button></div>`;
+  }
+  async function copyCodes(codes){
+    try{ await navigator.clipboard.writeText(codes.join('\n')); say('Copied.'); }
+    catch(e){ say('Could not copy them - select the codes and copy them yourself.'); }
+  }
+  function downloadCodes(codes, email){
+    const text=[`Awareness Portal recovery codes for ${email}`,
+      `Made on ${day(new Date().toISOString())}. Earlier codes of this account no longer work.`, '',
+      ...codes, '', 'Each code signs you in once when you cannot use your authenticator app.',
+      'Keep this file somewhere safe - not on the phone that has the app.', ''].join('\r\n');
+    const url=URL.createObjectURL(new Blob([text],{type:'text/plain'}));
+    const a=document.createElement('a');
+    a.href=url; a.download=CODES_FILE;
+    document.body.appendChild(a); a.click(); a.remove();
+    // a browser may fetch the file after the click - and the page cannot know
+    // whether it was saved (a blocked download): it says what it did
+    setTimeout(()=>URL.revokeObjectURL(url), REVOKE_AFTER_MS);
+    say(`Download started - check that ${CODES_FILE} was saved.`);
   }
 
   // Each screen names itself in the tab title (review RF24).
@@ -89,20 +517,248 @@ const App = (() => {
     if(h){ h.setAttribute('tabindex','-1'); h.focus(); }
   }
 
+  // Times and dates in the page's language (lang=en; British, as its words),
+  // never the browser's locale - read aloud in the wrong language (review C4)
+  const clock=(iso)=>new Date(iso).toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit'});
+  const when=(iso)=>new Date(iso).toLocaleString('en-GB',
+    {day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit'});
+  const day=(iso)=>new Date(iso).toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'});
+
   function setChrome(){
     $('modeLabel').textContent = state.mode==='employee' ? '- Employee'
       : state.mode==='admin' ? '- Administrator' : '';
-    const signedIn = (state.mode==='employee'&&state.empToken)||(state.mode==='admin'&&state.adminToken);
+    const signedIn = (state.mode==='employee'&&state.empUser)||(state.mode==='admin'&&state.admin);
     $('logoutBtn').classList.toggle('hidden', !signedIn);
     $('who').textContent = state.mode==='employee'&&state.empUser ? state.empUser.email
       : state.mode==='admin'&&state.admin ? state.admin.email : '';
+    // the 8-hour end: 30 idle minutes end a sign-in sooner (review C5)
+    $('until').textContent = signedIn&&state.until ? 'Sign-in ends by '+clock(state.until)+' at the latest' : '';
   }
 
-  function logout(){
-    if(state.mode==='employee'){ localStorage.removeItem(K.emp); state.empToken=null; state.empUser=null; }
-    else if(state.mode==='admin'){ localStorage.removeItem(K.adm); localStorage.removeItem(K.admMeta); state.adminToken=null; state.admin=null; }
-    Emp.forget();
+  // The tab now shows this account (a sign-in, or the server's answer at load).
+  function bind(mode, s){
+    endPause();                       // a question for the last sign-in's code is over
+    if(mode==='employee'){ state.empUser={...(state.empUser||{}), id:s.id, email:s.email}; }
+    else{ state.admin={...(state.admin||{}), id:s.id, email:s.email, role:s.role, tenant_id:s.tenant_id}; }
+    state.until=s.signed_in_until;
+    setChrome(); startWatch(mode);
+  }
+
+  // Only the server's yes signs this browser out (it says yes with no session
+  // too): otherwise the session and its cookie stay, and the next person at
+  // this computer would be let in as this one - so the tab stays signed in
+  // and says so (review CR-M1). The session signed out is the one watched: a
+  // link page shows the employee screens while an admin may be signed in.
+  async function logout(){
+    const mode=watch ? watch.mode : state.mode;
+    say('Signing out...');
+    try{ await api(mode==='admin'?'/api/portal/admin/auth/logout':'/api/portal/auth/logout',{method:'POST',quiet:true}); }
+    catch(e){
+      // the browser is now another account's: nothing was signed out (CR-L2)
+      if(e.status===409 && e.code==='other_account'){ otherAccount(mode); return; }
+      problem(e.status===503 ? e.message : 'Could not sign out - try again.');
+      return;
+    }
+    // nothing of the account stays: no dialog over the start page (the reset
+    // of an employee's two-step sign-in, opened under "Still there?"), and
+    // nothing it held (6c review C3 / C4) - nor a question for its code
+    stopWatch(); endPause(); closeDialogs();
+    if(mode==='employee'){ state.empUser=null; } else if(mode==='admin'){ state.admin=null; }
+    Emp.forget(); Adm.forget();
     state.mode=null; setChrome(); landing(); say('Signed out.');
+  }
+
+  // --- a session that ended, and another account in this browser ---------------
+  function whereText(w){
+    return 'That sign-in was at '+(w.at?when(w.at):'an unknown time')
+      +(w.browser?' from '+w.browser:'')+(w.network?' (network '+w.network+')':'')+'.';
+  }
+  function ended(kind, body){
+    stopWatch(); endPause(); closeDialogs();
+    if(kind==='admin'){ state.admin=null; Adm.forget(); } else { state.empUser=null; Emp.forget(); }
+    state.mode=kind; setChrome(); title('Signed out');
+    const w=body.where;
+    const said = body.code==='signed_in_elsewhere' && w ? whereText(w) : '';
+    const where = said ? `<p>${esc(said)}</p>` : '';
+    // "Forgot password?" for a newer sign-in elsewhere - and for a "This
+    // wasn't me" whose link could not be sent (FX27)
+    const forgot = kind==='employee' && (body.code==='signed_in_elsewhere' || body.forgot===true)
+      ? ` <button class="ghost" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button>` : '';
+    view().innerHTML = `
+      <div class="card" style="max-width:440px;margin:6vh auto">
+        <h2>You are signed out</h2>
+        <p>${esc(body.detail)}</p>${where}
+        <button class="primary" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${kind}"]'>Sign in again</button>${forgot}
+      </div>`;
+    focusHeading(); say(said ? body.detail+' '+said : body.detail, 'alert');   // all the screen says (C7)
+    // said: now this browser forgets that sign-in (its cookies) - or this
+    // screen, with where the newer sign-in came from, returns at every visit
+    // for hours (a shared computer). A newer sign-in made meanwhile in
+    // another tab is left alone (?ended=1; review CR-L5).
+    api(kind==='admin'?'/api/portal/admin/auth/logout?ended=1':'/api/portal/auth/logout?ended=1',
+        {method:'POST', quiet:true}).catch(()=>{});      // the tab shows no account any more
+  }
+  function signInAgain(kind){ if(kind==='admin') Adm.authScreen(); else Emp.authScreen('login'); }
+
+  // The browser is now signed in to another account of this kind: nothing
+  // was done here; the way on is that account's own screens, where it signs
+  // out (review C6) - asked as whoever it is now (the tab shows no one).
+  function otherAccount(kind){
+    stopWatch(); endPause(); closeDialogs();
+    state.empUser=null; state.admin=null; setChrome(); title('Another account');
+    view().innerHTML = `
+      <div class="card" style="max-width:440px;margin:6vh auto">
+        <h2>Signed in to another account</h2>
+        <p>This browser is now signed in to another account - nothing was done here. You can continue as that account, and sign out from its screens.</p>
+        <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}"]'>Continue as that account</button>
+      </div>`;
+    focusHeading(); say('This browser is now signed in to another account.','alert');
+  }
+
+  // --- "Still there?" (WCAG 2.2.1): two minutes before the idle end --------------
+  // Asking "am I still signed in?" never counts as activity, and the lesson
+  // heartbeat does not either; the times are the server's (its clock may differ).
+  const WARN_MS=2*60*1000;
+  // One watch, one chain of polls (review C8): a single timer, and every
+  // answer numbered - one from before a later poll or "Stay" is old, ignored.
+  let watch=null, lastFocus=null;
+  function startWatch(mode){ stopWatch(); watch={mode, timer:null, asked:0}; poll(); }
+  function stopWatch(){ if(watch&&watch.timer) clearTimeout(watch.timer); watch=null; closeStill(); }
+  function later(w, ms){ clearTimeout(w.timer); w.timer=setTimeout(poll, ms); }
+  const sessionPath=(mode)=>mode==='admin'?'/api/portal/admin/auth/session':'/api/portal/auth/session';
+  async function poll(){
+    const w=watch; if(!w) return;
+    const asked=++w.asked;
+    let s;
+    try{ s=await api(sessionPath(w.mode),{quiet:true}); }
+    catch(e){
+      if(watch!==w || asked!==w.asked) return;
+      // Block refused this network (Phase 7b, N192): no end - the watch goes by
+      // its last answer (its ends, "Still there?") and asks again
+      if(e.status===401 && e.code===OUTSIDE_COUNTRY){ if(w.offset===undefined) later(w, 30000); else timed(w); return; }
+      if(e.status===401){ ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return; }
+      if(e.status===409){ otherAccount(w.mode); return; }
+      later(w, 30000); return;                         // no answer now: ask again soon
+    }
+    if(watch!==w || asked!==w.asked) return;
+    heard(w, s);
+  }
+  // The server's word on the session (a poll's or a keepalive's answer): its
+  // ends by the server's clock, and whether "Still there?" is asked.
+  function heard(w, s){
+    w.offset=Date.parse(s.now) - Date.now();
+    w.idleUntil=Date.parse(s.idle_until); w.until=Date.parse(s.signed_in_until);
+    state.until=s.signed_in_until; setChrome();
+    timed(w);
+  }
+  function timed(w){
+    const left=Math.min(w.idleUntil, w.until) - (Date.now()+w.offset);
+    if(left<=WARN_MS){
+      // the 8-hour end, once the user was told, is not asked again (review A2)
+      if(w.idleUntil<=w.until || w.told!==w.until) openStill(w);
+      later(w, Math.max(1000, Math.min(30000, left)));
+    }
+    else {
+      // closed by an answer, not by the user: say why (review C1)
+      if(($('still')||{}).open){ closeStill(); say('You are still signed in - the portal was used in another tab.'); }
+      later(w, Math.min(60000, left-WARN_MS));
+    }
+  }
+  function stillDialog(){
+    let d=$('still');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='still'; d.className='card';
+    d.setAttribute('role','alertdialog');
+    d.setAttribute('aria-labelledby','still-h');
+    d.setAttribute('aria-describedby','still-p');
+    d.innerHTML=`<h2 id="still-h">Still there?</h2><p id="still-p"></p>
+      <p class="small" id="still-err" role="alert"></p>
+      <div class="row"><button class="primary" id="still-stay" data-n="${NONCE}" data-act="App.stay">Stay signed in</button>
+      <button class="primary" id="still-ok" data-n="${NONCE}" data-act="App.keepWorking">Keep working</button>
+      <button class="ghost" data-n="${NONCE}" data-act="App.logout">Sign out</button></div>`;
+    // Escape = the first choice: stay signed in - or, at the 8-hour end that
+    // nothing extends, keep working
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); if(d.dataset.end==='idle') stay(); else keepWorking(); });
+    document.body.appendChild(d);
+    return d;
+  }
+  // The idle end first: "Still there?" - staying extends it. The 8-hour end
+  // first: it only tells (nothing extends it), and the first, focused choice
+  // keeps the user working - never "Sign out" (review A2).
+  function openStill(w){
+    const d=stillDialog();
+    const idleFirst=w.idleUntil<=w.until, was=d.dataset.end;
+    d.dataset.end = idleFirst ? 'idle' : 'absolute';
+    $('still-h').textContent = idleFirst ? 'Still there?' : 'Your sign-in ends at '+clock(w.until-w.offset);
+    $('still-p').textContent = idleFirst
+      ? 'You have not used the portal for a while. You will be signed out at '+clock(w.idleUntil-w.offset)+' unless you stay.'
+      : 'A sign-in lasts at most 8 hours and cannot be extended. Save your work - then sign in again to go on.';
+    $('still-stay').classList.toggle('hidden', !idleFirst);
+    $('still-ok').classList.toggle('hidden', idleFirst);
+    if(!d.open){
+      clearTimeout(errLater); $('still-err').textContent='';     // a problem from last time is over
+      lastFocus=document.activeElement; modal(d); $(idleFirst?'still-stay':'still-ok').focus();
+    }
+    // the other case now (another tab's activity): its first choice, not a hidden button (C1)
+    else if(was!==d.dataset.end){ $(idleFirst?'still-stay':'still-ok').focus(); }
+  }
+  // A choice in "Still there?" that fails is said INSIDE the dialog while it
+  // is open: the page behind a modal is inert, its live regions are not read
+  // (review B1). Like say(): emptied first, the text a moment later.
+  let errLater=null;
+  function problem(text){
+    const d=$('still');
+    if(!(d&&d.open)){ say(text,'alert'); return; }
+    const p=$('still-err');
+    p.classList.remove('sr-only');        // a field's refusal heard here before is not this (A3 / A5)
+    clearTimeout(errLater); p.textContent='';
+    errLater=setTimeout(()=>{ p.textContent=text; },100);
+  }
+  // Told about the 8-hour end: the dialog goes and does not come back (no
+  // keepalive - it could not move that end).
+  function keepWorking(){
+    if(watch) watch.told=watch.until;
+    closeStill();
+  }
+  function closeStill(){
+    const d=$('still');
+    if(d&&d.open){ d.close(); if(lastFocus&&lastFocus.focus) lastFocus.focus(); }
+  }
+  // One "Stay" at a time (Escape is no busy button), and its answer only for
+  // the watch that asked: signed out meanwhile, it says nothing (review C8).
+  async function stay(){
+    const w=watch; if(!w || w.staying) return;
+    w.staying=true;
+    let s;
+    try{
+      s=await api(w.mode==='admin'?'/api/portal/admin/auth/session/keepalive':'/api/portal/auth/session/keepalive',
+                  {method:'POST', quiet:true});
+    }catch(e){
+      w.staying=false;
+      if(watch!==w) return;
+      if(e.status===401 && e.code!==OUTSIDE_COUNTRY){
+        ended(w.mode,{detail:e.message, code:e.code||'signed_out', where:e.where}); return;
+      }
+      if(e.status===409){ otherAccount(w.mode); return; }
+      // an Escape the browser did not hold closed the dialog: back, to say it -
+      // unless an answer meanwhile closed it (another tab: nothing to stay for; RR-1)
+      if(!$('still').open){
+        if(Math.min(w.idleUntil, w.until) - (Date.now()+w.offset) > WARN_MS) return;
+        openStill(w);
+      }
+      if($('still').dataset.end!=='idle') return;     // the 8-hour notice: Stay is no choice there
+      // Block refused this network (Phase 7b, N192): no end - its sentence as it is (from a
+      // trusted network Stay works)
+      problem(e.code===OUTSIDE_COUNTRY ? e.message
+        : (e.status ? e.message : 'The portal did not answer.')+' Choose "Stay signed in" again.');
+      return;
+    }
+    w.staying=false;
+    if(watch!==w) return;
+    ++w.asked;                            // a poll on its way asked before this
+    closeStill(); say('You are still signed in.');
+    heard(w, s);
   }
 
   function landing(){
@@ -124,29 +780,138 @@ const App = (() => {
     focusHeading();
   }
 
-  function enter(mode){
+  // Signed in already? The server says (the cookie is not readable here).
+  async function enter(mode){
     state.mode=mode; setChrome();
-    if(mode==='employee'){
-      state.empToken=localStorage.getItem(K.emp);
-      if(state.empToken){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); } else { Emp.authScreen(); }
-    } else {
-      state.adminToken=localStorage.getItem(K.adm);
-      const meta=localStorage.getItem(K.admMeta);
-      if(state.adminToken){ state.admin=meta?JSON.parse(meta):{email:''}; Adm.home(); }
-      else { Adm.authScreen(); }
+    let s=null;
+    try{ s=await api(sessionPath(mode),{quiet:true}); }
+    catch(e){
+      if(e.handled) return;           // asked for the code, then signed out meanwhile: that screen is up
+      // Block refuses this network (Phase 7b, N192): no end - it cannot be checked from here
+      if(e.status===401 && e.code===OUTSIDE_COUNTRY){ notChecked(mode, e); return; }
+      if(e.status===401 && e.code && e.code!=='signed_out'){
+        ended(mode,{detail:e.message, code:e.code, where:e.where}); return;
+      }
+      if(e.status!==401){ notChecked(mode, e); return; }
     }
+    if(!s){ if(mode==='employee'){ Emp.signIn(); } else { Adm.authScreen(); } return; }
+    bind(mode, s);
+    if(mode==='employee'){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); }
+    else { const still=Adm.mine(); Adm.home().then(()=>{ if(still()) focusHeading(); }); }
   }
 
-  function boot(){ if(Emp.takeLink()){ Emp.linkPage(); } else { landing(); } }
+  // No usable answer to "am I signed in?" (busy, no answer): neither the
+  // sign-in form nor the dashboard - say so, with a way on (review C2).
+  function notChecked(mode, e){
+    const text=e.status ? e.message : 'The portal did not answer.';
+    title('Sign-in not checked');
+    view().innerHTML = `
+      <div class="card" style="max-width:440px;margin:6vh auto">
+        <h2>Your sign-in could not be checked</h2>
+        <p>${esc(text)}</p>
+        <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${mode}"]'>Try again</button>
+        <button class="ghost" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${mode}"]'>Sign in</button>
+      </div>`;
+    focusHeading(); say(text,'alert');
+  }
 
-  return { state, api, esc, toast, say, checkFields, title, focusHeading, view, setChrome, logout, landing,
-           enter, boot, K };
+  function boot(){
+    for(const k of LEGACY){ try{ localStorage.removeItem(k); }catch(e){ /* storage blocked */ } }
+    // a reload in the middle of a sign-in takes it up where it was (Phase 6c)
+    if(Emp.takeLink()){ Emp.linkPage(); } else if(Emp.unfinished()){ Emp.resume(); } else { landing(); }
+  }
+
+  // --- where a network was (Phase 7b, N195, N205, N339 - the console's N390, N391): the Activity review's
+  // entries and the employee's own Security page (N410) say it alike ---------------------------------------
+  // The countries' English names by ISO 3166-1 alpha-2 code: the portal's app/countries/names.py,
+  // written here by a script - a page test checks they are the same (change it there first).
+  const COUNTRY_NAMES={
+    AD:"Andorra", AE:"United Arab Emirates", AF:"Afghanistan", AG:"Antigua and Barbuda", AI:"Anguilla",
+    AL:"Albania", AM:"Armenia", AO:"Angola", AQ:"Antarctica", AR:"Argentina", AS:"American Samoa", AT:"Austria",
+    AU:"Australia", AW:"Aruba", AX:"Åland Islands", AZ:"Azerbaijan", BA:"Bosnia and Herzegovina",
+    BB:"Barbados", BD:"Bangladesh", BE:"Belgium", BF:"Burkina Faso", BG:"Bulgaria", BH:"Bahrain", BI:"Burundi",
+    BJ:"Benin", BL:"Saint Barthélemy", BM:"Bermuda", BN:"Brunei", BO:"Bolivia",
+    BQ:"Bonaire, Sint Eustatius and Saba", BR:"Brazil", BS:"Bahamas", BT:"Bhutan", BV:"Bouvet Island",
+    BW:"Botswana", BY:"Belarus", BZ:"Belize", CA:"Canada", CC:"Cocos (Keeling) Islands",
+    CD:"Democratic Republic of the Congo", CF:"Central African Republic", CG:"Congo", CH:"Switzerland",
+    CI:"Côte d'Ivoire", CK:"Cook Islands", CL:"Chile", CM:"Cameroon", CN:"China", CO:"Colombia",
+    CR:"Costa Rica", CU:"Cuba", CV:"Cabo Verde", CW:"Curaçao", CX:"Christmas Island", CY:"Cyprus",
+    CZ:"Czechia", DE:"Germany", DJ:"Djibouti", DK:"Denmark", DM:"Dominica", DO:"Dominican Republic", DZ:"Algeria",
+    EC:"Ecuador", EE:"Estonia", EG:"Egypt", EH:"Western Sahara", ER:"Eritrea", ES:"Spain", ET:"Ethiopia",
+    FI:"Finland", FJ:"Fiji", FK:"Falkland Islands", FM:"Micronesia", FO:"Faroe Islands", FR:"France", GA:"Gabon",
+    GB:"United Kingdom", GD:"Grenada", GE:"Georgia", GF:"French Guiana", GG:"Guernsey", GH:"Ghana", GI:"Gibraltar",
+    GL:"Greenland", GM:"Gambia", GN:"Guinea", GP:"Guadeloupe", GQ:"Equatorial Guinea", GR:"Greece",
+    GS:"South Georgia and the South Sandwich Islands", GT:"Guatemala", GU:"Guam", GW:"Guinea-Bissau", GY:"Guyana",
+    HK:"Hong Kong", HM:"Heard Island and McDonald Islands", HN:"Honduras", HR:"Croatia", HT:"Haiti", HU:"Hungary",
+    ID:"Indonesia", IE:"Ireland", IL:"Israel", IM:"Isle of Man", IN:"India", IO:"British Indian Ocean Territory",
+    IQ:"Iraq", IR:"Iran", IS:"Iceland", IT:"Italy", JE:"Jersey", JM:"Jamaica", JO:"Jordan", JP:"Japan", KE:"Kenya",
+    KG:"Kyrgyzstan", KH:"Cambodia", KI:"Kiribati", KM:"Comoros", KN:"Saint Kitts and Nevis", KP:"North Korea",
+    KR:"South Korea", KW:"Kuwait", KY:"Cayman Islands", KZ:"Kazakhstan", LA:"Laos", LB:"Lebanon", LC:"Saint Lucia",
+    LI:"Liechtenstein", LK:"Sri Lanka", LR:"Liberia", LS:"Lesotho", LT:"Lithuania", LU:"Luxembourg", LV:"Latvia",
+    LY:"Libya", MA:"Morocco", MC:"Monaco", MD:"Moldova", ME:"Montenegro", MF:"Saint Martin", MG:"Madagascar",
+    MH:"Marshall Islands", MK:"North Macedonia", ML:"Mali", MM:"Myanmar", MN:"Mongolia", MO:"Macao",
+    MP:"Northern Mariana Islands", MQ:"Martinique", MR:"Mauritania", MS:"Montserrat", MT:"Malta", MU:"Mauritius",
+    MV:"Maldives", MW:"Malawi", MX:"Mexico", MY:"Malaysia", MZ:"Mozambique", NA:"Namibia", NC:"New Caledonia",
+    NE:"Niger", NF:"Norfolk Island", NG:"Nigeria", NI:"Nicaragua", NL:"Netherlands", NO:"Norway", NP:"Nepal",
+    NR:"Nauru", NU:"Niue", NZ:"New Zealand", OM:"Oman", PA:"Panama", PE:"Peru", PF:"French Polynesia",
+    PG:"Papua New Guinea", PH:"Philippines", PK:"Pakistan", PL:"Poland", PM:"Saint Pierre and Miquelon",
+    PN:"Pitcairn", PR:"Puerto Rico", PS:"Palestine", PT:"Portugal", PW:"Palau", PY:"Paraguay", QA:"Qatar",
+    RE:"Réunion", RO:"Romania", RS:"Serbia", RU:"Russia", RW:"Rwanda", SA:"Saudi Arabia",
+    SB:"Solomon Islands", SC:"Seychelles", SD:"Sudan", SE:"Sweden", SG:"Singapore",
+    SH:"Saint Helena, Ascension and Tristan da Cunha", SI:"Slovenia", SJ:"Svalbard and Jan Mayen", SK:"Slovakia",
+    SL:"Sierra Leone", SM:"San Marino", SN:"Senegal", SO:"Somalia", SR:"Suriname", SS:"South Sudan",
+    ST:"São Tomé and Príncipe", SV:"El Salvador", SX:"Sint Maarten", SY:"Syria", SZ:"Eswatini",
+    TC:"Turks and Caicos Islands", TD:"Chad", TF:"French Southern Territories", TG:"Togo", TH:"Thailand",
+    TJ:"Tajikistan", TK:"Tokelau", TL:"Timor-Leste", TM:"Turkmenistan", TN:"Tunisia", TO:"Tonga",
+    TR:"Türkiye", TT:"Trinidad and Tobago", TV:"Tuvalu", TW:"Taiwan", TZ:"Tanzania", UA:"Ukraine",
+    UG:"Uganda", UM:"United States Minor Outlying Islands", US:"United States", UY:"Uruguay", UZ:"Uzbekistan",
+    VA:"Holy See", VC:"Saint Vincent and the Grenadines", VE:"Venezuela", VG:"British Virgin Islands",
+    VI:"United States Virgin Islands", VN:"Viet Nam", VU:"Vanuatu", WF:"Wallis and Futuna", WS:"Samoa", XK:"Kosovo",
+    YE:"Yemen", YT:"Mayotte", ZA:"South Africa", ZM:"Zambia", ZW:"Zimbabwe"
+  };
+  const NO_COUNTRY='none', UNKNOWN_COUNTRY='unknown';
+  // A country as the page says it: "France (FR)" - a code the table does not hold, as itself.
+  const countryName=(code)=>COUNTRY_NAMES[code] ? COUNTRY_NAMES[code]+' ('+code+')' : String(code);
+  // Names in a row: "A", "A and B", "A, B and C".
+  const countryNames=(names)=>names.length<2 ? names.join('')
+    : names.slice(0,-1).join(', ')+' and '+names[names.length-1];
+  // The lookup service's answer, when it differs from the registries' - then IPinfo's credit line shows.
+  const lookupSaid=(c)=>!!(c && c.lookup) && c.lookup.code!==NO_COUNTRY && c.lookup.code!==(c.files && c.files.code);
+  // Where an entry's network was, in words ('' when nothing is known) - the server's place names.
+  function whereOf(c){
+    if(lookupSaid(c)){
+      const placed='the lookup service places it in '+c.lookup.name;
+      return c.files ? 'Where: registered in '+c.files.name+'; '+placed+'.' : 'Where: '+placed+'.';
+    }
+    return c && c.files ? 'Where: '+c.files.name+'.' : '';
+  }
+  // The countries that were outside the trusted ones at a country entry ('' for any other).
+  function outsideOf(c){
+    const out=(c && c.outside) || [];
+    return out.length ? 'Outside the trusted countries: '+countryNames(out.map((p)=>p.name))+'.' : '';
+  }
+  // IPinfo's credit line: its free data's licence (CC BY-SA 4.0) REQUIRES it wherever an answer of the
+  // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
+  const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
+
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
+           clock, fieldProblem, refusedAt, refusalText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
+           downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, confirmCode, ended,
+           escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,
+           outsideOf, CREDIT_HTML };
 })();
 
 
 /* ---------------- Employee ---------------- */
 const Emp = (() => {
-  const api=(p,o={})=>App.api(p,{...o,token:App.state.empToken});
+  // pageRun: which sign-in the page's requests belong to (FX37) - forget()
+  // moves it on, and an answer for an earlier one lands nowhere: taken as
+  // handled (signed out - that screen says so), whatever it was
+  let pageRun=0;
+  const api=(p,o={})=>App.api(p,o).then(...App.only(()=>pageRun));
+  // mine(): taken before an await - false after it when that sign-in has ended
+  // meanwhile: what comes next (the focus too) is not this page's (RF3)
+  const mine=()=>{ const run=pageRun; return ()=>run===pageRun; };
 
   // Phase 5c: sign-up is roster-only (an email, then a link by email - audit
   // H3), "Forgot password?" sends a link, and the account link page sets the
@@ -192,13 +957,297 @@ const Emp = (() => {
     <p class="small muted" id="fe-hint">We email a link to choose a new password if an account uses this address.</p>
     <button type="submit" class="primary" style="width:100%" aria-describedby="fe-hint">Email me a link</button></form>`;
 
+  // The password (Phase 6c: the first of two steps - it signs nobody in).
   async function doLogin(){
     prefill=$id('le').value.trim();
     App.say('Signing in...');            // announced while it runs (RF24)
+    let d;
     try{
-      const d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
-      await finishAuth(d);
-    }catch(e){ App.say(e.message,'alert'); }
+      d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
+    }catch(e){ App.say(e.message,'alert'); return; }
+    began(d, App.cookie(PENDING_CSRF));
+  }
+
+  // --- the second step of a sign-in (Phase 6c; decision "2FA") -----------------
+  // The password was right: the code the person's authenticator app shows
+  // comes next - or, for an account without one, setting it up. Nobody is
+  // signed in until the server accepts it. The unfinished sign-in lives in a
+  // cookie pair of its own; its CSRF value is kept here as the PROOF of the
+  // sign-in this page began and goes with every second step - not whatever
+  // the cookie holds when the call is made: another tab may have begun another
+  // sign-in since, and a code typed here would be counted on THAT account. The
+  // server refuses such a call (403 not_this_sign_in) and counts nothing (the
+  // console's review FX14).
+  const PENDING_CSRF='portal_pending_csrf';
+  const OTHER_SIGN_IN='Another sign-in was started in this browser, so this one cannot go on - sign in again with your password.';
+  const KEY_CHANGED='This key is no longer the one waiting - another sign-in to this account asked for a new one. '
+    +'Delete the entry you just added in the app, scan the QR code shown now, and type the code the app then shows.';
+  let step=null, proof=null, recovery=false, key=null, shown=null;
+  // Is this browser in the middle of a sign-in? (Its CSRF cookie is readable
+  // and lives exactly as long as the sign-in may.)
+  const unfinished=()=>!!App.cookie(PENDING_CSRF);
+  const second=(path, body=null)=>App.api(path,{method:'POST', body, quiet:true, asTab:false, csrf:proof||''});
+  function signIn(){ if(unfinished()) resume(); else authScreen('login'); }
+
+  // One sign-in at a time on this page (6c review C1). `run` is the sign-in
+  // on screen - a new one when a sign-in begins, is given up or begins again;
+  // each second step is sent for the run on screen then, and its answer is
+  // taken only while that run still is: an answer for a sign-in the page has
+  // left changes nothing here (a key that came after "Use another account"
+  // threw on the password form and was kept). `run.out`: its requests on
+  // their way - meanwhile nothing else is sent for it, and the other choices
+  // say to wait: "Use another account" while a right code was on its way
+  // showed the password form over a browser that code had just signed in
+  // (its cookie set, the header naming the employee - CR-M1's class), and
+  // "Use a recovery code" worded the code's refusal for the other kind.
+  let run={out:0};
+  const WAIT_ANSWER='Wait a moment - the portal has not answered yet.';
+  function busy(){
+    if(!run.out) return false;
+    App.say(WAIT_ANSWER,'alert');
+    return true;
+  }
+  // A second step for the sign-in on screen: {r, d} or {r, e} - `r` the run
+  // it was sent for (compared with `run` once the answer is in).
+  async function ask(path, body=null){
+    const r=run;
+    r.out+=1;
+    try{ return {r, d: await second(path, body)}; }
+    catch(e){ return {r, e}; }
+    finally{ r.out-=1; }
+  }
+  // The sign-in on screen is over (given up, or begun again): nothing of it
+  // stays, and an answer for it that comes later is not taken.
+  function drop(){ step=null; proof=null; recovery=false; key=null; run={out:0}; }
+  // A sign-in this page had left that the server finished after all (its
+  // answer came late): the browser is now signed in to it under whatever the
+  // page shows. It is signed out at once, quietly - the safer of the two: the
+  // person chose not to go on with it, and showing its dashboard instead
+  // would put an account they gave up in front of whoever uses this computer
+  // next. Asked as THAT account (X-Portal-As): a newer sign-in in this
+  // browser is never the one signed out (409 - nothing left to do). Only the
+  // server's yes signs out (CR-M1): without it, the account is shown as what
+  // it is - signed in, with its Sign out - and that is said.
+  const NOT_LEFT='The sign-in you left was finished after all, and it could not be undone: this browser is signed '
+    +'in to it. Choose "Sign out" if that is not what you want.';
+  async function unwanted(d){
+    try{ await App.api('/api/portal/auth/logout',{method:'POST', quiet:true, as:d.user.id}); return; }
+    catch(e){ if(e.status===409) return; }
+    await finishAuth(d, null, NOT_LEFT);
+  }
+
+  // What the password step answered ({next, expires_at, email}) - or, after a
+  // reload, the server's word on the sign-in this browser is in the middle of.
+  function began(d, p){
+    drop();
+    step=d; proof=p;
+    App.say('');
+    if(d.next==='set_up') setUp(); else codeStep();
+  }
+  // Until when it can be finished - the server ends it then (G24 / G46).
+  const finishBy=()=>'Finish by '+App.clock(step.expires_at)+' - after that, sign in again with your password.';
+
+  function codeStep(){
+    App.title('Enter your code');
+    const field = recovery
+      ? `<label for="cs">Recovery code</label>
+         <input id="cs" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="off" autocapitalize="characters" spellcheck="false" data-missing="Enter one of your recovery codes." aria-describedby="cs-hint cs-error cs-deadline">
+         <p class="small field-error" id="cs-error"></p>
+         <p class="small muted" id="cs-hint">One of the codes you saved when you set up two-step sign-in. Each works once.</p>`
+      : `<label for="cs">Code from your authenticator app</label>
+         <input id="cs" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code from your authenticator app." aria-describedby="cs-error cs-deadline">
+         <p class="small field-error" id="cs-error"></p>`;
+    App.view().innerHTML = `
+      <div class="card" style="max-width:440px;margin:6vh auto">
+        <h2>Enter your code</h2>
+        <p id="cs-intro" class="addr">Signing in as ${App.esc(step.email)}. ${recovery
+          ? 'Type one of your recovery codes instead of the code from your authenticator app.'
+          : 'Open your authenticator app and type the 6-digit code it shows for Awareness Portal.'}</p>
+        <form data-n="${NONCE}" data-submit="Emp.doCode" novalidate>
+          ${field}
+          <p class="small muted" id="cs-deadline">${App.esc(finishBy())}</p>
+          <button type="submit" class="primary" style="width:100%">Sign in</button>
+        </form>
+        <p class="small center step-links">
+          <button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.otherKind">${recovery?'Use your authenticator app':'Use a recovery code'}</button>
+          <button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.leave">Use another account</button></p>
+      </div>`;
+    App.focusHeading();
+  }
+  // The other kind of code: the focus goes to the field (the button pressed
+  // is gone with the screen it was on).
+  function otherKind(){
+    if(busy()) return;
+    recovery=!recovery;
+    codeStep(); App.say(''); $id('cs').focus();
+  }
+  async function doCode(){
+    if(busy()) return;
+    const f=$id('cs'), from=document.activeElement;
+    App.say('Checking...');
+    const {r, d, e}=await ask('/api/portal/auth/login/code',{code:f.value});
+    if(r!==run){ if(d) await unwanted(d); return; }
+    if(e){ refused(e, f, from); return; }
+    await finishAuth(d, d.recovery_codes_left);
+  }
+  // A second step the server refused. A sign-in that is over goes back to
+  // the password, saying why; anything else is said at the field - and an
+  // app's code is emptied (each works once: the next try is a new one), a
+  // recovery code stays, to be corrected.
+  function refused(e, f, from){
+    const over=signInOver(e);
+    if(over!==null){ startAgain(over); return; }
+    const typedRecovery = recovery && f.id==='cs';
+    const text=App.refusalText(e,{recovery:typedRecovery});
+    if(e.code==='wrong_code' && !typedRecovery) f.value='';
+    App.refusedAt(f, e, text, from);
+  }
+  // Is the sign-in over? Why, in words - it ended (start_again), another
+  // sign-in took this browser's place (not_this_sign_in), or Block stopped it
+  // (Phase 7b, N190: needs_approval - the server's sentence, which names no
+  // country; the code is used) - or null.
+  const signInOver=(e)=>e.code==='start_again' || e.code==='needs_approval' ? e.message
+    : e.code==='not_this_sign_in' ? OTHER_SIGN_IN : null;
+  function startAgain(why){
+    drop();
+    authScreen('login');
+    App.say(why,'alert');
+  }
+  // "Use another account": the sign-in is given up first - its answer clears
+  // the cookies, so the password form is offered only once it is in (a
+  // failure changes nothing: the sign-in ends by itself). Not while a step
+  // of it is on its way, and nothing is sent for it meanwhile (C1); another
+  // sign-in begun meanwhile is left on screen.
+  async function leave(){
+    if(busy()) return;
+    const r=run;
+    r.out+=1;                             // this run is over either way: never counted down
+    try{ await App.api('/api/portal/auth/login/cancel',{method:'POST', quiet:true, asTab:false, csrf:proof||''}); }
+    catch(e){ /* not heard: the sign-in ends by itself */ }
+    if(r!==run) return;
+    drop(); prefill='';
+    authScreen('login');
+  }
+
+  // An account without an authenticator (decision "2FA": every account must
+  // have one): the server gives the key - the same one however often this
+  // sign-in asks; the person adds it to their app and proves it with a code
+  // the app made. Then they are signed in and get their recovery codes.
+  function setUp(){
+    App.title('Set up two-step sign-in');
+    App.view().innerHTML = `
+      <div class="card" style="max-width:520px;margin:6vh auto">
+        <h2>Set up two-step sign-in</h2>
+        <p class="addr">Signing in as ${App.esc(step.email)}. Every account signs in with its password and a code from an authenticator app - this account has none yet. ${App.esc(finishBy())}</p>
+        <div id="su-body"><p class="muted">Loading...</p></div>
+        <p class="small center step-links"><button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.leave">Use another account</button></p>
+      </div>`;
+    App.focusHeading();
+    return loadKey();
+  }
+  async function loadKey(){
+    const {r, d:k, e}=await ask('/api/portal/auth/totp/start');
+    if(r!==run) return;                   // a sign-in the page has left (C1)
+    if(e){
+      const over=signInOver(e);
+      if(over!==null){ startAgain(over); return; }
+      const text=e.status ? e.message : 'The portal did not answer - try again.';
+      const box=$id('su-body'), had=box.contains(document.activeElement);
+      box.innerHTML = `<p>${App.esc(text)}</p>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.retryKey">Try again</button>`;
+      if(had) box.querySelector('button').focus();   // the focused field went with the box (review A6)
+      App.say(text,'alert');
+      return;
+    }
+    key=k;
+    // after a key that was no longer waiting: only the key changes - the
+    // field and what was said about it stay
+    if($id('su')){ $id('su-key-area').innerHTML=App.keyHtml(k,'su-key','Emp.copyKey'); return; }
+    $id('su-body').innerHTML = `
+      <ol class="steps">
+        <li>Install an authenticator app on your phone if you have none (for example Google Authenticator, Microsoft Authenticator or Aegis). Without a phone, a desktop authenticator app on your computer works too.</li>
+        <li>In the app, add an account and scan this QR code. If the app still has an Awareness Portal entry from an earlier try that was not finished, delete it first - its codes do not work.
+          <div id="su-key-area">${App.keyHtml(k,'su-key','Emp.copyKey')}</div></li>
+        <li>Type the 6-digit code the app now shows for Awareness Portal.</li>
+      </ol>
+      <form data-n="${NONCE}" data-submit="Emp.doSetUp" novalidate>
+        <label for="su">Code the app shows</label>
+        <input id="su" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code the app shows." aria-describedby="su-error su-deadline">
+        <p class="small field-error" id="su-error"></p>
+        <p class="small muted" id="su-deadline">${App.esc(finishBy())}</p>
+        <button type="submit" class="primary" style="width:100%">Finish setting up</button>
+      </form>`;
+  }
+  // "Try again" goes when pressed: the focus is handed to the heading first
+  function retryKey(){ App.focusHeading(); return loadKey(); }
+  function copyKey(){ if(key) return App.copyKey(key.secret); }
+  async function doSetUp(){
+    if(busy()) return;
+    const f=$id('su'), from=document.activeElement;
+    App.say('Checking...');
+    const {r, d, e}=await ask('/api/portal/auth/totp/confirm',{code:f.value});
+    if(r!==run){ if(d) await unwanted(d); return; }
+    if(e){
+      if(e.code==='no_secret'){            // another sign-in asked for a key: show the one waiting now
+        f.value=''; App.fieldProblem(f, KEY_CHANGED, from); loadKey(); return;
+      }
+      refused(e, f, from); return;
+    }
+    step=null; proof=null; key=null;
+    App.say('');
+    App.state.empUser=d.user;
+    App.bind('employee', {id:d.user.id, email:d.user.email, signed_in_until:d.signed_in_until});
+    // signed in - and the codes are shown this once: the dashboard waits
+    // until the person says they have them (the user's decision of 2026-10-11)
+    shown=d.recovery_codes;
+    App.title('Save your recovery codes');
+    App.view().innerHTML = `
+      <div class="card" style="max-width:520px;margin:6vh auto">
+        <h2>Save your recovery codes</h2>
+        <p class="addr">Two-step sign-in is set up for ${App.esc(d.user.email)}.</p>
+        ${App.codesHtml(shown,'Emp')}
+        <div class="spacer"></div>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.codesSaved">I have saved them</button>
+      </div>`;
+    App.focusHeading();
+  }
+  function copyCodes(){ if(shown) return App.copyCodes(shown); }
+  function downloadCodes(){ if(shown) App.downloadCodes(shown, (App.state.empUser||{}).email||''); }
+  async function codesSaved(){
+    shown=null;
+    if(await dashboard() && App.state.empUser){ App.focusHeading(); App.say('Signed in.'); }
+  }
+
+  // After a reload: the sign-in this browser is in the middle of - the proof
+  // is the cookie, read BEFORE asking (another tab's password step may
+  // replace it while the answer is on its way; the console's re-review RR3).
+  // An answer that comes after "Sign in with your password" was chosen is
+  // not taken (C1: it put the code step over the password form).
+  async function resume(){
+    App.state.mode='employee'; App.setChrome();
+    const asked=App.cookie(PENDING_CSRF), r=run;
+    App.say('Checking your sign-in...');
+    let d;
+    try{ d=await App.api('/api/portal/auth/login/state',{quiet:true, asTab:false}); }
+    catch(e){
+      if(r!==run) return;
+      const over=signInOver(e);
+      if(over!==null){ startAgain(over); return; }
+      const text=e.status ? e.message : 'The portal did not answer.';
+      App.title('Sign-in not checked');
+      App.view().innerHTML = `
+        <div class="card" style="max-width:440px;margin:6vh auto">
+          <h2>Your sign-in could not be checked</h2>
+          <p>${App.esc(text)}</p>
+          <button class="primary" data-n="${NONCE}" data-act="Emp.resume">Try again</button>
+          <button class="ghost" data-n="${NONCE}" data-act="Emp.leave">Sign in with your password</button>
+        </div>`;
+      App.focusHeading(); App.say(text,'alert');
+      return;
+    }
+    if(r!==run) return;
+    prefill=d.email||prefill;
+    began(d, asked);
   }
   async function doRegister(){
     prefill=$id('re').value.trim();
@@ -218,11 +1267,18 @@ const Emp = (() => {
   }
   // Signed in: the button stays busy until the dashboard is there, then the
   // focus goes to its heading (it fell to the page body - review RF13).
-  async function finishAuth(d){
+  // `left`: signed in with a recovery code - how many remain (6c). `why`: a
+  // sign-in the page had left, not signed out (C1) - said instead.
+  async function finishAuth(d, left=null, why=''){
+    step=null; proof=null; recovery=false;
     App.say('');
-    App.state.empToken=d.access_token; App.state.empUser=d.user;
-    localStorage.setItem(App.K.emp,d.access_token); App.setChrome();
-    if(await dashboard() && App.state.empToken){ App.focusHeading(); App.say('Signed in.'); }
+    App.state.empUser=d.user;
+    App.bind('employee', {id:d.user.id, email:d.user.email, signed_in_until:d.signed_in_until});
+    if(await dashboard() && App.state.empUser){
+      App.focusHeading();
+      if(why) App.say(why,'alert');
+      else App.say(left==null ? 'Signed in.' : 'Signed in with a recovery code. '+App.codesLeftText(left));
+    }
   }
 
   // --- the account link page (activation, confirmation, reset) -------------
@@ -299,11 +1355,16 @@ const Emp = (() => {
     try{
       const d=await App.api('/api/portal/account/link/complete',{method:'POST',body:{token:linkToken,password:pw}});
       linkToken=null; prefill=d.email;
-      // a link wins over an open session: whoever was signed in here is signed out
-      localStorage.removeItem(App.K.emp); App.state.empToken=null; App.state.empUser=null;
+      // a link wins over an open session: whoever was signed in here is signed
+      // out (the server already ended this account's sessions) - and when
+      // that could not be done, the page says so (review CR-M1)
+      let out=true;
+      try{ await App.api('/api/portal/auth/logout',{method:'POST',quiet:true,asTab:false}); }catch(e){ out=false; }
+      App.stopWatch(); App.state.empUser=null;
       App.setChrome();                 // the header no longer names them (RF19)
       authScreen('login');
-      App.say('Your password is set - sign in with it.');
+      if(out){ App.say('Your password is set - sign in with it.'); }
+      else{ App.say('Your password is set. This browser may still be signed in to the account that was open here - sign in now, or close the browser before you leave.','alert'); }
     }catch(e){
       if(e.status===422 && e.detail && Array.isArray(e.detail.password)){
         for(const text of e.detail.password){ const li=document.createElement('li'); li.textContent=text; list.appendChild(li); }
@@ -315,8 +1376,15 @@ const Emp = (() => {
   }
   const $id=(i)=>document.getElementById(i);
   // a sign-out leaves nothing typed here for the next person at this
-  // computer: the address and any link not used yet (review RF19)
-  function forget(){ prefill=''; linkToken=null; }
+  // computer: the address and any link not used yet (review RF19) - nor
+  // anything shown (6c review C4): a sign-in in the middle, the recovery
+  // codes shown once and the new app's key (Emp.downloadCodes() from the
+  // console still saved them), and the two-step page's state - a count
+  // still on its way is not taken; nor a Security page action on its way
+  // (FX13): End and Forget work at once after the next sign-in, and the old
+  // answer does nothing to its page
+  function forget(){ prefill=''; linkToken=null; drop(); shown=null; ts=idleTs(); tsAsked+=1; sec=null; secAsked+=1;
+                     secBusy=false; secRun+=1; pageRun+=1; forgetFrom=null; }
 
 
   let cache={me:null,assignments:[],policies:[]};
@@ -328,7 +1396,7 @@ const Emp = (() => {
       App.state.empUser=me; App.setChrome();
       cache={me,assignments,policies};
     }catch(e){
-      if(e.status===401||String(e.message).includes('token')){ App.toast(e.message); App.logout(); return false; }
+      if(e.handled) return false;      // signed out (or another account): that screen says so
       // not a passing toast over the old screen: say it, and offer the way on
       // (re-review A3 - "Signed in." was announced over a failed load)
       App.title('Training not loaded');
@@ -353,26 +1421,598 @@ const Emp = (() => {
     return `<div class="banner ok"><b>You're in good standing.</b> No outstanding training. Thanks for staying sharp.</div>`;
   }
 
+  // The dashboard's pages - real buttons, the one shown marked (6c: the
+  // two-step page joined them; a div was not reachable by keyboard).
+  const PAGES=[['training','My training'],['policies','Policies'],['history','History'],
+               ['two-step','Two-step sign-in'],['security','Security']];
   function render(tab){
-    App.title('My training'); App.say('');   // old messages stay behind (re-review A7)
+    App.title(tab==='two-step' ? 'Two-step sign-in' : tab==='security' ? 'Security' : 'My training');
+    App.say('');   // old messages stay behind (re-review A7)
     stopTimer();   // leaving a lesson: its dwell timer must not keep beating
+    ts=idleTs();
     const me=cache.me;
     App.view().innerHTML = `
       <h2>My training dashboard</h2>
       ${statusBanner(me)}
       <div class="row" style="gap:14px;margin-bottom:8px">
-        <div class="stat grow"><div class="l">Status</div><div class="n" style="font-size:1.2rem"><span class="badge status ${me.status}">${me.status}</span></div></div>
-        <div class="stat grow"><div class="l">Current risk (PhishAwareness)</div><div class="n" style="font-size:1.2rem"><span class="badge ${me.risk.band}">${me.risk.band}</span> <span class="muted small">HRS ${me.risk.hrs}</span></div></div>
+        <div class="stat grow"><div class="l">Status</div><div class="n" style="font-size:1.2rem"><span class="badge status ${App.statusClass(me.status)}">${App.esc(me.status)}</span></div></div>
+        <div class="stat grow"><div class="l">Current risk (PhishAwareness)</div><div class="n" style="font-size:1.2rem"><span class="badge ${App.bandClass(me.risk.band)}">${App.esc(me.risk.band)}</span> <span class="muted small">HRS ${App.esc(me.risk.hrs)}</span></div></div>
         <div class="stat grow"><div class="l">Outstanding</div><div class="n">${me.outstanding_count}</div></div>
       </div>
-      <div class="tabs">
-        <div class="tab ${tab==='training'?'active':''}" data-n="${NONCE}" data-act="Emp.render" data-args='["training"]'>My training</div>
-        <div class="tab ${tab==='policies'?'active':''}" data-n="${NONCE}" data-act="Emp.render" data-args='["policies"]'>Policies ${me.unacked_policies?`<span class="pill">${me.unacked_policies}</span>`:''}</div>
-        <div class="tab ${tab==='history'?'active':''}" data-n="${NONCE}" data-act="Emp.showHistory">History</div>
+      <div class="tabs" role="group" aria-label="Your pages">
+        ${PAGES.map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Emp.tab" data-args='["${k}"]'>${l}${k==='policies'&&me.unacked_policies?` <span class="pill">${me.unacked_policies}</span>`:''}</button>`).join('')}
       </div>
       <div id="empbody"></div>`;
     if(tab==='training') renderTraining();
     else if(tab==='policies') renderPolicies();
+    else if(tab==='two-step') renderTwoStep();
+    else if(tab==='security') renderSecurity();
+  }
+  // A page of the dashboard - unless the two-step page holds it: then it
+  // says why and stays. The button pressed went with the old page: the focus
+  // goes to the one now marked.
+  async function tab(name){
+    const why=held();
+    if(why){ App.say(why,'alert'); return; }
+    const still=mine();
+    if(name==='history') await showHistory(); else render(name);
+    if(!still()) return;                 // signed out meanwhile: the focus is the next page's (RF3)
+    const on=document.querySelector('#view .tabs [aria-current="page"]');
+    if(on) on.focus();
+  }
+
+  // --- the employee's own two-step sign-in (6c step 4's API; 6c Gate 1 Q1) -----
+  // How many recovery codes are left; ten new ones (the earlier ones stop
+  // working); and moving to another authenticator app - a new phone, or a
+  // lost one: the new app's key is shown once a code proves who asks (the
+  // current app's, or a recovery code), and a code the NEW app makes finishes
+  // it. Every change is behind a code: a session alone - left open, or
+  // stolen - changes nothing. One change at a time (G33 / G42). While a change
+  // is on its way, and while new recovery codes are on screen, the page HOLDS
+  // the dashboard: the earlier codes stopped working when the server answered
+  // and the new ones are shown this once (the user's decision of 2026-10-11).
+  const RENEWED='Your new recovery codes are in use - the earlier ones no longer work.';
+  const REPLACED='Your new authenticator app is in use - the old one and the earlier recovery codes no longer work. Your other sign-ins were ended.';
+  const SAVE_FIRST='Save your new recovery codes first - they are shown only this once. Then choose "I have saved them".';
+  const WAIT='Your two-step sign-in is being changed - wait for the answer.';
+  // The new app's key on screen holds the page too (6c review C2): leaving it
+  // by another page sent nothing - the key waited half an hour for nobody,
+  // and getting back took another step-up code: for a lost phone, another
+  // recovery code (and its email). Holding loses nothing; giving it up
+  // there would have cost that code - so it is finished, or given up with
+  // Cancel (which tells the server at once).
+  const FINISH_NEW_APP='Finish adding the new app, or choose "Cancel" to give it up - the key on screen is shown '
+    +'only here, and starting again takes another code.';
+  // The key on screen is not waiting any more (its time is up, it took its
+  // last wrong code, or the change began again elsewhere): the first step
+  // again, saying why (the console's review FX15).
+  const KEY_GONE='The key you scanned is no longer waiting - its half hour is up, or this change was given up or begun again somewhere else. Delete the entry you just added in the app, then start again here.';
+  const KEY_TRIED_OUT='That code is not right, and that was the last try for this key: it is no longer waiting. Delete the entry you just added in the app, then start again here.';
+  // view: idle | renew | replace | new-app | codes
+  const idleTs=()=>({view:'idle', working:false, left:null, loadErr:'', then:''});
+  let ts=idleTs(), tsAsked=0;
+  const held=()=>ts.working ? WAIT : ts.view==='codes' ? SAVE_FIRST : ts.view==='new-app' ? FINISH_NEW_APP : '';
+
+  function renderTwoStep(){
+    $id('empbody').innerHTML = `
+      <div class="card">
+        <h3 id="ts-title" tabindex="-1">Two-step sign-in</h3>
+        <p>Signing in to this account takes your password and a code from your authenticator app. When the phone with the app is not at hand, a recovery code signs you in - each of them once.</p>
+        <div id="ts-count"></div>
+        <div id="ts-work"></div>
+      </div>`;
+    paintWork();
+    return loadLeft();
+  }
+  // How many recovery codes are left - read again after every change (one
+  // answer at a time: an older one is ignored). `quiet`: something was just
+  // said - an alert would cut it off; a failure is shown in #ts-count (A7).
+  async function loadLeft(quiet){
+    const asked=++tsAsked;
+    ts.left=null; ts.loadErr=''; paintCount();
+    try{
+      const d=await api('/api/portal/two-step');
+      if(asked!==tsAsked) return;
+      ts.left=d.recovery_codes_left;
+    }catch(e){
+      if(e.handled || asked!==tsAsked) return;
+      ts.loadErr=e.status ? e.message : 'The portal did not answer.';
+      if(!quiet) App.say('Could not check your recovery codes: '+ts.loadErr,'alert');
+    }
+    paintCount();
+  }
+  function paintCount(){
+    const box=$id('ts-count'); if(!box) return;
+    box.classList.toggle('hidden', ts.view==='codes');
+    const text = Number.isInteger(ts.left) ? App.codesLeftText(ts.left)
+      : ts.loadErr ? 'Could not check your recovery codes: '+ts.loadErr : 'Checking your recovery codes...';
+    box.innerHTML = `<p id="ts-left">${App.esc(text)}</p>`
+      +(ts.loadErr ? `<button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.tsReload">Try again</button>` : '');
+  }
+  // "Try again" goes when pressed: the focus is handed to the heading first
+  function tsReload(){ $id('ts-title').focus(); return loadLeft(); }
+
+  // A form that asks for one code before something is changed. `any`: a
+  // recovery code is taken too (letter keys, nothing offered by the
+  // browser). `keyArea`: the new app's key, above the field.
+  function codeForm(o){
+    // one-time-code for both: a password manager that keeps the app's codes may
+    // fill the field; a recovery code is typed or pasted (6c review A9)
+    const kind = o.any ? 'autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"'
+                       : 'autocomplete="one-time-code" inputmode="numeric"';
+    return `<form data-n="${NONCE}" data-submit="${o.act}" novalidate aria-labelledby="${o.id}-title">
+      <h4 id="${o.id}-title" tabindex="-1">${o.title}</h4>
+      <p id="${o.id}-intro">${o.intro}</p>
+      ${o.keyArea||''}
+      <label for="${o.id}">${o.label}</label>
+      <input id="${o.id}" type="text" maxlength="64" required pattern=".*[^ ].*" ${kind} data-missing="${o.missing}" aria-describedby="${o.id}-intro ${o.hint?o.id+'-hint ':''}${o.id}-error">
+      <p class="small field-error" id="${o.id}-error"></p>
+      ${o.hint?`<p class="small muted" id="${o.id}-hint">${App.esc(o.hint)}</p>`:''}
+      <div class="row"><button type="submit" class="primary">${o.submit}</button>
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.tsCancel">Cancel</button></div>
+    </form>`;
+  }
+  function paintWork(){
+    const box=$id('ts-work'); if(!box) return;
+    paintCount();
+    if(ts.view==='idle'){
+      box.innerHTML = `<div class="row">
+        <button type="button" class="ghost" id="ts-open-renew" data-n="${NONCE}" data-act="Emp.tsOpen" data-args='["renew"]'>Make new recovery codes</button>
+        <button type="button" class="ghost" id="ts-open-replace" data-n="${NONCE}" data-act="Emp.tsOpen" data-args='["replace"]'>Change authenticator app</button></div>`;
+    } else if(ts.view==='renew'){
+      box.innerHTML = codeForm({id:'ts-renew', title:'Make new recovery codes', act:'Emp.tsRenew',
+        intro:'New codes replace the ones you have now - those stop working.',
+        label:'Code from your authenticator app', missing:'Enter the code from your authenticator app.',
+        submit:'Make new codes'});
+    } else if(ts.view==='replace'){
+      box.innerHTML = codeForm({id:'ts-replace', title:'Change authenticator app', act:'Emp.tsStart', any:true,
+        intro:'First show that it is you. Your current app keeps working until the new one is set up.',
+        label:'Code from your current authenticator app, or a recovery code',
+        missing:'Enter a code from your current app, or a recovery code.',
+        hint:'Without the old phone, type one of your recovery codes - it is used up.', submit:'Continue'});
+    } else if(ts.view==='new-app'){
+      box.innerHTML = codeForm({id:'ts-confirm', title:'Add the new app', act:'Emp.tsConfirm',
+        intro:'In the new app, add an account and scan this QR code. Your current app keeps working until you finish.',
+        keyArea:App.keyHtml(key,'ts-key','Emp.copyKey'),
+        label:'Code the new app shows', missing:'Enter the code the new app shows.',
+        hint:'Finish by '+App.clock(key.until)+' - after that, the key no longer works and you start again.',
+        submit:'Use this app'});
+    } else if(ts.view==='codes'){
+      box.innerHTML = `<h4 id="ts-codes" tabindex="-1">Save your new recovery codes</h4>
+        ${App.codesHtml(shown,'Emp')}
+        <div class="spacer"></div>
+        <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.tsSaved">I have saved them</button>`;
+    }
+  }
+  // A form opens with the focus in its field (its intro describes it).
+  function tsOpen(which){
+    if(ts.view!=='idle') return;
+    ts.view=which; App.say('');
+    paintWork();
+    $id(which==='renew' ? 'ts-renew' : 'ts-replace').focus();
+  }
+  // Not heard while a code is being checked. The new app's key is given up
+  // at once (else it waits for this session until its `until`; a cancel the
+  // server did not hear: the key goes by itself then).
+  function tsCancel(){
+    if(ts.working){ App.say(WAIT,'alert'); return; }      // said, not silently ignored (A4)
+    const from = ts.view==='renew' ? 'renew' : 'replace';
+    if(ts.view==='new-app'){ api('/api/portal/two-step/replace/cancel',{method:'POST'}).catch(()=>{}); key=null; }
+    ts.view='idle'; App.say('');
+    paintWork();
+    $id('ts-open-'+from).focus();
+  }
+  // A step-up the server refused (403 / 429 - never an ended session; a 401
+  // has already shown the signed-out screen): said at the field. An app's
+  // code works once - emptied; a recovery code (where one is taken) stays,
+  // to be corrected, and is refused in its own words.
+  function tsRefused(e, f, from, code, any){
+    const recovery = any && !App.looksLikeAppCode(code);
+    // sent before this network's code (N125): the next code is needed, whatever kind was typed
+    if((e.code==='wrong_code' && !recovery) || e.code==='not_resent') f.value='';
+    App.refusedAt(f, e, App.refusalText(e,{recovery}), from);
+  }
+  // A change: the dashboard is held until its answer has been taken in.
+  async function during(path, f){
+    const from=document.activeElement, code=f.value;
+    ts.working=true; App.say('Checking your code...');      // A4
+    try{ const d=await api(path,{method:'POST', body:{code}, oneTimeCode:true}); App.say(''); return {d, from, code}; }
+    catch(e){ return {e, from, code}; }
+    finally{ ts.working=false; }
+  }
+  async function tsRenew(){
+    const f=$id('ts-renew');
+    const {d, e, from, code}=await during('/api/portal/two-step/recovery-codes', f);
+    if(e){ if(!e.handled) tsRefused(e, f, from, code, false); return; }
+    showNewCodes(d.recovery_codes, RENEWED);
+  }
+  async function tsStart(){
+    const f=$id('ts-replace');
+    const {d, e, from, code}=await during('/api/portal/two-step/replace/start', f);
+    if(e){ if(!e.handled) tsRefused(e, f, from, code, true); return; }
+    key=d; ts.view='new-app'; App.say('');
+    paintWork();
+    $id('ts-confirm-title').focus();      // the key comes first: in the field it would be passed by (FX5)
+    loadLeft();                            // a recovery code may have begun it: one fewer (FX7)
+  }
+  async function tsConfirm(){
+    const f=$id('ts-confirm');
+    const {d, e, from, code}=await during('/api/portal/two-step/replace/confirm', f);
+    if(e){
+      if(e.handled) return;
+      const gone = e.code==='no_secret' ? KEY_GONE : e.code==='wrong_code' && e.triesLeft===0 ? KEY_TRIED_OUT : '';
+      if(!gone){ tsRefused(e, f, from, code, false); return; }
+      key=null; ts.view='replace';
+      paintWork();
+      // the first step again: its field is new and empty, nothing wrong in it -
+      // the heading first, then why (6c review A3)
+      $id('ts-replace-title').focus(); App.say(gone,'alert');
+      loadLeft(true);                      // what began it elsewhere may have spent one
+      return;
+    }
+    showNewCodes(d.recovery_codes, REPLACED);
+  }
+  // New recovery codes: shown once, the dashboard held; then `then` is said.
+  function showNewCodes(list, then){
+    shown=list; ts.then=then; key=null; ts.view='codes';
+    paintWork();
+    $id('ts-codes').focus();
+  }
+  function tsSaved(){
+    shown=null; ts.view='idle';
+    paintWork();
+    $id('ts-title').focus(); App.say(ts.then);
+    loadLeft(true);
+  }
+
+  // --- the employee's own Security page (Phase 7a, N17; routes_security.py) ----
+  // What signed in to the account in the last 90 days, from where: this
+  // sign-in, the ones waiting for their code (someone typed the password -
+  // End), the devices (Forget), the completed sign-ins and why each ended,
+  // what the sign-in watch noticed and the wrong passwords per minute (Q5) -
+  // and "This wasn't me", which takes every way in away, behind a dialog that
+  // says what happens first; Forget asks first too (Gate 2 C3), End is one
+  // click. None asks for a code of its own (N11): these only take access away -
+  // on a network this sign-in has not used they wait for the code like every
+  // request (Gate 2 A2). What the server sends goes into the page through esc() only.
+  const NOTICED={
+    new_device:'Signed in from a new device',
+    new_network:'Signed in from a new network',
+    copied_device:'Signed in with a device cookie copied from another browser',
+    tries_used_up:'Your password was typed, then too many wrong codes',
+    code_lock:'Code checks were locked after too many wrong codes',
+    different_browser:'A sign-in was used from another browser and was ended',
+    network_code_failed:'Wrong codes were typed from a new network - the sign-in was ended',
+    wasnt_me:"You said a sign-in wasn't you",
+    device_forgotten:'A device was forgotten',
+    unfinished:'Your password was typed - then the sign-in stopped',
+    network_paused:'Your sign-in was asked for the code on a new network',
+    heavy_guessing:'Many wrong passwords within an hour',
+    wasnt_me_mail_failed:'The link to choose a new password could not be sent',     // FX27
+    outside_country:'Signed in from outside the countries your organisation trusts',       // Phase 7b (N410)
+    blocked_country:'Stopped: a sign-in from outside the countries your organisation trusts',
+  };
+  const NOTICED_ELSE='Something about your sign-ins was noticed';        // a kind of a later version
+  // where an event's network was, what was outside, IPinfo's credit line (Phase 7b, N410): App's words
+  const {lookupSaid, whereOf, outsideOf, CREDIT_HTML}=App;
+  const placeOf=(r)=>[whereOf(r.country), outsideOf(r.country)].filter(Boolean).map((x)=>' '+x).join('');
+  // an unfinished sign-in the server says can still be completed (`waiting`, Gate 2 G2-F 2) has
+  // not stopped - it stands under "Waiting for a code"; a row without the field reads as before
+  const NOTICED_WAITING='Your password was typed - the sign-in is waiting for its code';
+  const noticed=(r)=>(r.kind==='unfinished' && r.waiting===true ? NOTICED_WAITING : NOTICED[r.kind] || NOTICED_ELSE);
+  const ENDED={
+    signed_out:'Signed out.',
+    idle:'Ended after a while without activity.',
+    expired:'Ended - a sign-in lasts a limited time.',
+    signed_in_elsewhere:'Ended by a newer sign-in.',
+    password_changed:'Ended - the password was changed.',
+    access_changed:"Ended - the account's access was changed.",
+    removed:'Ended - the account was closed.',
+    two_step_required:'Ended - two-step sign-in became required.',
+    different_browser:'Ended - it was used from another browser.',
+    reported:"Ended - you said a sign-in wasn't you.",
+    ended_by_owner:'Ended from this page.',
+    network_code_failed:'Ended - wrong codes from a new network.',
+  };
+  const SEC_ENDED='That sign-in has ended.';
+  const SEC_FORGOTTEN='That device is forgotten. Its next sign-in counts as a new device.';
+  const WASNT_POINTS=[
+    'Every sign-in to your account ends - this one too.',
+    'Your password stops working. A link to choose a new one goes to your email address - it works for 1 hour.',
+    'Your unused recovery codes are cancelled.',
+    'Every device is forgotten.',
+    'Your administrators are told.',
+  ];
+  const WASNT_APP='Your authenticator app keeps working. Without it, an administrator must reset your two-step '
+    +'sign-in before you can sign in again.';
+  // the signed-out screen's words for the employee who pressed it here
+  const REPORTED_HERE="You said a sign-in wasn't you, so every sign-in to your account has ended - this one too. "
+    +'Check your email for the link to choose a new password; it works for 1 hour. Then sign in with your new '
+    +'password and your authenticator app.';
+  // ... when the server could not send the link (FX27, N128: the answer's
+  // link "not_sent"): the report stands all the same - "Forgot password?"
+  // sends another link to an account set aside (N42)
+  const REPORTED_NOT_SENT="You said a sign-in wasn't you, so every sign-in to your account has ended - this one "
+    +'too. The link to choose a new password could not be sent just now - use "Forgot password?" in a few '
+    +'minutes. Then sign in with your new password and your authenticator app.';
+  // what the server knows of where a row came from - nothing made up
+  const browserOf=(r, start)=>r.browser || (start ? 'Unknown browser' : 'unknown browser');
+  const networkOf=(r)=>r.network ? 'network '+r.network : 'unknown network';
+  const timesOf=(r)=>r.count>1 ? ' ('+r.count+' times)' : '';
+  // secRun: which sign-in's actions run (forget() moves it on)
+  let sec=null, secAsked=0, secBusy=false, secRun=0, wasntBusy=false, wasntFrom=null;
+
+  function renderSecurity(){
+    sec=null;
+    $id('empbody').innerHTML = `
+      <div class="card security">
+        <h3 id="sec-title" tabindex="-1">Security</h3>
+        <p>What signed in to your account in the last 90 days, from where, and what was noticed.</p>
+        <div class="sec-report"><p>If something here wasn't you, choose "This wasn't me".</p>
+          <button type="button" class="danger" data-n="${NONCE}" data-act="Emp.askWasntMe">This wasn't me</button></div>
+        <div id="sec-lists"><p class="muted">Loading...</p></div>
+      </div>`;
+    return loadSecurity();
+  }
+  // The lists - read again after every action (one answer at a time: an older
+  // one is ignored). true: shown.
+  async function loadSecurity(){
+    const asked=++secAsked;
+    let d;
+    try{ d=await api('/api/portal/security'); }
+    catch(e){
+      if(e.handled || asked!==secAsked) return false;
+      return secFailed(e.status ? e.message : 'The portal did not answer.');
+    }
+    if(asked!==secAsked) return false;
+    // every list a list, every row drawn - or "could not be loaded" (FX29)
+    try{
+      if(!App.allLists(d, SEC_LISTS)) throw new Error(App.UNREADABLE);
+      sec=d; paintSecurity();
+    }catch(e){
+      return secFailed(App.UNREADABLE);
+    }
+    return true;
+  }
+  const SEC_LISTS=['sessions','unfinished','devices','sign_ins','events','wrong_passwords'];
+  function secFailed(why){
+    const text='Could not load your sign-ins: '+why;
+    const box=$id('sec-lists');
+    if(box) box.innerHTML = `<p class="muted">${App.esc(text)}</p>
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.secReload">Try again</button>`;
+    App.say(text,'alert');
+    return false;
+  }
+  // "Try again" goes when pressed: the focus is handed to the heading first
+  function secReload(){ $id('sec-title').focus(); return loadSecurity(); }
+  // `foot`: under the list (the credit line - N410)
+  const secSection=(id, title, rows, empty, hint, item, foot='')=>`<section aria-labelledby="sec-h-${id}">
+      <h4 id="sec-h-${id}">${title}</h4>${hint ? `<p class="small muted">${hint}</p>` : ''}
+      ${rows.length ? `<ul class="sec-list" role="list">${rows.map(item).join('')}</ul>` : `<p class="small muted">${empty}</p>`}${foot}
+    </section>`;
+  // a row: what it is, where it came from - and its button, described by them
+  const secItem=(id, title, detail, btn='')=>`<li class="sec-item"><div class="sec-what"${id ? ` id="${id}"` : ''}>`
+    +`<b>${App.esc(title)}</b> <span class="small muted">${App.esc(detail)}</span></div> ${btn}</li>`;
+  const secButton=(act, row, label, about)=>`<button type="button" class="ghost" data-n="${NONCE}" data-act="${act}" `
+    +`data-args='["${App.esc(row.id)}"]' aria-describedby="${about}">${label}</button>`;
+  function paintSecurity(){
+    const box=$id('sec-lists');
+    if(!box || !sec) return;
+    const w=App.when;
+    box.innerHTML = secSection('now', 'Signed in now', sec.sessions, 'No sign-in is running.',
+        'This one ends when you sign out.',
+        (r)=>secItem('', r.this_one ? 'This sign-in' : 'Another sign-in',
+                     `${browserOf(r,true)}, ${networkOf(r)}. Signed in ${w(r.signed_in_at)}, last used ${w(r.last_seen_at)}.`))
+      + secSection('wait', 'Waiting for a code', sec.unfinished, 'No sign-in is waiting for a code.',
+        "The password was typed, the code not yet. If that wasn't you, someone knows your password: end it, then "
+        +'choose "This wasn\'t me".',
+        (r)=>secItem('sec-wait-'+App.esc(r.id), 'Waiting for the code',
+                     `${browserOf(r,true)}, ${networkOf(r)}. Password typed ${w(r.started_at)}.`,
+                     secButton('Emp.secEnd', r, 'End', 'sec-wait-'+App.esc(r.id))))
+      + secSection('dev', 'Devices', sec.devices, 'No devices in the last 90 days.',
+        'Browsers your account signed in from. A forgotten device counts as new at its next sign-in, and you get '
+        +'an email about it.',
+        (r)=>secItem('sec-dev-'+App.esc(r.id), browserOf(r,true),
+                     `Last seen ${w(r.last_seen_at)}, ${networkOf(r)}. First seen ${w(r.first_seen_at)}.`,
+                     secButton('Emp.askForget', r, 'Forget', 'sec-dev-'+App.esc(r.id))))
+      + secSection('in', 'Sign-ins', sec.sign_ins, 'No sign-ins in the last 90 days.', '',
+        (r)=>secItem('', w(r.at), `${browserOf(r,true)}, ${networkOf(r)}. `
+                                  +`${r.ended ? ENDED[r.ended] || 'Ended.' : 'Still signed in.'}`))
+      + secSection('seen', 'What was noticed', sec.events, 'Nothing was noticed in the last 90 days.', '',
+        (r)=>secItem('', noticed(r)+timesOf(r), `${browserOf(r,true)}, ${networkOf(r)}. ${w(r.at)}.${placeOf(r)}`),
+        sec.events.some((r)=>lookupSaid(r.country)) ? CREDIT_HTML : '')
+      + secSection('wrong', 'Wrong passwords', sec.wrong_passwords, 'No wrong passwords in the last 90 days.',
+        'Counted per minute. A few are usually typing slips; many can mean someone is guessing.',
+        (r)=>secItem('', r.count===1 ? '1 wrong password' : r.count+' wrong passwords',
+                     `From ${browserOf(r)}, ${networkOf(r)}. ${w(r.at)}.`));
+  }
+  // One action at a time. Done: the lists again - its row is gone, so the
+  // focus goes to the page's heading - and what was done is said. A refusal
+  // is said in the alert line; one that ended meanwhile (404) brings the
+  // lists again too. `dlg` (Forget's, Gate 2 C3): closed when it is done or
+  // gone (404); any other refusal is said in it (dlg.refused - false when it
+  // was closed anyway: then in the alert line).
+  async function secAct(path, done, dlg=null){
+    if(secBusy) return;
+    secBusy=true;
+    const run=secRun;
+    try{ await api(path,{method:'POST'}); }
+    catch(e){
+      if(run!==secRun) return;          // signed out meanwhile: nothing of it is this sign-in's
+      secBusy=false;
+      if(e.handled) return;             // signed out (or another account): that screen says so
+      const said=e.status ? e.message : 'The portal did not answer - try again.';
+      if(dlg){
+        if(e.status!==404 && dlg.refused(said)) return;
+        dlg.close();
+      }
+      // ended meanwhile: the lists again and the focus on the heading FIRST,
+      // then the sentence - said before the focus moves, a screen reader
+      // drops it (FX25, review A6); lists that cannot be read again say that
+      if(e.status===404){
+        const shown=await loadSecurity();
+        if(run!==secRun) return;        // signed out during the reload (RF3)
+        const t=$id('sec-title'); if(t) t.focus();
+        if(!shown) return;
+      }
+      App.say(said,'alert');
+      return;
+    }
+    if(run!==secRun) return;
+    secBusy=false;
+    if(dlg) dlg.close();
+    const shown=await loadSecurity();
+    if(run!==secRun) return;            // signed out during the reload (RF3)
+    const t=$id('sec-title'); if(t) t.focus();
+    // lists that cannot be read again: that is what is said - the sentence of
+    // what was done would empty the alert line over it (RF2)
+    if(!shown) return;
+    App.say(done);
+  }
+  const secEnd=(id)=>secAct('/api/portal/security/sessions/'+encodeURIComponent(id)+'/end', SEC_ENDED);
+  const secForget=(id)=>secAct('/api/portal/security/devices/'+encodeURIComponent(id)+'/forget', SEC_FORGOTTEN,
+                                forgetHooks);
+
+  // Forget asks first (the user's Gate 2 answer C3 - N101 amended): a native
+  // dialog, as "This wasn't me" - which device (the row's own words), what
+  // happens (the device row goes, nothing else - routes_security.py
+  // forget_device: a sign-in running on it goes on), that it cannot be
+  // undone. Cancel comes first; Escape is Cancel - not while the Forget is on
+  // its way (secBusy). Done or gone (404): it closes and secAct goes on as
+  // for End; any other refusal (busy, no answer) is said in it, the focus on
+  // it, and Yes can be pressed again.
+  const FORGET_POINTS=[
+    'Its next sign-in counts as a new device, and you get an email about it (at most one a day for the same '
+      +'browser).',
+    'A sign-in running on it now is not ended.',
+  ];
+  let forgetFrom=null, forgetId=null;
+  function forgetDialog(){
+    let d=$id('forget-dlg');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='forget-dlg'; d.className='card';
+    d.setAttribute('aria-labelledby','forget-h');
+    d.setAttribute('aria-describedby','forget-p');
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeForget(); });
+    d.addEventListener('keydown', App.escapeKey(closeForget));        // FX20
+    document.body.appendChild(d);
+    return d;
+  }
+  function askForget(id){
+    if(secBusy || !sec) return;          // one action at a time
+    const r=sec.devices.find((x)=>x.id===id);
+    if(!r) return;
+    forgetId=id;
+    const w=App.when, d=forgetDialog();
+    d.innerHTML = `<h2 id="forget-h">Forget this device?</h2>
+      <div id="forget-p"><p><b>${App.esc(browserOf(r,true))}</b> <span class="small muted">${App.esc(
+          `Last seen ${w(r.last_seen_at)}, ${networkOf(r)}. First seen ${w(r.first_seen_at)}.`)}</span></p>
+        <ul>${FORGET_POINTS.map((p)=>`<li>${p}</li>`).join('')}</ul>
+        <p>This cannot be undone.</p></div>
+      <p class="small muted" id="forget-status" role="status"></p>
+      <p class="small" id="forget-err" role="alert" tabindex="-1"></p>
+      <div class="row"><button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.closeForget">Cancel</button>
+      <button type="button" class="danger" id="forget-yes" data-n="${NONCE}" data-act="Emp.doForget">Yes, forget it</button></div>`;
+    forgetFrom=document.activeElement;
+    App.modal(d);
+    d.querySelector('button').focus();
+  }
+  function closeForget(){
+    if(secBusy){ App.say('Wait a moment - the device is being forgotten.'); return; }
+    const d=$id('forget-dlg');
+    if(d && d.open) d.close();
+    if(forgetFrom && forgetFrom.isConnected) forgetFrom.focus();
+  }
+  function forgetYes(busy){
+    const b=$id('forget-yes');
+    if(!b) return;
+    b.textContent=busy ? 'Forgetting...' : 'Yes, forget it';
+    if(busy) b.setAttribute('aria-disabled','true'); else b.removeAttribute('aria-disabled');
+  }
+  const forgetHooks={
+    close(){ const d=$id('forget-dlg'); if(d && d.open) d.close(); },
+    // said in the dialog, the focus on it; false: it was closed anyway (FX20)
+    refused(said){
+      const d=$id('forget-dlg'), p=$id('forget-err');
+      if(!d || !d.open || !p) return false;
+      App.say('');
+      forgetYes(false);
+      p.textContent='';
+      setTimeout(()=>{ p.textContent=said; },100);
+      p.focus();
+      return true;
+    },
+  };
+  function doForget(){
+    if(secBusy || !forgetId) return;
+    forgetYes(true);
+    App.say('Forgetting...');            // the dialog's own status line
+    return secForget(forgetId);
+  }
+
+  // "This wasn't me" (N9, Q3): a native dialog, as the portal's others. Cancel
+  // comes first, so the focus starts on it - not on the button that cannot be
+  // undone; Escape is Cancel - not while the report is on its way.
+  function wasntDialog(){
+    let d=$id('wasnt-dlg');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='wasnt-dlg'; d.className='card';
+    d.setAttribute('aria-labelledby','wasnt-h');
+    d.setAttribute('aria-describedby','wasnt-p');
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeWasntMe(); });
+    d.addEventListener('keydown', App.escapeKey(closeWasntMe));        // FX20
+    document.body.appendChild(d);
+    return d;
+  }
+  function askWasntMe(){
+    wasntBusy=false;
+    const d=wasntDialog();
+    d.innerHTML = `<h2 id="wasnt-h">Report a sign-in that wasn't you?</h2>
+      <div id="wasnt-p"><p>This takes every way into your account away at once:</p>
+        <ul>${WASNT_POINTS.map((p)=>`<li>${p}</li>`).join('')}</ul>
+        <p>${WASNT_APP}</p></div>
+      <p class="small muted" id="wasnt-status" role="status"></p>
+      <p class="small" id="wasnt-err" role="alert" tabindex="-1"></p>
+      <div class="row"><button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.closeWasntMe">Cancel</button>
+      <button type="button" class="danger" data-n="${NONCE}" data-act="Emp.doWasntMe">Yes, it wasn't me</button></div>`;
+    wasntFrom=document.activeElement;
+    App.modal(d);
+    d.querySelector('button').focus();
+  }
+  function closeWasntMe(){
+    if(wasntBusy){ App.say('Wait a moment - your report is on its way.'); return; }
+    const d=$id('wasnt-dlg');
+    if(d && d.open) d.close();
+    if(wasntFrom && wasntFrom.isConnected) wasntFrom.focus();
+  }
+  // Yes: the sign-in has ended (the answer cleared its cookies) - the
+  // signed-out screen says what happened, in the portal's own words. A
+  // refusal is said in the dialog and the focus goes to it.
+  async function doWasntMe(){
+    if(wasntBusy) return;
+    wasntBusy=true;
+    App.say('Reporting...');              // the dialog's own status line
+    let done;
+    try{ done=await api('/api/portal/security/wasnt-me',{method:'POST'}); }
+    catch(e){
+      wasntBusy=false;
+      if(e.handled) return;
+      App.say('');
+      const p=$id('wasnt-err'), said=e.status ? e.message : 'The portal did not answer - try again.';
+      // closed anyway meanwhile (FX20): said in the page - in the closed dialog
+      // it would be neither shown nor heard
+      if(!p || !$id('wasnt-dlg').open){ App.say(said,'alert'); return; }
+      p.textContent='';
+      setTimeout(()=>{ p.textContent=said; },100);
+      p.focus();
+      return;
+    }
+    wasntBusy=false;
+    // an older server says nothing of the link: as when it was sent
+    const notSent=!!done && done.link==='not_sent';
+    App.ended('employee', {code:'reported', detail: notSent ? REPORTED_NOT_SENT : REPORTED_HERE, forgot: notSent});
   }
 
   function renderTraining(){
@@ -402,7 +2042,7 @@ const Emp = (() => {
   async function openModule(aid){
     stopTimer();
     let d;
-    try{ d=await api('/api/portal/assignments/'+aid); }catch(e){ App.toast(e.message); return; }
+    try{ d=await api('/api/portal/assignments/'+aid); }catch(e){ App.fail(e); return; }
     const m=d.module;
     const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" allowfullscreen></iframe></div>` : '';
     const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener">↗ Open the official resource (opens in a new tab)</a></p>` : '';
@@ -466,7 +2106,7 @@ const Emp = (() => {
     for(let i=0;i<n;i++){ const sel=document.querySelector(`input[name="q${i}"]:checked`); answers.push(sel?parseInt(sel.value):-1); }
     if(answers.includes(-1)){ App.toast('Please answer every question.'); return; }
     let r; try{ r=await api('/api/portal/assignments/'+aid+'/exam',{method:'POST',body:{answers}}); }
-    catch(e){ App.toast(e.message); return; }
+    catch(e){ App.fail(e); return; }
     // The answer review only comes back once the module is passed; a failed
     // attempt reports the score and how many tries remain.
     (r.results||[]).forEach((res,i)=>{
@@ -500,14 +2140,14 @@ const Emp = (() => {
         <div>${p.acknowledged?'<span class="badge Low">Acknowledged</span>':'<span class="badge High">Action needed</span>'}</div>
       </div>
       <div class="lesson">${p.body_html||''}${p.file_name?`<p class="muted small">Document: ${App.esc(p.file_name)}</p>`:''}</div>
-      ${p.acknowledged?`<div class="small muted">Acknowledged ${new Date(p.acknowledged_at).toLocaleString()}</div>`
+      ${p.acknowledged?`<div class="small muted">Acknowledged ${App.when(p.acknowledged_at)}</div>`
         :`<button class="primary" data-n="${NONCE}" data-act="Emp.ackPolicy" data-args='["${p.id}"]'>I have read and agree</button>`}
     </div>`).join('');
   }
 
   async function ackPolicy(pid){
     try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); App.toast('Policy acknowledged.'); dashboard('policies'); }
-    catch(e){ App.toast(e.message); }
+    catch(e){ App.fail(e); }
   }
 
   async function showHistory(){
@@ -519,9 +2159,9 @@ const Emp = (() => {
       body.innerHTML = rows.length? `<div class="card"><table><thead><tr><th>Module</th><th>Score</th><th>Result</th><th>When</th></tr></thead><tbody>
         ${rows.map(h=>`<tr><td>${App.esc(h.module)}</td><td>${Math.round(h.score*100)}%</td>
         <td>${h.passed?'<span class="badge Low">Pass</span>':'<span class="badge High">Fail</span>'}</td>
-        <td class="small muted">${new Date(h.attempted_at).toLocaleString()}</td></tr>`).join('')}
+        <td class="small muted">${App.when(h.attempted_at)}</td></tr>`).join('')}
         </tbody></table></div>` : `<div class="card muted">No attempts yet.</div>`;
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
   // "Try again" on the error card: the tab it was asked for, and the focus on
@@ -529,60 +2169,114 @@ const Emp = (() => {
   async function retry(tab='training'){ if(await dashboard(tab)) App.focusHeading(); }
 
   return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget,
+           signIn, unfinished, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
+           downloadCodes, codesSaved, tab, tsReload, tsOpen, tsCancel, tsRenew, tsStart, tsConfirm, tsSaved,
+           secReload, secEnd, secForget, askForget, closeForget, doForget, askWasntMe, closeWasntMe, doWasntMe,
            dashboard, retry, render, openModule, submitExam, ackPolicy, showHistory };
 })();
 
 
 /* ---------------- Admin ---------------- */
 const Adm = (() => {
-  const api=(p,o={})=>App.api(p,{...o,token:App.state.adminToken});
+  // pageRun: which sign-in the pages' requests belong to (FX37) - forget()
+  // moves it on, and an answer for an earlier one lands nowhere: taken as
+  // handled (signed out - that screen says so), whatever it was
+  let pageRun=0;
+  const api=(p,o={})=>App.api(p,o).then(...App.only(()=>pageRun));
+  // mine(): taken before an await - false after it when that sign-in has ended
+  // meanwhile: what comes next (the focus too) is not this page's (RF3)
+  const mine=()=>{ const run=pageRun; return ()=>run===pageRun; };
   const $id=(i)=>document.getElementById(i);
 
+  // A real form (Enter submits, labels name their fields, the same checks as
+  // the employee screens - found in chat 11).
   function authScreen(){
+    App.say(''); App.title('Administrator sign in');
     App.view().innerHTML = `
       <div class="card" style="max-width:460px;margin:6vh auto">
         <h2>Administrator sign in</h2>
-        <p class="muted small">Use your <b>PhishAwareness</b> operator/admin credentials - the portal verifies them against PhishAwareness.</p>
-        <label>Email</label><input id="ae" type="email" placeholder="operator@company.com">
-        <label>Password</label><input id="ap" type="password">
+        <p class="muted small">Use your <b>PhishAwareness</b> operator or administrator account - the portal checks it with PhishAwareness.</p>
+        <form data-n="${NONCE}" data-submit="Adm.doLogin" novalidate>
+        <label for="ae">Email</label><input id="ae" type="email" autocomplete="username" required data-missing="Enter your email." aria-describedby="ae-error" placeholder="operator@company.com">
+        <p class="small field-error" id="ae-error"></p>
+        <label for="ap">Password</label><input id="ap" type="password" autocomplete="current-password" required data-missing="Enter your password." aria-describedby="ap-error">
+        <p class="small field-error" id="ap-error"></p>
+        <label for="ac">Code from your authenticator app</label><input id="ac" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required pattern=".*[^ ].*" data-missing="Enter the code from your authenticator app." aria-describedby="ac-hint ac-error">
+        <p class="muted small" id="ac-hint">The six digits it shows now - or one of your recovery codes. Two-step sign-in is set up in the PhishAwareness console. Too many wrong codes pause the account for a while (15 minutes at first) - until then every sign-in here reads as incorrect.</p>
+        <p class="small field-error" id="ac-error"></p>
         <div class="spacer"></div>
-        <button class="primary" style="width:100%" data-n="${NONCE}" data-act="Adm.doLogin">Sign in</button>
-        <p class="small muted center" style="margin-top:14px"><a data-n="${NONCE}" data-act="App.landing"><- back</a></p>
+        <button type="submit" class="primary" style="width:100%">Sign in</button></form>
+        <p class="small center" style="margin-top:14px"><button type="button" class="linkish" data-n="${NONCE}" data-act="App.landing">Back to the start page</button></p>
       </div>`;
+    App.focusHeading();
   }
 
   async function doLogin(){
+    App.say('Signing in...');
     try{
-      // email + password only: which PhishAwareness verifies them is the
-      // portal's own server-side setting, never something the browser picks
+      // email, password and the second step (the authenticator's code or a
+      // recovery code): which PhishAwareness verifies them is the portal's own
+      // server-side setting, never something the browser picks
       const d=await App.api('/api/portal/admin/auth/login',{method:'POST',body:{
-        email:$id('ae').value.trim(), password:$id('ap').value}});
-      App.state.adminToken=d.access_token; App.state.admin=d.admin;
-      localStorage.setItem(App.K.adm,d.access_token);
-      localStorage.setItem(App.K.admMeta,JSON.stringify(d.admin));
-      App.setChrome(); home();
-    }catch(e){ App.toast(e.message); }
+        email:$id('ae').value.trim(), password:$id('ap').value, code:$id('ac').value.trim()}});
+      App.say('');
+      App.bind('admin', {...d.admin, signed_in_until:d.signed_in_until});
+      if(await home()!==false){ App.focusHeading(); App.say('Signed in.'); }
+    }catch(e){
+      // Block stopped it (Phase 7b, N190, N406): this sign-in has ended - its password
+      // and the code go (the code is used: typed again it is refused); the address stays
+      if(e.code==='needs_approval') for(const id of ['ap','ac']){ const f=$id(id); if(f) f.value=''; }
+      App.say(e.message,'alert');
+    }
   }
 
   const TABS=[['overview','Overview'],['employees','Employees'],['policies','Policies'],
-              ['modules','Modules'],['ticketing','Ticketing'],['settings','Settings']];
+              ['modules','Modules'],['ticketing','Ticketing'],['settings','Settings'],['activity','Activity']];
   // Portal configuration and publishing are for organisation admins (H6);
   // operators run remediation. The server enforces it; this hides the controls.
+  // 6c: so is the Activity list, and the reset of an employee's two-step sign-in.
   const canConfigure=()=>['org_admin','super_admin'].includes((App.state.admin||{}).role);
-  const ORG_ADMIN_TABS=['ticketing','settings'];
+  const ORG_ADMIN_TABS=['ticketing','settings','activity'];
 
+  // The pages are real buttons, the one shown marked (6c, P9 - they were
+  // divs no keyboard could reach).
   function home(tab='overview'){
-    App.view().innerHTML = `
-      <div class="tabs">${TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<div class="tab ${tab===k?'active':''}" data-n="${NONCE}" data-act="Adm.home" data-args='["${k}"]'>${l}</div>`).join('')}</div>
-      <div id="admbody"><div class="card muted">Loading...</div></div>`;
     if(!canConfigure()&&ORG_ADMIN_TABS.includes(tab)) tab='overview';
-    ({overview,employees,policies,modules,ticketing,settings}[tab])();
+    App.say('');      // old messages stay behind (as the employee's - re-review A7)
+    App.view().innerHTML = `
+      <div class="tabs" role="group" aria-label="Administrator pages">${TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Adm.tab" data-args='["${k}"]'>${l}</button>`).join('')}</div>
+      <div id="admbody"><div class="card muted">Loading...</div></div>`;
+    App.title((TABS.find(([k])=>k===tab)||[tab,'Overview'])[1]);
+    return ({overview,employees,policies,modules,ticketing,settings,activity}[tab])();
+  }
+  // A page chosen: the button pressed went with the old page - the focus
+  // goes to the one now marked, unless the page put it somewhere (a card
+  // that says it could not load focuses its heading).
+  async function tab(k){
+    const still=mine();
+    await home(k);
+    if(!still()) return;                 // signed out meanwhile: the focus is the next page's (RF3)
+    const now=document.activeElement;
+    const on=document.querySelector('#view .tabs [aria-current="page"]');
+    if(on && (!now || now===document.body)) on.focus();
   }
 
 
+  // false: not loaded - said in a card of its own with a heading (the
+  // focus goes there, not to the page body; review C3)
   async function overview(){
     let o; try{ o=await api('/api/portal/admin/overview'); }
-    catch(e){ App.toast(e.message); if(String(e.message).includes('token')||String(e.message).includes('auth')) App.logout(); return; }
+    catch(e){
+      if(e.handled) return false;        // signed out (or another account): that screen says so
+      $id('admbody').innerHTML = `
+        <div class="card">
+          <h2>The overview could not be loaded</h2>
+          <p>${App.esc(e.message)}</p>
+          <button class="primary" data-n="${NONCE}" data-act="Adm.retry">Try again</button>
+        </div>`;
+      App.focusHeading(); App.say(e.message,'alert');
+      return false;
+    }
     const bs=o.by_status||{};
     const body=$id('admbody');
     body.innerHTML = `
@@ -603,16 +2297,29 @@ const Adm = (() => {
           ${o.pending_escalations.map(p=>App.esc(p.email)).join(', ')}</p>`:''}
         <h3>Flagged for in-person awareness</h3>
         ${(o.flagged||[]).length? `<table><thead><tr><th>Name</th><th>Email</th><th>Band</th><th>Since</th></tr></thead><tbody>
-          ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${App.esc(f.band)}">${App.esc(f.band)}</span></td><td class="small muted">${f.elevated_since?new Date(f.elevated_since).toLocaleDateString():'-'}</td></tr>`).join('')}
+          ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${App.bandClass(f.band)}">${App.esc(f.band)}</span></td><td class="small muted">${f.elevated_since?App.day(f.elevated_since):'-'}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">None - no one is stuck elevated. </p>`}
       </div>
       <div class="card">
         <h3>Recent tickets raised</h3>
         ${(o.recent_tickets||[]).length? `<table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>When</th></tr></thead><tbody>
-          ${o.recent_tickets.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td><td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td><td class="small muted">${t.created_at?new Date(t.created_at).toLocaleString():''}</td></tr>`).join('')}
+          ${o.recent_tickets.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td><td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td><td class="small muted">${t.created_at?App.when(t.created_at):''}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No tickets raised yet.</p>`}
-        <p class="small muted">Last sync: ${o.last_sync_at?new Date(o.last_sync_at).toLocaleString():'never'}</p>
-      </div>`;
+        <p class="small muted">Last sync: ${o.last_sync_at?App.when(o.last_sync_at):'never'}</p>
+      </div>
+      <p class="small muted">${OWN_SIGN_INS}</p>`;
+  }
+  // an administrator's own sign-ins are PhishAwareness's to list (Phase 7a, N5) - where
+  // Security is there, in the backend's words (Gate 2, G2-F 1)
+  const OWN_SIGN_INS='Your own sign-ins to these pages - the devices and networks your account used - are under '
+    +'Security in the PhishAwareness console. In the console, open Account (top right): Security is on that page.';
+
+  // "Try again" on that card: the button goes with it - the focus to the
+  // overview's heading once it is there (re-review RR-2)
+  async function retry(){
+    const still=mine();
+    await home('overview');
+    if(still()) App.focusHeading();                   // a failure: that card's heading
   }
 
   async function sync(){
@@ -626,44 +2333,50 @@ const Adm = (() => {
         .filter(Boolean).join('; ');
       App.toast(`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.'),
                 also?8000:2600); overview();
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
     finally{ if(btn) btn.disabled=false; }
   }
 
 
   async function employees(){
-    let rows; try{ rows=await api('/api/portal/admin/employees'); }catch(e){ App.toast(e.message); return; }
+    let rows; try{ rows=await api('/api/portal/admin/employees'); }catch(e){ App.fail(e); return; }
     const body=$id('admbody');
     body.innerHTML = `<div class="card">
       <h2>Employees</h2>
-      ${rows.length? `<table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th></th></tr></thead><tbody>
+      ${rows.length? `<table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th>Two-step sign-in</th><th></th></tr></thead><tbody>
         ${rows.map(u=>`<tr>
           <td><b>${App.esc(u.full_name)}</b><div class="small muted">${App.esc(u.email)} - ${App.esc(u.department)}</div></td>
-          <td><span class="badge status ${u.status}">${u.status}</span></td>
-          <td><span class="badge ${u.band}">${u.band}</span> <span class="small muted">${u.hrs}</span></td>
+          <td><span class="badge status ${App.statusClass(u.status)}">${App.esc(u.status)}</span></td>
+          <td><span class="badge ${App.bandClass(u.band)}">${App.esc(u.band)}</span> <span class="small muted">${App.esc(u.hrs)}</span></td>
           <td>${u.outstanding}</td>
           <td>${u.needs_inperson?'<span class="badge Critical">yes</span>':'<span class="muted">-</span>'}</td>
+          <td>${u.two_step?'Set up':'Not set up'}</td>
           <td><button class="ghost" data-n="${NONCE}" data-act="Adm.employeeDetail" data-args='["${u.id}"]'>View</button></td>
         </tr>`).join('')}
         </tbody></table>` : `<p class="muted">No employees have signed up yet.</p>`}
     </div>`;
   }
 
+  // true: shown; false: not loaded (said); null: signed out, or another
+  // account - that screen is up (6c review C5: the reset needs to know)
   async function employeeDetail(id){
     let u, mods; try{ [u,mods]=await Promise.all([api('/api/portal/admin/employees/'+id), api('/api/portal/admin/modules')]); }
-    catch(e){ App.toast(e.message); return; }
+    catch(e){ App.fail(e); return e.handled ? null : false; }
+    shownEmp=u;
     const body=$id('admbody');
     body.innerHTML = `
       <p><a data-n="${NONCE}" data-act="Adm.employees"><- All employees</a></p>
       <div class="card">
-        <div class="row between"><h2>${App.esc(u.full_name)}</h2><span class="badge status ${u.status}">${u.status}</span></div>
+        <div class="row between"><h2>${App.esc(u.full_name)}</h2><span class="badge status ${App.statusClass(u.status)}">${App.esc(u.status)}</span></div>
         <p class="muted">${App.esc(u.email)} - ${App.esc(u.job_title)} - ${App.esc(u.department)}</p>
         <div class="row">
-          <div class="stat grow"><div class="l">Risk</div><div class="n" style="font-size:1.1rem"><span class="badge ${u.band}">${u.band}</span> ${u.hrs}</div></div>
+          <div class="stat grow"><div class="l">Risk</div><div class="n" style="font-size:1.1rem"><span class="badge ${App.bandClass(u.band)}">${App.esc(u.band)}</span> ${App.esc(u.hrs)}</div></div>
           <div class="stat grow"><div class="l">Campaigns scored</div><div class="n">${u.campaigns_scored}</div></div>
           <div class="stat grow"><div class="l">Onboarded</div><div class="n" style="font-size:1.1rem">${u.onboarded?'Yes':'No'}</div></div>
           <div class="stat grow"><div class="l">In-person flag</div><div class="n" style="font-size:1.1rem">${u.needs_inperson?'<span style="color:var(--critical)">Raised</span>':'-'}</div></div>
+          <div class="stat grow"><div class="l">Two-step sign-in</div><div class="n" style="font-size:1.1rem" id="emp-two-step">${u.two_step?'Set up':'Not set up'}</div></div>
         </div>
+        ${mayReset(u)?`<div class="spacer"></div><button type="button" class="danger ghost" id="emp-reset" data-n="${NONCE}" data-act="Adm.askReset" data-args='["${App.esc(u.id)}"]'>Reset two-step sign-in</button>`:''}
       </div>
       <div class="card">
         <h3>Assign a module</h3>
@@ -673,22 +2386,646 @@ const Adm = (() => {
       <div class="card">
         <h3>Training record</h3>
         ${(u.assignments||[]).length? `<table><thead><tr><th>Module</th><th>Reason</th><th>Status</th><th>Best</th></tr></thead><tbody>
-          ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${App.esc(a.reason)}</td><td>${a.status}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
+          ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${App.esc(a.reason)}</td><td>${App.esc(a.status)}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No assignments.</p>`}
       </div>`;
+    return true;
   }
+
+  // --- an employee's lost two-step sign-in (6c step 5b's API; Phase 6 Gate 1 Q6)
+  // An organisation administrator resets it: the employee's authenticator and
+  // recovery codes go, every sign-in of theirs ends, and they set it up again
+  // at their next sign-in. The ADMINISTRATOR's own code comes with it -
+  // checked by PhishAwareness on the admin's account (P2): a session alone,
+  // left open or stolen, resets nobody. Operators see the status, not the
+  // button; nobody resets an account with their own address (P3). A native
+  // <dialog> (P7): the portal's "Still there?" is one too, and a later
+  // showModal sits above it.
+  let shownEmp=null, resetting=null, resetBusy=false, resetFrom=null;
+  // Signed out, or the session ended (6c review C3 / C4): the employee shown
+  // and the reset asked for are forgotten - nothing is sent for it, and an
+  // answer still on its way changes nothing (the dialog went with the page).
+  // actAsked moves on (FX36): an Activity answer still on its way belongs to
+  // the sign-in that asked - it lands nowhere (the page's only call counter)
+  function forget(){ shownEmp=null; resetting=null; marking=null; rvState='open'; rvEntries=[]; actAsked+=1;
+                     pageRun+=1; allowing=null; removing=null; }
+  const RESET_NO_ANSWER='The portal did not answer - try again with a new code: the one you typed may have been used.';
+  const RESET_WAIT='Wait a moment - your code is being checked.';
+  const sameAddress=(a)=>String(a||'').trim().toLowerCase()===String((App.state.admin||{}).email||'').trim().toLowerCase();
+  const mayReset=(u)=>canConfigure() && !!u.two_step && !sameAddress(u.email);
+  function resetDialog(){
+    let d=$id('reset-dlg');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='reset-dlg'; d.className='card';
+    d.setAttribute('aria-labelledby','reset-h');
+    d.setAttribute('aria-describedby','reset-p');
+    // Escape = Cancel - not while the code is being checked
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeReset(); });
+    d.addEventListener('keydown', App.escapeKey(closeReset));          // FX20
+    document.body.appendChild(d);
+    return d;
+  }
+  function askReset(id){
+    if(!shownEmp || shownEmp.id!==id || !mayReset(shownEmp)) return;
+    resetting=shownEmp; resetBusy=false;
+    const d=resetDialog();
+    d.innerHTML = `<h2 id="reset-h">Reset two-step sign-in for ${App.esc(resetting.email)}?</h2>
+      <p id="reset-p"><b>${App.esc(resetting.email)}</b> can no longer use their authenticator app or recovery codes, and is signed out everywhere. At their next sign-in they set two-step sign-in up again. They are told by email that you did this.</p>
+      <form data-n="${NONCE}" data-submit="Adm.doReset" novalidate>
+        <label for="rc">Code from your own authenticator app</label>
+        <input id="rc" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code from your own authenticator app." aria-describedby="rc-hint rc-error">
+        <p class="small field-error" id="rc-error"></p>
+        <p class="small muted" id="rc-hint">It proves that it is you doing this - PhishAwareness checks it. A recovery code does not work here.</p>
+        <p class="small muted" id="reset-status" role="status"></p>
+        <p class="small" id="reset-err" role="alert"></p>
+        <div class="row"><button type="submit" class="danger">Reset two-step sign-in</button>
+        <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeReset">Cancel</button></div>
+      </form>`;
+    resetFrom=document.activeElement;
+    App.modal(d); $id('rc').focus();
+  }
+  // Cancel / Escape: not while the code is being checked - and said so (A4)
+  function closeReset(){
+    if(resetBusy){ App.say(RESET_WAIT); return; }
+    const d=$id('reset-dlg');
+    if(d && d.open) d.close();
+    resetting=null;
+    if(resetFrom && resetFrom.isConnected) resetFrom.focus();
+  }
+  async function doReset(){
+    const who=resetting, f=$id('rc'), from=document.activeElement;
+    if(!who || resetBusy) return;
+    // Cancel stays pressable: closeReset says to wait (an aria-disabled button's
+    // click is swallowed unheard by the page's click listener - re-review RR1)
+    resetBusy=true;
+    App.say('Checking your code...');    // the dialog's own status line (A4)
+    try{ await api('/api/portal/admin/employees/'+encodeURIComponent(who.id)+'/reset-two-step',
+                   {method:'POST', body:{code:f.value}, oneTimeCode:true}); }
+    catch(e){
+      if(resetting!==who) return;        // signed out meanwhile (C3)
+      resetBusy=false;
+      if(e.handled) return;              // signed out / another account: that screen (the dialog went with it)
+      App.say('');
+      // each code works once: the next try is a new one - after a wrong
+      // code, and after a 503 or no answer too: PhishAwareness may have used
+      // it before the answer was lost, and the same code again would be a
+      // replay, counted as a wrong one on the admin's own account (S2 / FX4)
+      const spent = e.code==='wrong_code' || e.code==='not_resent' || e.status===503 || !e.status;
+      if(spent) f.value='';
+      App.refusedAt(f, e, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
+      return;
+    }
+    if(resetting!==who) return;          // signed out meanwhile (C3)
+    resetBusy=false;
+    const d=$id('reset-dlg');
+    if(d && d.open) d.close();
+    resetting=null;
+    // the page read again (6c review C5): signed out meanwhile - that screen
+    // says so, nothing is said over it; not read - the page says what is now
+    // true itself, and the reset button goes (no second reset of the same)
+    const read=await employeeDetail(who.id);
+    if(read===null) return;
+    if(!read){
+      who.two_step=false;
+      const now=$id('emp-two-step'); if(now) now.textContent='Not set up';
+      const again=$id('emp-reset'); if(again) again.remove();
+    }
+    App.focusHeading();
+    App.say('Two-step sign-in was reset for '+who.email+' - their sign-ins have ended, and they set it up again at their next sign-in.');
+  }
+
+  // --- the Activity list (6c Gate 1 Q2): what happened to employees' accounts
+  const HAPPENED={
+    two_step_set_up:'Set up two-step sign-in',
+    recovery_codes_renewed:'Made new recovery codes',
+    two_step_replaced:'Changed the authenticator app',
+    reset_two_step:'Two-step sign-in reset',
+    sign_in_tries_used_up:'A sign-in ended after too many wrong codes',
+    step_up_refused:'A wrong code when changing two-step sign-in',
+    new_app_tries_used_up:"A new app's key ended after too many wrong codes",
+    two_step_locked:'Codes not checked for a while after too many wrong codes',
+    // Phase 7a (browser check, N118): the Security page, the code to go on, the review list
+    session_ended_by_owner:'Ended one of their sign-ins on the Security page',
+    device_forgotten:'Forgot a device on the Security page',
+    wasnt_me:"Said a sign-in wasn't them - every sign-in ended and the password stopped working",
+    network_code_refused:'A wrong code to go on from a new network',
+    sign_in_reviewed:'Marked an entry of the review list reviewed',
+  };
+  function happened(r){
+    const d=(r.detail && typeof r.detail==='object') ? r.detail : {};
+    if(r.action==='recovery_code_used'){
+      return (d.at==='replace' ? 'Used a recovery code to begin changing the authenticator app'
+                               : 'Signed in with a recovery code')
+        +(Number.isInteger(d.left) ? ' - '+d.left+' left' : '');
+    }
+    let text=HAPPENED[r.action]||String(r.action);
+    if(r.action==='reset_two_step' && Number.isInteger(d.sessions_ended)){
+      text+=' - '+d.sessions_ended+' sign-in'+(d.sessions_ended===1?'':'s')+' ended';
+    }
+    if(r.action==='two_step_locked' && typeof d.until==='string' && !isNaN(Date.parse(d.until))){
+      const sameDay=App.day(d.until)===App.day(r.at);
+      text+=' - until '+(sameDay ? App.clock(d.until) : App.when(d.until));
+    }
+    return text;
+  }
+  // who did it: the employee themself, or (a reset) the administrator
+  const by=(r)=>r.actor_email && String(r.actor_email).toLowerCase()!==String(r.subject_email||'').toLowerCase()
+    ? r.actor_email : 'the employee';
+  // --- where a network was (Phase 7b): App's helpers - the employee's Security page says it too (N410) ------
+  const {COUNTRY_NAMES, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf, outsideOf, CREDIT_HTML}=App;
+  // An active allowance in words (N394): until when in the viewer's time - the organisation's day ends then.
+  const allowedOf=(a)=>'Allowed from '+(a.scope==='any' ? 'any country'
+    : countryNames((a.countries||[]).map(countryName)))+' until '+App.when(a.until)+' - by '
+    +(a.granted_by || 'an administrator')+'.';
+
+  // --- what waits for review (Phase 7a, N20 - the console's "To review" list):
+  // what the sign-in watch put on the administrators' list about employees'
+  // accounts in the last 90 days (a sign-in that stopped after the password,
+  // the high-risk events - marked, heavy guessing), on the Activity page above
+  // what happened; or the reviewed ones, with who, when and the note. Marking
+  // one reviewed takes an optional note (a dialog).
+  const ABOUT={
+    new_device:'Signed in from a new device',
+    new_network:'Signed in from a new network',
+    copied_device:'Signed in with a device cookie copied from another browser',
+    tries_used_up:'The password was typed, then too many wrong codes',
+    code_lock:'Code checks were locked after too many wrong codes',
+    different_browser:'A sign-in was used from another browser and was ended',
+    network_code_failed:'Wrong codes were typed from a new network - the sign-in was ended',
+    wasnt_me:"They said a sign-in wasn't them",
+    device_forgotten:'A device was forgotten',
+    unfinished:'The password was typed - then the sign-in stopped',
+    network_paused:'A sign-in was asked for the code on a new network',
+    heavy_guessing:'Many wrong passwords within an hour',
+    wasnt_me_mail_failed:"They said a sign-in wasn't them - the link to choose a new password could not be sent",
+    outside_country:'Signed in from outside the trusted countries',                  // Phase 7b (N391)
+    blocked_country:'Stopped: a sign-in from outside the trusted countries',
+  };
+  const ABOUT_ELSE="Something about the account's sign-ins was noticed";    // a kind of a later version
+  // the third list (Phase 7b, N214): the entries an allowance is active on, whatever their age
+  const REVIEW_LISTS=[['open','Waiting for review'],['reviewed','Reviewed'],['allowed','Allowed']];
+  const REVIEW_NONE={open:'Nothing waits for your review.', reviewed:'Nothing was reviewed in the last 90 days.',
+                     allowed:'No allowance is active now.'};
+  const MARKED='Marked as reviewed. It is on the Reviewed list now.';
+  const REVIEW_WAIT='Wait a moment - it is being marked.';
+  let rvState='open', rvEntries=[], marking=null, markBusy=false, markFrom=null;
+  const aboutOf=(e)=>(ABOUT[e.kind] || ABOUT_ELSE)+(e.count>1 ? ' ('+e.count+' times)' : '');
+  const fromOf=(e)=>(e.browser || 'Unknown browser')+', '+(e.network ? 'network '+e.network : 'unknown network');
+  // An entry's active allowances (Phase 7b, N394), each with Remove - described by its own words.
+  const allowancesHtml=(e)=>(e.allowances||[]).length ? `<ul class="allowances" role="list">${e.allowances.map((a)=>
+    `<li><span id="allowance-${App.esc(a.id)}">${App.esc(allowedOf(a))}</span> <button type="button" class="ghost" `
+    +`data-n="${NONCE}" data-act="Adm.askRemove" data-args='["${App.esc(e.id)}","${App.esc(a.id)}"]' `
+    +`aria-describedby="allowance-${App.esc(a.id)}">Remove</button></li>`).join('')}</ul>` : '';
+  function reviewHtml(entries){
+    const open=rvState==='open';
+    // where its network was, and what was outside (Phase 7b, N391); "Allow until" on a sign-in
+    // Block stopped - in every list: the server allows a reviewed entry too (N392)
+    const item=(e)=>{
+      const where=whereOf(e.country), out=outsideOf(e.country);
+      return `<li class="sec-item"><div class="sec-what" id="rv-${App.esc(e.id)}">`
+      +`<b>${App.esc(e.account)}</b>${e.high ? ' <span class="badge Critical">High risk</span>' : ''} `
+      +`<span>${App.esc(aboutOf(e))}</span> <span class="small muted">${App.esc(fromOf(e))}. ${App.esc(App.when(e.at))}.</span>`
+      +(where ? ` <span class="small muted">${App.esc(where)}</span>` : '')
+      +(out ? ` <span class="small muted">${App.esc(out)}</span>` : '')
+      +(e.reviewed_at ? ` <span class="small muted">Reviewed by ${App.esc(e.reviewed_by || 'an administrator')}, `
+                        +`${App.esc(App.when(e.reviewed_at))}.${e.note ? ' Note: '+App.esc(e.note) : ''}</span>` : '')
+      +`</div>${open ? ` <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.askReview" `
+                       +`data-args='["${App.esc(e.id)}"]' aria-describedby="rv-${App.esc(e.id)}">Mark reviewed</button>` : ''}`
+      +(e.kind==='blocked_country' ? ` <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.askAllow" `
+                       +`data-args='["${App.esc(e.id)}"]' aria-describedby="rv-${App.esc(e.id)}">Allow until</button>` : '')
+      +`${allowancesHtml(e)}</li>`;
+    };
+    return `<section id="rv" aria-labelledby="rv-h">
+        <h3 id="rv-h" tabindex="-1">To review</h3>
+        <p class="muted small">What the sign-in watch noticed about employees' accounts in the last 90 days. Look into each entry - ask the person whether it was them - then mark it reviewed.</p>
+        <div class="row" role="group" aria-label="Which entries">${REVIEW_LISTS.map(([k,l])=>`<button type="button" class="tab${rvState===k?' active':''}" aria-pressed="${rvState===k}" data-n="${NONCE}" data-act="Adm.showReview" data-args='["${k}"]'>${l}</button>`).join('')}</div>
+        ${entries.length ? `<ul class="sec-list" id="rv-list" role="list">${entries.map(item).join('')}</ul>`
+          : `<p class="muted">${REVIEW_NONE[rvState] || REVIEW_NONE.open}</p>`}
+        ${entries.some((e)=>lookupSaid(e.country)) ? CREDIT_HTML : ''}
+      </section>`;
+  }
+  // the other list: the page again - the focus stays on the button pressed
+  async function showReview(which){
+    if(which===rvState) return;
+    rvState=which;
+    if(!await activity()) return;      // another list was asked for meanwhile: the focus stays there
+    const on=document.querySelector(`#rv [data-args='["${which}"]']`);
+    if(on) on.focus();
+  }
+  function reviewDialog(){
+    let d=$id('review-dlg');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='review-dlg'; d.className='card';
+    d.setAttribute('aria-labelledby','review-h');
+    d.setAttribute('aria-describedby','review-p');
+    // Escape = Cancel - not while it is being marked
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeReview(); });
+    d.addEventListener('keydown', App.escapeKey(closeReview));         // FX20
+    document.body.appendChild(d);
+    return d;
+  }
+  function askReview(id){
+    const e=rvEntries.find((x)=>x.id===id);
+    if(!e || rvState!=='open') return;
+    marking=e; markBusy=false;
+    const d=reviewDialog();
+    d.innerHTML = `<h2 id="review-h">Mark as reviewed?</h2>
+      <p id="review-p">${App.esc(aboutOf(e))} - ${App.esc(e.account)}, ${App.esc(App.when(e.at))}.</p>
+      <form data-n="${NONCE}" data-submit="Adm.doReview" novalidate>
+        <label for="review-note">Note (optional)</label>
+        <textarea id="review-note" rows="3" maxlength="500" aria-describedby="review-note-hint"></textarea>
+        <p class="small muted" id="review-note-hint">What you found - for example, that you asked them and it was them. Up to 500 characters; the other administrators see it.</p>
+        <p class="small muted" id="review-status" role="status"></p>
+        <p class="small" id="review-err" role="alert" tabindex="-1"></p>
+        <div class="row"><button type="submit" class="primary">Mark reviewed</button>
+        <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeReview">Cancel</button></div>
+      </form>`;
+    markFrom=document.activeElement;
+    App.modal(d); $id('review-note').focus();
+  }
+  function closeReview(){
+    if(markBusy){ App.say(REVIEW_WAIT); return; }
+    const d=$id('review-dlg');
+    if(d && d.open) d.close();
+    marking=null;
+    if(markFrom && markFrom.isConnected) markFrom.focus();
+  }
+  // Done - or reviewed by someone else meanwhile (404): the dialog goes, the
+  // list comes again (the entry's button with it - the focus goes to the
+  // list's heading) and what happened is said. Any other refusal is said in
+  // the dialog, the focus goes to it and the note stays.
+  async function doReview(){
+    const e=marking, note=$id('review-note').value.trim();
+    if(!e || markBusy) return;
+    markBusy=true;
+    App.say('Marking...');                // the dialog's own status line
+    let gone=null;
+    try{ await api('/api/portal/admin/activity/review/'+encodeURIComponent(e.id)+'/reviewed',
+                   {method:'POST', body: note ? {note} : {}}); }
+    catch(x){
+      markBusy=false;
+      if(marking!==e || x.handled) return;   // signed out meanwhile: that screen
+      if(x.status!==404){
+        App.say('');
+        const p=$id('review-err'), said=x.status ? x.message : 'The portal did not answer - try again.';
+        // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
+        if(!$id('review-dlg').open){ App.say(said,'alert'); return; }
+        p.textContent='';
+        setTimeout(()=>{ p.textContent=said; },100);
+        p.focus();
+        return;
+      }
+      gone=x.message;
+    }
+    markBusy=false;
+    if(marking!==e) return;
+    App.say('');
+    const d=$id('review-dlg');
+    if(d && d.open) d.close();
+    marking=null;
+    const was=pageRun;
+    const shown=await activity();
+    if(was!==pageRun) return;            // signed out meanwhile: nothing is said on the next page (FX37)
+    // the lists not drawn: their failure card has said why and has the focus -
+    // nothing is said over it (RF2)
+    if(!shown) return;
+    const h=$id('rv-h'); if(h) h.focus();
+    App.say(gone || MARKED, gone ? 'alert' : 'status');
+  }
+
+  // A refusal said in a dialog: emptied, the text a moment later (announced), the focus on it.
+  function sayIn(id, text){
+    const p=$id(id);
+    p.textContent='';
+    setTimeout(()=>{ p.textContent=text; },100);
+    p.focus();
+  }
+  // After a change: the lists again (the entry's buttons with them - the focus goes to the list's
+  // heading) and what happened said - not when signed out meanwhile (FX37), nor over the lists'
+  // failure card, which has said why (RF2).
+  async function listAgain(said, alert){
+    const was=pageRun;
+    const shown=await activity();
+    if(was!==pageRun || !shown) return;
+    const h=$id('rv-h'); if(h) h.focus();
+    App.say(said, alert ? 'alert' : 'status');
+  }
+
+  // --- "Allow until" on a sign-in Block stopped (Phase 7b, N191, N212, N213 - the console's N392,
+  // N393): the employee may sign in from outside the trusted countries until the end of a day -
+  // from the countries that were outside then ("these", preselected: one step), chosen ones (a
+  // picker, 1 to 30, the stopped ones ticked already) or all countries - which is Block switched
+  // off for them, so it needs YOUR code (PhishAwareness checks it). The day: 7 on unless changed, at
+  // most 30, by the organisation's own days - the server checks and says so (the field goes by the
+  // viewer's days and has no min / max: the page's own check could only say "Check this field.").
+  // The entry is marked reviewed with it, with the note. Every refusal is said in the dialog, the
+  // focus on it; a wrong code empties the field; gone meanwhile (404): the list again, said there.
+  const ALLOW_TITLE='Allow sign-ins from outside the trusted countries?';
+  const ALLOW_DAYS=7, PICK_MAX=30, PICK_SHOWN=12;
+  const CHOOSE_ONE='Choose at least one country.';
+  const ALLOWED_SAID='Allowed. While it lasts, the entry is on the Allowed list - with Remove.';
+  const ALLOW_WAIT='Wait a moment - it is being allowed.';
+  const BY_NAME=Object.keys(COUNTRY_NAMES).sort((a,b)=>COUNTRY_NAMES[a].localeCompare(COUNTRY_NAMES[b]));
+  let allowing=null, allowBusy=false, allowFrom=null, picked=[], listed=[];
+  // the day `n` days from the viewer's today, as a date field holds it
+  function dayIn(n){
+    const d=new Date();
+    d.setDate(d.getDate()+n);
+    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  }
+  function allowDialog(){
+    let d=$id('allow-dlg');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='allow-dlg'; d.className='card';
+    d.setAttribute('aria-labelledby','allow-h');
+    d.setAttribute('aria-describedby','allow-p');
+    // Escape = Cancel - not while it is being allowed
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeAllow(); });
+    d.addEventListener('keydown', App.escapeKey(closeAllow));         // FX20
+    // the choice, a country's box, the search - this page's own listeners (no handler in the markup)
+    d.addEventListener('change',(ev)=>{
+      const t=ev.target;
+      if(t.name==='allow-scope') allowScope(t.value);
+      else if(t.name==='allow-country') pick(t.value, t.checked);
+    });
+    d.addEventListener('input',(ev)=>{ if(ev.target.id==='allow-find') findCountries(); });
+    document.body.appendChild(d);
+    return d;
+  }
+  function askAllow(id){
+    const e=rvEntries.find((x)=>x.id===id);
+    if(!e || e.kind!=='blocked_country') return;
+    allowing=e; allowBusy=false;
+    const outside=(e.country && e.country.outside) || [];
+    // an unknown country cannot be chosen (N212): "these" covers it
+    picked=outside.map((p)=>p.code).filter((code)=>code!==UNKNOWN_COUNTRY);
+    listed=[...picked];
+    const these=countryNames(outside.map((p)=>p.name)) || 'the countries it came from';
+    const choice=(value, label, on)=>`<label class="check"><input type="radio" name="allow-scope" value="${value}"`
+      +`${on ? ' checked' : ''}> ${App.esc(label)}</label>`;
+    const d=allowDialog();
+    d.innerHTML = `<h2 id="allow-h">${ALLOW_TITLE}</h2>
+      <p id="allow-p">${App.esc(aboutOf(e))} - ${App.esc(e.account)}, ${App.esc(App.when(e.at))}.</p>
+      <form data-n="${NONCE}" data-submit="Adm.doAllow" novalidate>
+        <fieldset class="field"><legend>Allow sign-ins from</legend>
+          ${choice('these', 'These countries only: '+these, true)}${choice('chosen', 'Chosen countries')}${choice('any', 'All countries')}
+        </fieldset>
+        <div id="allow-more"></div>
+        <label for="allow-date">Until the end of</label>
+        <input id="allow-date" type="date" required data-missing="Pick the last day it allows." value="${dayIn(ALLOW_DAYS)}" aria-describedby="allow-date-hint allow-date-error">
+        <p class="small field-error" id="allow-date-error"></p>
+        <p class="small muted" id="allow-date-hint">At most 30 days from today, by your organisation's own days.</p>
+        <label for="allow-note">Note (optional)</label>
+        <textarea id="allow-note" rows="2" maxlength="500" aria-describedby="allow-note-hint"></textarea>
+        <p class="small muted" id="allow-note-hint">What you found - it goes with the entry, marked reviewed. The other administrators see it.</p>
+        <p class="small muted" id="allow-status" role="status"></p>
+        <p class="small" id="allow-err" role="alert" tabindex="-1"></p>
+        <div class="row"><button type="submit" class="primary">Allow</button>
+        <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeAllow">Cancel</button></div>
+      </form>`;
+    allowFrom=document.activeElement;
+    App.modal(d);
+    d.querySelector('input[name="allow-scope"]:checked').focus();
+  }
+  // What a choice needs under it: the picker (chosen countries) or your code (all countries).
+  function allowScope(value){
+    const more=$id('allow-more');
+    if(!more) return;
+    if(value==='chosen'){
+      more.innerHTML = `<fieldset class="field"><legend>The countries to allow (1 to 30)</legend>
+          <ul class="plain-list" id="allow-listed">${listed.map(box).join('')}</ul>
+          <label for="allow-find">Find a country by name or code</label>
+          <input id="allow-find" type="search" maxlength="60" autocomplete="off" aria-describedby="allow-count">
+          <div id="allow-matches"></div>
+          <p class="small muted" id="allow-count" aria-live="polite">${picked.length} chosen - at most ${PICK_MAX}.</p>
+        </fieldset>`;
+    } else if(value==='any'){
+      more.innerHTML = `<label for="allow-code">Your code from your authenticator app</label>
+        <input id="allow-code" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Type the code your authenticator app shows now." aria-describedby="allow-code-hint allow-code-error">
+        <p class="small field-error" id="allow-code-error"></p>
+        <p class="small muted" id="allow-code-hint">All countries switches Block off for this person until then, so it needs your own code.</p>`;
+    } else {
+      more.innerHTML='';
+    }
+  }
+  // The picker (N393): the countries listed so far stay in place as boxes - ticked or not (a box
+  // that vanished would take the focus with it); typing a name or a code shows at most 12 others;
+  // one ticked there joins the list above and the focus goes back to the search; at 30 chosen the
+  // rest cannot be ticked.
+  const box=(code)=>{
+    const on=picked.includes(code);
+    return `<li><label class="check"><input type="checkbox" name="allow-country" value="${App.esc(code)}"`
+      +`${on ? ' checked' : ''}${!on && picked.length>=PICK_MAX ? ' disabled' : ''}> ${App.esc(countryName(code))}</label></li>`;
+  };
+  function pick(code, on){
+    picked = on ? [...picked.filter((c)=>c!==code), code] : picked.filter((c)=>c!==code);
+    if(on && !listed.includes(code)){
+      listed.push(code);
+      $id('allow-listed').innerHTML=listed.map(box).join('');
+      findCountries();
+      $id('allow-find').focus();
+    } else {
+      for(const b of $id('allow-dlg').querySelectorAll('input[name="allow-country"]')){
+        b.disabled = !b.checked && picked.length>=PICK_MAX;
+      }
+    }
+    $id('allow-count').textContent=picked.length+' chosen - at most '+PICK_MAX+'.';
+  }
+  function findCountries(){
+    const f=$id('allow-find'), out=$id('allow-matches');
+    if(!f || !out) return;
+    const typed=f.value.trim().toLowerCase();
+    if(!typed){ out.innerHTML=''; return; }
+    const found=BY_NAME.filter((code)=>!listed.includes(code)
+      && (code.toLowerCase()===typed || COUNTRY_NAMES[code].toLowerCase().includes(typed))).slice(0, PICK_SHOWN);
+    out.innerHTML = found.length ? `<ul class="plain-list">${found.map(box).join('')}</ul>`
+      : '<p class="small muted">No other country matches that.</p>';
+  }
+  function closeAllow(){
+    if(allowBusy){ App.say(ALLOW_WAIT); return; }
+    const d=$id('allow-dlg');
+    if(d && d.open) d.close();
+    allowing=null;
+    if(allowFrom && allowFrom.isConnected) allowFrom.focus();
+  }
+  async function doAllow(){
+    const e=allowing;
+    if(!e || allowBusy) return;
+    const chosen=$id('allow-dlg').querySelector('input[name="allow-scope"]:checked');
+    const scope=chosen ? chosen.value : 'these';
+    if(scope==='chosen' && !picked.length){ sayIn('allow-err', CHOOSE_ONE); return; }
+    const body={scope, until:$id('allow-date').value};
+    if(scope==='chosen') body.countries=[...picked];
+    const note=$id('allow-note').value.trim();
+    if(note) body.note=note;
+    if(scope==='any') body.code=$id('allow-code').value.trim();
+    allowBusy=true;
+    App.say('Allowing...');                // the dialog's own status line
+    let gone=null;
+    // all countries: a step-up's code - never sent again after the code to go on (N125)
+    try{ await api('/api/portal/admin/activity/review/'+encodeURIComponent(e.id)+'/allow',
+                   {method:'POST', body, oneTimeCode: scope==='any'}); }
+    catch(x){
+      allowBusy=false;
+      if(allowing!==e || x.handled) return;   // signed out meanwhile: that screen
+      if(x.status!==404){
+        App.say('');
+        const code=$id('allow-code');
+        if(code && (x.code==='wrong_code' || x.code==='not_resent')) code.value='';     // each code works once
+        const said=App.refusalText(x);
+        // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
+        if(!$id('allow-dlg').open){ App.say(said,'alert'); return; }
+        sayIn('allow-err', said);
+        return;
+      }
+      gone=x.message;
+    }
+    allowBusy=false;
+    if(allowing!==e) return;
+    App.say('');
+    const d=$id('allow-dlg');
+    if(d && d.open) d.close();
+    allowing=null;
+    await listAgain(gone || ALLOWED_SAID, gone!==null);
+  }
+
+  // --- Remove an active allowance, asked first (Phase 7b, N191, N214 - the console's N394; as Forget
+  // asks, 7a's G2-C): whose, what it allows, what removing does - Cancel first. Done, or gone
+  // meanwhile (404): the dialog goes, the list comes again and says so; any other refusal is said in
+  // the dialog, the focus on it.
+  const REMOVE_POINTS=['From the next sign-in or request it lets nothing through: from outside the trusted '
+    +'countries, Block stops them again.', 'They are told by email.'];
+  const REMOVED_SAID='Removed. From the next sign-in or request it lets nothing through; the person is told.';
+  const REMOVE_WAIT='Wait a moment - it is being removed.';
+  let removing=null, removeBusy=false, removeFrom=null;
+  function removeDialog(){
+    let d=$id('remove-dlg');
+    if(d) return d;
+    d=document.createElement('dialog');
+    d.id='remove-dlg'; d.className='card';
+    d.setAttribute('aria-labelledby','remove-h');
+    d.setAttribute('aria-describedby','remove-p remove-points');
+    d.addEventListener('cancel',(ev)=>{ ev.preventDefault(); closeRemove(); });
+    d.addEventListener('keydown', App.escapeKey(closeRemove));
+    document.body.appendChild(d);
+    return d;
+  }
+  function askRemove(entryId, allowanceId){
+    const e=rvEntries.find((x)=>x.id===entryId);
+    const a=e && (e.allowances||[]).find((x)=>x.id===allowanceId);
+    if(!a) return;
+    removing=a; removeBusy=false;
+    const d=removeDialog();
+    d.innerHTML = `<h2 id="remove-h">Remove this allowance?</h2>
+      <p id="remove-p"><b>${App.esc(e.account)}</b> <span class="muted">${App.esc(allowedOf(a))}</span></p>
+      <ul id="remove-points">${REMOVE_POINTS.map((t)=>`<li>${t}</li>`).join('')}</ul>
+      <p class="small muted" id="remove-status" role="status"></p>
+      <p class="small" id="remove-err" role="alert" tabindex="-1"></p>
+      <div class="row"><button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.closeRemove">Cancel</button>
+      <button type="button" class="danger" data-n="${NONCE}" data-act="Adm.doRemove">Yes, remove it</button></div>`;
+    removeFrom=document.activeElement;
+    App.modal(d);
+    d.querySelector('button').focus();      // Cancel first
+  }
+  function closeRemove(){
+    if(removeBusy){ App.say(REMOVE_WAIT); return; }
+    const d=$id('remove-dlg');
+    if(d && d.open) d.close();
+    removing=null;
+    if(removeFrom && removeFrom.isConnected) removeFrom.focus();
+  }
+  async function doRemove(){
+    const a=removing;
+    if(!a || removeBusy) return;
+    removeBusy=true;
+    App.say('Removing...');
+    let gone=null;
+    try{ await api('/api/portal/admin/activity/review/allowances/'+encodeURIComponent(a.id)+'/remove', {method:'POST'}); }
+    catch(x){
+      removeBusy=false;
+      if(removing!==a || x.handled) return;
+      if(x.status!==404){
+        App.say('');
+        const said=x.status ? x.message : 'The portal did not answer - try again.';
+        if(!$id('remove-dlg').open){ App.say(said,'alert'); return; }
+        sayIn('remove-err', said);
+        return;
+      }
+      gone=x.message;
+    }
+    removeBusy=false;
+    if(removing!==a) return;
+    App.say('');
+    const d=$id('remove-dlg');
+    if(d && d.open) d.close();
+    removing=null;
+    await listAgain(gone || REMOVED_SAID, gone!==null);
+  }
+
+  // The page's two lists. Only the answer to the latest call is shown (FX17,
+  // review R3): both review lists may be asked at once, and the one asked
+  // for last is the one pressed. true: shown.
+  let actAsked=0;
+  async function activity(){
+    const asked=++actAsked;
+    let rows, review;
+    try{ [rows, review]=await Promise.all([api('/api/portal/admin/activity'),
+                                          api('/api/portal/admin/activity/review?state='+rvState)]); }
+    catch(e){
+      if(e.handled || asked!==actAsked) return false;   // signed out (or another account): that screen says so
+      return activityFailed(e.message);
+    }
+    if(asked!==actAsked) return false;
+    // both lists lists, every row drawn - or "could not be loaded" (FX29): an
+    // answer of the wrong shape never reads as "nothing to review"
+    let html;
+    try{
+      if(!Array.isArray(rows) || !App.allLists(review, ['entries'])) throw new Error(App.UNREADABLE);
+      html=activityHtml(rows, review.entries);
+    }catch(e){ return activityFailed(App.UNREADABLE); }
+    rvEntries=review.entries;
+    $id('admbody').innerHTML=html;
+    return true;
+  }
+  function activityFailed(text){
+    $id('admbody').innerHTML = `
+      <div class="card">
+        <h2>The activity could not be loaded</h2>
+        <p>${App.esc(text)}</p>
+        <button class="primary" data-n="${NONCE}" data-act="Adm.retryActivity">Try again</button>
+      </div>`;
+    App.focusHeading(); App.say(text,'alert');
+    return false;
+  }
+  function activityHtml(rows, entries){
+    return `
+      <div class="card">
+        <h2>Activity</h2>
+        ${reviewHtml(entries)}
+        <h3 id="act-h">What happened</h3>
+        <p class="muted small">What happened to employees' accounts - two-step sign-in set up, changed or reset, recovery codes used, codes not checked after too many wrong ones. The newest ${rows.length>=200?'200':'entries'} first.</p>
+        ${rows.length ? `<div class="table-scroll" role="region" aria-labelledby="act-h" tabindex="0"><table><thead><tr><th>When</th><th>Account</th><th>What happened</th><th>By</th></tr></thead><tbody>
+          ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td class="addr">${App.esc(r.subject_email)}</td><td>${App.esc(happened(r))}</td><td class="addr">${App.esc(by(r))}</td></tr>`).join('')}
+          </tbody></table></div>` : `<p class="muted">Nothing has happened to employees' accounts yet.</p>`}
+      </div>`;
+  }
+  // "Try again": the button goes with the card - the focus to the new heading
+  async function retryActivity(){ const still=mine(); await home('activity'); if(still()) App.focusHeading(); }
 
   async function assign(id){
     const key=$id('asgMod').value;
     try{ await api('/api/portal/admin/employees/'+id+'/assign',{method:'POST',body:{module_key:key,reason:'manual'}});
       App.toast('Module assigned.'); employeeDetail(id);
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
 
   async function policies(){
     let pols, mods; try{ [pols,mods]=await Promise.all([api('/api/portal/admin/policies'),api('/api/portal/admin/modules')]); }
-    catch(e){ App.toast(e.message); return; }
+    catch(e){ App.fail(e); return; }
     const modOpts=mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)}</option>`).join('');
     const body=$id('admbody');
     body.innerHTML = `
@@ -732,7 +3069,7 @@ const Adm = (() => {
     if(!body.title){ App.toast('Title required.'); return; }
     try{ const r=await api('/api/portal/admin/policies',{method:'POST',body});
       App.toast(`Published. Remediation assigned to ${r.assigned_remediation_to||0}.`); policies();
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
   async function uploadPolicy(){
@@ -745,17 +3082,17 @@ const Adm = (() => {
     if($id('puMod').value) fd.append('remediation_module_key',$id('puMod').value);
     try{ const r=await api('/api/portal/admin/policies/upload',{method:'POST',form:fd});
       App.toast(`Uploaded. Remediation assigned to ${r.assigned_remediation_to||0}.`); policies();
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
   async function deactivatePolicy(id){
     try{ await api('/api/portal/admin/policies/'+id,{method:'DELETE'}); App.toast('Policy retired.'); policies(); }
-    catch(e){ App.toast(e.message); }
+    catch(e){ App.fail(e); }
   }
 
 
   async function modules(){
-    let mods; try{ mods=await api('/api/portal/admin/modules'); }catch(e){ App.toast(e.message); return; }
+    let mods; try{ mods=await api('/api/portal/admin/modules'); }catch(e){ App.fail(e); return; }
     const body=$id('admbody');
     const qExample='[{"text":"Question?","choices":["A","B","C"],"correct_index":1,"explanation":"why"}]';
     body.innerHTML = `
@@ -800,18 +3137,18 @@ const Adm = (() => {
       description:$id('mDesc').value.trim(), lesson_html:$id('mLesson').value, questions };
     if(!body.key||!body.title){ App.toast('Key and title required.'); return; }
     try{ await api('/api/portal/admin/modules',{method:'POST',body}); App.toast('Module created.'); modules(); }
-    catch(e){ App.toast(e.message); }
+    catch(e){ App.fail(e); }
   }
 
   async function deactivateModule(id){
     try{ await api('/api/portal/admin/modules/'+id,{method:'DELETE'}); App.toast('Module retired.'); modules(); }
-    catch(e){ App.toast(e.message); }
+    catch(e){ App.fail(e); }
   }
 
 
   async function ticketing(){
     let cfg, logs; try{ [cfg,logs]=await Promise.all([api('/api/portal/admin/ticket-config'),api('/api/portal/admin/tickets')]); }
-    catch(e){ App.toast(e.message); return; }
+    catch(e){ App.fail(e); return; }
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
@@ -834,7 +3171,7 @@ const Adm = (() => {
           ${logs.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td>
             <td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td>
             <td class="small muted">${App.esc((t.response_snippet||'').slice(0,60))}</td>
-            <td class="small muted">${t.created_at?new Date(t.created_at).toLocaleString():''}</td></tr>`).join('')}
+            <td class="small muted">${t.created_at?App.when(t.created_at):''}</td></tr>`).join('')}
           </tbody></table>` : `<p class="muted">No tickets sent yet.</p>`}
       </div>`;
   }
@@ -844,17 +3181,17 @@ const Adm = (() => {
       auth_header_name:$id('tHName').value.trim(), system_label:$id('tLabel').value.trim()||'Jira' };
     const v=$id('tHVal').value; if(v) body.auth_header_value=v;
     try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); App.toast('Ticketing saved.'); ticketing(); }
-    catch(e){ App.toast(e.message); }
+    catch(e){ App.fail(e); }
   }
   async function testTicket(){
     try{ const r=await api('/api/portal/admin/ticket-config/test',{method:'POST'});
       App.toast(r.ok?'Test ticket sent ✓':('Test failed: '+(r.reason||r.response||r.status_code||'error'))); ticketing();
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
 
   async function settings(){
-    let s; try{ s=await api('/api/portal/admin/settings'); }catch(e){ App.toast(e.message); return; }
+    let s; try{ s=await api('/api/portal/admin/settings'); }catch(e){ App.fail(e); return; }
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
@@ -864,7 +3201,10 @@ const Adm = (() => {
           <div><label>PhishAwareness URL</label><input id="sUrl" value="${App.esc(s.pa_base_url||'')}"></div>
           <div><label>Tenant ID</label><input id="sTid" value="${App.esc(s.pa_tenant_id||'')}"></div>
           <div><label>Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
+          <div><label for="sCode">Your code</label><input id="sCode" autocomplete="one-time-code" aria-describedby="sCode-hint sCode-error">
+            <p class="small field-error" id="sCode-error"></p></div>
         </div>
+        <p class="muted small" id="sCode-hint">Changing the URL, the tenant ID or the service token needs the code from your own authenticator app - PhishAwareness checks it. Each code works once.</p>
         <div class="spacer"></div>
         <div class="row"><button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save connection</button>
         <button data-n="${NONCE}" data-act="Adm.testSettings">Test connection</button></div>
@@ -877,23 +3217,109 @@ const Adm = (() => {
         </div>
         <div class="spacer"></div>
         <button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save policy</button>
+      </div>
+      <div class="card" id="sic">
+        <h2>Sign-in countries</h2>
+        <div id="sic-body"><p class="muted">Loading...</p></div>
       </div>`;
+    return signInCountries();
+  }
+  // --- the organisation's trusted countries as this portal holds them (Phase 7b, N411) - read-only:
+  // the setting is PhishAwareness's (Manage, then Settings); the upkeep job reads it every 5 minutes.
+  // It loads on its own: a failure is said in its card, the rest of Settings stays.
+  const SIC_MODES={
+    off:'Off - no sign-in to the portal is checked by country.',
+    alert:'Alert - a sign-in from outside the trusted countries goes on; the employee and the administrators are told.',
+    block:'Block - a sign-in from outside the trusted countries is stopped until an administrator allows it.',
+  };
+  const SIC_WHERE='Set in PhishAwareness under Manage, then Settings - the portal follows a change within 5 minutes.';
+  const SIC_NEVER='Not read from PhishAwareness yet - until it is, the portal checks no sign-in by country.';
+  const SIC_INSTALL_OFF="This portal's own switch (PORTAL_SIGN_IN_COUNTRIES) is off: it checks no sign-in by "
+    +'country, whatever the setting says.';
+  const SIC_INSTALL_UNKNOWN="This portal's own switch (PORTAL_SIGN_IN_COUNTRIES) has a value it does not know, so "
+    +'it is taken as on: the portal checks sign-ins as the setting says. Its operator sets it to on or off.';
+  // the viewer's address as THIS portal sees it (S4, N425 - the console's "Your address now", N187)
+  const SIC_PRIVATE="If you are not on the portal's own network, this portal may not see real addresses - its "
+    +'operator checks FORWARDED_ALLOW_IPS.';
+  function sicAddress(d, second){
+    const a=d.your_address || {};
+    return ['Your address now, as this portal sees it: '+(a.name || 'not known')+'.',
+      !second ? '' : a.second===null || a.second===undefined ? 'The lookup service has no answer for it yet.'
+        : a.second==='none' ? 'The lookup service names no country for it.'
+        : 'The lookup service places it in '+(a.second_name || a.second)+'.',
+      a.country==='private' ? SIC_PRIVATE : ''];
+  }
+  // whether this portal can ask the lookup service itself (N209, N351) - and, the setting on, whether it does
+  function sicLookup(d, on){
+    const lk=d.lookup || {}, second=on && d.second_source===true;
+    if(lk.service) return 'This portal has its own lookup service ('+(lk.provider || 'a lookup service')+')'
+      +(!on ? '.' : second ? ": a sign-in's network is checked with the registry files and the lookup service."
+        : ', but the setting does not use it: the registry files only.');
+    return 'This portal has no lookup service of its own'
+      +(second ? ": the setting's second check is not made here - the registry files only." : '.');
+  }
+  function sicLines(d){
+    const on=d.mode==='alert' || d.mode==='block';
+    const names=(d.countries || []).map((c)=>c.name || c.code);
+    return [SIC_MODES[d.mode] || SIC_MODES.off,
+      on && names.length ? 'Trusted countries: '+countryNames(names)+'.' : '',
+      on && d.time_zone ? 'Time zone: '+d.time_zone+'.' : '',
+      d.read_at ? 'Read from PhishAwareness '+App.when(d.read_at)+'.' : SIC_NEVER,
+      d.gone_since ? 'PhishAwareness has no such setting (HTTP 404) since '+App.when(d.gone_since)+'.' : '',
+      SIC_WHERE,
+      ...sicAddress(d, on && d.second_source===true && !!(d.lookup || {}).service),
+      d.install_off ? SIC_INSTALL_OFF : '',
+      d.install_switch_unknown ? SIC_INSTALL_UNKNOWN : '',
+      sicLookup(d, on && !d.install_off)].filter(Boolean);
+  }
+  async function signInCountries(){
+    const still=mine();
+    let d;
+    try{ d=await api('/api/portal/admin/sign-in-countries'); }
+    catch(e){
+      const box=$id('sic-body');
+      if(e.handled || !still() || !box) return;           // signed out, or another page now
+      const why=e.status ? e.message : 'The portal did not answer.';
+      box.innerHTML=`<p class="muted">${App.esc('Could not load the sign-in countries: '+why)}</p>`;
+      return;
+    }
+    const box=$id('sic-body');
+    if(!still() || !box) return;
+    // IPinfo's credit line goes with the lookup service's state (N210 - the console's settings section)
+    box.innerHTML=sicLines(d).map((l)=>`<p>${App.esc(l)}</p>`).join('')+((d.lookup || {}).service ? CREDIT_HTML : '');
   }
 
   async function saveSettings(){
     const body={ pa_base_url:$id('sUrl').value.trim(), pa_tenant_id:$id('sTid').value.trim(),
       onboarding_floor:parseFloat($id('sFloor').value), inperson_after_days:parseInt($id('sDays').value) };
     const t=$id('sToken').value; if(t) body.pa_service_token=t;
-    try{ await api('/api/portal/admin/settings',{method:'PUT',body}); App.toast('Settings saved.'); settings(); }
-    catch(e){ App.toast(e.message); }
+    // the admin's own code, for a change of the connection (P10): sent once -
+    // typed again after any answer it would be a replay, counted as wrong
+    const field=$id('sCode'), code=field.value.trim(), from=document.activeElement; if(code) body.code=code;
+    field.value=''; $id('sCode-error').textContent=''; field.removeAttribute('aria-invalid');
+    try{ await api('/api/portal/admin/settings',{method:'PUT', body, oneTimeCode:!!code}); App.toast('Settings saved.'); settings(); }
+    catch(e){
+      if(e.handled) return;
+      // a refused code is said as on every code form (re-review RR2, FX13): a
+      // missing or wrong one at the field, a lock or no answer in the alert
+      // line; anything else is not about the code - a notice, as before
+      if(e.code==='code_needed'){ App.fieldProblem(field, e.message, from); return; }
+      const aboutCode = code && (e.code==='wrong_code' || e.code==='locked' || e.code==='not_resent'
+                                 || e.status===503 || !e.status);
+      if(!aboutCode){ App.fail(e); return; }
+      App.refusedAt(field, e, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
+    }
   }
   async function testSettings(){
     try{ const r=await api('/api/portal/admin/settings/test',{method:'POST'});
       App.toast(r.ok?`Connected ✓ (${r.employees} employees)`:('Failed: '+(r.error||'error')));
-    }catch(e){ App.toast(e.message); }
+    }catch(e){ App.fail(e); }
   }
 
-  return { authScreen, doLogin, home, overview, sync, employees, employeeDetail,
+  return { authScreen, doLogin, home, tab, overview, retry, sync, employees, employeeDetail,
+           askReset, closeReset, doReset, activity, retryActivity, forget, mine,
+           showReview, askReview, closeReview, doReview,
+           askAllow, closeAllow, doAllow, askRemove, closeRemove, doRemove,
            assign, policies, createPolicy, uploadPolicy, deactivatePolicy,
            modules, createModule, deactivateModule, ticketing, saveTicketConfig,
            testTicket, settings, saveSettings, testSettings };

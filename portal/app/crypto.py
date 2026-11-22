@@ -1,6 +1,7 @@
 """
-Encryption at rest for the portal's own secret columns (Setting.
-pa_service_token, TicketConfig.auth_header_value).
+Encryption at rest for the portal's own secret columns - every
+EncryptedSecret column of the models (Setting.pa_service_token,
+TicketConfig.auth_header_value, PortalSession.backend_token, ...), every row.
 
 Mirrors backend/app/crypto.py exactly (same TypeDecorator approach, same
 Fernet choice) - the two services are separate deployable codebases (see
@@ -19,7 +20,7 @@ before these columns used EncryptedSecret.
 from __future__ import annotations
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
-from sqlalchemy import String, Text, column, select, table, update
+from sqlalchemy import String, Text, column, inspect, select, table, update
 from sqlalchemy.types import TypeDecorator
 
 from app.config import settings
@@ -90,32 +91,69 @@ class EncryptedSecret(TypeDecorator):
         return decrypt(value)
 
 
-# (table, singleton id, column) for every secret column - checked via a
-# Core table()/column() construct (not string-built SQL) that bypasses
-# EncryptedSecret's own transparent decryption, so it can tell whether the
-# stored bytes are still plaintext.
-_SECRET_FIELDS = [
-    ("settings", "singleton", "pa_service_token"),
-    ("ticket_config", "singleton", "auth_header_value"),
-]
+def _secret_columns(db):
+    """(table, [secret columns]) for every EncryptedSecret column THIS
+    database has, walked from the models (Phase 6c) - so a secret column added
+    later is moved to a new key without being listed anywhere. A portal.db is
+    brought up to date (_patch_schema) only at its next start, and the
+    one-click install re-keys it before that (Phase 5d) - or it may have no
+    tables yet. The table is a Core table()/column() construct (not
+    string-built SQL) that bypasses EncryptedSecret's own transparent
+    decryption, so the stored bytes are seen as they are."""
+    from app import models  # noqa: F401  (registers every table on Base)
+    from app.db import Base
+    found = inspect(db.connection())
+    tables = set(found.get_table_names())
+    for model_table in Base.metadata.sorted_tables:
+        if model_table.name not in tables:
+            continue
+        has = {c["name"] for c in found.get_columns(model_table.name)}
+        cols = [c.name for c in model_table.columns
+                if isinstance(c.type, EncryptedSecret) and c.name in has]
+        if cols:
+            yield table(model_table.name, column("id", String),
+                        *(column(c, Text) for c in cols)), cols
+
+
+def _rows(db, tbl, cols):
+    """(row id, column, stored value) for every secret set in the table -
+    one per row: an administrator's session each, an employee's key each."""
+    for row in db.execute(select(tbl.c.id, *(tbl.c[c] for c in cols))).all():
+        for col in cols:
+            raw = row._mapping[col]
+            if raw:
+                yield row.id, col, raw
 
 
 def ensure_secrets_encrypted(db) -> None:
     """Backfill: encrypt any legacy plaintext secret left over from before
     its column used EncryptedSecret. Safe to call on every boot - a value
-    that's already encrypted, or a row that doesn't exist yet, is left
-    untouched, so this never writes anything after the first successful
-    run for a given value."""
+    that's already encrypted is left untouched, so this never writes
+    anything after the first successful run for a given value."""
     changed = False
-    for table_name, row_id, col_name in _SECRET_FIELDS:
-        tbl = table(table_name, column("id", String), column(col_name, Text))
-        raw = db.execute(select(tbl.c[col_name]).where(tbl.c.id == row_id)).scalar()
-        if raw and not looks_encrypted(raw):
-            db.execute(
-                update(tbl).where(tbl.c.id == row_id).values({col_name: encrypt(raw)}))
-            changed = True
+    for tbl, cols in _secret_columns(db):
+        for row_id, col, raw in _rows(db, tbl, cols):
+            if not looks_encrypted(raw):
+                db.execute(update(tbl).where(tbl.c.id == row_id).values({col: encrypt(raw)}))
+                changed = True
     if changed:
         db.commit()
+
+
+def unreadable(db) -> list[str]:
+    """Every stored secret that PORTAL_ENCRYPTION_KEY ALONE does not open
+    (the old keys ignored), and any still in plaintext, as "table.column
+    (id x)" - after a re-encryption this must be empty before the old key
+    goes."""
+    current = Fernet(settings.ENCRYPTION_KEY.encode())
+    left = []
+    for tbl, cols in _secret_columns(db):
+        for row_id, col, raw in _rows(db, tbl, cols):
+            try:
+                current.decrypt(raw.encode())                   # plaintext fails here too
+            except InvalidToken:
+                left.append(f"{tbl.name}.{col} (id {row_id})")
+    return left
 
 
 def reencrypt_all(db) -> int:
@@ -126,25 +164,22 @@ def reencrypt_all(db) -> int:
     f = _fernet()
     current = Fernet(settings.ENCRYPTION_KEY.encode())
     changed = 0
-    for table_name, row_id, col_name in _SECRET_FIELDS:
-        tbl = table(table_name, column("id", String), column(col_name, Text))
-        raw = db.execute(select(tbl.c[col_name]).where(tbl.c.id == row_id)).scalar()
-        if not raw:
-            continue
-        if not looks_encrypted(raw):
-            new = current.encrypt(raw.encode()).decode()
-        else:
-            try:
-                current.decrypt(raw.encode())
-                continue
-            except InvalidToken:
-                pass
-            try:
-                new = f.rotate(raw.encode()).decode()
-            except InvalidToken as e:
-                raise CryptoError(
-                    f"{table_name}.{col_name} was saved under a key that is neither "
-                    "PORTAL_ENCRYPTION_KEY nor in PORTAL_ENCRYPTION_OLD_KEYS") from e
-        changed += db.execute(update(tbl).where(tbl.c.id == row_id, tbl.c[col_name] == raw)
-                              .values({col_name: new})).rowcount
+    for tbl, cols in _secret_columns(db):
+        for row_id, col, raw in _rows(db, tbl, cols):
+            if not looks_encrypted(raw):
+                new = current.encrypt(raw.encode()).decode()
+            else:
+                try:
+                    current.decrypt(raw.encode())
+                    continue
+                except InvalidToken:
+                    pass
+                try:
+                    new = f.rotate(raw.encode()).decode()
+                except InvalidToken as e:
+                    raise CryptoError(
+                        f"{tbl.name}.{col} (id {row_id}) was saved under a key that is neither "
+                        "PORTAL_ENCRYPTION_KEY nor in PORTAL_ENCRYPTION_OLD_KEYS") from e
+            changed += db.execute(update(tbl).where(tbl.c.id == row_id, tbl.c[col] == raw)
+                                  .values({col: new})).rowcount
     return changed

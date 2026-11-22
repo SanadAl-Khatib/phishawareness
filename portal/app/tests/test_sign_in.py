@@ -15,7 +15,7 @@ from app import security
 from app.accounts import signup
 from app.config import settings
 from app.mail import mailer, outbox
-from app.tests.accounts import PASSWORD, make_employee, sign_in
+from app.tests.accounts import PASSWORD, make_employee, old_portal_token, sign_in
 from app.tests.conftest import auth
 
 LOGIN = "/api/portal/auth/login"
@@ -56,14 +56,16 @@ def _mail():
 def test_a_confirmed_account_signs_in(client, fake_pa):
     make_employee(fake_pa, "ann@acme.test")
     r = _login(client, "ann@acme.test", PASSWORD)
-    assert r.status_code == 200 and r.json()["access_token"]
+    assert r.status_code == 200 and r.json()["next"] == "code"        # the password step (6c)
+    assert not r.cookies.get(security.EMPLOYEE_SESSION_COOKIE)
+    assert sign_in(client, "ann@acme.test")["session"]
 
 
 def test_an_old_account_with_the_right_password_is_sent_its_confirmation(client, fake_pa):
     uid = make_employee(fake_pa, "old@acme.test")
     _unconfirm(uid)
     r = _login(client, "old@acme.test", PASSWORD)
-    assert r.status_code == 403 and "access_token" not in r.text
+    assert r.status_code == 403 and security.EMPLOYEE_SESSION_COOKIE not in r.cookies
     assert "confirm" in r.json()["detail"].lower() and "email" in r.json()["detail"].lower()
     [mail] = _mail()
     assert mail["to"] == "old@acme.test" and f"{PORTAL}/#link=" in mail["body"]
@@ -156,7 +158,7 @@ def test_an_old_account_off_the_roster_gets_the_same_answer_and_no_link(client, 
 
 def test_an_old_accounts_tokens_stop_working(client, fake_pa):
     make_employee(fake_pa, "old@acme.test")
-    tok = sign_in(client, "old@acme.test")["access_token"]
+    tok = sign_in(client, "old@acme.test")["session"]
     assert client.get("/api/portal/me", headers=auth(tok)).status_code == 200
     db = dbm.SessionLocal()
     try:
@@ -211,25 +213,17 @@ def test_a_closed_account_is_still_closed(client, fake_pa):
     assert r.status_code == 403 and "closed" in r.json()["detail"]
 
 
-def test_a_token_from_before_the_confirmation_never_works_again(client, fake_pa, monkeypatch):
+def test_a_token_from_before_the_confirmation_never_works_again(client, fake_pa):
     """Review S1: an impersonator's token from before 5c came back to life
-    once the real owner confirmed the account "to take it over"."""
-    from datetime import datetime, timedelta
+    once the real owner confirmed the account "to take it over". Since Phase
+    6a-2 no portal token of that kind opens anything, before or after the
+    confirmation; only a new sign-in does."""
+    import time
 
     uid = make_employee(fake_pa, "old@acme.test")
-
-    class _FiveMinutesAgo(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return datetime.now(tz) - timedelta(minutes=5)
-    db = dbm.SessionLocal()
-    try:
-        user = db.get(m.PortalUser, uid)
-        monkeypatch.setattr(security, "datetime", _FiveMinutesAgo)
-        old = security.make_employee_token(user)          # issued before the upgrade
-        monkeypatch.setattr(security, "datetime", datetime)
-    finally:
-        db.close()
+    now = int(time.time())
+    old = old_portal_token({"sub": uid, "kind": "employee", "email": "old@acme.test",
+                            "iat": now - 300, "exp": now + 3600})
     _unconfirm(uid)
     assert client.get("/api/portal/me", headers=auth(old)).status_code == 401
     _login(client, "old@acme.test", PASSWORD)             # 403 + the confirmation link
@@ -238,22 +232,8 @@ def test_a_token_from_before_the_confirmation_never_works_again(client, fake_pa,
     assert client.post("/api/portal/account/link/complete",
                        json={"token": token, "password": new}).status_code == 200
     assert client.get("/api/portal/me", headers=auth(old)).status_code == 401
-    fresh = sign_in(client, "old@acme.test", new)["access_token"]
+    fresh = sign_in(client, "old@acme.test", new)["session"]
     assert client.get("/api/portal/me", headers=auth(fresh)).status_code == 200
-
-
-def test_a_token_without_an_issue_time_is_refused(client, fake_pa):
-    """Every portal token carries `iat`; one without it cannot prove it was
-    issued after the address was confirmed."""
-    from datetime import datetime, timedelta, timezone
-
-    import jwt
-    uid = make_employee(fake_pa, "ann@acme.test")
-    bare = jwt.encode({"sub": uid, "kind": "employee",
-                       "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
-                      settings.SECRET_KEY, algorithm="HS256")
-    assert client.get("/api/portal/me", headers=auth(bare)).status_code == 401
-
 
 
 def test_an_account_stored_in_mixed_case_is_still_found(client, fake_pa):
@@ -267,7 +247,7 @@ def test_an_account_stored_in_mixed_case_is_still_found(client, fake_pa):
         db.commit()
     finally:
         db.close()
-    assert sign_in(client, "ANN@acme.test", PASSWORD)["access_token"]
+    assert sign_in(client, "ANN@acme.test", PASSWORD)["session"]
     client.post("/api/portal/auth/register", json={"email": "ann@acme.test"})
     assert signup.wait_until_done(10) and mailer.wait_until_sent(10)
     [mail] = _mail()                    # the account was found: a notice, no link

@@ -12,8 +12,12 @@ logged and the bundled list alone decides (fail-open, decided by the user
 2026-09-27). PORTAL_PASSWORD_BREACH_CHECK=local never calls out. The
 portal's own copy of the backend's module (Phase 5c) - keep the two in step.
 
-The whole question has a DEADLINE_S (TIMEOUT_S is per socket operation - a
-name lookup has none, and a trickling answer could hold the request long).
+The whole question has a DEADLINE_S, twice over (TIMEOUT_S is one socket
+operation's): the caller stops waiting then - a name lookup has no timeout
+of its own -, and the worker's opener is app/countries/fetch.py's (Phase 7b,
+N321, N334, N348), which holds every read from the socket to the time left,
+so a peer that drips its answer a byte at a time cannot hold one of the few
+workers past it either.
 Only network, HTTP and malformed-answer failures count as "could not be
 asked"; anything else is a bug and raises (review SF-L1). The warning says
 what went wrong - never the address, which holds the hash prefix.
@@ -23,12 +27,12 @@ from __future__ import annotations
 import hashlib
 import http.client
 import logging
-import ssl
+import time
 import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from app.config import settings
+from app.countries import fetch
 
 log = logging.getLogger(__name__)
 
@@ -43,14 +47,10 @@ _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="hibp")
 _HEADERS = {"Add-Padding": "true", "User-Agent": "PhishAwareness-portal-password-check"}
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
-
-
-# the system CAs, hostname checked; proxies from the environment as usual
-_OPENER = urllib.request.build_opener(
-    _NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+# the system CAs, hostname checked; no redirects; proxies from the environment as usual; every read
+# held to the question's deadline
+_OPENER = fetch.opener()
+_clock = time.monotonic
 
 
 def mode() -> str:
@@ -70,8 +70,8 @@ def _suffix_counts(body: bytes) -> dict[str, int]:
 
 
 def _ask(prefix: str) -> dict[str, int]:
-    req = urllib.request.Request(API + prefix, headers=_HEADERS, method="GET")
-    with _OPENER.open(req, timeout=TIMEOUT_S) as resp:
+    deadline = fetch.Deadline(DEADLINE_S, TIMEOUT_S, _clock, f"{DEADLINE_S} s")
+    with _OPENER.open(fetch.Request(API + prefix, deadline, _HEADERS), timeout=TIMEOUT_S) as resp:
         if resp.status != 200:
             raise ValueError(f"HTTP {resp.status}")
         body = resp.read(MAX_BODY + 1)

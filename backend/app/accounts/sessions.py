@@ -1,0 +1,448 @@
+"""Server-side sign-in sessions (Phase 6a-1; audit H1; decision "Sessions").
+
+* A sign-in gets a token - "pas_" + 256 random bits - that lives only in the
+  browser's httpOnly cookie. The database keeps HMAC-SHA256(SECRET_KEY,
+  token): a copy of the database signs no one in, and a new SECRET_KEY ends
+  every session (no stored hash matches any more).
+* A session ends IDLE after its last request and ABSOLUTE after the sign-in,
+  however busy it is - or when it is revoked: signed out, replaced by a newer
+  sign-in of the same person to the same app, or ended because the account
+  changed (password, access, removed).
+* last_seen_at is written at most once per TOUCH_EVERY, on the request's
+  own connection and committed at once (base.side_write, review FX2),
+  waiting at most TOUCH_WAIT_MS for the database: a touch that cannot be
+  written is logged and the request goes on (that session's requests then
+  skip it for TOUCH_RETRY - but an explicit "Stay signed in" always tries).
+  So a session may end up to TOUCH_EVERY before IDLE after its last
+  request - never later.
+* A person has at most ONE active, unrevoked session per app (the partial
+  unique index on auth_sessions): issue() ends the earlier one first - the
+  newest sign-in wins. It takes the person's lock before it reads, so two
+  sign-ins at the same moment wait for each other instead of both missing
+  the other's new session (which the index would then refuse).
+* A sign-in has two steps (Phase 6b): after the password it is UNFINISHED - a
+  row in the pending stage (the code is still to come, PENDING_FOR) or the
+  enrol stage (two-step sign-in is still to be set up, ENROL_FOR). Such a
+  row opens nothing and ends nothing; it gets a few tries (miss) and is
+  completed (promote) into a new active session with a new token - only
+  then does the newest sign-in win.
+* Every way a token can be unusable that its owner did not cause -
+  malformed, unknown (a new SECRET_KEY), another app's, a sign-in not
+  finished - is the same "signed_out"; the reasons the owner should hear
+  (idle, expired, signed in elsewhere, password changed, ...) are Ended.code.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import ipaddress
+import re
+import secrets
+import uuid
+from collections.abc import Iterable
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import case, literal, select, update
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
+
+from app.config import settings
+from app.db import models as m
+from app.logging_config import get_logger
+from app.timeutil import as_utc
+
+log = get_logger(__name__)
+
+PREFIX = "pas_"
+IDLE = timedelta(minutes=30)
+ABSOLUTE = timedelta(hours=8)
+PENDING_FOR = timedelta(minutes=5)       # an unfinished sign-in waiting for its code
+ENROL_FOR = timedelta(minutes=30)        # ... or for two-step sign-in to be set up
+TOUCH_EVERY = timedelta(minutes=1)
+TOUCH_WAIT_MS = 500
+TOUCH_RETRY = timedelta(seconds=10)      # after a failed write, that session's requests skip it
+_touch_failed: dict[str, datetime] = {}  # session id -> when writing its last seen time failed
+UA_MAX = 300
+_TOKEN = re.compile(r"pas_[A-Za-z0-9_-]{43}")       # PREFIX + secrets.token_urlsafe(32)
+
+# why a session ended - the 401's "code" (app/api/security.py)
+SIGNED_OUT = "signed_out"
+IDLE_OUT = "idle"
+EXPIRED = "expired"
+SIGNED_IN_ELSEWHERE = "signed_in_elsewhere"
+PASSWORD_CHANGED = "password_changed"
+ACCESS_CHANGED = "access_changed"
+REMOVED = "removed"
+DIFFERENT_BROWSER = "different_browser"  # used from another browser (Phase 7a, N6 (i))
+REPORTED = "reported"                    # its owner said "This wasn't me" (N9)
+ENDED_BY_OWNER = "ended_by_owner"        # its owner ended it on their Security page (N17)
+NETWORK_CODE_FAILED = "network_code_failed"   # wrong codes for it from a new network (N19)
+CONFIRM_AGAIN = "confirm_again"          # NOT an end: used from a network it has not confirmed (N19)
+# how an UNFINISHED sign-in ended (told to the sign-in's own page, never a 401 "code")
+COMPLETED = "completed"                  # it became a session (promote)
+TOO_MANY_CODES = "too_many_codes"        # it used up its tries (miss)
+OUTSIDE_COUNTRY = "outside_country"      # Block stopped it: outside the trusted countries (Phase 7b, N190)
+
+ACTIVE_ONLY = (m.SessionStage.active,)
+# password right, the second step still to come (Phase 6b): a sign-in that
+# opens nothing yet - see promote()
+UNFINISHED = (m.SessionStage.pending, m.SessionStage.enrol)
+_LIFE = {m.SessionStage.active: ABSOLUTE, m.SessionStage.pending: PENDING_FOR,
+         m.SessionStage.enrol: ENROL_FOR}
+
+
+class Ended(Exception):
+    """The session cannot be used; `code` says why. `session` is the ended
+    row when there is one (an unknown token has none)."""
+
+    def __init__(self, code: str, session: m.AuthSession | None = None):
+        super().__init__(code)
+        self.code = code
+        self.session = session
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def hash_token(token: str) -> str:
+    return hmac.new(settings.SECRET_KEY.encode("utf-8"), token.encode("ascii"),
+                    hashlib.sha256).hexdigest()
+
+
+def _ran_out(row: m.AuthSession, now: datetime) -> str | None:
+    """EXPIRED / IDLE_OUT when the session's time is up at `now`, else None.
+    An unfinished sign-in is never touched - its own end (PENDING_FOR,
+    ENROL_FOR) is its only limit, not IDLE (review P5)."""
+    if now >= as_utc(row.expires_at):
+        return EXPIRED
+    if row.stage not in UNFINISHED and now >= as_utc(row.last_seen_at) + IDLE:
+        return IDLE_OUT
+    return None
+
+
+def _short(value, limit: int) -> str | None:
+    return value[:limit] if isinstance(value, str) and value else None
+
+
+def issue(db: Session, user_id: str, app: m.SessionApp, *,
+          stage: m.SessionStage = m.SessionStage.active, ip: str | None = None,
+          ua: str | None = None, now: datetime | None = None,
+          network: bool = True) -> tuple[str, m.AuthSession]:
+    """A new session for `user_id` in `app`; returns (raw token, row), flushed
+    in the caller's transaction. The raw token goes into the cookie and
+    nowhere else - never log it or store it. An ACTIVE session first ends the
+    person's earlier active ones of this app: SIGNED_IN_ELSEWHERE (pointing at
+    the new one), or IDLE_OUT / EXPIRED when they had already run out.
+    `network=False`: `ip` is not the person's own address (the portal server's,
+    when its forwarding was not proved - review S2, N124), so the session
+    records no network: ip_prefix stays None, which no check counts as known."""
+    app, stage = m.SessionApp(app), m.SessionStage(stage)
+    lock_person(db, user_id)
+    now = now or _now()                  # after the lock: a sign-in that waited starts now
+    token = PREFIX + secrets.token_urlsafe(32)
+    row = m.AuthSession(
+        id=str(uuid.uuid4()), user_id=user_id, app=app, stage=stage,
+        token_hash=hash_token(token), created_at=now, last_seen_at=now,
+        expires_at=now + _LIFE[stage], ip=_short(ip, 45), ua=_short(ua, UA_MAX),
+        ua_family=ua_family(ua), ip_prefix=ip_prefix(ip) if network else None)
+    if stage == m.SessionStage.active:
+        _end_earlier(db, user_id, app, row.id, now)
+    db.add(row)
+    db.flush()
+    return token, row
+
+
+def promote(db: Session, session_id, *, ip: str | None = None, ua: str | None = None,
+            now: datetime | None = None) -> tuple[str, m.AuthSession]:
+    """Complete an unfinished sign-in - its code was right, or two-step
+    sign-in has just been set up: a NEW active session with a NEW token
+    (returned like issue()'s; the token that existed before the second step
+    never reaches a session), in the caller's transaction. Only now does the
+    newest sign-in win: the person's earlier session of the app ends. Their
+    other unfinished sign-ins go on (two devices signing in at once both
+    finish; the later one wins). Raises Ended unless `session_id` is an
+    unfinished sign-in that is still live; the person's lock comes first, so
+    of two completions of one sign-in exactly one gets the session."""
+    row = db.get(m.AuthSession, session_id)
+    if row is None:
+        raise Ended(SIGNED_OUT)
+    lock_person(db, row.user_id)
+    row = db.execute(select(m.AuthSession).where(m.AuthSession.id == session_id)
+                     .execution_options(populate_existing=True)).scalar_one_or_none()
+    now = now or _now()                  # after the lock, as issue() does
+    if row is None or row.stage not in UNFINISHED:
+        raise Ended(SIGNED_OUT)
+    if row.revoked_at is not None:
+        raise Ended(row.revoked_reason or SIGNED_OUT, row)
+    ran_out = _ran_out(row, now)
+    if ran_out:
+        raise Ended(ran_out, row)
+    token, session = issue(db, row.user_id, row.app, ip=ip, ua=ua, now=now)
+    row.revoked_at, row.revoked_reason, row.replaced_by = now, COMPLETED, session.id
+    db.flush()
+    return token, session
+
+
+def why_ended(row: m.AuthSession, now: datetime | None = None) -> str | None:
+    """Why `row` can no longer be used (its revoked reason, or IDLE_OUT /
+    EXPIRED) - None while it can."""
+    if row.revoked_at is not None:
+        return row.revoked_reason or SIGNED_OUT
+    return _ran_out(row, now or _now())
+
+
+def live(db: Session, user_id: str, stages: Iterable[m.SessionStage], *,
+         now: datetime | None = None) -> list[m.AuthSession]:
+    """The person's sessions in `stages` that can still be used, newest first
+    (the Security page - Phase 7a, N17)."""
+    now = now or _now()
+    rows = db.execute(select(m.AuthSession).where(
+        m.AuthSession.user_id == user_id, m.AuthSession.stage.in_(tuple(stages)),
+        m.AuthSession.revoked_at.is_(None)).order_by(m.AuthSession.created_at.desc())).scalars()
+    return [row for row in rows if _ran_out(row, now) is None]
+
+
+def completed_sign_ins(db: Session, user_id: str, *,
+                       app: m.SessionApp | None = None) -> list[m.AuthSession]:
+    """The person's sign-ins that were COMPLETED - running or ended, newest
+    first (of `app`, or of every app). Never the unfinished ones: a password
+    alone starts a row that records an address and a browser too, and whoever
+    only knew the password must not count as a device the account has signed
+    in from (what Phase 7 asks - review FX19)."""
+    rows = select(m.AuthSession).where(m.AuthSession.user_id == user_id,
+                                       m.AuthSession.stage == m.SessionStage.active)
+    if app is not None:
+        rows = rows.where(m.AuthSession.app == app)
+    return list(db.execute(rows.order_by(m.AuthSession.created_at.desc())).scalars())
+
+
+def miss(db: Session, session_id, limit: int, *, now: datetime | None = None) -> bool:
+    """A wrong code on an unfinished sign-in: counted, and with the `limit`th
+    the sign-in ends (TOO_MANY_CODES) - in ONE statement, so a burst of them
+    counts `limit` and no more. True: that sign-in is over (now, earlier, or
+    there is no such unfinished sign-in) - the person starts again with
+    their password."""
+    s = m.AuthSession
+    live = (s.id == session_id, s.stage.in_(UNFINISHED), s.revoked_at.is_(None))
+    last = s.mfa_failures + 1 >= limit
+    db.execute(update(s).where(*live).values(
+        mfa_failures=s.mfa_failures + 1,
+        revoked_at=case((last, literal(now or _now(), type_=s.revoked_at.type)),
+                        else_=s.revoked_at),
+        revoked_reason=case((last, TOO_MANY_CODES), else_=s.revoked_reason),
+    ).execution_options(synchronize_session=False))
+    return db.execute(select(s.id).where(*live)).scalar() is None
+
+
+def lock_person(db: Session, user_id: str) -> None:
+    """One change to a person's sessions at a time - always the person's row
+    FIRST, then their sessions (a sign-in, and revoke_all, take it; the other
+    order deadlocks on Postgres - review FX1). SQLite: a no-op UPDATE of the
+    person's row takes the database write lock - as the transaction's first
+    WRITE (SQLite cannot hand it to a transaction that has read once another
+    writer has committed; the driver opens the transaction at the first
+    write, so the sign-in's own reads before it do not count). Postgres: the
+    person's row FOR UPDATE."""
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(m.User).where(m.User.id == user_id).values(id=m.User.id)
+                   .execution_options(synchronize_session=False))
+    else:
+        db.execute(select(m.User.id).where(m.User.id == user_id).with_for_update())
+
+
+def _end_earlier(db: Session, user_id: str, app: m.SessionApp, new_id: str,
+                 now: datetime) -> None:
+    earlier = db.execute(select(m.AuthSession).where(
+        m.AuthSession.user_id == user_id, m.AuthSession.app == app,
+        m.AuthSession.stage == m.SessionStage.active, m.AuthSession.revoked_at.is_(None))
+    ).scalars().all()
+    for old in earlier:
+        ran_out = _ran_out(old, now)
+        old.revoked_at = now
+        old.revoked_reason = ran_out or SIGNED_IN_ELSEWHERE
+        old.replaced_by = None if ran_out else new_id
+    db.flush()          # before the new row: the one-active-session index
+
+
+def find(db: Session, token, app: m.SessionApp, *, now: datetime | None = None,
+         stages: Iterable[m.SessionStage] = ACTIVE_ONLY) -> m.AuthSession:
+    """The usable session for `token` in `app`; raises Ended otherwise. Only
+    a session in one of `stages` counts (by default: fully signed in)."""
+    if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+        raise Ended(SIGNED_OUT)
+    row = db.execute(select(m.AuthSession)
+                     .where(m.AuthSession.token_hash == hash_token(token))
+                     .execution_options(populate_existing=True)).scalar_one_or_none()
+    if row is None or row.app != m.SessionApp(app) or row.stage not in tuple(stages):
+        raise Ended(SIGNED_OUT)
+    if row.revoked_at is not None:
+        raise Ended(row.revoked_reason or SIGNED_OUT, row)
+    ran_out = _ran_out(row, now or _now())
+    if ran_out:
+        raise Ended(ran_out, row)
+    return row
+
+
+def where_signed_in(db: Session, ended: m.AuthSession | None) -> dict | None:
+    """For a session ended by a newer sign-in: when, from which browser
+    family and which network that sign-in came - what the old browser is
+    told. None when there is no record of it (any more)."""
+    if ended is None or ended.revoked_reason != SIGNED_IN_ELSEWHERE or not ended.replaced_by:
+        return None
+    newer = db.get(m.AuthSession, ended.replaced_by)
+    if newer is None:
+        return None
+    return {"at": as_utc(newer.created_at).isoformat(), "browser": newer.ua_family,
+            "network": newer.ip_prefix}
+
+
+def touch_due(row: m.AuthSession, now: datetime | None = None) -> bool:
+    """Whether the session's last-seen time is due to be written (it is
+    written at most once per TOUCH_EVERY). After a request that counted as
+    activity it is not - unless that write failed."""
+    return (now or _now()) - as_utc(row.last_seen_at) >= TOUCH_EVERY
+
+
+def touch(db: Session, row: m.AuthSession, *, now: datetime | None = None,
+          stay: bool = False) -> bool:
+    """Note a request on the session - at most once per TOUCH_EVERY - on the
+    request's own connection, committed at once (base.side_write: no second
+    pooled connection, at most TOUCH_WAIT_MS for the write lock), so before
+    the request's own work. True when written. A database that is busy or
+    failing is logged, never raised: the request goes on, and this session
+    does not try again for TOUCH_RETRY (review FX2 - not every request of it
+    waiting and logging while a long import holds the lock). `stay`: the
+    person asked to stay signed in (keepalive) - it tries even within that
+    pause; the console asks again after the 503's Retry-After (re-review L1)."""
+    from app.db import base
+    now = now or _now()
+    if not touch_due(row, now):
+        return False
+    failed = _touch_failed.get(row.id)
+    if not stay and failed is not None and now - failed < TOUCH_RETRY:
+        return False
+    try:
+        base.side_write(db, lambda conn: conn.execute(
+            update(m.AuthSession)
+            .where(m.AuthSession.id == row.id, m.AuthSession.last_seen_at < now)
+            .values(last_seen_at=now)), TOUCH_WAIT_MS)
+    except SQLAlchemyError as exc:
+        # requests run on many threads: walk a copy (taken in one step), so
+        # another request's failed touch added meanwhile is no 500 (re-review L2)
+        for key, at in list(_touch_failed.items()):
+            if now - at >= TOUCH_RETRY:
+                _touch_failed.pop(key, None)
+        _touch_failed[row.id] = now
+        log.warning("session %s: its last seen time could not be written (%s: %s) - the "
+                    "request goes on", row.id, type(exc).__name__, getattr(exc, "orig", exc))
+        return False
+    _touch_failed.pop(row.id, None)
+    set_committed_value(row, "last_seen_at", now)       # the caller's row, not a change
+    return True
+
+
+def revoke(db: Session, session_id: str, reason: str, *, now: datetime | None = None) -> bool:
+    """End one session (in the caller's transaction); False if it had ended."""
+    result = db.execute(
+        update(m.AuthSession)
+        .where(m.AuthSession.id == session_id, m.AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now or _now(), revoked_reason=reason)
+        .execution_options(synchronize_session=False))
+    return result.rowcount == 1
+
+
+def revoke_all(db: Session, user_id: str, reason: str, *, app: m.SessionApp | None = None,
+               now: datetime | None = None) -> int:
+    """End every session of `user_id` (of one app, or all) in the caller's
+    transaction - so they end together with the change that caused it;
+    returns how many. The person's row is locked first, as a sign-in does."""
+    lock_person(db, user_id)
+    stmt = update(m.AuthSession).where(m.AuthSession.user_id == user_id,
+                                       m.AuthSession.revoked_at.is_(None))
+    if app is not None:
+        stmt = stmt.where(m.AuthSession.app == m.SessionApp(app))
+    result = db.execute(stmt.values(revoked_at=now or _now(), revoked_reason=reason)
+                        .execution_options(synchronize_session=False))
+    return result.rowcount
+
+
+def revoke_others(db: Session, user_id: str, keep_id: str, reason: str, *,
+                  now: datetime | None = None) -> int:
+    """End every session of `user_id` but `keep_id` - the one the person is
+    using right now - in the caller's transaction; returns how many. For a
+    change the person made themselves (a new authenticator): whoever else
+    is signed in to the account is out. The person's row is locked first."""
+    lock_person(db, user_id)
+    result = db.execute(
+        update(m.AuthSession)
+        .where(m.AuthSession.user_id == user_id, m.AuthSession.id != keep_id,
+               m.AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now or _now(), revoked_reason=reason)
+        .execution_options(synchronize_session=False))
+    return result.rowcount
+
+
+# --- where a session was signed in from (shown to its owner; Phase 7) ---------
+def ip_prefix(ip) -> str | None:
+    """The network, never a place: the /24 of an IPv4 address, the /48 of an
+    IPv6 one (no GeoIP - decision "New-device alerts")."""
+    if not isinstance(ip, str):
+        return None
+    try:
+        addr = ipaddress.ip_address(ip.strip())
+    except ValueError:
+        return None
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    bits = 24 if addr.version == 4 else 48
+    return str(ipaddress.ip_network(f"{addr}/{bits}", strict=False))
+
+
+# order matters: Edge and Opera also say Chrome; Chrome also says Safari;
+# iOS also says Mac OS X; Android and ChromeOS also say Linux
+_BROWSERS = (("Edge", re.compile(r"\bEdg(?:e|A|iOS)?/")),
+             ("Opera", re.compile(r"\bOPR/|\bOpera\b")),
+             ("Samsung Internet", re.compile(r"\bSamsungBrowser/")),
+             ("Firefox", re.compile(r"\bFirefox/|\bFxiOS/")),
+             ("Chrome", re.compile(r"\bChrome/|\bCriOS/")),
+             ("Safari", re.compile(r"\bVersion/[\d.]+.*\bSafari/")))
+_SYSTEMS = (("iOS", re.compile(r"\b(?:iPhone|iPad|iPod)\b")),
+            ("Android", re.compile(r"\bAndroid\b")),
+            ("ChromeOS", re.compile(r"\bCrOS\b")),
+            ("Windows", re.compile(r"\bWindows\b")),
+            ("macOS", re.compile(r"\bMac OS X\b|\bMacintosh\b")),
+            ("Linux", re.compile(r"\bLinux\b")))
+
+
+def ua_family(ua) -> str | None:
+    """"Firefox on Windows" - the browser and system families only, never
+    versions or anything that could fingerprint a device."""
+    if not isinstance(ua, str) or not ua.strip():
+        return None
+    ua = ua[:512]
+    browser = next((name for name, rx in _BROWSERS if rx.search(ua)), None)
+    if browser is None:
+        return "Unknown browser"
+    system = next((name for name, rx in _SYSTEMS if rx.search(ua)), None)
+    return f"{browser} on {system}" if system else browser
+
+
+# a "desktop site" switch makes a phone's browser name another system: an
+# iPhone's or iPad's then says macOS, an Android phone's Linux
+_DESKTOP_SITE = {"iOS": "macOS", "Android": "Linux"}
+
+
+def same_browser(a: str | None, b: str | None) -> bool:
+    """Do two browser families (ua_family's) name the same browser? The
+    browser exactly, and the system too - except that a "desktop site"
+    switch makes iOS say macOS and Android say Linux (Phase 7, N6). None (no
+    User-Agent) matches only None. The User-Agent is the browser's own
+    claim: this tells a different browser apart, it proves nothing."""
+    if a is None or b is None:
+        return a is b
+    browser_a, _, system_a = a.partition(" on ")
+    browser_b, _, system_b = b.partition(" on ")
+    return (browser_a == browser_b
+            and _DESKTOP_SITE.get(system_a, system_a) == _DESKTOP_SITE.get(system_b, system_b))

@@ -53,12 +53,30 @@ validates it with a constant-time comparison.
 
 ## 4. Link each GoPhish campaign to a local campaign
 
+**Scripts use a service token, never a person's sign-in.** A sign-in is a
+server-side session that lives in the browser's cookie (and the newest
+sign-in of a person ends the earlier one), so the console's login gives a
+script nothing to use. An organisation admin makes a service token for the
+scopes a script needs - in the console (**Manage > Integration**, "Service tokens") or
+with `POST /api/v1/tenants/<TID>/manage/service-tokens`
+`{"name": "nightly import", "scopes": ["campaigns:link"], "expires_in_days": 365}`.
+The token (`pa_svc_...`) is shown **once**; only its SHA-256 is stored. It
+works for that organisation only, for at most a year, and can be revoked
+there at any time. The audit log names its actions `service:<name>`.
+
+| Scope | Opens |
+|---|---|
+| `campaigns:link` | `POST /api/v1/tenants/<TID>/campaigns/<ID>/link` |
+| `events:write` | `POST /api/v1/tenants/<TID>/events` and `/events/csv` |
+| `scores:recompute` | `POST /api/v1/tenants/<TID>/recompute` |
+
 GoPhish identifies campaigns by a numeric `campaign_id`. Associate it with
-the corresponding local campaign once, as an operator or org-admin:
+the corresponding local campaign once (a service token with
+`campaigns:link`, or an operator / org-admin in the console):
 
 ```bash
 curl -X POST https://<host>/api/v1/tenants/<TID>/campaigns/<LOCAL_CAMPAIGN_ID>/link \
-  -H "Authorization: Bearer <token>" \
+  -H "Authorization: Bearer <service token>" \
   -H "content-type: application/json" \
   -d '{"external_ref": "<gophish_campaign_id>"}'
 ```
@@ -98,12 +116,12 @@ signals a landing page can observe by itself.
 These richer events are expected to come from **your own instrumented
 surface** instead - a tracked download link/redirect for an
 `attachment_download` lure, or a chatbot-simulator backend for a `chatbot`
-lure - something that can hold a real operator/org-admin credential and call
-the same authenticated ingestion endpoint everything else here uses:
+lure - something that can hold a service token with `events:write` (section 4)
+and call the same authenticated ingestion endpoint everything else here uses:
 
 ```bash
 curl -X POST https://<host>/api/v1/tenants/<TID>/events \
-  -H "Authorization: Bearer <token>" \
+  -H "Authorization: Bearer <service token>" \
   -H "content-type: application/json" \
   -d '{
     "events": [
@@ -136,11 +154,11 @@ end.
 ## 7. Recompute scores
 
 Events accumulate as they arrive. Scores are recomputed on demand so a run
-is scored as a batch:
+is scored as a batch (a service token with `scores:recompute`):
 
 ```bash
 curl -X POST https://<host>/api/v1/tenants/<TID>/recompute \
-  -H "Authorization: Bearer <token>"
+  -H "Authorization: Bearer <service token>"
 ```
 
 Run it after a campaign completes, or on a schedule (e.g. a cron / task

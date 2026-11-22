@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 from app import models as m
 from app import pa_client as pa
-from app import ticket
+from app import sessions, ticket
 from app.config import settings
 from app.logging_config import one_line
 from app.mail.mailer import mask
@@ -316,6 +316,9 @@ def sync_user(db, user, now: datetime | None = None) -> dict:
             user.elevated_since = None
             user.escalation_attempted_at = None
             res["actions"].append("departed")
+            # signed out wherever they are (audit N9), in the same transaction:
+            # a sign-in waiting for the lock then reads "departed" and is refused
+            sessions.revoke_all(db, sessions.EMPLOYEE, user.id, sessions.REMOVED, now=now)
         user.last_synced_at = now
         db.commit()
         res.update(status=user.status)

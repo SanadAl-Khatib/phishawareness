@@ -15,6 +15,7 @@
     </div>
     <div class="row" style="align-items:center;gap:14px">
       <span class="who" id="who"></span>
+      <span class="who small muted" id="until"></span>
       <button id="logoutBtn" class="ghost hidden">Sign out</button>
     </div>
   </div>
@@ -22,6 +23,8 @@
   <div class="wrap notices">
     <div id="say" class="notice" role="status" aria-live="polite"></div>
     <div id="oops" class="notice bad" role="alert"></div>
+    <!-- Block refuses this network (Phase 7b): said until a request goes through -->
+    <div id="outside" class="notice bad" role="alert"></div>
   </div>
   <div id="view" class="wrap"></div>
   <div id="toast" class="toast off" role="status"></div>

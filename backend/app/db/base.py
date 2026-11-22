@@ -53,6 +53,61 @@ def engine_options(url: str) -> dict:
             "hide_parameters": hide}
 
 
+def short_lock_wait(conn, ms: int):
+    """Wait at most `ms` for the database's write lock on this connection
+    (a side write that must not queue behind a directory sync or roster
+    import); returns the function that puts the connection's own setting
+    back. Postgres: for the current transaction only."""
+    if conn.dialect.name == "sqlite":
+        before = int(conn.exec_driver_sql("PRAGMA busy_timeout").scalar())
+        conn.exec_driver_sql(f"PRAGMA busy_timeout = {int(ms)}")
+        return lambda: conn.exec_driver_sql(f"PRAGMA busy_timeout = {before}")
+    if conn.dialect.name == "postgresql":
+        conn.exec_driver_sql(f"SET LOCAL lock_timeout = '{int(ms)}ms'")   # ends with the txn
+    return lambda: None
+
+
+def side_write(db, write, ms: int):
+    """`write(connection)` on the SESSION'S OWN connection, committed at once,
+    waiting at most `ms` for the database's write lock; returns its result. A
+    side write (a session's last-seen time, a token's last use, the super
+    admin's visit note) runs before the request's own work: it must not ask
+    the pool for a second connection while the request holds one - a burst
+    of requests could hold the whole pool, each waiting for one more (review
+    FX2). Raises RuntimeError when the session has changes pending (they
+    would be committed with it); on a database error it rolls the session
+    back and re-raises."""
+    from sqlalchemy.exc import SQLAlchemyError
+    if db.new or db.dirty or db.deleted:
+        raise RuntimeError("a side write commits the session - do it before the request's own changes")
+    try:
+        conn = db.connection()
+        restore = short_lock_wait(conn, ms)
+        try:
+            result = write(conn)
+        finally:
+            restore()
+        db.commit()
+        return result
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+
+
+def give_back(db) -> None:
+    """The request gives its connection back to the pool before it waits for
+    something outside the database - the lookup service, a few seconds at
+    most (the database review's D3, N444): no connection is held, and no
+    transaction stays open ("idle in transaction" on Postgres), while it
+    waits. Only where it has written nothing: changes pending raise, as in
+    side_write. What it read is kept (expire_on_commit=False) - a sign-in
+    compares the password it checked; what it decides on, it reads again
+    under its lock after the wait."""
+    if db.new or db.dirty or db.deleted:
+        raise RuntimeError("the request has changes pending - it cannot give its connection back")
+    db.commit()
+
+
 engine = create_engine(settings.DATABASE_URL, **engine_options(settings.DATABASE_URL))
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)

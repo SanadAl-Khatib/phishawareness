@@ -41,8 +41,8 @@ tool and never touches lure generation, delivery, or credential capture.
 |---|---|---|
 | Runtime | FastAPI + Uvicorn, port **8100** | Separate process from PhishAwareness |
 | Storage | SQLAlchemy 2.0 + SQLite (`portal.db`) | Its **own** DB; no shared tables |
-| Employee auth | Native accounts, PBKDF2 (200k rounds) + JWT | Employees register in the portal |
-| Admin auth | **Delegated** to PhishAwareness `/auth/login` | Admins reuse their PA operator login |
+| Employee auth | Native accounts, PBKDF2 (200k rounds) + two-step sign-in (an authenticator app's code or a recovery code; section 9a); server-side sessions (httpOnly cookie + session-bound CSRF, 30 min idle / 8 h) | Roster-only sign-up with an emailed link |
+| Admin auth | **Delegated** to PhishAwareness `/auth/verify` (password + authenticator code, one call) | Admins reuse their PA login and two-step sign-in (set up in the console); it starts a portal admin session there (never a console one), whose token the portal keeps encrypted and re-checks before every change and at most once a minute for reading (a sign-in ended there changes nothing here while PhishAwareness answers; reading follows within a minute. While PhishAwareness does not answer, a change goes on for up to 5 minutes after its last good answer, then is refused; for 15 s after a check it did not answer, a change does not ask again) |
 | PA client | `httpx`, per-tenant service token (header) | Section 7 |
 | Front end | Single-page app (vanilla JS), served by the portal | Employee + admin in one app, no build step |
 | Automation | Optional background sync loop (`PORTAL_AUTO_SYNC_SECONDS`) | Launcher sets 300s |
@@ -160,7 +160,7 @@ surface added to PhishAwareness for this purpose
 (`backend/app/api/routes_portal.py`), all under
 `/api/v1/tenants/{tenant_id}/portal`. Generate/rotate the token from
 PhishAwareness's Manage -> Integration screen (`portal_service_token`);
-the token is scoped to exactly this router - unlike an operator/admin JWT,
+the token is scoped to exactly this router - unlike an operator/admin session,
 a leaked token can't reach campaign launch, roster, or user management.
 
 | Method + path | Used for |
@@ -223,7 +223,19 @@ escalation fires.
   writes (floor, in-person mark, ensure) and reads only scores - all metadata.
 * **Auth separation.** Employees are the portal's own accounts (hashed with
   PBKDF2, never reversible); admins are verified against PhishAwareness on
-  login, and nothing from that login is persisted. Background automation
+  login - their password and the code of their authenticator app (or a
+  recovery code) in one call, with one answer whichever of them is wrong; an
+  account that has not set two-step sign-in up yet is told to do that in the
+  console first. **Upgrade the portal together with PhishAwareness:** a
+  portal from before two-step sign-in sends no code, so its administrators
+  are refused ("incorrect email, password or code") until it is upgraded -
+  a sign-in without a code is refused without being counted, so it locks
+  nobody out. Too many wrong codes pause an account's code checks for a
+  while (15 minutes at first, longer when it happens again within a day);
+  at the portal that reads like any refused sign-in - "incorrect email,
+  password or code" - until the pause ends (the sign-in page says so). Neither the password nor the code is ever persisted; the portal admin session's token
+  that PhishAwareness hands back stays on this server (encrypted, never in the
+  browser) so the portal can re-check and end it. Background automation
   authenticates separately with a narrowly-scoped, encrypted-at-rest service
   token (generated on the PhishAwareness side and pasted into Settings) -
   the portal never becomes a second place where an admin's real password
@@ -233,6 +245,262 @@ escalation fires.
 
 
 ---
+
+## 9a. Two-step sign-in for employees (Phase 6c)
+
+Every employee signs in with their password **and** a 6-digit code from an
+authenticator app - there is no account without it and no switch to turn it
+off (the same rules as the console's; `SECURITY.md` section 3 has the
+details).
+
+**Which app.** Any app that makes time-based codes: Google Authenticator,
+Microsoft Authenticator, Aegis, a password manager that does codes. **Staff
+without a work phone** can use a desktop authenticator app on their computer
+(for example a password manager's code feature) - the portal only needs the
+code; ask the IT team which app the organisation prefers.
+
+**First sign-in (setting it up).** After the password the portal shows a QR
+code: in the app, add an account and scan it (or type the key shown under it -
+"Copy key" copies it without spaces), then type the code the app shows. The
+app's entry is called **Awareness Portal**. Then the portal shows **ten
+recovery codes**, once: copy them or download them as a text file and keep
+them away from the phone - each signs you in a single time when the app is not
+at hand. The training dashboard opens only after "I have saved them". Setting
+up must be finished within 30 minutes (the page says by when); otherwise sign
+in again with the password. If the app still has an "Awareness Portal" entry
+from an earlier try that was not finished, delete it - its codes do not work.
+
+**Every sign-in after that.** The password, then the app's current code (5
+minutes; the page says by when). "Use a recovery code" takes one of the saved
+codes instead - the page then says how many are left. Each code works once:
+asked again within the same half minute, wait for the next code. Five wrong
+codes end that sign-in; ten wrong codes in 15 minutes - or thirty in a day -
+pause code checks for the account (15 minutes, longer each time it happens
+again within a day); the page says until when. "Use another account" gives
+the sign-in up. Reloading the page in the middle of a sign-in takes it up
+where it was.
+
+**Your own two-step sign-in** (the dashboard's **Two-step sign-in** page):
+
+| You want to | Do this | You need |
+|---|---|---|
+| See how many recovery codes are left | Open the page | - |
+| Ten new recovery codes (the old ones stop working) | **Make new recovery codes** | The app's current code |
+| Move to a new phone / another app | **Change authenticator app**, scan the new QR code, type the NEW app's code | The old app's code - or a recovery code if the old phone is gone |
+
+The new app's QR code works for half an hour and five wrong codes; after
+that, or after **Cancel**, delete the half-added entry in the app and start
+again. Changing the app ends your other sign-ins and gives you new recovery
+codes. New codes are shown once - the other pages wait until "I have saved
+them". Each change, and each sign-in with a recovery code, is emailed to you.
+
+**Lost the phone AND the recovery codes.** An **organisation administrator**
+of the portal resets the employee's two-step sign-in: **Employees** -> the
+employee -> **Reset two-step sign-in**, and types a code from the
+**administrator's own** authenticator app (PhishAwareness checks it on the
+administrator's account - the proof that it is the administrator, now, and
+not a portal left open). Operators see who has two-step sign-in set up (the
+Employees list and page) but cannot reset it; nobody resets an account with
+their own address. The reset removes the employee's authenticator and
+recovery codes and signs them out everywhere; they are told by email, and at
+their next sign-in they set it up again. A **password reset does not touch
+two-step sign-in**.
+
+**Activity.** Organisation administrators have an **Activity** page: the
+newest 200 things that happened to employees' accounts - two-step sign-in set
+up, changed or reset (and by whom), recovery codes used, sign-ins that ran out
+of tries, code checks paused.
+
+**The upgrade.** The first start of a portal with this version signs every
+employee out once, so that everyone sets two-step sign-in up at their next
+sign-in instead of up to 8 hours later.
+
+**The API the page uses** (JSON; a refused code answers `{detail, code}` plus
+`tries_left` or `until`):
+
+| Who | Endpoints |
+|---|---|
+| Employee, signing in | `POST /api/portal/auth/login` -> `{next: code \| set_up, expires_at, email}` - `GET /auth/login/state` - `POST /auth/login/code` - `POST /auth/totp/start` - `POST /auth/totp/confirm` (-> the ten recovery codes) - `POST /auth/login/cancel` |
+| Employee, signed in | `GET /api/portal/two-step` - `POST /two-step/recovery-codes` - `POST /two-step/replace/{start,confirm,cancel}` |
+| Organisation administrator | `POST /api/portal/admin/employees/{id}/reset-two-step` (the admin's own code) - `GET /api/portal/admin/activity`; `two_step` on every employee row |
+
+---
+
+## 9b. Sign-in alerts and the Security page for employees (Phase 7a)
+
+The portal watches its employees' sign-ins the way PhishAwareness watches
+its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.py`):
+
+- **Emails to the employee** (the portal's own mail): a new device, a new
+  network (none of the employee's sign-ins used it in 90 days), a device
+  cookie copied to another browser, a sign-in that used up its tries, every
+  pause of the code checks, a session used from another browser (it ends), 5
+  wrong codes from a new network (the session ends), and - 15 minutes later -
+  a sign-in that stopped after the password or a network pause never
+  answered (one such email an hour; it lists at most 10, then how many more -
+  and a session notes at most 10 networks it was paused on).
+- **The code to go on:** a session used from a network it has not confirmed
+  (and none of the employee's sign-ins used in 90 days) is paused (401
+  `confirm_again`); the page asks for the code of the authenticator app once
+  for every request that waits (`POST /api/portal/auth/session/confirm`) and
+  then sends them again - except a change that carries a code (the employee's
+  two-step changes, an administrator's reset of an employee's two-step
+  sign-in, a Settings save with the administrator's code): the code for the
+  network has used that code's time, so the page asks for the next one
+  (N125). A request sent before the right code and paused after it goes again
+  without a new question, and a tab still asking reads once more when it is
+  shown again - the code typed in another tab ends its question too (FX16).
+  End, Forget and "This wasn't me" wait for the code too (only the sign-out
+  does not): an employee without the phone signs out and in again with a
+  recovery code, or asks an administrator - resetting their two-step sign-in
+  (**Employees** -> the employee) signs them out everywhere. Administrators
+  are asked the same way; their code
+  goes through `POST /api/portal/admin/auth/session/confirm` to PhishAwareness
+  (the portal keeps no copy of an administrator's key). An administrator says
+  "This wasn't me" in the PhishAwareness console: its answers to the portal's
+  admin sign-in and session checks (`/api/v1/auth/verify`,
+  `/api/v1/auth/portal-session`) carry when (`reported_at`, with its clock
+  `now`), and the networks of the administrator's portal sign-ins before it
+  count as new again (the portal reads the time by its own clock).
+- **The employee's Security page** (a dashboard page, "Security"; API
+  `/api/portal/security`): this sign-in, the sign-ins waiting for a code
+  (End), the devices of 90 days (Forget - it asks first, naming the device:
+  its next sign-in counts as new, a sign-in running on it is not ended), the
+  sign-ins and why each ended,
+  what was noticed (a sign-in that can still get its code reads "waiting for
+  its code"; once it cannot, "then the sign-in stopped" - the server says
+  which, `waiting` on the event) and the wrong passwords per minute. **This wasn't me**
+  ends every sign-in, stops the password (a one-hour link to choose a new one
+  is emailed at once; one not sent puts the account on the administrators'
+  Activity list as `wasnt_me_mail_failed`, and the signed-out screen says
+  so, with "Forgot password?", which sends another), cancels the unused recovery codes, forgets every device and
+  tells the administrators; the networks of the sign-ins before it count as
+  new again (a session used from one asks for the code); the authenticator
+  app stays.
+- **The administrators** hear of the high-risk events (a copied cookie, a
+  pause of the code checks, another browser, wrong codes from a new network,
+  "This wasn't me") from PhishAwareness: the portal keeps an outbox row per
+  event and its upkeep job delivers it to
+  `POST /api/v1/tenants/{tid}/portal/security-alerts` (the service token),
+  retrying while PhishAwareness is away or refuses it for anything but its
+  roster (an employee no longer on it is the one alert given up). These events, sign-ins that stopped
+  after the password and heavy guessing (20 wrong passwords within an hour)
+  wait on the **Activity** page's "To review" list until an organisation
+  administrator marks them reviewed (an optional note; `GET
+  /api/portal/admin/activity/review`, `POST .../review/{id}/reviewed`). Once
+  a day the portal's upkeep job gives PhishAwareness how many entries are new
+  on that list - how many are high risk, about how many employees: numbers
+  only - and PhishAwareness emails each of the organisation's administrators
+  one summary with no link (`POST /api/v1/tenants/{tid}/portal/review-summary`,
+  the service token; once a day per organisation). While the organisation's
+  sign-in countries check is on, the summary also says when the portal has no
+  country data, or its lookup service could not be asked the day before.
+  When PhishAwareness is not told (away, older than the summary, or none of
+  the administrators could be emailed), the entries are in the next day's
+  summary - the log says so at once, then about once a day.
+- A portal administrator's own sign-ins (devices, networks) are under
+  Security in the PhishAwareness console (Account, top right) - the Overview
+  says so, and so does the sign-out screen when such a sign-in ends for a
+  copied cookie or wrong codes. An employee's emails and sign-out screens
+  name "the portal's Security page".
+
+**Running it (ops notes).** The portal's upkeep thread (every 5 minutes,
+started once the database is ready) sends the delayed emails (one the mail
+server refuses is due again as long after as it has waited, 5 minutes to an hour, and
+given up once its sign-in is a day old - an unfinished sign-in stays on the Activity
+list; the log names its events), delivers the
+outbox, writes the wrong-password counts and, once a day, deletes in batches
+of 500 what is older than 90 days (sign-in events, devices, ended sessions
+of both kinds with their networks, used / revoked / expired links - never
+the audit log, the two-step tables or accounts). `PORTAL_UPKEEP` turns it
+off (`0`, `false`, `no`, `off`) - only for the tests. Its repeating failures
+(PhishAwareness away or refusing an alert, no service token or one it cannot
+read - another `PORTAL_ENCRYPTION_KEY` -, a busy database, a step that fails)
+are logged about once a day, each kind on its own (a new one at once); a
+database error other than SQLite's busy or locked - a read-only database, a
+full disk, a broken constraint - is logged by SQLite's name for it, without
+the SQL or a traceback (a driver error SQLite did not name keeps its
+traceback, the bound values hidden); a step that fails does not stop the others. The device cookie `portal_device` (`__Host-` in production)
+serves both kinds of sign-in and stays at sign-out. Behind a reverse proxy,
+set `FORWARDED_ALLOW_IPS` to the proxy's address, or every employee comes
+from the proxy's network. A request with no usable address goes on as from a
+known network (nothing to compare) - the log says so once.
+
+## 9c. Trusted countries (Phase 7b)
+
+An organisation's administrators set its trusted countries in the
+PhishAwareness console (Manage -> Settings, "Sign-in countries" - see
+`docs/Administration.md`): Off, Alert or Block, 1 to 30 countries, the
+organisation's time zone, and whether IPinfo Lite is asked too. The portal
+keeps its own copy (`portal/app/accounts/trusted_countries.py`, read from
+`GET /api/v1/tenants/{tid}/portal/sign-in-countries` by its upkeep job - a
+change reaches it within 5 minutes), its own country data
+(`portal/app/countries/`, `PORTAL_COUNTRY_DATA_DIR`) and its own lookup
+service (`PORTAL_COUNTRY_LOOKUP`, `PORTAL_COUNTRY_LOOKUP_KEY` - the tick counts
+only where the portal has one): an employee's sign-in never waits for
+PhishAwareness. When PhishAwareness answers, in its own words, that it has
+no such setting (HTTP 404 - one older than the portal, or no such
+organisation), the copy stays for a day, then the portal is Off; the Settings
+card says since when. Any other 404 (a proxy's page) keeps the copy, as any
+other failure does.
+
+- **What an employee sees.** With **Alert**, a sign-in from outside the
+  trusted countries goes on; the employee and the administrators are emailed
+  and it goes on the Activity page's "To review" list. With **Block**, it is
+  stopped once the password and the code were right: the page goes back to
+  the password form and says "This sign-in is from outside the countries your
+  organisation trusts. An administrator must approve it. Your administrators
+  have been told - sign in again once they have approved it." - it never names
+  the trusted countries. The code is used (a set-up of two-step sign-in made
+  there is undone; a recovery code used there is spent, and the employee is
+  told). *What to do:* ask an administrator - or sign in from a trusted
+  network. A running session used from outside under Block is not signed out:
+  each request is refused (401 `outside_country`) and the page says why in one
+  alert line until a request from a trusted network goes through; a page
+  opened there says the sign-in could not be checked. A device that signed in
+  (or typed the code to go on) inside the trusted countries is not asked for
+  the code again on another network inside them until the organisation's
+  midnight.
+- **The portal's administrators** are checked the same way - their sign-in
+  by PhishAwareness (the page says its refusal as it came, and empties the
+  password and the used code), their running session by the portal (their
+  allowances are PhishAwareness's). They get no day trust: their devices are
+  PhishAwareness's.
+- **"Allow until" on the Activity page** (organisation administrators): an
+  entry "Stopped: a sign-in from outside the trusted countries" - in any list
+  - has **Allow until**: these countries only (preselected), chosen countries
+  (1 to 30, by name or code) or all countries (your own code - checked by
+  PhishAwareness, `at` "allow_any"), until the end of a day (a week on unless
+  changed; at most 30 days by the organisation's days), with a note; the entry
+  is marked reviewed and the employee is emailed (`POST
+  /api/portal/admin/activity/review/{id}/allow`). Nobody allows their own
+  sign-in. An allowance wider than the entry is told to the organisation's
+  other administrators through PhishAwareness FIRST - when it cannot be told,
+  nothing is allowed. PhishAwareness tells at most 20 wider allowances of an
+  organisation in 24 hours (past that, nothing is allowed - "These countries
+  only" still is); the same one again within the hour is not told twice and
+  is allowed. Each entry shows where its network was ("Where: ...", the
+  lookup service's answer when it differs, with IPinfo's credit line "IP
+  address data is powered by IPinfo" linked to https://ipinfo.io) and its
+  active allowances, each with **Remove** (it asks first; `POST
+  .../review/allowances/{id}/remove`; the employee is told); the **Allowed**
+  list (`?state=allowed`) holds every entry an allowance is active on.
+- **The daily summary** (9b) also says, while the check is on, when the portal
+  has no country data, and how often its lookup service could not be asked the
+  day before. The two new kinds (`outside_country`, `blocked_country`) reach
+  the administrators at once through PhishAwareness (N12).
+- **Not yet on the employee's Security page:** the countries of what was
+  noticed - the API does not carry them yet (a Gate 2 point); the two new kinds
+  read there as "Something about your sign-ins was noticed".
+- **Ops notes:** the portal fetches the registries' file itself (HTTPS to
+  `ftp.ripe.net`, `PORTAL_COUNTRY_DOWNLOAD`; without internet `python -m
+  app.countries import <file or folder>` - the backend's folder may be shared);
+  `PORTAL_SIGN_IN_COUNTRIES=off` makes every organisation Off on this portal
+  (the emergency switch - PhishAwareness's own switch does not reach the
+  portal; any value but on or off is taken as on, said in the log at the
+  start and on the Settings card); `PORTAL_DEV_LOOPBACK_COUNTRY` is for development
+  only. Behind a reverse proxy set `FORWARDED_ALLOW_IPS` to the proxy's
+  address - **never `*`** (any client could then choose its own address).
 
 ## 10. Data model (portal database)
 
@@ -245,6 +513,10 @@ escalation fires.
 | `policies` / `policy_acks` | Published policies and per-user acknowledgements |
 | `ticket_config` / `ticket_log` | Outbound webhook config (singleton) and a log of every ticket attempt |
 | `settings` | Singleton: PA connection + escalation parameters (overrides `.env` defaults) |
+| `portal_sessions` | Server-side sign-ins (employee or admin): keyed hash of the token, idle / absolute times, where from, why ended; an admin's PhishAwareness session token (encrypted) and which PhishAwareness it is at (`pa_base_url` - the token goes nowhere else); an employee's unfinished sign-in (its stage and wrong-code count) |
+| `portal_user_totp` | An employee's authenticator key (encrypted), the last code step used, a key waiting to replace it, wrong-code counts and pauses |
+| `portal_recovery_codes` | An employee's recovery codes - SHA-256 hashes only, each used once |
+| `portal_audit_log` | What happened to employees' accounts (two-step sign-in set up, changed, reset; recovery codes used; guessing traces) - no foreign keys, so it outlives the account; the Activity page |
 
 ---
 
@@ -254,12 +526,21 @@ escalation fires.
    GoPhish, and opens the console and the portal.
 2. In the **console** (`:5173`): create the demo org and sign in.
 3. In the **portal** (`:8100`) -> **Administrator**: sign in with the same
-   operator email/password. This wires which PhishAwareness backend/tenant
+   operator email/password and the code your authenticator app shows (the
+   console asked you to set that up at your first sign-in). This wires which PhishAwareness backend/tenant
    the portal points at. In PhishAwareness -> Manage -> Integration,
    generate a **Portal service token** and paste it into the portal's
-   Settings screen - this is what background automation actually
-   authenticates with (not the login above).
-4. Portal -> **Employee** -> *Create account*: you are placed in onboarding.
+   Settings screen, with the code your authenticator app shows in **Your
+   code** (a change of the URL, the tenant ID or the service token needs
+   your own code - PhishAwareness checks it; an organisation administrator
+   can set only their own organisation's tenant ID) - this is what background
+   automation actually authenticates with (not the login above). When the
+   PhishAwareness you signed in through no longer answers (it moved), Settings
+   cannot change the connection: the server operator sets the new one in the
+   portal database's `settings` row (or clears it and sets `PA_BASE_URL`).
+4. Portal -> **Employee** -> *Create account* (the link to set the password
+   arrives by email - in development, in the dev outbox), then sign in and set
+   up two-step sign-in (section 9a): you are placed in onboarding.
    Complete the lesson (the exam unlocks after the dwell) and pass it - the
    portal pushes a Moderate baseline to PhishAwareness (visible on the console).
 5. Back as admin, configure the **Ticketing** webhook (a test sink is provided:

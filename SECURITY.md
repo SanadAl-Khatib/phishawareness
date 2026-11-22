@@ -25,9 +25,10 @@ in with regression tests (`backend/app/tests/test_security.py`,
 
 | Actor | How they authenticate | Can reach |
 |---|---|---|
-| Console user (org_admin / operator / dept_viewer) | PhishAwareness login -> JWT | Their **own tenant** only (super_admin excepted) |
-| Portal employee | Native portal account (PBKDF2 + JWT) | Their own training only |
-| Portal admin | **Delegated** to a PhishAwareness login | The single connected org |
+| Console user (org_admin / operator / dept_viewer) | PhishAwareness sign-in in two steps - the password, then a code from the person's authenticator app (or a recovery code) -> server-side session (httpOnly cookie) | Their **own tenant** only (super_admin excepted) |
+| Portal employee | Native portal account (PBKDF2) + two-step sign-in (the password, then a code from the employee's authenticator app or a recovery code - Phase 6c) -> server-side session: httpOnly cookie + session-bound CSRF, 30 min idle / 8 h, revocable | Their own training only |
+| Portal admin | **Delegated**: the portal server checks the password and the authenticator's code (one call, one answer whichever is wrong) at the backend's `/auth/verify`, which starts a separate portal admin session; the portal keeps its token server-side (encrypted, never in the browser), re-checks it at most once a minute for reading and before every change (any method but GET / HEAD / OPTIONS - so a sign-in ended there changes nothing here from that moment while PhishAwareness answers; reading follows within a minute. While PhishAwareness does not answer, a change goes on for up to 5 minutes after its last good answer, then is refused (503); and for 15 s after a check it did not answer, a change does not ask again) (ended there -> ended here; role and organisation from the answer, which must be about the same account) and refuses after 5 minutes without an answer; the token goes only to the PhishAwareness the session came from | The single connected org |
+| An organisation's scripts | Service token (`Authorization: Bearer pa_svc_...`) - per organisation, scoped, revocable | Only the endpoints of its scopes, for its own organisation |
 | GoPhish server | HMAC-signed webhook | Post event *metadata* for one tenant |
 | Landing page beacon | Shared ingest token | Post event *metadata* for one tenant |
 | The two services to each other | Per-tenant service token over REST (`X-Portal-Token`) | The `/portal` signal surface only |
@@ -42,25 +43,399 @@ endpoints actively reject credential-shaped fields.
 
 - **Passwords:** PBKDF2-HMAC-SHA256, 200k rounds, per-user 16-byte salt,
   compared with `hmac.compare_digest` (constant-time). Both services.
-- **Sessions:** stateless JWT (HS256) with a pinned algorithm on decode and a
-  short TTL. Secrets never leave the server. The browser console holds the
-  session in an **httpOnly Secure cookie** (`access_token`) rather than
-  `localStorage` - an XSS payload can no longer read or exfiltrate it.
-  State-changing requests authenticated this way require a matching
-  `X-CSRF-Token` header against a separate, JS-readable `csrf_token` cookie
-  (double-submit pattern, `backend/app/api/csrf.py`); a request carrying its
-  own `Authorization: Bearer` header (API/script clients, per the curl
-  examples in `docs/GoPhish_Integration.md`) skips the CSRF check entirely,
-  since a cross-origin page cannot forge that header without a CORS grant.
-  `POST /auth/logout` clears both cookies. In production both cookies are
-  `SameSite=None` (paired with `Secure`, which `None` requires) rather than
-  `Lax`, because a `Lax` cookie is never attached to a cross-site fetch/XHR
-  at all - only to top-level navigation - which would silently break the
-  documented split-origin deployment (`VITE_API_BASE` on a separate origin
-  from the API, see `CORS_ORIGINS`/`allow_credentials` below) regardless of
-  the CORS grant. This is safe because CSRF is enforced explicitly via the
-  token check above, not relied upon implicitly via `SameSite`. Local dev
-  stays `Lax` (same-origin through the Vite proxy, no HTTPS required).
+- **Sessions (Phase 6a-1):** server-side. A sign-in's random token (256
+  bits) lives only in an **httpOnly** cookie (`pa_session`; `__Host-` prefixed,
+  `Secure` in production; `SameSite=Lax` everywhere - serve the built console
+  on the API's own host, as Vite's proxy does in dev); the database keeps only `HMAC-SHA256(SECRET_KEY, token)`, so a copied
+  database signs no one in and a new `SECRET_KEY` ends every session. A session
+  ends after 30 minutes without a request, 8 hours after sign-in, on sign-out,
+  when the same person signs in again (newest wins, one session per person per
+  app - enforced by a partial unique index; the old browser is told when, from
+  which browser family and network), or when the account's password, role or
+  existence changes; a 401 says which (`{"detail", "code"}`). Cookie-
+  authenticated state changes need the `X-CSRF-Token` value bound to that
+  session (`HMAC(SECRET_KEY, "csrf:" + session id)`, `backend/app/api/csrf.py`).
+  An audit row written by a person's request records its session id, IP
+  address and browser; one written with a service token names the actor
+  `service:<name>`. The session cookies live 8 h 30 min (the 8-hour end plus
+  one idle period), so a browser still presents an ended session and is told
+  why. Sign-in and sign-out wait at most 5 s for the database: a busy one
+  answers 503 + `Retry-After` and writes nothing (a busy sign-out keeps the
+  session - try again). The last-seen time (at most once a minute), a service
+  token's last use and the super admin's visit note are written on the
+  request's own connection and committed at once; when the database is busy
+  the last-seen write backs off for 10 s instead of slowing every request.
+  Scripts use
+  **service tokens** (per organisation, scoped, SHA-256 stored, shown once,
+  1-year default, revocable) - never a person's session. The portal's admin
+  sign-in uses `/auth/verify`, which starts a separate portal admin session.
+  The portal forwards the admin's own address and browser with its service
+  token, so that session records them and the admin's address pays - on a
+  sign-in budget of that portal's own, never that address's console budget
+  (plus a per-organisation cap) - not the portal server's. The proof (the
+  organisation's portal token, as its SHA-256) is remembered for 30 s per
+  organisation (made-up names kept apart, so they never push a real one out),
+  and names not remembered are looked up at most 10 x the sign-in budget a
+  minute per caller address, on a count of their own - so made-up tokens or
+  organisations cost no database read each beyond that, and a busy portal
+  address never stops a real organisation's proof.
+- **Two-step sign-in (Phase 6b):** every console account signs in with its
+  password **and** a time-based one-time code from an authenticator app (TOTP,
+  RFC 6238: SHA-1, 6 digits, 30 s, one step either side; standard library,
+  pinned on the RFCs' test vectors) - there is no account without it and no
+  switch to turn it off. The password signs nobody in: `/auth/login` starts
+  an *unfinished* sign-in that opens nothing, kept in two cookies of its own
+  (`pa_pending` httpOnly + `pa_pending_csrf`; SameSite=Strict, `__Host-`
+  prefixed in production) - never the session's, so a sign-in begun in one
+  tab leaves the session another tab uses alone. A browser has one such
+  pair, and it belongs to the sign-in that set it: an answer removes a
+  cookie pair (this one, or the session's at sign-out) only for a request
+  that presented it, so another site's link or form can neither end a
+  sign-in nor sign anyone out - nor start one: `/auth/login` refuses (403,
+  before any password is checked) a browser request that the browser marks
+  as another site's (`Sec-Fetch-Site`) unless it comes from an origin in
+  `CORS_ORIGINS` (a console served from an origin of its own); a browser
+  too old to say is held by the next rule only while its page is already in
+  a sign-in of its own (section 5, two-step (6)). A second-step request must carry the CSRF
+  value of the sign-in the cookie holds - a page still showing an earlier
+  sign-in (another tab began a new one) is refused (`not_this_sign_in`) and
+  nothing is checked, counted or ended, and the console sends the value of
+  the sign-in the page itself began; a sign-in sent to the other step is
+  refused (`wrong_step`), not ended. It lasts 5 minutes (30 while
+  two-step sign-in is being set up) and gets 5 tries; neither limit can be
+  extended on the page - an unfinished sign-in is a proved password and
+  nothing else, so it must not stay open (the "essential" exception of WCAG
+  2.2.1): when it runs out the cost is typing the password again, and the
+  pages say the deadline where it is read out. The code completes it
+  into a session with a **new** token (no fixation; the newest sign-in wins).
+  An account without an authenticator sets one up at its first sign-in: the
+  key - shown as a QR code that the page draws from rows of modules (no
+  image, so any CSP allows it) and as text - belongs to that one sign-in and
+  counts only once a code made from it is confirmed. Then ten **recovery
+  codes** are shown once (80 random bits each, only their SHA-256 kept, each
+  works once; using one is audited and emailed to the account). The key is
+  stored Fernet-encrypted and takes part in key rotation. Each code is
+  accepted **once** (one conditional UPDATE on the last used time step - of
+  two requests with the same code exactly one wins, on SQLite and Postgres).
+  Ten wrong codes within 15 minutes - or thirty within a day, for a guesser
+  who stays under the quick count - pause the account's code checks: a right
+  code is then not even looked at; the password step and running sessions
+  are untouched, and the console's answer says until when (the portal's
+  admin sign-in gives one answer whichever is wrong: a paused account reads
+  "incorrect email, password or code" there until the pause ends, and the
+  portal's sign-in page says so). The first pause lasts 15
+  minutes; one that follows the end of the last within a day lasts longer -
+  1 hour, 4 hours, then 24 hours each time - and from a day's thirtieth
+  wrong code on every further one pauses again. Never for good: whoever
+  holds a password must not be able to lock the owner out until an
+  administrator steps in (an administrator's reset clears it). Guessing
+  leaves a trace: a sign-in that used up its tries, the wrong code that
+  paused an account and a refused step-up are each written to the audit log
+  (`sign_in_tries_used_up`, `two_step_locked`, `step_up_refused`) with the
+  sign-in, the address and the browser they came from - for the portal's
+  admin sign-in the admin's own, as the portal forwards them. A person
+  changing their own two-step sign-in (new recovery codes, another
+  authenticator app) and an administrator **resetting** someone's lost one
+  (org admin -> operators and department viewers; super admin -> org admins;
+  nobody themselves) must each send a fresh code of their OWN authenticator -
+  or, to change the app of a lost phone, one of their own recovery codes
+  (used up, audited and emailed) - a step-up: a session alone, left open or
+  stolen, changes nothing. A wrong
+  one is a 403 counted on that account, never an ended session. A reset ends
+  every sign-in of the account, is audited and emailed to it; the super
+  administrator's own is reset on the server
+  (`python -m app.admin_recovery --reset-two-step`). Replacing the
+  authenticator ends the account's other sign-ins. The new app's key waits
+  for the session that began the change 30 minutes at most and takes 5 wrong
+  codes - counted on the key, not on the account; the last is audited
+  (`new_app_tries_used_up`) - and **Cancel** drops it at once: a session left
+  open or stolen later cannot guess at it for hours. The page says until when
+  it waits; like the sign-in's, the limit is not extended (starting again
+  costs one code). A **password reset keeps
+  two-step sign-in** - control of the mailbox alone is not a takeover. The
+  portal's admin sign-in sends password and code in one `/auth/verify` call
+  and gets one answer whichever is wrong (a wrong code is counted on the
+  account as at the console). An account the portal could never admit (not
+  an administrator or operator, or another organisation's when the portal's
+  token proves whose portal asks) is refused right after its password,
+  before the code is looked at (`not_for_the_portal` with the reason, which
+  the portal says in its own words): no code is spent, no session started,
+  nothing mailed. When the portal cannot finish a sign-in after that call
+  (PhishAwareness unreachable, its own database busy) it asks for a new
+  code - the typed one may have been used. The upgrade that introduced all this ended
+  every running sign-in. In the console the second step never reads as "you
+  were signed out", a refused code says how many tries are left or until when
+  the account is paused, and the recovery codes must be acknowledged before
+  the console opens.
+- **Two-step sign-in for portal employees (Phase 6c):** every employee signs
+  in to the portal with the password **and** a code from an authenticator app
+  (or one of ten recovery codes) - the same rules as the console's, from
+  pinned copies of the console's code (`portal/app/accounts/{totp,mfa,qr}.py`;
+  a test rebuilds each copy from the backend's file and fails on any drift):
+  the password starts an unfinished sign-in in a cookie pair of its own
+  (`portal_pending` httpOnly + `portal_pending_csrf`; SameSite=Strict,
+  `__Host-` in production) that opens nothing; 5 minutes for the code (30 while
+  setting two-step sign-in up), 5 tries, each code accepted once, the same
+  escalating pause after ten wrong codes in 15 minutes or thirty in a day,
+  the second step inside the sign-in rate limit, another site's page refused
+  (`Sec-Fetch-Site`), a refused second step never read as "signed out". The
+  page keeps the proof of the sign-in IT began and sends that - a newer
+  sign-in from another tab is never counted on from it - and takes an
+  unfinished sign-in up after a reload. An employee without an authenticator
+  sets one up at the next sign-in (the entry is named "Awareness Portal", apart
+  from a console entry the same person may have); the ten recovery codes are
+  shown once and the dashboard waits until the employee says they are saved.
+  The keys are Fernet-encrypted, and the portal's key rotation walks every
+  encrypted column of every row (so a rotation also keeps portal admins
+  signed in now). An employee's own changes - new recovery codes, another
+  authenticator app (with the old app's code, or a recovery code when the
+  phone is gone) - each need a fresh code of their own authenticator (403 /
+  429, counted on their account, never a 401); the new app's key waits 30
+  minutes / 5 wrong codes and **Cancel** drops it; replacing the app ends the
+  employee's other sign-ins. A portal **organisation administrator** (not an
+  operator) resets an employee's lost two-step sign-in - never an account with
+  their own address - with a code of the ADMINISTRATOR's own authenticator,
+  which PhishAwareness checks on the administrator's account
+  (`POST /api/v1/auth/portal-session/step-up` with the portal's stored token of
+  that admin session; counted and audited there like any step-up): the
+  portal holds no copy of an administrator's key, and a portal admin session
+  left open or stolen resets nobody. PhishAwareness not answering: nothing is
+  reset (503). A reset removes the employee's authenticator and recovery
+  codes and ends every sign-in of theirs. Using a recovery code, a change, a
+  reset (the administrator as the actor) and the guessing traces
+  (`sign_in_tries_used_up`, `two_step_locked`, `step_up_refused`,
+  `new_app_tries_used_up`) are written to the portal's own `portal_audit_log`
+  (no foreign keys: the record outlives the account), read-only for
+  organisation administrators as the **Activity** list (the newest 200); the
+  employee is emailed about recovery-code use, changes and a reset (no
+  links). The first start of the portal with 6c ended every running employee
+  session once (`two_step_required`), so everyone met the set-up at their next
+  sign-in instead of up to 8 hours later.
+- **New-device alerts, the Security page and "To review" (Phase 7a):** both
+  apps watch every sign-in and every signed-in request, tell the owner what
+  was noticed, and let them - and their administrators - act on it.
+  *Devices:* each browser that completes a sign-in gets a device cookie
+  (`pa_device` in PhishAwareness, `portal_device` in the portal; `pad_` + 128
+  random bits, kept as a plain SHA-256, HttpOnly, SameSite=Lax, 365 days,
+  `__Host-` in production; signing out keeps it). *At sign-in* the owner gets
+  an email for a new device, for a new network (a /24 or /48 none of their
+  completed sign-ins used in 90 days - at most one such email per account a
+  day), for a device cookie another browser was given (high risk; the cookie
+  is replaced), for a sign-in that used up its tries (at most one an hour) and
+  for every lock of their code checks. A notice the mail server refuses (or the
+  mail queue drops) does not count as told: its event loses the mark these
+  limits read, so the next such event mails again, and the log names the event
+  (review SF1). The same holds for the upkeep job's emails, sent once their
+  claim is committed: a refused delayed email is due again at the next run,
+  and a summary's entries none of their administrators got go in the next
+  one; an employee's alert no administrator could be emailed comes off the
+  record and is answered 503, so the portal's outbox tries again. The day of the upgrade is quiet: a
+  person's first device is recorded without an email when it matches a sign-in
+  of the last 90 days. *On every request with a session:* a session used from
+  another browser than the one it signed in with ends at once
+  (`different_browser`, high risk); a request from a network the session has
+  not confirmed - and none of the person's completed sign-ins used in 90 days -
+  is paused (401 `confirm_again`, not an end) until the owner types the code
+  of their authenticator app (`POST /api/v1/auth/session/confirm`; the
+  portal's employees `/api/portal/auth/session/confirm`, checked by the
+  portal; the portal's administrators `/api/portal/admin/auth/session/confirm`,
+  checked by PhishAwareness through the portal step-up, `at` "network"); the
+  paused request then goes again (both apps' pages ask once for every request
+  that waits) - except one that carries a two-step code (a step-up): the code
+  that answered the pause has used that code's time, so the page does not send
+  it again and asks for the next code (N125). Only the sign-out is not paused:
+  End, Forget and "This wasn't me" on the Security page wait for the code like
+  every other request, both apps (the user's Gate 2 answer A2 - see residual
+  (3)). Each network is confirmed on its own - the owner's code
+  elsewhere never lets another network in - and 5 wrong codes from one network
+  end the whole session (`network_code_failed`, high risk; counted on the
+  account's lock as well). *The high-risk events* - a copied device cookie, a
+  lock, another browser, wrong codes from a new network, "This wasn't me" - are
+  told at once to the person and to their administrators (the organisation's
+  other active administrators; an organisation administrator's own account
+  also to the super administrator; the super administrator's own only to
+  themselves). The portal tells its employees' administrators through
+  PhishAwareness: an outbox row per event, delivered by its upkeep job to
+  `POST /api/v1/tenants/{tid}/portal/security-alerts` (the portal service
+  token; closed kinds, the roster checked, one alert per employee and kind an
+  hour - the two country kinds per employee, kind and place - and 50 per
+  organisation a day, the country kinds 100 of their own; a "throttled"
+  answer says why, and one the day's budget stopped leaves that country
+  untold, so the portal queues it again); only the roster's refusal (`"code":
+  "not_on_roster"`) gives an alert up - any other is tried again - and a time
+  ahead of PhishAwareness's clock is told as now (review PY1). *A sign-in that stopped after the
+  password* (no code, the set-up not finished, a network pause never
+  answered) is emailed to the owner 15 minutes later unless a completed
+  sign-in followed (one such email an hour; it lists at most 10 sign-ins, then
+  how many more - and a session notes at most 10 networks it was paused on: on
+  any other it is paused all the same, unnoted - N123), and it - like every high-risk
+  event and heavy guessing - goes on the administrators' **To review** list
+  (the console's "To review" tab for organisation administrators and the super
+  administrator; the portal's Activity page), where an administrator marks it
+  reviewed with an optional note (who, when and the note are kept and
+  audited); PhishAwareness sends its administrators one summary email a day
+  when something new waits (no links). *Wrong passwords* for an existing
+  account are counted per minute in memory, off the request path (the 401
+  writes nothing - no timing difference), written by the upkeep job and shown
+  on the owner's Security page - never emailed; 20 within an hour put one
+  entry a day on the "To review" list. Unknown addresses record nothing.
+  *The Security page* (the console's Account view, every role; the portal's
+  employee page "Security"): the running sign-ins (End for the others), the
+  ones waiting for their code (End, one click), the devices of 90 days
+  (Forget - behind a dialog that names the device and says what happens: its
+  next sign-in counts as a new device, a sign-in running on it is not ended,
+  it cannot be undone; Gate 2 C3), the
+  completed sign-ins and why each ended, what was noticed and the wrong
+  passwords - the newest 100 of each. **This wasn't me** (behind a dialog that
+  says what happens) ends every sign-in of the account (`reported`), stops the
+  password (the `!reset-by-owner` marker - every sign-in still costs one
+  password hash) and emails a one-hour link to choose a new one (sent at once:
+  the answer says whether it went; one not sent is on the administrators' list
+  as `wasnt_me_mail_failed`, and the report stands - FX27), cancels the
+  unused recovery codes, forgets every device and tells the administrators;
+  the networks of the sign-ins before it count as new again (a session used
+  from one asks for the code, the next sign-in from one is told - review S1),
+  the portal administrators' portal sign-ins too: PhishAwareness's answers to
+  the portal's admin sign-in and session checks carry the account's latest
+  report (`reported_at`) and its clock (`now`), and the portal reads the
+  report by its own clock (N129); the authenticator app stays (Gate 1 Q3).
+  End, Forget and "This wasn't me" ask for no code of their own: they only
+  take access away (on a network the session has not used they wait for the
+  code like every request - see above). *The upkeep job*
+  (a thread in each app, every 5 minutes; `UPKEEP` / `PORTAL_UPKEEP`) sends
+  the delayed emails, delivers the
+  portal's outbox, writes the wrong-password counts and the daily summary, and
+  once a day deletes, in batches of 500, the sign-in records older than 90
+  days (events, devices, sessions that ended, used / revoked / expired account
+  links) - never the audit logs, the two-step tables or accounts. Every email
+  and outbox row is claimed by an UPDATE first, so two processes send it once.
+  Each step of a run stands on its own: a busy database is logged (by name, never
+  the error's text) and the next run tries again; any other database error is
+  logged by name about once a day, any other failure with its traceback, and
+  the run goes on to the next step.
+- **Trusted countries (Phase 7b):** an organisation can say from which
+  countries its people sign in - to the console, to the portal's administrator
+  pages and to the portal. *The setting* (the console's Manage -> Settings,
+  "Sign-in countries"; the organisation's administrators and the super
+  administrator; `GET` / `PUT .../manage/sign-in-countries`): Off (the
+  default), Alert or Block, 1 to 30 trusted countries, the organisation's time
+  zone (an IANA name - its days end at midnight there), and a tick for the
+  second source below. A save needs the administrator's own authenticator code
+  (a step-up, used once), is on the audit log and is emailed to the other
+  administrators; the portal follows a change within 5 minutes. It refuses
+  what would lock the organisation out or check nothing: Alert or Block with no
+  country data on the server, with no address for the saving administrator, or
+  from a network outside the countries being saved (no lock-out of the one who
+  saves - 409s with their reasons); the tick without a lookup service. *Where an
+  address is:* the network (a /24, or a /48 for IPv6) is looked up in the
+  internet registries' daily file - the NRO's combined "delegated-extended"
+  file (`https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/`), fetched
+  over HTTPS by the upkeep job once a day (`COUNTRY_DOWNLOAD`) when its SHA-256
+  file says it changed, checked against that SHA-256, parsed and checked again
+  (each registry at least 80% of the last good file's blocks; no overlapping
+  blocks) before it replaces the copy in use (`COUNTRY_DATA_DIR`; a server
+  without internet takes it, or the five registries' files, with `python -m
+  app.countries import <file or folder>`). The country is the one the block was
+  registered to - not where it is used. A private network counts as inside; an
+  address the file does not place counts as outside. With no country data the
+  check is skipped - never a lock-out - and the administrators are told (the
+  setting page; the daily summary). *Alert* lets a sign-in from outside the
+  trusted countries go on, emails the person and the administrators and puts
+  it on "To review". *Block* stops it once the password and the code were
+  right (403 `needs_approval`): no session, the code is used - a two-step
+  set-up made there is undone, a recovery code used there is spent and its
+  owner told -, the administrators are emailed and it waits on "To review". Its
+  sentence names no country: whoever typed the code learns nothing of the list
+  (N324). *Running sessions:* every request is checked as its sign-in was;
+  under Block a request from a network outside is refused - a 401
+  `outside_country` that is NOT an end: the session stands, the next request
+  from a trusted network simply works, and both apps' pages say why until one
+  does. *The day trust* (Alert and Block): a device that completed a
+  sign-in, or typed the code to go on (Phase 7a's N19), on a network inside
+  is trusted until the
+  organisation's midnight on every other network inside - the code to go on is
+  not asked there (portal employees too; not the portal's administrators). *The
+  second source (optional):* the operator may set an outside lookup service -
+  IPinfo Lite, the one provider (`COUNTRY_LOOKUP=ipinfo` and its token
+  `COUNTRY_LOOKUP_KEY`; the portal's own `PORTAL_COUNTRY_LOOKUP*`) - and an
+  organisation may tick it. Then only a network's first address (never the
+  client's own address, never who signs in) goes to `https://api.ipinfo.io/lite/`
+  over HTTPS (the token in a header, no redirects, a size cap, a 5-second
+  deadline), at most once a day per network, for networks the file calls inside
+  - and under Block also at a right password from outside, so the time a wrong
+  code takes tells nothing about the list (N325). A sign-in is outside when
+  EITHER source says so: the service can add a stop, never remove one. At a
+  sign-in, Block waits at most 2 seconds for its answer; a later answer counts
+  from the next request. A breaker (3 failures in a row: no question for 5
+  minutes), a daily cap (`COUNTRY_LOOKUP_DAILY_MAX`, 10,000) and a daily cap per
+  account (50) bound it; without its answer the file decides alone, and the
+  daily summary says how often that was. A question they kept back is asked
+  again by the session's next request once 5 minutes have passed or the day
+  has changed - a sign-in's, about the network it signed in from (FX16).
+  IPinfo's data is under CC BY-SA 4.0:
+  its credit line - "IP address data is powered by IPinfo", linked to
+  `https://ipinfo.io` - is shown wherever one of its answers is (the setting
+  page, both review lists, the console's Security panel), and in these
+  documents. *Allow
+  until:* on a sign-in Block stopped, another administrator (never the person
+  themself) may let that person in from outside until the end of a day at most
+  30 days on (the organisation's days): from the countries that were outside
+  then, from chosen countries (1 to 30), or from all countries - which needs
+  that administrator's own code; the entry is marked reviewed with an optional
+  note, the person is emailed, and an allowance wider than the entry is
+  emailed to the other administrators (and the super administrator) - all on
+  the record. Remove (asked first) ends one at once; the entries an allowance
+  is active on have a list of their own ("Allowed"). *The portal* keeps its own
+  copy of the setting (read from PhishAwareness by its upkeep job), its own
+  country data and its own lookup service, and checks its employees' sign-ins
+  and requests itself - an employee never waits for PhishAwareness; its
+  administrators' sessions are checked too (their allowances are
+  PhishAwareness's), its new events reach the administrators through
+  PhishAwareness (N12's two new kinds), and so does its daily summary. A
+  wider allowance given on the portal is told through PhishAwareness first,
+  bounded as N12 is: at most 20 an organisation in 24 hours, the same one
+  once an hour, and only from a session the organisation's portal signed in
+  (its forwarding proved at `/verify`) - nothing is kept that was not told.
+  *Switches:* `SIGN_IN_COUNTRIES=off` (backend) and `PORTAL_SIGN_IN_COUNTRIES=off`
+  (portal) make every organisation Off on that install - the emergency switch
+  (any value but on or off is taken as on - the safe side; the start's log and
+  the setting page say so: FX19);
+  each is its own app's: with the backend's alone off, the portal still checks
+  its sessions, and what it refuses is still put on record here (FX21);
+  `DEV_LOOPBACK_COUNTRY` / `PORTAL_DEV_LOOPBACK_COUNTRY` give a loopback address
+  a country for a test on one machine (development only - refused in
+  production). The super administrator is never checked (no organisation), and
+  neither are service tokens (`pa_svc_`): the check is about people's sign-ins.
+- **Portal sessions (Phase 6a-2):** the portal has the same server-side sessions
+  (`portal/app/sessions.py`): employees and administrators each get an httpOnly
+  session cookie and a session-bound CSRF cookie (`portal_*` / `portal_admin_*`,
+  SameSite=Strict, `__Host-` + Secure in production); 30 minutes idle, 8 hours at
+  most, the newest sign-in wins (the old browser is told when / from which
+  browser / network), a "Still there?" prompt two minutes before the idle end;
+  lesson heartbeats do not count as activity. Two minutes before the 8-hour
+  end the prompt only tells ("Your sign-in ends at HH:MM", "Keep working"
+  first): that end is a security limit nothing extends - WCAG 2.2.1's
+  exception for limits over 20 hours does not apply, its "essential"
+  exception does (a session must end), and the user is warned ahead and
+  loses nothing by staying on the page to save their work. A completed reset or confirmation
+  link, and the sync seeing someone leave, end that employee's sessions. Each
+  tab names the account it shows; a request for another account - a sign-out
+  included - is refused (409) before anything happens. The page signs out only
+  on the server's yes (otherwise it stays signed in and says so); a sign-out
+  posted by another site (no cookie, no CSRF header) changes nothing; after
+  saying why a sign-in ended, the page forgets it (`?ended=1` - a newer
+  sign-in in another tab is left alone). An administrator's portal session
+  keeps which PhishAwareness it came from: its token goes nowhere else (a
+  changed address in Settings ends the session), changing the PhishAwareness
+  connection in Settings - its URL, organisation or service token - needs
+  the administrator's own code, which the PhishAwareness the session came
+  from checks (`at: "connection"`; a session left open or stolen cannot
+  point admin sign-in at a server of its own; an organisation administrator
+  can set only their own organisation as the tenant - P14), the answer must be about
+  that same account, a check that got no answer is not repeated for 15 s
+  (the 5-minute rule still runs), and the request's database connection is
+  released while PhishAwareness answers (3 s at most). No token is ever kept
+  in the browser.
 - **AuthZ:** role dependencies (`require_roles`) + per-tenant enforcement +
   department scoping. Destructive actions (delete campaign, delete user) are
   admin-only.
@@ -126,9 +501,16 @@ endpoints actively reject credential-shaped fields.
   production** on both services.
 
 **Auth / sessions**
-- JWT decode now **requires an `exp` claim** (and still pins the algorithm), so a
-  token with no/stale expiry - or one forged under a different alg/key - is
-  rejected. Both services.
+- **No JWTs any more:** the console moved to server-side sessions in Phase 6a-1,
+  the portal in Phase 6a-2; an old token - even one correctly signed - opens
+  nothing, and PyJWT is no longer a dependency.
+- **Two-step sign-in for every console account and for the portal's
+  administrators** (Phase 6b; §3): an authenticator app's code after the
+  password, recovery codes, replay protection, a lock on repeated wrong
+  codes, and a step-up code before a reset or a change of one's own -
+  **and for every portal employee** (Phase 6c; §3), including the
+  employee's own page, an organisation administrator's reset behind the
+  administrator's own code, and the portal's Activity list.
 - The portal now has a **production secret fail-fast** (mirrors the backend):
   it refuses to start under `PORTAL_ENV=production` on the dev secret.
 - Added a **per-IP rate limiter on the portal auth endpoints** (register / login
@@ -195,8 +577,214 @@ endpoints actively reject credential-shaped fields.
   skips) TLS against its own GoPhish server independently, so one tenant's
   self-signed cert can't force every other tenant sharing this deployment to
   also disable verification.
-- **Stateless JWTs** cannot be revoked before expiry; the TTL is short. Add a
-  denylist/rotation if instant revocation becomes a requirement.
+- **Two-step sign-in - what remains.** (1) Until an account has set it up,
+  its password alone can set it up - inherent in enrolling at the first
+  sign-in; the Users table shows who has not yet, and invitation links expire.
+  (2) The first step tells whether the password was right (it goes on to the
+  code); what that is worth is limited by the second step - five tries per
+  sign-in, a pause after ten wrong codes in a quarter of an hour or thirty
+  in a day, each following pause longer - and by the sign-in rate limit.
+  Someone who holds a password can still try up to 29 codes a day without a
+  pause: about 1 chance in 11,500 a day (3 codes in a million are valid at
+  any moment). Since Phase 7a this is no longer silent: the owner is
+  emailed when a sign-in uses up its tries (at most one an hour), at every
+  lock, and 15 minutes after a sign-in that stopped after the password, and
+  their administrators find each of these on the "To review" list.
+  (3) Recovery codes are kept as plain SHA-256 hashes: 80 random bits each
+  are not guessable, and without a pepper a key rotation locks nobody out.
+  (4) A one-time code can be relayed by a live look-alike page; sign-in that
+  resists that (passkeys) is out of scope - the product's training covers
+  the look-alike page itself. (5) Portal *employees* (Phase 6c) share (1)-(4):
+  until an employee has set it up, the password alone sets it up (the
+  admin's Employees list shows who has not yet); the same 29 codes a day; the
+  same unpeppered recovery-code hashes; the same relayed code. An
+  organisation administrator's reset needs PhishAwareness to answer - while it
+  does not, nobody can be reset (it fails closed). The Activity list shows the
+  newest 200 entries; older ones stay in the database (no search or export
+  yet). (6) A browser without Fetch Metadata
+  (Safari before 16.4) does not say that a form came from another site, so
+  another site can still start a sign-in there for an account of its own
+  that has no authenticator. A console page already in its own sign-in
+  refuses to go on with it, but a console opened or reloaded afterwards takes
+  it up and shows "Signing in as" with that account's address - whoever sets
+  it up without reading the address works in the other account (re-review
+  RR4; accepted with G52: such browsers are rare, and the address is shown).
+  The portal's employee sign-in takes an unfinished sign-in up after a
+  reload in the same way and shares this. (7) Changing the portal's
+  PhishAwareness connection in Settings needs the administrator's own code,
+  checked by the PhishAwareness the session came from (P10): while that
+  PhishAwareness does not answer - it moved, or is down - Settings cannot
+  change the connection (503), and the server operator changes it (the
+  portal database's `settings` row; an empty value falls back to
+  `PA_BASE_URL` / `PA_TENANT_ID` / `PA_SERVICE_TOKEN`). An organisation
+  administrator can set only their own organisation's tenant ID (P14 - another
+  one, or none, would hand the portal to another organisation and sign theirs
+  out); a super administrator may set any, and setting another organisation's
+  signs the old one's administrators out until it is set back.
+- **New-device alerts - what remains (Phase 7a).** (1) After "This wasn't
+  me", whoever holds both the authenticator app's key and the mailbox can
+  still get back in until the app is replaced or an administrator resets
+  two-step sign-in - accepted: resetting the app automatically would let the
+  mailbox alone take the account (Gate 1 Q3); the notice and the
+  administrators' email say to replace the app if its key may be known.
+  (2) An owner without their phone needs an administrator's reset of two-step
+  sign-in after "This wasn't me" (the super administrator: the server's
+  `app.admin_recovery --reset-two-step`). (3) Anyone with a live session can
+  press "This wasn't me", End or Forget - from a network the session has not
+  used, only after the owner's code, as every request there - accepted: they
+  only take access away, and the administrators are told. The cost of the
+  code there (review R5, accepted by the user at Gate 2): an owner without
+  the phone, on a network the session has not used, cannot press them - they
+  sign out and sign in again with a recovery code, or ask an administrator,
+  who can reset their two-step sign-in (the console's Manage -> Users; the
+  portal's employee page), which signs them out everywhere. (4) The browser and its system are
+  what the browser says (its User-Agent): a copied session cookie used with
+  the same browser string is not caught by the browser check - the network
+  check still asks for the code from a network the session has not used.
+  (5) The super administrator's own high-risk events are told only to them
+  (there is one). (6) A portal administrator's session ended by the portal -
+  for another browser or for 5 wrong codes on a new network - tells nobody
+  when PhishAwareness cannot be reached at that moment, or the portal cannot
+  read the administrator's PhishAwareness token (another
+  `PORTAL_ENCRYPTION_KEY`) or has none or no address for it (the portal's
+  outbox carries employees' events only); the session here ends anyway, and
+  the portal's log says nobody was told, and why (FX30). (7) The
+  portal's daily summary goes through PhishAwareness (the portal does not
+  know its administrators): while PhishAwareness cannot be told, or emails
+  none of them, its "To review" entries wait on the Activity page and are
+  counted in the next day's summary - which says how many, never which.
+  (8) One `portal_device` cookie serves both portal sign-ins:
+  when PhishAwareness answers an administrator with a fresh device value (its
+  copied-cookie case), an employee signing in on that browser then looks like
+  a new device (one email). (9) A 429 `locked` from PhishAwareness counts no
+  wrong code against the administrator's network (the portal cannot tell the
+  locking code from a check while locked). (10) The portal's alert delivery
+  logs its repeating failures (PhishAwareness away or refusing an alert, no
+  service token or one it cannot read - another `PORTAL_ENCRYPTION_KEY` -, a
+  busy database) about once a day - counted per process, in memory; so does
+  each app's upkeep for a step that fails for anything but a busy database
+  (the rest of the run goes on). Each kind of failure is counted on its own
+  (PhishAwareness's by its kind and status; the database's by SQLite's error
+  name), so a new one is logged at once; in both apps a database error is
+  "busy" only when the database says so (SQLite: SQLITE_BUSY, SQLITE_LOCKED;
+  Postgres, for the backend: SQLSTATE class 40 or 55P03) - any other (a
+  read-only database or transaction, a full disk, a broken constraint, a
+  statement over its time limit, a lost connection - any error the database
+  names) is logged by that name (`DiskFull 53100`), never with its text
+  (the SQL and its parameters); a driver error the database did not name (a
+  value the driver cannot bind - a bug in the app's own code) is logged with
+  its traceback, the bound values hidden. The backend logs a sign-in forwarded by
+  a portal whose token it cannot prove (the organisation named and why);
+  such a sign-in names no network - not on its session, its wrong password
+  (nor heavy guessing), its wrong code, a lock or the administrators' alerts
+  (the caller is the portal server). (11) Wrong
+  passwords are held
+  in memory until the next upkeep run: a process that stops loses up to five
+  minutes of counts; for an existing employee account the note costs a
+  dictionary entry (the SQL is the same as for an unknown address - a test
+  watches it). (12) Someone who leaves the code-to-go-on dialog open is signed
+  out on the server when the idle half hour runs out, and learns it only when
+  they type the code. (13) The code dialog has no Cancel: without the phone,
+  the way out is to sign out and sign in again with a recovery code (the
+  confirm step takes only the app's code). (14) The Security page and the
+  "To review" list show the newest 100 entries of each kind of the last 90
+  days - no search or export; older rows are deleted by the cleanup. (15) In
+  the portal's employee Security page a refused End or Forget is announced in
+  the page's alert line while the focus stays on its button (the portal's
+  live regions take no focus); the console moves the focus to the refusal.
+  (16) Behind a reverse proxy, the apps must trust its forwarded address
+  (uvicorn `FORWARDED_ALLOW_IPS`) - otherwise every request comes from the
+  proxy's network and the network checks see nothing new. A request with no
+  usable address at all (none, or not an IP address) has nothing to compare:
+  it goes on as from a known network, and each process logs that once (N34).
+  (17) The upkeep
+  job sends its emails in its own thread and an employee's alert is mailed
+  before PhishAwareness answers the portal: a mail server that does not
+  answer makes them wait its timeouts (20 s per step). A delayed email it
+  refuses (or none set up) is tried again as long after as its events have
+  waited since they came due - at least 5 minutes, at most an hour; once an
+  event is a day old a refused send gives it up (N131): never sent, not
+  counted as told, one error line names it - a sign-in that stopped after the
+  right password stays on the administrators' review list, a session paused on
+  a new network is then on record only. A
+  summary's entries another administrator got are not sent again to the one
+  whose mail was refused (the log names them; the entries stay on the list).
+  (18) The portal sets aside its administrator's sign-ins made before their
+  "This wasn't me" by PhishAwareness's report time, moved into the portal's
+  clock: a portal sign-in completed in the very moment of the report (its
+  PhishAwareness session started before it, the portal's record written
+  after) counts as after it; an answer whose report time cannot be read
+  sets nothing aside (the log says so once) - an older PhishAwareness that
+  sends none, neither.
+- **Trusted countries - what remains (Phase 7b).** (1) The registries' file
+  says where a block was REGISTERED, not where it is used: clouds,
+  multinationals, satellite and relay services and a phone roaming through its
+  home network put people somewhere else - some honest sign-ins are flagged,
+  and a phone abroad may look inside. Hence Alert first, Block by choice, and
+  "Allow until". (2) A VPN or proxy that leaves the internet inside a trusted
+  country passes - neither source can tell. (3) A block re-assigned to another
+  country is wrong until the next good file; a broken or compromised registry
+  site could mislabel blocks until noticed (false alerts and stops - never
+  lost data). IPv6 blocks smaller than a /48 (exchange points' /64s) count as
+  unknown - outside - unless the /48's first /64 is held (N219); Teredo / 6to4
+  addresses and the registries' EU / AP region codes count outside or unknown.
+  (4) The cost of the day trust: whoever steals a session's cookies AND its
+  device cookie passes the code to go on from any network inside until the
+  organisation's midnight - an organisation that wants the code on every new
+  network keeps Off. A portal administrator has no day trust: their devices
+  are PhishAwareness's (N364), so they are asked on each new network inside,
+  as in 7a. (5) The check is only as good as the client's address: behind a
+  reverse proxy set `FORWARDED_ALLOW_IPS` to the proxy's address - NEVER `*`,
+  which lets any client choose its own address with X-Forwarded-For (a
+  private one counts as inside): Block and the network checks would then check
+  nothing, and the setting page could not see it. A request with no usable
+  address is not checked (the log says so once); the setting page shows "Your
+  address now". (6) The super administrator is never checked (no
+  organisation) and there is one per install: if every administrator of an
+  organisation is abroad under Block, the super administrator, Remove /
+  "Allow until", `SIGN_IN_COUNTRIES=off` or `app.admin_recovery` is the way
+  back. A save cannot lock out the administrator who saves it. (7) An
+  administrator with their password and their phone can switch the check off,
+  or allow one account from all countries for up to 30 days - the other
+  administrators are told, and it is on the record. (8) The portal's service
+  token is the trust anchor for what the portal forwards: a stolen one can
+  forward an inside address for an administrator's sign-in (as in 7a).
+  Service tokens themselves (`pa_svc_`) are never checked by country - the
+  check is about people's sign-ins (the early review's Q1). (9) The lookup
+  service, where an organisation ticks it: IPinfo (a US company) learns the
+  networks its users sign in from and the server's own address - personal
+  data, processed in the United States (its terms:
+  `https://ipinfo.io/terms-of-service`; its data-processing agreement, which
+  every IPinfo account accepts: `https://ipinfo.io/data-processing-agreement`;
+  its privacy policy: `https://ipinfo.io/privacy-policy`). The operator
+  checks their own data-protection duties before setting it up; unticking it,
+  or unsetting
+  `COUNTRY_LOOKUP` / its key, stops it at once - the registries' file alone is
+  a complete check. (10) A wrong or compromised provider can only add stops:
+  false alerts and blocks until an administrator allows the person or unticks
+  it (if it calls everyone outside under Block: the super administrator
+  unticks it, or the operator unsets the key or sets `SIGN_IN_COUNTRIES=off`).
+  A provider that is down, slow or over its limit leaves the file to decide
+  alone - and so does whoever uses up the daily cap; the daily summary says how
+  often. A leaked token lets others use up its limit. (11) Block's 2-second
+  wait at a sign-in: an answer that comes later lets that sign-in in by the
+  file (it has replaced the owner's earlier session); a late "outside" stops
+  it from its next request - a day-trusted device may make a few requests
+  from such a network first. A late answer that meets a busy database is
+  tried twice more, 2 seconds apart (FX23); still busy, it is logged with the
+  session, and nobody is told of it. The service's name lookup (DNS) has no timeout of
+  its own: a slow resolver can hold one of its 4 workers past the 5-second
+  deadline (the sign-in itself waits 2 seconds at most). (12) A portal with no
+  lookup service of its own checks by the file alone (N209, N370): there, a
+  late "outside" that PhishAwareness's own service gives for an
+  administrator's sign-in is emailed but not followed by the portal's refusal.
+  (13) The 90-day cleanup keeps an entry while an allowance on it is active
+  (N336) - at most 30 days longer. An allowance's end is the organisation's
+  midnight; the review lists show it in the viewer's own time.
+- **Sessions are server-side and revocable in both apps** (sign-out, a newer
+  sign-in, a password / role / account change, a new `SECRET_KEY` /
+  `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
+  organisation, and - for administrators - PhishAwareness ending its session).
 
 ## 6. Production deployment checklist
 
@@ -218,12 +806,28 @@ endpoints actively reject credential-shaped fields.
 - [ ] Terminate **TLS** at a reverse proxy and cap request **body size** there
       too (belt-and-braces with `MAX_UPLOAD_MB`).
 - [ ] Run behind an **egress allowlist** for the integration hosts (see §5).
+- [ ] Keep the **upkeep jobs** on (`UPKEEP`, `PORTAL_UPKEEP` - on unless 0 /
+      false / no; off only in the tests): without them no delayed email, no
+      portal alert reaches the administrators, no wrong password is written,
+      no daily summary is sent and nothing older than 90 days is deleted.
+- [ ] Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy's
+      address for both apps, so the sign-in watch sees the client's network -
+      never `*` (any client could then choose its address: the network and
+      country checks would check nothing).
+- [ ] Trusted countries (Phase 7b): outbound HTTPS from both apps to
+      `ftp.ripe.net` for the daily country file (or a drop-in with `python -m
+      app.countries import`), its folder (`COUNTRY_DATA_DIR`,
+      `PORTAL_COUNTRY_DATA_DIR`) on persistent storage; with a lookup service,
+      HTTPS to `api.ipinfo.io` and its token kept like the other secrets - and
+      the data-protection check first (§5).
+- [ ] A working **mail** setup for both apps: the alerts, the "This wasn't
+      me" reset link and the daily summary are emails.
 - [ ] Use a managed database (Postgres) and back it up; keep the audit log.
 
 ## 7. Testing & dependency audit
 
 - **119 automated tests pass** (93 backend + 26 portal), including a dedicated
-  security regression suite: response headers, JWT expiry/alg/key enforcement,
+  security regression suite: response headers, old-token refusal,
   CSV formula-injection escaping, the HTML sanitizer, cross-tenant event
   rejection, outbound-URL scheme validation, secret encryption/backfill,
   session-cookie + CSRF behaviour, and the portal service token.

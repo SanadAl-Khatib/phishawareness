@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getSettings, updateSettings, recompute } from "../api.js";
 import { useLatest } from "../hooks.js";
+import SignInCountries from "./SignInCountries.jsx";
 
 const MODES = [
   { key: "average", label: "Average",
@@ -68,8 +69,14 @@ export default function ManageSettings({ tenantId, role }) {
     finally { setRecomputing(false); }
   }
 
-  if (err && !cfg) return <div className="center-msg">Couldn't load settings: {err}</div>;
-  if (!cfg) return <div className="center-msg"><span className="spinner" />Loading...</div>;
+  // the sign-in countries (Phase 7b): administrators only, whatever the scoring model's load does
+  const countries = isAdmin && <SignInCountries key={tenantId} tenantId={tenantId} />;
+  if (err && !cfg) {
+    return <div className="fade-in int-wrap"><div className="center-msg">Couldn't load settings: {err}</div>{countries}</div>;
+  }
+  if (!cfg) {
+    return <div className="fade-in int-wrap"><div className="center-msg"><span className="spinner" />Loading...</div>{countries}</div>;
+  }
 
   return (
     <div className="fade-in int-wrap">
@@ -142,6 +149,7 @@ export default function ManageSettings({ tenantId, role }) {
           )}
         </div>
       </div>
+      {countries}
     </div>
   );
 }

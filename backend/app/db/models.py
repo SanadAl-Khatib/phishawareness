@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
+    Date,
     Enum,
     Float,
     ForeignKey,
@@ -27,7 +29,9 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
+from sqlalchemy import false as sa_false
 from sqlalchemy import true as sa_true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -103,6 +107,17 @@ class LinkPurpose(str, enum.Enum):
 class SetupPurpose(str, enum.Enum):
     first_run = "first_run"  # no super admin yet: a new code at every start
     recovery = "recovery"    # app.admin_recovery: a replacement super admin (1 h)
+
+
+class SessionApp(str, enum.Enum):
+    console = "console"            # the operator console
+    portal_admin = "portal_admin"  # an administrator signed in to the portal
+
+
+class SessionStage(str, enum.Enum):
+    pending = "pending"  # password right, the second step (2FA code) still to come
+    enrol = "enrol"      # password right, 2FA still to be set up - no data access
+    active = "active"    # signed in
 
 
 # --- tenancy -------------------------------------------------------------
@@ -463,12 +478,341 @@ class SetupCode(Base):
                                                  server_default="0")
 
 
+# a person's one live session per app: stage active and not revoked
+ACTIVE_SESSION = "stage = 'active' AND revoked_at IS NULL"
+
+
+class AuthSession(Base):
+    """A server-side sign-in (audit H1; decision "Sessions"). The raw token
+    exists only in the browser's cookie; the row keeps HMAC-SHA256(SECRET_KEY,
+    token), so a copy of the database cannot sign anyone in and a new
+    SECRET_KEY ends every session (app/accounts/sessions.py). The partial
+    unique index allows each person at most ONE active, unrevoked session per
+    app: the database itself enforces "the newest sign-in wins"."""
+    __tablename__ = "auth_sessions"
+    __table_args__ = (
+        Index("uq_auth_sessions_token_hash", "token_hash", unique=True),
+        Index("ix_auth_sessions_user_app", "user_id", "app"),
+        Index("uq_auth_sessions_one_active", "user_id", "app", unique=True,
+              sqlite_where=text(ACTIVE_SESSION), postgresql_where=text(ACTIVE_SESSION)),
+    )
+    # the session's id names it in audit rows and on screens - never a credential
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    app: Mapped[SessionApp] = mapped_column(
+        Enum(SessionApp, native_enum=False, length=20), nullable=False)
+    # fail-safe default: a code path that forgets the stage gives no access
+    stage: Mapped[SessionStage] = mapped_column(
+        Enum(SessionStage, native_enum=False, length=20), nullable=False,
+        default=SessionStage.pending)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    last_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)  # absolute end
+    # where it was signed in from (shown to the owner; Phase 7's alerts)
+    ip: Mapped[str | None] = mapped_column(String(45))
+    ua: Mapped[str | None] = mapped_column(String(300))
+    ua_family: Mapped[str | None] = mapped_column(String(60))
+    ip_prefix: Mapped[str | None] = mapped_column(String(50))
+    mfa_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                              server_default="0")
+    revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    revoked_reason: Mapped[str | None] = mapped_column(String(30))
+    replaced_by: Mapped[str | None] = mapped_column(String(36))   # the session that won
+
+
+class ServiceToken(Base):
+    """What a script signs in with (Phase 6a-1; Gate 1 Q4) - never a person's
+    session. One organisation, named scopes, a fixed expiry. The raw token
+    ("pa_svc_" + 256 random bits) is shown once; the database keeps its
+    SHA-256, so a copy of the database opens nothing (and a new SECRET_KEY
+    does not stop the organisation's scripts). app/accounts/service_tokens.py"""
+    __tablename__ = "service_tokens"
+    __table_args__ = (
+        Index("uq_service_tokens_token_hash", "token_hash", unique=True),
+        Index("ix_service_tokens_tenant_id", "tenant_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    scopes: Mapped[list] = mapped_column(JSON, nullable=False)
+    created_by: Mapped[str | None] = mapped_column(String(200))    # actor, like AuditLog.actor
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    expires_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    revoked_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+class UserTotp(Base):
+    """A person's authenticator app (Phase 6b; decision "2FA": required for
+    every account). `secret` is what the app and the server share - stored
+    encrypted, and re-keyed with the other secrets (app/crypto.py walks the
+    models) - and counts only once `confirmed_at` is set: until the person has
+    typed a code made from it, a secret waits in `pending_secret`, for the one
+    sign-in it was shown to (`pending_session_id`).
+    `last_used_step` makes every code single-use; the failure fields lock code
+    checking for a while after too many wrong codes. app/accounts/mfa.py"""
+    __tablename__ = "user_totp"
+    __table_args__ = (
+        Index("uq_user_totp_user_id", "user_id", unique=True),
+    )
+    # an `id` of its own: the key rotation reads and writes secrets by id
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    secret: Mapped[str | None] = mapped_column(EncryptedSecret)
+    confirmed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    last_used_step: Mapped[int | None] = mapped_column(BigInteger)
+    pending_secret: Mapped[str | None] = mapped_column(EncryptedSecret)
+    # the one sign-in that was shown the waiting secret - only it may confirm it
+    # (no foreign key: sessions are deleted after a while, like audit rows' ids)
+    pending_session_id: Mapped[str | None] = mapped_column(String(36))
+    # since when it waits, and the wrong codes it took: it waits a while and
+    # takes a few (review S2)
+    pending_since: Mapped[datetime | None] = mapped_column(TZDateTime())
+    pending_misses: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                                server_default="0")
+    failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                              server_default="0")
+    failed_since: Mapped[datetime | None] = mapped_column(TZDateTime())
+    # the same count over a day: for a guesser who stays under the quick one (review S1)
+    failed_day_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                                  server_default="0")
+    failed_day_since: Mapped[datetime | None] = mapped_column(TZDateTime())
+    # the END of the last lock - kept once it is over: a lock that follows it
+    # within a day lasts longer (`lock_level`: how many have followed each other)
+    locked_until: Mapped[datetime | None] = mapped_column(TZDateTime())
+    lock_level: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                            server_default="0")
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+
+
+class RecoveryCode(Base):
+    """One of a person's ten recovery codes (Phase 6b; decision "2FA"): what
+    signs them in once when the authenticator app is not at hand. The raw
+    code is shown once; the row keeps its SHA-256 - without SECRET_KEY, so a
+    key rotation locks no one out (80 random bits need no pepper).
+    app/accounts/mfa.py"""
+    __tablename__ = "recovery_codes"
+    __table_args__ = (
+        Index("uq_recovery_codes_user_code", "user_id", "code_hash", unique=True),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    used_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+# --- new-device alerts (Phase 7a) -----------------------------------------
+class Device(Base):
+    """A browser a person completed a sign-in from (Phase 7a, N1/N2): one row
+    per person, app and device cookie - the same browser may be another
+    person's device too (a shared computer). The raw cookie exists only in
+    the browser; the row keeps its SHA-256 (app/accounts/devices.py).
+    `ua_family`: the browser it was first seen as; `ip_prefix` and
+    `last_seen_at`: its latest completed sign-in."""
+    __tablename__ = "devices"
+    __table_args__ = (
+        Index("uq_devices_user_app_cookie", "user_id", "app", "cookie_hash", unique=True),
+        Index("ix_devices_last_seen_at", "last_seen_at"),        # the 90-day cleanup
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    app: Mapped[SessionApp] = mapped_column(
+        Enum(SessionApp, native_enum=False, length=20), nullable=False)
+    cookie_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    ua_family: Mapped[str | None] = mapped_column(String(60))
+    ip_prefix: Mapped[str | None] = mapped_column(String(50))
+    first_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    last_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    # a right code on a network inside a trusted country: trusted until the end of that day (Phase 7b, N188)
+    trusted_until: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+class SignInEventKind(str, enum.Enum):
+    """What the sign-in watch noticed (app/accounts/sign_in_watch.py)."""
+    new_device = "new_device"          # a completed sign-in from a browser not seen before
+    new_network = "new_network"        # ... from a known one, on a network not used for 90 days
+    copied_device = "copied_device"    # ... with a device cookie another browser was given
+    tries_used_up = "tries_used_up"    # the password was right, then too many wrong codes
+    code_lock = "code_lock"            # wrong codes locked the account's code checks
+    different_browser = "different_browser"   # a session was used from another browser - ended
+    network_code_failed = "network_code_failed"   # ... wrong codes from a network it had not used - ended
+    wasnt_me = "wasnt_me"              # the person said a sign-in wasn't them (the Security page)
+    device_forgotten = "device_forgotten"   # the person forgot one of their devices (the Security page)
+    unfinished = "unfinished"          # the password was right - the second step may never come (N7)
+    bad_code = "bad_code"              # the portal's one-call sign-in: the password right, the code wrong
+    network_paused = "network_paused"  # a session was asked for the code on a new network (N19)
+    wrong_password = "wrong_password"  # wrong passwords for the account in one minute - `count` (Q5)
+    heavy_guessing = "heavy_guessing"  # wrong_passwords.HEAVY of them within an hour (Q5) - listed
+    wasnt_me_mail_failed = "wasnt_me_mail_failed"   # "This wasn't me": its reset link not sent - listed
+    outside_country = "outside_country"   # signed in from outside the trusted countries (Phase 7b, N189)
+    blocked_country = "blocked_country"   # ... and stopped there: Block (N190)
+
+
+# the job's queue of emails still to send, and the administrators' "To review" list
+EVENT_DUE = "notified_at IS NULL AND notify_after IS NOT NULL"
+EVENT_TO_REVIEW = "listed_at IS NOT NULL AND reviewed_at IS NULL"
+EVENT_LISTED = "listed_at IS NOT NULL"      # ... open or reviewed, newest first (review DB5)
+
+
+class SignInEvent(Base):
+    """Something about a person's sign-ins worth telling them or their
+    administrators (Phase 7a, N7/N8/N14/N20): where it came from, when the
+    email about it is due (`notify_after`) and was sent (`notified_at` - the
+    throttles read these), when it went into the administrators' daily
+    summary, and when it was put on their "To review" list and reviewed - by
+    whom, with a note. `session_id` names the sign-in with no foreign key:
+    sessions are deleted after 90 days (like AuditLog's)."""
+    __tablename__ = "sign_in_events"
+    __table_args__ = (
+        Index("ix_sign_in_events_user_kind", "user_id", "kind", "created_at"),   # throttles, Security page
+        Index("ix_sign_in_events_created_at", "created_at"),                      # the 90-day cleanup
+        Index("ix_sign_in_events_due", "notify_after",
+              sqlite_where=text(EVENT_DUE), postgresql_where=text(EVENT_DUE)),
+        Index("ix_sign_in_events_to_review", "listed_at",
+              sqlite_where=text(EVENT_TO_REVIEW), postgresql_where=text(EVENT_TO_REVIEW)),
+        Index("ix_sign_in_events_listed", "created_at",                         # the list, either state
+              sqlite_where=text(EVENT_LISTED), postgresql_where=text(EVENT_LISTED)),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    app: Mapped[SessionApp] = mapped_column(
+        Enum(SessionApp, native_enum=False, length=20), nullable=False)
+    kind: Mapped[SignInEventKind] = mapped_column(
+        Enum(SignInEventKind, native_enum=False, length=30), nullable=False)
+    session_id: Mapped[str | None] = mapped_column(String(36))
+    ua_family: Mapped[str | None] = mapped_column(String(60))
+    ip_prefix: Mapped[str | None] = mapped_column(String(50))
+    count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    detail: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    notify_after: Mapped[datetime | None] = mapped_column(TZDateTime())
+    notified_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    summarised_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    listed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    reviewed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    reviewed_by: Mapped[str | None] = mapped_column(String(200))     # actor, like AuditLog.actor
+    review_note: Mapped[str | None] = mapped_column(String(500))
+
+
+class SessionNetwork(Base):
+    """A network (/24, /48 - sessions.ip_prefix) a running session was asked
+    about or confirmed on with a code (Phase 7a, N19), and the wrong codes
+    typed from it. Deleted with its session."""
+    __tablename__ = "session_networks"
+    __table_args__ = (
+        Index("uq_session_networks_session_prefix", "session_id", "ip_prefix", unique=True),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("auth_sessions.id", ondelete="CASCADE"), nullable=False)
+    ip_prefix: Mapped[str] = mapped_column(String(50), nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    confirmed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    misses: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
+# --- trusted countries (Phase 7b) ------------------------------------------
+class CountryMode(str, enum.Enum):
+    off = "off"
+    alert = "alert"      # a sign-in from outside completes, and is told (N189)
+    block = "block"      # ... waits for an administrator's "Allow until" (N190)
+
+
+class AllowanceScope(str, enum.Enum):
+    listed = "listed"    # the countries listed with it (N212: "these countries only" or "chosen countries")
+    any = "any"          # all countries
+
+
+class SignInCountries(Base):
+    """An organisation's trusted countries (Phase 7b, N185/N209): no row =
+    Off. `countries`: ISO 3166-1 alpha-2 codes; `time_zone`: an IANA name
+    (the end of the day for N188); `second_source`: also ask the lookup
+    service (N201). Who saved it last, and when."""
+    __tablename__ = "sign_in_countries"
+    tenant_id: Mapped[str] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    mode: Mapped[CountryMode] = mapped_column(
+        Enum(CountryMode, native_enum=False, length=10), nullable=False)
+    countries: Mapped[list] = mapped_column(JSON, nullable=False)
+    time_zone: Mapped[str | None] = mapped_column(String(64))
+    second_source: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False,
+                                                server_default=sa_false())
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    updated_by: Mapped[str | None] = mapped_column(String(200))     # actor, like AuditLog.actor
+
+
+SIGN_IN_ALLOWANCE_ACTIVE = "removed_at IS NULL"
+
+
+class SignInAllowance(Base):
+    """"Allow until <date>" (Phase 7b, N191/N212): a person may sign in from
+    outside the trusted countries - the `countries` listed, or any - until
+    `until`, unless removed first. `event_id`: the "To review" entry it was
+    given on - the 90-day cleanup of events keeps it while the allowance is
+    active (its Remove is there, N214), and may delete it after (SET NULL)."""
+    __tablename__ = "sign_in_allowances"
+    __table_args__ = (
+        Index("ix_sign_in_allowances_active", "user_id", "until",                # a person's active ones
+              sqlite_where=text(SIGN_IN_ALLOWANCE_ACTIVE), postgresql_where=text(SIGN_IN_ALLOWANCE_ACTIVE)),
+        Index("ix_sign_in_allowances_event_id", "event_id"),                    # the entry's own, SET NULL
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    scope: Mapped[AllowanceScope] = mapped_column(
+        Enum(AllowanceScope, native_enum=False, length=10), nullable=False)
+    countries: Mapped[list | None] = mapped_column(JSON)
+    until: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+    granted_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+    removed_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    removed_by: Mapped[str | None] = mapped_column(String(200))
+    event_id: Mapped[str | None] = mapped_column(ForeignKey("sign_in_events.id", ondelete="SET NULL"))
+
+
+class NetworkCountry(Base):
+    """What the lookup service answered for a network (/24, /48), remembered
+    for a day (Phase 7b, N204): `country` NULL = it had none."""
+    __tablename__ = "network_countries"
+    __table_args__ = (
+        Index("ix_network_countries_answered_at", "answered_at"),             # the 7-day cleanup
+    )
+    network: Mapped[str] = mapped_column(String(50), primary_key=True)
+    country: Mapped[str | None] = mapped_column(String(2))
+    flag: Mapped[str | None] = mapped_column(String(20))
+    answered_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
+
+
+class CountryLookupDay(Base):
+    """One day (UTC) of the lookup service (Phase 7b, N208, step 3b): how
+    many questions were sent, and how many could not be asked. The daily cap
+    reads it; so will the daily summary. Rows go after 90 days."""
+    __tablename__ = "country_lookup_days"
+    day: Mapped[date] = mapped_column(Date(), primary_key=True)
+    asked: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    not_asked: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+
+
 # --- audit log (guardrail) ----------------------------------------------
 AUDIT_TENANT_FK = "fk_audit_log_tenant_id_tenants"
 
 
 class AuditLog(Base):
     __tablename__ = "audit_log"
+    __table_args__ = (
+        # an organisation's rows of one action since a time - N12's alert
+        # throttle (review DB2): never the organisation's whole log
+        Index("ix_audit_log_tenant_action_created", "tenant_id", "action", "created_at"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     # NULL for install-wide actions; otherwise a real tenant (audit L6). No
     # ON DELETE rule: a tenant's audit history must not silently vanish.
@@ -478,3 +822,10 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(200), nullable=False)
     detail: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=_now)
+    # which sign-in wrote the row (Phase 6a-1). No foreign key on session_id:
+    # old sessions can be deleted (90-day retention) without touching history.
+    # Indexed (Phase 7a): the super administrator's visit note looks rows up by
+    # session (oversight._noted_before - once per sign-in, organisation and process).
+    session_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    ip: Mapped[str | None] = mapped_column(String(45))
+    user_agent: Mapped[str | None] = mapped_column(String(300))

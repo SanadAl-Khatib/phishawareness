@@ -3,7 +3,7 @@ End-to-end portal flow tests against a fake PhishAwareness:
 register -> onboarding -> Moderate floor pushed; failure -> remediation;
 new policy -> remediation + ack; stuck elevated -> in-person flag + ticket.
 """
-from app.tests.accounts import PASSWORD, employee
+from app.tests.accounts import PASSWORD, admin_sign_in, employee, sign_in
 from app.tests.conftest import (
     auth,
     complete_assignment,
@@ -21,10 +21,7 @@ def _onboarding_assignment(client, tok):
 
 
 def _admin_token(client):
-    r = client.post("/api/portal/admin/auth/login",
-                    json={"email": "op@acme.test", "password": "x"})
-    assert r.status_code == 200, r.text
-    return r.json()["access_token"]
+    return admin_sign_in(client, "op@acme.test")["session"]
 
 
 def test_a_new_account_starts_onboarding(client, fake_pa):
@@ -35,7 +32,7 @@ def test_a_new_account_starts_onboarding(client, fake_pa):
 
 def test_onboarding_completion_pushes_moderate_floor(client, fake_pa):
     data = employee(client, fake_pa)
-    tok = data["access_token"]
+    tok = data["session"]
     a = _onboarding_assignment(client, tok)
     r = complete_assignment(client, tok, a["id"], a["module"]["key"],
                             a["module"]["min_seconds"])
@@ -50,7 +47,7 @@ def test_onboarding_completion_pushes_moderate_floor(client, fake_pa):
 
 def test_exam_locked_until_dwell(client, fake_pa):
     data = employee(client, fake_pa)
-    tok = data["access_token"]
+    tok = data["session"]
     a = _onboarding_assignment(client, tok)
     ans = correct_answers_for(a["module"]["key"])
     r = client.post(f"/api/portal/assignments/{a['id']}/exam",
@@ -60,7 +57,7 @@ def test_exam_locked_until_dwell(client, fake_pa):
 
 def test_exam_fail_does_not_complete(client, fake_pa):
     data = employee(client, fake_pa)
-    tok = data["access_token"]
+    tok = data["session"]
     a = _onboarding_assignment(client, tok)
     dwell(client, tok, a["id"], a["module"]["min_seconds"])
     n = len(correct_answers_for(a["module"]["key"]))
@@ -75,7 +72,7 @@ def test_exam_fail_does_not_complete(client, fake_pa):
 
 def _onboard(client, fake_pa, email="alice@acme.test"):
     data = employee(client, fake_pa, email)
-    tok = data["access_token"]
+    tok = data["session"]
     a = _onboarding_assignment(client, tok)
     complete_assignment(client, tok, a["id"], a["module"]["key"],
                         a["module"]["min_seconds"])
@@ -267,6 +264,9 @@ def test_a_departed_person_is_closed_in_the_portal(client, fake_pa, monkeypatch)
     assert r.status_code == 403
     fake_pa.emps["alice@acme.test"]["active"] = True          # rehired
     client.post("/api/portal/admin/sync", headers=auth(atok))
+    # leaving ended her session (N9): she signs in again
+    assert client.get("/api/portal/me", headers=auth(tok)).json()["code"] == "removed"
+    tok = sign_in(client, "alice@acme.test")["session"]
     assert client.get("/api/portal/me", headers=auth(tok)).json()["status"] != "departed"
 
 
@@ -335,6 +335,7 @@ def test_a_returning_person_resumes_open_work(client, fake_pa, monkeypatch):
     assert r.status_code == 200, r.text
     fake_pa.emps["alice@acme.test"]["active"] = True
     client.post("/api/portal/admin/sync", headers=auth(atok))
+    tok = sign_in(client, "alice@acme.test")["session"]     # leaving ended the old one (N9)
     me = client.get("/api/portal/me", headers=auth(tok)).json()
     assert me["status"] == "remediation"
     reasons = {a["reason"] for a in client.get("/api/portal/assignments", headers=auth(tok)).json()

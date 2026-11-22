@@ -4,6 +4,7 @@ Regression tests for database integrity (audit findings H14, H15, L6, L7).
 H15: SQLite ignores FOREIGN KEY clauses unless every connection turns them on,
 so rows could point at campaigns, employees or tenants that no longer exist.
 """
+import json
 import os
 
 os.environ["DATABASE_URL"] = "sqlite://"
@@ -196,8 +197,10 @@ def test_an_older_database_gets_the_audit_tenant_key(tmp_path, monkeypatch):
     with eng.connect() as c:
         assert dict(c.exec_driver_sql("SELECT id, tenant_id FROM audit_log").all()) == {
             "a1": "t1", "a2": None}
-    with Session(eng) as s2:                        # the old id is kept for the record
-        assert s2.get(m.AuditLog, "a2").detail == {"orphan_tenant_id": "gone"}
+        # the old id is kept for the record (read as stored: today's AuditLog
+        # model has columns this pre-migration schema does not)
+        detail = c.exec_driver_sql("SELECT detail FROM audit_log WHERE id = 'a2'").scalar()
+        assert json.loads(detail) == {"orphan_tenant_id": "gone"}
     command.stamp(cfg, LEGACY_BASELINE)             # the schema that startup built
     command.upgrade(cfg, "head")
     command.check(cfg)                              # the same object migrations build

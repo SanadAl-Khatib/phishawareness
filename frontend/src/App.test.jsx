@@ -1,10 +1,10 @@
 import React from "react";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import { getSession } from "./api.js";
-import { deferred, fakeServer, signIn } from "./test/server.js";
+import { deferred, fakeServer, signIn, signInSteps, typeCode } from "./test/server.js";
 
 const dashboard = (tid, answer) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET /api/v1/tenants/${tid}/dashboard/${p}`, answer]));
@@ -66,8 +66,8 @@ describe("as main.jsx renders it - inside React.StrictMode (review FX14)", () =>
 
 test("the next account starts fresh: no organisations, sample note or tab from the last one", async () => {
   const LIST = [{ id: "o1", name: "Contoso", created_at: null, users: 1, invited: 0, employees: 3 }];
-  const profile = (role, tenant_id) => ({ body: { access_token: "jwt", token_type: "bearer", role, tenant_id,
-                                                  email: `${role}@example.test`, department_scope: null } });
+  const profile = (role, tenant_id) => ({ role, tenant_id, email: `${role}@example.test`,
+                                          department_scope: null });
   signIn({ role: "super_admin", tenant_id: null, email: "super_admin@example.test" });
   const again = deferred();
   const server = fakeServer({
@@ -75,7 +75,7 @@ test("the next account starts fresh: no organisations, sample note or tab from t
     "POST /api/v1/seed/synthetic": { status: 404, body: { detail: "Not Found" } },
     "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
     "GET /api/v1/setup/status": { body: { needed: false } },
-    "POST /api/v1/auth/login": [profile("org_admin", "t1"), profile("super_admin", null)],
+    ...signInSteps(profile("org_admin", "t1"), profile("super_admin", null)),
     ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }) });
   render(<App />);
   const user = userEvent.setup();
@@ -86,10 +86,11 @@ test("the next account starts fresh: no organisations, sample note or tab from t
     await user.type(await screen.findByLabelText("Email"), "x@example.test");
     await user.type(screen.getByLabelText("Password"), "a long passphrase here");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await typeCode(user);
   };
   await signInAs();                                                      // an org admin
   await waitFor(() => expect(within(screen.getByRole("navigation")).getAllByRole("button")
-    .map((b) => b.textContent)).toEqual(["Overview", "People", "Trends", "Manage"]));
+    .map((b) => b.textContent)).toEqual(["Overview", "People", "Trends", "Manage", "To review"]));
   await signInAs();                                                      // a super admin again
   await waitFor(() => expect(server.sent("GET /api/v1/organisations")).toHaveLength(2));
   expect(screen.queryByRole("rowheader", { name: "Contoso" })).toBeNull();   // not the last list
@@ -107,8 +108,8 @@ test("the next account opens on Overview, whatever tab the last one was on", asy
     "GET /api/v1/tenants/t1/manage/campaigns": { body: [] },
     "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
     "GET /api/v1/setup/status": { body: { needed: false } },
-    "POST /api/v1/auth/login": { body: { access_token: "jwt", token_type: "bearer", role: "dept_viewer",
-                                         tenant_id: "t1", email: "v@example.test", department_scope: "Finance" } } });
+    ...signInSteps({ role: "dept_viewer", tenant_id: "t1", email: "v@example.test",
+                     department_scope: "Finance" }) });
   render(<App />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Manage" }));
@@ -116,6 +117,7 @@ test("the next account opens on Overview, whatever tab the last one was on", asy
   await user.type(await screen.findByLabelText("Email"), "v@example.test");
   await user.type(screen.getByLabelText("Password"), "a long passphrase here");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
+  await typeCode(user);
   await waitFor(() => expect(server.sent("GET /api/v1/tenants/t1/dashboard/summary")).toHaveLength(2));
   expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active");
 });
@@ -154,4 +156,173 @@ describe("signing out (review FX3)", () => {
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(getSession()).toBeNull();
   });
+});
+
+describe("a page whose account left, and sign-outs that did not finish (review FX20)", () => {
+  const BOB = { role: "super_admin", tenant_id: null, email: "bob@example.test", department_scope: null };
+  const BUSY = { status: 503, body: { detail: "The server is busy - try again in a moment." },
+                 headers: { "Retry-After": "5" } };
+  const LOGOUT = "POST /api/v1/auth/logout";
+  const elsewhere = () => localStorage.setItem("phish_session", JSON.stringify(BOB));   // another tab signs in as Bob
+  function consoleFor(routes = {}) {
+    signIn({ role: "org_admin", tenant_id: "t1", email: "ana@example.test" });
+    const server = fakeServer({ ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }), ...routes });
+    render(<App />);
+    return { server, user: userEvent.setup() };
+  }
+
+  test("a change from it is not sent - it says this browser signed in to another account", async () => {
+    const { server, user } = consoleFor({ "POST /api/v1/tenants/t1/recompute": { body: { recomputed: 0 } } });
+    const button = await screen.findByRole("button", { name: /Recompute/ });
+    elsewhere();
+    await user.click(button);
+    expect(await screen.findByRole("heading", { name: "Signed in to another account" })).toBeInTheDocument();
+    expect(server.sent("POST /api/v1/tenants/t1/recompute")).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem("phish_session"))).toEqual(BOB);
+  });
+
+  test("its sign-out is not sent either: Bob stays signed in", async () => {
+    const { server, user } = consoleFor({ [LOGOUT]: { body: { status: "logged_out" } } });
+    const button = await screen.findByRole("button", { name: "Sign out" });
+    elsewhere();
+    await user.click(button);
+    expect(await screen.findByRole("heading", { name: "Signed in to another account" })).toBeInTheDocument();
+    expect(server.sent(LOGOUT)).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem("phish_session"))).toEqual(BOB);
+  });
+
+  test("a sign-out the server was too busy for brings the console back, saying so", async () => {
+    const { user } = consoleFor({ [LOGOUT]: BUSY });
+    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByText("Signing out did not finish - the server is busy. Try again in a moment."))
+      .toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(getSession()).toMatchObject({ email: "ana@example.test" });
+  });
+
+  test("the no-department screen says it too", async () => {
+    signIn({ role: "dept_viewer", department_scope: null });
+    fakeServer({ [LOGOUT]: BUSY });
+    render(<App />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Signing out did not finish - the server is busy. Try again in a moment.");
+    expect(screen.getByRole("heading", { name: "No department yet" })).toBeInTheDocument();
+  });
+
+  test("a sign-out the server did not confirm: signed out here, and told the sign-in ends by itself", async () => {
+    const { user } = consoleFor({ [LOGOUT]: { status: 500, body: { detail: "boom" } } });
+    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "You are signed out here, but the server did not confirm it - the sign-in ends by itself "
+      + "after 30 minutes without use.");
+    expect(screen.getByLabelText("Email")).toHaveValue("ana@example.test");
+    expect(getSession()).toBeNull();
+  });
+
+  test("a link used while signed in moves on even when the old sign-out was busy", async () => {
+    signIn({ email: "someone.else@example.test" });
+    fakeServer({
+      "POST /api/v1/account/link/inspect": { body: { purpose: "invite", email: "new@example.test",
+                                                     organisation: "Contoso", expires_at: null } },
+      "POST /api/v1/account/link/complete": { body: { email: "new@example.test", purpose: "invite" } },
+      [LOGOUT]: BUSY });
+    render(<App initialLink={"T".repeat(43)} />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("New password"), "violet-harbor-ceramic-47");
+    await user.type(screen.getByLabelText("Repeat the password"), "violet-harbor-ceramic-47");
+    await user.click(screen.getByRole("button", { name: "Set password" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toHaveValue("new@example.test");
+    expect(getSession()).toBeNull();
+  });
+
+  test("an emailed link still works after this browser signed out in another tab (final review FL1)", async () => {
+    signIn({ email: "ana@example.test" });
+    const server = fakeServer({
+      "POST /api/v1/account/link/inspect": { body: { purpose: "reset", email: "ana@example.test",
+                                                     organisation: "Contoso", expires_at: null } },
+      "POST /api/v1/account/link/complete": { body: { email: "ana@example.test", purpose: "reset" } },
+      [LOGOUT]: { body: { status: "logged_out" } } });
+    render(<App initialLink={"T".repeat(43)} />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("New password"), "violet-harbor-ceramic-47");
+    localStorage.removeItem("phish_session");             // signed out in the other tab meanwhile
+    await user.type(screen.getByLabelText("Repeat the password"), "violet-harbor-ceramic-47");
+    await user.click(screen.getByRole("button", { name: "Set password" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(server.sent("POST /api/v1/account/link/complete")).toHaveLength(1);
+  });
+
+  test("after the poll heard another account, 'Sign in again' still works", async () => {
+    signIn({ role: "org_admin", tenant_id: "t1", email: "ana@example.test" });
+    fakeServer({ ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }),
+                 "GET /api/v1/auth/session": { body: { ...BOB, signed_in_until: "2099-01-01T08:00:00Z",
+                                                       idle_until: "2099-01-01T00:30:00Z",
+                                                       now: "2099-01-01T00:00:00Z" } },
+                 "GET /api/v1/setup/status": { body: { needed: false } } });
+    render(<App />);
+    elsewhere();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+});
+
+describe("no asking how long a session lasts where no console shows (review FX24)", () => {
+  const ASKED = "GET /api/v1/auth/session";       // test/server.js answers it by default - so count it
+  afterEach(() => { vi.useRealTimers(); });
+  const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  test("the no-department screen", async () => {
+    vi.useFakeTimers();
+    signIn({ role: "dept_viewer", department_scope: null });
+    const server = fakeServer({});
+    render(<App />);
+    await wait(3 * 60_000);
+    expect(server.sent(ASKED)).toHaveLength(0);
+  });
+
+  test("after signing out", async () => {
+    vi.useFakeTimers();
+    signIn({ role: "org_admin", tenant_id: "t1" });
+    const server = fakeServer({ ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }),
+                                "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
+                                "GET /api/v1/setup/status": { body: { needed: false } } });
+    render(<App />);
+    await wait(1000);
+    expect(server.sent(ASKED)).toHaveLength(1);          // the console asks at once
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await wait(1000);
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    await wait(3 * 60_000);
+    expect(server.sent(ASKED)).toHaveLength(1);
+  });
+
+  test("the account-link page, even while signed in", async () => {
+    vi.useFakeTimers();
+    signIn({ email: "someone.else@example.test" });
+    const server = fakeServer({
+      "POST /api/v1/account/link/inspect": { body: { purpose: "invite", email: "new@example.test",
+                                                     organisation: "Contoso", expires_at: null } } });
+    render(<App initialLink={"T".repeat(43)} />);
+    await wait(3 * 60_000);
+    expect(screen.getByLabelText("New password")).toBeInTheDocument();
+    expect(server.sent(ASKED)).toHaveLength(0);
+  });
+});
+
+test("the tab that is open says so to a screen reader, as Account does (review FX12)", async () => {
+  signIn({ role: "org_admin", tenant_id: "t1" });
+  fakeServer({ ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }),
+               "GET /api/v1/tenants/t1/manage/campaigns": { body: [] } });
+  render(<App />);
+  const user = userEvent.setup();
+  const overview = await screen.findByRole("button", { name: "Overview" });
+  expect(overview).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("button", { name: "Manage" })).not.toHaveAttribute("aria-current");
+  await user.click(screen.getByRole("button", { name: "Manage" }));
+  expect(screen.getByRole("button", { name: "Manage" })).toHaveAttribute("aria-current", "page");
+  expect(overview).not.toHaveAttribute("aria-current");
 });

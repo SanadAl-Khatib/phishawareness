@@ -1,0 +1,243 @@
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { NOT_RESENT, getSignInCountries, saveSignInCountries } from "../api.js";
+import { focusIsStill, useLatest, useSaid } from "../hooks.js";
+import { localDateTime } from "../time.js";
+import { refusalText } from "../twoStep.js";
+import CountryPicker from "./CountryPicker.jsx";
+import IpinfoCredit from "./IpinfoCredit.jsx";
+
+// Manage -> Settings: the organisation's sign-in countries (Phase 7b,
+// N185-N187, N194, N208, N209; step 8 item 2). Administrators only (the server
+// refuses anyone else). Off, Alert or Block; the trusted countries (1 to 30,
+// found by name or code); the organisation's time zone (an IANA name: its days
+// end at midnight there); the lookup tick - it cannot be ticked when this
+// server has no lookup service (one line says why; a box ticked before stays
+// free to untick). Around them: the country data's date - a red line when
+// there is none (N184) -, "your address now" by the registries' files and,
+// with the tick saved, the lookup's remembered answer; the lookup's state (its
+// last answer, yesterday's questions it could not be asked - N208) under its
+// credit line. A save needs YOUR code (a step-up, never sent again after a
+// pause). Every refusal is said in the server's words, the focus on it - a
+// 409 keeps the code (it was not used), a wrong one empties the field for the
+// next. After a save: what it did, and its warning (N209).
+export const TITLE = "Sign-in countries";
+const MODES = [
+  { key: "off", label: "Off", desc: "Sign-ins are not checked by country." },
+  { key: "alert", label: "Alert",
+    desc: "A sign-in from outside these countries goes on. The person and the administrators are emailed, "
+      + "and it is listed on \"To review\"." },
+  { key: "block", label: "Block",
+    desc: "A sign-in from outside these countries is stopped, and so is a session used from outside them. "
+      + "The administrators are emailed; one of them can allow it on \"To review\"." },
+];
+const CHOOSE_ONE = "Choose at least one country.";
+const ZONE_FIRST = "Type your organisation's time zone - an IANA name, such as Europe/Paris.";
+const CODE_FIRST = "Type the code your authenticator app shows now.";
+const SAVED = "Saved. The other administrators are told by email. The portal follows the change within 5 minutes.";
+const UNCHANGED = "Nothing was changed - the setting was already this.";
+const NO_DATA = "This server has no country data yet, so Alert and Block cannot be saved: they would check nothing.";
+const INSTALL_OFF = "This server has the check switched off for every organisation (SIGN_IN_COUNTRIES=off): what "
+  + "you save here applies once its operator switches it on again.";
+const INSTALL_UNKNOWN = "This server's switch (SIGN_IN_COUNTRIES) has a value it does not know, so it is taken as "
+  + "on: what you save here applies. Its operator sets it to on or off.";
+const PRIVATE_HINT = "If you are not on the server's own network, this server may not see real addresses - its "
+  + "operator checks FORWARDED_ALLOW_IPS.";
+const TICK_HINT = "Only each network's first address is sent, at most once a day. When it does not answer in "
+  + "time, the registry files decide.";
+const NO_SERVICE = "This server has no lookup service set up, so this cannot be ticked - its operator sets "
+  + "COUNTRY_LOOKUP and its key.";
+const ZONES = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+
+// the viewer's own time zone - a first answer when none is saved yet
+function browserZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; }
+}
+// a file's date (YYYY-MM-DD) as the console writes dates - the same day wherever the viewer is
+export const dayOf = (ymd) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" })
+  .format(new Date(`${ymd}T00:00:00Z`));
+
+function dataLine(data) {
+  const line = `Country data: the internet registries' files of ${dayOf(data.date)}.`;
+  return data.is_old ? `${line} They are more than 7 days old - still used, but this server may not be getting `
+    + "new ones: its log says why." : line;
+}
+function secondLine(address) {
+  if (address.second === null || address.second === undefined) return "The lookup service has no answer for it yet.";
+  if (address.second === "none") return "The lookup service names no country for it.";
+  return `The lookup service places it in ${address.second_name}.`;
+}
+function lookupLines(lk) {
+  const last = lk.last_answer ? `Its last answer came ${localDateTime(lk.last_answer)}.` : "It has not answered yet.";
+  const n = lk.not_asked_yesterday;
+  const missed = n ? `Yesterday (UTC) it could not be asked ${n} ${n === 1 ? "time" : "times"} - those sign-ins `
+    + "were checked with the registry files only." : "Yesterday (UTC) it could be asked every time.";
+  return `The lookup service (${lk.provider}): ${last} ${missed}`;
+}
+
+export default function SignInCountries({ tenantId }) {
+  const [cfg, setCfg] = useState(null);
+  const [loadErr, setLoadErr] = useState("");
+  const [mode, setMode] = useState("off");
+  const [chosen, setChosen] = useState([]);
+  const [zone, setZone] = useState("");
+  const [ticked, setTicked] = useState(false);
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [picker, setPicker] = useState(0);        // a new picker after each answer: its boxes are the saved ones
+  const [said, say] = useSaid();
+  const problem = useRef(null);
+  const latest = useLatest();
+  const id = useId();
+
+  const show = useCallback((c) => {
+    setCfg(c);
+    setMode(c.mode);
+    setChosen(c.countries.map((x) => x.code));
+    setZone(c.time_zone || browserZone());
+    setTicked(c.second_source);
+    setPicker((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    const current = latest();
+    getSignInCountries(tenantId).then((c) => current() && show(c))
+      .catch((e) => current() && setLoadErr(e.message));
+  }, [tenantId, latest, show]);
+
+  async function save(e) {
+    e.preventDefault();
+    if (busy) return;
+    const from = document.activeElement;
+    setErr("");
+    say("");
+    const on = mode !== "off";
+    const first = on && !chosen.length ? CHOOSE_ONE : on && !zone.trim() ? ZONE_FIRST : !code.trim() ? CODE_FIRST : "";
+    if (first) {
+      setErr(first);
+      problem.current?.focus();
+      return;
+    }
+    setBusy(true);
+    let c;
+    try {
+      c = await saveSignInCountries(tenantId, { mode, countries: chosen, time_zone: zone.trim(),
+                                                second_source: ticked, code: code.trim() });
+    } catch (ex) {
+      setBusy(false);
+      setErr(refusalText(ex));
+      if (ex.code === "wrong_code" || ex.code === NOT_RESENT) setCode("");      // each code works once
+      if (focusIsStill(from)) problem.current?.focus();
+      return;
+    }
+    const changed = c.updated_at !== cfg.updated_at;
+    setBusy(false);
+    setCode("");
+    show(c);
+    say(changed ? [SAVED, c.warning].filter(Boolean).join(" ") : UNCHANGED);
+  }
+
+  if (!cfg) {
+    return (
+      <div className="panel">
+        <div className="panel-head"><h2>{TITLE}</h2></div>
+        <div className="panel-body">
+          {loadErr ? <p role="alert">Couldn&apos;t load the sign-in countries: {loadErr}</p>
+            : <p className="center-msg"><span className="spinner" />Loading...</p>}
+        </div>
+      </div>
+    );
+  }
+  const on = mode !== "off";
+  const lk = cfg.lookup;
+  const address = cfg.your_address;
+  const second = cfg.second_source;               // the server gives its answer only with the tick saved
+  const credit = lk.service || (second && address.second && address.second !== "none");
+  return (
+    <div className="panel">
+      <div className="panel-head"><h2>{TITLE}</h2></div>
+      <div className="panel-body">
+        <p className="faint int-intro">
+          Check which country each sign-in comes from - to the console, the portal&apos;s administrator pages and
+          the portal. The country is where the network&apos;s address was registered: the internet
+          registries&apos; files.
+        </p>
+        {cfg.install_off && <p className="banner banner-info flush">{INSTALL_OFF}</p>}
+        {cfg.install_switch_unknown && <p className="banner banner-error flush">{INSTALL_UNKNOWN}</p>}
+        <div className="countries-facts">
+          {cfg.data.has_data ? <p>{dataLine(cfg.data)}</p> : <p className="banner banner-error flush">{NO_DATA}</p>}
+          <p>
+            Your address now: {address.name || "not known"}.
+            {second && <> {secondLine(address)}</>}
+          </p>
+          {address.country === "private" && <p className="field-hint">{PRIVATE_HINT}</p>}
+          {lk.service && <p>{lookupLines(lk)}</p>}
+          {credit && <IpinfoCredit credit={lk.credit} url={lk.credit_url} />}
+          {cfg.updated_by && <p className="dim">Last changed by {cfg.updated_by}, {localDateTime(cfg.updated_at)}.</p>}
+        </div>
+        <form onSubmit={save} aria-labelledby={`${id}-title`}>
+          <fieldset className="field countries-modes">
+            <legend id={`${id}-title`}>When a sign-in comes from outside the trusted countries</legend>
+            <div className="set-modes">
+              {MODES.map((m) => (
+                <label key={m.key} className={`set-mode ${mode === m.key ? "sel" : ""}`}>
+                  <input type="radio" name={`${id}-mode`} value={m.key} checked={mode === m.key}
+                         onChange={() => setMode(m.key)} />
+                  <span>
+                    <span className="set-mode-label">{m.label}</span>
+                    <span className="faint set-mode-desc">{m.desc}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {on && (
+            <CountryPicker key={picker} legend="The trusted countries (1 to 30)" chosen={chosen} onChange={setChosen} />
+          )}
+          {on && (
+            <div className="field">
+              <label htmlFor={`${id}-zone`}>Your organisation&apos;s time zone</label>
+              <input id={`${id}-zone`} className="input mono" list={`${id}-zones`} maxLength={64} value={zone}
+                     autoComplete="off" spellCheck={false} onChange={(e) => setZone(e.target.value)}
+                     aria-describedby={`${id}-zone-hint`} />
+              <datalist id={`${id}-zones`}>{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
+              <div id={`${id}-zone-hint`} className="field-hint">
+                An IANA name, such as Europe/Paris. Your organisation&apos;s days end at midnight there - a device
+                trusted for the day, and &quot;Allow until&quot;.
+              </div>
+            </div>
+          )}
+          {on && (
+            <div className="field">
+              <label className="check">
+                <input type="checkbox" checked={ticked} disabled={!lk.service && !ticked}
+                       onChange={(e) => setTicked(e.target.checked)} aria-describedby={`${id}-tick-hint`} />
+                {" "}Also check with {lk.provider} - the network part of each new address is sent to it.
+              </label>
+              <div id={`${id}-tick-hint`} className="field-hint">{lk.service ? TICK_HINT : NO_SERVICE}</div>
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor={`${id}-code`}>Your code from your authenticator app</label>
+            <input id={`${id}-code`} className="input mono" maxLength={64} inputMode="numeric"
+                   autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)}
+                   aria-describedby={`${id}-code-hint`} />
+            <div id={`${id}-code-hint`} className="field-hint">
+              Saving needs your own code, so a session left open cannot change this.
+            </div>
+          </div>
+          {/* live regions present from the start: what appears in them is announced */}
+          <div role="alert" ref={problem} tabIndex={-1} className={err ? "banner banner-error flush" : undefined}>
+            {err}
+          </div>
+          <div role="status" className={said ? "banner banner-ok flush" : undefined}>{said}</div>
+          <div className="form-actions">
+            <button className="btn btn-primary" aria-disabled={busy || undefined}>
+              {busy ? "Saving..." : "Save sign-in countries"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -15,9 +15,35 @@ export function takeUnexpected() {
   return seen;
 }
 
+// While signed in the console asks GET /auth/session every minute (Phase
+// 6a-1): unless a test answers it, it hears the stored account with a session
+// that lasts - or a 401 when nobody is signed in.
+const SESSION = "GET /api/v1/auth/session";
+function lastingSession() {
+  const profile = JSON.parse(localStorage.getItem("phish_session") || "null");
+  if (!profile) return { status: 401, body: { detail: "You are signed out. Sign in to continue.", code: "signed_out" } };
+  const now = Date.now();
+  const at = (ms) => new Date(now + ms).toISOString();
+  return { body: { role: profile.role, tenant_id: profile.tenant_id, email: profile.email,
+                   department_scope: profile.department_scope ?? null,
+                   signed_in_until: at(8 * 3600_000), idle_until: at(30 * 60_000), now: at(0) } };
+}
+
+// The Account view shows the person's Security page (Phase 7a): unless a test
+// answers it, it lists this sign-in and nothing else.
+const SECURITY = "GET /api/v1/security";
+function quietSecurityPage() {
+  const now = new Date().toISOString();
+  return { body: { sessions: [{ id: "s-this", app: "console", this_one: true, browser: null, network: null,
+                                signed_in_at: now, last_seen_at: now }],
+                   unfinished: [], devices: [], sign_ins: [], events: [], wrong_passwords: [] } };
+}
+
 export function fakeServer(routes = {}) {
   const table = Object.fromEntries(
     Object.entries(routes).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]));
+  if (!(SESSION in table)) table[SESSION] = lastingSession;
+  if (!(SECURITY in table)) table[SECURITY] = quietSecurityPage;
   const requests = [];
   const fetch = vi.fn(async (url, opts = {}) => {
     const method = (opts.method || "GET").toUpperCase();
@@ -66,6 +92,44 @@ export function signIn(profile) {
     role: "org_admin", tenant_id: "t1", email: "admin@example.test",
     department_scope: null, ...profile,
   }));
+}
+
+// The two steps of a sign-in that goes through (Phase 6b): the password is
+// answered "the code comes next" (nobody is signed in yet), each code with
+// the next of `profiles` (the last one repeats).
+export const LOGIN = "POST /api/v1/auth/login";
+export const CODE = "POST /api/v1/auth/login/code";
+export const inMinutes = (min) => new Date(Date.now() + min * 60_000).toISOString();
+export function signInSteps(...profiles) {
+  return {
+    [LOGIN]: (request) => ({ body: { next: "code", expires_at: inMinutes(5),
+                                     email: request.form().get("username") } }),
+    [CODE]: profiles.map((profile) => ({ body: profile })),
+  };
+}
+
+// The backend's check of an authenticator's code (mfa.py _use_step): each
+// code's time step is taken once, and never an earlier one after a later -
+// a code that is not taken is a miss on the account's lock. Here a code IS
+// its time step ("100" before "101").
+export function authenticator() {
+  const app = { last: -1, misses: 0 };
+  app.take = (code) => {
+    const step = Number(code);
+    if (step <= app.last) {
+      app.misses += 1;
+      return false;
+    }
+    app.last = step;
+    return true;
+  };
+  return app;
+}
+
+// At the code step: types the authenticator's code and sends it.
+export async function typeCode(user, code = "123456") {
+  await user.type(await screen.findByLabelText("Code from your authenticator app"), code);
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
 }
 
 // A live region present from the start (role status / alert) that now says

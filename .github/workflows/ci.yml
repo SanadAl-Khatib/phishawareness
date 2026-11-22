@@ -153,6 +153,8 @@ jobs:
         run: npm run lint
       - name: Component tests (Vitest)
         run: npm test
+      - name: Portal page tests (Vitest, jsdom - the portal's app.js)
+        run: npm run test:portal
       - name: Build
         run: npm run build
       - name: Known vulnerabilities (npm audit)

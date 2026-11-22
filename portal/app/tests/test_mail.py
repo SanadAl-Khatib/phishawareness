@@ -142,6 +142,42 @@ def test_dev_outbox_saves_the_message_when_no_smtp_host_is_set(mail_env):
     assert msg.get_content().count(LINK) == 1
 
 
+def _same_tick(monkeypatch):
+    """The clock as Windows often gives it: every call in the same tick."""
+    from datetime import datetime, timezone
+
+    class _Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 10, 12, 0, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(outbox, "datetime", _Frozen)
+
+
+def _saved(n):
+    """`n` messages saved in turn; subjects "0", "1", ... in the order saved."""
+    from email.message import EmailMessage
+    for i in range(n):
+        msg = EmailMessage()
+        msg["To"], msg["Subject"] = "a@corp.test", str(i)
+        msg.set_content("x")
+        outbox.save(msg)
+
+
+def test_mails_saved_in_the_same_clock_tick_are_listed_newest_first(monkeypatch, mail_env):
+    """FX35: the names sort by age even when the clock has not moved - before, two
+    mails of one tick were listed in the order of their random suffix."""
+    _same_tick(monkeypatch)
+    _saved(12)
+    assert [m["subject"] for m in outbox.list_messages()] == [str(i) for i in reversed(range(12))]
+
+
+def test_the_pruning_keeps_the_newest_mails_of_one_clock_tick(monkeypatch, mail_env):
+    _same_tick(monkeypatch)
+    monkeypatch.setattr(outbox, "MAX_KEPT", 3)
+    _saved(12)
+    assert [m["subject"] for m in outbox.list_messages()] == ["11", "10", "9"]
+
+
 def test_production_never_uses_the_outbox(monkeypatch, mail_env):
     monkeypatch.setattr(settings, "ENV", "production")
     with pytest.raises(MailNotConfigured, match="SMTP_HOST"):
@@ -397,6 +433,22 @@ def test_link_emails_carry_exactly_one_link(make, hours):
     assert mail.body.count("://") == 1  # nothing else a client could open
     assert hours in mail.body
     assert "works once" in mail.body
+
+
+def test_a_reset_email_says_the_password_stays_only_while_it_does():
+    """The 7a browser check's D1: after "This wasn't me" the password has already stopped
+    working - ignored, the account would stay locked out, so that reset email must not tell
+    its reader to ignore it because the password stays as it is. Only the closing differs."""
+    stays = ("The link works once. If you did not ask for this, ignore this email: your password "
+             "stays as it is.")
+    aside = ("The link works once. Your old password no longer works. Use the link above to "
+             "choose a new one.")
+    normal = templates.password_reset("e@corp.test", link=LINK, expires_hours=1)
+    set_aside = templates.password_reset("e@corp.test", link=LINK, expires_hours=1, set_aside=True)
+    assert normal.body.count(stays) == 1
+    assert set_aside.body == normal.body.replace(stays, aside)
+    assert "ignore" not in set_aside.body
+    assert (set_aside.subject, set_aside.kind) == (normal.subject, normal.kind)
 
 
 @pytest.mark.parametrize("link", [
@@ -913,3 +965,54 @@ def test_the_startup_line_names_the_viewer_where_the_portal_runs(monkeypatch):
     mailer.log_configuration()
     assert len(said) == 1 and "http://localhost:8110/dev/outbox" in said[0]
     assert "8100" not in said[0]
+
+
+# --- a message that is not delivered tells its sender (Phase 7a, N127) --------------------------
+def _watched(heard, to="watched@corp.test"):
+    """A security notice whose sender wants to hear when it is not delivered."""
+    return Mail(to=to, subject="Security notice", body="x", kind="notice", not_sent=lambda: heard.append(to))
+
+
+def test_a_refused_message_tells_its_sender_once(monkeypatch, mail_env, smtp_server):
+    failed = []
+    monkeypatch.setattr(mailer.log, "exception", lambda *a, **k: failed.append(a[0] % a[1:]))
+    smtp_server.rcpt_reply = b"451 4.7.1 try again later\r\n"
+    heard = []
+    assert mailer.enqueue(_watched(heard))
+    assert mailer.enqueue(_invite())                      # refused too - and it has nobody to tell
+    assert mailer.wait_until_sent(timeout=15)
+    assert heard == ["watched@corp.test"] and failed == []
+    smtp_server.rcpt_reply = b"250 2.1.5 ok\r\n"
+    assert mailer.enqueue(_watched(heard, to="next@corp.test"))
+    assert mailer.wait_until_sent(timeout=15)
+    assert heard == ["watched@corp.test"] and len(smtp_server.messages) == 1   # delivered: nothing said
+
+
+def test_a_message_that_cannot_be_queued_tells_its_sender(monkeypatch, mail_env):
+    import queue
+    heard = []
+    with pytest.raises(InvalidMail):
+        mailer.enqueue(_watched(heard, to="not an address"))
+    monkeypatch.setattr(mailer, "_queue", queue.Queue(maxsize=1))
+    monkeypatch.setattr(mailer, "_start_worker", lambda: None)  # nothing takes messages out
+    assert mailer.enqueue(_invite(to="first@corp.test")) is True
+    assert mailer.enqueue(_watched(heard, to="second@corp.test")) is False
+    assert heard == ["not an address", "second@corp.test"]
+
+
+def test_a_sender_that_cannot_hear_it_is_logged_and_the_next_message_still_goes(monkeypatch, mail_env,
+                                                                                smtp_server):
+    logged = []
+    monkeypatch.setattr(mailer.log, "exception", lambda *a, **k: logged.append(a[0] % a[1:]))
+    smtp_server.rcpt_reply = b"451 4.7.1 try again later\r\n"
+
+    def deaf():
+        raise RuntimeError("the database is gone")
+    assert mailer.enqueue(Mail(to="watched@corp.test", subject="Notice", body="x", kind="notice",
+                               not_sent=deaf))
+    assert mailer.wait_until_sent(timeout=15)
+    assert len(logged) == 1 and "w***@corp.test" in logged[0]
+    smtp_server.rcpt_reply = b"250 2.1.5 ok\r\n"
+    assert mailer.enqueue(_invite())
+    assert mailer.wait_until_sent(timeout=15)
+    assert len(smtp_server.messages) == 1

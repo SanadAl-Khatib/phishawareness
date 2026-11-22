@@ -14,7 +14,7 @@ elapsed between heartbeats.
 """
 import app.db as dbm
 from app import models as m
-from app.tests.accounts import employee
+from app.tests.accounts import admin_sign_in, employee
 from app.tests.conftest import (
     CLOCK,
     auth,
@@ -25,7 +25,7 @@ from app.tests.conftest import (
 
 
 def _start(client, fake_pa, email="bob@acme.test"):
-    tok = employee(client, fake_pa, email, full_name="Bob B")["access_token"]
+    tok = employee(client, fake_pa, email, full_name="Bob B")["session"]
     rows = client.get("/api/portal/assignments", headers=auth(tok)).json()
     return tok, next(a for a in rows if a["module"]["kind"] == "onboarding")
 
@@ -200,8 +200,7 @@ def test_lesson_shows_choices_in_the_assignments_own_order(client, fake_pa):
 
 # --- bad question data must not break grading -----------------------------
 def test_module_with_out_of_range_answer_is_rejected(client, fake_pa):
-    atok = client.post("/api/portal/admin/auth/login",
-                       json={"email": "op@acme.test", "password": "x"}).json()["access_token"]
+    atok = admin_sign_in(client, "op@acme.test")["session"]
     r = client.post("/api/portal/admin/modules", headers=auth(atok), json={
         "key": "bad-answer", "title": "Bad answer",
         "questions": [{"text": "?", "choices": ["A", "B"], "correct_index": 5}]})

@@ -413,7 +413,9 @@ def test_an_interrupted_copy_is_never_taken_for_a_good_one(tmp_path, monkeypatch
     monkeypatch.setattr(os, "replace", real_replace)
     bak = _backup_sqlite(db, _head())                   # the next start
     assert _read(bak, "SELECT name FROM tenants") == [("Kept",)]
-    assert [p.name for p in tmp_path.glob("*.tmp*")] == []
+    # the copy's own temporary file and its journal (copy_sqlite: <copy>.tmp, <copy>.tmp-journal) - not
+    # what SQLite or Windows may leave beside the source for a moment, e.g. "app.db-shm.tmp" (FX54)
+    assert [p.name for p in tmp_path.glob(bak.name + ".tmp*")] == []
 
 
 def test_an_empty_migration_history_counts_as_none(tmp_path):

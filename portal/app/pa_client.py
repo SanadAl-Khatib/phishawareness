@@ -8,13 +8,18 @@ separate, unrelated concern (see its own docstring).
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
+import re
+from datetime import date, datetime
 
 import httpx
 
 from app import models as m
+from app.accounts import devices
 from app.config import settings
 from app.logging_config import one_line
+from app.timeutil import as_utc
 
 log = logging.getLogger(__name__)
 
@@ -23,17 +28,19 @@ class PAError(Exception):
     """PhishAwareness refused or could not be asked. `kind` says which (review
     SF-2 - a missing token, a wrong tenant and a bad token were all logged as
     "unreachable"): "not_configured" (no service token or tenant id),
-    "network" (no answer), "http" (an error status: `status` and the
-    server's "detail") or "answer" (a 2xx answer that is not what was asked
-    for). Without a kind: "http" when there is a status, else "network"."""
+    "network" (no answer), "http" (an error status: `status`, the server's
+    "detail" and - when it gave one - its "code", which names a refusal for a
+    machine) or "answer" (a 2xx answer that is not what was asked for).
+    Without a kind: "http" when there is a status, else "network"."""
 
     KINDS = ("not_configured", "network", "http", "answer")
 
     def __init__(self, message: str, *, status: int | None = None, detail=None,
-                 kind: str | None = None):
+                 kind: str | None = None, code=None):
         super().__init__(message)
         self.status = status
         self.detail = detail
+        self.code = code
         self.kind = kind or ("http" if status is not None else "network")
         if self.kind not in self.KINDS:
             raise ValueError(f"unknown PAError kind {kind!r}")
@@ -67,6 +74,47 @@ class PAUnavailable(PAError):
     the unauthenticated admin login, which must not echo internal detail."""
 
 
+class PASetUpFirst(PAError):
+    """PhishAwareness knows the account and its password, but two-step
+    sign-in is not set up for it yet - that is done in the console (Phase
+    6b). Only a right password is told so."""
+
+
+class PANotForThePortal(PAError):
+    """PhishAwareness knows the account and its password, but this portal
+    could never admit it - said before the code was looked at, so none was
+    spent and no session started (review FX21). `why`: "role" (not an
+    administrator or operator) or "other_organisation"."""
+
+    REASONS = ("role", "other_organisation")
+
+    def __init__(self, why: str):
+        super().__init__("this account cannot sign in to this portal", status=403)
+        self.why = why
+
+
+class PANeedsApproval(PAError):
+    """PhishAwareness knows the account, its password and its code, but the
+    sign-in came from outside the organisation's trusted countries under
+    Block (Phase 7b, N190): it started no session, the code is used, the
+    administrators were told. `detail`: its sentence, passed on as it came
+    (it names no country - N324); None when it gave none (N405)."""
+
+    def __init__(self, detail: str | None):
+        super().__init__("the sign-in needs an administrator's approval", status=403, detail=detail,
+                         code="needs_approval")
+
+
+class PASessionEnded(PAError):
+    """PhishAwareness says the administrator's portal session there has
+    ended: `code` says why (its 401's code), `where` the newer sign-in."""
+
+    def __init__(self, code: str, where: dict | None = None):
+        super().__init__("the PhishAwareness session has ended", status=401, kind="http")
+        self.code = code
+        self.where = where
+
+
 class PAConn:
     def __init__(self, base_url, tenant_id, token, verify_tls=True):
         self.base_url = (base_url or "").rstrip("/")
@@ -83,37 +131,95 @@ def _setting(db):
     return db.query(m.Setting).filter_by(id="singleton").first()
 
 
-def resolve_conn(db) -> PAConn:
-    """Effective PA connection: DB Setting overrides config.py boot values."""
-    s = _setting(db)
-    base = (s.pa_base_url if s and s.pa_base_url else settings.PA_BASE_URL)
-    tid = (s.pa_tenant_id if s and s.pa_tenant_id else settings.PA_TENANT_ID)
-    token = (s.pa_service_token if s and s.pa_service_token else settings.PA_SERVICE_TOKEN)
+def connection(base_url, tenant_id, token) -> PAConn:
+    """The PA connection these stored values make: each one unset falls back
+    to its config.py boot value."""
+    base = base_url or settings.PA_BASE_URL
+    tid = tenant_id or settings.PA_TENANT_ID
+    token = token or settings.PA_SERVICE_TOKEN
     # a secret mounted from a file usually ends with a newline (re-review RR2)
     return PAConn(base, (tid or "").strip(), (token or "").strip(), settings.PA_VERIFY_TLS)
 
 
-def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> dict:
+def resolve_conn(db) -> PAConn:
+    """Effective PA connection: DB Setting overrides config.py boot values."""
+    s = _setting(db)
+    if s is None:
+        return connection(None, None, None)
+    return connection(s.pa_base_url, s.pa_tenant_id, s.pa_service_token)
+
+
+def forwarded_client(service: PAConn | None, client_ip: str | None,
+                     user_agent: str | None, device: str | None = None) -> dict:
+    """The headers that tell /auth/verify where the ADMIN signs in from - the
+    portal server's own address and browser say nothing about them (backend
+    review S5): their address and User-Agent, proved by this portal's service
+    token and organisation - and their browser's device cookie (Phase 7a,
+    N5): its value, "" when the browser has none of ours (PhishAwareness then
+    makes one). None without a token, an organisation or a real IP address
+    (the backend would not believe them anyway)."""
+    if service is None or not (service.token and service.tenant_id):
+        return {}
+    try:
+        ip = str(ipaddress.ip_address((client_ip or "").strip()))
+    except ValueError:
+        return {}
+    # header values as bytes: the browser's User-Agent may hold any byte; the
+    # cut may end in a space, which h11 refuses to send (review PY-L2)
+    return {"X-Portal-Token": service.token.encode("utf-8"),
+            "X-Portal-Tenant": service.tenant_id.encode("utf-8"),
+            "X-Portal-Client-IP": ip,
+            "X-Portal-Client-UA": (user_agent or "")[:512].strip().encode("latin-1", "replace"),
+            # only a value in the strict format goes: plain ASCII, nothing else rides along
+            "X-Portal-Client-Device": devices.well_formed(device) or ""}
+
+
+def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
+                 client_ip: str | None = None, user_agent: str | None = None,
+                 service: PAConn | None = None, code: str = "", device: str | None = None) -> dict:
     """Verify a human admin's PhishAwareness credentials (delegated login).
-    This is unrelated to the service token above: it's a one-off check
-    against PhishAwareness's own /auth/login, used only to authenticate an
-    admin into the PORTAL's admin UI for their interactive session. Neither
-    the password nor a resulting PhishAwareness token is ever persisted.
+    This is unrelated to the service token above: it's a check against
+    PhishAwareness's /auth/verify, used only to authenticate an admin into
+    the PORTAL's admin UI. /auth/verify (Phase 6a-1) checks the password
+    exactly as the console's sign-in does but starts a PORTAL ADMIN session
+    there - never a console one, which (newest sign-in wins) would sign the
+    admin out of the console. The answer carries that session's token
+    (`session_token`) and the account's id (`user_id`) for the portal's own
+    admin session (Phase 6a-2) - an answer without them is unusable. The
+    password is never persisted. With `service` (this portal's connection),
+    the admin's own address and browser go along (forwarded_client) - and
+    `device`, their browser's device cookie (Phase 7a): the answer's
+    `device` is the one to set (null: none was looked at).
+    `code` is what the admin typed as their second step - the authenticator
+    app's code or a recovery code (Phase 6b): PhishAwareness checks it with
+    the password, in this one call; the portal never judges a code.
 
     `base_url` must come from server-side configuration, never from the
     request (audit C1). Failures are logged here in full and raised with
     generic messages (audit M10): the caller is anonymous, and echoing the
     address or the connection error would turn the login into a network
-    probe. Raises PAError for rejected credentials, PAUnavailable otherwise."""
-    url = f"{base_url.rstrip('/')}/api/v1/auth/login"
+    probe. Raises PAError for a rejected sign-in (whichever of the three was
+    wrong), PASetUpFirst when the account has no two-step sign-in yet,
+    PANeedsApproval when Block stopped it (Phase 7b - all three were right),
+    PAUnavailable otherwise."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/verify"
     try:
-        r = httpx.post(url, data={"username": email, "password": password},
+        r = httpx.post(url, data={"username": email, "password": password, "code": code},
+                       headers=forwarded_client(service, client_ip, user_agent, device),
                        timeout=10.0, verify=verify_tls)
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         log.warning("admin login: PhishAwareness unreachable at %s: %s", url, e)
         raise PAUnavailable("PhishAwareness is unavailable") from e
+    if r.status_code == 403 and _says(r, "set_up_first"):
+        raise PASetUpFirst("two-step sign-in is not set up")
+    if r.status_code == 403 and _says(r, "not_for_the_portal") \
+            and r.json().get("why") in PANotForThePortal.REASONS:
+        raise PANotForThePortal(r.json()["why"])
+    if r.status_code == 403 and _says(r, "needs_approval"):
+        detail = r.json().get("detail")
+        raise PANeedsApproval(detail if isinstance(detail, str) and detail.strip() else None)
     if r.status_code in (400, 401, 403, 422):
-        raise PAError("incorrect email or password")
+        raise PAError("incorrect email, password or code")
     if r.status_code != 200:
         log.warning("admin login: PhishAwareness at %s answered HTTP %s",
                     url, r.status_code)
@@ -123,10 +229,260 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True) -> d
     except ValueError as e:
         log.warning("admin login: non-JSON reply from %s", url)
         raise PAUnavailable("PhishAwareness is unavailable") from e
-    if not isinstance(info, dict) or not isinstance(info.get("role"), str):
+    if not (isinstance(info, dict) and isinstance(info.get("role"), str)
+            and _filled(info.get("session_token")) and _filled(info.get("user_id"))):
         log.warning("admin login: unexpected reply shape from %s", url)
         raise PAUnavailable("PhishAwareness is unavailable")
     return info
+
+
+def _says(r, code: str) -> bool:
+    """Does this refusal's JSON body carry `code`?"""
+    try:
+        body = r.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("code") == code
+
+
+def _filled(value) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+# an admin request waits for this answer: a PhishAwareness that does not
+# answer must not hold it (and a server worker) for long (review CR-M3)
+SESSION_CHECK_TIMEOUT = 3.0
+
+
+def portal_session(base_url: str, token: str, verify_tls=True) -> dict:
+    """Ask PhishAwareness whether the admin's portal session there (started
+    by /auth/verify) still stands: GET /api/v1/auth/portal-session with that
+    session's own token. Its answer (role, tenant_id, email, user_id) is who
+    the admin is now. Raises PASessionEnded(code, where) when it has ended,
+    PAUnavailable when PhishAwareness cannot say (no answer, busy, not
+    JSON). The token is never logged."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session"
+    try:
+        r = httpx.get(url, headers={"Authorization": f"Bearer {token}"},
+                      timeout=SESSION_CHECK_TIMEOUT, verify=verify_tls)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        log.warning("admin session check: PhishAwareness unreachable at %s: %s", url,
+                    type(e).__name__)
+        raise PAUnavailable("PhishAwareness is unavailable") from None
+    try:
+        body = r.json()
+    except ValueError:
+        body = None
+    if r.status_code == 401:
+        body = body if isinstance(body, dict) else {}
+        code = body.get("code") if isinstance(body.get("code"), str) else "signed_out"
+        where = body.get("where") if isinstance(body.get("where"), dict) else None
+        raise PASessionEnded(code, where)
+    if r.status_code != 200 or not (isinstance(body, dict) and isinstance(body.get("role"), str)):
+        log.warning("admin session check: PhishAwareness at %s answered HTTP %s%s", url,
+                    r.status_code, "" if r.status_code != 200 else " without an answer")
+        raise PAUnavailable("PhishAwareness is unavailable")
+    return body
+
+
+_unreadable_said = False         # the log has said once that a report's time could not be read
+
+
+def reported_at(answer: dict, heard: datetime) -> datetime | None:
+    """When the administrator last said "This wasn't me" at PhishAwareness,
+    by THIS portal's clock (Phase 7a, N129): the answer of the sign-in
+    (login_verify) and of each check (portal_session) carries `reported_at`
+    and PhishAwareness's own `now`; `heard` is when it came - the time is
+    moved by the difference, as two servers' clocks may differ. The networks
+    of the admin's portal sign-ins made before it are new again (N19, N121).
+    None: never said (null), a PhishAwareness from before it (no such field),
+    or an answer whose times cannot be read - then nothing is set aside, and
+    the log says so once: never a failed request over it."""
+    global _unreadable_said
+    said, now = answer.get("reported_at"), answer.get("now")
+    if said is None:
+        return None
+    try:
+        return as_utc(datetime.fromisoformat(said)) + (heard - as_utc(datetime.fromisoformat(now)))
+    except (TypeError, ValueError, OverflowError):
+        if not _unreadable_said:
+            _unreadable_said = True
+            log.warning("PhishAwareness's answer gives an unreadable time for an administrator's "
+                        "\"This wasn't me\" (reported_at %.40r, now %.40r): no earlier sign-in's "
+                        "network is set aside (said once)", said, now)
+        return None
+
+
+def allowed(answer: dict) -> list[dict]:
+    """The administrator's active allowances as a check answered them
+    (Phase 7b, N342 - "Allow until" at PhishAwareness): each {"scope":
+    "listed" | "any", "countries": codes (listed) or None, "until": an ISO
+    time}. An entry of another shape is left out - a broken answer never
+    lets anyone through; none at all (an older PhishAwareness) is none."""
+    found = answer.get("allowed")
+    kept = []
+    for a in found if isinstance(found, list) else ():
+        if not isinstance(a, dict) or a.get("scope") not in ("listed", "any"):
+            continue
+        codes = a.get("countries")
+        if a["scope"] == "listed" and not (isinstance(codes, list) and codes and all(
+                isinstance(c, str) and (_CODE.match(c) or c == "unknown") for c in codes)):
+            continue
+        try:
+            as_utc(datetime.fromisoformat(a.get("until")))
+        except (TypeError, ValueError):
+            continue
+        kept.append({"scope": a["scope"], "countries": codes if a["scope"] == "listed" else None,
+                     "until": a["until"]})
+    return kept
+
+
+def portal_outside(base_url: str, token: str, verify_tls=True, *, network: str, browser: str | None,
+                   country: str, second: str | None) -> None:
+    """Tell PhishAwareness that its administrator's running session was used
+    from a network outside the organisation's trusted countries (Phase 7b,
+    N193): POST /api/v1/auth/portal-session/outside with that session's own
+    token - the network and browser as the portal names them, where the
+    network is (`country` the files', `second` the lookup's, when it placed
+    it). PhishAwareness puts it on record and tells. Raises PASessionEnded
+    (the session there has ended), PAUnavailable (not told). The token is
+    never logged."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/outside"
+    body = {"network": network, "browser": browser, "country": country}
+    if second is not None:
+        body["second"] = second
+    try:
+        r = httpx.post(url, json=body, headers={"Authorization": f"Bearer {token}"},
+                       timeout=SESSION_CHECK_TIMEOUT, verify=verify_tls)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        raise PAUnavailable(f"no answer ({type(e).__name__})") from None
+    if r.status_code == 401:
+        try:
+            ended = r.json()
+        except ValueError:
+            ended = None
+        ended = ended if isinstance(ended, dict) else {}
+        raise PASessionEnded(ended.get("code") if isinstance(ended.get("code"), str) else "signed_out",
+                             ended.get("where") if isinstance(ended.get("where"), dict) else None)
+    if r.status_code != 200:
+        raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
+
+
+DAY_FULL = "day_full"            # PhishAwareness's 429 code: its day of wider allowances is full (FX1)
+
+
+def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: str, employee: str,
+                   scope: str, countries: list[str] | None, until: date, stopped_from: list[str]) -> None:
+    """Tell PhishAwareness that its administrator gave an employee an "Allow
+    until" WIDER than the stopped sign-in it was given on (Phase 7b, N213,
+    N374) - "any", or a list with a country the entry did not have: POST
+    /api/v1/auth/portal-session/allowed with that admin's own session token
+    (the giver is that session's account there). PhishAwareness tells the
+    organisation's other administrators - the portal does not know them
+    (N83). `organisation`: the one this portal serves; `until`: the
+    organisation's last day of it. Told, or told of exactly this within the
+    hour (`throttled`): returns. Raises PASessionEnded (the session there
+    has ended), PAError with the code DAY_FULL (the organisation's
+    administrators were told of as many wider allowances in the last 24
+    hours as PhishAwareness tells in a day - FX1, N422: not told),
+    PAUnavailable (not told). The token is never logged."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/allowed"
+    body = {"organisation": organisation, "employee": employee, "scope": scope, "countries": countries,
+            "until": until.isoformat(), "stopped_from": list(stopped_from)}
+    try:
+        r = httpx.post(url, json=body, headers={"Authorization": f"Bearer {token}"},
+                       timeout=SESSION_CHECK_TIMEOUT, verify=verify_tls)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        raise PAUnavailable(f"no answer ({type(e).__name__})") from None
+    if r.status_code == 401:
+        try:
+            ended = r.json()
+        except ValueError:
+            ended = None
+        ended = ended if isinstance(ended, dict) else {}
+        raise PASessionEnded(ended.get("code") if isinstance(ended.get("code"), str) else "signed_out",
+                             ended.get("where") if isinstance(ended.get("where"), dict) else None)
+    if r.status_code == 429:
+        try:
+            said = r.json()
+        except ValueError:
+            said = None
+        if isinstance(said, dict) and said.get("code") == DAY_FULL:
+            raise PAError("PhishAwareness tells no more wider allowances today", status=429, code=DAY_FULL)
+    if r.status_code != 200:
+        raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
+
+
+def portal_logout(base_url: str, token: str, verify_tls=True, *, why: str | None = None,
+                  browser: str | None = None, network: str | None = None) -> None:
+    """Tell PhishAwareness the admin signed out of the portal (or was not
+    let in): POST /api/v1/auth/portal-session/logout with that session's
+    token. `why` (Phase 7a, N6 (i)): the portal ended the session itself -
+    "different_browser" - with the browser and network it saw; then
+    PhishAwareness tells the admin and their administrators. Raises
+    PAUnavailable when it could not be told - the caller logs it; that
+    session then ends on its own (idle, at most 30 minutes)."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/logout"
+    reason = {"json": {"why": why, "browser": browser, "network": network}} if why else {}
+    try:
+        r = httpx.post(url, headers={"Authorization": f"Bearer {token}"}, timeout=10.0,
+                       verify=verify_tls, **reason)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        raise PAUnavailable(f"no answer ({type(e).__name__})") from None
+    if r.status_code != 200:
+        # its status, so the log says "HTTP 500" - not "no answer" (review CR-L4)
+        raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
+
+
+class PAStepRefused(PAError):
+    """PhishAwareness refused an administrator's own code (6c step-up): 403
+    `code` "wrong_code", or 429 "locked" - `retry_after` (seconds, as text)
+    and `until`. Passed on to the admin as it came."""
+
+    def __init__(self, status: int, code: str, detail: str, *, retry_after: str | None = None,
+                 until: str | None = None):
+        super().__init__("the code was refused", status=status, detail=detail)
+        self.code = code
+        self.retry_after = retry_after
+        self.until = until
+
+
+STEP_UP_TIMEOUT = 10.0
+
+
+def portal_step_up(base_url: str, token: str, code: str, employee: str | None,
+                   verify_tls=True, *, at: str = "reset_two_step") -> None:
+    """Ask PhishAwareness whether `code` is the administrator's own, now -
+    before the admin changes an employee's two-step sign-in (6c: a reset) or
+    this portal's PhishAwareness connection (`at="connection"`, P10):
+    POST /api/v1/auth/portal-session/step-up with that admin's portal session
+    token. It is checked there, on the admin's account (the portal has no
+    copy of an admin's key), and used up. Raises PAStepRefused (403 / 429,
+    as it came), PASessionEnded (the session there has ended), PAUnavailable
+    (no usable answer). Neither the token nor the code is logged."""
+    url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/step-up"
+    try:
+        r = httpx.post(url, json={"code": code, "at": at, "employee": employee},
+                       headers={"Authorization": f"Bearer {token}"}, timeout=STEP_UP_TIMEOUT,
+                       verify=verify_tls)
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        log.warning("admin step-up: PhishAwareness unreachable at %s: %s", url, type(e).__name__)
+        raise PAUnavailable("PhishAwareness is unavailable") from None
+    try:
+        body = r.json()
+    except ValueError:
+        body = None
+    if r.status_code == 401:
+        body = body if isinstance(body, dict) else {}
+        raise PASessionEnded(body.get("code") if isinstance(body.get("code"), str) else "signed_out",
+                             body.get("where") if isinstance(body.get("where"), dict) else None)
+    if r.status_code in (403, 429) and isinstance(body, dict) and isinstance(body.get("code"), str):
+        until = body.get("until") if isinstance(body.get("until"), str) else None
+        raise PAStepRefused(r.status_code, body["code"], str(body.get("detail") or ""),
+                            retry_after=r.headers.get("Retry-After"), until=until)
+    if r.status_code != 200 or not (isinstance(body, dict) and body.get("status") == "ok"):
+        log.warning("admin step-up: PhishAwareness at %s answered HTTP %s", url, r.status_code)
+        raise PAUnavailable("PhishAwareness is unavailable", status=r.status_code)
 
 
 def _req(conn: PAConn, method: str, path: str, **kw):
@@ -148,11 +504,12 @@ def _req(conn: PAConn, method: str, path: str, **kw):
         raise PAError(f"{method} {path}: {text}", kind="network", detail=text) from None
     if r.status_code >= 400:
         try:
-            detail = r.json().get("detail")
-        except Exception:        # not JSON / not an object: no detail to report
-            detail = None
+            body = r.json()
+        except Exception:        # not JSON: no detail to report
+            body = None
+        body = body if isinstance(body, dict) else {}       # nor when it is not an object
         raise PAError(f"{method} {path} -> {r.status_code}: {r.text[:200]}",
-                      status=r.status_code, detail=detail, kind="http")
+                      status=r.status_code, detail=body.get("detail"), kind="http", code=body.get("code"))
     if not r.content:
         return {}
     try:
@@ -220,3 +577,91 @@ def test_connection(db) -> dict:
     except PAError as e:
         out.update(ok=False, error=str(e))
     return out
+
+
+COUNTRY_MODES = ("off", "alert", "block")
+MAX_COUNTRIES = 30                       # the setting holds 1 to 30 (the backend's MAX_COUNTRIES)
+MAX_TIME_ZONE = 64
+_CODE = re.compile(r"[A-Z]{2}\Z")
+
+
+def sign_in_countries(db) -> dict:
+    """The organisation's trusted countries as PhishAwareness has them saved
+    (Phase 7b, N194, N340): GET .../portal/sign-in-countries with the service
+    token. Returns {"mode", "countries", "time_zone", "second_source"} -
+    checked first (N349): a mode of the three; Alert and Block with 1 to 30
+    two-letter codes (none would put every network outside); a time zone's
+    name, or none; the tick, true or false. PAError otherwise:
+    "not_configured", "network", "http" (404: a PhishAwareness older than the
+    setting, or no such organisation) or "answer" - not that shape: it is not
+    taken."""
+    conn = _conn(db)
+    answer = _req(conn, "GET", f"{conn.portal_base}/sign-in-countries")
+    ok = isinstance(answer, dict)
+    mode, codes = (answer.get("mode"), answer.get("countries")) if ok else (None, None)
+    zone, tick = (answer.get("time_zone"), answer.get("second_source")) if ok else (None, None)
+    if not (mode in COUNTRY_MODES and isinstance(codes, list) and len(codes) <= MAX_COUNTRIES
+            and all(isinstance(code, str) and _CODE.match(code) for code in codes)
+            and (codes or mode == "off")
+            and (zone is None or (isinstance(zone, str) and 0 < len(zone) <= MAX_TIME_ZONE))
+            and isinstance(tick, bool)):
+        raise PAError("GET sign-in-countries: PhishAwareness did not answer with the setting",
+                      status=200, detail="sign-in-countries: not the setting", kind="answer")
+    return {"mode": mode, "countries": list(codes), "time_zone": zone, "second_source": tick}
+
+
+ALERT_DONE = ("sent", "throttled")
+DAY_BUDGET = "day"          # a throttled alert's `why`: its kinds' day budget was spent - not told (FX2)
+
+
+def security_alert(db, *, kind: str, email: str, browser: str | None, network: str | None,
+                   at, country: str | None = None, second: str | None = None) -> tuple[str, str | None]:
+    """Tell the organisation's administrators of a high-risk event on an
+    employee's sign-in (Phase 7a, N12) - through PhishAwareness, which knows
+    who they are and words the email: POST .../portal/security-alerts with
+    the service token. `kind`: one of sign_in_watch.HIGH_RISK; `browser` and
+    `network`: the portal's own words for them; `at`: when it happened.
+    Returns PhishAwareness's "status" - "sent", or "throttled" (either way
+    it is done with) - and, for "throttled", why when it said so: "hour"
+    (told of within the hour) or DAY_BUDGET (Phase 7b, FX2, N423); PAError
+    otherwise (422: no active employee with that address on the roster)."""
+    conn = _conn(db)
+    body = {"kind": kind, "email": email, "browser": browser, "network": network, "at": at.isoformat()}
+    if country is not None:                  # the country kinds only (Phase 7b, N341): where the network is
+        body["country"] = country
+    if second is not None:
+        body["second"] = second
+    answer = _req(conn, "POST", f"{conn.portal_base}/security-alerts", json=body)
+    status = answer.get("status") if isinstance(answer, dict) else None
+    if status not in ALERT_DONE:
+        raise PAError("POST security-alerts: PhishAwareness did not say sent or throttled",
+                      status=200, detail="security-alerts: no status", kind="answer")
+    why = answer.get("why") if status == "throttled" else None
+    return status, why if isinstance(why, str) else None
+
+
+SUMMARY_DONE = ("sent", "throttled")
+
+
+def review_summary(db, *, entries: int, high: int, employees: int, no_country_data: bool,
+                   not_asked: int) -> str:
+    """Give PhishAwareness the portal's daily summary for the organisation's
+    administrators (Phase 7b, N200, N378): numbers and flags only - how many
+    employee entries are new on the Activity page, how many of them are high
+    risk, about how many employees; no country data here while the check is
+    on; how often this portal's lookup service could not be asked yesterday.
+    PhishAwareness knows who the administrators are (N83) and words the
+    email: POST .../portal/review-summary with the service token. Returns
+    "sent", or "throttled" (said today already - by another of this portal's
+    processes); PAError otherwise (404: a PhishAwareness older than the
+    summary, or no such organisation; 503: no administrator could be
+    emailed)."""
+    conn = _conn(db)
+    answer = _req(conn, "POST", f"{conn.portal_base}/review-summary",
+                  json={"entries": entries, "high": high, "employees": employees,
+                        "no_country_data": no_country_data, "not_asked": not_asked})
+    status = answer.get("status") if isinstance(answer, dict) else None
+    if status not in SUMMARY_DONE:
+        raise PAError("POST review-summary: PhishAwareness did not say sent or throttled",
+                      status=200, detail="review-summary: no status", kind="answer")
+    return status

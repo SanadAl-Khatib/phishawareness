@@ -34,6 +34,305 @@ created. Credential-like columns are rejected.
 | Manage users | Yes | Yes | - | - |
 | Export CSV | Yes | Yes | Yes | Yes (own dept) |
 
+## Two-step sign-in
+
+Every console account signs in with its password **and** a 6-digit code from
+an authenticator app (any app that does time-based codes - Google
+Authenticator, Microsoft Authenticator, Aegis, a password manager). There is
+no account without it, and no setting to turn it off.
+
+**First sign-in.** After the password, an account that has no authenticator
+yet is taken through setting one up: scan the QR code (or type the key shown
+under it), then type the code the app shows. The console then lists **ten
+recovery codes** - once. Copy or download them and keep them away from the
+phone; each one signs you in a single time when the app is not at hand ("Use
+a recovery code" at the code step). You have 30 minutes for this; the
+password's own step leaves 5 minutes for the code.
+
+**Every sign-in after that:** password, then the app's current code. Each
+code works once - if you are asked again within the same half minute, wait
+for the next code. Five wrong codes end that sign-in (start again with the
+password); ten wrong codes within 15 minutes - or thirty within a day - pause
+code checks for the account: 15 minutes the first time, and longer each time
+it happens again within a day (1 hour, 4 hours, then 24 hours). The console
+says until when; the portal's admin sign-in gives one answer for everything,
+so there a paused account reads "incorrect email, password or code" until the
+pause ends. Sign-ins that are already running are not affected, and the
+pause always ends by itself; an administrator's reset of the person's
+two-step sign-in (below) ends it at once. Sign-ins that used up their tries,
+pauses and refused codes in the dialogs below are written to the audit log.
+
+**Your own account** (header -> **Account**):
+
+| You want to | Do this | You need |
+|---|---|---|
+| See how many recovery codes are left | Open **Account** | - |
+| Get ten new recovery codes (the old ones stop working) | **Make new recovery codes** | The app's current code |
+| Move to a new phone / another app | **Change authenticator app**, scan the new QR code, type the NEW app's code | The old app's code - or a recovery code if the old phone is gone |
+
+Changing the app ends the account's other sign-ins and replaces the recovery
+codes. The new app's QR code works for half an hour and for five wrong codes;
+after that - or after **Cancel** - delete the half-added entry in the app and
+start the change again. Every such change - and every sign-in made with a recovery code - is
+written to the audit log and emailed to the account.
+
+**Someone lost the phone AND the recovery codes.** An administrator resets
+their two-step sign-in: **Manage -> Users**, the row's **Reset two-step
+sign-in**. The "Two-step sign-in" column shows who has it set up.
+
+| Who is locked out | Who resets |
+|---|---|
+| Operator, department viewer | An organisation administrator (or the super administrator) |
+| Organisation administrator | The super administrator |
+| Super administrator | On the server: `python -m app.admin_recovery --reset-two-step` (add `--email ADDRESS` when there are several) |
+
+The dialog asks for a code from **your own** authenticator app - proof that
+it is you, now, and not a console left open. A wrong code there is counted on
+your account like any other; it never signs you out. Nobody resets their own.
+The reset removes the person's authenticator and recovery codes, signs them
+out everywhere, is written to the audit log and emailed to them; at their
+next sign-in they set two-step sign-in up again. A **password reset does not
+touch two-step sign-in** - whoever controls the mailbox still needs the
+phone.
+
+The portal's **Administrator** sign-in asks for the same code next to the
+password (set two-step sign-in up in the console first). Portal employees
+have two-step sign-in of their own in the portal - see
+`docs/PORTAL_GUIDE.md`, "Two-step sign-in for employees".
+
+## Sign-in alerts, the Security page and "To review" (Phase 7a)
+
+PhishAwareness watches every sign-in and every signed-in request, and tells
+the account's owner what it noticed - by email, and on their **Security**
+page. Every email, notice and sign-out screen that sends someone there says where it is:
+"In the console, open Account (top right): Security is on that page."
+
+**Emails to the owner.** A sign-in from a new device or a new network
+(a network none of the account's sign-ins used in 90 days - at most one
+such email a day); a device cookie copied to another browser; a sign-in
+that got the password right and then used up its tries, or stopped (no
+code, the set-up not finished - told 15 minutes later unless a sign-in
+followed; one such email lists at most 10, then how many more); every pause of the account's code checks; a session used from
+another browser (it ends at once); wrong codes from a new network (5 end
+the session). If a sign-in was the owner, there is nothing to do.
+
+**The code to go on.** A signed-in console used from a network the sign-in
+has not used - and none of the account's sign-ins used in 90 days - is
+paused: the console asks for the code of the authenticator app ("Type your
+code to go on") and then goes on where it was - except a change that asked
+for your code (new recovery codes, another app, a reset of someone's two-step
+sign-in): the code for the network has used that code's time, so the change
+is not sent and waits for the next code. One code serves every tab of
+the console in that browser: a tab still asking goes on by itself once
+you come back to it. Moving to a new network
+(another office, mobile data, a VPN) asks again each time. Without the
+phone: sign out and sign in again with a recovery code. Ending a sign-in,
+forgetting a device and "This wasn't me" on the Security panel wait for
+the code there too; without the phone or a recovery code, ask an
+administrator: resetting your two-step sign-in (Manage -> Users) signs you
+out everywhere. Five wrong codes
+from one network end the sign-in. The portal's administrator pages ask the
+same way (PhishAwareness checks the code).
+
+**The Security page** (Account, top right - every role): where the account
+is signed in now (**End** another sign-in), the sign-ins waiting for a code
+(someone typed the password - **End** it), the devices of the last 90 days
+(**Forget** one: it asks first, naming the device - its next sign-in counts
+as new again, a sign-in running on it is not ended), the sign-ins and why
+each ended, what was noticed (a sign-in that can still get its code reads
+"waiting for its code"; once it cannot, "then the sign-in stopped"), and
+the wrong passwords per minute. **This
+wasn't me** ends every sign-in of the account (this one too), stops the
+password - a link to choose a new one goes to the account's address (1
+hour; one that cannot be sent puts the account on the "To review" list as
+`wasnt_me_mail_failed` - its owner can ask for a new link with "Forgot
+password?", which the signed-out screen then offers) - cancels the unused recovery codes and forgets every device; the
+networks of the sign-ins before it count as new again (a sign-in used from
+one asks for the code) - in the portal's admin pages too: PhishAwareness tells
+the portal when it was said. The authenticator app keeps working; replace it in the Account view if its key
+may be known. Without the app, an administrator resets two-step sign-in
+(see above). A portal administrator's sign-ins to the portal are listed here
+too. A portal sign-in ended here (End, **This wasn't me**, an account
+disabled or its role changed) can change nothing on the portal from that
+moment - every change there asks PhishAwareness first; its admin pages
+still show what they read for up to a minute, until the portal's next check.
+Two exceptions. While PhishAwareness does not answer, the portal cannot ask:
+a change still goes on for up to 5 minutes after PhishAwareness last
+answered; after that it is refused until PhishAwareness answers again. And
+for 15 seconds after a check that got no answer, a change does not ask again
+(even if PhishAwareness is answering again by then).
+
+**"To review"** (the tab for organisation administrators and the super
+administrator). What the sign-in watch put on your list about the accounts
+you look after: sign-ins that stopped after the password, the high-risk
+events (marked **High risk**: a copied device cookie, a pause of the code
+checks, another browser, wrong codes from a new network, "This wasn't me")
+and heavy guessing (20 wrong passwords within an hour). Look into each entry
+- ask the person whether it was them - then **Mark reviewed**, with a note
+if you like (the other administrators see it; it is on the record). The
+**Reviewed** list keeps who reviewed what, when, and the note. An
+organisation administrator sees their organisation's accounts but their
+own; the super administrator sees the organisation administrators' own and
+every account of an organisation with no other active administrator. Once a
+day, when something new waits, the administrators get one summary email (no
+links - open the console).
+
+**Running it (ops notes).**
+- *The upkeep job* runs in the backend's own thread every 5 minutes: the
+  delayed emails, the wrong-password counts, the daily summary, and once a
+  day the 90-day cleanup (sign-in events, devices, sessions that ended,
+  used / revoked / expired account links - in batches of 500; never the audit
+  log, the two-step tables or accounts). `UPKEEP` turns it off (`0`, `false`,
+  `no`) - only for the tests: without it nothing above happens. Several
+  processes may run it - each email is claimed once. A step that fails does
+  not stop the others: a busy database (SQLite's SQLITE_BUSY / SQLITE_LOCKED,
+  Postgres's SQLSTATE class 40 or 55P03) waits for the next run, a warning each
+  time; another database error (a read-only database, a full disk, a broken
+  constraint - named as the database names it, e.g. `SQLITE_READONLY`,
+  `DiskFull 53100`, `ReadOnlySqlTransaction 25006`) is an error
+  about once a day, without the SQL; any other failure - a driver error the
+  database did not name included - is logged with its traceback about once a
+  day.
+- *The device cookie* `pa_device` (`__Host-pa_device` in production) lives a
+  year and stays at sign-out; clearing it makes the next sign-in a new
+  device (one email).
+- *The client's address* decides "a new network": behind a reverse proxy set
+  `FORWARDED_ALLOW_IPS` to the proxy's address, or every request comes from
+  the proxy's network. A request with no usable address goes on as from a
+  known network (nothing to compare) - the log says so once. In development, `127.0.0.1` and `::1` are different
+  networks, and the browser's device emulation is a different browser.
+- *Mail* must work: the alerts, the "This wasn't me" link and the summary are
+  emails (development: the dev outbox). An email the mail server refuses is
+  tried again - a delayed email as long after as it has waited (5 minutes at
+  first, at most an hour; given up, with an error line, once its sign-in is a
+  day old - it stays on "To review" where its kind is listed), the summary's
+  entries in the next day's summary (unless another administrator got them) -
+  and the log names the sign-in events that wait.
+
+## Trusted countries (Phase 7b)
+
+An organisation can say from which countries its people sign in - to the
+console, to the portal's administrator pages and to the portal.
+
+**The setting** (Manage -> Settings, "Sign-in countries" - the organisation's
+administrators and the super administrator; operators and viewers do not see
+it):
+- **Off** (the default): sign-ins are not checked by country.
+- **Alert:** a sign-in from outside the trusted countries goes on. The person
+  and the administrators are emailed, and it is listed on "To review".
+- **Block:** a sign-in from outside the trusted countries is stopped - after
+  the right password and code, so the code is used - and so is a request of a
+  running sign-in from outside them. The administrators are emailed; one of
+  them can allow it on "To review" (below). The person is told "This sign-in is
+  from outside the countries your organisation trusts. An administrator must
+  approve it. ..." - never which countries are trusted. A running console or
+  portal stays signed in: it says so until a request from a trusted network
+  goes through.
+- **The trusted countries:** 1 to 30, picked by name or code.
+- **Your organisation's time zone** (an IANA name, such as Europe/Paris): the
+  organisation's days end at midnight there - for a device trusted for the
+  day, and for "Allow until".
+- **Also check with IPinfo Lite** (the second source, below): only when this
+  server has a lookup service set up.
+
+Saving needs **your own code** from your authenticator app (a session left
+open cannot change it); the change is on the audit log, the other
+administrators are emailed, and the portal follows it within 5 minutes. The
+page refuses, in words, what would lock you out or check nothing: Alert or
+Block when the server has no country data, when it sees no address for you,
+or when your own network is outside the countries you are saving. It shows
+"Your address now" (the country this server places you in - check it before
+choosing Block), the country data's date (red when there is none), and the
+lookup service's last answer and yesterday's misses. The super administrator
+is never checked (no organisation).
+
+**Where an address is.** The network of the address (its /24, or /48 for
+IPv6) is looked up in the internet registries' daily file: the country the
+block was **registered** to - not where it is used (clouds, VPNs, roaming
+phones). A private network counts as inside; an address the file does not
+place counts as outside. With no country data the check is skipped - never a
+lock-out - and the setting page and the daily summary say so.
+
+**A device trusted for the day** (Alert and Block). A device that completes a
+sign-in - or types the code to go on - on a network inside the trusted
+countries is not asked for the code again on other networks inside them until
+the organisation's midnight (Phase 7a's code to go on still asks for a new
+network outside them, and everywhere with Off). The portal's administrators
+get no day trust: their devices are PhishAwareness's.
+
+**"Allow until"** (on "To review", on an entry "Stopped: a sign-in from
+outside the trusted countries" - in any list). Another administrator - never
+the person - allows that person to sign in from outside the trusted countries
+until the end of a day (a week on unless you change it; at most 30 days, by
+the organisation's days):
+- **These countries only** - the countries that were outside at that sign-in
+  (preselected);
+- **Chosen countries** - 1 to 30, picked by name or code;
+- **All countries** - Block switched off for that person until then: it needs
+  your own code.
+A note goes with the entry, which is marked reviewed. The person is emailed;
+an allowance wider than the entry is emailed to the other administrators (and
+the super administrator); all of it is on the record. The entry shows its
+active allowances with **Remove** (it asks first; the person is told), and
+the **Allowed** list holds every entry an allowance is active on. The
+portal's Activity page does the same for its employees (the portal's guide,
+section 9c).
+
+**The second source: a lookup service (optional).** The registries' file
+alone is a complete check. An operator may add IPinfo Lite as a second
+opinion: a free IPinfo account, its token in `COUNTRY_LOOKUP_KEY` and
+`COUNTRY_LOOKUP=ipinfo` (the portal: its own `PORTAL_COUNTRY_LOOKUP` and
+`PORTAL_COUNTRY_LOOKUP_KEY`). Then an organisation may tick "Also check with
+IPinfo Lite".
+- *What is sent, to whom, when:* the first address of a new network (its /24
+  or /48 - never the person's own address, a name or an account) goes to
+  IPinfo (`https://api.ipinfo.io/lite/`, a US company; its terms:
+  `https://ipinfo.io/terms-of-service`, its data-processing agreement
+  `https://ipinfo.io/data-processing-agreement`, its privacy policy
+  `https://ipinfo.io/privacy-policy`) - at most once a day per network, for an
+  organisation that ticked it, when a sign-in or a request comes from a
+  network the file places inside (under Block also at a right password from
+  outside). An answer is used for a day. IPinfo also sees this server's
+  address.
+- *What it does:* a sign-in is outside when either the file or IPinfo says so -
+  IPinfo can add a stop, never remove one. Block waits for its answer 2
+  seconds at most at a sign-in; when it does not answer, the file decides.
+- *Its credit line:* IPinfo's data is under CC BY-SA 4.0 and must be credited
+  wherever an answer is shown - "IP address data is powered by IPinfo", linked
+  to `https://ipinfo.io`. The setting page, both review lists and the
+  console's Security panel show it.
+- *Before turning it on,* check your own data-protection duties: these
+  addresses are personal data, processed in the United States. *To stop it:*
+  untick it (one organisation), or unset `COUNTRY_LOOKUP` / its key (the whole
+  server).
+
+**Running it (ops notes).**
+- *The country data:* the upkeep job fetches the registries' combined file
+  (`https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/`, about 55 MB)
+  once a day over HTTPS when its SHA-256 says it changed, checks it and keeps
+  it in `COUNTRY_DATA_DIR` (default `backend/country_data`; the portal's
+  `PORTAL_COUNTRY_DATA_DIR` may be the same folder) - on persistent storage.
+  The last good copy stays in use when a download fails or a file looks wrong;
+  older than 7 days, the setting page says so. Without internet, set
+  `COUNTRY_DOWNLOAD=0` and drop the file in yourself: `python -m app.countries
+  import <file or folder>` (the combined file or the five registries' files).
+- *Outbound HTTPS* from both apps: `ftp.ripe.net`; with a lookup service also
+  `api.ipinfo.io`.
+- *The switches:* `SIGN_IN_COUNTRIES=off` (backend) and
+  `PORTAL_SIGN_IN_COUNTRIES=off` (portal) make every organisation behave as
+  Off on that install - the emergency switch if a setting locks people out.
+  Each switch is its own app's: to stop the checks at the portal too, set
+  both. A switch takes on or off (or 1 / true / yes, 0 / false / no); any
+  other value is taken as on - the start's log and the setting page say so.
+  `DEV_LOOPBACK_COUNTRY` (development only - refused in production) gives a
+  loopback address a country, to try it on one machine.
+- *The client's address* decides the country: behind a reverse proxy, set
+  `FORWARDED_ALLOW_IPS` to the proxy's address - **never `*`**: then any
+  client can choose its own address with an X-Forwarded-For header (a private
+  one counts as inside), and Block checks nothing.
+- *The daily summary* says when there is no country data while a check is on,
+  and how often the lookup service could not be asked yesterday.
+
 ## CSV export
 
 The **⬇ Export** button (and `GET /api/v1/tenants/{tid}/manage/export/employees.csv`)

@@ -22,11 +22,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app import upkeep
 from app.accounts import passwords, signup
 from app.accounts.passwords import log_configuration as log_password_configuration
 from app.accounts.passwords import preload as preload_password_list
 from app.accounts.signup import wait_until_done as wait_for_sign_ups
 from app.config import settings
+from app.countries import refresh as country_data
 from app.crypto import ensure_secrets_encrypted
 from app.db import SessionLocal, init_db
 from app.logging_config import configure_logging
@@ -38,6 +40,8 @@ from app.routes_account import router as account_router
 from app.routes_admin import router as admin_router
 from app.routes_dev import router as dev_router
 from app.routes_employee import router as employee_router
+from app.routes_security import router as security_router
+from app.security import OtherAccount, SessionEnded, StepRefused, clear_pending_cookies
 from app.seed import ensure_seed
 
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -88,9 +92,25 @@ async def _auto_sync_loop() -> None:
         await run_auto_sync()
 
 
+def log_key_configuration() -> None:
+    """In development the published keys are allowed - and said loudly at
+    every start, naming the settings (never their values)."""
+    problems = settings.key_problems()
+    if problems:
+        named = " ".join(problems)
+        risks = [risk for risk, by in (
+            ("anyone who can reach the portal can forge an admin sign-in", "PORTAL_SECRET_KEY"),
+            ("the secrets in a copied database can be read", "PORTAL_ENCRYPTION_")) if by in named]
+        log.warning("%s: %s. Allowed only because PORTAL_ENV is development - any other value "
+                    "refuses to start. Give this install its own keys: run "
+                    "backend/scripts/make_local_secrets.py (Start-PhishAwareness.bat runs it).",
+                    "; ".join(problems), " and ".join(risks))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
+    log_key_configuration()   # published keys: refused outside development (below), loud here
     log_mail_configuration()      # where account email goes; warns if production can't send
     log_password_configuration()  # which breach checks run; warns about a typo
     # the leaked-password list (~1 s to load) off the event loop, so the
@@ -106,9 +126,17 @@ async def lifespan(app: FastAPI):
     task = None
     if settings.AUTO_SYNC_SECONDS and settings.AUTO_SYNC_SECONDS > 0:
         task = asyncio.create_task(_auto_sync_loop())
+    # the saved country table into use before requests are served (N236);
+    # a missing or broken one never stops the start
+    country_data.at_start()
+    # the upkeep job (Phase 7a: delayed sign-in emails, the administrators'
+    # alerts, the 90-day cleanup) - once the database is ready, in its own thread
+    upkeep.start()
     yield
     if task:
         task.cancel()
+    # before the mail wait below: what its last run queued is waited for too
+    await asyncio.to_thread(upkeep.stop)
     # the sign-up worker and the mail sender are daemon threads: a restart
     # must not drop sign-ups or activation / reset emails still queued
     # - and a wait that runs out says what it left behind (review SF-6)
@@ -120,15 +148,18 @@ async def lifespan(app: FastAPI):
                   "(their links stay valid; the people can ask again)", mailer.pending())
 
 
-# Fail fast: never run in production on the built-in dev secret.
-if settings.is_production() and settings.secret_is_default():
+# Fail fast: outside development (any PORTAL_ENV - or ENV - not on its
+# allow-list, staging and typos too, not only production) never start on a
+# key published with PhishAwareness or a short PORTAL_SECRET_KEY (audit N8).
+# The values are never shown.
+if not settings.is_development() and settings.key_problems():
     raise RuntimeError(
-        "PORTAL_SECRET_KEY is still the development default. Set a strong "
-        "PORTAL_SECRET_KEY before running with PORTAL_ENV=production.")
-if settings.is_production() and settings.encryption_key_is_default():
-    raise RuntimeError(
-        "PORTAL_ENCRYPTION_KEY is still the development default. Generate a "
-        "real Fernet key before running with PORTAL_ENV=production.")
+        f"{'PORTAL_ENV' if os.getenv('PORTAL_ENV') is not None else 'ENV'}="
+        f"{(settings.ENV or '').strip()!r} is not development, and "
+        + "; ".join(settings.key_problems())
+        + ". Give this install its own keys: run backend/scripts/make_local_secrets.py, or set "
+        "PORTAL_SECRET_KEY and PORTAL_ENCRYPTION_KEY in portal/.env or the environment "
+        "(see .env.example).")
 
 _docs = None if settings.is_production() else "/docs"
 _redoc = None if settings.is_production() else "/redoc"
@@ -142,6 +173,34 @@ async def _validation_error(request, exc):
     an address. Drop them, as the backend does (its review a5eeb0e)."""
     errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+@app.exception_handler(SessionEnded)
+async def _session_ended(request, exc: SessionEnded):
+    """Why a session ended, in the body: {"detail", "code"[, "where"]}."""
+    body = {"detail": exc.detail, "code": exc.code}
+    if exc.where:
+        body["where"] = exc.where
+    return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
+
+
+@app.exception_handler(StepRefused)
+async def _step_refused(request, exc: StepRefused):
+    """A second step's refusal (6c): {"detail", "code"} and what the page
+    needs (tries_left, until); a sign-in that is over takes its cookies with
+    it - those the request presented."""
+    response = JSONResponse(status_code=exc.status_code,
+                            content={"detail": exc.detail, "code": exc.code, **exc.more},
+                            headers=exc.headers)
+    if exc.forget:
+        clear_pending_cookies(request, response)
+    return response
+
+
+@app.exception_handler(OtherAccount)
+async def _other_account(request, exc: OtherAccount):
+    return JSONResponse(status_code=exc.status_code,
+                        content={"detail": exc.detail, "code": "other_account"})
 
 
 app.add_middleware(SecurityHeadersMiddleware)
@@ -169,6 +228,7 @@ def health():
 
 app.include_router(account_router)
 app.include_router(employee_router)
+app.include_router(security_router)
 app.include_router(admin_router)
 app.include_router(dev_router)  # dev outbox viewer: 404 outside development / off this machine
 

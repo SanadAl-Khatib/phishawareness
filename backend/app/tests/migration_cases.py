@@ -1,5 +1,6 @@
-"""Checks of the accounts migration (Phase 5b-1) that run on SQLite
-(test_accounts_schema.py) and on Postgres (test_postgres.py) alike.
+"""Checks of the accounts migrations (Phase 5b-1; the sign-in sessions of
+Phase 6a-1) that run on SQLite (test_accounts_schema.py) and on Postgres
+(test_postgres.py) alike.
 
 Each takes an engine on an EMPTY database or schema, migrates it with Alembic
 and asserts; the revision is named, not "head", so a later migration never
@@ -18,6 +19,13 @@ from app.db.migrate import alembic_config
 
 ACCOUNTS = "c5d6e7f8a9b0"
 ADDRESSES = "d6e7f8a9b0c1"
+SESSIONS = "e7f8a9b0c1d2"
+SERVICE_TOKENS = "f8a9b0c1d2e3"
+TWO_STEP = "a9b0c1d2e3f4"
+LOCK_LADDER = "b0c1d2e3f4a5"
+WAITING_KEY = "c1d2e3f4a5b6"
+NEW_DEVICES = "d2e3f4a5b6c7"
+LIST_INDEXES = "e3f4a5b6c7d8"
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -26,6 +34,8 @@ DEMO = ("admin+1a2b3c4d@demo.local", "Operator+1a2b3c4d@Demo.Local", " viewer@DE
 KEPT = ("owner@acme.test", "someone@demo.local.example.com", "me@notdemo.local")
 
 _NOW = datetime(2026, 9, 27, 12, 0, tzinfo=timezone.utc)
+# the end of a sign-in still running when a migration runs (it reads the real clock)
+_LATER = datetime(2099, 1, 1, tzinfo=timezone.utc)
 
 
 def _upgrade(eng, revision):
@@ -194,3 +204,462 @@ def one_account_per_address_whatever_its_case(eng):
     _downgrade(eng, ACCOUNTS)                  # and back: the index goes
     with eng.connect() as c:
         assert "uq_users_email_lower" not in {i["name"] for i in inspect(c).get_indexes("users")}
+
+
+def _add_session(c, sid, user_id, app="console", stage="active", **extra):
+    cols = {"id": sid, "user_id": user_id, "app": app, "stage": stage,
+            "token_hash": sid.ljust(64, "0"), "created_at": _NOW, "last_seen_at": _NOW,
+            "expires_at": _NOW, **extra}
+    c.execute(text(f"INSERT INTO auth_sessions ({', '.join(cols)}) "
+                   f"VALUES ({', '.join(':' + k for k in cols)})"), cols)
+
+
+def _add_audit(c, aid, **extra):
+    cols = {"id": aid, "tenant_id": "t1", "actor": "one@acme.test", "action": "kept",
+            "created_at": _NOW, **extra}
+    c.execute(text(f"INSERT INTO audit_log ({', '.join(cols)}) "
+                   f"VALUES ({', '.join(':' + k for k in cols)})"), cols)
+
+
+def one_active_session_per_person_per_app(eng):
+    """Phase 6a-1 (decision "Sessions"): the database itself holds each person
+    to ONE active, unrevoked session per app, so two sign-ins racing each other
+    can never both end up active. A revoked row, the other app, a sign-in
+    still waiting for its second step and other people do not count; and a
+    token hash belongs to one row only."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, SESSIONS)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_session(c, "s-live", "u1")
+        _add_session(c, "s-old", "u1", revoked_at=_NOW, revoked_reason="signed_in_elsewhere")
+        _add_session(c, "s-portal", "u1", app="portal_admin")
+        _add_session(c, "s-pending", "u1", stage="pending")
+        _add_session(c, "s-other", "u2")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_session(c, "s-second", "u1")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_session(c, "s-copy", "u2", stage="pending", token_hash="s-live".ljust(64, "0"))
+    with eng.begin() as c:                     # once revoked, a new one may be active
+        c.execute(text("UPDATE auth_sessions SET revoked_at = :now WHERE id = 's-live'"),
+                  {"now": _NOW})
+        _add_session(c, "s-new", "u1")
+    with eng.connect() as c:
+        failures = c.execute(text("SELECT mfa_failures FROM auth_sessions WHERE id = 's-new'"))
+        assert failures.scalar() == 0
+
+
+def sessions_go_with_their_user_and_audit_rows_keep_theirs(eng):
+    """A person's sessions are deleted with them; an audit row keeps the id of
+    the session that wrote it - with no foreign key, so old sessions can be
+    deleted (90-day retention, Phase 7) without touching the audit history."""
+    _upgrade(eng, SESSIONS)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_session(c, "s1", "u1")
+        _add_audit(c, "a1", session_id="s1", ip="203.0.113.9", user_agent="Firefox/131")
+        c.execute(text("DELETE FROM users WHERE id = 'u1'"))
+    with eng.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM auth_sessions")).scalar() == 0
+        kept = c.execute(text("SELECT session_id, ip, user_agent FROM audit_log")).one()
+        assert tuple(kept) == ("s1", "203.0.113.9", "Firefox/131")
+
+
+def the_sessions_downgrade_keeps_the_audit_history(eng):
+    """downgrade(): auth_sessions and the three audit columns go; every audit
+    row, the audit log's tenant foreign key and its index stay (SQLite rebuilds
+    the table to drop a column) - and it upgrades again."""
+    _upgrade(eng, SESSIONS)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_audit(c, "a1", session_id="s1", ip="203.0.113.9", user_agent="Firefox/131")
+    _downgrade(eng, ADDRESSES)
+    with eng.connect() as c:
+        insp = inspect(c)
+        assert "auth_sessions" not in insp.get_table_names()
+        columns = {col["name"] for col in insp.get_columns("audit_log")}
+        assert columns == {"id", "tenant_id", "actor", "action", "detail", "created_at"}
+        fks = [(fk["name"], fk["referred_table"]) for fk in insp.get_foreign_keys("audit_log")]
+        assert fks == [("fk_audit_log_tenant_id_tenants", "tenants")]
+        assert "ix_audit_log_tenant_id" in {ix["name"] for ix in insp.get_indexes("audit_log")}
+        rows = [tuple(r) for r in c.execute(text("SELECT id, tenant_id, action FROM audit_log"))]
+        assert rows == [("a1", "t1", "kept")]
+    _upgrade(eng, SESSIONS)
+
+
+def service_tokens_are_unique_and_go_with_their_organisation(eng):
+    """Phase 6a-1 (Gate 1 Q4): one row per token hash; an organisation's
+    tokens are deleted with it; the downgrade drops them all."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, SERVICE_TOKENS)
+    row = {"id": "k1", "tenant_id": "t1", "name": "nightly", "token_hash": "a" * 64,
+           "scopes": '["events:write"]', "created_at": _NOW, "expires_at": _NOW}
+    insert = text("INSERT INTO service_tokens (id, tenant_id, name, token_hash, scopes, "
+                  "created_at, expires_at) VALUES (:id, :tenant_id, :name, :token_hash, "
+                  ":scopes, :created_at, :expires_at)")
+    with eng.begin() as c:
+        _add_tenant(c)
+        c.execute(insert, row)
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        c.execute(insert, {**row, "id": "k2"})
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM tenants WHERE id = 't1'"))
+    with eng.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM service_tokens")).scalar() == 0
+    _downgrade(eng, SESSIONS)
+    with eng.connect() as c:
+        assert "service_tokens" not in inspect(c).get_table_names()
+
+
+def _insert(c, table, cols):
+    c.execute(text(f"INSERT INTO {table} ({', '.join(cols)}) "
+                   f"VALUES ({', '.join(':' + k for k in cols)})"), cols)
+
+
+def _add_totp(c, tid, user_id, **extra):
+    _insert(c, "user_totp", {"id": tid, "user_id": user_id, "created_at": _NOW, **extra})
+
+
+def _add_recovery_code(c, rid, user_id, code_hash="a" * 64, **extra):
+    _insert(c, "recovery_codes", {"id": rid, "user_id": user_id, "code_hash": code_hash,
+                                  "created_at": _NOW, **extra})
+
+
+def one_authenticator_per_person_and_each_recovery_code_once(eng):
+    """Phase 6b (decision "2FA"): a person has at most ONE authenticator row,
+    and a recovery code is theirs once; a new row has nothing confirmed, no
+    code used and no failure counted; both tables go with the account; the
+    downgrade drops them - and it upgrades again."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, TWO_STEP)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_totp(c, "k1", "u1")
+        _add_totp(c, "k2", "u2")
+        _add_recovery_code(c, "r1", "u1")
+        _add_recovery_code(c, "r2", "u1", code_hash="b" * 64)
+        _add_recovery_code(c, "r3", "u2")              # another person's: their own row
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_totp(c, "k3", "u1")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_recovery_code(c, "r4", "u1")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_totp(c, "k4", "nobody")
+    with eng.connect() as c:
+        new = c.execute(text(
+            "SELECT secret, confirmed_at, last_used_step, pending_secret, pending_session_id, "
+            "failed_count, failed_since, locked_until FROM user_totp WHERE id = 'k1'")).one()
+        assert tuple(new) == (None, None, None, None, None, 0, None, None)
+        assert c.execute(text("SELECT used_at FROM recovery_codes WHERE id = 'r1'")).scalar() is None
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM users WHERE id = 'u1'"))
+    with eng.connect() as c:
+        assert c.execute(text("SELECT user_id FROM user_totp")).scalars().all() == ["u2"]
+        assert c.execute(text("SELECT id FROM recovery_codes")).scalars().all() == ["r3"]
+    _downgrade(eng, SERVICE_TOKENS)
+    with eng.connect() as c:
+        assert not {"user_totp", "recovery_codes"} & set(inspect(c).get_table_names())
+        assert c.execute(text("SELECT count(*) FROM users")).scalar() == 1
+    _upgrade(eng, TWO_STEP)
+
+
+def the_two_step_upgrade_ends_every_running_sign_in(eng):
+    """Phase 6b Gate 1 Q4: from this upgrade on every account signs in with a
+    code. The sign-ins made with a password alone end with it - finished or
+    not, console or portal - so everyone signs in again and sets two-step
+    sign-in up; one that had ended keeps its own reason, time and successor,
+    and one whose time was up keeps its row as it is and is not counted
+    (review P7). The operator is told, and the install's audit log says how
+    many."""
+    _upgrade(eng, SERVICE_TOKENS)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_session(c, "s-console", "u1", expires_at=_LATER)
+        _add_session(c, "s-portal", "u1", app="portal_admin", expires_at=_LATER)
+        _add_session(c, "s-pending", "u2", stage="pending", expires_at=_LATER)
+        _add_session(c, "s-expired", "u2")                 # its time was up: never revoked, not running
+        _add_session(c, "s-old", "u2", revoked_at=_NOW, revoked_reason="signed_in_elsewhere",
+                     replaced_by="s-newer", expires_at=_LATER)    # ended early: its time not up
+    told = _Records()
+    logger = logging.getLogger("phishawareness.migrations")
+    logger.addHandler(told)
+    try:
+        _upgrade(eng, TWO_STEP)
+    finally:
+        logger.removeHandler(told)
+    assert [r.levelno for r in told.records] == [logging.WARNING]
+    assert "ended 3 sign-in(s)" in told.records[0].getMessage()
+    with eng.connect() as c:
+        ended = c.execute(text(
+            "SELECT id FROM auth_sessions WHERE revoked_reason = 'signed_out' "
+            "AND revoked_at > created_at AND replaced_by IS NULL ORDER BY id")).scalars().all()
+        assert ended == ["s-console", "s-pending", "s-portal"]
+        kept = c.execute(text(
+            "SELECT id FROM auth_sessions WHERE revoked_reason = 'signed_in_elsewhere' "
+            "AND revoked_at = created_at AND replaced_by = 's-newer'")).scalars().all()
+        assert kept == ["s-old"]
+        assert c.execute(text("SELECT revoked_at, revoked_reason FROM auth_sessions "
+                              "WHERE id = 's-expired'")).one() == (None, None)
+        assert _audit(c, "end_sign_ins_for_two_step") == [
+            (None, "system:migration", {"count": 3})]
+
+
+def an_upgrade_with_no_running_sign_in_says_nothing(eng):
+    _upgrade(eng, SERVICE_TOKENS)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_session(c, "s-old", "u1", revoked_at=_NOW, revoked_reason="signed_out")
+        _add_session(c, "s-expired", "u1")                 # its time was up: nothing to end (review P7)
+    told = _Records()
+    logger = logging.getLogger("phishawareness.migrations")
+    logger.addHandler(told)
+    try:
+        _upgrade(eng, TWO_STEP)
+    finally:
+        logger.removeHandler(told)
+    assert told.records == []
+    with eng.connect() as c:
+        assert _audit(c, "end_sign_ins_for_two_step") == []
+
+
+def the_lock_ladder_starts_every_account_at_zero(eng):
+    """Phase 6b review S1: wrong codes are also counted over a day, and a lock
+    that follows another lasts longer. Every account starts at zero; what
+    was counted before the upgrade - and a lock that is running - stays as
+    it is. The downgrade drops the three columns and keeps the rows."""
+    _upgrade(eng, TWO_STEP)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_totp(c, "k1", "u1", failed_count=10, failed_since=_NOW, locked_until=_NOW)
+        _add_totp(c, "k2", "u2")
+    _upgrade(eng, LOCK_LADDER)
+    with eng.connect() as c:
+        rows = c.execute(text(
+            "SELECT id, failed_count, failed_since IS NOT NULL, locked_until IS NOT NULL, "
+            "failed_day_count, failed_day_since, lock_level FROM user_totp ORDER BY id")).all()
+        assert [tuple(r) for r in rows] == [("k1", 10, True, True, 0, None, 0),
+                                            ("k2", 0, False, False, 0, None, 0)]
+    with eng.begin() as c:                              # a new row: the same zeros
+        _add_user(c, "u3", "three@acme.test", "x", status="active")
+        _add_totp(c, "k3", "u3")
+        c.execute(text("UPDATE user_totp SET failed_day_count = 7, lock_level = 2 WHERE id = 'k2'"))
+    with eng.connect() as c:
+        assert tuple(c.execute(text(
+            "SELECT failed_day_count, failed_day_since, lock_level FROM user_totp "
+            "WHERE id = 'k3'")).one()) == (0, None, 0)
+    _downgrade(eng, TWO_STEP)
+    with eng.connect() as c:
+        names = {col["name"] for col in inspect(c).get_columns("user_totp")}
+        assert not {"failed_day_count", "failed_day_since", "lock_level"} & names
+        assert c.execute(text("SELECT id, failed_count FROM user_totp ORDER BY id")).all() == [
+            ("k1", 10), ("k2", 0), ("k3", 0)]
+    _upgrade(eng, LOCK_LADDER)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT lock_level FROM user_totp WHERE id = 'k2'")).scalar() == 0
+
+
+def a_secret_waiting_at_the_upgrade_gets_no_start(eng):
+    """Phase 6b review S2: a waiting secret waits half an hour and takes a few
+    wrong codes. One that waits at the upgrade gets no start - the code then
+    takes it for one whose time is up - and no wrong codes; everything else
+    stays. The downgrade drops the two columns and keeps the rows."""
+    _upgrade(eng, LOCK_LADDER)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_totp(c, "k1", "u1", pending_secret="sealed", pending_session_id="s1")
+        _add_totp(c, "k2", "u2", failed_count=3)
+    _upgrade(eng, WAITING_KEY)
+    with eng.connect() as c:
+        rows = c.execute(text(
+            "SELECT id, pending_secret, pending_session_id, pending_since, pending_misses, failed_count "
+            "FROM user_totp ORDER BY id")).all()
+        assert [tuple(r) for r in rows] == [("k1", "sealed", "s1", None, 0, 0),
+                                            ("k2", None, None, None, 0, 3)]
+    with eng.begin() as c:                              # a new row: the same
+        _add_user(c, "u3", "three@acme.test", "x", status="active")
+        _add_totp(c, "k3", "u3")
+        c.execute(text("UPDATE user_totp SET pending_misses = 4 WHERE id = 'k1'"))
+    with eng.connect() as c:
+        assert tuple(c.execute(text(
+            "SELECT pending_since, pending_misses FROM user_totp WHERE id = 'k3'")).one()) == (None, 0)
+    _downgrade(eng, LOCK_LADDER)
+    with eng.connect() as c:
+        names = {col["name"] for col in inspect(c).get_columns("user_totp")}
+        assert not {"pending_since", "pending_misses"} & names
+        assert c.execute(text("SELECT id, pending_session_id FROM user_totp ORDER BY id")).all() == [
+            ("k1", "s1"), ("k2", None), ("k3", None)]
+    _upgrade(eng, WAITING_KEY)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT pending_misses FROM user_totp WHERE id = 'k1'")).scalar() == 0
+
+
+# --- Phase 7a: new-device alerts -------------------------------------------------------
+def _add_device(c, did, user_id, app="console", cookie_hash="d" * 64, **extra):
+    _insert(c, "devices", {"id": did, "user_id": user_id, "app": app, "cookie_hash": cookie_hash,
+                           "first_seen_at": _NOW, "last_seen_at": _NOW, **extra})
+
+
+def _add_event(c, eid, user_id, kind="new_device", app="console", **extra):
+    _insert(c, "sign_in_events", {"id": eid, "user_id": user_id, "app": app, "kind": kind,
+                                  "created_at": _NOW, **extra})
+
+
+def _add_network(c, nid, session_id, ip_prefix="203.0.113.0/24", **extra):
+    _insert(c, "session_networks", {"id": nid, "session_id": session_id, "ip_prefix": ip_prefix,
+                                    "first_seen_at": _NOW, **extra})
+
+
+def _index_names(c, table):
+    return {ix["name"] for ix in inspect(c).get_indexes(table)}
+
+
+def one_device_row_per_person_app_and_cookie(eng):
+    """Phase 7a (N2): a device is one row per person, app and device cookie -
+    the same cookie may be another person's device too (a shared computer)
+    and the other app's. Devices go with their person."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, NEW_DEVICES)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_device(c, "d1", "u1", ua_family="Firefox on Windows", ip_prefix="203.0.113.0/24")
+        _add_device(c, "d2", "u1", app="portal_admin")          # the other app
+        _add_device(c, "d3", "u2")                              # another person, the same browser
+        _add_device(c, "d4", "u1", cookie_hash="e" * 64)        # another browser
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_device(c, "d5", "u1")
+    with eng.connect() as c:
+        assert {"uq_devices_user_app_cookie", "ix_devices_last_seen_at"} <= _index_names(c, "devices")
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM users WHERE id = 'u1'"))
+    with eng.connect() as c:
+        assert [r[0] for r in c.execute(text("SELECT id FROM devices ORDER BY id"))] == ["d3"]
+
+
+def sign_in_events_name_their_sign_in_without_a_link_and_go_with_their_person(eng):
+    """Phase 7a (N8, N14, N20): an event names the sign-in it is about with
+    no foreign key (sessions are deleted after 90 days); its count starts at
+    one; it is not mailed, summarised, listed or reviewed until that is
+    written. Events go with their person."""
+    _upgrade(eng, NEW_DEVICES)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_user(c, "u2", "two@acme.test", "x", status="active")
+        _add_event(c, "e1", "u1", session_id="no-such-session", ua_family="Firefox on Windows",
+                   ip_prefix="203.0.113.0/24")
+        _add_event(c, "e2", "u2", kind="code_lock", app="portal_admin", detail='{"at": "sign_in"}',
+                   listed_at=_NOW, reviewed_at=_NOW, reviewed_by="admin@acme.test",
+                   review_note="asked them - it was them")
+    with eng.connect() as c:
+        row = c.execute(text("SELECT count, notify_after, notified_at, summarised_at, listed_at, "
+                             "reviewed_at, reviewed_by, review_note FROM sign_in_events "
+                             "WHERE id = 'e1'")).one()
+        assert tuple(row) == (1, None, None, None, None, None, None, None)
+        assert {"ix_sign_in_events_user_kind", "ix_sign_in_events_created_at", "ix_sign_in_events_due",
+                "ix_sign_in_events_to_review"} <= _index_names(c, "sign_in_events")
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM users WHERE id = 'u1'"))
+    with eng.connect() as c:
+        assert [r[0] for r in c.execute(text("SELECT id FROM sign_in_events"))] == ["e2"]
+
+
+def session_networks_are_one_per_session_and_network_and_go_with_their_session(eng):
+    """Phase 7a (N19): the networks a session was asked about or confirmed
+    on - one row per session and network, no wrong codes at first, only for
+    a session that exists; they go with their session."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+    _upgrade(eng, NEW_DEVICES)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_session(c, "s1", "u1")
+        _add_session(c, "s2", "u1", app="portal_admin")
+        _add_network(c, "n1", "s1")
+        _add_network(c, "n2", "s1", ip_prefix="2001:db8:1::/48", confirmed_at=_NOW)
+        _add_network(c, "n3", "s2")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_network(c, "n4", "s1")
+    with pytest.raises(IntegrityError), eng.begin() as c:
+        _add_network(c, "n5", "no-such-session")
+    with eng.connect() as c:
+        assert c.execute(text("SELECT misses FROM session_networks WHERE id = 'n1'")).scalar() == 0
+        assert "uq_session_networks_session_prefix" in _index_names(c, "session_networks")
+    with eng.begin() as c:
+        c.execute(text("DELETE FROM auth_sessions WHERE id = 's1'"))
+    with eng.connect() as c:
+        assert [r[0] for r in c.execute(text("SELECT id FROM session_networks"))] == ["n3"]
+
+
+def the_new_device_downgrade_drops_only_what_it_added(eng):
+    """Phase 7a: the audit log gets an index on session_id (the super
+    administrator's visit note looks rows up by session -
+    oversight._noted_before; review FX14). downgrade():
+    the three tables and that index go; every account, session and audit
+    row stays - and it upgrades again."""
+    _upgrade(eng, NEW_DEVICES)
+    with eng.connect() as c:
+        assert "ix_audit_log_session_id" in _index_names(c, "audit_log")
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_session(c, "s1", "u1")
+        _add_audit(c, "a1", session_id="s1")
+        _add_device(c, "d1", "u1")
+        _add_event(c, "e1", "u1", session_id="s1")
+        _add_network(c, "n1", "s1")
+    _downgrade(eng, WAITING_KEY)
+    with eng.connect() as c:
+        assert not {"devices", "sign_in_events", "session_networks"} & set(inspect(c).get_table_names())
+        assert "ix_audit_log_session_id" not in _index_names(c, "audit_log")
+        assert c.execute(text("SELECT session_id FROM audit_log")).scalar() == "s1"
+        assert c.execute(text("SELECT count(*) FROM auth_sessions")).scalar() == 1
+        assert c.execute(text("SELECT count(*) FROM users")).scalar() == 1
+    _upgrade(eng, NEW_DEVICES)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM devices")).scalar() == 0
+        assert "ix_audit_log_session_id" in _index_names(c, "audit_log")
+
+
+def the_list_indexes_downgrade_drops_only_them(eng):
+    """Phase 7a review DB2, DB5 (FX10, FX11): N12's throttle index on the audit
+    log and the listed events' index. downgrade(): the two indexes go, every
+    audit row and event stays - and it upgrades again."""
+    _upgrade(eng, LIST_INDEXES)
+    with eng.connect() as c:
+        assert "ix_audit_log_tenant_action_created" in _index_names(c, "audit_log")
+        assert "ix_sign_in_events_listed" in _index_names(c, "sign_in_events")
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _add_audit(c, "a1", action="portal_security_alert")
+        _add_event(c, "e1", "u1", listed_at=_NOW)
+    _downgrade(eng, NEW_DEVICES)
+    with eng.connect() as c:
+        assert "ix_audit_log_tenant_action_created" not in _index_names(c, "audit_log")
+        assert "ix_sign_in_events_listed" not in _index_names(c, "sign_in_events")
+        assert "ix_sign_in_events_to_review" in _index_names(c, "sign_in_events")      # 7a's own stays
+        assert c.execute(text("SELECT count(*) FROM audit_log")).scalar() == 1
+        assert c.execute(text("SELECT count(*) FROM sign_in_events")).scalar() == 1
+    _upgrade(eng, LIST_INDEXES)
+    with eng.connect() as c:
+        assert "ix_audit_log_tenant_action_created" in _index_names(c, "audit_log")
+        assert "ix_sign_in_events_listed" in _index_names(c, "sign_in_events")

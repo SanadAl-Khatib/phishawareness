@@ -6,10 +6,12 @@ only the sign-in endpoints - not the lesson heartbeat or exam answers,
 which a script can hammer.
 """
 import pytest
+from fastapi.testclient import TestClient
 
 from app import middleware
 from app.config import settings
-from app.tests.accounts import PASSWORD, employee
+from app.main import app
+from app.tests.accounts import employee, sign_in
 from app.tests.conftest import auth
 
 
@@ -31,7 +33,7 @@ def test_rate_limiting_is_on_by_default_in_production(monkeypatch):
 
 
 def _employee(client, fake_pa, email):
-    tok = employee(client, fake_pa, email)["access_token"]
+    tok = employee(client, fake_pa, email)["session"]
     aid = client.get("/api/portal/assignments", headers=auth(tok)).json()[0]["id"]
     return tok, aid
 
@@ -63,12 +65,29 @@ def test_idle_entries_are_forgotten():
     assert not middleware._hits
 
 
-def test_the_training_budget_follows_the_person_not_the_token_string(client, fake_pa, monkeypatch):
+def test_the_training_budget_follows_the_person_not_the_session(client, fake_pa, monkeypatch):
+    """Signing in again (a new session, the old one ended) buys no fresh
+    budget: it is the person's."""
     tok, aid = _employee(client, fake_pa, "c@acme.test")
-    again = client.post("/api/portal/auth/login", json={"email": "c@acme.test",
-                                                        "password": PASSWORD}).json()["access_token"]
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 3)
     hb = f"/api/portal/assignments/{aid}/heartbeat"
-    codes = [client.post(hb, headers={"Authorization": h}).status_code for h in (
-        f"Bearer {tok}", f"bearer {tok}", f"BEARER {again}", f"Bearer {again}")]
-    assert codes[3] == 429
+    codes = [client.post(hb, json={"seconds": 0}, headers={"Authorization": h}).status_code
+             for h in (f"Bearer {tok}", f"bearer {tok}")]
+    again = sign_in(client, "c@acme.test")["session"]
+    codes += [client.post(hb, json={"seconds": 0}, headers={"Authorization": h}).status_code
+              for h in (f"BEARER {again}", f"Bearer {again}")]
+    assert codes == [200, 200, 200, 429]
+
+
+def test_a_token_that_opens_no_session_counts_against_the_address(client, fake_pa, monkeypatch):
+    """An ended or made-up token gets no person's budget - the caller's
+    address pays (and the request is refused anyway)."""
+    tok, aid = _employee(client, fake_pa, "d@acme.test")
+    monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 2)
+    hb = f"/api/portal/assignments/{aid}/heartbeat"
+    junk = [client.post(hb, json={"seconds": 0}, headers=auth("pps_" + "x" * 43)).status_code
+            for _ in range(3)]
+    assert junk == [401, 401, 429]
+    # it was the address's budget: the same address without any token is out too
+    assert TestClient(app).post(hb, json={"seconds": 0}).status_code == 429
+    assert client.post(hb, json={"seconds": 0}, headers=auth(tok)).status_code == 200  # her budget

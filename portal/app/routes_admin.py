@@ -8,27 +8,69 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timezone
-from typing import Literal
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from typing import Literal, NoReturn
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import and_, select, update
 from sqlalchemy.orm import Session
 
 from app import models as m
 from app import pa_client as pa
 from app import remediation as rem
-from app import ticket
+from app import sessions, ticket, two_step
+from app.accounts import mfa, networks, sign_in_watch, trusted_countries
 from app.config import settings
+from app.countries import NAMES, country_of, is_code, lookup, name_of, refresh
+from app.crypto import CryptoError
 from app.db import get_db
+from app.mail import templates
 from app.outbound import HostNotAllowed, check_webhook_url
+from app.routes_employee import NEEDS_APPROVAL
 from app.sanitize import safe_video_embed, sanitize_html
-from app.security import current_admin, current_org_admin, make_admin_token
+from app.security import (
+    BUSY,
+    SessionEnded,
+    StepRefused,
+    acting_org_admin,
+    admin_access,
+    admin_session,
+    admin_session_ended,
+    admin_view,
+    check_tab,
+    clear_session_cookies,
+    client_ip,
+    confirming_admin,
+    csrf_value,
+    current_admin,
+    current_org_admin,
+    device_value,
+    from_this_page,
+    presented_token,
+    require_inside_country,
+    require_same_browser,
+    set_device_cookie,
+    set_session_cookies,
+    short_wait,
+    staying_admin,
+    verify_csrf,
+)
+from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
 log = logging.getLogger(__name__)
 
-_ADMIN_ROLES = ("super_admin", "org_admin", "operator")
 _POLICY_DIR = os.path.join("data", "policies")
 _MAX_POLICY_BYTES = 15 * 1024 * 1024   # 15 MB cap on an uploaded policy doc
 _ALLOWED_POLICY_EXT = {".pdf", ".doc", ".docx", ".txt", ".md", ".rtf",
@@ -42,11 +84,14 @@ def _http_url_or_none(v):
 
 
 class AdminLoginIn(BaseModel):
-    """Email + password only. Which PhishAwareness vouches for the admin is
-    never taken from the request (audit C1): a caller who could choose it
-    could point it at a server that simply answers "super_admin"."""
+    """Email, password and the second step - the code of the admin's
+    authenticator app, or a recovery code (Phase 6b): PhishAwareness checks
+    all three. Which PhishAwareness vouches for the admin is never taken
+    from the request (audit C1): a caller who could choose it could point
+    it at a server that simply answers "super_admin"."""
     email: str
     password: str
+    code: str = Field(min_length=1, max_length=64)
 
 
 def _bound_tenant(s: m.Setting) -> str | None:
@@ -55,49 +100,281 @@ def _bound_tenant(s: m.Setting) -> str | None:
     return (s.pa_tenant_id or settings.PA_TENANT_ID or "").strip() or None
 
 
+REFUSED = "incorrect email, password or code"
+SET_UP_FIRST = ("This account has not set up two-step sign-in yet. Sign in to the "
+                "PhishAwareness console once to set it up, then sign in here.")
+# a sign-in that may have used the typed code at PhishAwareness: typed again,
+# an app's code would be a replay, counted as a wrong one (review FX21)
+UNAVAILABLE = "PhishAwareness is unavailable - try again shortly, with a new code."
+BUSY_NEW_CODE = ("The server is busy - try again in a moment, with a new code: the one you typed has "
+                 "been used.")
+# the same for the reset of an employee's two-step sign-in: PhishAwareness may
+# have used the admin's code before its answer was lost (no answer, busy), or
+# did use it and the database here was busy - typed again it is a replay,
+# counted as a wrong code on the admin's own account (review S2 / FX4)
+RESET_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was reset. Try again in a moment with a new "
+                     "code - the one you typed may have been used.")
+RESET_BUSY = ("The server is busy, so nothing was reset. Try again in a moment with a new code - the one "
+              "you typed has been used.")
+# changing the PhishAwareness connection in Settings (P10)
+CONNECTION_CODE = ("Changing the PhishAwareness connection needs your own code - type the code from your "
+                   "authenticator app.")
+CONNECTION_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was changed. Try again in a moment with "
+                          "a new code - the one you typed may have been used.")
+# P14 (6c Gate 2): another organisation's tenant binds the portal there - and
+# signs every administrator of this one out
+NOT_YOUR_ORGANISATION = ("An organisation administrator can set only their own organisation's tenant ID "
+                         "({tenant}) - another one would sign this organisation's administrators out of the "
+                         "portal.")
+_REFUSED = {"role": "this PhishAwareness account is not an admin/operator",
+            "no_organisation": "this PhishAwareness account has no organisation",
+            "other_organisation": "this PhishAwareness account belongs to a different "
+                                  "organisation"}
+
+
+def _refusal(why: str, email: str, tenant_id, bound) -> HTTPException:
+    """The 403 for an account that may not administer this portal."""
+    if why == "other_organisation":
+        # %r: the email is caller-supplied - never let it forge log lines
+        log.warning("admin login refused: %r belongs to tenant %r, "
+                    "this portal serves %r", email, tenant_id, bound)
+    return HTTPException(403, _REFUSED[why])
+
+
+def _tell_phishawareness(base: str, token: str | None, why: str) -> None:
+    """End the admin's PhishAwareness session behind a portal session that is
+    not (or no longer) wanted. Best effort: when it cannot be told, that
+    session ends on its own (30 minutes idle)."""
+    if not token or not base:
+        return
+    try:
+        pa.portal_logout(base, token, settings.PA_VERIFY_TLS)
+    except pa.PAError as exc:
+        log.warning("admin %s: PhishAwareness could not be told (%s) - its session ends "
+                    "on its own", why, pa.describe(exc))
+
+
 # --- admin auth (delegated to PhishAwareness) ---------------------------
 @router.post("/auth/login")
-def admin_login(body: AdminLoginIn, db: Session = Depends(get_db)):
+def admin_login(body: AdminLoginIn, request: Request, response: Response,
+                db: Session = Depends(get_db)):
+    """PhishAwareness checks the password and the code (/auth/verify) and
+    starts a portal admin session there; its token stays on this server, the browser gets
+    this portal's own session cookie (Gate 1 Q5 A)."""
     s = rem.ensure_setting(db)
     # Server-side configuration only - the Settings screen or PA_BASE_URL.
     # Signing in never changes it.
     base = (s.pa_base_url or settings.PA_BASE_URL).rstrip("/")
     email = body.email.strip()
+    service = pa.resolve_conn(db)
+    # nothing written yet: the connection goes back to the pool while
+    # PhishAwareness checks the password (re-review RR-4, as _recheck does)
+    db.rollback()
     try:
-        info = pa.login_verify(base, email, body.password, settings.PA_VERIFY_TLS)
+        info = pa.login_verify(base, email, body.password, settings.PA_VERIFY_TLS,
+                               client_ip=client_ip(request),
+                               user_agent=request.headers.get("user-agent"),
+                               service=service, code=body.code, device=device_value(request))
     # `from None`: the internal cause is logged in pa_client, never chained here
     except pa.PAUnavailable:
-        raise HTTPException(503, "PhishAwareness is unavailable - try again shortly") from None
+        raise HTTPException(503, UNAVAILABLE) from None
+    except pa.PASetUpFirst:
+        raise HTTPException(403, SET_UP_FIRST) from None
+    except pa.PANotForThePortal as refused:     # said before the code was looked at (review FX21)
+        log.info("admin login refused by PhishAwareness: %r (%s)", email, refused.why)
+        raise HTTPException(403, _REFUSED[refused.why]) from None
+    except pa.PANeedsApproval as stopped:
+        # Block (Phase 7b, N405): all three were right - said as PhishAwareness said it (no
+        # country in it, N324), never as a wrong one; it started no session there to end
+        raise StepRefused(403, stopped.detail or NEEDS_APPROVAL, "needs_approval") from None
     except pa.PAError:
-        raise HTTPException(401, "incorrect email or password") from None
-
-    role = info.get("role")
-    if role not in _ADMIN_ROLES:
-        raise HTTPException(403, "this PhishAwareness account is not an admin/operator")
+        raise HTTPException(401, REFUSED) from None
+    backend_token = info["session_token"]
+    # the admin's latest "This wasn't me" (said at PhishAwareness), by this portal's clock: the
+    # new session sets aside the networks of earlier sign-ins from its first request (N129)
+    reported = pa.reported_at(info, sessions._now())
 
     # The portal serves exactly one PhishAwareness tenant. A super_admin is
     # platform-wide and may always sign in; anyone else must belong to the
     # bound tenant. On a fresh portal the first admin to sign in claims it.
-    tenant_id = info.get("tenant_id")
-    bound = _bound_tenant(s)
-    if role != "super_admin":
-        if not isinstance(tenant_id, str) or not tenant_id:
-            raise HTTPException(403, "this PhishAwareness account has no organisation")
-        if bound is None:
-            s.pa_tenant_id = bound = tenant_id
-            s.updated_at = datetime.now(timezone.utc)
-            db.commit()
-        elif tenant_id != bound:
-            # %r: the email is caller-supplied - never let it forge log lines
-            log.warning("admin login refused: %r belongs to tenant %r, "
-                        "this portal serves %r", email, tenant_id, bound)
-            raise HTTPException(
-                403, "this PhishAwareness account belongs to a different organisation")
+    role, tenant_id = info.get("role"), info.get("tenant_id")
+    try:
+        with short_wait(db):
+            # decided under the write lock: another organisation's first
+            # sign-in may have claimed an unbound portal meanwhile (SEC-L4).
+            # `s` was expired by the rollback above, so its first read - here,
+            # after the lock - comes fresh from the database.
+            sessions.lock_subject(db, sessions.ADMIN, info["user_id"])
+            bound = _bound_tenant(s)
+            refused = admin_access(role, tenant_id, bound)
+            if refused:
+                raise _refusal(refused, email, tenant_id, bound)
+            if role != "super_admin" and bound is None:
+                s.pa_tenant_id = tenant_id
+                s.updated_at = datetime.now(timezone.utc)
+            token, session = sessions.issue(
+                db, sessions.ADMIN, info["user_id"], ip=client_ip(request),
+                ua=request.headers.get("user-agent"), email=info.get("email") or email,
+                role=role, tenant_id=tenant_id, backend_token=backend_token,
+                pa_base_url=base, reported_at=reported)
+        db.commit()
+    except Exception as exc:
+        # no sign-in here (refused, busy, or not saved): the session
+        # PhishAwareness just started for it must not live on (D51, CR-L3)
+        db.rollback()
+        _tell_phishawareness(base, backend_token, "sign-in not completed")
+        if isinstance(exc, HTTPException) and exc.status_code == 503:
+            raise HTTPException(503, BUSY_NEW_CODE, headers=exc.headers) from None
+        raise
+    set_session_cookies(response, sessions.ADMIN, token, session)
+    # the device cookie PhishAwareness keeps for this admin (Phase 7a, N23) -
+    # only for a sign-in completed here: a refused one leaves the browser's as it was
+    set_device_cookie(response, info.get("device"))
+    # who, exactly as /auth/session says it (review CR-L6: a super admin's
+    # organisation is theirs - none - not the portal's)
+    return {"admin": admin_view(session),
+            "signed_in_until": as_utc(session.expires_at).isoformat()}
 
-    token = make_admin_token(email, bound, role)
-    return {"access_token": token, "token_type": "bearer",
-            "admin": {"email": email, "role": role, "tenant_id": bound,
-                      "pa_base_url": base}}
+
+@router.post("/auth/logout")
+def admin_logout(request: Request, response: Response, ended: bool = False,
+                 db: Session = Depends(get_db)):
+    """Ends this browser's admin session here - and its PhishAwareness
+    session (best effort, after this one has ended). By cookie it needs the
+    session's CSRF value. Busy: 503, the session and its cookies stay. No
+    usable session / `ended=1`: as the employee sign-out (review SEC-L1,
+    CR-L5)."""
+    token, by_cookie = presented_token(request, sessions.ADMIN)
+    try:
+        session = sessions.find(db, token, sessions.ADMIN)
+    except sessions.Ended:
+        session = None
+    if session is not None:
+        require_same_browser(request, db, session)      # a copied cookie's sign-out is told too (N6 i)
+    if (session is None and not from_this_page(request)) or (session is not None and ended):
+        return Response(status_code=204)
+    backend = came_from = None
+    if session is not None:
+        check_tab(request, session)        # not another account's tab (review CR-L2)
+        if by_cookie:
+            verify_csrf(request, csrf_value(session.id))
+        try:
+            backend = session.backend_token
+        except CryptoError:
+            backend = None
+        came_from = session.pa_base_url    # told there only - never a new address (SEC-L2)
+        with short_wait(db):
+            sessions.revoke(db, session.id, sessions.SIGNED_OUT)
+        db.commit()
+    clear_session_cookies(response, sessions.ADMIN)
+    _tell_phishawareness(came_from, backend, "sign-out")
+    return {"status": "signed_out"}
+
+
+def _session_answer(session: m.PortalSession, who: dict | None = None) -> dict:
+    return {**(who or admin_view(session)),
+            "signed_in_until": as_utc(session.expires_at).isoformat(),
+            "idle_until": (as_utc(session.last_seen_at) + sessions.IDLE).isoformat(),
+            "now": sessions._now().isoformat()}
+
+
+@router.get("/auth/session")
+def current_admin_session(session=Depends(admin_session)):
+    """Who is signed in and until when - this portal's own answer: not
+    activity, and PhishAwareness is not asked."""
+    return _session_answer(session)
+
+
+@router.post("/auth/session/keepalive")
+def admin_keepalive(signed=Depends(staying_admin)):
+    """"Still there?" - yes: PhishAwareness is asked at once and the idle half
+    hour starts again; 503 when that could not be written. Who the admin is:
+    as that check said."""
+    session, who = signed
+    if sessions.touch_due(session):
+        raise HTTPException(503, BUSY, headers={"Retry-After": "5"})
+    return _session_answer(session, who)
+
+
+class NetworkCodeIn(BaseModel):
+    # an empty code is no try: 422, nothing asked (as the employees' confirm)
+    code: str = Field(min_length=1, max_length=64)
+
+
+NETWORK_UNAVAILABLE = "PhishAwareness cannot check your code right now - try again in a moment."
+
+
+@router.post("/auth/session/confirm")
+def confirm_admin_network(body: NetworkCodeIn, request: Request, row=Depends(confirming_admin),
+                          db: Session = Depends(get_db)):
+    """The administrator's OWN code for the network this request comes from,
+    which the session has not used (Phase 7a, N19 - its requests from there
+    are paused: 401 `confirm_again`). PhishAwareness checks it on the admin's
+    account (its portal step-up, `at` "network" - the portal keeps no copy of
+    an admin's key: P2), at the PhishAwareness this session came from;
+    right: the session may be used from that network. A network already
+    known goes on at once - no code is asked for. A wrong one is counted for
+    that network (PhishAwareness counts it on the admin's account and puts it
+    on its record); the networks.TRIES-th from one network ends the session
+    (`network_code_failed`) and PhishAwareness is told why - it ends its
+    session too and tells the admin and their administrators. A lock, an
+    unreachable PhishAwareness, a session it ended: passed on as they came,
+    nothing counted here."""
+    network = sessions.ip_prefix(client_ip(request))
+    # the country check first (Phase 7b, N193): from outside under Block, refused before any code is sent
+    require_inside_country(request, db, row, None, network, ask=False)
+    if networks.known(db, row, network):
+        return {"status": "ok"}
+    try:
+        backend = row.backend_token          # deferred: read only when asked
+    except CryptoError:                      # another PORTAL_ENCRYPTION_KEY
+        backend = None
+    session_id, subject, family, came_from = row.id, row.subject, row.ua_family, row.pa_base_url
+    if not backend or not came_from:         # nothing PhishAwareness could check it with
+        raise admin_session_ended(db, row, sessions.SIGNED_OUT)
+    verify_tls = pa.resolve_conn(db).verify_tls
+    db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
+    try:
+        pa.portal_step_up(came_from, backend, body.code, None, verify_tls, at="network")
+    except pa.PAStepRefused as refused:
+        if refused.code != "wrong_code":     # locked: no code was counted for this network
+            extra = {"until": refused.until} if refused.until else {}
+            raise StepRefused(refused.status, refused.detail or "The code was refused.", refused.code,
+                              headers={"Retry-After": refused.retry_after} if refused.retry_after
+                              else None, **extra) from None
+        _network_code_refused(db, session_id, subject, family, network, came_from, backend, refused.detail)
+    except pa.PASessionEnded as ended:
+        raise admin_session_ended(db, row, ended.code, ended.where) from None
+    except pa.PAUnavailable:
+        raise HTTPException(503, NETWORK_UNAVAILABLE, headers={"Retry-After": "30"}) from None
+    with short_wait(db):
+        networks.confirmed(db, session_id, network)
+    db.commit()
+    return {"status": "ok"}
+
+
+def _network_code_refused(db: Session, session_id: str, subject: str, family: str | None, network: str,
+                          came_from: str, backend: str, detail: str | None) -> NoReturn:
+    """A wrong code from `network`: counted for it (one at a time - the
+    admin's lock); the networks.TRIES-th ends the session, and - only when
+    THIS request ended it - PhishAwareness is told why, after the commit.
+    When it cannot be told, its session ends on its own and nobody is told
+    (logged) - as for a different browser (N77)."""
+    with short_wait(db):
+        sessions.lock_subject(db, sessions.ADMIN, subject)
+        misses = networks.missed(db, session_id, network)
+        ended = misses >= networks.TRIES and sessions.revoke(db, session_id, sessions.NETWORK_CODE_FAILED)
+    db.commit()                              # a counted miss stays counted
+    if not ended:
+        raise StepRefused(403, detail or two_step.WRONG_CODE, "wrong_code") from None
+    try:
+        pa.portal_logout(came_from, backend, settings.PA_VERIFY_TLS, why=sessions.NETWORK_CODE_FAILED,
+                         browser=family, network=network)
+    except pa.PAError as exc:
+        log.warning("admin session %s ended after wrong codes from a new network - PhishAwareness could "
+                    "not be told (%s), so nobody was told; its session there ends on its own",
+                    session_id, pa.describe(exc))
+    raise SessionEnded(sessions.NETWORK_CODE_FAILED, admin=True) from None
 
 
 # --- overview -----------------------------------------------------------
@@ -134,7 +411,11 @@ def overview(admin=Depends(current_admin), db: Session = Depends(get_db)):
 
 
 # --- employees ----------------------------------------------------------
-def _user_row(db, u) -> dict:
+def _user_row(db, u, has_two_step: bool | None = None) -> dict:
+    """An employee as the admin pages show them. `has_two_step`: whether they
+    have an authenticator (6c) - a list asks once for all (mfa.set_up_ids),
+    one employee is asked here. (Not `two_step`: that is this module's
+    two_step module - review C7.)"""
     outstanding = rem.outstanding_assignments(db, u)
     return {
         "id": u.id, "email": u.email, "full_name": u.full_name,
@@ -147,13 +428,15 @@ def _user_row(db, u) -> dict:
         "outstanding": len(outstanding),
         "onboarded": u.onboarded_at is not None,
         "last_synced_at": u.last_synced_at.isoformat() if u.last_synced_at else None,
+        "two_step": mfa.is_set_up(db, u.id) if has_two_step is None else has_two_step,
     }
 
 
 @router.get("/employees")
 def list_employees(admin=Depends(current_admin), db: Session = Depends(get_db)):
-    return [_user_row(db, u) for u in
-            db.query(m.PortalUser).order_by(m.PortalUser.created_at.desc()).all()]
+    users = db.query(m.PortalUser).order_by(m.PortalUser.created_at.desc()).all()
+    set_up = mfa.set_up_ids(db, [u.id for u in users])
+    return [_user_row(db, u, has_two_step=u.id in set_up) for u in users]
 
 
 @router.get("/employees/{user_id}")
@@ -199,6 +482,371 @@ def assign_module(user_id: str, body: AssignIn, admin=Depends(current_admin),
         u.status = m.STATUS_REMEDIATION
     db.commit()
     return _user_row(db, u)
+
+
+# --- an employee's two-step sign-in (6c step 5; Phase 6 Gate 1 Q6, 6c Gate 1 Q2) ---
+NOT_YOURSELF = ("This is your own address - your two-step sign-in is reset by another "
+                "administrator, never by yourself.")
+ACTIVITY_LIMIT = 200
+
+
+class TwoStepResetIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+
+
+def _own_code(db: Session, row: m.PortalSession, code: str, *, at: str, employee: str | None,
+              unavailable: str) -> None:
+    """The acting administrator's OWN code, before a change PhishAwareness
+    must vouch for (`at`: what for - an employee's reset, the connection):
+    checked by PhishAwareness on the admin's account (P2: the portal keeps no
+    copy of an admin's key), refused as it came. Asked of the PhishAwareness
+    this session came from - never one configured since (acting_org_admin's
+    check just ended the session if they differ; S1). No answer: 503
+    `unavailable`."""
+    base, token = row.pa_base_url, row.backend_token
+    verify_tls = pa.resolve_conn(db).verify_tls
+    db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
+    try:
+        pa.portal_step_up(base, token, code, employee, verify_tls, at=at)
+    except pa.PAStepRefused as refused:
+        extra = {"until": refused.until} if refused.until else {}
+        raise StepRefused(refused.status, refused.detail or "The code was refused.", refused.code,
+                          headers={"Retry-After": refused.retry_after} if refused.retry_after
+                          else None, **extra) from None
+    except pa.PASessionEnded as ended:
+        raise admin_session_ended(db, row, ended.code, ended.where) from None
+    except pa.PAUnavailable:
+        raise HTTPException(503, unavailable, headers={"Retry-After": "30"}) from None
+
+
+@router.post("/employees/{user_id}/reset-two-step")
+def reset_two_step(user_id: str, body: TwoStepResetIn, request: Request,
+                   acting=Depends(acting_org_admin), db: Session = Depends(get_db)):
+    """An organisation administrator resets an employee's two-step sign-in:
+    the authenticator and every recovery code go, every sign-in of the
+    employee ends, and they set it up again at their next sign-in. First the
+    administrator's OWN code - checked by PhishAwareness on the admin's account
+    (P2: the portal keeps no copy of an admin's key). An operator may not, and
+    nobody resets an account with their own address (P3). On the record, the
+    administrator as the actor, and told to the employee."""
+    row, who = acting
+    u = db.get(m.PortalUser, user_id)
+    if u is None:
+        raise HTTPException(404, "user not found")
+    if u.email.strip().lower() == (who.get("email") or "").strip().lower():
+        raise HTTPException(403, NOT_YOURSELF)
+    _own_code(db, row, body.code, at="reset_two_step", employee=u.email,
+              unavailable=RESET_UNAVAILABLE)
+    try:
+        with short_wait(db):
+            u = db.get(m.PortalUser, user_id)           # read again: the answer took a while
+            if u is None:
+                raise HTTPException(404, "user not found")
+            had = mfa.reset(db, u.id)
+            ended = sessions.revoke_all(db, sessions.EMPLOYEE, u.id, sessions.ACCESS_CHANGED)
+            two_step.record(db, u, "reset_two_step", actor_id=who.get("id"),
+                            actor_email=who.get("email"), ip=client_ip(request), session_id=row.id,
+                            had_two_step=had, sessions_ended=ended)
+    except HTTPException as exc:
+        if exc.status_code == 503:                  # busy: the code was used at PhishAwareness (FX4)
+            raise HTTPException(503, RESET_BUSY, headers=exc.headers) from None
+        raise
+    db.commit()
+    two_step.notify(two_step.reset_notice(u, who.get("email") or "an administrator"))
+    return {"id": u.id, "email": u.email, "two_step": False}
+
+
+@router.get("/activity")
+def activity(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
+    """What happened to employees' accounts - read-only, for organisation
+    administrators: the newest ACTIVITY_LIMIT entries of portal_audit_log
+    (resets, locks, recovery codes used, new authenticators)."""
+    rows = (db.query(m.PortalAuditLog)
+            .order_by(m.PortalAuditLog.at.desc(), m.PortalAuditLog.id.desc())
+            .limit(ACTIVITY_LIMIT).all())
+    return [{"at": as_utc(r.at).isoformat(), "action": r.action, "actor_email": r.actor_email,
+             "subject_email": r.subject_email, "detail": r.detail} for r in rows]
+
+
+# --- the review state on the Activity list (Phase 7a, N20 / N43-N45) ----------------
+REVIEW_MAX = 100
+NOT_TO_REVIEW = "No such entry waits for your review."
+
+
+class ReviewIn(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+
+
+def _at(value) -> str | None:
+    return as_utc(value).isoformat() if value is not None else None
+
+
+def _active(now: datetime):
+    """An allowance still in force: not removed, `until` still to come."""
+    a = m.PortalSignInAllowance
+    return and_(a.removed_at.is_(None), a.until > now)
+
+
+def _allowance(row: m.PortalSignInAllowance) -> dict:
+    return {"id": row.id, "scope": row.scope, "countries": row.countries, "until": _at(row.until),
+            "granted_by": row.granted_by}
+
+
+def _allowances(db: Session, entry_ids: list[str], now: datetime) -> dict[str, list[dict]]:
+    """Each entry's active allowances, newest first (as the entries) - one
+    read for the page (N214)."""
+    a = m.PortalSignInAllowance
+    given: dict[str, list[dict]] = {}
+    for row in db.execute(select(a).where(a.event_id.in_(entry_ids), _active(now))
+                          .order_by(a.created_at.desc(), a.id)).scalars():
+        given.setdefault(row.event_id, []).append(_allowance(row))
+    return given
+
+
+@router.get("/activity/review")
+def activity_review(state: Literal["open", "reviewed", "allowed"] = "open", admin=Depends(current_org_admin),
+                    db: Session = Depends(get_db)):
+    """What the sign-in watch put on the administrators' list (listed_at)
+    about this portal's employees - the open entries, or (state=reviewed)
+    the reviewed ones - of the last 90 days, newest first. `high`: Q2's
+    kinds (PhishAwareness tells the administrators of those at once).
+    `state=allowed` (Phase 7b, N214): the entries an allowance is active on,
+    reviewed or not, whatever their age - Remove stays in reach. Each entry
+    carries its active allowances and where its network was (`country`)."""
+    e, u, a = m.PortalSignInEvent, m.PortalUser, m.PortalSignInAllowance
+    now = sessions._now()
+    # `allowed`: by the active allowances (a few rows), not by the 90 days
+    which = ((e.id.in_(select(a.event_id).where(_active(now))),)
+             if state == "allowed" else
+             (e.created_at >= now - sign_in_watch.LOOK_BACK,
+              e.reviewed_at.is_(None) if state == "open" else e.reviewed_at.is_not(None)))
+    rows = db.execute(select(e, u.email).join(u, u.id == e.user_id).where(e.listed_at.is_not(None), *which)
+                      .order_by(e.created_at.desc()).limit(REVIEW_MAX)).all()
+    given = _allowances(db, [row.id for row, _ in rows], now)
+    return {"entries": [
+        {"id": row.id, "account": email, "kind": row.kind, "high": row.kind in sign_in_watch.HIGH_RISK,
+         "browser": row.ua_family, "network": row.ip_prefix, "at": _at(row.created_at), "count": row.count,
+         "reviewed_at": _at(row.reviewed_at), "reviewed_by": row.reviewed_by, "note": row.review_note,
+         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, [])}
+        for row, email in rows]}
+
+
+@router.post("/activity/review/{entry_id}/reviewed")
+def activity_reviewed(entry_id: str, body: ReviewIn, admin=Depends(current_org_admin),
+                      db: Session = Depends(get_db)):
+    """An administrator looked at the entry (and may say what they found):
+    off the open list, by whom and when - once (one atomic UPDATE: of two
+    administrators at once, one wins). On the portal's audit log - the note's
+    text stays on the entry. Anything else: the same 404."""
+    e = m.PortalSignInEvent
+    note = (body.note or "").strip() or None
+    with short_wait(db):
+        found = db.execute(select(e.kind, e.user_id)
+                           .where(e.id == entry_id, e.listed_at.is_not(None))).first()
+        done = found is not None and db.execute(
+            update(e).where(e.id == entry_id, e.listed_at.is_not(None), e.reviewed_at.is_(None))
+            .values(reviewed_at=sessions._now(), reviewed_by=admin.get("email"), review_note=note)
+            .execution_options(synchronize_session=False)).rowcount == 1
+        if not done:
+            raise HTTPException(404, NOT_TO_REVIEW)
+        kind, user_id = found
+        employee = db.get(m.PortalUser, user_id)
+        two_step.record(db, employee, "sign_in_reviewed", actor_id=admin.get("id"),
+                        actor_email=admin.get("email"), kind=kind, note=note is not None)
+    db.commit()
+    return {"status": "reviewed"}
+
+
+# --- "Allow until" on a blocked entry, and Remove (Phase 7b, N191, N212-N214; N372 onward) ----------
+ALLOW_DAYS = 30                               # the furthest date, from the organisation's today
+AT_ANY = "allow_any"                          # PhishAwareness's step-up for "all countries" (N343)
+OWN_ENTRY = "Nobody approves their own sign-in - another administrator must."
+BAD_DATE = "Pick a date from today to 30 days from now, by your organisation's own days."
+ALLOWED = "You may sign in from outside the countries your organisation trusts"
+WITHDRAWN = "Your permission to sign in from outside the countries your organisation trusts was withdrawn"
+NO_ALLOWANCE = "No such allowance is active."
+# wider than the entry: PhishAwareness tells the other administrators FIRST (N374) - not told, nothing is
+# kept; with "all countries" PhishAwareness may have used the code already (the reset's rule, FX4)
+ALLOW_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was allowed - it tells your other "
+                     "administrators of a wider choice. Try again in a moment.")
+ALLOW_UNAVAILABLE_CODE = ("PhishAwareness did not answer, so nothing was allowed. Try again in a moment with "
+                          "a new code - the one you typed may have been used.")
+ALLOW_DAY_FULL = ("Nothing was allowed: in the last 24 hours your other administrators were told of as many "
+                  "wider allowances as PhishAwareness tells in a day. You can still allow \"These countries "
+                  "only\", or try again later.")
+ALLOW_BUSY = "The server is busy, so nothing was allowed. Try again in a moment."
+ALLOW_BUSY_CODE = ("The server is busy, so nothing was allowed. Try again in a moment with a new code - the "
+                   "one you typed has been used.")
+
+
+class AllowIn(BaseModel):
+    """"Allow until" (N212): `scope` "these" - the countries that were
+    outside at the entry -, "chosen" - `countries`, 1 to 30 codes (the names
+    table's, or the entry's own: N424, the route checks it) - or "any"
+    - with `code`, YOUR authenticator's code now (checked by PhishAwareness;
+    a wrong one counts on your account there); `until`: a date of the
+    organisation's own days, from today to 30 days on (allowed to its end);
+    `note`: what you found, as when you mark it reviewed."""
+    scope: Literal["these", "chosen", "any"]
+    countries: list[str] | None = Field(default=None, max_length=30)
+    until: date
+    note: str | None = Field(default=None, max_length=500)
+    code: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def _the_list(self) -> "AllowIn":
+        if self.scope == "any" and not self.code:
+            raise ValueError('the scope "any" needs your code')
+        if self.scope != "chosen":
+            if self.countries is not None:
+                raise ValueError('countries go with the scope "chosen" only')
+            return self
+        if not self.countries:
+            raise ValueError("choose 1 to 30 countries")
+        unknown = [c for c in self.countries if not is_code(c)]
+        if unknown:
+            raise ValueError(f"not a country code: {', '.join(c[:8] for c in unknown[:5])}")
+        if len(set(self.countries)) != len(self.countries):
+            raise ValueError("a country is listed twice")
+        return self
+
+
+def _day(day: date) -> str:
+    return f"{day.day} {day.strftime('%B %Y')}"
+
+
+def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str, codes, until: date,
+                stopped_from: list[str], unavailable: str) -> None:
+    """N213 through PhishAwareness (N374): an allowance wider than its entry
+    is told to the organisation's other administrators - PhishAwareness
+    knows them, the portal does not (N83) - with this admin's own session,
+    asked of the PhishAwareness this session came from, BEFORE anything is
+    kept here. The session ended there -> it ends here (401); its day of
+    wider allowances full -> 429 ALLOW_DAY_FULL, nothing kept (FX1, N422 -
+    a widening told of exactly this within the hour is kept); not told ->
+    503 `unavailable`, nothing kept."""
+    base, token = row.pa_base_url, row.backend_token
+    conn = pa.resolve_conn(db)
+    db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
+    try:
+        pa.portal_allowed(base, token, conn.verify_tls, organisation=conn.tenant_id, employee=employee,
+                          scope=scope, countries=codes, until=until, stopped_from=stopped_from)
+    except pa.PASessionEnded as ended:
+        raise admin_session_ended(db, row, ended.code, ended.where) from None
+    except pa.PAError as exc:
+        if exc.code == pa.DAY_FULL:
+            log.warning("allow until: PhishAwareness told the organisation's administrators of as many wider "
+                        "allowances in the last 24 hours as it tells in a day - this one was not told, "
+                        "nothing was kept")
+            raise HTTPException(429, ALLOW_DAY_FULL) from None
+        log.warning("allow until: PhishAwareness was not told of an allowance wider than its entry (%s) - "
+                    "nothing was kept", pa.describe(exc))
+        raise HTTPException(503, unavailable, headers={"Retry-After": "30"}) from None
+
+
+@router.post("/activity/review/{entry_id}/allow")
+def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depends(acting_org_admin),
+                   db: Session = Depends(get_db)):
+    """"Allow until" on a blocked entry (Phase 7b, N191, N212, N213): the
+    employee may sign in from outside the trusted countries - `these` that
+    were outside at the entry, `chosen` ones, or `any` (with YOUR code,
+    checked by PhishAwareness: `at` "allow_any") - until the end of `until`
+    in the organisation's time zone. Wider than the entry: PhishAwareness
+    tells the organisation's other administrators first (N374). Then one
+    transaction: the allowance, the entry marked reviewed (if it was not: a
+    review given stays), the record; then the employee is emailed. Only a
+    listed blocked entry (404 otherwise); nobody approves themselves - the
+    employee's address is yours (403). Organisation administrators, their
+    role as PhishAwareness says it now (acting_org_admin)."""
+    row, who = acting
+    giver = who.get("email") or ""
+    e, u = m.PortalSignInEvent, m.PortalUser
+    found = db.execute(select(e, u).join(u, u.id == e.user_id)
+                       .where(e.id == entry_id, e.listed_at.is_not(None))).first()
+    if found is not None and found[1].email.strip().lower() == giver.strip().lower():
+        raise HTTPException(403, OWN_ENTRY)
+    if found is None or found[0].kind != sign_in_watch.BLOCKED_KIND:
+        raise HTTPException(404, NOT_TO_REVIEW)
+    entry, employee = found
+    zone = trusted_countries.stored(db).time_zone
+    now = sessions._now()
+    today = trusted_countries.today(zone, now)
+    if not today <= body.until <= today + timedelta(days=ALLOW_DAYS):
+        raise HTTPException(422, BAD_DATE)
+    outside = list((entry.detail or {}).get("outside") or ())
+    if body.scope == "chosen":
+        foreign = [c for c in body.countries if c not in NAMES and c not in outside]     # N424
+        if foreign:
+            raise HTTPException(422, f"not a country code: {', '.join(foreign[:5])}")
+    scope = m.ALLOW_ANY if body.scope == "any" else m.ALLOW_LISTED
+    codes = None if body.scope == "any" else outside if body.scope == "these" else list(body.countries)
+    until = trusted_countries.end_of(zone, body.until)
+    wider = codes is None or not set(codes) <= set(outside)
+    note = (body.note or "").strip() or None
+    entry_id, user_id, email = entry.id, employee.id, employee.email    # its answers end the read
+    with_code = body.scope == "any"
+    if with_code:
+        _own_code(db, row, body.code, at=AT_ANY, employee=email, unavailable=ALLOW_UNAVAILABLE_CODE)
+    if wider:
+        _tell_wider(db, row, employee=email, scope=scope, codes=codes, until=body.until, stopped_from=outside,
+                    unavailable=ALLOW_UNAVAILABLE_CODE if with_code else ALLOW_UNAVAILABLE)
+    allowance_id = str(uuid.uuid4())
+    try:
+        with short_wait(db):
+            employee = db.get(m.PortalUser, user_id)            # read again: PhishAwareness took a while
+            if employee is None or db.get(m.PortalSignInEvent, entry_id) is None:
+                raise HTTPException(404, NOT_TO_REVIEW)
+            db.add(m.PortalSignInAllowance(id=allowance_id, user_id=user_id, scope=scope, countries=codes,
+                                           until=until, granted_by=giver, created_at=now, event_id=entry_id))
+            db.execute(update(e).where(e.id == entry_id, e.reviewed_at.is_(None))
+                       .values(reviewed_at=now, reviewed_by=giver, review_note=note)
+                       .execution_options(synchronize_session=False))
+            two_step.record(db, employee, "sign_in_allowed", actor_id=who.get("id"), actor_email=giver,
+                            ip=client_ip(request), session_id=row.id, scope=scope, countries=codes,
+                            until=body.until.isoformat(), note=note is not None)
+    except HTTPException as exc:
+        if exc.status_code == 503:              # busy: nothing kept - a code was used at PhishAwareness
+            busy = ALLOW_BUSY_CODE if with_code else ALLOW_BUSY
+            raise HTTPException(503, busy, headers=exc.headers) from None
+        raise
+    db.commit()
+    where = "any country" if codes is None else trusted_countries.names(codes)
+    two_step.notify(templates.security_notice(email, headline=ALLOWED, facts=[
+        ("Allowed", f"from {where} until the end of {_day(body.until)}"), ("Allowed by", giver)]))
+    return {"status": "allowed", "allowance": {"id": allowance_id, "scope": scope, "countries": codes,
+                                               "until": _at(until), "granted_by": giver}}
+
+
+@router.post("/activity/review/allowances/{allowance_id}/remove")
+def activity_remove_allowance(allowance_id: str, request: Request, admin=Depends(current_org_admin),
+                              db: Session = Depends(get_db)):
+    """Remove an active allowance - whoever gave it (N191, N214): from the
+    next sign-in or request it lets nothing through. One conditional UPDATE
+    (of two removals at once, one wins); no code - it only takes access away
+    (N11). On the record; the employee is told, nobody else (N338). 404 when
+    it is not active any more (removed, run out), or no such id."""
+    a = m.PortalSignInAllowance
+    now = sessions._now()
+    remover = admin.get("email") or ""
+    with short_wait(db):
+        allowance = db.get(a, allowance_id)
+        done = allowance is not None and db.execute(
+            update(a).where(a.id == allowance_id, _active(now)).values(removed_at=now, removed_by=remover)
+            .execution_options(synchronize_session=False)).rowcount == 1
+        if not done:
+            raise HTTPException(404, NO_ALLOWANCE)
+        employee = db.get(m.PortalUser, allowance.user_id)
+        day = trusted_countries.last_day(trusted_countries.stored(db).time_zone, allowance.until)
+        two_step.record(db, employee, "sign_in_allowance_removed", actor_id=admin.get("id"),
+                        actor_email=remover, ip=client_ip(request), scope=allowance.scope,
+                        countries=allowance.countries, until=day.isoformat(), given_by=allowance.granted_by)
+        where = ("any country" if allowance.scope == m.ALLOW_ANY
+                 else trusted_countries.names(allowance.countries or ()))
+        mail = templates.security_notice(employee.email, headline=WITHDRAWN, facts=[
+            ("Was allowed", f"from {where} until the end of {_day(day)}"), ("Withdrawn by", remover)])
+    db.commit()
+    two_step.notify(mail)
+    return {"status": "removed"}
 
 
 @router.post("/sync")
@@ -456,6 +1104,29 @@ class SettingsIn(BaseModel):
     pa_service_token: str | None = None
     onboarding_floor: float | None = None
     inperson_after_days: int | None = None
+    # the administrator's own code - asked only when the connection changes (P10)
+    code: str | None = Field(default=None, max_length=64)
+
+
+def _connection_after(s, body: SettingsIn) -> dict:
+    """The connection's stored values as `body` leaves them (a field not
+    sent stays as it is)."""
+    out = {"pa_base_url": s.pa_base_url, "pa_tenant_id": s.pa_tenant_id,
+           "pa_service_token": s.pa_service_token}
+    if body.pa_base_url is not None:
+        u = body.pa_base_url.strip().rstrip("/")
+        if u and not u.lower().startswith(("http://", "https://")):
+            raise HTTPException(400, "pa_base_url must be an http(s) URL")
+        out["pa_base_url"] = u or None
+    if body.pa_tenant_id is not None:
+        out["pa_tenant_id"] = body.pa_tenant_id.strip() or None
+    if body.pa_service_token is not None:
+        out["pa_service_token"] = body.pa_service_token.strip() or None
+    return out
+
+
+def _same_connection(a: pa.PAConn, b: pa.PAConn) -> bool:
+    return (a.base_url, a.tenant_id, a.token) == (b.base_url, b.tenant_id, b.token)
 
 
 @router.get("/settings")
@@ -472,18 +1143,32 @@ def get_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)
 
 
 @router.put("/settings")
-def update_settings(body: SettingsIn, admin=Depends(current_org_admin),
+def update_settings(body: SettingsIn, request: Request, admin=Depends(current_org_admin),
                     db: Session = Depends(get_db)):
+    """The PhishAwareness connection and the escalation policy. A change of
+    the connection - its URL, organisation or service token, as the portal
+    would then use it - needs the administrator's OWN code first, checked by
+    the PhishAwareness the session came from (P10): admin sign-in goes where
+    the connection points, so a session left open or stolen must not repoint
+    it (6c review S1). An organisation administrator keeps the tenant their
+    own organisation - another one, or none, would hand the portal to another
+    organisation and sign theirs out (P14); a super administrator may set any."""
     s = rem.ensure_setting(db)
-    if body.pa_base_url is not None:
-        u = body.pa_base_url.strip().rstrip("/")
-        if u and not u.lower().startswith(("http://", "https://")):
-            raise HTTPException(400, "pa_base_url must be an http(s) URL")
-        s.pa_base_url = u or None
-    if body.pa_tenant_id is not None:
-        s.pa_tenant_id = body.pa_tenant_id.strip() or None
-    if body.pa_service_token is not None:
-        s.pa_service_token = body.pa_service_token.strip() or None
+    new = _connection_after(s, body)
+    after = pa.connection(new["pa_base_url"], new["pa_tenant_id"], new["pa_service_token"])
+    if not _same_connection(after, pa.resolve_conn(db)):
+        row, who = acting_org_admin(request, db)        # role and organisation as they are now
+        own = who.get("tenant_id") or ""
+        if who.get("role") != "super_admin" and after.tenant_id != own:
+            raise HTTPException(403, NOT_YOUR_ORGANISATION.format(tenant=own))
+        code = (body.code or "").strip()
+        if not code:
+            raise StepRefused(403, CONNECTION_CODE, "code_needed")
+        _own_code(db, row, code, at="connection", employee=None, unavailable=CONNECTION_UNAVAILABLE)
+        s = rem.ensure_setting(db)                      # read again: the answer took a while
+    for field, value in new.items():
+        if getattr(body, field) is not None:
+            setattr(s, field, value)
     if body.onboarding_floor is not None:
         s.onboarding_floor = body.onboarding_floor
     if body.inperson_after_days is not None:
@@ -496,3 +1181,43 @@ def update_settings(body: SettingsIn, admin=Depends(current_org_admin),
 @router.post("/settings/test")
 def test_settings(admin=Depends(current_org_admin), db: Session = Depends(get_db)):
     return pa.test_connection(db)
+
+
+@router.get("/sign-in-countries")
+def sign_in_countries_copy(request: Request, admin=Depends(current_org_admin), db: Session = Depends(get_db)):
+    """The organisation's trusted countries as this portal holds them (Phase
+    7b, N411) - read-only, for its organisation administrators and the super
+    administrator: the copy of PhishAwareness's setting the upkeep job last
+    read (mode, countries with their names, time zone, the lookup tick) and
+    when it was read (None: never - Off) and since when PhishAwareness has
+    answered that it has no such setting (`gone_since` - S5, N426; None: it
+    has not); whether this install's switch
+    PORTAL_SIGN_IN_COUNTRIES has the checks off (N196), or a value it does not
+    know - taken as on (F6, N436); and whether this
+    portal has a lookup service of its own (N209, N351 - never its key), with
+    the provider and the credit line its terms require. And the viewer's
+    address as THIS portal sees it (the late security review's S4, N425 -
+    N187's "your address now"): its country by this portal's files and, with
+    the tick and a lookup service here, the service's remembered answer -
+    behind a proxy it does not trust, every address is the proxy's, "a
+    private network", and nothing is checked. The setting itself is changed
+    in PhishAwareness (Manage, then Settings)."""
+    row = db.get(m.Setting, "singleton")
+    setting = trusted_countries.stored(db)
+    network = sessions.ip_prefix(client_ip(request))
+    where = country_of(network)
+    second = lookup.remembered(network, db=db) if setting.second_source and lookup.available() else None
+    return {
+        "mode": setting.mode,
+        "countries": [{"code": code, "name": name_of(code)} for code in setting.countries],
+        "time_zone": setting.time_zone,
+        "second_source": setting.second_source,
+        "read_at": _at(row.sign_in_countries_at) if row is not None else None,
+        "gone_since": _at(row.sign_in_countries_gone_at) if row is not None else None,
+        "your_address": {"country": where, "name": name_of(where) if where else None, "second": second,
+                         "second_name": name_of(second) if second and second != lookup.NO_COUNTRY else None},
+        "install_off": not refresh.enabled(),
+        "install_switch_unknown": refresh.switch_unknown() is not None,
+        "lookup": {"provider": lookup.NAME, "credit": lookup.CREDIT, "credit_url": lookup.CREDIT_URL,
+                   "service": lookup.available()},
+    }

@@ -8,8 +8,8 @@ link is the proof, and each works once (app/accounts/links.py).
   write: use the link, store the password, activate the account, confirm its
   address (every link proves the mailbox), end its other links. A setup link
   also closes setup and - after a recovery - disables the previous super
-  administrator. (Phase 6 adds the 2FA enrolment here, and a reset ends the
-  account's sessions.)
+  administrator. Completing any link ends the account's sessions in every
+  app (Phase 6a-1); Phase 6b adds the 2FA enrolment here.
 Every unusable link, whatever the reason, gets the same 400.
 
 * forgot: "Forgot password?" - ALWAYS the same answer. Only a real, active
@@ -28,11 +28,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.accounts import links, setup
+from app.accounts import links, sessions, setup
 from app.accounts import passwords as policy
 from app.api import schemas as s
 from app.api.manage.common import _audit
-from app.api.security import hash_password, is_password_hash
+from app.api.security import RESET_BY_OWNER, hash_password, is_password_hash
 from app.db import models as m
 from app.db.base import get_db
 from app.logging_config import get_logger
@@ -134,6 +134,8 @@ def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
     if user.confirmed_at is None:
         user.confirmed_at = now
     links.revoke(db, user.id, now=now)   # its other unused links
+    # a session started before the new password never outlives it (audit H1)
+    sessions.revoke_all(db, user.id, sessions.PASSWORD_CHANGED, now=now)
     if link.purpose == m.LinkPurpose.setup:
         setup.close(db)
         replaced = (db.query(m.User)
@@ -143,6 +145,7 @@ def complete_link(body: s.LinkComplete, db: Session = Depends(get_db)):
         for other in replaced:           # one super administrator (recovery)
             other.status = m.UserStatus.disabled
             links.revoke(db, other.id, now=now)
+            sessions.revoke_all(db, other.id, sessions.REMOVED, now=now)
         if replaced:
             _audit(db, None, user.email, "super_admin_replaced",
                    {"disabled": [other.email for other in replaced]})
@@ -192,7 +195,8 @@ def _send_reset_link(db: Session, email: str) -> None:
     _hold(db, email)
     user = db.query(m.User).filter(func.lower(m.User.email) == email).first()
     if (user is None or user.status != m.UserStatus.active
-            or not is_password_hash(user.password_hash)):
+            or not (is_password_hash(user.password_hash)
+                    or user.password_hash == RESET_BY_OWNER)):   # "This wasn't me" (Phase 7a, N9)
         return
     if user.confirmed_at is None:        # never confirmed: an administrator sends its reset
         log.info("forgot password: account %s has an unconfirmed address - no self-service "
@@ -218,7 +222,8 @@ def _send_reset_link(db: Session, email: str) -> None:
     token, _link = links.issue(db, user, m.LinkPurpose.reset, created_by=SELF_SERVICE, now=now,
                                revoke_earlier=False)
     mail = templates.password_reset(user.email, link=links.url(token),
-                                    expires_hours=links.TTL_HOURS[m.LinkPurpose.reset])
+                                    expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
+                                    set_aside=user.password_hash == RESET_BY_OWNER)   # N120
     _audit(db, user.tenant_id, SELF_SERVICE, "reset_requested", {"email": user.email})
     db.commit()
     mailer.enqueue(mail)          # background: the answer never waits for the mail server

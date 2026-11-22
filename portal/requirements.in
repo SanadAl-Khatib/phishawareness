@@ -12,7 +12,9 @@ fastapi
 uvicorn[standard]
 SQLAlchemy
 pydantic
-PyJWT
 httpx
 python-multipart
 cryptography
+python-dotenv      # portal/.env (this install's keys - scripts/make_local_secrets.py)
+segno              # the QR code an authenticator app scans (Phase 6c; pure Python, no dependencies)
+tzdata             # the time-zone database zoneinfo needs on Windows (Phase 7b: an organisation's day ends at its midnight)

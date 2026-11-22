@@ -24,9 +24,9 @@ import app.db.base as base  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.main import app  # noqa: E402
-from app.tests import link_cases  # noqa: E402
+from app.tests import claim_cases, link_cases, mfa_cases  # noqa: E402
 from app.tests import migration_cases as cases  # noqa: E402
-from app.tests.accounts import login, make_user, seed_headers  # noqa: E402
+from app.tests.accounts import login, make_user, seed_headers, sign_in  # noqa: E402
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -309,17 +309,25 @@ def test_the_command_line_waits_for_the_migration_lock():
 
 @pytest.mark.parametrize("filename", ["b4c5d6e7f8a9_drop_redundant_indexes.py",
                                       "c5d6e7f8a9b0_accounts.py",
-                                      "d6e7f8a9b0c1_one_account_per_address.py"])
+                                      "d6e7f8a9b0c1_one_account_per_address.py",
+                                      "e7f8a9b0c1d2_auth_sessions.py",
+                                      "d2e3f4a5b6c7_new_device_alerts.py",
+                                      "e3f4a5b6c7d8_list_indexes.py"])
 def test_the_migration_puts_the_lock_limit_back(filename):
     """Database review: migration b4c5d6e7f8a9 sets a 5 s lock limit (SET
     LOCAL) for its own DDL, and it stayed in force for every later
     migration in the same transaction. Both directions restore the limit
-    that was set before (env.py's 10 s) - in every migration that sets one."""
+    that was set before (env.py's 10 s) - in every migration that sets one.
+    Each runs at its own revision (a later table may depend on one its
+    downgrade drops - Phase 7a's session_networks on auth_sessions)."""
     import importlib.util
     from pathlib import Path
 
+    from alembic import command
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
+
+    from app.db.migrate import alembic_config
     path = Path(__file__).resolve().parents[2] / "migrations" / "versions" / filename
     spec = importlib.util.spec_from_file_location("migration_under_test", path)
     migration = importlib.util.module_from_spec(spec)
@@ -327,6 +335,8 @@ def test_the_migration_puts_the_lock_limit_back(filename):
     with base.engine.connect() as c:
         c.exec_driver_sql("SET LOCAL lock_timeout = '10s'")     # as env.py leaves it
         try:
+            command.downgrade(alembic_config(c), migration.revision)     # in this transaction
+            assert c.exec_driver_sql("SHOW lock_timeout").scalar() == "10s"
             with Operations.context(MigrationContext.configure(c)):
                 migration.downgrade()                            # rolled back below
                 assert c.exec_driver_sql("SHOW lock_timeout").scalar() == "10s"
@@ -457,6 +467,20 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.a_downgraded_disabled_account_stays_disabled_after_upgrade,
     cases.addresses_that_differ_only_in_case_are_refused_and_nothing_changes,
     cases.one_account_per_address_whatever_its_case,
+    cases.one_active_session_per_person_per_app,
+    cases.sessions_go_with_their_user_and_audit_rows_keep_theirs,
+    cases.the_sessions_downgrade_keeps_the_audit_history,
+    cases.service_tokens_are_unique_and_go_with_their_organisation,
+    cases.one_authenticator_per_person_and_each_recovery_code_once,
+    cases.the_two_step_upgrade_ends_every_running_sign_in,
+    cases.an_upgrade_with_no_running_sign_in_says_nothing,
+    cases.the_lock_ladder_starts_every_account_at_zero,
+    cases.a_secret_waiting_at_the_upgrade_gets_no_start,
+    cases.one_device_row_per_person_app_and_cookie,
+    cases.sign_in_events_name_their_sign_in_without_a_link_and_go_with_their_person,
+    cases.session_networks_are_one_per_session_and_network_and_go_with_their_session,
+    cases.the_new_device_downgrade_drops_only_what_it_added,
+    cases.the_list_indexes_downgrade_drops_only_them,
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a
@@ -471,6 +495,16 @@ def test_the_accounts_migration_on_postgres(case):
         case(eng)
     finally:
         _drop_schema(eng, schema)
+
+
+@pytest.mark.parametrize("case", mfa_cases.AT_ONCE + mfa_cases.IN_TURN + mfa_cases.SIGN_INS_AT_ONCE,
+                         ids=lambda case: case.__name__)
+def test_two_step_at_the_same_moment_on_postgres(case, monkeypatch):
+    """Phase 6b: READ COMMITTED shows a request nothing of another's
+    unfinished work - the person's row FOR UPDATE makes one person's code
+    checks, set-ups and new recovery codes wait for each other
+    (test_mfa.py runs the same cases on SQLite)."""
+    case(monkeypatch)
 
 
 def test_a_link_is_used_once_even_when_two_requests_race_on_postgres():
@@ -522,6 +556,334 @@ def test_the_setup_code_is_issued_by_one_starting_server_at_a_time():
         assert c.execute(text("SELECT count(*) FROM setup_codes")).scalar() == 1
 
 
+def test_two_sign_ins_at_once_leave_exactly_one_session_on_postgres(monkeypatch):
+    """Phase 6a-1: READ COMMITTED does not show one sign-in the other's
+    uncommitted session - the person's row FOR UPDATE makes the second wait,
+    then end the first (the partial unique index would refuse two)."""
+    from sqlalchemy import text
+
+    from app.db import models as m
+    from app.tests.accounts import make_user, sign_in_at_once
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Sign in at once")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    person = make_user(tid, "operator")
+    assert sign_in_at_once(person, monkeypatch) == [200, 200]
+    with base.engine.connect() as c:
+        reasons = c.execute(text("SELECT revoked_reason FROM auth_sessions WHERE user_id = :u "
+                                 "AND stage = :finished"),
+                            {"u": person["id"], "finished": "active"}).scalars().all()
+    assert sorted(r or "live" for r in reasons) == ["live", "signed_in_elsewhere"]
+
+
+def test_two_employee_alerts_at_once_send_one_on_postgres(monkeypatch, dev_mail):
+    """Phase 7a, N65: READ COMMITTED does not show one alert the other's
+    uncommitted record - the organisation's row FOR UPDATE makes the second
+    wait, then find the first on the record: throttled."""
+    from app.tests.test_portal_security_alerts import RITA, _employees, alerts_at_once
+    from app.tests.test_sign_in_watch import PORTAL_TOKEN
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Alerts at once", portal_service_token=PORTAL_TOKEN)
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    _employees(tid, (RITA, True))
+    make_user(tid, "org_admin")
+    assert alerts_at_once(tid, monkeypatch) == ["sent", "throttled"]
+
+
+def test_two_tells_of_one_widening_at_once_tell_it_once_on_postgres(monkeypatch, dev_mail):
+    """Phase 7b, FX1 (N422): the portal's "Allow until" wider than its entry, told twice at the same moment
+    - the organisation's row FOR NO KEY UPDATE makes the second wait, then find the first's record:
+    throttled, one alert."""
+    from app.tests import test_portal_allowed as allowed
+    from app.tests.accounts import sent_mail
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Widenings at once")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    suffix = os.urandom(4).hex()                                    # the scratch database outlives a run
+    other = f"boss2-{suffix}@widenings.test"
+    boss = make_user(tid, "org_admin", email=f"boss-{suffix}@widenings.test")
+    make_user(tid, "org_admin", email=other)
+    h = allowed._signed_in(TestClient(app), boss, tid)
+    assert allowed.widenings_at_once(tid, h, monkeypatch) == ["ok", "throttled"]
+    with base.SessionLocal() as db:
+        assert db.query(m.AuditLog).filter_by(tenant_id=tid, action="portal_sign_in_allowed").count() == 1
+    assert len([x for x in sent_mail(other) if x["subject"].startswith(allowed.ALERT)]) == 1
+
+
+def test_the_lookups_counts_and_answers_hold_when_many_race_on_postgres(monkeypatch):
+    """Phase 7b, step 3b: on Postgres an UPDATE of a row that is not there yet
+    locks nothing, so the day's first questions, its first refusals and a
+    network's first answers race to INSERT - the losers update instead (the
+    IntegrityError paths of lookup._reserve, _not_asked and _remember). The
+    cap holds, every count is kept, and nothing is said."""
+    import threading
+    from datetime import date, datetime, timezone
+
+    from sqlalchemy import delete
+
+    from app.countries import lookup
+    day, net, n = date(2031, 1, 2), "81.2.99.0/24", 12
+    at = datetime(2031, 1, 2, 9, tzinfo=timezone.utc)
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_DAILY_MAX", 5)
+    said = []
+    monkeypatch.setattr(lookup, "_failed", lambda kind, *a, **kw: said.append(kind))
+    with base.SessionLocal() as s:
+        s.execute(delete(m.CountryLookupDay).where(m.CountryLookupDay.day == day))
+        s.execute(delete(m.NetworkCountry).where(m.NetworkCountry.network == net))
+        s.commit()
+    start, taken, errors = threading.Barrier(n), [], []
+
+    def one(i):
+        try:
+            start.wait(10)
+            taken.append(lookup._reserve(day))
+            lookup._not_asked(day)
+            lookup._remember(net, "FR" if i % 2 else lookup.NO_COUNTRY, at)
+        except Exception as exc:        # deliberate: the test's own report of a thread's failure
+            errors.append(repr(exc))
+    workers = [threading.Thread(target=one, args=(i,)) for i in range(n)]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join(60)
+    assert errors == [] and said == []
+    assert taken.count(True) == 5
+    with base.SessionLocal() as s:
+        row = s.get(m.CountryLookupDay, day)
+        assert (row.asked, row.not_asked) == (5, n)
+        assert s.get(m.NetworkCountry, net).country in ("FR", None)
+
+
+def test_the_late_answer_and_a_request_write_one_event_on_postgres(monkeypatch, dev_mail):
+    """Phase 7b, step 4 (N207, N273): READ COMMITTED would show neither writer
+    the other's uncommitted event - the person's row FOR UPDATE makes the
+    second wait, then find the first's row: one event per session and network."""
+    from pathlib import Path
+
+    from app import countries
+    from app.countries import parse
+    from app.tests.test_country_lookup_sign_in import late_answer_and_a_request_at_once
+    sample = Path(__file__).parent / "fixtures" / "delegated-sample.txt"
+    monkeypatch.setattr(countries, "_table", None)
+    countries.install(parse(sample.read_text(encoding="ascii").splitlines()))
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Late answers")
+        db.add(tenant)
+        db.flush()
+        db.add(m.SignInCountries(tenant_id=tenant.id, mode=m.CountryMode.block, countries=["FR", "DE"],
+                                 time_zone="Europe/Paris", second_source=True))
+        db.commit()
+        tid = tenant.id
+    person = make_user(tid, "operator")
+    make_user(tid, "org_admin")
+    for _ in range(3):
+        said, written = late_answer_and_a_request_at_once(person["id"])
+        assert said[-1] == "callback" and written == 1        # both ran; one event
+
+
+def test_the_late_answer_and_a_real_refused_request_write_one_event_on_postgres(monkeypatch, dev_mail):
+    """Phase 7b, step 5 (N207): the race above with the REAL request path - a request of the session
+    refused under Block by the remembered answer (its plain read, then its side write, at most
+    TOUCH_WAIT_MS for the lock) and the late answer at once: the person's row FOR UPDATE inside the ONE
+    writer makes the second wait, then find the first's row - one event."""
+    from pathlib import Path
+
+    from app import countries
+    from app.countries import lookup, parse
+    from app.tests.test_country_lookup_running import HOME_NET, late_answer_and_a_refused_request_at_once
+    sample = Path(__file__).parent / "fixtures" / "delegated-sample.txt"
+    monkeypatch.setattr(countries, "_table", None)
+    countries.install(parse(sample.read_text(encoding="ascii").splitlines()))
+    lookup.clear()
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Late answers, running sessions")
+        db.add(tenant)
+        db.flush()
+        db.add(m.SignInCountries(tenant_id=tenant.id, mode=m.CountryMode.block, countries=["FR", "DE"],
+                                 time_zone="Europe/Paris", second_source=True))
+        db.merge(m.NetworkCountry(network=HOME_NET, country="US", answered_at=lookup._now()))
+        db.commit()
+        tid = tenant.id
+    person = make_user(tid, "operator")
+    make_user(tid, "org_admin")
+    try:
+        for _ in range(3):
+            said, written = late_answer_and_a_refused_request_at_once(person["id"])
+            assert said == ["callback", "outside_country"] and written == 1
+    finally:
+        lookup.clear()
+
+
+@pytest.mark.parametrize("case", ["question", "refusal", "answer"])
+def test_the_lookups_first_row_of_a_day_or_a_network_is_won_by_another_on_postgres(monkeypatch, case):
+    """The race above, made certain: another session holds an uncommitted
+    INSERT of the same row, the lookup's UPDATE finds nothing and its INSERT
+    waits on that row; once the other commits, the INSERT fails - and the
+    lookup adds to the other's row (lookup._reserve, _not_asked, _remember)."""
+    import threading
+    import time
+    from datetime import date, datetime, timezone
+
+    from sqlalchemy import delete, insert, select
+
+    from app.countries import lookup
+    day, net = date(2031, 1, 3), "81.2.98.0/24"
+    at = datetime(2031, 1, 3, 9, tzinfo=timezone.utc)
+    said, got = [], []
+    monkeypatch.setattr(lookup, "_failed", lambda kind, *a, **kw: said.append(kind))
+    d, n = m.CountryLookupDay.__table__, m.NetworkCountry.__table__
+    with base.engine.begin() as c:
+        c.execute(delete(d).where(d.c.day == day))
+        c.execute(delete(n).where(n.c.network == net))
+    held, call = {
+        "question": (insert(d).values(day=day, asked=2, not_asked=0),
+                     lambda: got.append(lookup._reserve(day))),
+        "refusal": (insert(d).values(day=day, asked=2, not_asked=3), lambda: lookup._not_asked(day)),
+        "answer": (insert(n).values(network=net, country="JO", answered_at=at),
+                   lambda: lookup._remember(net, "FR", at)),
+    }[case]
+    with base.engine.connect() as other:
+        tx = other.begin()
+        other.execute(held)
+        worker = threading.Thread(target=call)
+        worker.start()
+        time.sleep(1)                              # the lookup's INSERT now waits on the held row
+        tx.commit()
+    worker.join(30)
+    assert said == []
+    with base.engine.connect() as c:
+        if case == "answer":
+            assert c.execute(select(n.c.country).where(n.c.network == net)).scalar() == "FR"
+        else:
+            row = c.execute(select(d.c.asked, d.c.not_asked).where(d.c.day == day)).one()
+            assert tuple(row) == ((3, 0) if case == "question" else (2, 4))
+            assert got == ([True] if case == "question" else [])
+
+
+def _sign_in_while_held(monkeypatch, user, change, *, wait_s=1.0):
+    """`change()` (an admin's request, on its own thread) is held just after it
+    ended the person's sessions - inside its transaction - while the person
+    signs in; then it goes on. Returns (change status, sign-in status). Only
+    revoke_all is wrapped (to hold the transaction open); both requests run
+    the real code."""
+    import threading
+    import time
+
+    from app.accounts import sessions
+    real = sessions.revoke_all
+    ended, go = threading.Event(), threading.Event()
+
+    def held(*args, **kwargs):
+        n = real(*args, **kwargs)
+        ended.set()
+        assert go.wait(15)
+        return n
+    monkeypatch.setattr(sessions, "revoke_all", held)
+    out = {}
+    form = {"username": user["email"], "password": user["password"]}
+    first = threading.Thread(target=lambda: out.setdefault("change", change()))
+    first.start()
+    assert ended.wait(15)
+    second = threading.Thread(target=lambda: out.setdefault("sign_in", TestClient(
+        app, raise_server_exceptions=False).post("/api/v1/auth/login", data=form).status_code))
+    second.start()
+    time.sleep(wait_s)                       # the sign-in reaches the person's lock and waits
+    go.set()
+    first.join(30)
+    second.join(30)
+    return out["change"], out["sign_in"]
+
+
+def _reasons(user):
+    from sqlalchemy import text
+    with base.engine.connect() as c:
+        return sorted(r or "live" for r in c.execute(text(
+            "SELECT revoked_reason FROM auth_sessions WHERE user_id = :u "
+            "AND coalesce(revoked_reason, :none) <> :done"),      # not the completed first steps
+            {"u": user["id"], "none": "", "done": "completed"}).scalars())
+
+
+def test_a_role_change_racing_a_sign_in_never_deadlocks_on_postgres(monkeypatch):
+    """Review FX1: revoke_all locked the person's sessions and the users row
+    came only at commit, while a sign-in locks the users row and then the
+    sessions - a deadlock, one of them a 500. Both now take the person's row
+    first: the sign-in waits, then starts with the new role."""
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Role change race")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    admin, op = make_user(tid, "org_admin"), make_user(tid, "operator")
+    admin_client = TestClient(app, raise_server_exceptions=False)
+    headers = {"Authorization": f"Bearer {login(admin_client, admin)}"}
+    login(TestClient(app), op)                                # a session to end
+
+    def promote():
+        return admin_client.patch(f"/api/v1/tenants/{tid}/manage/users/{op['id']}", headers=headers,
+                                  json={"role": "dept_viewer", "department_scope": "IT"}).status_code
+    assert _sign_in_while_held(monkeypatch, op, promote) == (200, 200)
+    assert _reasons(op) == ["access_changed", "live"]
+
+
+def test_a_sign_in_waiting_on_a_reset_is_refused_once_the_reset_is_written_on_postgres(monkeypatch):
+    """Review FX1 on Postgres: the sign-in checked the OLD password while the
+    reset was still being written; it waits on the person's row, then reads
+    the account again (READ COMMITTED: the reset is committed) - refused like
+    a wrong password, nothing left live."""
+    from app.accounts import links
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Reset race")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    op = make_user(tid, "operator")
+    login(TestClient(app), op)
+    with base.SessionLocal() as db:
+        token, _ = links.issue(db, db.get(m.User, op["id"]), m.LinkPurpose.reset, created_by="test")
+        db.commit()
+
+    def reset():
+        return TestClient(app, raise_server_exceptions=False).post(
+            "/api/v1/account/link/complete",
+            json={"token": token, "password": "violet-harbor-ceramic-47"}).status_code
+    assert _sign_in_while_held(monkeypatch, op, reset) == (200, 401)
+    assert _reasons(op) == ["password_changed"]
+
+
+def test_a_last_seen_time_that_cannot_be_written_leaves_the_request_working_on_postgres(monkeypatch):
+    """Review FX2: the touch now runs on the request's own connection. On
+    Postgres a failed statement aborts the transaction - unless it is rolled
+    back, every later query of the request fails ("current transaction is
+    aborted") and the request is a 500. Another connection holds the session
+    row; the touch gives up after TOUCH_WAIT_MS; the request still answers."""
+    from datetime import timedelta
+
+    from sqlalchemy import text
+
+    from app.accounts import sessions
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Touch blocked")
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    op = make_user(tid, "operator")
+    browser = TestClient(app, raise_server_exceptions=False)
+    sign_in(browser, op["email"], op["password"])
+    later = datetime.now(timezone.utc) + timedelta(minutes=2)
+    monkeypatch.setattr(sessions, "_now", lambda: later)
+    with base.engine.connect() as holder:
+        holder.execute(text("SELECT id FROM auth_sessions WHERE user_id = :u FOR UPDATE"), {"u": op["id"]})
+        r = browser.get(f"/api/v1/tenants/{tid}/dashboard/summary")
+        holder.rollback()
+    assert r.status_code == 200, r.text
+
+
 def test_simultaneous_forgot_requests_are_counted_one_after_another(dev_mail, monkeypatch):
     """Review DB-L9 on Postgres: the account row is locked FOR UPDATE first."""
     from app.api import routes_account
@@ -538,3 +900,576 @@ def test_simultaneous_forgot_requests_are_counted_one_after_another(dev_mail, mo
     with base.SessionLocal() as db:
         assert db.query(m.AccountLink).filter_by(
             user_id=person["id"], created_by="self-service").count() == routes_account.FORGOT_PER_HOUR
+
+
+# --- Phase 5d: re-keying stored secrets on Postgres ---------------------------
+def test_reencrypting_reads_the_secret_columns_through_the_inspector_on_postgres(monkeypatch):
+    """The columns come from the database itself (sa.inspect), so an older
+    database is re-keyed too; checked with the new key alone. Rolled back."""
+    import uuid
+
+    from cryptography.fernet import Fernet
+    from sqlalchemy import text
+
+    from app import crypto
+    old, new = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", f"{old},{settings.ENCRYPTION_KEY}")
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", new)
+    tid = str(uuid.uuid4())
+    with base.engine.connect() as c:
+        tx = c.begin()
+        try:
+            c.execute(text("INSERT INTO tenants (id, name, created_at, gophish_api_key) "
+                           "VALUES (:id, :id, now(), :k)"),
+                      {"id": tid, "k": Fernet(old.encode()).encrypt(b"gp").decode()})
+            assert f"tenants.gophish_api_key (id {tid})" in crypto.unreadable(c)   # old key: not alone
+            assert crypto.reencrypt_all(c) >= 1
+            assert crypto.unreadable(c) == []
+            stored = c.execute(text("SELECT gophish_api_key FROM tenants WHERE id = :id"),
+                               {"id": tid}).scalar()
+            assert Fernet(new.encode()).decrypt(stored.encode()) == b"gp"
+        finally:
+            tx.rollback()
+
+
+def test_the_rotation_script_takes_no_copy_of_postgres_and_changes_nothing_on_failure(
+        monkeypatch, capsys):
+    """--backup copies only a SQLite file - on Postgres it says so; a secret
+    the re-encryption left under the old key is caught by the check with the
+    new key alone, inside the same transaction - nothing changes."""
+    import importlib.util
+    import uuid
+    from pathlib import Path
+
+    from cryptography.fernet import Fernet
+    from sqlalchemy import text
+    script_path = Path(__file__).resolve().parents[2] / "scripts" / "rotate_encryption_key.py"
+    spec = importlib.util.spec_from_file_location("rotate_on_postgres", script_path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    monkeypatch.setattr(script, "engine", base.engine)
+    monkeypatch.setattr(settings, "ENCRYPTION_OLD_KEYS", settings.ENCRYPTION_KEY)
+    monkeypatch.setattr(settings, "ENCRYPTION_KEY", Fernet.generate_key().decode())
+    tid, old = str(uuid.uuid4()), settings.ENCRYPTION_OLD_KEYS
+    left_behind = Fernet(old.encode()).encrypt(b"wh").decode()
+    with base.engine.begin() as c:
+        c.execute(text("INSERT INTO tenants (id, name, created_at, webhook_secret) "
+                       "VALUES (:id, :id, now(), :k)"), {"id": tid, "k": left_behind})
+    real = script.reencrypt_all
+
+    def misses_one(conn):
+        n = real(conn)
+        conn.execute(text("UPDATE tenants SET webhook_secret = :k WHERE id = :id"),
+                     {"k": left_behind, "id": tid})
+        return n
+    monkeypatch.setattr(script, "reencrypt_all", misses_one)
+    try:
+        with base.engine.connect() as c:
+            before = c.execute(text("SELECT id, webhook_secret, gophish_api_key FROM tenants "
+                                    "ORDER BY id")).all()
+        assert script.main(["--backup"]) == 1
+        said = capsys.readouterr()
+        assert "no copy taken" in said.out and "would not open with ENCRYPTION_KEY alone" in said.err
+        assert f"tenants.webhook_secret (id {tid})" in said.err
+        with base.engine.connect() as c:
+            assert c.execute(text("SELECT id, webhook_secret, gophish_api_key FROM tenants "
+                                  "ORDER BY id")).all() == before
+    finally:
+        with base.engine.begin() as c:
+            c.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": tid})
+
+
+@pytest.mark.parametrize("case", claim_cases.CASES, ids=lambda case: case.__name__)
+def test_the_upkeeps_claims_on_postgres(case):
+    """Review DB6 / PY4 (FX12): two processes claiming the same delayed emails
+    or summary entries at once - the second waits for the first one's row
+    locks, then READ COMMITTED's re-check finds nothing left; every claim
+    takes its rows in the order of their ids."""
+    case()
+
+
+def test_the_one_active_session_rule_is_the_same_built_or_migrated_on_postgres():
+    """Review FX24: `alembic check` ignores a partial index's WHERE - the one
+    active session per person and app the migration made must be the rule the
+    models describe (create_all), on Postgres too (test_accounts_schema.py
+    checks SQLite)."""
+    from sqlalchemy import text
+
+    from app.db.base import Base
+    schema = "fx24_built_ci"
+    with base.engine.begin() as c:
+        c.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        c.execute(text(f"CREATE SCHEMA {schema}"))
+    built = create_engine(PG, connect_args={"options": f"-c search_path={schema}"})
+    try:
+        Base.metadata.create_all(built)
+
+        def rule(where):
+            with base.engine.connect() as c:
+                found = c.execute(text(
+                    "SELECT indexdef FROM pg_indexes WHERE schemaname = " + where
+                    + " AND indexname = 'uq_auth_sessions_one_active'")).scalar()
+            return found.replace(f"{schema}.", "").replace(" public.", " ")
+        migrated, made = rule("current_schema()"), rule(f"'{schema}'")
+        assert made == migrated
+        assert "UNIQUE" in migrated and "WHERE" in migrated
+        assert "'active'" in migrated and "revoked_at IS NULL" in migrated
+    finally:
+        _drop_schema(built, schema)
+
+
+# --- FX34: the upkeep's database errors, as Postgres raises them -------------------------------------
+def _tenant_row(name):
+    with base.SessionLocal() as s:
+        row = m.Tenant(name=name)
+        s.add(row)
+        s.commit()
+        return row.id
+
+
+def _drop_tenant(tid):
+    from sqlalchemy import text
+    with base.engine.begin() as c:
+        c.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": tid})
+
+
+def _lock_not_available(tid):
+    """55P03: the row is held by another connection, and NOWAIT will not wait."""
+    from sqlalchemy import text
+
+    def run(now):
+        with base.engine.connect() as holder:
+            holder.execute(text("SELECT id FROM tenants WHERE id = :id FOR UPDATE"), {"id": tid})
+            with base.SessionLocal() as db:
+                db.execute(text("SELECT id FROM tenants WHERE id = :id FOR UPDATE NOWAIT"), {"id": tid})
+    return run
+
+
+def _serialization_failure(tid):
+    """40001: a REPEATABLE READ transaction updates a row another one changed since it began."""
+    from sqlalchemy import text
+
+    def run(now):
+        with base.engine.connect() as a:
+            a = a.execution_options(isolation_level="REPEATABLE READ")
+            a.execute(text("SELECT name FROM tenants WHERE id = :id"), {"id": tid})
+            with base.engine.begin() as b:
+                b.execute(text("UPDATE tenants SET name = 'fx34 b' WHERE id = :id"), {"id": tid})
+            a.execute(text("UPDATE tenants SET name = 'fx34 a' WHERE id = :id"), {"id": tid})
+    return run
+
+
+def _query_canceled(tid):
+    """57014: the statement ran past its time limit - not busy."""
+    from sqlalchemy import text
+
+    def run(now):
+        with base.SessionLocal() as db:
+            db.execute(text("SET LOCAL statement_timeout = 50"))
+            db.execute(text("SELECT pg_sleep(2) WHERE 1 = :one"), {"one": 1})
+    return run
+
+
+def _no_connection(tid):
+    """A server that does not answer: the driver's OperationalError has no SQLSTATE - not busy."""
+    def run(now):
+        closed = create_engine(make_url(PG).set(port=1), connect_args={"connect_timeout": 3})
+        try:
+            with closed.connect():
+                pass
+        finally:
+            closed.dispose()
+    return run
+
+
+def _read_only_transaction(tid):
+    """25006: a write in a READ ONLY transaction - an InternalError, no OperationalError (RS1)."""
+    from sqlalchemy import text
+
+    def run(now):
+        with base.SessionLocal() as db:
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            db.execute(text("UPDATE tenants SET name = :name WHERE id = :id"), {"name": "rs1", "id": tid})
+    return run
+
+
+def _same_id(tid):
+    """23505: a second tenant with the first one's id - an IntegrityError (RS1)."""
+    def run(now):
+        with base.SessionLocal() as db:
+            db.add(m.Tenant(id=tid, name="rs1 twin"))
+            db.commit()
+    return run
+
+
+@pytest.mark.parametrize(("make", "busy", "name"), [
+    (_lock_not_available, True, "LockNotAvailable 55P03"),
+    (_serialization_failure, True, "SerializationFailure 40001"),
+    (_query_canceled, False, "QueryCanceled 57014"),
+    (_no_connection, False, "OperationalError"),
+    (_read_only_transaction, False, "ReadOnlySqlTransaction 25006"),
+], ids=["55P03", "40001", "57014", "no connection", "25006"])
+def test_the_upkeep_names_a_postgres_error_and_calls_it_busy_only_when_it_is(monkeypatch, make, busy, name):
+    """Review SF3's twin (FX34, N132): a busy database (SQLSTATE class 40, 55P03)
+    is a warning at every run; another error is ONE error line naming it -
+    the driver's class and SQLSTATE - never with the statement or its
+    parameters."""
+    from app.accounts import upkeep, wrong_passwords
+    from app.tests.test_upkeep_failure_names import _Heard
+    heard = _Heard()
+    monkeypatch.setattr(upkeep, "log", heard)
+    monkeypatch.setattr(upkeep, "_failures", {})
+    monkeypatch.setattr(wrong_passwords, "write", lambda now: 0)
+    monkeypatch.setattr(upkeep, "cleanup", lambda now: {})
+    monkeypatch.setattr(upkeep, "summarise", lambda now: 0)
+    tid = _tenant_row("fx34 tenant")
+    try:
+        monkeypatch.setattr(upkeep, "deliver", make(tid))
+        t0 = datetime(2026, 11, 10, 9, 0, tzinfo=timezone.utc)
+        job = upkeep.Job(started=t0)
+        for minutes in (0, 5, 10):
+            job.run_once(t0 + timedelta(minutes=minutes))
+    finally:
+        _drop_tenant(tid)
+    lines = heard.having("delayed sign-in emails")
+    if busy:
+        assert [level for level, _, _ in lines] == ["WARNING"] * 3
+        assert all(f"the database was busy ({name})" in line for _, line, _ in lines)
+    else:
+        assert len(lines) == 1
+        [(level, line, _)] = lines
+        assert level == "ERROR" and f"delayed sign-in emails failed ({name})" in line
+    for _, line, exc_info in heard.records:
+        assert "SELECT" not in line and "UPDATE" not in line and "tenants" not in line and exc_info is None
+
+
+def test_another_postgres_error_of_the_step_is_news_at_once(monkeypatch):
+    """RS1: keyed by the step AND the name - a read-only transaction twice, then a
+    unique violation: two ERROR lines, neither with the statement or a traceback."""
+    from app.accounts import upkeep, wrong_passwords
+    from app.tests.test_upkeep_failure_names import _Heard
+    heard = _Heard()
+    monkeypatch.setattr(upkeep, "log", heard)
+    monkeypatch.setattr(upkeep, "_failures", {})
+    monkeypatch.setattr(wrong_passwords, "write", lambda now: 0)
+    monkeypatch.setattr(upkeep, "cleanup", lambda now: {})
+    monkeypatch.setattr(upkeep, "summarise", lambda now: 0)
+    tid = _tenant_row("rs1 tenant")
+    try:
+        runs = iter([_read_only_transaction(tid), _read_only_transaction(tid), _same_id(tid)])
+        monkeypatch.setattr(upkeep, "deliver", lambda now: next(runs)(now))
+        t0 = datetime(2026, 11, 11, 9, 0, tzinfo=timezone.utc)
+        job = upkeep.Job(started=t0)
+        for minutes in (0, 5, 10):
+            job.run_once(t0 + timedelta(minutes=minutes))
+    finally:
+        _drop_tenant(tid)
+    lines = heard.having("delayed sign-in emails")
+    assert [level for level, _, _ in lines] == ["ERROR", "ERROR"]
+    assert "failed (ReadOnlySqlTransaction 25006)" in lines[0][1]
+    assert "failed (UniqueViolation 23505)" in lines[1][1]
+    for _, line, exc_info in heard.records:
+        assert "INSERT" not in line and "UPDATE" not in line and "tenants" not in line and exc_info is None
+
+
+# --- FX33: a sign-in renewing a device the 90-day cleanup deletes at that moment ----------------------
+def _idle_device(user_id, now):
+    """A console device idle for 91 days: (its id, its cookie)."""
+    from app.accounts import devices
+    value = devices.new_value()
+    with base.SessionLocal() as s:
+        row = m.Device(user_id=user_id, app=m.SessionApp.console, cookie_hash=devices.hash_value(value),
+                       ua_family="Chrome on Windows", first_seen_at=now - timedelta(days=200),
+                       last_seen_at=now - timedelta(days=91))
+        s.add(row)
+        s.commit()
+        return row.id, value
+
+
+def _cleanup_delete(device_id, now) -> int:
+    """The 90-day cleanup's DELETE of that device, as its batch runs it (its own transaction)."""
+    from app.accounts import upkeep
+    return upkeep._delete_batch(m.Device, [device_id], m.Device.last_seen_at < now - upkeep.KEEP)
+
+
+def _device(device_id):
+    with base.SessionLocal() as s:
+        return s.get(m.Device, device_id)
+
+
+def test_a_sign_in_holding_its_device_keeps_it_from_the_cleanup_on_postgres():
+    """Review DB3's other case (FX33, N133): remember() read the device without a row lock;
+    the cleanup's DELETE - the device still 90 days idle - committed before the sign-in's
+    flush, whose UPDATE met 0 rows: StaleDataError, the sign-in answered 500. Now the
+    sign-in reads its device FOR UPDATE: the DELETE waits, re-checks the age and keeps it."""
+    import threading
+
+    from sqlalchemy import event
+
+    from app.accounts import devices
+    from app.tests.accounts import make_user
+    now = datetime.now(timezone.utc)
+    user = make_user(_org_id(), "operator")
+    device_id, value = _idle_device(user["id"], now)
+    seen = {}
+
+    def cleanup_meanwhile(session, *_args):                 # after remember's read, before its flush
+        if "worker" in seen:
+            return
+        seen["worker"] = threading.Thread(target=lambda: seen.update(deleted=_cleanup_delete(device_id, now)))
+        seen["worker"].start()
+        seen["worker"].join(1.5)
+        seen["waiting"] = seen["worker"].is_alive()
+    with base.SessionLocal() as db:
+        event.listen(db, "before_flush", cleanup_meanwhile)
+        row, new = devices.remember(db, user["id"], m.SessionApp.console, value, family="Chrome on Windows",
+                                    network="198.51.100.0/24", now=now)
+        db.commit()
+    seen["worker"].join(10)
+    assert seen["waiting"] is True                           # the DELETE waited for the sign-in's lock ...
+    assert seen["deleted"] == 0                              # ... then re-checked the age: kept
+    assert (row.id, new) == (device_id, False)
+    assert _device(device_id).last_seen_at == now
+
+
+def test_a_device_the_cleanup_holds_first_is_added_as_new_on_postgres():
+    """The other order: the cleanup's DELETE holds the row first - the sign-in's read waits,
+    finds no row and adds the device as new (idle for 90 days: forgotten, rightly)."""
+    import threading
+
+    from sqlalchemy import text
+
+    from app.accounts import devices
+    from app.tests.accounts import make_user
+    now = datetime.now(timezone.utc)
+    user = make_user(_org_id(), "operator")
+    device_id, value = _idle_device(user["id"], now)
+    done = {}
+
+    def sign_in():
+        try:
+            with base.SessionLocal() as db:
+                row, new = devices.remember(db, user["id"], m.SessionApp.console, value,
+                                            family="Chrome on Windows", network="198.51.100.0/24", now=now)
+                db.commit()
+                done["result"] = (row.id, new)
+        except Exception as exc:          # what the old code raised: StaleDataError
+            done["result"] = exc
+    with base.engine.connect() as cleanup:                   # the cleanup's DELETE, not committed yet
+        assert cleanup.execute(text("DELETE FROM devices WHERE id = :id AND last_seen_at < :cutoff"),
+                               {"id": device_id, "cutoff": now - timedelta(days=90)}).rowcount == 1
+        worker = threading.Thread(target=sign_in)
+        worker.start()
+        worker.join(1.5)
+        waiting = worker.is_alive()
+        cleanup.commit()
+    worker.join(10)
+    result = done["result"]
+    assert not isinstance(result, Exception), result
+    assert waiting is True                                   # the sign-in's read waited for the DELETE
+    assert result[0] != device_id and result[1] is True      # a new device
+    assert _device(device_id) is None and _device(result[0]).last_seen_at == now
+
+
+def _org_id():
+    return _tenant_row("fx33 organisation")
+
+
+def test_a_cleanup_that_rolls_back_leaves_the_device_to_the_sign_in_on_postgres():
+    """The cleanup's DELETE holds the row, then rolls back (its batch failed): the sign-in's
+    read waited for it and renews the device it finds - not a second row for one cookie."""
+    import threading
+
+    from sqlalchemy import text
+
+    from app.accounts import devices
+    from app.tests.accounts import make_user
+    now = datetime.now(timezone.utc)
+    user = make_user(_org_id(), "operator")
+    device_id, value = _idle_device(user["id"], now)
+    done = {}
+
+    def sign_in():
+        try:
+            with base.SessionLocal() as db:
+                row, new = devices.remember(db, user["id"], m.SessionApp.console, value,
+                                            family="Chrome on Windows", network="198.51.100.0/24", now=now)
+                db.commit()
+                done["result"] = (row.id, new)
+        except Exception as exc:          # a second row for the cookie: IntegrityError
+            done["result"] = exc
+    with base.engine.connect() as cleanup:
+        assert cleanup.execute(text("DELETE FROM devices WHERE id = :id"), {"id": device_id}).rowcount == 1
+        worker = threading.Thread(target=sign_in)
+        worker.start()
+        worker.join(1.5)
+        waiting = worker.is_alive()
+        cleanup.rollback()
+    worker.join(10)
+    assert done["result"] == (device_id, False) and waiting is True
+    assert _device(device_id).last_seen_at == now
+
+
+def test_an_allowance_shows_on_its_entry_and_is_removed_once_on_postgres(client):
+    """Phase 7b step 6 item 2 (N335-N337) on Postgres: the list's `allowed` state and each entry's active
+    allowances, Remove's one-winner UPDATE, and the cleanup keeping an entry while an allowance on it
+    is active - its condition read as a SELECT (the shared database's other rows are not deleted)."""
+    from sqlalchemy import select
+
+    from app.accounts import sign_in_watch, upkeep
+    now = datetime.now(timezone.utc)
+    tid = _tenant_row("allowance organisation")
+    boss, amy = make_user(tid, "org_admin"), make_user(tid, "operator")
+    with base.SessionLocal() as s:
+        entry = sign_in_watch._event(s, amy["id"], m.SessionApp.console, m.SignInEventKind.blocked_country,
+                                     session_id=None, family=None, network="198.51.100.0/24",
+                                     now=now - timedelta(days=91),
+                                     detail={"country": "US", "outside": ["US"]}, listed=True)
+        s.flush()
+        allowance = m.SignInAllowance(user_id=amy["id"], scope=m.AllowanceScope.listed, countries=["US"],
+                                      until=now + timedelta(days=3), granted_by="someone", created_at=now,
+                                      event_id=entry.id)
+        s.add(allowance)
+        s.commit()
+        entry_id, allowance_id = entry.id, allowance.id
+    auth = {"Authorization": f"Bearer {login(client, boss)}"}
+    [listed] = client.get("/api/v1/review", params={"state": "allowed"}, headers=auth).json()["entries"]
+    assert (listed["id"], [a["id"] for a in listed["allowances"]]) == (entry_id, [allowance_id])
+    assert listed["allowances"][0]["countries"] == ["US"]
+    events = next(old for name, _, old in upkeep._old(now) if name == "events")
+    e = m.SignInEvent
+
+    def old_enough():
+        with base.SessionLocal() as s:
+            return s.execute(select(e.id).where(e.id == entry_id, events)).scalars().all()
+    assert old_enough() == []                                   # kept: its allowance is active
+    assert client.post(f"/api/v1/review/allowances/{allowance_id}/remove", headers=auth).status_code == 200
+    assert client.post(f"/api/v1/review/allowances/{allowance_id}/remove", headers=auth).status_code == 404
+    events = next(old for name, _, old in upkeep._old(now) if name == "events")
+    assert old_enough() == [entry_id]                           # ... and no longer once it is removed
+    assert client.get("/api/v1/review", params={"state": "allowed"}, headers=auth).json()["entries"] == []
+
+
+def test_two_portal_summaries_at_once_send_one_on_postgres(monkeypatch, dev_mail):
+    """Phase 7b, N200 (step 10): READ COMMITTED does not show one summary the
+    other's uncommitted record of the day - the organisation's lock makes the
+    second wait, then find the first on the record: throttled."""
+    from app.tests.test_portal_review_summary import summaries_at_once
+    from app.tests.test_sign_in_watch import PORTAL_TOKEN
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name="Summaries at once", portal_service_token=PORTAL_TOKEN)
+        db.add(tenant)
+        db.commit()
+        tid = tenant.id
+    make_user(tid, "org_admin")
+    assert summaries_at_once(tid, monkeypatch) == ["sent", "throttled"]
+
+
+def test_a_day_another_process_began_between_the_lookups_two_statements_is_taken_on_postgres(monkeypatch):
+    """FX24 (the database review's D1, N442): another process begins the day between _reserve's UPDATE (no
+    row yet) and its read - READ COMMITTED shows that read the new row, below the cap: a place is taken in
+    it, not "the cap is reached" (which would turn this process's lookup off until the UTC day ends)."""
+    from datetime import date
+
+    from sqlalchemy import delete, event, insert, select
+
+    from app.countries import lookup
+    day, d = date(2031, 2, 3), m.CountryLookupDay.__table__
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_DAILY_MAX", 10)
+    with base.engine.begin() as c:
+        c.execute(delete(d).where(d.c.day == day))                 # the scratch database outlives a run
+    other, begun = base.engine.connect(), []
+
+    def between(conn, cursor, statement, params, context, executemany):
+        if (not begun and cursor.rowcount == 0
+                and " ".join(statement.split()).upper().startswith("UPDATE COUNTRY_LOOKUP_DAYS SET ASKED")):
+            begun.append(True)                                      # the other process begins the day now
+            other.execute(insert(d).values(day=day, asked=1, not_asked=0))
+            other.commit()
+    event.listen(base.engine, "after_cursor_execute", between)
+    try:
+        taken = lookup._reserve(day)
+    finally:
+        event.remove(base.engine, "after_cursor_execute", between)
+        other.close()
+    with base.engine.connect() as c:
+        row = tuple(c.execute(select(d.c.asked, d.c.not_asked).where(d.c.day == day)).one())
+    assert (begun, taken, row) == ([True], True, (2, 0))
+
+
+def test_the_setting_save_lets_the_organisations_other_writes_go_on_postgres(monkeypatch, dev_mail):
+    """D6 (N447): the setting's save holds the organisation's row as lock_roster does - FOR NO KEY UPDATE
+    (review DB2) - so an insert that checks a foreign key to it (an audit row here) goes in while the save
+    holds it; before, the save's FOR UPDATE made every such insert wait until its commit."""
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from app import countries
+    from app.api import two_step
+    from app.countries import parse
+    from app.tests import test_sign_in_countries as page
+    monkeypatch.setattr(countries, "_table", None)
+    countries.install(parse(page.SAMPLE.read_text(encoding="ascii").splitlines()))
+    tid = _tenant_row(f"FX29 {uuid.uuid4().hex[:8]}")
+    boss = make_user(tid, "org_admin")
+    real, seen = two_step.step_up, []
+
+    def during(db, *a, **kw):                          # inside the save: the organisation's lock held
+        other = base.SessionLocal()
+        try:
+            other.execute(text("SET LOCAL lock_timeout = '1000ms'"))
+            other.add(m.AuditLog(tenant_id=tid, actor="fx29", action="fx29_probe"))
+            other.flush()
+            seen.append("went in")
+        except OperationalError as exc:
+            seen.append(type(exc.orig).__name__)
+        finally:
+            other.rollback()
+            other.close()
+        return real(db, *a, **kw)
+    monkeypatch.setattr(two_step, "step_up", during)
+    r = page.Browser(boss, page.FR).put(tid, mode="alert", countries=["FR"], time_zone="Europe/Paris")
+    assert r.status_code == 200, r.text
+    assert seen == ["went in"]
+
+
+def test_two_summaries_at_once_say_an_organisations_lines_once_on_postgres(monkeypatch, dev_mail):
+    """Chat 44's note O4 (FX14): READ COMMITTED does not show one daily summary the other's uncommitted record
+    of an organisation's lines - the organisation's lock (lock_roster, in _claim_lines) makes the second wait,
+    then find the first's record: the lines are said once. Each run waits a moment after its claim, inside the
+    lock, so the other reaches it while it is held."""
+    import time
+    import uuid
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sqlalchemy import select
+
+    from app import countries
+    from app.accounts import upkeep
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name=f"FX14 {uuid.uuid4().hex[:8]}")
+        db.add(tenant)
+        db.flush()
+        db.add(m.SignInCountries(tenant_id=tenant.id, mode=m.CountryMode.alert, countries=["FR"],
+                                 time_zone="Europe/Paris"))
+        db.commit()
+        tid = tenant.id
+    make_user(tid, "org_admin")
+    monkeypatch.setattr(countries, "_table", None)            # no country data: the organisation has a line
+    real = upkeep._organisation_admins
+
+    def slow(db, tenant_id):
+        found = real(db, tenant_id)
+        if tenant_id == tid:
+            time.sleep(0.4)
+        return found
+    monkeypatch.setattr(upkeep, "_organisation_admins", slow)
+    now = datetime.now(timezone.utc)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: upkeep.summarise(now), range(2)))
+    a = m.AuditLog
+    with base.SessionLocal() as db:
+        records = db.execute(select(a.id).where(a.tenant_id == tid, a.action == upkeep.COUNTRY_CLAIM)).all()
+    assert len(records) == 1

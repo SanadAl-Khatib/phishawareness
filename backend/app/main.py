@@ -20,9 +20,10 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.accounts import passwords
+from app.accounts import passwords, upkeep
 from app.accounts.passwords import log_configuration as log_password_configuration
 from app.accounts.passwords import preload as preload_password_list
+from app.api.audit_context import AuditContextMiddleware
 from app.api.manage import router as manage_router
 from app.api.ratelimit import RateLimitMiddleware
 from app.api.routes import router as api_router
@@ -32,19 +33,40 @@ from app.api.routes_dashboard import router as dashboard_router
 from app.api.routes_dev import router as dev_router
 from app.api.routes_organisations import router as organisations_router
 from app.api.routes_portal import router as portal_router
+from app.api.routes_review import router as review_router
+from app.api.routes_security import router as security_router
 from app.api.routes_setup import router as setup_router
+from app.api.security import SessionEnded, StepRefused, clear_pending_cookies
 from app.api.security_headers import SecurityHeadersMiddleware
 from app.config import settings
+from app.countries import refresh as country_data
 from app.integrations.beacon import router as beacon_router
 from app.integrations.gophish_webhook import router as gophish_router
-from app.logging_config import configure_logging
+from app.logging_config import configure_logging, get_logger
 from app.mail.mailer import log_configuration as log_mail_configuration
 from app.mail.mailer import wait_until_sent as wait_for_queued_mail
+
+log = get_logger(__name__)
+
+
+def log_key_configuration() -> None:
+    """In development the published keys are allowed - and said loudly at
+    every start, naming the settings (never their values)."""
+    problems = settings.key_problems()
+    if problems:
+        named = " ".join(problems)
+        risks = [risk for risk, by in (("anyone can forge a sign-in", "SECRET_KEY"),
+                                       ("the secrets in a copied database can be read", "ENCRYPTION_"))
+                 if by in named]
+        log.warning("%s: %s. Allowed only because ENV is development - any other ENV refuses to "
+                    "start. Give this install its own keys: run backend/scripts/make_local_secrets.py "
+                    "(Start-PhishAwareness.bat runs it).", "; ".join(problems), " and ".join(risks))
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
+    log_key_configuration()   # published keys: refused outside development (below), loud here
     log_mail_configuration()  # where account email goes; warns if production can't send
     log_password_configuration()  # which breach checks run; warns about a typo
     # the leaked-password list (~1 s to load) off the event loop, so the
@@ -61,23 +83,28 @@ async def lifespan(app: FastAPI):
     # console (app/accounts/setup.py); otherwise retire any leftover code
     from app.accounts.setup import on_startup as setup_on_startup
     setup_on_startup()
+    # the saved country table into use before requests are served (N236);
+    # a missing or broken one never stops the start
+    country_data.at_start()
+    # the upkeep job (the 90-day cleanup of sign-in records) - after the
+    # migration, in its own thread
+    upkeep.start()
     yield
+    await run_in_threadpool(upkeep.stop)
     # queued account email (forgot-password notes) would die with the
     # process: give the background sender a moment to finish
     await run_in_threadpool(wait_for_queued_mail, 25)
 
 
-# Fail fast: never run in production on the built-in dev secret.
-if settings.is_production() and settings.secret_is_default():
+# Fail fast: outside development (any ENV not on its allow-list - staging and
+# typos too, not only production) never start on a key published with
+# PhishAwareness or a short SECRET_KEY (audit N8). The values are never shown.
+if not settings.is_development() and settings.key_problems():
     raise RuntimeError(
-        "SECRET_KEY is still the development default. Set a strong SECRET_KEY "
-        "before running with ENV=production."
-    )
-if settings.is_production() and settings.encryption_key_is_default():
-    raise RuntimeError(
-        "ENCRYPTION_KEY is still the development default. Generate a real "
-        "Fernet key before running with ENV=production (see .env.example)."
-    )
+        f"ENV={settings.ENV.strip()!r} is not development, and "
+        + "; ".join(settings.key_problems())
+        + ". Give this install its own keys: run backend/scripts/make_local_secrets.py, or set "
+        "SECRET_KEY and ENCRYPTION_KEY in backend/.env or the environment (see .env.example).")
 
 # Interactive API docs are handy in dev but expose the full schema; disable
 # them in production.
@@ -93,14 +120,19 @@ app = FastAPI(title=settings.APP_NAME, version="0.7.0", lifespan=lifespan,
 # headers on its way out (review FA-L6: the limiter was outermost, its 429 had
 # neither, and preflights used up the login budget).
 
+# Innermost: each request's audit context (session id, IP, browser) for the
+# audit rows it writes (app/api/audit_context.py, Phase 6a-1).
+app.add_middleware(AuditContextMiddleware)
+
 # Per-IP rate limiting on auth + ingestion (no-op unless RATE_LIMIT_PER_MINUTE > 0).
 app.add_middleware(RateLimitMiddleware)
 
 # CORS locked to configured origins (never '*' in production - the console
 # now relies on a cookie, and allow_credentials forbids a wildcard origin
-# anyway). Defaults to local dev origins; override with CORS_ORIGINS. It
-# answers preflights itself - they never reach the limiter. Retry-After is
-# exposed so a console on another origin can wait out a busy 503 (5b-2).
+# anyway). Defaults to Vite's dev server; override with CORS_ORIGINS (another
+# port of the API's own host - see config.py). It answers preflights itself -
+# they never reach the limiter. Retry-After is exposed so a console on such an
+# origin can wait out a busy 503 (5b-2).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list(),
@@ -114,7 +146,7 @@ app.add_middleware(
 # in production) - outermost, on every answer.
 app.add_middleware(SecurityHeadersMiddleware)
 
-# CSRF protection (double-submit pattern) is NOT a blanket middleware here -
+# CSRF protection (a value bound to the session) is NOT a blanket middleware here -
 # see app/api/csrf.py's module docstring for why it's checked instead from
 # inside the auth dependency, only when a request is actually about to be
 # authenticated via the session cookie.
@@ -130,6 +162,31 @@ async def _validation_error(request: Request, exc: RequestValidationError):
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
+@app.exception_handler(SessionEnded)
+async def _session_ended(request: Request, exc: SessionEnded):
+    """401 saying WHY the session ended (idle, expired, signed in elsewhere -
+    and then from where, ...) as {"detail", "code"[, "where"]} - in the body,
+    since CORS exposes only Retry-After to a console on another origin."""
+    from fastapi.responses import JSONResponse
+    content = {"detail": exc.detail, "code": exc.code}
+    if exc.where is not None:
+        content["where"] = exc.where
+    return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
+
+
+@app.exception_handler(StepRefused)
+async def _step_refused(request: Request, exc: StepRefused):
+    """A refusal of a sign-in's second step, as {"detail", "code"} plus what
+    the page needs (tries left, a lock's end); the cookies of a sign-in that
+    is over go with it."""
+    from fastapi.responses import JSONResponse
+    response = JSONResponse(status_code=exc.status_code, headers=exc.headers,
+                            content={"detail": exc.detail, "code": exc.code, **exc.more})
+    if exc.forget:
+        clear_pending_cookies(request, response)
+    return response
+
+
 @app.get("/health")
 def health():
     # password_check: "unavailable" = the bundled list cannot be used (no password
@@ -142,6 +199,8 @@ def health():
 app.include_router(auth_router)
 app.include_router(setup_router)
 app.include_router(account_router)
+app.include_router(security_router)
+app.include_router(review_router)
 app.include_router(organisations_router)
 app.include_router(api_router)
 app.include_router(dashboard_router)

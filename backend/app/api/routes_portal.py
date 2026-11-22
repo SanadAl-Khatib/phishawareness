@@ -5,7 +5,7 @@ Remediation Portal uses to sync with PhishAwareness over REST.
 The remediation portal is an independent service (its own database, its own
 employee logins). It authenticates here with a per-tenant SERVICE TOKEN
 (header X-Portal-Token, see require_portal_token below) scoped to exactly
-this router's 4 endpoints - not the full operator/admin JWT the human
+this router's endpoints - not the full operator/admin JWT the human
 console uses. Previously the portal held a real operator/admin login and
 authenticated the same way a human does, which meant a leaked portal
 credential carried the full operator blast radius (campaign launch, roster,
@@ -14,7 +14,12 @@ user management), not just this narrow signal surface. It then:
   * pushes a baseline risk FLOOR after onboarding (new hire -> Moderate),
   * raises / clears the "needs in-person awareness" mark when a user is
     stuck High/Critical for too long (which the org's ticketing system
-    then picks up).
+    then picks up),
+  * reports a high-risk event on an employee's portal sign-in, which
+    PhishAwareness words and mails to the organisation's administrators
+    (Phase 7a, N12 - at most one per employee and kind an hour - a country
+    kind: per where its network is - and ALERTS_A_DAY per organisation a
+    day, the two country kinds COUNTRY_ALERTS_A_DAY of their own).
 
 It never adds anyone to the roster (Phase 5c, audit H3: the old
 `POST .../employees/ensure` created a record for any address the portal's
@@ -31,17 +36,28 @@ tenant_id than the one in the URL and must be checked).
 from __future__ import annotations
 
 import hmac
-from datetime import datetime, timezone
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Literal, get_args
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import delete, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.accounts import sessions, sign_in_watch, trusted_countries
+from app.countries import UNKNOWN, is_code
 from app.db import models as m
 from app.db.base import get_db
 from app.db.maintenance import normalise_email
+from app.logging_config import get_logger
+from app.mail import mailer, templates
 from app.scoring.persist import persist_scores
 from app.scoring.service import score_tenant_from_db
+from app.tenancy import lock_roster
+from app.timeutil import as_utc
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
 
@@ -50,6 +66,8 @@ router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/portal", tags=["portal"])
 # convention already used by the other machine-to-machine endpoints.
 _SERVICE_ACTOR = "portal-service"
 
+log = get_logger(__name__)
+
 
 def require_portal_token(
     tenant_id: str, db: Session = Depends(get_db),
@@ -57,12 +75,16 @@ def require_portal_token(
 ) -> m.Tenant:
     """Authenticate the portal's automation calls via this tenant's own
     service token instead of a human operator/admin JWT. Returns the
-    resolved Tenant so handlers don't need a second lookup."""
+    resolved Tenant so handlers don't need a second lookup. The token is
+    compared as bytes (review S4): a header may carry any byte, and
+    compare_digest refuses str with letters beyond ASCII - a wrong token is
+    a 401, never a 500."""
     tenant = db.query(m.Tenant).filter_by(id=tenant_id).first()
     if tenant is None:
         raise HTTPException(404, "tenant not found")
     token = tenant.portal_service_token
-    if not token or not x_portal_token or not hmac.compare_digest(token, x_portal_token):
+    if not token or not x_portal_token or not hmac.compare_digest(
+            token.encode("utf-8", "surrogateescape"), x_portal_token.encode("utf-8", "surrogateescape")):
         raise HTTPException(401, "invalid or missing portal service token")
     return tenant
 
@@ -195,3 +217,339 @@ def portal_set_inperson_flag(tenant_id: str, employee_id: str,
     db.commit()
     db.refresh(e)
     return _signal(db, tenant_id, e)
+
+
+# --- write: a high-risk event on an employee's portal sign-in (Phase 7a, N12) --------
+# Q2's five - sign_in_watch.HIGH_RISK: 7a's contract with the portal (its test reads this line)
+EmployeeAlertKind = Literal["copied_device", "code_lock", "different_browser", "network_code_failed",
+                            "wasnt_me"]
+# ... and Phase 7b's two, taken before the portal sends them (N194, N341, N347)
+CountryAlertKind = Literal["outside_country", "blocked_country"]
+AlertKind = Literal[EmployeeAlertKind, CountryAlertKind]          # the closed list: all seven
+COUNTRY_KINDS = get_args(CountryAlertKind)
+EMPLOYEE_ALERTS = {
+    "copied_device": "An employee's portal sign-in used a device cookie copied from another browser",
+    "code_lock": "Code checks for an employee's portal sign-in were locked after too many wrong codes",
+    "different_browser": "An employee's portal sign-in was used from another browser and was ended",
+    "network_code_failed": ("Wrong codes were typed for an employee's portal sign-in from a new network "
+                            "- it was ended"),
+    "wasnt_me": "An employee said a portal sign-in wasn't them",
+    "outside_country": ("An employee signed in to the portal from outside the countries the organisation "
+                        "trusts"),
+    "blocked_country": ("An employee's portal sign-in was stopped: it came from outside the countries the "
+                        "organisation trusts"),
+}
+EMPLOYEE_BLOCKED_FACT = ("What to do", "if the employee really is there, you can allow it: on the portal's "
+                         "admin pages, open Activity - the choice is on this sign-in's entry")
+ALERT_ACTION = "portal_security_alert"
+ALERT_EVERY = timedelta(hours=1)         # per organisation, employee and kind (a country kind's: and place)
+ALERTS_A_DAY = 50                        # per organisation: a stolen service token cannot flood admins
+COUNTRY_ALERTS_A_DAY = 100               # the two country kinds' own day (FX2): the rare kinds keep theirs
+HOUR, DAY = "hour", "day"                # why one is throttled (FX2): told within the hour; the day spent
+NOT_ON_ROSTER = "No active employee with that address is on this organisation's roster."
+ROSTER_CODE = "not_on_roster"            # the one refusal the portal gives an alert up for (review PY1)
+NOT_SENT = "The administrators could not be emailed just now - try again later."
+
+
+class SecurityAlertIn(BaseModel):
+    """A high-risk event on an employee's portal sign-in: what, whose (their
+    address), from which browser and network (the portal's own words for
+    them), and when - the portal may tell it late, and its clock may run
+    ahead of this one: a time still to come here is told as now (it is only
+    shown)."""
+    kind: AlertKind
+    email: str = Field(max_length=200)
+    browser: str | None = Field(default=None, max_length=60)
+    network: str | None = Field(default=None, max_length=50)
+    at: datetime | None = None
+    country: str | None = Field(default=None, max_length=7, description=(
+        "outside_country and blocked_country only - and required there (Phase 7b): where the registries' "
+        "files place the network, a two-letter code (of the names table or not - N424) or \"unknown\"."))
+    second: str | None = Field(default=None, max_length=2, description=(
+        "outside_country and blocked_country only: where the lookup service places the network, when it was "
+        "asked and answered - a two-letter code (Phase 7b, N205)."))
+
+    @model_validator(mode="after")
+    def _where(self) -> "SecurityAlertIn":
+        if self.kind not in COUNTRY_KINDS:
+            if self.country is not None or self.second is not None:
+                raise ValueError("country and second go with outside_country and blocked_country only")
+            return self
+        if not is_code(self.country) and self.country != UNKNOWN:
+            raise ValueError('country: a two-letter code, or "unknown"')
+        if self.second is not None and not is_code(self.second):
+            raise ValueError("second: a two-letter code")
+        return self
+
+
+class SecurityAlertOut(BaseModel):
+    """`sent` to `admins` administrators - or `throttled`: not sent, and
+    `why` (Phase 7b, FX2): "hour" - this employee and kind (a country kind:
+    from the same place by both sources) within the hour, the administrators
+    heard of it; "day" - the organisation's day budget of these kinds is
+    spent (the two country kinds have one of their own), nobody heard of
+    it. Either way the portal is done with it."""
+    status: Literal["sent", "throttled"]
+    admins: int
+    why: Literal["hour", "day"] | None = None
+
+
+def _lock_organisation(db, tenant_id: str) -> None:
+    """One alert decision per organisation at a time - the organisation's lock
+    as every roster writer takes it (tenancy.lock_roster, review DB2):
+    Postgres - its row FOR NO KEY UPDATE, which the inserts of the
+    organisation's rows that check their foreign key do not wait for (FOR
+    UPDATE made them all wait); SQLite - a no-op UPDATE of `name` takes the
+    write lock as the first write (never of the primary key: SQLite would
+    run the foreign key scans of every table that references tenants)."""
+    lock_roster(db, tenant_id)
+
+
+def _throttled(db, tenant_id: str, email: str, kind: str, now: datetime, where: dict) -> str | None:
+    """Why the alert is not sent - HOUR: one about this employee and kind
+    went within ALERT_EVERY (a country kind's: from the same place, `where`
+    - its `country` and `second`; Phase 7b, FX2, N423 (a)); DAY: the
+    organisation's day budget of its kinds is spent - ALERTS_A_DAY for Q2's
+    five, COUNTRY_ALERTS_A_DAY of their own for the two country kinds (N423
+    (b)); None: it is sent. The hour is asked first: the administrators
+    heard of it, whatever the day. The record of what was sent is the audit
+    log."""
+    a = m.AuditLog
+    sent = db.execute(select(a.detail, a.created_at).where(
+        a.tenant_id == tenant_id, a.action == ALERT_ACTION, a.created_at > now - timedelta(days=1))
+        .order_by(a.created_at.desc()).limit(ALERTS_A_DAY + COUNTRY_ALERTS_A_DAY)).all()
+    for detail, at in sent:
+        d = detail or {}
+        if (d.get("email") == email and d.get("kind") == kind and as_utc(at) > now - ALERT_EVERY
+                and all(d.get(key) == value for key, value in where.items())):
+            return HOUR
+    country = kind in COUNTRY_KINDS
+    spent = sum(1 for detail, _ in sent if ((detail or {}).get("kind") in COUNTRY_KINDS) == country)
+    return DAY if spent >= (COUNTRY_ALERTS_A_DAY if country else ALERTS_A_DAY) else None
+
+
+def _employee_admins(db, tenant_id: str) -> list[str]:
+    """Who is told (N13, N22): the organisation's active organisation
+    administrators - the active super administrator when there is none."""
+    u = m.User
+    told = list(db.execute(select(u.email).where(
+        u.tenant_id == tenant_id, u.role == m.UserRole.org_admin, u.status == m.UserStatus.active)
+        .order_by(u.email)).scalars())
+    return told or list(db.execute(select(u.email).where(
+        u.role == m.UserRole.super_admin, u.status == m.UserStatus.active).order_by(u.email)).scalars())
+
+
+@router.post("/security-alerts", response_model=SecurityAlertOut, response_model_exclude_none=True,
+             responses={
+    422: {"description": "Not one of the seven kinds, a value too long, or where the network is "
+                         "(`country`, `second`) missing or wrong for a country kind or given for another - "
+                         "or, with the code "
+                         "`not_on_roster` (the one refusal the portal gives an alert up for), no active "
+                         "employee with that address on this organisation's roster. Nothing sent."},
+    503: {"description": "None of the administrators could be emailed - nothing on the record: try again."}})
+def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = Depends(get_db),
+                          tenant: m.Tenant = Depends(require_portal_token)):
+    """A high-risk event on an employee's portal sign-in (Phase 7a, N12; Q2's
+    five kinds, and Phase 7b's two country kinds with where the network is -
+    N341): PhishAwareness words it and tells the organisation's active
+    administrators - no link. At most one per employee and kind an hour (a
+    country kind: per place) and ALERTS_A_DAY per organisation a day (the
+    two country kinds: COUNTRY_ALERTS_A_DAY of their own - FX2): more is
+    `throttled`, with why - not sent, not on the record. The emails go before the answer, once the record is
+    committed (N127): `sent` when any administrator got it; none could be
+    emailed - off the record again, 503, and the portal tries again."""
+    now = sessions._now()
+    at = min(as_utc(body.at), now) if body.at is not None else now
+    email = normalise_email(body.email)
+    employee = _employee_by_email(db, tenant_id, email)
+    if employee is None or not employee.active:
+        return JSONResponse(status_code=422, content={"detail": NOT_ON_ROSTER, "code": ROSTER_CODE})
+    _lock_organisation(db, tenant_id)
+    # Phase 7b (N341): where it was - a country kind's throttle goes by it too (FX2, N423)
+    where = {"country": body.country, "second": body.second} if body.kind in COUNTRY_KINDS else {}
+    why = _throttled(db, tenant_id, email, body.kind, now, where)
+    if why is not None:
+        db.rollback()
+        log.warning("portal security alert (%s) for organisation %s throttled: %s", body.kind, tenant_id,
+                    "one went within the hour" if why == HOUR else "the day's budget of its kinds is spent")
+        return {"status": "throttled", "admins": 0, "why": why}
+    admins = _employee_admins(db, tenant_id)
+    facts = [("Employee", email), ("Organisation", tenant.name)]
+    if body.kind in COUNTRY_KINDS:                       # and what is trusted
+        trusted = trusted_countries.stored(db, tenant_id).countries
+        facts += [("From", sign_in_watch.from_words(body.country, body.second)),
+                  *([("Trusted countries", sign_in_watch.trusted_words(trusted))] if trusted else [])]
+    facts += [("Browser", body.browser or "unknown"), ("Network", body.network or "unknown"),
+              ("When", f"{at:%Y-%m-%d %H:%M} UTC")]
+    if body.kind == "blocked_country":
+        facts.append(EMPLOYEE_BLOCKED_FACT)
+    mails = [templates.employee_alert(to, headline=EMPLOYEE_ALERTS[body.kind], facts=facts) for to in admins]
+    record = m.AuditLog(id=str(uuid.uuid4()), tenant_id=tenant_id, actor=_SERVICE_ACTOR, action=ALERT_ACTION,
+                        created_at=now, detail={"email": email, "kind": body.kind, "browser": body.browser,
+                                                "network": body.network, "at": at.isoformat(),
+                                                "admins": len(admins), **where})
+    db.add(record)
+    db.commit()           # on the record first (nothing is mailed for what rolls back) - and the lock let go
+    went = _mailed(mails)
+    if mails and not went:
+        _off_the_record(db, record.id, tenant_id, body.kind)
+        raise HTTPException(503, NOT_SENT)
+    return {"status": "sent", "admins": went}
+
+
+def _mailed(mails, what: str = "portal security alert") -> int:
+    """Each administrator's alert (or summary - `what`), sent now - it counts
+    as sent only once it is (N127). How many went; one the mail server
+    refused is logged, and the next one goes."""
+    went = 0
+    for mail in mails:
+        try:
+            mailer.send(mail)
+        except Exception as exc:       # deliberate: one refusal must not keep the others from hearing it
+            log.warning("%s to %s not sent: %s: %s", what, mailer.mask(mail.to), type(exc).__name__, exc)
+        else:
+            went += 1
+    return went
+
+
+def _off_the_record(db, record_id: str, tenant_id: str, kind: str, what: str = "portal security alert",
+                    then: str = "a try within the hour is throttled") -> None:
+    """None of the administrators got the alert (or summary - `what`): it
+    comes off the record (the throttle reads it), in a short write of its
+    own, so the portal's next try is sent. Should that write fail, the log
+    says what follows (`then`)."""
+    try:
+        db.execute(delete(m.AuditLog).where(m.AuditLog.id == record_id))
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        log.error("%s (%s) for organisation %s reached no administrator and stays on the record - taking it "
+                  "off failed (%s): %s", what, kind, tenant_id, exc, then)
+        return
+    log.warning("%s (%s) for organisation %s reached no administrator - off the record, the portal tries "
+                "again", what, kind, tenant_id)
+
+
+# --- write: the portal's daily summary for its administrators (Phase 7b, N200; Q4 = A) ---------------
+SUMMARY_ACTION = "portal_review_summary"     # the organisation's record of the day: the claim (N346's)
+SUMMARY_EVERY = timedelta(hours=23)          # once a day, whichever of the portal's processes says it
+SUMMARY_MAX = 100_000                        # the numbers' bound: numbers and flags only, no words
+NOT_ASKED_MAX = 10 * SUMMARY_MAX             # the lookup's misses: the portal sends at most this (P5, N429)
+PORTAL_NO_COUNTRY_DATA = ("The portal has no country data. Its sign-ins are not checked by country until it "
+                          "has some: Alert and Block do nothing there now. Ask the operator of the portal's "
+                          "server to check the download of the registries' file.")
+
+
+def portal_not_asked(times: int) -> str:
+    """At the bound the portal sends the bound: "at least" (P5, N429)."""
+    count = f"at least {times}" if times >= NOT_ASKED_MAX else str(times)
+    return (f"The portal's lookup service could not be asked {count} {'time' if times == 1 else 'times'} "
+            "yesterday - those sign-ins were checked with the registry files only.")
+
+
+class PortalSummaryIn(BaseModel):
+    """What is new on the portal's Activity page since its last summary, and
+    the portal's own lines (Phase 7b, N200, N184, N208) - numbers and flags
+    only: every word of the email is this server's. `entries`: the new
+    employee entries; `high`: how many of them are high risk; `employees`:
+    about how many employees they are about; `no_country_data`: the portal
+    has no country data while the organisation's check is on; `not_asked`:
+    how often the portal's own lookup service could not be asked
+    yesterday."""
+    model_config = ConfigDict(extra="forbid")
+    entries: int = Field(default=0, ge=0, le=SUMMARY_MAX, strict=True)
+    high: int = Field(default=0, ge=0, le=SUMMARY_MAX, strict=True)
+    employees: int = Field(default=0, ge=0, le=SUMMARY_MAX, strict=True)
+    no_country_data: bool = Field(default=False, strict=True)
+    not_asked: int = Field(default=0, ge=0, le=NOT_ASKED_MAX, strict=True)
+
+    @model_validator(mode="after")
+    def _numbers(self) -> "PortalSummaryIn":
+        some = self.entries > 0
+        if self.high > self.entries or self.employees > self.entries or some != (self.employees > 0):
+            raise ValueError("high and employees: at most the entries - and entries are about an employee")
+        if not (self.entries or self.no_country_data or self.not_asked):
+            raise ValueError("nothing to say")
+        return self
+
+
+class PortalSummaryOut(BaseModel):
+    """`sent` to `admins` administrators - or `throttled`: the organisation's
+    summary was said within the day already (another of the portal's
+    processes): not sent, not on the record."""
+    status: Literal["sent", "throttled"]
+    admins: int
+
+
+def _said_today(db, tenant_id: str, now: datetime) -> bool:
+    """Is the organisation's summary on the record within SUMMARY_EVERY? (Under
+    its lock: of two at once the second waits, then finds the first.)"""
+    a = m.AuditLog
+    return db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == SUMMARY_ACTION,
+                                         a.created_at > now - SUMMARY_EVERY).limit(1)).first() is not None
+
+
+@router.post("/review-summary", response_model=PortalSummaryOut, responses={
+    422: {"description": "Not the portal's numbers and flags: a value out of range, a word where a number "
+                         "or a flag goes, a field it does not know, or nothing to say. Nothing sent."},
+    503: {"description": "None of the administrators could be emailed - nothing on the record: the portal "
+                         "tries again."}})
+def portal_review_summary(tenant_id: str, body: PortalSummaryIn, db: Session = Depends(get_db),
+                          tenant: m.Tenant = Depends(require_portal_token)):
+    """The portal's daily summary for the organisation's administrators
+    (Phase 7b, N200; Q4 = A): the portal does not know them (N83), so it
+    sends its numbers here and PhishAwareness words ONE email per
+    administrator - the organisation's name, how many employee entries wait
+    on the portal's Activity page, the portal's own lines (no country data
+    there; its lookup's misses yesterday) - with no link, to the organisation's active
+    organisation administrators (the active super administrator(s) when it
+    has none). Once a day per organisation (its record of the day, under the
+    organisation's lock): more is `throttled`. The record is committed
+    first, the emails go before the answer; none could be emailed - off the
+    record again, 503, and the portal tries again (N127)."""
+    now = sessions._now()
+    _lock_organisation(db, tenant_id)
+    if _said_today(db, tenant_id, now):
+        db.rollback()
+        return {"status": "throttled", "admins": 0}
+    admins = _employee_admins(db, tenant_id)
+    notes = [*([PORTAL_NO_COUNTRY_DATA] if body.no_country_data else []),
+             *([portal_not_asked(body.not_asked)] if body.not_asked else [])]
+    mails = [templates.portal_review_summary(to, organisation=tenant.name, entries=body.entries,
+                                             employees=body.employees, high=body.high, notes=notes)
+             for to in admins]
+    said = {**body.model_dump(), "admins": len(admins)}
+    record = m.AuditLog(id=str(uuid.uuid4()), tenant_id=tenant_id, actor=_SERVICE_ACTOR,
+                        action=SUMMARY_ACTION, created_at=now, detail=said)
+    db.add(record)
+    db.commit()           # on the record first (nothing is mailed for what rolls back) - and the lock let go
+    went = _mailed(mails, "portal review summary")
+    if mails and not went:
+        _off_the_record(db, record.id, tenant_id, "daily", "portal review summary",
+                        "the next try today is throttled")
+        raise HTTPException(503, NOT_SENT)
+    return {"status": "sent", "admins": went}
+
+
+# --- read: the organisation's trusted countries, for the portal's own checks (Phase 7b, N194) --------
+class PortalSignInCountriesOut(BaseModel):
+    """The organisation's trusted countries as it saved them (Phase 7b, N194,
+    N340) - Off, with no countries, time zone or tick, when it has none. The
+    portal applies its own install switch (SIGN_IN_COUNTRIES, N196) and its
+    own country data; it reads this at every upkeep run (5 minutes)."""
+    mode: Literal["off", "alert", "block"]
+    countries: list[str]
+    time_zone: str | None = None
+    second_source: bool = Field(default=False, description=(
+        "Also ask the lookup service (N209) - where the portal has one set up of its own."))
+
+
+@router.get("/sign-in-countries", response_model=PortalSignInCountriesOut,
+            responses={404: {"description": "No such organisation."}})
+def portal_sign_in_countries(tenant_id: str, db: Session = Depends(get_db),
+                             tenant: m.Tenant = Depends(require_portal_token)):
+    """The organisation's setting, for the portal's own checks of its
+    employees' and administrators' sign-ins (Phase 7b, N194)."""
+    setting = trusted_countries.stored(db, tenant.id)
+    return {"mode": setting.mode, "countries": list(setting.countries), "time_zone": setting.time_zone,
+            "second_source": setting.second_source}

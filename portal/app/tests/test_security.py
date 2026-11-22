@@ -3,13 +3,12 @@ Portal security regression tests: HTML sanitizer, response headers, and
 scheme validation on the ticket webhook + module URLs.
 """
 from app.sanitize import sanitize_html
+from app.tests.accounts import admin_sign_in
 from app.tests.conftest import auth
 
 
 def _admin_token(client):
-    r = client.post("/api/portal/admin/auth/login",
-                    json={"email": "op@acme.test", "password": "x"})
-    return r.json()["access_token"]
+    return admin_sign_in(client, "op@acme.test")["session"]
 
 
 def test_sanitizer_strips_scripts_and_handlers():
@@ -84,8 +83,7 @@ def test_the_sanitizer_drops_links_to_other_hosts_disguised_as_paths():
 # --- audit L2: training video embeds -----------------------------------------
 def _module(client, video):
     from app.tests.conftest import auth
-    tok = client.post("/api/portal/admin/auth/login",
-                      json={"email": "a@acme.test", "password": "x"}).json()["access_token"]
+    tok = admin_sign_in(client, "a@acme.test")["session"]
     return client.post("/api/portal/admin/modules", headers=auth(tok), json={
         "key": f"k-{abs(hash(video))}", "title": "T", "content_html": "<p>x</p>",
         "video_embed_url": video, "questions": []})
@@ -103,7 +101,7 @@ def test_a_stored_foreign_embed_is_not_served(client, fake_pa):
     from app import models as m
     from app.tests.accounts import employee
     from app.tests.conftest import auth
-    tok = employee(client, fake_pa, "v@acme.test")["access_token"]
+    tok = employee(client, fake_pa, "v@acme.test")["session"]
     a = client.get("/api/portal/assignments", headers=auth(tok)).json()[0]
     db = dbm.SessionLocal()
     try:                                   # saved before the rule existed
@@ -143,8 +141,7 @@ def test_the_spa_has_no_inline_event_handlers():
 
 # --- Phase 3b security review follow-ups ------------------------------------
 def _admin_tok(client):
-    return client.post("/api/portal/admin/auth/login",
-                       json={"email": "a@acme.test", "password": "x"}).json()["access_token"]
+    return admin_sign_in(client, "a@acme.test")["session"]
 
 
 def _employee_id(client, fake_pa, atok, email="h@acme.test"):
@@ -233,10 +230,11 @@ def test_production_refuses_to_start_on_the_development_secret():
 
     from app.config import settings
     env = {k: v for k, v in os.environ.items() if not k.startswith("PORTAL_")}
-    env.update({"PORTAL_DATABASE_URL": "sqlite://", "PORTAL_ENV": "production",
+    env.update({"PORTAL_USE_DOTENV": "0", "PORTAL_DATABASE_URL": "sqlite://",
+                "PORTAL_ENV": "production",
                 "PORTAL_SECRET_KEY": settings._DEV_SECRET})
     r = subprocess.run([sys.executable, "-c", "import app.main"], env=env,
                        cwd=Path(__file__).parents[2], capture_output=True, text=True,
                        timeout=120)
     assert r.returncode != 0
-    assert "PORTAL_SECRET_KEY is still the development default" in r.stderr
+    assert "PORTAL_SECRET_KEY, PORTAL_ENCRYPTION_KEY hold a value published" in r.stderr

@@ -97,23 +97,57 @@ def decrypt(value: str | None) -> str | None:
             "changed since it was saved") from e
 
 
+def _secret_columns(conn):
+    """(table, [secret columns]) for every EncryptedSecret column THIS
+    database has: it may be older than today's models (the one-click
+    install re-keys a database before its first start on new code migrates
+    it - Phase 5d), or have no tables yet."""
+    from app.db import models  # noqa: F401  (registers every table on Base)
+    from app.db.base import Base
+    found = sa.inspect(conn)
+    tables = set(found.get_table_names())
+    for table in Base.metadata.sorted_tables:
+        if table.name not in tables:
+            continue
+        has = {c["name"] for c in found.get_columns(table.name)}
+        cols = [c.name for c in table.columns
+                if isinstance(c.type, EncryptedSecret) and c.name in has]
+        if cols:
+            yield table.name, cols
+
+
+def unreadable(conn) -> list[str]:
+    """Every stored secret that ENCRYPTION_KEY ALONE does not open (the old
+    keys ignored), and any still in plaintext, as "table.column (id x)" -
+    after a re-encryption this must be empty before the old key goes."""
+    current = Fernet(settings.ENCRYPTION_KEY.encode())
+    left = []
+    for table, cols in _secret_columns(conn):
+        rows = conn.execute(sa.text(f"SELECT id, {', '.join(cols)} FROM {table}")).mappings().all()
+        for row in rows:
+            for col in cols:
+                value = row[col]
+                if not value:
+                    continue
+                try:
+                    current.decrypt(value.encode())         # plaintext fails here too
+                except InvalidToken:
+                    left.append(f"{table}.{col} (id {row['id']})")
+    return left
+
+
 def reencrypt_all(conn) -> int:
     """Re-encrypt every stored secret under the current ENCRYPTION_KEY (and
     encrypt any legacy plaintext), reading the raw column values so nothing
     passes through application code. Returns how many values changed; run it
     after adding the old key to ENCRYPTION_OLD_KEYS, then drop the old key.
     See scripts/rotate_encryption_key.py."""
-    from app.db import models  # noqa: F401  (registers every table on Base)
-    from app.db.base import Base
     f = _fernet()
     current = Fernet(settings.ENCRYPTION_KEY.encode())
     changed = 0
-    for table in Base.metadata.sorted_tables:
-        cols = [c.name for c in table.columns if isinstance(c.type, EncryptedSecret)]
-        if not cols:
-            continue
+    for table_name, cols in _secret_columns(conn):
         rows = conn.execute(sa.text(
-            f"SELECT id, {', '.join(cols)} FROM {table.name}")).mappings().all()
+            f"SELECT id, {', '.join(cols)} FROM {table_name}")).mappings().all()
         for row in rows:
             for col in cols:
                 value = row[col]
@@ -131,13 +165,13 @@ def reencrypt_all(conn) -> int:
                         new = f.rotate(value.encode()).decode()
                     except InvalidToken as e:
                         raise CryptoError(
-                            f"{table.name}.{col} (id {row['id']}) was saved under a key that "
+                            f"{table_name}.{col} (id {row['id']}) was saved under a key that "
                             "is neither ENCRYPTION_KEY nor listed in ENCRYPTION_OLD_KEYS; "
                             "nothing was changed") from e
                 # only if unchanged since read: a secret replaced meanwhile
                 # (already under the current key) must not be put back
                 done = conn.execute(sa.text(
-                    f"UPDATE {table.name} SET {col} = :v WHERE id = :id AND {col} = :old"),
+                    f"UPDATE {table_name} SET {col} = :v WHERE id = :id AND {col} = :old"),
                     {"v": new, "id": row["id"], "old": value}).rowcount
                 changed += done
     return changed

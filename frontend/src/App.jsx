@@ -1,21 +1,46 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { downloadEmployeesCsv, getSession, listOrganisations, logout, recompute, setSession } from "./api.js";
+import {
+  downloadEmployeesCsv, forgetThisAccount, getSession, keepSessionDetails, listOrganisations, logout,
+  pendingQuestion, recompute, setSession,
+} from "./api.js";
 import { useLatest } from "./hooks.js";
 import { takeLinkToken } from "./link.js";
+import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
+import { localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
+import ConfirmNetwork from "./components/ConfirmNetwork.jsx";
 import Entrance from "./components/Entrance.jsx";
 import EmployeeDrawer from "./components/EmployeeDrawer.jsx";
 import Manage from "./components/Manage.jsx";
 import Organisations from "./components/Organisations.jsx";
 import Overview from "./components/Overview.jsx";
 import People from "./components/People.jsx";
+import ReviewList from "./components/ReviewList.jsx";
+import SecurityPanel from "./components/SecurityPanel.jsx";
+import StillThere from "./components/StillThere.jsx";
 import Trends from "./components/Trends.jsx";
+import TwoStepPanel from "./components/TwoStepPanel.jsx";
+import { codesLeftText } from "./twoStep.js";
 
 // The super administrator belongs to no organisation: they choose one (the
 // header's picker or the Organisations tab - Gate 1 Q1). Its id - not a
 // secret - is remembered in this browser for the next visit.
 const ORG_KEY = "phish_org";
+const ENDS_SOON_MIN = 15;     // "Signed in until" shows the minutes left from here on
+const SIGN_OUT_BUSY = "Signing out did not finish - the server is busy. Try again in a moment.";
+const SIGN_OUT_UNCONFIRMED = "You are signed out here, but the server did not confirm it - the sign-in "
+  + "ends by itself after 30 minutes without use.";
+
+// A polite live region filled just AFTER it is on screen: one that appears
+// with its text is not announced (a page opened inside the last quarter of
+// an hour). It sits outside the shell, which is inert while "Still there?"
+// shows (review FX13).
+function Announce({ text, className }) {
+  const [said, setSaid] = useState("");
+  useEffect(() => { setSaid(text); }, [text]);
+  return <span className={className} aria-live="polite">{said}</span>;
+}
 function rememberedOrg() {
   try { return localStorage.getItem(ORG_KEY); } catch { return null; }
 }
@@ -32,6 +57,7 @@ export default function App({ initialLink = null }) {
   const [session, setSess] = useState(getSession());
   const [link, setLink] = useState(initialLink);
   const [arrival, setArrival] = useState(null);   // {email, notice} after a link was used
+  const [ended, setEnded] = useState(null);       // {code, detail, where, email}: the server ended the session
   const [orgId, setOrgId] = useState(rememberedOrg);
   const [orgs, setOrgs] = useState(null);         // the super admin's organisations
   const [orgsErr, setOrgsErr] = useState("");
@@ -44,9 +70,37 @@ export default function App({ initialLink = null }) {
   const [recomputing, setRecomputing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState("");
+  // this sign-in was made with a recovery code: how many the account has left (said once)
+  const [codesLeft, setCodesLeft] = useState(null);
+  // The Account view holds the page while new recovery codes are on screen
+  // or a change is on its way (TwoStepPanel): the earlier codes no longer
+  // work and the new ones are shown once - another view or organisation
+  // opens only afterwards, and the panel says why (review FX2). Signing out
+  // stays possible.
+  const [held, setHeld] = useState(false);
+  const [heldAsks, setHeldAsks] = useState(0);
+  // The server holds this sign-in's requests until the owner's code for the
+  // network they come from (Phase 7a, N19 - api.js paused()): {id, sentence}
+  // of the question while the code is asked for, else null.
+  const [confirming, setConfirming] = useState(null);
+  // A focus move waiting for the next render: the buttons of the note about
+  // recovery codes remove themselves when used - the focus goes to what they
+  // were about, not to the page body (review FX4).
+  const accountTitle = useRef(null);
+  const accountButton = useRef(null);
+  const focusNext = useRef(null);
+  useEffect(() => {
+    const el = focusNext.current?.();
+    if (el) {
+      el.focus();
+      focusNext.current = null;
+    }
+  });
   const latestOrgs = useLatest();
   const shownLink = useRef(link);     // the link page on screen now (read after an await)
   shownLink.current = link;
+  const signedIn = useRef(session);   // the account on screen now (read by the 401 listener)
+  signedIn.current = session;
   // Moves on with every change of account or organisation: a Recompute or
   // Export still running for the last one then lands nowhere (review FX5).
   const scope = useRef(0);
@@ -69,15 +123,20 @@ export default function App({ initialLink = null }) {
     setExporting(false);
   }
 
-  function handleSession(s) {
+  // A sign-in was finished (Entrance): `s` is the profile; what its second
+  // step said besides comes apart from it and is not kept.
+  function handleSession(s, { recoveryCodesLeft = null } = {}) {
     moveOn();
     setSession(s);
     setSess(s);
     setArrival(null);
+    setEnded(null);
     setOrgs(null);
     setSampleOff(false);
     setTab("overview");
     setNotice("");     // never show the previous session's error
+    setCodesLeft(recoveryCodesLeft);
+    setConfirming(null);   // a question for the last session's code is over (api.js ended it)
   }
 
   // A link was used: its account signs in next (Gate 1 Q2 - Phase 6 puts
@@ -90,7 +149,9 @@ export default function App({ initialLink = null }) {
       setLeaving(true);             // "Signing out": no Cancel, no sign-in until it has ended
       setSess(null);
       setSelected(null);
-      await logout();
+      // a busy server keeps that session for now: it is forgotten here all the
+      // same - the link's account signs in next, and the cookie is replaced then
+      if (await logout() === "busy") setSession(null);
       setLeaving(false);
     }
     if (shownLink.current !== finished) return;    // another link came meanwhile: its page stays
@@ -108,15 +169,25 @@ export default function App({ initialLink = null }) {
   }
 
   // Sign-in is offered again only once the server has answered: a late answer
-  // would clear the NEXT account's cookies (review FX3).
+  // would clear the NEXT account's cookies (review FX3). What happened is said
+  // (review FX20, api.js logout).
   async function signOut() {
+    const was = session;
     moveOn();
     setLeaving(true);
     setSess(null);
     setSelected(null);
     setNotice("");
-    await logout(); // clears the httpOnly session cookie server-side
+    const outcome = await logout(); // clears the httpOnly session cookie server-side
     setLeaving(false);
+    if (outcome === "busy") {               // the session is still on: back to it
+      setSess(was);
+      setNotice(SIGN_OUT_BUSY);
+    } else if (outcome === "other_account") {
+      setEnded({ code: "other_account", detail: "", where: null, email: was.email || "" });
+    } else if (outcome === "unconfirmed") {
+      setArrival({ email: was.email || "", notice: SIGN_OUT_UNCONFIRMED });
+    }
   }
 
   // A link pasted into a tab where the console is already open changes only
@@ -133,16 +204,113 @@ export default function App({ initialLink = null }) {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  // If any API call reports the token expired, return to the login screen.
+  // The server ended the session (api.js: a 401, with why): the signed-out
+  // screen says so. While signing out - or once signed out - a late 401 says
+  // nothing new: the person asked for it.
   useEffect(() => {
-    const onExpire = () => {
+    const onExpire = (e) => {
+      const was = signedIn.current;
+      if (!was) return;
       setSess(null);
       setSelected(null);
       setNotice("");
+      setEnded({ ...(e.detail || { code: "signed_out", detail: "", where: null }), email: was.email || "" });
     };
     window.addEventListener("phish-unauthorized", onExpire);
     return () => window.removeEventListener("phish-unauthorized", onExpire);
   }, []);
+
+  // Block refused this network (api.js outsideSaid() - Phase 7b, N192): no
+  // end - the server's sentence is said until a request goes through again.
+  const [outside, setOutside] = useState("");
+  useEffect(() => {
+    const onOutside = (e) => setOutside(e.detail?.sentence || "");
+    const onBack = () => setOutside("");
+    window.addEventListener("phish-outside-country", onOutside);
+    window.addEventListener("phish-outside-over", onBack);
+    return () => {
+      window.removeEventListener("phish-outside-country", onOutside);
+      window.removeEventListener("phish-outside-over", onBack);
+    };
+  }, []);
+
+  // A request waits for the owner's code (api.js paused()): asked for over
+  // the console until it comes - or the session ends.
+  useEffect(() => {
+    const onPause = (e) => {
+      if (signedIn.current) setConfirming({ id: e.detail?.id, sentence: e.detail?.sentence || "" });
+    };
+    // answered in another tab of this account (api.js shownAgain(), FX16)
+    const onOver = (e) => setConfirming((now) => (now && now.id === e.detail?.id ? null : now));
+    window.addEventListener("phish-confirm-again", onPause);
+    window.addEventListener("phish-confirm-over", onOver);
+    return () => {
+      window.removeEventListener("phish-confirm-again", onPause);
+      window.removeEventListener("phish-confirm-over", onOver);
+    };
+  }, []);
+
+  // This browser now answers for another account (signed in in another tab -
+  // one session cookie per browser): this page stops showing the old one. The
+  // stored profile is the other tab's now - it stays.
+  function otherAccount() {
+    forgetThisAccount();            // what the signed-out screen asks is no longer the old account's
+    setSess(null);
+    setSelected(null);
+    setNotice("");
+    setEnded({ code: "other_account", detail: "", where: null, email: signedIn.current?.email || "" });
+  }
+
+  // How long the session lasts, and "Still there?" - while signed in to a
+  // console that can show something.
+  // (not while an account link's page shows: no console to keep - review FX24)
+  const consoleShown = !!session && link === null
+    && !(session.role === "dept_viewer" && !session.department_scope);
+  // the same account's fresher details (a new or removed department): shown and kept
+  function newDetails(fresh) {
+    setSess(fresh);
+    keepSessionDetails(fresh);
+  }
+  const watch = useSessionWatch(consoleShown ? session : null, otherAccount, newDetails);
+  // A question first heard while the console did not show (a sign-out the
+  // server answered busy, a page not mounted yet) is asked once it shows: the
+  // requests waiting on it would otherwise wait for good (FX16).
+  useEffect(() => {
+    if (!consoleShown) return;
+    const waiting = pendingQuestion();
+    if (waiting) setConfirming((now) => (now && now.id === waiting.id ? now : waiting));
+  }, [consoleShown]);
+
+  // "Still there?" that goes away by itself (another tab or window kept the
+  // session) is explained, politely; one the person answered is not (FX15).
+  // Only an answer that moved the idle end LATER says so: a question that got
+  // no answer once the idle end has passed closes the dialog too (re-review L3).
+  const [stillNote, setStillNote] = useState("");
+  const stayedHere = useRef(false);
+  const wasAsking = useRef(false);
+  const askedUntil = useRef(null);          // the idle end the dialog was shown for
+  const times = useRef(null);
+  times.current = watch.times;
+  useEffect(() => {
+    if (watch.warning) {
+      setStillNote("");
+      askedUntil.current = times.current?.idle ?? null;
+    } else if (wasAsking.current && !stayedHere.current && signedIn.current
+               && times.current?.idle > askedUntil.current) {
+      setStillNote("You are still signed in - the console was used in another tab or window.");
+    }
+    wasAsking.current = watch.warning;
+    stayedHere.current = false;
+  }, [watch.warning]);
+  async function stayHere() {
+    stayedHere.current = true;
+    try {
+      await watch.stay();
+    } catch (e) {
+      stayedHere.current = false;
+      throw e;
+    }
+  }
 
   if (leaving) {
     return (
@@ -156,7 +324,7 @@ export default function App({ initialLink = null }) {
     // nothing checked, typed or on its way for the previous one carries over
     return <AccountLink key={link} token={link} onDone={linkDone} onCancel={() => setLink(null)} />;
   }
-  if (!session) return <Entrance onSession={handleSession} arrival={arrival} />;
+  if (!session) return <Entrance onSession={handleSession} arrival={arrival} ended={ended} />;
   // The server refuses every request of a department viewer without a
   // department (fail closed, 5b-1) - say why instead of a screen of refusals.
   if (session.role === "dept_viewer" && !session.department_scope) {
@@ -165,6 +333,7 @@ export default function App({ initialLink = null }) {
         <div className="banner banner-info flush" role="status">
           This account has no department yet - ask your administrator to set one, then sign in again.
         </div>
+        {notice && <div className="banner banner-error flush" role="alert">{notice}</div>}
         <button className="primary-btn" onClick={signOut}>Sign out</button>
       </AuthCard>
     );
@@ -174,7 +343,11 @@ export default function App({ initialLink = null }) {
   // once the list confirms it still exists (a stale id opens nothing).
   const org = isSuper ? (orgs || []).find((o) => o.id === orgId) || null : null;
   const tid = isSuper ? (org ? org.id : null) : session.tenant_id;
-  const view = tid ? tab : "organisations";
+  // "account" is the person's own (their two-step sign-in, their Security page) and "review" the
+  // administrators' "To review" list (Phase 7a, N20 - the super admin's spans organisations):
+  // neither needs an organisation open
+  const canReview = ["super_admin", "org_admin"].includes(session.role);
+  const view = tab === "account" || (tab === "review" && canReview) ? tab : tid ? tab : "organisations";
   const canRecompute = ["super_admin", "org_admin", "operator"].includes(session.role);
   const canManage = ["super_admin", "org_admin", "operator"].includes(session.role);
 
@@ -209,93 +382,175 @@ export default function App({ initialLink = null }) {
     }
   }
 
+  // "Signed in until": the 8-hour end - the sign-in's own until the server's
+  // first answer - with the minutes left in the last quarter of an hour
+  // (that end cannot be moved; staying helps only against the idle end).
+  const until = watch.times?.signedInUntil || session.signed_in_until || null;
+  const leftMs = Date.parse(until) - (watch.times?.skew || 0) - Date.now();
+  const endsSoon = Number.isFinite(leftMs) && Math.floor(leftMs / 60_000) <= ENDS_SOON_MIN;
+  // whole minutes as they will be when the next answer comes (at most a
+  // minute on): shown until then, the number never promises more (FX13)
+  const minutesShown = Math.max(0, Math.floor((leftMs - POLL_MS) / 60_000));
+
+  // another view or organisation: not while the Account view holds the page
+  function unlessHeld(go) {
+    if (held) setHeldAsks((n) => n + 1);
+    else go();
+  }
+  const stillThere = watch.warning && confirming === null;
   const tabButton = (id, label) => (
-    <button className={`tab ${view === id ? "active" : ""}`} onClick={() => setTab(id)}>{label}</button>
+    <button className={`tab ${view === id ? "active" : ""}`} aria-current={view === id ? "page" : undefined}
+            onClick={() => unlessHeld(() => setTab(id))}>
+      {label}
+    </button>
   );
   return (
-    <div className="shell">
-      <header className="topbar">
-        <div className="brandmark">
-          <div className="glyph">◇</div>
-          <div>
-            <div className="title">Phishing Risk Console</div>
-            <div className="subtitle">Risk scoring &amp; analytics</div>
+    <>
+      {/* "Still there?" is modal: nothing behind it is reachable (React 18 has no
+          `inert` prop - "" sets the attribute). It waits while the code to go on
+          is asked for: its "Stay" would wait for that code too, behind it. */}
+      <div className="shell" inert={stillThere ? "" : undefined}>
+        <header className="topbar">
+          <div className="brandmark">
+            <div className="glyph">◇</div>
+            <div>
+              <div className="title">Phishing Risk Console</div>
+              <div className="subtitle">Risk scoring &amp; analytics</div>
+            </div>
           </div>
-        </div>
-        <nav className="tabs">
-          {tid && (
-            <>
-              {tabButton("overview", "Overview")}
-              {tabButton("people", "People")}
-              {tabButton("trends", "Trends")}
-              {canManage && tabButton("manage", "Manage")}
-            </>
+          <nav className="tabs">
+            {tid && (
+              <>
+                {tabButton("overview", "Overview")}
+                {tabButton("people", "People")}
+                {tabButton("trends", "Trends")}
+                {canManage && tabButton("manage", "Manage")}
+              </>
+            )}
+            {isSuper && tabButton("organisations", "Organisations")}
+            {canReview && tabButton("review", "To review")}
+          </nav>
+          <div className="spacer" />
+          {isSuper && (
+            <div className="org-pick">
+              {/* choosing does not switch - arrowing through the list would open each one
+                  (WCAG 3.2.2): Open does, and the switch is announced */}
+              <label htmlFor="org-picker">Organisation</label>
+              <select id="org-picker" className="select" value={choice ?? (org ? org.id : "")}
+                      disabled={!orgs?.length} onChange={(e) => setChoice(e.target.value)}>
+                <option value="">{orgs ? "Choose..." : orgsErr ? "Could not load" : "Loading..."}</option>
+                {(orgs || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+              </select>
+              {/* aria-disabled, not disabled: it is disabled right after use, while focused */}
+              <button className="btn btn-xs" aria-label="Open organisation"
+                      aria-disabled={!choice || choice === (org ? org.id : "") || undefined}
+                      onClick={() => {
+                        if (choice && choice !== (org ? org.id : "")) unlessHeld(() => pick(choice));
+                      }}>
+                Open</button>
+              <span className="sr-only" aria-live="polite">{org ? `Showing ${org.name}` : ""}</span>
+            </div>
           )}
-          {isSuper && tabButton("organisations", "Organisations")}
-        </nav>
-        <div className="spacer" />
-        {isSuper && (
-          <div className="org-pick">
-            {/* choosing does not switch - arrowing through the list would open each one
-                (WCAG 3.2.2): Open does, and the switch is announced */}
-            <label htmlFor="org-picker">Organisation</label>
-            <select id="org-picker" className="select" value={choice ?? (org ? org.id : "")}
-                    disabled={!orgs?.length} onChange={(e) => setChoice(e.target.value)}>
-              <option value="">{orgs ? "Choose..." : orgsErr ? "Could not load" : "Loading..."}</option>
-              {(orgs || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-            </select>
-            {/* aria-disabled, not disabled: it is disabled right after use, while focused */}
-            <button className="btn btn-xs" aria-label="Open organisation"
-                    aria-disabled={!choice || choice === (org ? org.id : "") || undefined}
-                    onClick={() => { if (choice && choice !== (org ? org.id : "")) pick(choice); }}>
-              Open</button>
-            <span className="sr-only" aria-live="polite">{org ? `Showing ${org.name}` : ""}</span>
+          {tid && (
+            <button className="ghost-btn" onClick={doExport} disabled={exporting} title="Export risk scores as CSV">
+              {exporting ? <><span className="spinner" />Exporting...</> : "⬇ Export"}
+            </button>
+          )}
+          {tid && canRecompute && (
+            <button className="ghost-btn" onClick={doRecompute} disabled={recomputing} title="Recompute scores from the latest events">
+              {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute"}
+            </button>
+          )}
+          <div className="who">
+            <div className="email">{session.email}</div>
+            <div className="role">
+              {(session.role || "").replace("_", " ")}
+              {session.department_scope ? ` - ${session.department_scope}` : ""}
+            </div>
+            {until && (
+              <div className={`until${endsSoon ? " soon" : ""}`}>
+                Signed in until {localTime(until)}{endsSoon ? ` (${minutesShown} min left)` : ""}
+              </div>
+            )}
           </div>
-        )}
-        {tid && (
-          <button className="ghost-btn" onClick={doExport} disabled={exporting} title="Export risk scores as CSV">
-            {exporting ? <><span className="spinner" />Exporting...</> : "⬇ Export"}
+          <button className={`ghost-btn${view === "account" ? " active" : ""}`} ref={accountButton}
+                  aria-current={view === "account" ? "page" : undefined} onClick={() => setTab("account")}>
+            Account
           </button>
-        )}
-        {tid && canRecompute && (
-          <button className="ghost-btn" onClick={doRecompute} disabled={recomputing} title="Recompute scores from the latest events">
-            {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute"}
-          </button>
-        )}
-        <div className="who">
-          <div className="email">{session.email}</div>
-          <div className="role">
-            {(session.role || "").replace("_", " ")}
-            {session.department_scope ? ` - ${session.department_scope}` : ""}
-          </div>
-        </div>
-        <button className="ghost-btn" onClick={signOut}>Sign out</button>
-      </header>
+          <button className="ghost-btn" onClick={signOut}>Sign out</button>
+        </header>
 
-      <main className="main">
-        {notice && (
-          <div className="banner banner-error" role="alert">
-            {notice}{" "}
-            <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
+        <main className="main">
+          {notice && (
+            <div className="banner banner-error" role="alert">
+              {notice}{" "}
+              <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
+            </div>
+          )}
+          {/* not an end: it goes once a request from a trusted network goes through */}
+          {outside && <div className="banner banner-error" role="alert">{outside}</div>}
+          {/* a plain live region (a view's own status region stays the only one),
+              filled just after it is on screen; its buttons are not part of what is announced */}
+          <div className={codesLeft !== null ? "banner banner-info" : undefined}>
+            <Announce text={codesLeft !== null
+              ? `You signed in with a recovery code. ${codesLeftText(codesLeft)}` : ""} />
+            {codesLeft !== null && (
+              <>
+                {" "}
+                <button className="btn btn-xs"
+                        onClick={() => {
+                          setCodesLeft(null);
+                          setTab("account");
+                          focusNext.current = () => accountTitle.current;
+                        }}>
+                  Open two-step sign-in</button>
+                {" "}
+                <button className="btn-ghost btn-sm" aria-label="Dismiss the note about recovery codes"
+                        onClick={() => {
+                          setCodesLeft(null);
+                          focusNext.current = () => accountButton.current;
+                        }}>
+                  Dismiss</button>
+              </>
+            )}
           </div>
-        )}
-        {view === "organisations" && isSuper && (
-          <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
-                         sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
-        )}
-        {view === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} />}
-        {view === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
-        {view === "trends" && <Trends key={tid} tenantId={tid} refreshKey={refreshKey} />}
-        {view === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
-      </main>
+          {view === "account" && <TwoStepPanel email={session.email} onHold={setHeld} asked={heldAsks}
+                                               titleRef={accountTitle} />}
+          {view === "account" && <SecurityPanel role={session.role} />}
+          {view === "review" && <ReviewList key={session.email} role={session.role} />}
+          {view === "organisations" && isSuper && (
+            <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
+                           sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
+          )}
+          {view === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} />}
+          {view === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
+          {view === "trends" && <Trends key={tid} tenantId={tid} refreshKey={refreshKey} />}
+          {view === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
+        </main>
 
-      {selected && tid && (
-        <EmployeeDrawer
-          tenantId={tid}
-          employeeId={selected}
-          onClose={() => setSelected(null)}
-        />
+        {selected && tid && (
+          <EmployeeDrawer
+            tenantId={tid}
+            employeeId={selected}
+            onClose={() => setSelected(null)}
+          />
+        )}
+        {confirming !== null && (
+          // keyed by the question: the next one gets a fresh dialog, never this one's code or busy state (FX16)
+          <ConfirmNetwork key={confirming.id} sentence={confirming.sentence}
+                          onConfirmed={() => setConfirming(null)} onSignOut={signOut} />
+        )}
+      </div>
+      {/* said once as the last quarter of an hour starts - not every minute (a
+          plain live region: a view's own status region stays the only one) */}
+      <Announce className="sr-only still-signed-in" text={stillNote} />
+      <Announce className="sr-only ends-soon"
+                text={endsSoon ? `This sign-in ends at ${localTime(until)} - then you need to sign in again.` : ""} />
+      {stillThere && (
+        <StillThere idleUntil={watch.times.idleUntil} deadline={watch.times.idle - watch.times.skew}
+                    signedInUntil={watch.times.signedInUntil} endsAt={watch.times.end - watch.times.skew}
+                    onStay={stayHere} onSignOut={signOut} />
       )}
-    </div>
+    </>
   );
 }

@@ -1,6 +1,8 @@
 """The portal SPA's Phase 5c pages (app/static): what pytest can pin down
 without a browser - the real-click checks are in the phase's browser run
-(Gate 1 Q2; a JS test harness comes with the app.js split in Phase 8b)."""
+(Gate 1 Q2). Since the 6a-2 review round a minimal jsdom harness runs the
+real app.js too (portal/spa-tests, `npm run test:portal` from frontend/ -
+D54); the app.js split stays in Phase 8b."""
 import re
 from pathlib import Path
 
@@ -58,7 +60,8 @@ def test_a_repeated_message_is_announced_again():
     empty = max(body.index("$('say').textContent=''"), body.index("$('oops').textContent=''"))
     later = body.index("sayLater=setTimeout(")
     assert cancel < empty < later
-    assert "$(kind==='alert'?'oops':'say').textContent=text; },100)" in body[later:]
+    # 6c review A5: into the top open dialog's status line when it has one
+    assert "(box || $(kind==='alert'?'oops':'say')).textContent=text; },100)" in body[later:]
     toast = _plain_function("toast")
     assert toast.index("t.textContent=''") < toast.index("t._s=setTimeout(()=>{ t.textContent=msg;")
 
@@ -127,8 +130,12 @@ def test_the_submit_listener_checks_before_it_sends():
     check = _plain_function("checkFields")
     for part in ("f.checkValidity()", "f.id+'-error'", "box.textContent = bad ? problemWith(f) : ''",
                  "setAttribute('aria-invalid','true')",
-                 "removeAttribute('aria-invalid')", "say(", "'alert'", "first.focus()"):
+                 "removeAttribute('aria-invalid')", "shout(problemWith(first));", "first.focus()"):
         assert part in check, part
+    # 6c: an alert goes into the TOP open dialog's own region (review A5), else the page's
+    shout = _plain_function("shout")
+    assert "const top=topModal(), box=top && top.querySelector('[role=\"alert\"]');" in shout
+    assert "if(!box){ say(text,'alert'); return; }" in shout
 
 
 def test_every_checked_field_has_its_error_element():
@@ -143,12 +150,14 @@ def test_every_checked_field_has_its_error_element():
 def test_signing_in_lands_on_the_dashboard_heading():
     """RF13 (a11y M-4): after signing in the focus fell to the page body and
     the button stopped being busy before the dashboard had loaded."""
-    assert "await finishAuth(d);" in _function("doLogin")
-    body = re.search(r"async function finishAuth\(d\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
-    loaded = body.index("if(await dashboard() && App.state.empToken){")   # A3: only if it loaded
-    assert loaded < body.index("App.focusHeading();") and loaded < body.index("App.say('Signed in.');")
+    # 6c: the password is the first of two steps - the code step signs in
+    assert "await finishAuth(d, d.recovery_codes_left);" in _function("doCode")
+    body = _function("finishAuth")
+    loaded = body.index("if(await dashboard() && App.state.empUser){")    # A3: only if it loaded
+    assert loaded < body.index("App.focusHeading();")
+    assert loaded < body.index("App.say(left==null ? 'Signed in.'")
     render = _plain_function("render")
-    assert render.index("<h2") < render.index('<div class="tabs">')
+    assert render.index("<h2") < render.index('<div class="tabs"')
 
 
 def test_the_way_back_is_a_real_button():
@@ -179,9 +188,9 @@ def test_a_used_link_updates_the_header_and_sign_out_forgets_the_address():
     named that person; a sign-out left the last address typed in the form for
     the next person at this computer."""
     body = _function("doLink")
-    cleared = body.index("App.state.empToken=null; App.state.empUser=null;")
+    cleared = body.index("App.stopWatch(); App.state.empUser=null;")
     assert cleared < body.index("App.setChrome();") < body.index("authScreen('login');")
-    assert "Emp.forget();" in _plain_function("logout")
+    assert "Emp.forget();" in _function("logout")
     forget = _plain_function("forget")
     assert "prefill='';" in forget and "linkToken=null;" in forget
     assert re.search(r"return \{ authScreen,[^}]*\bforget\b", APP_JS)
@@ -215,7 +224,8 @@ def test_the_link_page_names_the_account_for_password_managers():
 
 @pytest.mark.parametrize("where,title", [
     ("landing", "title('');"), ("authScreen", "App.title(TITLES[tab]);"),
-    ("render", "App.title('My training');"),
+    ("render", "App.title(tab==='two-step' ? 'Two-step sign-in' : "
+               "tab==='security' ? 'Security' : 'My training');"),
 ])
 def test_every_screen_has_its_own_title(where, title):
     """RF24 (a11y L-4): the tab title never changed, so a screen reader user
@@ -261,7 +271,7 @@ def test_a_dashboard_that_did_not_load_says_so():
     screen with only a passing toast - and then "Signed in." was announced."""
     body = _function("dashboard")
     failed = body[body.index("}catch(e){"):body.index("render(tab);")]
-    assert "App.logout(); return false;" in failed                   # a 401: signed out
+    assert "if(e.handled) return false;" in failed     # a 401: the signed-out screen says it
     for part in ("App.title('Training not loaded');", "<h2>Your training could not be loaded</h2>",
                  """data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>""",
                  "App.focusHeading();",
@@ -278,9 +288,9 @@ def test_the_focus_lands_somewhere_after_sign_out_and_back():
     heading = landing.index('<h2 class="center choose-heading">How would you like to continue?</h2>')
     assert heading < landing.index('<div class="choose">')
     assert landing.rstrip().endswith("focusHeading();")
-    logout = _plain_function("logout")
+    logout = _function("logout")
     assert logout.index("landing();") < logout.index("say('Signed out.');")
-    assert "Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); });" in _plain_function("enter")
+    assert "Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); });" in _function("enter")
 
 
 def test_field_problems_are_our_own_english_sentences():
@@ -289,9 +299,10 @@ def test_field_problems_are_our_own_english_sentences():
     says little ("Please fill out this field.")."""
     assert "validationMessage" not in APP_JS
     helper = _plain_function("problemWith")
-    assert "if(f.validity.valueMissing) return f.dataset.missing || 'Fill in this field.';" in helper
+    assert ("if(f.validity.valueMissing || (f.required && !f.value.trim())) "
+            "return f.dataset.missing || 'Fill in this field.';") in helper
     assert "'Enter an address like name@company.com.'" in helper
-    assert "say(problemWith(first), 'alert');" in _plain_function("checkFields")
+    assert "shout(problemWith(first));" in _plain_function("checkFields")
     for field, text in (("${id}", "Enter your work email."), ("lp", "Enter your password."),
                         ("np1", "Choose a new password."), ("np2", "Type the new password again.")):
         assert re.search(r'<input id="' + re.escape(field) + r'"[^>]*data-missing="'
@@ -324,7 +335,7 @@ def test_old_messages_do_not_follow_the_person_around_the_dashboard():
     render = _plain_function("render")
     assert render.index("App.say('');") < render.index("App.view().innerHTML")
     finish = _function("finishAuth")
-    assert finish.index("await dashboard()") < finish.index("App.say('Signed in.');")
+    assert finish.index("await dashboard()") < finish.index("App.say(left==null ? 'Signed in.'")
 
 
 def test_a_dashboard_retry_lands_on_the_tab_asked_for():
@@ -350,4 +361,4 @@ def test_the_sync_toast_says_who_could_not_be_synced():
 
 
 def test_a_used_link_signs_out_whoever_was_signed_in_here():
-    assert "localStorage.removeItem(App.K.emp)" in _function("doLink")
+    assert "App.api('/api/portal/auth/logout'" in _function("doLink")

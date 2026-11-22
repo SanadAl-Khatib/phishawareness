@@ -8,18 +8,15 @@ training - things the backend itself reserves for organisation admins.
 """
 import pytest
 
-from app import pa_client as pa
+from app.tests.accounts import admin_sign_in
 from app.tests.conftest import auth
 
 ADMIN = "/api/portal/admin"
 
 
-def _token(client, monkeypatch, role):
-    monkeypatch.setattr(pa, "login_verify", lambda base, email, password, verify=True: {
-        "role": role, "tenant_id": "T1", "email": email, "access_token": "fake"})
-    r = client.post(f"{ADMIN}/auth/login", json={"email": f"{role}@acme.test", "password": "x"})
-    assert r.status_code == 200, r.text
-    return r.json()["access_token"]
+def _token(client, fake_pa, role):
+    fake_pa.roles[f"{role}@acme.test"] = role
+    return admin_sign_in(client, f"{role}@acme.test")["session"]
 
 
 ORG_ADMIN_ONLY = [
@@ -38,14 +35,14 @@ ORG_ADMIN_ONLY = [
 @pytest.mark.parametrize("method,path,body", ORG_ADMIN_ONLY)
 def test_an_operator_cannot_change_portal_configuration_or_content(
         client, fake_pa, monkeypatch, method, path, body):
-    tok = _token(client, monkeypatch, "operator")
+    tok = _token(client, fake_pa, "operator")
     kw = {"json": body} if body is not None else {}
     r = getattr(client, method)(ADMIN + path, headers=auth(tok), **kw)
     assert r.status_code == 403, (path, r.text)
 
 
 def test_an_operator_can_still_run_remediation(client, fake_pa, monkeypatch):
-    tok = _token(client, monkeypatch, "operator")
+    tok = _token(client, fake_pa, "operator")
     for path in ("/overview", "/employees", "/tickets", "/policies", "/modules"):
         assert client.get(ADMIN + path, headers=auth(tok)).status_code == 200, path
     assert client.post(ADMIN + "/sync", headers=auth(tok)).status_code == 200
@@ -53,6 +50,6 @@ def test_an_operator_can_still_run_remediation(client, fake_pa, monkeypatch):
 
 @pytest.mark.parametrize("role", ["org_admin", "super_admin"])
 def test_organisation_admins_keep_full_access(client, fake_pa, monkeypatch, role):
-    tok = _token(client, monkeypatch, role)
+    tok = _token(client, fake_pa, role)
     assert client.get(ADMIN + "/settings", headers=auth(tok)).status_code == 200
     assert client.get(ADMIN + "/ticket-config", headers=auth(tok)).status_code == 200

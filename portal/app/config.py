@@ -6,12 +6,35 @@ Settings screen (stored in the DB) - these are the boot defaults / fallback.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 from pathlib import Path
+
+from dotenv import load_dotenv
 
 
 def _b(v: str) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def fernet_key_bytes(value: str) -> bytes | None:
+    """The 32 bytes a Fernet key decodes to, as Fernet decodes it: another
+    spelling of a key (standard base64, a stray character, extra padding) is
+    the same key (review SEC-F3)."""
+    try:
+        raw = base64.urlsafe_b64decode(value.strip())
+    except (ValueError, binascii.Error):
+        return None
+    return raw if len(raw) == 32 else None
+
+
+# Load portal/.env if present (scripts/make_local_secrets.py writes this
+# install's keys there); a variable already set (the launcher, the shell)
+# wins. PORTAL_USE_DOTENV=0 skips the file - the test suite sets it, so a
+# developer's .env never reaches a test.
+if os.getenv("PORTAL_USE_DOTENV", "").strip().lower() not in ("0", "false", "no", "off"):
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 
 class Settings:
@@ -22,9 +45,10 @@ class Settings:
     # Portal's OWN database (separate service, separate DB).
     DATABASE_URL = os.getenv("PORTAL_DATABASE_URL", "sqlite:///./portal.db")
 
-    # Portal's own auth (employees log in natively here).
+    # Portal's own auth: signs the session tokens' stored hashes and the CSRF
+    # values (app/sessions.py, app/security.py) - a new key ends every session.
+    # Sessions last 30 minutes idle / 8 hours at most (fixed, as in PhishAwareness).
     SECRET_KEY = os.getenv("PORTAL_SECRET_KEY", "dev-portal-secret-change-me")
-    ACCESS_TOKEN_TTL_MIN = int(os.getenv("PORTAL_TOKEN_TTL_MIN", "720"))
     # Encrypts secret columns at rest (Setting.pa_service_token,
     # TicketConfig.auth_header_value) - a Fernet key, i.e. 32 url-safe
     # base64 bytes. Generate one with:
@@ -54,6 +78,36 @@ class Settings:
 
     # Background auto-sync loop (0 = disabled; the launcher sets e.g. 300).
     AUTO_SYNC_SECONDS = int(os.getenv("PORTAL_AUTO_SYNC_SECONDS", "0"))
+    # The upkeep job (app/upkeep.py, Phase 7a): the employees' delayed sign-in
+    # emails, the administrators' alerts through PhishAwareness and the 90-day
+    # cleanup of sign-in records, in the app's own background thread. On unless
+    # it says "0", "false", "no" or "off" - only where something else must not
+    # run it (the tests).
+    UPKEEP = os.getenv("PORTAL_UPKEEP", "1").strip().lower() not in ("0", "false", "no", "off")
+
+    # --- trusted countries (Phase 7b, app/countries) - the portal keeps its own
+    # copy: an employee's sign-in never waits for PhishAwareness. The regional
+    # registries' daily file of address blocks by country: the upkeep job
+    # fetches it once a day over HTTPS unless PORTAL_COUNTRY_DOWNLOAD is 0 /
+    # false / no / off (no internet: `python -m app.countries import <file or
+    # folder>` instead). Kept in PORTAL_COUNTRY_DATA_DIR (it may be the
+    # backend's COUNTRY_DATA_DIR on the same machine).
+    COUNTRY_DOWNLOAD = os.getenv("PORTAL_COUNTRY_DOWNLOAD", "1")
+    COUNTRY_DATA_DIR = (os.getenv("PORTAL_COUNTRY_DATA_DIR", "").strip()
+                        or str(Path(__file__).resolve().parents[1] / "country_data"))
+    # off: every organisation behaves as if its trusted countries were Off (N196)
+    SIGN_IN_COUNTRIES = os.getenv("PORTAL_SIGN_IN_COUNTRIES", "on")
+    # Development only: the country a loopback address has (e.g. FR), so the
+    # trusted-countries check can be tried on one machine; refused in production.
+    DEV_LOOPBACK_COUNTRY = os.getenv("PORTAL_DEV_LOOPBACK_COUNTRY", "")
+    # The second source (N201-N203, app/countries/lookup.py): an outside lookup
+    # service, asked only for organisations that tick it. PORTAL_COUNTRY_LOOKUP =
+    # the provider's name ("ipinfo"), empty = off (the default);
+    # PORTAL_COUNTRY_LOOKUP_KEY = its key - a secret, never logged or shown;
+    # PORTAL_COUNTRY_LOOKUP_DAILY_MAX = at most this many questions a day.
+    COUNTRY_LOOKUP = os.getenv("PORTAL_COUNTRY_LOOKUP", "").strip().lower()
+    COUNTRY_LOOKUP_KEY = os.getenv("PORTAL_COUNTRY_LOOKUP_KEY", "").strip()
+    COUNTRY_LOOKUP_DAILY_MAX = int(os.getenv("PORTAL_COUNTRY_LOOKUP_DAILY_MAX", "") or "10000")
 
     ENV = os.getenv("PORTAL_ENV", os.getenv("ENV", "development"))
     # Public URL of THIS portal (its single-page app). Account links in
@@ -110,6 +164,17 @@ class Settings:
 
     _DEV_SECRET = "dev-portal-secret-change-me"
     _DEV_ENCRYPTION_KEY = "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM="
+    # Every key value published with PhishAwareness - both apps' defaults and
+    # every .env.example placeholder, past ones too (an older root .env.example
+    # set SECRET_KEY=change-me-to-a-long-random-string; it is still on GitHub).
+    # None is ever an install's own (audit N8 / review SEC-F3); the other app
+    # and backend/scripts/make_local_secrets.py keep the same lists (tests compare them).
+    PUBLISHED_SECRETS = frozenset({"dev-only-change-me", "replace-with-64-random-hex-chars",
+                                   "dev-portal-secret-change-me", "change-me-to-a-long-random-string"})
+    PUBLISHED_ENCRYPTION_KEYS = frozenset({"FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM=",
+                                           "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM=",
+                                           "replace-with-a-generated-fernet-key"})
+    MIN_SECRET_LENGTH = 32          # characters (RFC 7518: 32 bytes for an HS256 key)
 
     def is_production(self) -> bool:
         return (self.ENV or "").strip().lower() in ("production", "prod")
@@ -125,11 +190,34 @@ class Settings:
             return self.RATE_LIMIT_PER_MINUTE
         return 60 if self.is_production() else 0
 
-    def secret_is_default(self) -> bool:
-        return self.SECRET_KEY == self._DEV_SECRET
+    def _published_fernet(self, value: str) -> bool:
+        value = (value or "").strip()
+        raw = fernet_key_bytes(value)
+        return value in self.PUBLISHED_ENCRYPTION_KEYS or (raw is not None and raw in {
+            fernet_key_bytes(k) for k in self.PUBLISHED_ENCRYPTION_KEYS})
 
-    def encryption_key_is_default(self) -> bool:
-        return self.ENCRYPTION_KEY == self._DEV_ENCRYPTION_KEY
+    def published_keys(self) -> list[str]:
+        """The key settings that hold a value published with PhishAwareness."""
+        named = []
+        if (self.SECRET_KEY or "").strip() in self.PUBLISHED_SECRETS:
+            named.append("PORTAL_SECRET_KEY")
+        if self._published_fernet(self.ENCRYPTION_KEY):
+            named.append("PORTAL_ENCRYPTION_KEY")
+        if any(self._published_fernet(k) for k in (self.ENCRYPTION_OLD_KEYS or "").split(",")
+               if k.strip()):
+            named.append("PORTAL_ENCRYPTION_OLD_KEYS")
+        return named
+
+    def key_problems(self) -> list[str]:
+        """Why these keys may not be used outside development (none = fine).
+        Names the settings, never their values."""
+        named = self.published_keys()
+        problems = [f"{', '.join(named)} {'holds' if len(named) == 1 else 'hold'} a value "
+                    "published with PhishAwareness"] if named else []
+        if ("PORTAL_SECRET_KEY" not in named
+                and len((self.SECRET_KEY or "").strip()) < self.MIN_SECRET_LENGTH):
+            problems.append(f"PORTAL_SECRET_KEY is shorter than {self.MIN_SECRET_LENGTH} characters")
+        return problems
 
     def cors_list(self) -> list[str]:
         v = (self.CORS_ORIGINS or "").strip()

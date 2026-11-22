@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, create_engine, event, inspect
+from sqlalchemy import DateTime, create_engine, event, inspect, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.types import TypeDecorator
@@ -63,11 +64,84 @@ def get_db():
         db.close()
 
 
+def short_lock_wait(conn, ms: int):
+    """Wait at most `ms` for the database's write lock on this connection (a
+    session's last-seen time must not queue behind a sync); returns the
+    function that puts the connection's own setting back. As the backend's
+    app/db/base.py."""
+    if conn.dialect.name == "sqlite":
+        before = int(conn.exec_driver_sql("PRAGMA busy_timeout").scalar())
+        conn.exec_driver_sql(f"PRAGMA busy_timeout = {int(ms)}")
+        return lambda: conn.exec_driver_sql(f"PRAGMA busy_timeout = {before}")
+    if conn.dialect.name == "postgresql":
+        conn.exec_driver_sql(f"SET LOCAL lock_timeout = '{int(ms)}ms'")   # ends with the txn
+    return lambda: None
+
+
+def side_write(db, write, ms: int):
+    """`write(connection)` on the SESSION'S OWN connection, committed at once,
+    waiting at most `ms` for the database's write lock; returns its result. A
+    side write (a session's last-seen time) runs before the request's own
+    work and never asks the pool for a second connection while the request
+    holds one (the backend's review FX2). Raises RuntimeError when the session
+    has changes pending (they would be committed with it); on a database
+    error it rolls the session back and re-raises."""
+    from sqlalchemy.exc import SQLAlchemyError
+    if db.new or db.dirty or db.deleted:
+        raise RuntimeError("a side write commits the session - do it before the request's own changes")
+    try:
+        conn = db.connection()
+        restore = short_lock_wait(conn, ms)
+        try:
+            result = write(conn)
+        finally:
+            restore()
+        db.commit()
+        return result
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+
+
+def give_back(db) -> None:
+    """As the backend's app/db/base.give_back: the request gives its
+    connection back to the pool before it waits for the lookup service (the
+    database review's D3, N444) - no connection held, no transaction open,
+    while it waits. Only where it has written nothing: changes pending
+    raise, as in side_write. What it read is expired (this app's sessions
+    expire on commit): it reads again, under its lock, what it decides on."""
+    if db.new or db.dirty or db.deleted:
+        raise RuntimeError("the request has changes pending - it cannot give its connection back")
+    db.commit()
+
+
 def init_db() -> None:
     from app import models  # noqa: F401  (register mappers)
     _refuse_case_duplicates()      # before anything is created or changed
+    _end_sessions_before_two_step()   # before create_all makes the 6c tables (see there)
     Base.metadata.create_all(bind=engine)
     _patch_schema()
+
+
+def _end_sessions_before_two_step() -> None:
+    """Phase 6c (Gate 1 Q3): at the first start with two-step sign-in - its
+    portal_user_totp table is not there yet - every running employee session
+    ends once (two_step_required), so every employee meets the set-up at
+    their next sign-in, not up to 8 hours later. It runs BEFORE create_all
+    makes that table: a start that fails in between does it again.
+    Administrators' sessions stay (their second step is PhishAwareness's); a
+    new portal (no sessions table yet) has nothing to end."""
+    from app import models as m
+    from app import sessions
+    found = inspect(engine)
+    if found.has_table("portal_user_totp") or not found.has_table("portal_sessions"):
+        return
+    table = m.PortalSession.__table__
+    with engine.begin() as conn:
+        conn.execute(update(table)
+                     .where(table.c.kind == sessions.EMPLOYEE, table.c.revoked_at.is_(None))
+                     .values(revoked_at=datetime.now(timezone.utc),
+                             revoked_reason=sessions.TWO_STEP_REQUIRED))
 
 
 def _refuse_case_duplicates() -> None:
@@ -139,9 +213,55 @@ def _patch_schema() -> None:
                 "CREATE INDEX IF NOT EXISTS ix_portal_account_links_user_id "
                 "ON portal_account_links (user_id)")
 
+        # review SEC-L2: an admin session keeps which PhishAwareness it is at -
+        # a portal_sessions table made at the 6a-2 build has no such column
+        # (its admin rows then end at their next check)
+        scols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_sessions)")}
+        if scols and "pa_base_url" not in scols:
+            conn.exec_driver_sql("ALTER TABLE portal_sessions ADD COLUMN pa_base_url VARCHAR(500)")
+        # Phase 6c: an unfinished sign-in counts its wrong codes
+        if scols and "mfa_failures" not in scols:
+            conn.exec_driver_sql(
+                "ALTER TABLE portal_sessions ADD COLUMN mfa_failures INTEGER NOT NULL DEFAULT 0")
+        # Phase 7a (N129): an admin session keeps when PhishAwareness says the
+        # admin last said "This wasn't me" (earlier rows: none until their next check)
+        if scols and "reported_at" not in scols:
+            conn.exec_driver_sql("ALTER TABLE portal_sessions ADD COLUMN reported_at DATETIME")
+        # Phase 7b (N342): an admin session keeps the admin's allowances from the last check
+        # (earlier rows: none read until their next check)
+        if scols and "allowed" not in scols:
+            conn.exec_driver_sql("ALTER TABLE portal_sessions ADD COLUMN allowed JSON")
+
+        # Phase 7b (N188): a device trusted until the end of the organisation's day -
+        # a portal_devices table made at the 7a build has no such column (none trusted)
+        dcols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_devices)")}
+        if dcols and "trusted_until" not in dcols:
+            conn.exec_driver_sql("ALTER TABLE portal_devices ADD COLUMN trusted_until DATETIME")
+
+        # Phase 7a review DB5 (FX11): the Activity list, open or reviewed, newest
+        # first - a portal_sign_in_events table made at the 7a build has no such index
+        ecols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(portal_sign_in_events)")}
+        if ecols:
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_portal_sign_in_events_listed "
+                "ON portal_sign_in_events (created_at) WHERE listed_at IS NOT NULL")
+        # Phase 7b (N200): an Activity entry keeps when it went into the administrators'
+        # daily summary - a table made before it has no such column (its open entries
+        # are in the next summary)
+        if ecols and "summarised_at" not in ecols:
+            conn.exec_driver_sql("ALTER TABLE portal_sign_in_events ADD COLUMN summarised_at DATETIME")
+
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:
             conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN pa_service_token TEXT")
+        # Phase 7b (N194): the copy of the organisation's trusted countries - a
+        # settings table made before it has neither column (Off until the next read)
+        if "sign_in_countries" not in cols:
+            conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN sign_in_countries JSON")
+        if "sign_in_countries_at" not in cols:
+            conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN sign_in_countries_at DATETIME")
+        if "sign_in_countries_gone_at" not in cols:      # S5 (N426): PhishAwareness's own 404, since when
+            conn.exec_driver_sql("ALTER TABLE settings ADD COLUMN sign_in_countries_gone_at DATETIME")
 
         # Scrub the credentials the token replaced. A portal.db created before
         # the service-token change still holds the operator's PhishAwareness

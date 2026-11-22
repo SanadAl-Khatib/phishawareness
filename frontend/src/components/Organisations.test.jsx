@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
-import { announced, deferred, fakeServer, signIn } from "../test/server.js";
+import { announced, deferred, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
 
 const ORGS = "/api/v1/organisations";
 const SEED = "POST /api/v1/seed/synthetic";
@@ -27,7 +27,7 @@ describe("the super admin's organisations", () => {
   test("without a chosen organisation: only the Organisations tab, and no organisation is opened", async () => {
     const { server } = asSuperAdmin();
     expect(await screen.findByRole("heading", { name: "Organisations" })).toBeInTheDocument();
-    expect(tabs()).toEqual(["Organisations"]);
+    expect(tabs()).toEqual(["Organisations", "To review"]);             // "To review" needs none (Phase 7a)
     expect(screen.queryByRole("button", { name: /Export|Recompute/ })).toBeNull();
     expect(server.requests.every((r) => !r.path.includes("/tenants/"))).toBe(true);
   });
@@ -47,7 +47,7 @@ describe("the super admin's organisations", () => {
     await user.selectOptions(picker, "o2");
     await user.click(screen.getByRole("button", { name: "Open organisation" }));
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(1));
-    expect(tabs()).toEqual(["Overview", "People", "Trends", "Manage", "Organisations"]);
+    expect(tabs()).toEqual(["Overview", "People", "Trends", "Manage", "Organisations", "To review"]);
     expect(localStorage.getItem("phish_org")).toBe("o2");
     expect(screen.getByRole("button", { name: /Export/ })).toBeInTheDocument();
   });
@@ -76,8 +76,8 @@ describe("the super admin's organisations", () => {
     const { user } = asSuperAdmin({ ...dashboard("o1"),
       "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
       "GET /api/v1/setup/status": { body: { needed: false } },
-      "POST /api/v1/auth/login": { body: { access_token: "jwt", token_type: "bearer", role: "super_admin",
-                                           tenant_id: null, email: "root@example.test", department_scope: null } } });
+      ...signInSteps({ role: "super_admin", tenant_id: null, email: "root@example.test",
+                       department_scope: null }) });
     const picker = await screen.findByLabelText("Organisation");
     await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(3));
     await user.selectOptions(picker, "o2");                              // chosen, not opened
@@ -85,6 +85,7 @@ describe("the super admin's organisations", () => {
     await user.type(await screen.findByLabelText("Email"), "root@example.test");
     await user.type(screen.getByLabelText("Password"), "a long passphrase here");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await typeCode(user);
     const again = await screen.findByLabelText("Organisation");
     await waitFor(() => expect(again).toHaveValue("o1"));                // the open one, not o2
     expect(screen.getByRole("button", { name: "Open organisation" })).toHaveAttribute("aria-disabled", "true");
@@ -343,7 +344,7 @@ describe("everyone else", () => {
     const server = fakeServer(dashboard("t1"));
     render(<App />);
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/t1/dashboard/summary")).toHaveLength(1));
-    expect(tabs()).toEqual(["Overview", "People", "Trends", "Manage"]);
+    expect(tabs()).toEqual(["Overview", "People", "Trends", "Manage", "To review"]);
     expect(screen.queryByLabelText("Organisation")).toBeNull();
     expect(server.sent(`GET ${ORGS}`)).toHaveLength(0);
   });

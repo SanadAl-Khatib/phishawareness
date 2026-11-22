@@ -9,11 +9,12 @@ or raw credential - this endpoint must never become a capture sink.
 from __future__ import annotations
 
 import unicodedata
-from datetime import datetime
-from typing import Optional
+from datetime import date, datetime
+from typing import Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.accounts.service_tokens import SCOPES as SERVICE_TOKEN_SCOPES
 from app.db.maintenance import normalise_email
 
 _FORBIDDEN_KEYS = {
@@ -317,7 +318,53 @@ class UserOut(BaseModel):
     created_at: Optional[datetime] = None
     status: str = "active"           # invited | active | disabled
     confirmed: bool = False          # a link has proved the address
+    two_step: bool = False           # two-step sign-in is set up (an authenticator)
 
+
+
+# --- service tokens (Phase 6a-1; Gate 1 Q4) -----------------------------------
+
+
+class ServiceTokenIn(BaseModel):
+    name: str = Field(max_length=80)
+    scopes: list[str] = Field(min_length=1, max_length=len(SERVICE_TOKEN_SCOPES))
+    expires_in_days: int = Field(default=365, ge=1, le=365)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if not v:
+            raise ValueError("give the token a name (what uses it)")
+        return v
+
+    @field_validator("scopes")
+    @classmethod
+    def _scopes(cls, v: list[str]) -> list[str]:
+        unknown = sorted(set(v) - set(SERVICE_TOKEN_SCOPES))
+        if unknown:
+            raise ValueError(f"unknown scope(s): {', '.join(unknown)}")
+        return [scope for scope in SERVICE_TOKEN_SCOPES if scope in v]     # one order
+
+
+class ServiceTokenOut(BaseModel):
+    id: str
+    name: str
+    scopes: list[str]
+    created_by: Optional[str] = None
+    created_at: datetime
+    expires_at: datetime
+    last_used_at: Optional[datetime] = None
+    revoked_at: Optional[datetime] = None
+    status: Literal["active", "revoked", "expired"]     # by the server's clock (FX16)
+
+
+class ServiceTokenMade(BaseModel):
+    id: str
+    name: str
+    scopes: list[str]
+    expires_at: datetime
+    token: str                       # shown ONCE - only its SHA-256 is kept
 
 class UserInvited(UserOut):
     outbox: bool                     # development: the invitation is in the dev outbox
@@ -375,6 +422,114 @@ class ScoringSettingsOut(BaseModel):
     default_aggregation: str
     default_blend_alpha: float
     options: list[str] = ["average", "peak", "blend"]
+
+
+# --- trusted countries (Phase 7b, N185-N187) ------------------------------------
+class CountryOut(BaseModel):
+    code: str                                 # ISO 3166-1 alpha-2
+    name: str                                 # "France (FR)" (countries.name_of)
+
+
+class YourAddressOut(BaseModel):
+    """The caller's own network now, by the registries' table: `country` a
+    code, "private" or "unknown" (outside) - None when the request has no
+    address, or there is no country data and the network is not private."""
+    country: Optional[str] = None
+    name: Optional[str] = None                # "Jordan (JO)", "a private network", "an unknown country"
+    # the lookup service's remembered answer, when the organisation ticked it (N209): a code, or
+    # "none" (the service names no country) - None when it has none (yet); never waited for
+    second: Optional[str] = None
+    second_name: Optional[str] = None         # "France (FR)", "no country"
+
+
+class CountryDataOut(BaseModel):
+    """The registries' table (N184): none - Alert and Block cannot be saved."""
+    has_data: bool
+    date: Optional[str] = None                # the file's date, YYYY-MM-DD
+    is_old: bool                              # more than 7 days old: still used
+
+
+class LookupStateOut(BaseModel):
+    """The lookup service's state, for the setting page (N208): the one
+    provider this server can ask (named even when it has none set up), the
+    credit line its terms require wherever its answers are shown, with its
+    link; whether this server has it set up (the provider and its key -
+    never its key); when its last answer came (any process; None: none is
+    kept); and how many questions could not be asked yesterday (UTC) - those
+    sign-ins were checked with the registry files only."""
+    provider: str                             # "IPinfo Lite"
+    credit: str                               # "IP address data is powered by IPinfo"
+    credit_url: str                           # "https://ipinfo.io"
+    service: bool                             # as lookup_service
+    last_answer: Optional[datetime] = None
+    not_asked_yesterday: int
+
+
+class SignInCountriesOut(BaseModel):
+    """An organisation's trusted countries as saved (no row: Off), and what
+    the setting page says around them."""
+    tenant_id: str
+    mode: Literal["off", "alert", "block"]
+    countries: list[CountryOut]
+    time_zone: Optional[str] = None
+    second_source: bool
+    updated_at: Optional[datetime] = None
+    updated_by: Optional[str] = None
+    your_address: YourAddressOut
+    data: CountryDataOut
+    install_off: bool                         # SIGN_IN_COUNTRIES=off: every organisation is Off (N196)
+    install_switch_unknown: bool              # a value the switch does not know: taken as on (F6, N436)
+    lookup_service: bool                      # COUNTRY_LOOKUP is set on this server (N209's tick box)
+    warning: Optional[str] = None             # a save: the lookup did not answer in time (N209)
+    lookup: LookupStateOut                    # the lookup service's state (N208)
+
+
+class SignInCountriesIn(BaseModel):
+    """The whole setting, and the saver's own authenticator code (a step-up).
+    Off: no countries. Alert / Block: 1 to 30 codes of the names table, no
+    repeats, and a time zone zoneinfo knows."""
+    mode: Literal["off", "alert", "block"]
+    countries: list[str] = Field(default_factory=list, max_length=30)
+    time_zone: Optional[str] = Field(default=None, max_length=64)
+    second_source: bool = False
+    code: str = Field(min_length=1, max_length=64)
+
+    @field_validator("countries")
+    @classmethod
+    def _codes(cls, v: list[str]) -> list[str]:
+        from app.countries import NAMES
+        unknown = [c for c in v if c not in NAMES]
+        if unknown:
+            raise ValueError(f"not a country code: {', '.join(c[:8] for c in unknown[:5])}")
+        if len(set(v)) != len(v):
+            raise ValueError("a country is listed twice")
+        return v
+
+    @field_validator("time_zone")
+    @classmethod
+    def _zone(cls, v: Optional[str]) -> Optional[str]:
+        from app.accounts.trusted_countries import is_time_zone
+        if v is not None and not is_time_zone(v):
+            raise ValueError("not a time zone this server knows (an IANA name such as Europe/Paris)")
+        return v
+
+    @model_validator(mode="after")
+    def _whole(self) -> "SignInCountriesIn":
+        if self.mode == "off":
+            if self.countries:
+                raise ValueError("Off takes no countries")
+        else:
+            if not self.countries:
+                raise ValueError("Alert and Block need at least one country")
+            if self.time_zone is None:
+                raise ValueError("Alert and Block need a time zone")
+        return self
+
+
+class SignInCountriesRefusedOut(BaseModel):
+    """409: nothing was saved, and the code was not used."""
+    detail: str
+    code: Literal["no_country_data", "own_network_outside", "no_lookup_service", "no_address"]
 
 
 class ScoringSettingsUpdate(BaseModel):
@@ -546,6 +701,265 @@ class ErrorOut(BaseModel):
     detail: str
 
 
+# --- sessions (Phase 6a-1; review FX21: the API description says it as it is) ---
+class EndedWhere(BaseModel):
+    """The newer sign-in that ended this one - as far as the server knows it."""
+    at: Optional[datetime] = None
+    browser: Optional[str] = None            # e.g. "Firefox on Windows"
+    network: Optional[str] = None            # e.g. "203.0.113.0/24"
+
+
+class SessionEndedOut(BaseModel):
+    """401 from a route that needs a session (api/security.py SessionEnded):
+    why it ended - the sentence to show, and its code for the screen."""
+    detail: str
+    code: Literal["signed_out", "idle", "expired", "signed_in_elsewhere", "password_changed",
+                  "access_changed", "removed", "different_browser", "reported", "ended_by_owner",
+                  "network_code_failed", "confirm_again", "outside_country"]
+    where: Optional[EndedWhere] = None       # signed in elsewhere: when, which browser, which network
+
+
+class ProfileOut(BaseModel):
+    """The signed-in account, and the 8-hour end of its sign-in."""
+    role: str
+    tenant_id: Optional[str] = None
+    email: str
+    department_scope: Optional[str] = None
+    signed_in_until: datetime
+
+
+class SessionOut(ProfileOut):
+    """Who is signed in and until when; `now` is the server's clock."""
+    idle_until: datetime
+    now: datetime
+
+
+_REPORTED_AT = ("When the account last said \"This wasn't me\" (Phase 7a, N129) - null: never, in the "
+                "90 days of sign-in records kept. The portal sets aside the networks of its admin "
+                "sign-ins made before it.")
+_PORTAL_NOW = "This server's clock - the portal reads reported_at by it (two servers' clocks may differ)."
+
+
+class VerifyOut(ProfileOut):
+    """The portal admin's sign-in: the token is for the portal SERVER to keep."""
+    user_id: str
+    session_token: str
+    device: Optional[str] = Field(None, description=(
+        "The device cookie for the portal to set in the admin's browser (Phase 7a) - null when the "
+        "portal forwarded no X-Portal-Client-Device header."))
+    reported_at: Optional[datetime] = Field(None, description=_REPORTED_AT)
+    now: datetime = Field(description=_PORTAL_NOW)
+
+
+class PortalAllowance(BaseModel):
+    """One of the admin's active allowances (Phase 7b, N191): `scope`
+    "listed" (`countries`) or "any"; `until` - its end (UTC)."""
+    scope: Literal["listed", "any"]
+    countries: Optional[list[str]] = None
+    until: datetime
+
+
+_ALLOWED = ("The admin's active allowances - \"Allow until\" (Phase 7b, N191, N342), newest first; empty: "
+            "none. The portal lets its admin's running session through Block on a network outside the "
+            "trusted countries when one of them covers it: `any`, or a `listed` one holding every country "
+            "that is outside (N212).")
+
+
+class PortalSessionOut(ProfileOut):
+    user_id: str
+    idle_until: datetime
+    reported_at: Optional[datetime] = Field(None, description=_REPORTED_AT)
+    now: datetime = Field(description=_PORTAL_NOW)
+    allowed: list[PortalAllowance] = Field(default=[], description=_ALLOWED)
+
+
+# --- the sign-in's two steps (Phase 6b; decision "2FA") -------------------------
+class SignInStep(BaseModel):
+    """The password was right - nobody is signed in yet. What this sign-in
+    still needs (the authenticator's code, or setting two-step sign-in up),
+    and until when it can be finished."""
+    next: Literal["code", "set_up"]
+    expires_at: datetime
+    email: str
+
+
+class CodeIn(BaseModel):
+    """The authenticator app's code (six digits) - or, at the sign-in's code
+    step, one of the account's recovery codes."""
+    code: str = Field(min_length=1, max_length=64)
+
+
+class SignedInOut(ProfileOut):
+    """Signed in. `recovery_codes_left` only when a recovery code was used."""
+    recovery_codes_left: Optional[int] = None
+
+
+class TwoStepSecret(BaseModel):
+    """What the person adds to their authenticator app: the QR code (rows of
+    modules, "1" dark, without the quiet zone - the page draws it) or the
+    same secret to type, in groups of four."""
+    secret: str
+    uri: str
+    qr: list[str]
+
+
+class NewAppKey(TwoStepSecret):
+    """The key of the new authenticator app (replacing one): it waits for this
+    session until `until` - then it is gone, and so it is after a few wrong
+    codes."""
+    until: datetime
+
+
+class CancelledOut(BaseModel):
+    status: Literal["cancelled"]
+
+
+class PortalStepUpIn(CodeIn):
+    """What the portal asks before its administrator changes an employee's
+    two-step sign-in (Phase 6c) or the portal's PhishAwareness connection
+    (P10), or before the admin's portal session goes on from a network it
+    had not used (Phase 7a, N19), or before the admin allows an employee to
+    sign in from any country - "allow_any" (Phase 7b, N213, N343): the
+    admin's own code, what it is for, and whose account it concerns - as the
+    portal names it, for the record."""
+    at: Literal["reset_two_step", "connection", "network", "allow_any"]
+    employee: str | None = Field(default=None, max_length=200)
+
+
+class PortalLogoutIn(BaseModel):
+    """Why the portal ended its administrator's session (Phase 7a - the
+    portal checks its admins' browsers and networks): it saw the session used
+    from another browser (N6 (i)), or the admin's code was wrong too often on
+    a network the session had not used (N19) - that browser and network, as
+    the portal names them (a browser family, a /24 or /48)."""
+    why: Literal["different_browser", "network_code_failed"]
+    browser: str | None = Field(default=None, max_length=60)
+    network: str | None = Field(default=None, max_length=50)
+
+
+class PortalOutsideIn(BaseModel):
+    """What the portal saw (Phase 7b, N193): its administrator's running
+    session was used from a network outside the organisation's trusted
+    countries - the portal checks its admins' requests itself, by its own
+    country data, and this server sees only the portal server. The network
+    and browser as the portal names them (a /24 or /48, a browser family);
+    where the network is: `country` - the registries' files, a two-letter
+    code or "unknown"; `second` - the lookup service, when it placed it - any
+    two upper-case letters, of the names table or not (N424)."""
+    network: str = Field(max_length=50)
+    browser: str | None = Field(default=None, max_length=60)
+    country: str = Field(max_length=7)
+    second: str | None = Field(default=None, max_length=2)
+
+    @model_validator(mode="after")
+    def _where(self) -> "PortalOutsideIn":
+        import ipaddress
+
+        from app.countries import UNKNOWN, is_code
+        try:
+            net = ipaddress.ip_network(self.network)
+        except ValueError:
+            raise ValueError("network: a network as the portal names it (a /24 or a /48)") from None
+        if str(net) != self.network or net.prefixlen != (24 if net.version == 4 else 48):
+            raise ValueError("network: a network as the portal names it (a /24 or a /48)")
+        if not is_code(self.country) and self.country != UNKNOWN:
+            raise ValueError('country: a two-letter code, or "unknown"')
+        if self.second is not None and not is_code(self.second):
+            raise ValueError("second: a two-letter code")
+        return self
+
+
+class PortalAllowedIn(BaseModel):
+    """What the portal tells (Phase 7b, N213, N374): its administrator - this
+    session's account - allowed an employee to sign in to the portal from
+    MORE countries than the stopped sign-in came from ("any", or a "listed"
+    one with a country the entry did not have), so the organisation's other
+    administrators hear of it here: the portal does not know their addresses
+    (N83). The portal's words, closed: `organisation` - the one the portal
+    serves (an organisation administrator's own); `employee` - their address;
+    `scope` and its `countries` (1 to 30 codes, listed only - of the names
+    table, or of `stopped_from`); `until` - the organisation's last day of it;
+    `stopped_from` - the countries the sign-in was stopped from (one or two:
+    codes, of the names table or not, or "unknown" - N424)."""
+    organisation: str = Field(min_length=1, max_length=36)
+    employee: str = Field(max_length=200)
+    scope: Literal["listed", "any"]
+    countries: Optional[list[str]] = Field(default=None, max_length=30)
+    until: date
+    stopped_from: list[str] = Field(min_length=1, max_length=2)
+
+    @model_validator(mode="after")
+    def _closed(self) -> "PortalAllowedIn":
+        from app.countries import NAMES, UNKNOWN, is_code
+        from app.db.maintenance import normalise_email
+        from app.mail.mailer import InvalidMail, check_address
+        try:
+            self.employee = check_address(normalise_email(self.employee))
+        except InvalidMail:
+            raise ValueError("employee: one plain email address") from None
+        stopped = self.stopped_from
+        if len(set(stopped)) != len(stopped) or any(not is_code(c) and c != UNKNOWN for c in stopped):
+            raise ValueError('stopped_from: one or two country codes, or "unknown", each once')
+        if self.scope == "any":
+            if self.countries is not None:
+                raise ValueError('countries go with the scope "listed" only')
+            return self
+        codes, own = self.countries or [], {c for c in stopped if is_code(c)}    # the entry's own: N424
+        if not codes or len(set(codes)) != len(codes) or any(c not in NAMES and c not in own for c in codes):
+            raise ValueError("countries: 1 to 30 country codes, each once")
+        if set(codes) <= set(stopped):
+            raise ValueError("not wider than the countries the sign-in was stopped from")
+        return self
+
+
+class StepUpOut(BaseModel):
+    """The code was the administrator's own, now - and it is used up."""
+    status: Literal["ok"]
+
+
+class PortalAllowedOut(BaseModel):
+    """`ok`: the organisation's other administrators were emailed (or there
+    is none to tell). `throttled`: they were told of this same widening -
+    the same giver, employee, countries (none: all countries) and last day
+    - within the hour, so it is not told again (Phase 7b, FX1, N422).
+    Either way the portal may keep the allowance: its administrators heard
+    of it."""
+    status: Literal["ok", "throttled"]
+
+
+class TwoStepSetUp(ProfileOut):
+    """Two-step sign-in is set up and the person is signed in. The recovery
+    codes are shown this once - the server keeps only their hashes."""
+    recovery_codes: list[str]
+
+
+class StepRefusedOut(BaseModel):
+    """A refusal of the sign-in's second step (api/security.py StepRefused):
+    the sentence to show and what it is - `start_again`: this sign-in is
+    over, the password comes first again."""
+    detail: str
+    code: Literal["start_again", "wrong_code", "locked", "no_secret", "set_up_first", "not_for_the_portal",
+                  "not_this_sign_in", "wrong_step", "needs_approval"]
+    tries_left: Optional[int] = None         # wrong_code: tries this sign-in (or new app's key) still has
+    until: Optional[datetime] = None         # locked: when codes are checked again
+    why: Optional[Literal["role", "other_organisation"]] = None    # not_for_the_portal: what rules it out
+
+
+class TwoStepState(BaseModel):
+    """The signed-in person's own two-step sign-in."""
+    recovery_codes_left: int
+
+
+class RecoveryCodesOut(BaseModel):
+    """Ten new recovery codes, shown this once."""
+    recovery_codes: list[str]
+
+
+class TwoStepReset(BaseModel):
+    """The account whose two-step sign-in was reset."""
+    reset: str
+
+
 class PasswordRules(BaseModel):
     password: list[str]
 
@@ -559,7 +973,11 @@ class PasswordProblems(BaseModel):
 _REFUSALS = {
     400: "The request cannot be done as asked - the message says why (for a link: one "
          "message whatever the reason).",
-    401: "Not signed in, or the account can no longer sign in.",
+    401: "Not signed in, or the account can no longer sign in (why, in `code`). Two codes are no end - "
+         "the session waits: `confirm_again`, the owner's code for a network it has not used; "
+         "`outside_country`, a network outside the organisation's trusted countries under Block - an "
+         "administrator must allow it (the request did nothing; the session goes on from a trusted "
+         "network).",
     403: "Not allowed - the message says why (for setup: the code is not right).",
     404: "Not found, or not open (setup is closed; an id that does not exist).",
     409: "Conflict - the message says what (an address or name already taken, an account "
@@ -574,5 +992,289 @@ _REFUSALS = {
 
 
 def refusals(*codes: int) -> dict:
-    """A route's `responses=`: each refusal code with its ErrorOut body."""
-    return {code: {"model": ErrorOut, "description": _REFUSALS[code]} for code in codes}
+    """A route's `responses=`: each refusal code with its body - ErrorOut, or
+    SessionEndedOut for the 401 of a route that needs a session."""
+    return {code: {"model": SessionEndedOut if code == 401 else ErrorOut,
+                   "description": _REFUSALS[code]} for code in codes}
+
+
+# a 401 from /auth/login or /auth/verify: no session yet - the same sentence for every account
+SIGN_IN_REFUSALS = {
+    401: {"model": ErrorOut, "description": "Incorrect email or password - the same answer "
+                                            "for every account that cannot sign in."},
+    429: {"model": ErrorOut, "description": _REFUSALS[429]},
+    503: {"model": ErrorOut, "description": _REFUSALS[503]},
+}
+
+# a refusal that may come without `code` (review P6): the rate limiter's 429
+# ({"detail"} only), a 403 for a missing CSRF value or role - or a step's refusal
+ErrorOrStepRefused = Union[ErrorOut, StepRefusedOut]
+
+# the sign-in's second step (the code, setting two-step sign-in up)
+STEP_REFUSALS = {
+    401: {"model": StepRefusedOut,
+          "description": "The code is not right (`wrong_code`, with the tries this sign-in has "
+                         "left), or this sign-in is over (`start_again`)."},
+    403: {"model": StepRefusedOut,
+          "description": "The request does not carry the CSRF value of the sign-in this browser is in "
+                         "the middle of (`not_this_sign_in`) - nothing was checked, counted or ended. "
+                         "Or the code was right but the sign-in came from outside the organisation's "
+                         "trusted countries under Block (`needs_approval`): it has ended, the code is "
+                         "used, the administrators were told."},
+    409: {"model": StepRefusedOut,
+          "description": "No secret is waiting for this sign-in (`no_secret`) - ask for it first; or "
+                         "the sign-in is at the other step (`wrong_step`) - it goes on there."},
+    429: {"model": ErrorOrStepRefused,
+          "description": "Too many attempts from this address (`detail` only) - or too many wrong "
+                         "codes for this account (`locked`, with `until`)."},
+    503: {"model": ErrorOut, "description": _REFUSALS[503]},
+}
+
+# a signed-in person changing their own two-step sign-in, behind a code (a step-up)
+# --- a person's own Security page (Phase 7a, N17; api/routes_security.py) ------------------
+SignInApp = Literal["console", "portal_admin"]
+
+
+class SecuritySession(BaseModel):
+    """A running sign-in of the person - `this_one`: the one asking."""
+    id: str
+    app: SignInApp
+    this_one: bool
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    signed_in_at: datetime
+    last_seen_at: datetime
+
+
+class SecurityUnfinished(BaseModel):
+    """A sign-in that got the password and waits for the code (or the set-up)."""
+    id: str
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    started_at: datetime
+
+
+class SecurityDevice(BaseModel):
+    """A browser a sign-in of the person completed from (its first browser,
+    its latest network)."""
+    id: str
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class SecuritySignIn(BaseModel):
+    """A completed sign-in - `ended`: why it no longer works (None: it does)."""
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    at: datetime
+    ended: Optional[str] = None
+
+
+class Place(BaseModel):
+    """A country as the lists say it (Phase 7b, N195): `code` - two letters,
+    or "private" / "unknown" - and `name`: "France (FR)", "a private
+    network", "an unknown country"."""
+    code: str
+    name: str
+
+
+class EventCountry(BaseModel):
+    """Where an event's network is (Phase 7b, N339). `outside_country` and
+    `blocked_country` say it as it was then: `files` - the registries'
+    answer; `lookup` - the lookup service's, when it was asked and placed it
+    (N205); `outside` - the countries that were outside the trusted ones
+    (one or two: what "these countries" allows, N212). Every other kind: the
+    registries' answer for its network now (`files` only)."""
+    files: Optional[Place] = None
+    lookup: Optional[Place] = None
+    outside: list[Place] = []
+
+
+class SecurityEvent(BaseModel):
+    """Something the sign-in watch noticed (accounts/sign_in_watch.py)."""
+    kind: str
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    at: datetime
+    count: int
+    # an `unfinished` sign-in that can still be completed: waiting for its code, not
+    # stopped (G2-F 2) - false for every other kind
+    waiting: bool = False
+    # where its network is (Phase 7b) - None: no network, or no country data
+    country: Optional[EventCountry] = None
+
+
+class SecurityWrongPasswords(BaseModel):
+    """The wrong passwords typed for the account in one minute (Q5): how many,
+    and the first one's browser and network."""
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    at: datetime
+    count: int
+
+
+class SecurityPage(BaseModel):
+    """What signed in to the account, from where - the last 90 days, newest
+    100 of each list."""
+    sessions: list[SecuritySession]
+    unfinished: list[SecurityUnfinished]
+    devices: list[SecurityDevice]
+    sign_ins: list[SecuritySignIn]
+    events: list[SecurityEvent]
+    wrong_passwords: list[SecurityWrongPasswords]
+
+
+class SecurityDone(BaseModel):
+    """It was done: a sign-in ended, a device forgotten, "This wasn't me"."""
+    status: Literal["ended", "forgotten", "reported"]
+
+
+class WasntMeDone(SecurityDone):
+    """"This wasn't me" was done - and whether its reset link went (FX27, N128)."""
+    link: Literal["sent", "not_sent"]
+
+
+# --- the administrators' "To review" list (Phase 7a, N20; api/routes_review.py) ----------
+class AllowanceOut(BaseModel):
+    """An allowance: `scope` "listed" (these or chosen countries: `countries`)
+    or "any"; `until` - its end (UTC); who gave it."""
+    id: str
+    scope: Literal["listed", "any"]
+    countries: Optional[list[str]] = None
+    until: datetime
+    granted_by: str
+
+
+class ReviewEntry(BaseModel):
+    """Something the sign-in watch noticed about an account the administrator
+    looks after - `high`: one of the high-risk kinds. `country`: where its
+    network is (Phase 7b; None - no network, or no country data).
+    `allowances`: the active ones given on this entry ("Allow until", Phase
+    7b - each with its Remove: POST /api/v1/review/allowances/{id}/remove)."""
+    id: str
+    account: str
+    role: str
+    organisation: Optional[str] = None
+    kind: str
+    high: bool
+    app: SignInApp
+    browser: Optional[str] = None
+    network: Optional[str] = None
+    at: datetime
+    count: int
+    reviewed_at: Optional[datetime] = None
+    reviewed_by: Optional[str] = None
+    note: Optional[str] = None
+    country: Optional[EventCountry] = None
+    allowances: list[AllowanceOut] = []
+
+
+class ReviewList(BaseModel):
+    """The entries, newest 100: `open` / `reviewed` - the last 90 days';
+    `allowed` - those an allowance is active on, reviewed or not and whatever
+    their age."""
+    entries: list[ReviewEntry]
+
+
+class ReviewIn(BaseModel):
+    """What the administrator found, if they say (optional)."""
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class ReviewDone(BaseModel):
+    """The entry is off the list."""
+    status: Literal["reviewed"]
+
+
+class AllowIn(BaseModel):
+    """"Allow until" on a blocked entry (Phase 7b, N191, N212, N213): `scope`
+    "these" - the countries that were outside at the entry -, "chosen" - the
+    `countries`, 1 to 30 codes of the names table or of the entry's own (N424:
+    the route checks that) - or "any" - with `code`,
+    YOUR authenticator's code now (a wrong one counts on your account);
+    `until`: a date of the organisation's own days, from today to 30 days on
+    (allowed to its end); `note`: what you found, as when you mark it
+    reviewed."""
+    scope: Literal["these", "chosen", "any"]
+    countries: Optional[list[str]] = Field(default=None, max_length=30)
+    until: date
+    note: Optional[str] = Field(default=None, max_length=500)
+    code: Optional[str] = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def _the_list(self) -> "AllowIn":
+        if self.scope != "chosen":
+            if self.countries is not None:
+                raise ValueError('countries go with the scope "chosen" only')
+            return self
+        from app.countries import is_code
+        if not self.countries:
+            raise ValueError("choose 1 to 30 countries")
+        unknown = [c for c in self.countries if not is_code(c)]
+        if unknown:
+            raise ValueError(f"not a country code: {', '.join(c[:8] for c in unknown[:5])}")
+        if len(set(self.countries)) != len(self.countries):
+            raise ValueError("a country is listed twice")
+        return self
+
+
+class AllowDone(BaseModel):
+    """The allowance is given; the entry is reviewed (if it was not)."""
+    status: Literal["allowed"]
+    allowance: AllowanceOut
+
+
+class AllowanceRemoved(BaseModel):
+    """The allowance is removed: from the next sign-in or request it lets
+    nothing through; its owner is told."""
+    status: Literal["removed"]
+
+
+SECURITY_END_REFUSALS = {
+    **refusals(401, 404, 503),
+    409: {"model": ErrorOut, "description": "That is the sign-in asking - it ends by signing out."},
+}
+
+
+# POST /auth/session/confirm (Phase 7a, N19): the code for a network the sign-in has not used
+NETWORK_CONFIRM_REFUSALS = {
+    401: {"model": SessionEndedOut,
+          "description": "No usable session (why, in `code`) - or this wrong code was the 5th from "
+                         "this network, and the sign-in has ended (`network_code_failed`). "
+                         "`outside_country` is no end: this network is outside the organisation's "
+                         "trusted countries under Block - an administrator must allow it; no code was "
+                         "looked at."},
+    403: {"model": ErrorOrStepRefused,
+          "description": "The code is not right (`wrong_code`) - this network stays paused; the 5th "
+                         "wrong code from it ends the sign-in. (A 403 without `code`: the request "
+                         "does not carry the session's CSRF value.)"},
+    409: {"model": StepRefusedOut,
+          "description": "Two-step sign-in is not set up for this account (`set_up_first`) - "
+                         "sign in again."},
+    429: {"model": StepRefusedOut,
+          "description": "Too many wrong codes for this account (`locked`, with `until`)."},
+    503: {"model": ErrorOut, "description": _REFUSALS[503]},
+}
+
+STEP_UP_REFUSALS = {
+    **refusals(401),
+    403: {"model": ErrorOrStepRefused,
+          "description": "The code is not right (`wrong_code`) - nothing changed, and you stay "
+                         "signed in. When confirming a new app: with the tries its key has left "
+                         "(`tries_left`; 0 - the key is gone, start again). (A 403 without `code`: "
+                         "the request does not carry the session's CSRF value.)"},
+    409: {"model": StepRefusedOut,
+          "description": "No new authenticator is waiting to be confirmed (`no_secret`) - none was "
+                         "begun, its time is up, or it was given up or begun again."},
+    429: {"model": ErrorOrStepRefused,
+          "description": "Too many attempts from this address (`detail` only) - or too many wrong "
+                         "codes for this account (`locked`, with `until`)."},
+    503: {"model": ErrorOut, "description": _REFUSALS[503]},
+}

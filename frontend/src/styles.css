@@ -84,6 +84,12 @@ a { color: var(--brand); }
   background: linear-gradient(var(--ink-800), var(--ink-900));
   position: sticky; top: 0; z-index: 20;
 }
+/* A small window (400 % zoom: about 320 x 225 CSS px): the wrapped top bar is
+   200 px or more - it scrolls away with the page instead of covering it
+   (WCAG 1.4.10, review A4 / FX23). After the rule above: it must win. */
+@media (max-width: 680px) {
+  .topbar { position: static; }
+}
 .brandmark { display: flex; align-items: center; gap: 11px; }
 .brandmark .glyph {
   width: 28px; height: 28px; border-radius: 7px;
@@ -94,7 +100,7 @@ a { color: var(--brand); }
 .brandmark .title { font-weight: 650; letter-spacing: -0.01em; font-size: 15px; }
 .brandmark .subtitle { font-size: 11px; color: var(--text-faint); letter-spacing: 0.04em; text-transform: uppercase; }
 
-.tabs { display: flex; gap: 4px; margin-left: 12px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-left: 12px; }
 .tab {
   background: transparent; border: 0; color: var(--text-dim);
   padding: 8px 14px; border-radius: var(--radius-sm); font-size: 13.5px; font-weight: 550;
@@ -108,6 +114,8 @@ a { color: var(--brand); }
 .who { text-align: right; line-height: 1.25; }
 .who .email { font-size: 13px; }
 .who .role { font-size: 11px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.06em; }
+.who .until { font-size: 11px; color: var(--text-faint); }
+.who .until.soon { color: var(--moderate); }
 .ghost-btn {
   background: var(--ink-700); color: var(--text-dim); border: 1px solid var(--line);
   padding: 8px 12px; border-radius: var(--radius-sm); font-size: 12.5px;
@@ -223,6 +231,17 @@ a { color: var(--brand); }
 .funnel .seg { padding: 3px 7px; border-radius: 4px; background: var(--ink-700); color: var(--text-dim); }
 .funnel .arrow { color: var(--text-faint); }
 
+/* ---------------- "Still there?" dialog (above everything, the drawer too) ---------------- */
+.modal-scrim {
+  position: fixed; inset: 0; z-index: 60; background: rgba(6, 9, 14, 0.72);
+  display: flex; padding: 16px; overflow-y: auto;   /* scrolls at 400 % zoom (1.4.10, FX14) */
+}
+.modal { width: min(440px, 100%); margin: auto; box-shadow: var(--shadow); }   /* centred, top never cut */
+/* an email address has no break point: at 320 px it would overflow (1.4.10, review FX12) */
+.modal h2 { margin: 0 0 8px; font-size: 18px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.modal p { margin: 0 0 10px; line-height: 1.5; font-size: 13.5px; overflow-wrap: anywhere; }
+.modal .banner { margin: 0 0 10px; }
+
 /* ---------------- drill-down drawer ---------------- */
 .drawer-scrim { position: fixed; inset: 0; background: rgba(6, 9, 14, 0.6); z-index: 40; }
 .drawer {
@@ -278,7 +297,7 @@ a { color: var(--brand); }
 .login-title { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
 /* headings and message boxes take the focus by script only (screen changes): no ring */
 [tabindex="-1"]:focus { outline: none; }
-.login-sub { color: var(--text-dim); font-size: 13.5px; margin-top: 4px; margin-bottom: 20px; line-height: 1.5; }
+.login-sub { color: var(--text-dim); font-size: 13.5px; margin-top: 4px; margin-bottom: 20px; line-height: 1.5; overflow-wrap: anywhere; }
 .field { margin-bottom: 13px; }
 .field label { display: block; font-size: 11.5px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
 .field input { width: 100%; }
@@ -300,6 +319,62 @@ button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 
 .err { color: var(--critical-text); font-size: 12.5px; margin-top: 10px; min-height: 16px; }
 .note { color: var(--text-faint); font-size: 11.5px; margin-top: 14px; line-height: 1.5; }
+
+/* ---------------- two-step sign-in (Phase 6b) ---------------- */
+.auth-links { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.field-hint { color: var(--text-faint); font-size: 11.5px; margin-top: 6px; line-height: 1.5; }
+.steps { margin: 0 0 16px; padding-left: 20px; font-size: 13px; line-height: 1.55; color: var(--text-dim); }
+.steps li { margin-bottom: 10px; }
+.twostep-key { margin-top: 10px; }
+.twostep-key .note { margin-top: 10px; }
+/* the QR code keeps its own colours - dark on light, whatever the theme: a reader needs them */
+.qr { display: block; width: 208px; max-width: 100%; height: auto; border-radius: 6px; }
+.key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.key {
+  font-family: var(--mono); font-size: 13px; color: var(--text); background: var(--ink-900);
+  border: 1px solid var(--line-soft); border-radius: var(--radius-sm); padding: 6px 9px;
+  overflow-wrap: anywhere; user-select: all;
+}
+.said { color: var(--text-dim); font-size: 12px; min-height: 18px; margin-top: 6px; }
+.recovery-codes p { margin: 0 0 12px; font-size: 13px; line-height: 1.55; color: var(--text-dim); }
+.codes {
+  list-style: none; margin: 0; padding: 12px 14px; display: grid; gap: 6px 14px;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  background: var(--ink-900); border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
+}
+.codes code { font-family: var(--mono); font-size: 13px; color: var(--text); }
+.recovery-codes .primary-btn { margin-top: 12px; }
+/* the Account view: a person's own two-step sign-in, and the forms that ask for a code first */
+.ghost-btn.active { color: var(--text); border-color: var(--brand-dim); }
+.two-step { max-width: 560px; }
+.two-step p { margin: 0 0 12px; font-size: 13px; line-height: 1.55; color: var(--text-dim); }
+.two-step h3, .code-form h3 { margin: 4px 0 8px; font-size: 15px; letter-spacing: -0.01em; }
+.code-form { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.code-form .field { max-width: 320px; }
+.code-form .banner { margin: 0 0 10px; }
+.main > .banner { margin: 0 0 16px; }
+/* the Account view's Security panel (Phase 7a): lists whose rows wrap at 320 px */
+.sec-panel { margin-top: 16px; }
+.security > p { margin: 0 0 12px; font-size: 13px; line-height: 1.55; color: var(--text-dim); }
+.sec-report {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 8px; padding: 12px 14px;
+  background: var(--ink-750); border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
+}
+.sec-report p { margin: 0; flex: 1 1 220px; font-size: 13px; line-height: 1.5; color: var(--text-dim); }
+.security h3 { margin: 22px 0 6px; font-size: 13.5px; letter-spacing: -0.01em; }
+.sec-hint { margin: 0 0 6px; font-size: 12px; line-height: 1.5; color: var(--text-faint); }
+.sec-empty { margin: 0; font-size: 12.5px; color: var(--text-faint); }
+.sec-list { list-style: none; margin: 0; padding: 0; }
+.sec-item {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px;
+  padding: 9px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px;
+}
+.sec-what { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.sec-what strong { display: block; font-weight: 550; }
+.sec-what > span { display: block; font-size: 12px; }
+.sec-what .tag { margin-left: 4px; vertical-align: 1px; }
+.tag.high-risk { color: var(--critical-text); border-color: color-mix(in srgb, var(--critical) 45%, transparent); }
+.field textarea { width: 100%; resize: vertical; }
 .center-msg { text-align: center; color: var(--text-dim); padding: 60px 0; }
 .spinner { width: 18px; height: 18px; border: 2px solid var(--line); border-top-color: var(--brand);
   border-radius: 50%; display: inline-block; vertical-align: -3px; margin-right: 8px; }
@@ -322,10 +397,11 @@ button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .form-field label { font-size: 11px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.05em; }
 .form-field input, .form-field select { width: 100%; background: var(--ink-700); color: var(--text);
   border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; font-size: 13px; font-family: inherit; }
-.form-actions { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
+.form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
 
 .btn { border-radius: var(--radius-sm); padding: 8px 14px; font-size: 13px; font-weight: 550; border: 1px solid var(--line); background: var(--ink-700); color: var(--text-dim); }
 .btn:hover { color: var(--text); border-color: var(--brand-dim); }
+.btn:disabled { opacity: 0.6; cursor: not-allowed; }   /* the danger button too (review FX12) */
 .btn-primary { background: var(--brand); color: #0a0e15; border: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.14); }
 .btn-primary:hover { filter: brightness(1.06); color: #0a0e15; }
 .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
@@ -399,6 +475,13 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 .int-status.ok { color: var(--low, #3fb950); }
 .int-status.off { color: var(--text-faint); }
 .int-reveal { margin-top: 6px; display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.int-reveal .input.mono { font-family: var(--mono); font-size: 12px; flex: 1; min-width: 0; }
+.scope-list { border: 0; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
+.scope-list legend { font-size: 12px; color: var(--text-dim); margin-bottom: 6px; padding: 0; }
+.scope-item { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; font-size: 13px; }
+.scope-item .faint { grid-column: 2; font-size: 11.5px; }
+.token-once { display: grid; gap: 6px; font-size: 12px; }
+.field-err { color: var(--critical-text); font-size: 11.5px; }
 .int-reveal code { background: var(--ink-700); padding: 3px 6px; border-radius: 4px; color: var(--accent, #7b8bff); font-family: ui-monospace, monospace; }
 .int-snippet { margin-top: 12px; }
 .int-snippet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
@@ -463,6 +546,20 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 .set-alpha label { font-size: 13px; color: var(--text-dim); display: block; margin-bottom: 6px; }
 .set-alpha input[type="range"] { width: 100%; accent-color: var(--brand); }
 .set-alpha-scale { display: flex; justify-content: space-between; font-size: 11px; margin-top: 3px; }
+.set-mode span { display: block; }
+
+/* ---------------- sign-in countries (Phase 7b) ---------------- */
+/* a group of choices in a form: no frame; its boxes read as options, not as a field's label */
+fieldset.field { border: 0; padding: 0; margin: 0 0 13px; min-width: 0; }
+fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 11.5px; color: var(--text-faint);
+  text-transform: uppercase; letter-spacing: 0.06em; }
+.field label.check { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; font-size: 13px;
+  color: var(--text-dim); text-transform: none; letter-spacing: normal; overflow-wrap: anywhere; }
+.field label.check input { width: auto; flex: none; }
+.plain-list { list-style: none; margin: 0 0 8px; padding: 0; }
+.credit { font-size: 11.5px; margin: 8px 0 0; }
+.countries-facts { font-size: 13px; color: var(--text-dim); line-height: 1.5; margin-bottom: 14px; overflow-wrap: anywhere; }
+.countries-facts p { margin: 0 0 6px; }
 
 
 /* GoPhish sync panel */

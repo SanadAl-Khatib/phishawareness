@@ -7,6 +7,7 @@ import pytest
 
 import app.db as dbm
 from app import models as m
+from app import security
 from app.accounts import links, signup
 from app.config import settings
 from app.mail import mailer, outbox
@@ -15,6 +16,9 @@ from app.tests.accounts import make_employee, sign_in
 FORGOT = "/api/portal/auth/forgot"
 PORTAL = "https://portal.example.test"
 NEW = "Lantern-Orchid-Quarry-58"
+# N120: how a reset email closes for an account whose password is set aside ("This wasn't me")
+SET_ASIDE = "Your old password no longer works. Use the link above to choose a new one."
+STAYS = "If you did not ask for this, ignore this email: your password stays as it is."
 
 
 @pytest.fixture(autouse=True)
@@ -69,6 +73,22 @@ def test_an_account_gets_a_reset_link_that_sets_a_new_password(client, fake_pa):
     r = client.post("/api/portal/account/link/complete",
                     json={"token": _token(mail), "password": NEW})
     assert r.status_code == 200 and sign_in(client, "ann@acme.test", NEW)
+
+
+def test_an_account_set_aside_is_told_its_old_password_no_longer_works(client, fake_pa):
+    """N120 (the 7a browser check's D1): after "This wasn't me" the password opens nothing
+    (security.RESET_BY_OWNER) - its reset email must not say the password stays as it is;
+    another account's email stays as it was."""
+    ann = make_employee(fake_pa, "ann@acme.test")
+    make_employee(fake_pa, "bob@acme.test")
+    _set(ann, password_hash=security.RESET_BY_OWNER)
+    assert _forgot(client, "ann@acme.test").status_code == 202
+    assert _forgot(client, "bob@acme.test").status_code == 202
+    bodies = {mail["to"]: mail["body"] for mail in _mail()}
+    assert SET_ASIDE in bodies["ann@acme.test"] and "ignore this email" not in bodies["ann@acme.test"]
+    assert STAYS in bodies["bob@acme.test"] and SET_ASIDE not in bodies["bob@acme.test"]
+    asked = "Hello,\n\nSomeone asked to reset the password of your Awareness Portal account.\n\n"   # G2-F 4
+    assert bodies["ann@acme.test"].startswith(asked) and bodies["bob@acme.test"].startswith(asked)
 
 
 def test_every_address_gets_the_same_answer(client, fake_pa):

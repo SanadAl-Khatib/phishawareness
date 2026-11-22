@@ -339,7 +339,8 @@ def test_the_account_routes_document_their_refusals(method, path):
     assert not missing, missing
     for code in DOCUMENTED[(method, path)] - {422}:
         schema = responses[str(code)]["content"]["application/json"]["schema"]
-        assert schema == {"$ref": "#/components/schemas/ErrorOut"}, (code, schema)
+        body = "SessionEndedOut" if code == 401 else "ErrorOut"     # a 401 says why (review FX21)
+        assert schema == {"$ref": f"#/components/schemas/{body}"}, (code, schema)
 
 
 def test_the_password_answer_is_described_as_it_is_sent():

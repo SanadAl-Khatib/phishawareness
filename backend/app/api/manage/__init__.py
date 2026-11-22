@@ -24,6 +24,8 @@ Layout (one router, mounted at /api/v1/tenants/{tenant_id}/manage):
   scoring_settings.py the tenant's scoring model override
   gophish.py          GoPhish connection, sync and campaign lifecycle
   directory.py        Entra ID / LDAP roster import
+  service_tokens.py   the organisation's scripts' tokens (Phase 6a-1)
+  sign_in_countries.py the organisation's trusted countries (Phase 7b)
   common.py           role gates, audit helper, tenant checks
 """
 
@@ -36,12 +38,15 @@ from app.api.manage import (
     integration,
     roster,
     scoring_settings,
+    service_tokens,
+    sign_in_countries,
     users,
 )
 from app.api.manage.gophish import check_gophish_link
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/manage", tags=["manage"])
-for _module in (campaigns, roster, users, integration, scoring_settings, gophish, directory):
+for _module in (campaigns, roster, users, integration, scoring_settings, gophish, directory,
+                service_tokens, sign_in_countries):
     router.include_router(_module.router)
 
 __all__ = ["router", "check_gophish_link"]

@@ -15,6 +15,7 @@ audit-logged) - by the Alembic migration, and at startup for databases
 created without Alembic.
 """
 import io
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -219,11 +220,15 @@ def _assert_merged_into_oldest(eng, ids):
                                  "WHERE tenant_id = :t"), {"t": ids["tenant"]}).scalars().all()
         assert targets == [ids["oldest"]]
         assert s.query(m.EmployeeScoreRow).filter_by(employee_id=ids["newer"]).count() == 0
-        merged = s.query(m.AuditLog).filter_by(
-            tenant_id=ids["tenant"], action="merge_duplicate_employee").all()
+        # read as stored: the startup-without-Alembic database keeps its old
+        # audit_log (create_all adds no column), today's AuditLog model has more
+        merged = s.execute(text("SELECT detail FROM audit_log WHERE tenant_id = :t AND "
+                                "action = 'merge_duplicate_employee'"),
+                           {"t": ids["tenant"]}).scalars().all()
         assert len(merged) == 1
-        assert merged[0].detail["kept"] == ids["oldest"]
-        assert merged[0].detail["removed"] == [ids["newer"]]
+        detail = json.loads(merged[0]) if isinstance(merged[0], str) else merged[0]
+        assert detail["kept"] == ids["oldest"]
+        assert detail["removed"] == [ids["newer"]]
     # and the database now refuses a new duplicate
     with Session(eng) as s:
         s.add(m.Employee(tenant_id=ids["tenant"], full_name="Kim Again",

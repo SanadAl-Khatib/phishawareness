@@ -6,12 +6,24 @@ through its non-skippable dwell + exam.
 import os
 from datetime import datetime, timedelta, timezone
 
+# A developer's portal/.env (generated keys, a real database) never reaches
+# a test - nor any subprocess a test starts (test_env_file.py).
+os.environ["PORTAL_USE_DOTENV"] = "0"
 os.environ["PORTAL_DATABASE_URL"] = "sqlite://"
-# tokens signed with a 32+ byte key, as RFC 7518 recommends for HS256 (the
-# development default is shorter and PyJWT warns on every token)
+# a 32+ character key (it keys the stored session-token hashes and the CSRF
+# values), as outside development is required - the development default is shorter
 os.environ.setdefault("PORTAL_SECRET_KEY", "test-only-portal-jwt-key-0123456789abcdef")
 # tests never call Have I Been Pwned; the tests of that check fake its opener
 os.environ["PORTAL_PASSWORD_BREACH_CHECK"] = "local"
+# the upkeep job's thread never runs on its own in a test: tests call run_once
+os.environ["PORTAL_UPKEEP"] = "0"
+# nor the registries' file (Phase 7b): test_country_refresh.py fakes its server;
+# the country data lives in a folder of the run's own, empty at the start
+os.environ["PORTAL_COUNTRY_DOWNLOAD"] = "0"
+os.environ["PORTAL_COUNTRY_DATA_DIR"] = __import__("tempfile").mkdtemp(prefix="portal-country-data-")
+# nor a country lookup service (N202): off; test_country_lookup.py fakes its opener
+os.environ["PORTAL_COUNTRY_LOOKUP"] = ""
+os.environ["PORTAL_COUNTRY_LOOKUP_KEY"] = ""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -38,9 +50,47 @@ def _band(h: float) -> str:
 
 
 class FakePA:
-    """In-memory stand-in for the PhishAwareness /portal API."""
+    """In-memory stand-in for the PhishAwareness /portal API - and for its
+    portal admin sign-in (/auth/verify, /auth/portal-session[/logout])."""
     def __init__(self):
         self.emps: dict[str, dict] = {}
+        # the backend's portal admin sessions: token -> what a re-check answers
+        self.sessions: dict[str, dict] = {}
+        self.ended: dict[str, tuple] = {}         # token -> (code, where)
+        self.roles: dict[str, str] = {}           # email -> role (default org_admin)
+        self.tenants: dict[str, str | None] = {}  # email -> tenant (default T1)
+        self.reachable = True
+        self.verified, self.checks, self.logouts, self.forwarded = [], [], [], []
+        self.login_bases, self.told = [], []         # where it was asked / (base, token) told
+        self.codes = []                              # the second step each sign-in carried
+        self.refuse = None                           # an exception the next sign-ins get
+        self.last_token = None
+        self.step_ups = []                           # (token, code, employee) of each step-up asked
+        self.step_up_bases = []                      # the PhishAwareness each one was sent to (review S1)
+        self.step_up_ats = []                        # what each one was for (P10)
+        self.step_up_refusal = None                  # an exception the next step-ups get (6c)
+        self.whys = []                               # (token, why, browser, network) of each sign-out (7a)
+        # the account's latest "This wasn't me", as the sign-in's and the checks' answers carry it
+        # (7a, N129): email -> `reported_at` (an address not here: no such field - an older PhishAwareness)
+        self.reported = {}
+        self.skew = timedelta(0)                     # its clock minus this portal's: the answers' `now`
+        self.told_as = {}                            # a field of those said otherwise (an unreadable one)
+        # what the portal told of its admins' requests from outside the trusted countries (7b, N193):
+        # (token, network, browser, country, second); an exception the next ones get
+        self.outside, self.outside_refusal = [], None
+        # what the portal told of an "Allow until" wider than its entry (7b, N213, N374): each call's
+        # words, the session's token with them; an exception the next ones get
+        self.allowed_told, self.allowed_refusal = [], None
+
+    def _told(self, email) -> dict:
+        """What the answers say of the account's latest "This wasn't me" (N129) - with
+        PhishAwareness's own clock - for an address the test gave a value."""
+        if email not in self.reported:
+            return {}
+        # the portal's clock (a test's `clock` moves it), and PhishAwareness's is `skew` apart
+        from app import sessions
+        now = (sessions._now() + self.skew).isoformat().replace("+00:00", "Z")
+        return {"reported_at": self.reported[email], "now": now, **self.told_as}
 
     def _new(self, email, full_name, department, job_title):
         return {"employee_id": "pa-" + email, "email": email,
@@ -84,10 +134,75 @@ class FakePA:
     def test_connection(self, db):
         return {"ok": True, "employees": len(self.emps)}
 
-    def login_verify(self, base, email, password, verify=True):
-        # an organisation admin: operators may not configure the portal (H6)
-        return {"role": "org_admin", "tenant_id": "T1", "email": email,
-                "access_token": "fake"}
+    def login_verify(self, base, email, password, verify=True, *, client_ip=None,
+                     user_agent=None, service=None, code="", device=None):
+        """The backend's /auth/verify answer (Phase 6a-1): by default an
+        organisation admin of T1 (operators may not configure the portal -
+        H6), with a new portal admin session token each time."""
+        import secrets
+        self.codes.append(code)
+        if self.refuse is not None:
+            raise self.refuse
+        token = "pas_" + secrets.token_urlsafe(32)
+        who = {"user_id": "pa-" + email, "role": self.roles.get(email, "org_admin"),
+               "tenant_id": self.tenants.get(email, "T1"), "email": email,
+               "department_scope": None, "signed_in_until": "2099-01-01T00:00:00Z"}
+        self.sessions[token] = dict(who)
+        self.verified.append((email, client_ip, user_agent))
+        self.login_bases.append(base)
+        # the S5 headers the real call would send (review PY-M3), the device cookie too (7a, N5)
+        self.forwarded.append(pa.forwarded_client(service, client_ip, user_agent, device))
+        self.last_token = token
+        return {**who, "session_token": token, **self._told(email)}
+
+    def end(self, token, code, where=None):
+        """PhishAwareness ends that portal admin session (a reset, ...)."""
+        self.ended[token] = (code, where)
+
+    def portal_session(self, base, token, verify=True):
+        self.checks.append(token)
+        if not self.reachable:
+            raise pa.PAUnavailable("PhishAwareness is unavailable")
+        if token in self.ended or token not in self.sessions:
+            code, where = self.ended.get(token, ("signed_out", None))
+            raise pa.PASessionEnded(code, where)
+        return {**self.sessions[token], **self._told(self.sessions[token]["email"])}
+
+    def portal_step_up(self, base, token, code, employee, verify=True, *, at="reset_two_step"):
+        """The backend's step-up for its admin (6c): "123456" is the admin's
+        code here; any other is wrong."""
+        self.step_ups.append((token, code, employee))
+        self.step_up_bases.append(base)
+        self.step_up_ats.append(at)
+        if self.step_up_refusal is not None:
+            raise self.step_up_refusal
+        if token in self.ended or token not in self.sessions:
+            raise pa.PASessionEnded(self.ended.get(token, ("signed_out", None))[0])
+        if code != "123456":
+            raise pa.PAStepRefused(403, "wrong_code", "That code is not right.")
+
+    def portal_outside(self, base, token, verify=True, *, network, browser, country, second):
+        if self.outside_refusal is not None:
+            raise self.outside_refusal
+        self.outside.append((token, network, browser, country, second))
+
+    def portal_allowed(self, base, token, verify=True, *, organisation, employee, scope, countries, until,
+                       stopped_from):
+        if self.allowed_refusal is not None:
+            raise self.allowed_refusal
+        if token in self.ended or token not in self.sessions:
+            raise pa.PASessionEnded(self.ended.get(token, ("signed_out", None))[0])
+        self.allowed_told.append({"token": token, "organisation": organisation, "employee": employee,
+                                  "scope": scope, "countries": countries, "until": until,
+                                  "stopped_from": stopped_from})
+
+    def portal_logout(self, base, token, verify=True, *, why=None, browser=None, network=None):
+        if not self.reachable:
+            raise pa.PAUnavailable("PhishAwareness is unavailable")
+        self.logouts.append(token)
+        self.told.append((base, token))
+        self.whys.append((token, why, browser, network))
+        self.ended[token] = (why or "signed_out", None)
 
     # test-only mutation
     def set_state(self, email, hrs, band=None, campaigns=None):
@@ -143,6 +258,14 @@ def client():
 
 
 @pytest.fixture(autouse=True)
+def _no_wrong_passwords_waiting():
+    """The wrong passwords an earlier test's sign-ins noted (memory only,
+    Phase 7a Q5) are not this test's."""
+    from app.accounts import wrong_passwords
+    wrong_passwords.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_dns(monkeypatch):
     """No real DNS lookups in tests: every name resolves to one public
     address; a test that needs another answer sets it."""
@@ -153,13 +276,26 @@ def _no_dns(monkeypatch):
                         lambda host: {ipaddress.ip_address("93.184.216.34")})
 
 
+SAYS_OFF = {"mode": "off", "countries": [], "time_zone": None, "second_source": False}
+
+
+@pytest.fixture(autouse=True)
+def _phishawareness_says_off(monkeypatch):
+    """The upkeep job reads the organisation's trusted countries from
+    PhishAwareness at every run (Phase 7b, N194): in the tests PhishAwareness
+    says Off - no call goes out - unless a test says otherwise
+    (test_portal_sign_in_countries.py drives the real call, httpx faked)."""
+    monkeypatch.setattr(pa, "sign_in_countries", lambda conn: dict(SAYS_OFF), raising=False)
+
+
 @pytest.fixture
 def fake_pa(monkeypatch):
     fp = FakePA()
     for name in ("get_by_email", "set_risk_floor",
                  "set_inperson_flag", "list_signals", "test_connection",
-                 "login_verify"):
-        monkeypatch.setattr(pa, name, getattr(fp, name))
+                 "login_verify", "portal_session", "portal_logout", "portal_step_up", "portal_outside",
+                 "portal_allowed"):
+        monkeypatch.setattr(pa, name, getattr(fp, name), raising=False)
     return fp
 
 
@@ -187,6 +323,15 @@ def _clock(monkeypatch):
     CLOCK.t = Clock.START
     monkeypatch.setattr(routes_employee, "_now", CLOCK)
     return CLOCK
+
+
+@pytest.fixture(autouse=True)
+def _authenticator_clock(monkeypatch):
+    """The authenticator's clock in tests is app.tests.accounts.CLOCK: every
+    code a helper makes is one step later, so each works once (6c)."""
+    from app.accounts import totp
+    from app.tests import accounts
+    monkeypatch.setattr(totp, "_time", accounts.CLOCK)
 
 
 def auth(tok):

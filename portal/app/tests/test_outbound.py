@@ -13,6 +13,7 @@ import pytest
 
 from app import outbound
 from app.config import settings
+from app.tests.accounts import admin_sign_in
 from app.tests.conftest import auth
 
 
@@ -40,8 +41,7 @@ def test_a_name_for_an_internal_address_is_refused_unless_listed(monkeypatch):
 
 
 def _admin(client):
-    r = client.post("/api/portal/admin/auth/login", json={"email": "a@acme.test", "password": "x"})
-    return r.json()["access_token"]
+    return admin_sign_in(client, "a@acme.test")["session"]
 
 
 def test_the_config_refuses_an_internal_webhook(client, fake_pa):

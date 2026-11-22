@@ -57,8 +57,24 @@ services:
       SMTP_CA_FILE: ${SMTP_CA_FILE:-}
       CONSOLE_URL: ${CONSOLE_URL:-http://localhost:5173}
       # addresses of a reverse proxy whose X-Forwarded-For uvicorn may trust;
-      # without it every client shares the proxy's address in rate limits
+      # without it every client shares the proxy's address in rate limits.
+      # Never "*": any client could then choose its own address - the sign-in
+      # watch and the trusted countries would check nothing
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      # trusted countries (Phase 7b): off = every organisation behaves as Off
+      # (the emergency switch); the registries' daily file over HTTPS (0 = never
+      # fetched - import it); an outside lookup service and its token, only for
+      # organisations that tick it (empty = none). The data is on the volume below.
+      SIGN_IN_COUNTRIES: ${SIGN_IN_COUNTRIES:-on}
+      COUNTRY_DOWNLOAD: ${COUNTRY_DOWNLOAD:-1}
+      COUNTRY_DATA_DIR: /app/country_data
+      COUNTRY_LOOKUP: ${COUNTRY_LOOKUP:-}
+      COUNTRY_LOOKUP_KEY: ${COUNTRY_LOOKUP_KEY:-}
+      COUNTRY_LOOKUP_DAILY_MAX: ${COUNTRY_LOOKUP_DAILY_MAX:-}
+    # the last good country data outlives the container (a new one would
+    # check nobody until its first download)
+    volumes:
+      - country_data:/app/country_data
     # this machine only by default (development endpoints included); set
     # API_BIND=0.0.0.0 in .env to publish it behind your proxy
     ports:
@@ -69,3 +85,4 @@ services:
 
 volumes:
   pgdata:
+  country_data:

@@ -43,6 +43,7 @@ from app.accounts import links
 from app.db import SessionLocal
 from app.mail import mailer, templates
 from app.mail.mailer import InvalidMail, mask
+from app.security import RESET_BY_OWNER
 
 log = logging.getLogger(__name__)
 
@@ -198,6 +199,7 @@ def _handle_forgot(email: str) -> None:
             log.info("forgot password: %s has no open account - nothing sent", mask(address))
             return
         user_id, confirmed = user.id, user.confirmed_at is not None
+        set_aside = user.password_hash == RESET_BY_OWNER      # "This wasn't me" (N120)
         conn = None if confirmed else pa.resolve_conn(db)
     if not confirmed:                        # made before 5c: confirm it instead (Q1)
         _link_for_roster_person(address, user_id, conn, now, what="forgot password",
@@ -205,7 +207,7 @@ def _handle_forgot(email: str) -> None:
         return
     _issue_and_send(address, m.LINK_RESET, user_id=user_id, now=now, what="forgot password",
                     build=lambda link, hours: templates.password_reset(
-                        address, link=link, expires_hours=hours))
+                        address, link=link, expires_hours=hours, set_aside=set_aside))
 
 
 def _link_for_roster_person(address: str, user_id: str | None, conn, now: datetime, *,

@@ -1,16 +1,30 @@
 """Shared test setup, loaded before the test modules (so before the settings
 object is built).
 
-Tokens in tests are signed with a key of at least 32 bytes: the development
-default is shorter than RFC 7518 recommends for HS256 and PyJWT warns about
-it on every token. Production refuses the default key outright (main.py).
+The tests' SECRET_KEY (it keys the stored session-token hashes and the CSRF
+values) has at least 32 characters, as outside development is required; the
+development default is shorter. Production refuses the default key outright
+(main.py).
 """
 import os
 
+# A developer's backend/.env (generated keys, a real DATABASE_URL) never
+# reaches a test - nor any subprocess a test starts (test_env_file.py).
+os.environ["USE_DOTENV"] = "0"
 os.environ.setdefault("SECRET_KEY", "test-only-jwt-signing-key-0123456789abcdef")
 # Tests never reach the internet: the password policy checks the bundled
 # list only; test_passwords.py fakes Have I Been Pwned at the network call.
 os.environ.setdefault("PASSWORD_BREACH_CHECK", "local")
+# No upkeep thread cleaning up behind a test's back: test_upkeep.py runs the
+# job itself, with its own clock.
+os.environ["UPKEEP"] = "0"
+# Nor the registries' file (Phase 7b): test_country_refresh.py fakes its server;
+# the country data lives in a folder of the run's own, empty at the start.
+os.environ["COUNTRY_DOWNLOAD"] = "0"
+os.environ["COUNTRY_DATA_DIR"] = __import__("tempfile").mkdtemp(prefix="pa-country-data-")
+# Nor a country lookup service (N202): off; a test that needs one sets it on the settings.
+os.environ["COUNTRY_LOOKUP"] = ""
+os.environ["COUNTRY_LOOKUP_KEY"] = ""
 
 
 # --- fixtures for the account flows (Phase 5b-1) ----------------------------
@@ -19,6 +33,26 @@ os.environ.setdefault("PASSWORD_BREACH_CHECK", "local")
 import shutil  # noqa: E402
 
 import pytest  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _authenticator_clock():
+    """The authenticator's clock in tests is app.tests.accounts.CLOCK: every
+    code a helper makes is one step later than the last one (a code works
+    once, and tests sign one account in many times within 30 seconds)."""
+    from app.accounts import totp
+    from app.tests import accounts
+    real, totp._time = totp._time, accounts.CLOCK
+    yield
+    totp._time = real
+
+
+@pytest.fixture(autouse=True)
+def _no_wrong_passwords_waiting():
+    """The wrong passwords one test noted (accounts/wrong_passwords.py) are not
+    another's to write."""
+    from app.accounts import wrong_passwords
+    wrong_passwords.clear()
 
 
 @pytest.fixture(scope="session")
@@ -56,6 +90,26 @@ def fresh_db(tmp_path, _migrated_template):
         base.SessionLocal.configure(bind=old_bind)
         base.engine = old_engine
         eng.dispose()
+
+
+@pytest.fixture
+def one_connection_pool(fresh_db, monkeypatch):
+    """fresh_db's database behind a pool of ONE connection that gives up after
+    2 s: a request that asks for a second connection while it holds the
+    first (the pool's whole size under a burst - review FX2) waits and fails
+    here at once instead of only under load."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import QueuePool
+
+    import app.db.base as base
+    tight = create_engine(fresh_db.url, poolclass=QueuePool, pool_size=1, max_overflow=0,
+                          pool_timeout=2, connect_args={"check_same_thread": False, "timeout": 30})
+    monkeypatch.setattr(base, "engine", tight)
+    base.SessionLocal.configure(bind=tight)        # fresh_db puts the old bind back
+    try:
+        yield tight
+    finally:
+        tight.dispose()
 
 
 @pytest.fixture

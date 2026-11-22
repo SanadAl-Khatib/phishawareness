@@ -22,7 +22,8 @@ export default function EmployeeDrawer({ tenantId, employeeId, onClose }) {
   }, [tenantId, employeeId]);
 
   useEffect(() => {
-    const onEsc = (e) => e.key === "Escape" && onClose();
+    // a key something else already answered (e.g. "Still there?") is not for the drawer
+    const onEsc = (e) => e.key === "Escape" && !e.defaultPrevented && onClose();
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
   }, [onClose]);

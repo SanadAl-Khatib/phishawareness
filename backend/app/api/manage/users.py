@@ -18,12 +18,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.accounts import links
+from app.accounts import links, mfa, sessions
 from app.api import schemas as s
+from app.api import two_step
 from app.api.addresses import account_address, add_account
 from app.api.mail_errors import send_or_undo
 from app.api.manage.common import _ADMIN, _audit, _require_tenant
-from app.api.security import CurrentUser, enforce_tenant
+from app.api.security import RESET_BY_OWNER, CurrentUser, enforce_tenant
 from app.db import models as m
 from app.db.base import get_db
 from app.mail import mailer, templates
@@ -37,8 +38,8 @@ _ORG_ADMINS_ARE_THE_SUPER_ADMINS = (
 # ============================================================
 # Users (console accounts)
 # ============================================================
-def _user_out(u) -> s.UserOut:
-    return s.UserOut(id=u.id, email=u.email,
+def _user_out(u, two_step: bool = False) -> s.UserOut:
+    return s.UserOut(id=u.id, email=u.email, two_step=two_step,
                      role=u.role.value if hasattr(u.role, "value") else u.role,
                      department_scope=u.department_scope, created_at=u.created_at,
                      status=u.status.value, confirmed=u.confirmed_at is not None)
@@ -97,7 +98,8 @@ def list_users(tenant_id: str, db: Session = Depends(get_db),
     enforce_tenant(user, tenant_id)
     _require_tenant(db, tenant_id)
     users = db.query(m.User).filter_by(tenant_id=tenant_id).order_by(m.User.email).all()
-    return [_user_out(u) for u in users]
+    set_up = mfa.set_up_ids(db, [u.id for u in users])      # the one definition (review C4)
+    return [_user_out(u, u.id in set_up) for u in users]
 
 
 @router.post("/users", response_model=s.UserInvited, status_code=201,
@@ -184,13 +186,16 @@ def update_user(tenant_id: str, user_id: str, body: s.UserUpdate,
     detail = {"id": user_id, "email": u.email}       # who, and what changed from -> to
     if role != u.role.value:
         detail["role"] = [u.role.value, role]
+        # signed out everywhere: the next sign-in carries the new role (decision
+        # "Sessions"); a new department applies at once without it
+        sessions.revoke_all(db, u.id, sessions.ACCESS_CHANGED)
     if scope != u.department_scope:
         detail["department_scope"] = [u.department_scope, scope]
     u.role, u.department_scope = m.UserRole(role), scope
     _audit(db, tenant_id, user.email, "update_user", detail)
     db.commit()
     db.refresh(u)
-    return _user_out(u)
+    return _user_out(u, mfa.is_set_up(db, u.id))
 
 
 @router.delete("/users/{user_id}", responses=s.refusals(400, 401, 403, 404))
@@ -214,8 +219,9 @@ def delete_user(tenant_id: str, user_id: str,
 def reset_password(tenant_id: str, user_id: str,
                    db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
     """Email the account a 1-hour reset link; its password keeps working until
-    the link is used. An earlier reset link keeps working until this one has
-    been sent. (Phase 6: a completed reset also ends the account's sessions.)"""
+    the link is used (an account whose owner said "This wasn't me" has none:
+    its email says so, N120). An earlier reset link keeps working until this
+    one has been sent. A completed reset ends the account's sessions (every app)."""
     enforce_tenant(user, tenant_id)
     u = _target(db, tenant_id, user_id)
     _may_manage(user, u)
@@ -226,7 +232,9 @@ def reset_password(tenant_id: str, user_id: str,
                               revoke_earlier=False)
     link_id, link_at, email, user_ref = link.id, link.created_at, u.email, u.id
     mail = templates.password_reset(email, link=links.url(token),
-                                    expires_hours=links.TTL_HOURS[m.LinkPurpose.reset])
+                                    expires_hours=links.TTL_HOURS[m.LinkPurpose.reset],
+                                    set_aside=u.password_hash == RESET_BY_OWNER,   # N120
+                                    reason="admin")                                # G2-F 4
     _audit(db, tenant_id, user.email, "send_reset_link", {"email": email})
     db.commit()                          # saved first: no transaction while mail is sent
     where = send_or_undo(db, mail, _link_taker(link_id, tenant_id, user.email,
@@ -236,3 +244,47 @@ def reset_password(tenant_id: str, user_id: str,
     links.revoke(db, user_ref, m.LinkPurpose.reset, older_than=link_at)
     db.commit()
     return {"sent_to": email, "outbox": where != "smtp"}
+
+
+SELF_RESET = "You cannot reset your own two-step sign-in."
+NOTHING_TO_RESET = "This account has not set up two-step sign-in - there is nothing to reset."
+
+
+@router.post("/users/{user_id}/reset-two-step", response_model=s.TwoStepReset,
+             responses={**s.refusals(400, 401, 404, 409),
+                        403: {"model": s.ErrorOrStepRefused,
+                              "description": "Not allowed - or the code is not right "
+                                             "(`wrong_code`): nothing was reset."},
+                        429: {"model": s.ErrorOrStepRefused,
+                              "description": "Too many wrong codes for YOUR account "
+                                             "(`locked`, with `until`)."}})
+def reset_two_step(tenant_id: str, user_id: str, body: s.CodeIn,
+                   db: Session = Depends(get_db), user: CurrentUser = Depends(_ADMIN)):
+    """Someone lost their authenticator and their recovery codes: their
+    two-step sign-in is reset - the authenticator and the codes go, every
+    sign-in of the account ends, its next sign-in sets it up again - and the
+    account is told. `code`: the code YOUR authenticator shows now (a
+    step-up: a session alone, left open or stolen, resets nobody); a wrong
+    one counts on your account. Nobody resets themselves."""
+    enforce_tenant(user, tenant_id)
+    u = _target(db, tenant_id, user_id)
+    if u.id == user.id:
+        raise HTTPException(400, SELF_RESET)
+    _may_manage(user, u)
+    notice = None
+    with two_step.short_wait(db):                # a busy database: 503, nothing done (review P2)
+        for person in sorted({user.id, u.id}):   # both, always in this order: two administrators
+            sessions.lock_person(db, person)     # resetting each other cannot deadlock
+        if not mfa.is_set_up(db, u.id):
+            raise HTTPException(409, NOTHING_TO_RESET)
+        refusal, _ = two_step.step_up(db, user, body.code, "reset_two_step", id=u.id, email=u.email)
+        if refusal is None:
+            mfa.reset(db, u.id)
+            sessions.revoke_all(db, u.id, sessions.ACCESS_CHANGED)
+            _audit(db, tenant_id, user.email, "reset_two_step", {"id": u.id, "email": u.email})
+            notice = two_step.reset_notice(u.email, user.email)
+    db.commit()                                  # a counted miss stays counted
+    if refusal is not None:
+        raise two_step.refuse(refusal)
+    two_step.notify(notice)
+    return {"reset": user_id}

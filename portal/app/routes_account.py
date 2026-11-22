@@ -25,6 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from app import models as m
 from app import pa_client as pa
 from app import remediation as rem
+from app import sessions
 from app.accounts import links, signup
 from app.accounts import passwords as policy
 from app.db import SessionLocal
@@ -169,6 +170,10 @@ def complete_link(body: LinkComplete):
             if user.confirmed_at is None:
                 user.confirmed_at = now          # the mailbox is proven (Gate 1 Q1)
             rem.on_confirmed(user, person)       # M1: linked to its roster record
+            # N9: every browser signed in with the old password is signed out,
+            # in the same transaction as the new one
+            sessions.revoke_all(db, sessions.EMPLOYEE, user.id, sessions.PASSWORD_CHANGED,
+                                now=now)
         links.revoke(db, email, now=now)         # the address's other unused links
         db.commit()
     log.info("account link: %s used by %s", purpose, mask(email))

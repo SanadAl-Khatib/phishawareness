@@ -1,6 +1,7 @@
 """
 Portal middleware: security response headers + small rate limits on sign-in
-(per address) and on lesson heartbeats / exam answers (per person).
+(per address; an employee's second step per person) and on lesson heartbeats /
+exam answers (per person).
 """
 from __future__ import annotations
 
@@ -8,12 +9,15 @@ import re
 import time
 from collections import defaultdict
 
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from app import sessions
 from app.config import settings
 from app.sanitize import video_hosts
-from app.security import _decode
+from app.security import PENDING_COOKIE, cookie_name, presented_token
 
 
 # The SPA's clicks go through one delegated listener (no inline handlers), so
@@ -52,12 +56,24 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 
 # Sign-in is limited per address. Lesson heartbeats and exam answers are
-# signed in, so they are counted per person (the token) - employees behind
+# signed in, so they are counted per person (the session's) - employees behind
 # one office NAT address would otherwise share a single budget (audit M14).
 _LOGIN = {"/api/portal/auth/login", "/api/portal/auth/register",
           "/api/portal/auth/forgot", "/api/portal/admin/auth/login",
           # the account link page shares the sign-in budget (as in the backend)
           "/api/portal/account/link/inspect", "/api/portal/account/link/complete"}
+# The second step of an employee's sign-in (6c) is counted per PERSON as well:
+# the subject of the unfinished sign-in its own cookie names (review S5). In the
+# address's budget it cost 2-4 more hits per sign-in, and the 6c upgrade signs
+# every employee out at once - an office behind one NAT address met 429s at the
+# code it had just been asked for, and one person there could spend everyone's.
+# Per person, signing in again still buys a guesser no fresh budget (the same
+# subject); the guessing itself is bounded by the tries per sign-in and the
+# account's lock, not by this. A request whose cookie opens no unfinished
+# sign-in (none, made up, ended) pays from the address's sign-in budget, as
+# before; the password step stays the address's.
+_SECOND_STEP = {"/api/portal/auth/login/code", "/api/portal/auth/totp/start",
+                "/api/portal/auth/totp/confirm"}
 _TRAINING = re.compile(r"^/api/portal/assignments/[^/]+/(heartbeat|exam)$")
 _PRUNE_AT = 10_000
 _PRUNE_EVERY = 5.0
@@ -77,34 +93,62 @@ def _prune(now: float) -> None:
         del _hits[key]
 
 
-def _bucket(request) -> tuple[str, str] | None:
+async def _bucket(request) -> tuple[str, str] | None:
     path = request.url.path
     ip = request.client.host if request.client else "unknown"
     if path in _LOGIN:
         return "login", ip
+    if path in _SECOND_STEP:
+        # a database read: off the event loop
+        who = await run_in_threadpool(_signing_in, request)
+        return ("second_step", who) if who else ("login", ip)
     if _TRAINING.match(path):
-        return "training", _person(request) or ip
+        # a database read: off the event loop
+        return "training", (await run_in_threadpool(_person, request)) or ip
     return None
 
 
 def _person(request) -> str | None:
-    """The signed-in person (the verified token's subject): varying the
-    token string or signing in again must not buy a fresh budget. An
-    invalid token counts against the caller's address instead."""
-    scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
-    if scheme.lower() != "bearer" or not token:
+    """The signed-in person (their live session's subject): signing in again
+    must not buy a fresh budget. A token that opens no session counts
+    against the caller's address instead."""
+    from app import db as dbm
+    token, _ = presented_token(request, sessions.EMPLOYEE)
+    if not token:
         return None
+    db = dbm.SessionLocal()
     try:
-        return "user:" + str(_decode(token.strip()).get("sub"))
-    except Exception:
+        return "user:" + sessions.find(db, token, sessions.EMPLOYEE).subject
+    except sessions.Ended:
         return None
+    finally:
+        db.close()
+
+
+def _signing_in(request) -> str | None:
+    """The person whose unfinished sign-in the request goes on with - from
+    the sign-in's own cookie, as the route reads it (never a bearer token,
+    never the session's). None when it opens no unfinished sign-in, or when
+    the database cannot say right now: the address pays then, as before, and
+    the route answers for itself (busy is its 503, not this middleware's 500)."""
+    from app import db as dbm
+    token = request.cookies.get(cookie_name(PENDING_COOKIE))
+    if not token:
+        return None
+    db = dbm.SessionLocal()
+    try:
+        return "user:" + sessions.find(db, token, sessions.EMPLOYEE, stages=sessions.UNFINISHED).subject
+    except (sessions.Ended, SQLAlchemyError):
+        return None
+    finally:
+        db.close()
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         global _last_prune
         limit = settings.rate_limit()
-        key = _bucket(request) if limit else None
+        key = await _bucket(request) if limit else None
         if key:
             now = time.time()
             if len(_hits) > _PRUNE_AT and now - _last_prune >= _PRUNE_EVERY:

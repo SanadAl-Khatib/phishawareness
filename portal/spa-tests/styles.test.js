@@ -1,0 +1,106 @@
+// The portal's colours (WCAG 1.4.3 text >= 4.5:1) - computed from styles.css
+// itself, so a later change that breaks them fails here. The real browser
+// check confirms the computed colours.
+import { CSS } from "./harness.js";
+
+const token = (name) => {
+  const m = CSS.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`));
+  if (!m) throw new Error(`no --${name} token`);
+  return m[1];
+};
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const lum = (hex) => {
+  const [r, g, b] = rgb(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const ratio = (a, b) => {
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+const rule = (selector) => {
+  const m = CSS.match(new RegExp(`(^|\\n)${selector.replace(/[.*:]/g, "\\$&")}\\s*\\{([^}]*)\\}`));
+  if (!m) throw new Error(`no rule ${selector}`);
+  return m[2];
+};
+
+describe('"Still there?" (a <dialog> styled as a card) - review A1', () => {
+  // A dialog's own browser colours are CanvasText on Canvas (black on white):
+  // on the card's dark background its text was near-black (~1.3:1).
+  test("its text has the page's text colour", () => {
+    expect(rule("dialog")).toMatch(/color:\s*var\(--text\)/);
+    expect(rule(".card")).toMatch(/background:\s*var\(--card\)/);
+    expect(ratio(token("text"), token("card"))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("a problem said inside it is readable and its region never leaves the page (review B1)", () => {
+    expect(rule("#still-err")).toMatch(/color:\s*var\(--bad\)/);
+    expect(ratio(token("bad"), token("card"))).toBeGreaterThanOrEqual(4.5);
+    expect(rule("#still-err:empty")).not.toMatch(/display/);
+    expect(CSS).not.toMatch(/#still-err[^{]*\{[^}]*display:\s*none/);
+  });
+
+  test("the page behind it is shaded while it is open", () => {
+    expect(rule("dialog::backdrop")).toMatch(/background:\s*rgba\(0,\s*0,\s*0,\s*\.6\)/);
+  });
+});
+
+// Phase 6c: the QR code of two-step sign-in is an svg with only a viewBox -
+// without a size of its own it fills the card's width.
+test("the QR code has a size of its own", () => {
+  expect(rule(".qr")).toMatch(/width:\s*200px/);
+  expect(rule(".qr")).toMatch(/height:\s*200px/);
+});
+
+// 6c review A1 + A2 (FX12; WCAG 1.4.10 - a 320 px wide screen needs no sideways
+// scroll): an address is one word no line breaks, and a recovery code broken
+// in two is misread.
+describe("at 320 px wide (6c review FX12)", () => {
+  test("the reset dialog is never wider than the screen - its own max-width replaced the browser's limit", () => {
+    expect(rule("#reset-dlg")).toMatch(/max-width:\s*min\(480px,\s*calc\(100% - 2em\)\)/);
+  });
+
+  test("sr-only: heard, not seen - nothing of it on screen (6c review A3)", () => {
+    const r = rule(".sr-only");
+    for (const decl of [/position:\s*absolute/, /width:\s*1px/, /height:\s*1px/, /overflow:\s*hidden/,
+                        /clip:\s*rect\(0,?\s*0,?\s*0,?\s*0\)/, /white-space:\s*nowrap/]) expect(r).toMatch(decl);
+  });
+
+  test("a row of page tabs wraps on a phone rather than widen the page (6c browser check)", () => {
+    // seven admin tabs in one row made the page 682 px wide at 320 px: a phone then widens its
+    // layout viewport, and the reset dialog (fixed, max 100% - 30px) is centred off the screen
+    expect(rule(".tabs")).toMatch(/flex-wrap:\s*wrap/);
+    // ... and so did the top bar: the account's address and the sign-in's end beside the name
+    expect(rule(".topbar")).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule(".topbar .who")).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+  test("the 7a dialogs are never wider than the screen; a row's words break and its button wraps (Phase 7a)", () => {
+    // Forget's dialog too (Gate 2 C3): its device line breaks rather than push it past the screen
+    expect(rule("#confirm-dlg,#wasnt-dlg,#review-dlg,#forget-dlg"))
+      .toMatch(/max-width:\s*min\(480px,\s*calc\(100% - 2em\)\)/);
+    expect(rule("#confirm-dlg h2,#confirm-dlg p,#wasnt-dlg h2,#wasnt-dlg p,#wasnt-dlg li,#review-dlg h2,"
+      + "#review-dlg p,#forget-dlg h2,#forget-dlg p,#forget-dlg li")).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(rule(".sec-item")).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule(".sec-what")).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(rule(".sec-what")).toMatch(/min-width:\s*0/);
+  });
+
+  test("a long address breaks anywhere rather than push its box past the screen", () => {
+    expect(rule("#reset-dlg h2,#reset-dlg p")).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(rule(".addr")).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+  test("a wide table scrolls inside its own box rather than widen the page (7a browser check, D3)", () => {
+    // the Activity list's "What happened" table made the page 426 px wide at 320 px, and the
+    // "Mark reviewed" dialog was then centred off the screen - as the tabs were in 6c's check
+    expect(rule(".table-scroll")).toMatch(/overflow-x:\s*auto/);
+  });
+
+  test("a recovery code is never broken, and the columns are as wide as one - one column on a phone", () => {
+    expect(rule(".codes code")).toMatch(/white-space:\s*nowrap/);
+    expect(rule("ul.codes")).toMatch(/grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(12em,\s*1fr\)\)/);
+  });
+});

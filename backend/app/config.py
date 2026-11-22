@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 from pathlib import Path
 
-# Load backend/.env if present; real env vars (Docker/CI) take precedence.
-try:
-    from dotenv import load_dotenv
-
-    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-except ImportError:  # pragma: no cover - dotenv is in requirements
-    pass
+from dotenv import load_dotenv
 
 
 def _optional_bool(name: str) -> bool | None:
@@ -21,6 +17,25 @@ def _optional_bool(name: str) -> bool | None:
     if v in ("0", "false", "no"):
         return False
     return None
+
+
+def fernet_key_bytes(value: str) -> bytes | None:
+    """The 32 bytes a Fernet key decodes to, as Fernet decodes it: another
+    spelling of a key (standard base64, a stray character, extra padding) is
+    the same key (review SEC-F3)."""
+    try:
+        raw = base64.urlsafe_b64decode(value.strip())
+    except (ValueError, binascii.Error):
+        return None
+    return raw if len(raw) == 32 else None
+
+
+# Load backend/.env if present (scripts/make_local_secrets.py writes this
+# install's keys there); a variable already set (Docker, CI, the shell) wins.
+# USE_DOTENV=0 skips the file - the test suites set it, so a developer's .env
+# never reaches a test.
+if os.getenv("USE_DOTENV", "").strip().lower() not in ("0", "false", "no", "off"):
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 
 class Settings:
@@ -34,13 +49,14 @@ class Settings:
     DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "5"))
     DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "10"))
     DB_STATEMENT_TIMEOUT_MS: int = int(os.getenv("DB_STATEMENT_TIMEOUT_MS", "30000"))
-    # JWT / dashboard auth key. Never a hardcoded secret in prod.
+    # Signs the sign-in sessions (only an HMAC of each token is stored) and their
+    # CSRF values - a new key ends every session. Never a hardcoded secret in prod.
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-only-change-me")
     # Encrypts secret columns at rest (webhook_secret, ingest_token,
     # gophish_api_key, entra_client_secret, ldap_bind_password) - a Fernet
     # key, i.e. 32 url-safe base64 bytes. Generate one with:
     #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-    # Never the dev default in production (see encryption_key_is_default()).
+    # Never a published value outside development (PUBLISHED_ENCRYPTION_KEYS).
     ENCRYPTION_KEY: str = os.getenv(
         "ENCRYPTION_KEY", "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM=")
     # Previous encryption keys, comma-separated: still accepted for reading
@@ -93,7 +109,10 @@ class Settings:
     USE_ALEMBIC: bool = os.getenv("USE_ALEMBIC", "").lower() in ("1", "true", "yes")
 
     # --- production hardening ---
-    # Allowed browser origins for CORS. Set the deployed frontend origin(s) in prod; never "*".
+    # Browser origins allowed to call the API with its cookies (CORS): Vite's dev
+    # server, or another port of the API's own host name - the session cookies are
+    # SameSite=Lax and the CSRF cookie is host-only, so a console on another host
+    # cannot work (serve the built console on the API's host). Never "*".
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
     # Per-IP/minute cap on login and the public beacon. Unset: 60 in
     # production, off elsewhere (audit M14); 0 always disables.
@@ -131,18 +150,77 @@ class Settings:
     # The outbox viewer (/dev/outbox) is off unless switched on here, and
     # even then answers only in development, to a browser on this machine.
     DEV_OUTBOX_VIEWER: bool = os.getenv("DEV_OUTBOX_VIEWER", "").lower() in ("1", "true", "yes")
+    # The upkeep job (app/accounts/upkeep.py): the 90-day cleanup of sign-in
+    # records, in the app's own background thread. Off only where something
+    # else must not run it - the tests.
+    UPKEEP: bool = os.getenv("UPKEEP", "1").lower() not in ("0", "false", "no")
+
+    # --- trusted countries (Phase 7b, app/countries) ---
+    # The regional registries' daily file of address blocks by country: the
+    # upkeep job fetches it once a day over HTTPS unless COUNTRY_DOWNLOAD is
+    # 0 / false / no / off (no internet: `python -m app.countries import
+    # <file or folder>` instead). Kept in COUNTRY_DATA_DIR (both apps may share one).
+    COUNTRY_DOWNLOAD: str = os.getenv("COUNTRY_DOWNLOAD", "1")
+    COUNTRY_DATA_DIR: str = (os.getenv("COUNTRY_DATA_DIR", "").strip()
+                             or str(Path(__file__).resolve().parents[1] / "country_data"))
+    # off: every organisation behaves as if its trusted countries were Off (N196)
+    SIGN_IN_COUNTRIES: str = os.getenv("SIGN_IN_COUNTRIES", "on")
+    # Development only: the country a loopback address has (e.g. FR), so the
+    # trusted-countries check can be tried on one machine; refused in production.
+    DEV_LOOPBACK_COUNTRY: str = os.getenv("DEV_LOOPBACK_COUNTRY", "")
+    # The second source (N201-N203): an outside lookup service, asked only for
+    # organisations that tick it (app/countries/lookup.py). COUNTRY_LOOKUP = the
+    # provider's name ("ipinfo"), empty = off (the default); COUNTRY_LOOKUP_KEY =
+    # its key - a secret, never logged or shown; COUNTRY_LOOKUP_DAILY_MAX = at
+    # most this many questions a day.
+    COUNTRY_LOOKUP: str = os.getenv("COUNTRY_LOOKUP", "").strip().lower()
+    COUNTRY_LOOKUP_KEY: str = os.getenv("COUNTRY_LOOKUP_KEY", "").strip()
+    COUNTRY_LOOKUP_DAILY_MAX: int = int(os.getenv("COUNTRY_LOOKUP_DAILY_MAX", "") or "10000")
 
     _DEV_SECRET = "dev-only-change-me"
     _DEV_ENCRYPTION_KEY = "FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM="
+    # Every key value published with PhishAwareness - both apps' defaults and
+    # every .env.example placeholder, past ones too (an older root .env.example
+    # set SECRET_KEY=change-me-to-a-long-random-string; it is still on GitHub).
+    # None is ever an install's own (audit N8 / review SEC-F3); the other app
+    # and scripts/make_local_secrets.py keep the same lists (tests compare them).
+    PUBLISHED_SECRETS = frozenset({"dev-only-change-me", "replace-with-64-random-hex-chars",
+                                   "dev-portal-secret-change-me", "change-me-to-a-long-random-string"})
+    PUBLISHED_ENCRYPTION_KEYS = frozenset({"FXPBSe4qk56uo9FnmzrI6wqXj4YjnEdOKHeJiipZqiM=",
+                                           "JtPEm73SDlQUbkhEOtyiUrb5csd-3OTetBCSIGjvGPM=",
+                                           "replace-with-a-generated-fernet-key"})
+    MIN_SECRET_LENGTH = 32          # characters (RFC 7518: 32 bytes for an HS256 key)
 
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
-    def secret_is_default(self) -> bool:
-        return self.SECRET_KEY == self._DEV_SECRET
+    def _published_fernet(self, value: str) -> bool:
+        value = (value or "").strip()
+        raw = fernet_key_bytes(value)
+        return value in self.PUBLISHED_ENCRYPTION_KEYS or (raw is not None and raw in {
+            fernet_key_bytes(k) for k in self.PUBLISHED_ENCRYPTION_KEYS})
 
-    def encryption_key_is_default(self) -> bool:
-        return self.ENCRYPTION_KEY == self._DEV_ENCRYPTION_KEY
+    def published_keys(self) -> list[str]:
+        """The key settings that hold a value published with PhishAwareness."""
+        named = []
+        if self.SECRET_KEY.strip() in self.PUBLISHED_SECRETS:
+            named.append("SECRET_KEY")
+        if self._published_fernet(self.ENCRYPTION_KEY):
+            named.append("ENCRYPTION_KEY")
+        if any(self._published_fernet(k) for k in (self.ENCRYPTION_OLD_KEYS or "").split(",")
+               if k.strip()):
+            named.append("ENCRYPTION_OLD_KEYS")
+        return named
+
+    def key_problems(self) -> list[str]:
+        """Why these keys may not be used outside development (none = fine).
+        Names the settings, never their values."""
+        named = self.published_keys()
+        problems = [f"{', '.join(named)} {'holds' if len(named) == 1 else 'hold'} a value "
+                    "published with PhishAwareness"] if named else []
+        if "SECRET_KEY" not in named and len(self.SECRET_KEY.strip()) < self.MIN_SECRET_LENGTH:
+            problems.append(f"SECRET_KEY is shorter than {self.MIN_SECRET_LENGTH} characters")
+        return problems
 
     def is_production(self) -> bool:
         return self.ENV.strip().lower() in ("production", "prod")

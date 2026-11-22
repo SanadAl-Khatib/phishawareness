@@ -19,6 +19,7 @@ from sqlalchemy import text  # noqa: E402
 
 import app.db.base as base  # noqa: E402
 from app.api import routes_account  # noqa: E402
+from app.api.security import RESET_BY_OWNER  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models as m  # noqa: E402
 from app.mail import mailer, outbox  # noqa: E402
@@ -34,6 +35,16 @@ from app.tests.accounts import (  # noqa: E402
 
 GOOD = "violet-harbor-ceramic-47"
 FORGOT = "/api/v1/account/forgot"
+# N120: how a reset email closes for an account whose password is set aside ("This wasn't me")
+SET_ASIDE = "Your old password no longer works. Use the link above to choose a new one."
+STAYS = "If you did not ask for this, ignore this email: your password stays as it is."
+# an administrator's reset, the password still working: the owner did not ask (Gate 2, J1 - N177)
+ADMIN_STAYS = ("The link works once. If you did not expect this, you can ignore this email: your password "
+               "stays as it is. Ask your administrator if you are unsure.")
+# the opening by cause (Gate 2, G2-F 4)
+ASKED = "Hello,\n\nSomeone asked to reset the password of your PhishAwareness account.\n\n"
+BY_ADMIN = ("Hello,\n\nAn administrator asked for a link to reset the password of your PhishAwareness "
+            "account.\n\n")
 
 
 @pytest.fixture
@@ -70,6 +81,13 @@ def _closed_smtp(monkeypatch):
     for name, value in (("SMTP_HOST", "127.0.0.1"), ("SMTP_PORT", 1), ("SMTP_TLS", "none"),
                         ("SMTP_FROM", "pa@northwind.test")):
         monkeypatch.setattr(settings, name, value)
+
+
+def _set_aside(user_id):
+    """As "This wasn't me" leaves an account (Phase 7a, N9): no working password."""
+    with _db() as db:
+        db.get(m.User, user_id).password_hash = RESET_BY_OWNER
+        db.commit()
 
 
 def _audit(action):
@@ -169,6 +187,24 @@ def test_no_connection_is_held_while_the_reset_email_is_sent(client, org, monkey
     assert held == [0]
 
 
+def test_an_admins_reset_email_says_so_when_the_old_password_no_longer_works(client, org):
+    """N120 (the 7a browser check's D1): an account set aside by "This wasn't me" has no working
+    password - its reset email must not say the password stays as it is; another account's
+    email stays as it was."""
+    other = make_user(org.tid, "operator", email="op2@northwind.test")
+    _set_aside(org.op["id"])
+    for who in (org.op["id"], other["id"]):
+        assert client.post(f"{org.url}/{who}/reset-password", headers=org.admin).status_code == 200
+    [aside] = sent_mail("op@northwind.test")
+    [normal] = sent_mail("op2@northwind.test")
+    assert SET_ASIDE in aside["body"] and "ignore this email" not in aside["body"]
+    assert "Ask your administrator" not in aside["body"]
+    # J1 (N177): the owner did not ask - an administrator did
+    assert ADMIN_STAYS in normal["body"] and SET_ASIDE not in normal["body"]
+    assert "did not ask" not in normal["body"]
+    assert aside["body"].startswith(BY_ADMIN) and normal["body"].startswith(BY_ADMIN)      # G2-F 4
+
+
 # --- "Forgot password?" --------------------------------------------------------
 def _forgot(client, email):
     r = client.post(FORGOT, json={"email": email})
@@ -233,6 +269,20 @@ def test_forgot_never_reaches_an_account_whose_password_was_locked(client, org):
     assert sent_mail() == []
     with _db() as db:
         assert db.query(m.AccountLink).count() == 0
+
+
+def test_forgot_says_so_when_the_old_password_no_longer_works(client, org):
+    """N120: "Forgot password?" serves an account set aside by "This wasn't me" (N42) - its
+    email must not say the password stays as it is; another account's email stays as it was."""
+    make_user(org.tid, "operator", email="op2@northwind.test")
+    _set_aside(org.op["id"])
+    assert _forgot(client, "op@northwind.test").status_code == 202
+    assert _forgot(client, "op2@northwind.test").status_code == 202
+    [aside] = sent_mail("op@northwind.test")
+    [normal] = sent_mail("op2@northwind.test")
+    assert SET_ASIDE in aside["body"] and "ignore this email" not in aside["body"]
+    assert STAYS in normal["body"] and SET_ASIDE not in normal["body"]
+    assert aside["body"].startswith(ASKED) and normal["body"].startswith(ASKED)            # G2-F 4
 
 
 def test_forgot_leaves_a_reset_link_an_admin_sent_working(client, org):

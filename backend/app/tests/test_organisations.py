@@ -3,9 +3,9 @@ Organisations (Phase 5b-1 task 8, audit N6, decision G, Gate 1 Q1): the super
 administrator lists organisations and creates one together with the
 invitation of its first organisation administrator - one unit: if the email
 cannot be sent, nothing is kept. Whenever the super administrator opens an
-organisation's data, that organisation's audit log says so (at most once
-per 30 minutes per organisation) - written by the server on the way in, so
-no client can skip it.
+organisation's data, that organisation's audit log says so (once per
+sign-in per organisation, with the session, IP and browser - Phase 6a-1) -
+written by the server on the way in, so no client can skip it.
 """
 import os
 
@@ -216,7 +216,18 @@ def test_no_connection_is_held_while_the_invitation_is_sent(client, root, monkey
 
 
 # --- Q1: opening an organisation is on its record ----------------------------------
-def test_opening_an_organisation_is_written_to_its_audit_log_once_per_half_hour(
+def _live_session(user) -> str:
+    with _db() as db:
+        return db.query(m.AuthSession).filter_by(user_id=user["id"], revoked_at=None).one().id
+
+
+def _notes(tid):
+    with _db() as db:
+        return [(a.session_id, a.ip, a.user_agent) for a in db.query(m.AuditLog).filter_by(
+            action=oversight.OPENED, tenant_id=tid).order_by(m.AuditLog.created_at)]
+
+
+def test_opening_an_organisation_is_written_to_its_audit_log_once_per_sign_in(
         client, root, monkeypatch):
     tid = _create(client, root).json()["id"]
     other = _create(client, root, "Contoso", "boss@contoso.test").json()["id"]
@@ -225,13 +236,23 @@ def test_opening_an_organisation_is_written_to_its_audit_log_once_per_half_hour(
     opened = _audit(oversight.OPENED, tid)
     assert opened == [(tid, "root@pa.test", {"super_admin_id": root.user["id"]})]
     assert _audit(oversight.OPENED, other) == []                   # only the one opened
+    first = _live_session(root.user)
+    assert _notes(tid) == [(first, "testclient", "testclient")]   # which sign-in, from where
     real_now = oversight._now
-    monkeypatch.setattr(oversight, "_now", lambda: real_now() + timedelta(minutes=29))
+    monkeypatch.setattr(oversight, "_now", lambda: real_now() + timedelta(hours=7, minutes=59))
     client.get(f"/api/v1/tenants/{tid}/manage/users", headers=root.h)
-    assert len(_audit(oversight.OPENED, tid)) == 1                 # still within the window
-    monkeypatch.setattr(oversight, "_now", lambda: real_now() + timedelta(minutes=31))
-    client.get(f"/api/v1/tenants/{tid}/manage/users", headers=root.h)
-    assert len(_audit(oversight.OPENED, tid)) == 2                 # half an hour later
+    assert len(_notes(tid)) == 1                                   # the same sign-in, however late
+    again = {"Authorization": f"Bearer {login(client, root.user)}"}  # a new sign-in
+    assert client.get(f"/api/v1/tenants/{tid}/manage/users", headers=again).status_code == 200
+    assert [n[0] for n in _notes(tid)] == [first, _live_session(root.user)]
+
+
+def test_the_memory_of_notes_forgets_sign_ins_older_than_8_hours(client, root, monkeypatch):
+    long_ago = oversight._now() - timedelta(hours=8, minutes=1)
+    monkeypatch.setattr(oversight, "_noted", {("an-old-session", "an-org"): long_ago})
+    tid = _create(client, root).json()["id"]
+    client.get(f"/api/v1/tenants/{tid}/manage/users", headers=root.h)     # a note is written
+    assert list(oversight._noted) == [(_live_session(root.user), tid)]
 
 
 def test_an_organisations_own_people_are_not_noted(client, root):
@@ -283,7 +304,7 @@ def test_parallel_requests_opening_an_organisation_write_one_note(client, root, 
     assert records == [tid]                 # the others found it noted - no query of their own
 
 
-def test_the_note_after_a_restart_still_honours_the_half_hour(client, root, monkeypatch):
+def test_after_a_restart_a_sign_in_already_noted_is_not_noted_again(client, root, monkeypatch):
     tid = _create(client, root).json()["id"]
     client.get(f"/api/v1/tenants/{tid}/manage/users", headers=root.h)
     monkeypatch.setattr(oversight, "_noted", {})                   # a new process
@@ -416,7 +437,7 @@ def test_a_note_that_just_failed_is_not_retried_by_every_request(client, root, m
         other.dispose()
 
 
-def test_within_the_half_hour_opening_it_again_runs_no_query(client, root, monkeypatch):
+def test_within_a_sign_in_opening_it_again_runs_no_query(client, root, monkeypatch):
     """Review DB-L7: the check ran two queries (loading the organisation
     decrypts its secrets) on every request of the super admin."""
     tid = _create(client, root).json()["id"]
@@ -454,8 +475,8 @@ def test_an_organisation_name_is_taken_whatever_its_case_or_form(client, root, a
 
 
 def test_an_organisation_already_noted_needs_no_lock(client, root):
-    """Focused review M2: within the half hour nothing waits - not even
-    behind a slow write for the same organisation still in flight."""
+    """Focused review M2: once noted for this sign-in nothing waits - not
+    even behind a slow write for the same organisation still in flight."""
     import time
     tid = _create(client, root).json()["id"]
     url = f"/api/v1/tenants/{tid}/manage/users"

@@ -86,6 +86,57 @@ def _docker_ignored(rel: str, patterns: list[str]) -> bool:
     return ignored
 
 
+# --- trusted countries (Phase 7b; the early review's Q2) -------------------------------------------
+def test_the_trusted_countries_settings_come_from_env():
+    """The emergency switch SIGN_IN_COUNTRIES=off, the daily download and the
+    lookup service are set in .env: compose passes each one through with the
+    app's own default - the lookup service's token with none."""
+    env = _services()["backend"]["environment"]
+    assert env["SIGN_IN_COUNTRIES"] == "${SIGN_IN_COUNTRIES:-on}"
+    assert env["COUNTRY_DOWNLOAD"] == "${COUNTRY_DOWNLOAD:-1}"
+    for name in ("COUNTRY_LOOKUP", "COUNTRY_LOOKUP_KEY", "COUNTRY_LOOKUP_DAILY_MAX"):
+        assert env[name] == "${" + name + ":-}", name
+    assert "DEV_LOOPBACK_COUNTRY" not in env                     # development only
+
+
+def test_the_country_data_outlives_the_container():
+    """The registries' file (about 55 MB, fetched once a day) lives on a
+    volume: a new container keeps the last good copy instead of checking
+    nobody until its first download. Its folder is the volume's - fixed here,
+    not taken from .env (a path of the host would be no folder in the container)."""
+    backend = _services()["backend"]
+    assert backend["environment"]["COUNTRY_DATA_DIR"] == "/app/country_data"
+    assert "country_data:/app/country_data" in backend["volumes"]
+    assert "country_data" in yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["volumes"]
+
+
+def test_backend_image_never_contains_a_developers_country_data():
+    """A developer's country data (backend/country_data) is local data like a
+    database: never in the image - the code that reads it is."""
+    ignore = Path(__file__).resolve().parents[2] / ".dockerignore"
+    patterns = [ln.strip() for ln in ignore.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.lstrip().startswith("#")]
+    for rel in ("country_data/countries.table", "country_data/nro-delegated-stats"):
+        assert _docker_ignored(rel, patterns), rel
+    for rel in ("app/countries/__init__.py", "app/countries/refresh.py", "app/countries/names.py"):
+        assert not _docker_ignored(rel, patterns), rel
+
+
+def test_both_env_examples_name_every_trusted_countries_setting():
+    """Each new setting has its line in the backend's and the portal's
+    .env.example (the portal's with PORTAL_), the lookup service's empty."""
+    import re
+    root = Path(__file__).resolve().parents[3]
+    names = ("COUNTRY_DOWNLOAD", "COUNTRY_DATA_DIR", "SIGN_IN_COUNTRIES", "DEV_LOOPBACK_COUNTRY",
+             "COUNTRY_LOOKUP", "COUNTRY_LOOKUP_KEY", "COUNTRY_LOOKUP_DAILY_MAX")
+    for app, prefix in (("backend", ""), ("portal", "PORTAL_")):
+        text = (root / app / ".env.example").read_text(encoding="utf-8")
+        for name in names:
+            assert re.search(rf"^(# )?{prefix}{name}=", text, re.M), f"{app}: {prefix}{name}"
+        for name in ("COUNTRY_LOOKUP", "COUNTRY_LOOKUP_KEY", "COUNTRY_LOOKUP_DAILY_MAX"):
+            assert re.search(rf"^{prefix}{name}=$", text, re.M), f"{app}: {prefix}{name} not empty"
+
+
 def test_backend_image_never_contains_local_data_or_environments():
     """Final DB review (Phase 4): `docker compose build` copied the whole
     backend folder into the image - the real roster database
@@ -100,7 +151,8 @@ def test_backend_image_never_contains_local_data_or_environments():
                  "phishawareness.db-wal", "phishawareness.db.pre-b4c5d6e7f8a9.bak",
                  ".venv/Scripts/python.exe", ".env", ".pytest_cache/v/x",
                  ".ruff_cache/x", "app/__pycache__/main.cpython-312.pyc",
-                 "app/tests/test_api.py"]
+                 "app/tests/test_api.py",
+                 "..env.0123abcd.tmp/.env"]          # make_local_secrets.py's private folder (5d)
     for rel in must_skip:
         assert _docker_ignored(rel, patterns), rel
     must_keep = ["app/main.py", "app/db/migrate.py", "migrations/env.py",
@@ -133,6 +185,7 @@ def test_database_copies_and_journals_are_never_committed():
                 "backend/phishawareness.db.pre-b4c5d6e7f8a9.bak.tmp",
                 "backend/phishawareness.db.pre-b4c5d6e7f8a9.bak.tmp-journal",
                 "backend/phishawareness.db-wal", "backend/phishawareness.db-shm",
-                "portal/portal.db-journal"):
+                "portal/portal.db-journal",
+                "backend/..env.0123abcd.tmp/.env", "portal/..env.0123abcd.tmp/.env"):
         run = subprocess.run(["git", "check-ignore", "-q", "--no-index", rel], cwd=repo)
         assert run.returncode == 0, f"{rel} is not git-ignored"

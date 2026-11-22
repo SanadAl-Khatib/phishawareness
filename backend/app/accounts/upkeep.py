@@ -1,0 +1,597 @@
+"""The upkeep job (Phase 7a, design calls N15 and N46-N54): one daemon thread
+that wakes every EVERY - or at once when woken - and runs Job.run_once(now).
+Tests call run_once with their own clock; the UPKEEP setting keeps the thread
+from starting (the tests turn it off).
+
+* The 90-day cleanup (cleanup), once every CLEANUP_EVERY - the first
+  FIRST_DAILY after the start: sign-in events and devices older than KEEP (an
+  event an allowance is active on stays while it is - Phase 7b, N214),
+  sessions that ended more than KEEP ago with their networks, account links
+  used, revoked or expired more than KEEP ago; allowances (Phase 7b) that
+  ended - removed or run out - more than KEEP ago, and the lookup's remembered
+  answers older than NETWORK_KEEP and its days' counts older than KEEP
+  (UTC days). Nothing else - never the audit
+  log, the two-step tables or any other record. In batches of BATCH rows,
+  each its own short transaction; a busy database ("database is locked") is
+  logged and the next run tries again: the cleanup counts as done only when
+  every batch went through.
+* Several processes (workers on Postgres) each clean up - deleting what is
+  gone already is harmless.
+* The wrong passwords noted since the last run (wrong_passwords.write, Q5), at
+  every run, first: one row per person, app and minute; heavy guessing goes on
+  the "To review" list. A busy database keeps them for the next run.
+* The delayed emails (deliver), at every run: the sign-in watch's events that
+  came due (sign_in_watch.DELAY after a sign-in stopped part-way, N7 / N19) -
+  each claimed by an UPDATE first, so of several processes exactly one tells
+  it; what still_news says is old news is dropped; the rest goes to the person
+  as ONE email - at most one per sign_in_watch.DELAYED_EVERY: what comes due
+  within that time waits for the next one and is told with it.
+* The administrators' summary (summarise), once every SUMMARY_EVERY - the
+  first FIRST_DAILY after the start: each administrator who sees entries new
+  on the "To review" list gets ONE email of how many (N20) - every entry, claimed
+  by an UPDATE, in one summary only. With it - or alone - the lines about the
+  sign-in countries check of each organisation whose setting is on (Phase 7b:
+  no country data, the lookup's misses of yesterday), once a day for each
+  organisation: its record of the day is the claim (N344-N346).
+* The country data (Phase 7b, app/countries/refresh.py), at every run: the
+  saved table read when another writer changed it; once a day - an hour later
+  after a failure - the registries' file checked and, when it changed,
+  downloaded in a thread of its own.
+* Their emails are sent here, in this thread, once the claim is committed - an
+  email counts as told only once it is sent (N127): one the mail server
+  refuses (or none set up) puts its claim back - a delayed email is due again
+  as long after as it has waited (5 minutes to an hour), and given up once its
+  event is a day old (N131); a summary's entries none of their administrators
+  got go in the next summary.
+* Each step stands on its own (review PY3): a busy database is logged and the
+  next run tries again; anything else a step raises is logged with its
+  traceback - at most once a FAILURE_LOG_EVERY, as it would come back at every
+  run - and the run goes on to the next step. A database error is "busy" only
+  when the database says so (_database, FX34); another one the database
+  named is named, never with its text, which holds the SQL and its
+  parameters; a driver error the database did not name (a bug in our own
+  code) keeps its traceback (FR1).
+"""
+from __future__ import annotations
+
+import threading
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
+
+from app.accounts import sign_in_watch, wrong_passwords
+from app.config import settings
+from app.countries import lookup as country_lookup
+from app.countries import refresh as country_data
+from app.db import base
+from app.db import models as m
+from app.logging_config import get_logger
+from app.mail import mailer, templates
+from app.tenancy import lock_roster
+from app.timeutil import as_utc
+
+log = get_logger(__name__)
+
+KEEP = timedelta(days=90)
+NETWORK_KEEP = timedelta(days=7)         # the lookup service's remembered answers (Phase 7b, N204)
+BATCH = 500
+EVERY = timedelta(minutes=5)
+CLEANUP_EVERY = timedelta(days=1)
+SUMMARY_EVERY = timedelta(days=1)
+FIRST_DAILY = timedelta(minutes=1)       # the first cleanup and summary: this long after the start
+FAILURE_LOG_EVERY = timedelta(days=1)    # a step's failure that comes back: logged at most this often
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# --- the 90-day cleanup --------------------------------------------------------------
+def _old(now: datetime):
+    """What the cleanup deletes: (name, model, which rows)."""
+    e, d, s, link = m.SignInEvent, m.Device, m.AuthSession, m.AccountLink
+    a, n = m.SignInAllowance, m.NetworkCountry
+    cutoff = now - KEEP
+    # Phase 7b (N214, N336): an entry an allowance is active on stays while it is - its Remove is there
+    active = select(a.event_id).where(a.event_id.is_not(None), a.removed_at.is_(None), a.until > now)
+    return (
+        ("events", e, and_(e.created_at < cutoff, e.id.not_in(active))),
+        ("devices", d, d.last_seen_at < cutoff),
+        # revoked then - or never revoked and run out by then (expires_at is never before its end)
+        ("sessions", s, or_(s.revoked_at < cutoff, and_(s.revoked_at.is_(None), s.expires_at < cutoff))),
+        ("links", link, or_(link.expires_at < cutoff, link.used_at < cutoff, link.revoked_at < cutoff)),
+        # Phase 7b: an allowance 90 days after it ended - removed, or run out (N198)
+        ("allowances", a, or_(a.removed_at < cutoff, a.until < cutoff)),
+        # ... the lookup's remembered answers after 7 days (N204)
+        ("networks", n, n.answered_at < now - NETWORK_KEEP),
+        # ... and the lookup's days' counts after 90 days (step 3b)
+        ("lookup_days", m.CountryLookupDay, m.CountryLookupDay.day < (now - KEEP).date()),
+    )
+
+
+def _key(model):
+    """The column a batch is picked by: the table's primary key."""
+    [column] = model.__table__.primary_key.columns
+    return getattr(model, column.key)
+
+
+def _delete_batch(model, ids: list[str], old) -> int:
+    """One batch, in its own transaction - a session's networks with it. The
+    DELETE repeats the age condition `old` (review DB3): a row renewed since it
+    was picked - a device that signed in meanwhile - stays. How many went."""
+    with base.SessionLocal() as db:
+        if model is m.AuthSession:      # a session that ended cannot become recent again
+            db.execute(delete(m.SessionNetwork).where(m.SessionNetwork.session_id.in_(ids)))
+        gone = db.execute(delete(model).where(_key(model).in_(ids), old)).rowcount
+        db.commit()
+    return gone
+
+
+def cleanup(now: datetime) -> dict[str, int]:
+    """Delete what is older than KEEP at `now` (the lookup's answers: older
+    than NETWORK_KEEP); how many rows of each kind. OperationalError when the
+    database is busy - the caller tries again."""
+    done = {}
+    for name, model, old in _old(now):
+        done[name] = 0
+        while True:
+            with base.SessionLocal() as db:
+                ids = list(db.execute(select(_key(model)).where(old).limit(BATCH)).scalars())
+            if ids:
+                done[name] += _delete_batch(model, ids, old)
+            if len(ids) < BATCH:
+                break
+    return done
+
+
+# --- the delayed emails ------------------------------------------------------------------
+def deliver(now: datetime) -> int:
+    """Tell what came due by `now`; how many emails went."""
+    e = m.SignInEvent
+    with base.SessionLocal() as db:
+        due = db.execute(select(e.user_id, e.id).where(e.notify_after <= now, e.notified_at.is_(None))
+                         .order_by(e.created_at, e.id)).all()   # one order: two processes lock alike (DB6)
+    people: dict[str, list[str]] = {}
+    for user_id, event_id in due:
+        people.setdefault(user_id, []).append(event_id)
+    sent = 0
+    for user_id, ids in people.items():
+        try:
+            sent += _deliver_to(user_id, ids, now)
+        except OperationalError as exc:
+            busy, name = _database(exc)
+            if not busy:                     # not this person's: the step's line says it (FX34)
+                raise
+            log.warning("upkeep: a delayed sign-in email waits for the next run - the database was busy (%s)",
+                        name)
+    return sent
+
+
+def _claim(db, ids: list[str]) -> list[str]:
+    """The rows of `ids` this process tells - each taken by clearing its due
+    time in ONE statement: one another process took first is not among them."""
+    e = m.SignInEvent
+    return [i for i in ids if db.execute(
+        update(e).where(e.id == i, e.notify_after.is_not(None), e.notified_at.is_(None))
+        .values(notify_after=None).execution_options(synchronize_session=False)).rowcount == 1]
+
+
+def _deliver_to(user_id: str, ids: list[str], now: datetime) -> int:
+    e = m.SignInEvent
+    with base.SessionLocal() as db:
+        last = db.execute(select(func.max(e.notified_at)).where(
+            e.user_id == user_id, e.kind.in_(sign_in_watch.DELAYED_KINDS),
+            e.notified_at > now - sign_in_watch.DELAYED_EVERY)).scalar()
+        if last is not None:                 # told lately: these wait, and go with the next email
+            db.execute(update(e).where(e.id.in_(ids), e.notify_after.is_not(None), e.notified_at.is_(None))
+                       .values(notify_after=as_utc(last) + sign_in_watch.DELAYED_EVERY)
+                       .execution_options(synchronize_session=False))
+            db.commit()
+            return 0
+        claimed = _claim(db, ids)
+        rows = db.execute(select(e).where(e.id.in_(claimed)).order_by(e.created_at)).scalars().all()
+        news = [row for row in rows if sign_in_watch.still_news(db, row)]
+        user = db.get(m.User, user_id)
+        mail = None
+        if news and user is not None and user.status == m.UserStatus.active:
+            for row in news:
+                row.notified_at = now
+                if row.kind in sign_in_watch.LISTED_WHEN_TOLD:
+                    row.listed_at = now
+            mail = sign_in_watch.stopped_notice(user.email, news)
+        told = [(row.id, as_utc(row.created_at)) for row in news]
+        db.commit()                          # the claim first: nothing is held while the mail server is asked
+    if mail is None:
+        return 0
+    if not _sent(mail):                      # told only once sent (N127): due again later, or given up (N131)
+        _not_sent(told, now)
+        return 0
+    return 1
+
+
+def _not_sent(events: list[tuple[str, datetime]], now: datetime) -> None:
+    """The delayed email of `events` (id, created_at) was not sent (N131).
+    Each waits as long as it has already waited since it first came due - at
+    least one run, at most DELAYED_EVERY: a short mail outage is retried within
+    minutes, a lasting one once an hour. One a DELAYED_GIVE_UP old is given
+    up: never due again and not told, but listed where the claim listed it -
+    the owner could not be told, the "To review" list is what is left."""
+    again: dict[datetime, list[str]] = {}
+    given_up = []
+    for event_id, created in events:
+        if now - created >= sign_in_watch.DELAYED_GIVE_UP:
+            given_up.append(event_id)
+            continue
+        waited = now - (created + sign_in_watch.DELAY)
+        again.setdefault(now + min(max(waited, EVERY), sign_in_watch.DELAYED_EVERY), []).append(event_id)
+    for when, ids in sorted(again.items()):
+        _put_back(ids, f"they are due again at {when:%Y-%m-%d %H:%M} UTC",
+                  notified_at=None, listed_at=None, notify_after=when)
+    if given_up:
+        _put_back(given_up, "given up - their email was refused a day after them; those of a listed kind "
+                  'stay on the "To review" list', given_up=True, notified_at=None, notify_after=None)
+
+
+# --- the administrators' daily summary ---------------------------------------------------
+def _claim_for_summary(db, now: datetime) -> list[str]:
+    """The entries new on the "To review" list that this process summarises -
+    each taken in ONE statement: one another process took is not among them."""
+    e = m.SignInEvent
+    ids = db.execute(select(e.id).where(e.listed_at.is_not(None), e.reviewed_at.is_(None),
+                                        e.summarised_at.is_(None),
+                                        e.created_at >= now - sign_in_watch.LOOK_BACK)
+                    .order_by(e.id)).scalars().all()         # one order: two processes lock alike (DB6)
+    return [i for i in ids if db.execute(
+        update(e).where(e.id == i, e.summarised_at.is_(None)).values(summarised_at=now)
+        .execution_options(synchronize_session=False)).rowcount == 1]
+
+
+# Phase 7b (N184, N208; N344-N346): the summary's lines about the sign-in countries check
+NO_COUNTRY_DATA = ("This PhishAwareness server has no country data. Sign-ins are not checked by country "
+                   "until it has some: Alert and Block do nothing now. Ask the server's operator to check "
+                   "the download of the registries' file.")
+COUNTRY_CLAIM = "country_summary"        # an organisation's record that its lines went (the claim of the day)
+COUNTRY_EVERY = SUMMARY_EVERY - timedelta(hours=1)    # ... once a day, whichever process's summary says them
+
+
+def not_asked(times: int) -> str:
+    return (f"The lookup service could not be asked {times} {'time' if times == 1 else 'times'} yesterday - "
+            "those sign-ins were checked with the registry files only.")
+
+
+def _country_lines(db, now: datetime) -> dict[str, list[str]]:
+    """The lines each organisation whose setting is on hears today, by its
+    id (in that order): no country data at all on this server (N184); with
+    the lookup ticked, how often it could not be asked yesterday (N208)."""
+    if not country_data.enabled():
+        return {}
+    c = m.SignInCountries
+    data, missed, lines = country_data.has_data(), None, {}
+    for tenant_id, second_source in db.execute(select(c.tenant_id, c.second_source)
+                                               .where(c.mode != m.CountryMode.off).order_by(c.tenant_id)):
+        said = [] if data else [NO_COUNTRY_DATA]
+        if second_source:
+            if missed is None:
+                missed = country_lookup.state(now=now, db=db).not_asked_yesterday
+            if missed:
+                said.append(not_asked(missed))
+        if said:
+            lines[tenant_id] = said
+    return lines
+
+
+def _claim_lines(db, tenant_id: str, lines: list[str], now: datetime) -> str | None:
+    """The organisation's lines, claimed for the day: under its lock, its
+    record of them - unless one was written within COUNTRY_EVERY (another
+    process said them). The record's id; None: not this process's to say."""
+    lock_roster(db, tenant_id)
+    a = m.AuditLog
+    if db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == COUNTRY_CLAIM,
+                                     a.created_at > now - COUNTRY_EVERY).limit(1)).first() is not None:
+        return None
+    claim = str(uuid.uuid4())
+    db.add(m.AuditLog(id=claim, tenant_id=tenant_id, actor="upkeep", action=COUNTRY_CLAIM, created_at=now,
+                      detail={"no_country_data": NO_COUNTRY_DATA in lines, "lines": len(lines)}))
+    return claim
+
+
+def _organisation_admins(db, tenant_id: str) -> list[str]:
+    """Who hears an organisation's lines: its active organisation
+    administrators - the active super administrator when it has none."""
+    u = m.User
+    told = list(db.execute(select(u.email).where(
+        u.tenant_id == tenant_id, u.role == m.UserRole.org_admin, u.status == m.UserStatus.active)
+        .order_by(u.email)).scalars())
+    return told or list(db.execute(select(u.email).where(
+        u.role == m.UserRole.super_admin, u.status == m.UserStatus.active).order_by(u.email)).scalars())
+
+
+def summarise(now: datetime) -> int:
+    """Tell each administrator, in ONE email, how much is new on their "To
+    review" list (N20) - the list's own audience (admins_to_tell); every entry
+    in one summary only. With it - or alone - the lines about the sign-in
+    countries check of each organisation they look after (Phase 7b, N344-N346),
+    once a day. The claims are committed before the emails go (N127): an
+    entry any of its administrators got stays summarised - one refused
+    administrator does not make the others get it again; an entry NONE of
+    them got goes back, into the next summary - and so do an organisation's
+    lines. How many emails went."""
+    e = m.SignInEvent
+    with base.SessionLocal() as db:
+        seen: dict[str, dict] = {}
+
+        def theirs(admin: str) -> dict:
+            return seen.setdefault(admin, {"accounts": set(), "events": set(), "high": 0, "notes": [],
+                                           "claims": set()})
+        # the organisations' locks first, by id - then the entries' claims: one order for every process
+        for tenant_id, lines in _country_lines(db, now).items():
+            claim = _claim_lines(db, tenant_id, lines, now)
+            for admin in _organisation_admins(db, tenant_id) if claim is not None else ():
+                told = theirs(admin)
+                told["claims"].add(claim)
+                told["notes"] += [line for line in lines if line not in told["notes"]]
+        for row in db.execute(select(e).where(e.id.in_(_claim_for_summary(db, now)))).scalars():
+            account = db.get(m.User, row.user_id)
+            for admin in sign_in_watch.admins_to_tell(db, account) if account is not None else ():
+                told = theirs(admin)
+                told["accounts"].add(account.id)
+                told["events"].add(row.id)
+                told["high"] += row.kind in sign_in_watch.HIGH_RISK
+        mails = [(templates.review_summary(to, accounts=len(t["accounts"]), events=len(t["events"]),
+                                           high=t["high"], notes=t["notes"]), t["events"], t["claims"])
+                 for to, t in sorted(seen.items())]
+        db.commit()                      # the claims first: nothing is held while the mail server is asked
+    sent, got, missed, kept, lost = 0, set(), set(), set(), set()
+    for mail, events, claims in mails:
+        if _sent(mail):
+            sent += 1
+            got |= events
+            kept |= claims
+        else:
+            missed |= events
+            lost |= claims
+    if missed - got:
+        _put_back(sorted(missed - got), "they go in the next summary", summarised_at=None)
+    if lost - kept:
+        _unclaim(sorted(lost - kept))
+    return sent
+
+
+def _unclaim(claims: list[str]) -> None:
+    """The country lines of these organisations reached none of their
+    administrators: their records go, in a short write of its own, so the
+    next summary says them (N346). Should that fail, the log says so."""
+    try:
+        with base.SessionLocal() as db:
+            db.execute(delete(m.AuditLog).where(m.AuditLog.id.in_(claims)))
+            db.commit()
+    except SQLAlchemyError as exc:
+        log.error("upkeep: the sign-in countries lines of %d organisation(s) reached no administrator, "
+                  "and could not be put back (%s) - they are said again tomorrow", len(claims),
+                  type(exc).__name__)
+        return
+    log.warning("upkeep: the sign-in countries lines of %d organisation(s) reached no administrator - the "
+                "next summary says them", len(claims))
+
+
+def _sent(mail) -> bool:
+    """Send `mail` now, in the upkeep thread - not through the queue: what it
+    tells counts as told only once it is sent (N127). False, logged, when it
+    was not (refused, no mail server set up, anything else)."""
+    try:
+        mailer.send(mail)
+    except Exception as exc:       # deliberate: whatever stopped it, its claim is put back - the log says why
+        log.warning("upkeep: an email (%s) to %s was not sent: %s: %s", mail.subject, mailer.mask(mail.to),
+                    type(exc).__name__, exc)
+        return False
+    return True
+
+
+def _put_back(ids: list[str], then: str, *, given_up: bool = False, **values) -> None:
+    """The email of the sign-in events `ids` was not sent: their claim is put
+    back (`values`) in a short write of its own, after the send - logged as
+    an error when they are `given_up` (N131). Should that write fail too, they
+    stay as claimed - the log names them."""
+    e = m.SignInEvent
+    try:
+        with base.SessionLocal() as db:
+            db.execute(update(e).where(e.id.in_(ids)).values(**values)
+                       .execution_options(synchronize_session=False))
+            db.commit()
+    except SQLAlchemyError as exc:
+        log.error("upkeep: sign-in events %s stay as claimed though their email was not sent - putting them "
+                  "back failed (%s)", ", ".join(ids), _database(exc)[1])
+        return
+    said = log.error if given_up else log.warning
+    said("upkeep: sign-in events %s were not told - %s", ", ".join(ids), then)
+
+
+# --- a step that fails: logged about once a day (the portal's N85 rule, review PY3) -----------
+_log_lock = threading.Lock()
+_failures: dict[str, list] = {}          # the step that failed -> [when it was last logged, how many since]
+
+
+def _failed(what: str, now: datetime, name: str, error: Exception | None = None,
+            key: str | None = None) -> None:
+    """Log that the step `what` failed (`name`: what failed) - with the
+    traceback of `error` when given - at most once a FAILURE_LOG_EVERY per
+    `key` (the step's name unless said), saying how many such failures were
+    left out since its last line: one that comes back at every run would be
+    logged every EVERY."""
+    key = key or what
+    with _log_lock:
+        seen = _failures.get(key)
+        if seen is not None and now - seen[0] < FAILURE_LOG_EVERY:
+            seen[1] += 1
+            return
+        left_out = seen[1] if seen is not None else 0
+        _failures[key] = [now, 0]
+    more = f" - {left_out} more such failures since the last such line" if left_out else ""
+    log.error("upkeep: %s failed (%s) - the next run tries again%s", what, name, more, exc_info=error)
+
+
+def _worked(what: str) -> None:
+    """The step `what` went through: its next failure is news at once - of
+    every kind kept under it (`what:...`, FX34)."""
+    with _log_lock:
+        for key in [key for key in _failures if key == what or key.startswith(what + ":")]:
+            del _failures[key]
+
+
+BUSY = ("SQLITE_BUSY", "SQLITE_LOCKED")  # SQLite's names (and extended ones) for a database held elsewhere
+BUSY_SQLSTATE = ("40", "55P03")          # Postgres: class 40 (serialization, deadlock); lock not available
+
+
+def _database(exc: Exception) -> tuple[bool, str]:
+    """(is it busy, its name for the log) - a database error as SQLAlchemy
+    raises it (FX34, N132 - the portal's FX28 rule, and Postgres's). Busy only
+    when the database says so: SQLite's SQLITE_BUSY / SQLITE_LOCKED or one of
+    their extended codes; Postgres's SQLSTATE class 40 or 55P03 - the next run
+    tries again. Any other is named - as SQLite names it, or by the driver
+    error's class and SQLSTATE (`DiskFull 53100`; a lost connection has no
+    SQLSTATE: `OperationalError`): the name holds no SQL or parameters, the
+    error's text does. Neither (another driver, a fake): an OperationalError
+    is busy, as before, and is named by its type."""
+    orig = getattr(exc, "orig", None)
+    name = getattr(orig, "sqlite_errorname", None)
+    if name:
+        return name.startswith(BUSY), name
+    if hasattr(orig, "pgcode"):              # psycopg2
+        code = orig.pgcode
+        named = f"{type(orig).__name__} {code}" if code else type(orig).__name__
+        return bool(code) and code.startswith(BUSY_SQLSTATE), named
+    return isinstance(exc, OperationalError), type(exc).__name__
+
+
+def _named_by_database(exc: Exception) -> bool:
+    """Is it an error the database itself named (FR1, N132)? SQLite's
+    `sqlite_errorname` or psycopg2's SQLSTATE on the driver's error - or an
+    OperationalError, as before (busy when the database says so; another
+    driver's, or one without a name, by its type). A driver error the
+    database did not name - sqlite3's ProgrammingError for a value it cannot
+    bind, a wrong number of bindings, a closed database; an InterfaceError -
+    is a bug in our own code: it is not."""
+    if not isinstance(exc, DBAPIError):
+        return False
+    orig = exc.orig
+    return (isinstance(exc, OperationalError) or bool(getattr(orig, "sqlite_errorname", None))
+            or bool(getattr(orig, "pgcode", None)))
+
+
+def _step(what: str, busy: str, run, now: datetime):
+    """One step of a run - what it returned, None when it raised; the run goes
+    on either way (review PY3). A busy database passes: logged as `busy`, with
+    its name - the next run tries again. Anything else would come back at every
+    run: logged within the once-a-day rule - an error the database named (a
+    read-only database, a full disk, a constraint: not only an
+    OperationalError - RS1; see _named_by_database, FR1) as an error naming
+    it, keyed by the step and that name, without its text or traceback, which
+    hold the SQL (FX34); anything else - a driver error the database did not
+    name included - with its traceback, keyed by the step (the bound values
+    stay hidden outside development: hide_parameters)."""
+    try:
+        done = run(now)
+    except Exception as exc:       # deliberate: one step's failure must not skip the rest of the run
+        if _named_by_database(exc):
+            held, name = _database(exc)
+            if held:
+                log.warning("upkeep: " + busy, name)
+            else:
+                _failed(what, now, name, key=f"{what}:{name}")
+        else:
+            _failed(what, now, type(exc).__name__, error=exc)
+        return None
+    _worked(what)
+    return done
+
+
+# --- one process's job -----------------------------------------------------------------
+@dataclass
+class Job:
+    """What one process's upkeep remembers between runs."""
+    started: datetime = field(default_factory=_now)
+    cleaned: datetime | None = None
+    summarised: datetime | None = None
+
+    def _due(self, last: datetime | None, every: timedelta) -> datetime:
+        return self.started + FIRST_DAILY if last is None else last + every
+
+    def run_once(self, now: datetime | None = None) -> None:
+        now = now or _now()
+        _step("the wrong passwords' write", "the wrong passwords noted wait for the next run - the database "
+              "was busy (%s)", wrong_passwords.write, now)
+        _step("the delayed sign-in emails", "the delayed sign-in emails wait for the next run - the database "
+              "was busy (%s)", deliver, now)
+        if now >= self._due(self.cleaned, CLEANUP_EVERY):
+            done = _step("the 90-day cleanup", "the 90-day cleanup did not finish - the database was busy "
+                         "(%s); the next run tries again", cleanup, now)
+            if done is not None:
+                self.cleaned = now
+                if any(done.values()):
+                    log.info("upkeep: the 90-day cleanup deleted %s", done)
+        _step("the country data", "the country data waits for the next run - the database was busy (%s)",
+              country_data.upkeep_step, now)
+        if now >= self._due(self.summarised, SUMMARY_EVERY):
+            if _step("the administrators' summary", "the administrators' summary waits for the next run - "
+                     "the database was busy (%s)", summarise, now) is not None:
+                self.summarised = now
+
+
+# --- the thread ----------------------------------------------------------------------------
+_lock = threading.Lock()
+_thread: threading.Thread | None = None
+_stop, _wake, _ran = threading.Event(), threading.Event(), threading.Event()
+
+
+def _loop(job: Job) -> None:
+    while not _stop.is_set():
+        try:
+            job.run_once()
+        except Exception:        # deliberate: one failed run must not end the job - the log says why
+            log.exception("upkeep: a run failed")
+        _ran.set()
+        _wake.wait(EVERY.total_seconds())
+        _wake.clear()
+
+
+def start() -> None:
+    """Start the thread (once) - unless the UPKEEP setting is off."""
+    global _thread
+    if not settings.UPKEEP:
+        return
+    with _lock:
+        if _thread is not None and _thread.is_alive():
+            return
+        _stop.clear()
+        _wake.clear()
+        _ran.clear()
+        _thread = threading.Thread(target=_loop, args=(Job(),), name="upkeep", daemon=True)
+        _thread.start()
+
+
+def wake() -> None:
+    """Run now rather than at the next EVERY."""
+    _wake.set()
+
+
+def running() -> bool:
+    return _thread is not None and _thread.is_alive()
+
+
+def wait_for_a_run(timeout: float) -> bool:
+    """Did a run finish (since the start) within `timeout` seconds? For tests."""
+    return _ran.wait(timeout)
+
+
+def stop(timeout: float = 5) -> None:
+    """Stop the thread, waiting up to `timeout` seconds for a run to finish."""
+    global _thread
+    with _lock:
+        thread, _thread = _thread, None
+    if thread is not None:
+        _stop.set()
+        _wake.set()
+        thread.join(timeout)
