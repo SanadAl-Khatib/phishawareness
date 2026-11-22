@@ -209,7 +209,7 @@ backend\.venv\Scripts\python.exe -m pytest portal\app\tests -q
 
 ```bash
 cd backend
-pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt
 python -m pytest app/tests -q      # correctness + E1
 python scripts/run_eval.py         # E1 + E2/E3 harness demonstrations
 python scripts/run_synthetic.py    # end-to-end pipeline on synthetic data
