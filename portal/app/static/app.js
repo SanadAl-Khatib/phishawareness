@@ -605,7 +605,11 @@ const App = (() => {
   // out (review C6) - asked as whoever it is now (the tab shows no one).
   function otherAccount(kind){
     stopWatch(); endPause(); closeDialogs();
-    state.empUser=null; state.admin=null; setChrome(); title('Another account');
+    state.empUser=null; state.admin=null;
+    // the tab has left those sign-ins: nothing they held stays, and an answer for them still on its way
+    // lands nowhere - not on the screens of the account it goes on as (FX12; FX37's guard)
+    Emp.forget(); Adm.forget();
+    setChrome(); title('Another account');
     view().innerHTML = `
       <div class="card" style="max-width:440px;margin:6vh auto">
         <h2>Signed in to another account</h2>
