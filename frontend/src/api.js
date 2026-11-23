@@ -44,9 +44,12 @@ let outside = false;
 // The requests sent so far, counted, and the place of the latest one refused
 // as outside (review FX50, RQ1, N467): only a request sent after that one says
 // the network is let in again - one sent before it may have left before the
-// network moved, however late its answer comes (see call()).
+// network moved, however late its answer comes (see call()). And the mirror
+// (review FX68): the place of the latest one that went through - a refusal of
+// a request sent before it is old news, the network was let in by then.
 let requestsSent = 0;
 let refusedPlace = 0;
+let passedPlace = 0;
 function nextAccount() {
   generation += 1;
   const over = pause;
@@ -265,10 +268,7 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
   const place = ++requestsSent;         // ... and its place among the requests sent (RQ1)
   const res = await send(path, opts);
   if (res.ok) {
-    // this network is let in again - if this request was sent after the latest one refused (RQ1,
-    // N467). So never by an account this tab has left: every request of the next one was sent after
-    // all of its own, so the next one's line has a later refusal than any of them (R7)
-    if (!noSession && place > refusedPlace) outsideOver();
+    if (!noSession) wentThrough(place);
     return res;
   }
   const body = await bodyOf(res);
@@ -276,7 +276,7 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
   // next request from a trusted network simply works
   if (res.status === 401 && !noSession && body?.code === OUTSIDE_COUNTRY) {
     const sentence = textOrNull(body.detail) || OUTSIDE_SENTENCE;
-    if (generation === asked) outsideSaid(sentence, place);
+    if (generation === asked && place > passedPlace) outsideSaid(sentence, place);      // FX68: not old news
     throw new ApiError(401, sentence, { code: OUTSIDE_COUNTRY });
   }
   // not an end: the request waits for the owner's code, then goes again (N19)
@@ -322,8 +322,10 @@ const CONFIRM_SENTENCE = "This sign-in is being used from a network it has not u
 // the server's sentence, and the next request from a trusted network simply
 // works. The App hears "phish-outside-country" (`detail.sentence`) and says it
 // until a request of this account sent after the refused one goes through
-// ("phish-outside-over" - RQ1) - or the account leaves this tab. The code to go on is refused so too, before any
-// code is looked at: its question stays.
+// ("phish-outside-over" - RQ1) - or the account leaves this tab; a refusal of a
+// request sent before the latest one that went through says nothing (FX68).
+// The code to go on is refused so too, before any code is looked at: its
+// question stays.
 export const OUTSIDE_COUNTRY = "outside_country";
 const OUTSIDE_SENTENCE = "This network is outside the countries your organisation trusts. An administrator must "
   + "approve it. Your administrators have been told.";
@@ -333,6 +335,15 @@ function outsideSaid(sentence, place) {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("phish-outside-country", { detail: { sentence } }));
   }
+}
+// A session request of this account went through - its place is kept (FX68) - and
+// so the network is let in again if it was sent after the latest one refused
+// (RQ1, N467). Never by an account this tab has left: every request of the next
+// one was sent after all of its own, so the next one's line has a later refusal
+// than any of them (R7).
+function wentThrough(place) {
+  passedPlace = Math.max(passedPlace, place);       // answers may come back in another order
+  if (place > refusedPlace) outsideOver();
 }
 function outsideOver() {
   if (!outside) return;
@@ -410,13 +421,14 @@ async function shownAgain() {
   if (!res || pause !== p || generation !== asked) return;
   if (res.ok) {
     probe.res = res;
+    wentThrough(place);                 // a request that went through, as any other (FX68)
     pauseOver(p);
     window.dispatchEvent(new CustomEvent("phish-confirm-over", { detail: { id: p.id } }));
     return;
   }
   const body = await bodyOf(res);
   if (res.status === 401 && body?.code === OUTSIDE_COUNTRY) {      // no end: the question stays (N192)
-    if (generation === asked) outsideSaid(textOrNull(body.detail) || OUTSIDE_SENTENCE, place);
+    if (generation === asked && place > passedPlace) outsideSaid(textOrNull(body.detail) || OUTSIDE_SENTENCE, place);
     return;
   }
   if (res.status === 401 && body?.code !== CONFIRM_AGAIN && generation === asked) {
