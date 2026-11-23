@@ -3264,7 +3264,7 @@ const Adm = (() => {
         <button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save policy</button>
       </div>
       <div class="card" id="sic">
-        <h2>Sign-in countries</h2>
+        <h2 id="sic-h" tabindex="-1">Sign-in countries</h2>
         <div id="sic-body"><p class="muted">Loading...</p></div>
       </div>`;
     return signInCountries();
@@ -3324,8 +3324,7 @@ const Adm = (() => {
     catch(e){
       const box=$id('sic-body');
       if(e.handled || !still() || !box) return;           // signed out, or another page now
-      const why=e.status ? e.message : 'The portal did not answer.';
-      box.innerHTML=`<p class="muted">${App.esc('Could not load the sign-in countries: '+why)}</p>`;
+      sicFailed(e.status ? e.message : 'The portal did not answer.');
       return;
     }
     const box=$id('sic-body');
@@ -3333,6 +3332,16 @@ const Adm = (() => {
     // IPinfo's credit line goes with the lookup service's state (N210 - the console's settings section)
     box.innerHTML=sicLines(d).map((l)=>`<p>${App.esc(l)}</p>`).join('')+((d.lookup || {}).service ? CREDIT_HTML : '');
   }
+  // A failed read is said as the page's other failed reads (7b review A6, N458): in the alert line - the card
+  // loads after the page has taken the focus -, in the card not muted (it is no fact of the setting), with Try again.
+  function sicFailed(why){
+    const text='Could not load the sign-in countries: '+why;
+    $id('sic-body').innerHTML=`<p>${App.esc(text)}</p>
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.sicReload">Try again</button>`;
+    App.say(text,'alert');
+  }
+  // "Try again" goes when pressed: the focus to the card's heading first, and what was said of the failure goes
+  function sicReload(){ const h=$id('sic-h'); if(h) h.focus(); App.say(''); return signInCountries(); }
 
   async function saveSettings(){
     const body={ pa_base_url:$id('sUrl').value.trim(), pa_tenant_id:$id('sTid').value.trim(),
@@ -3367,7 +3376,7 @@ const Adm = (() => {
            askAllow, closeAllow, doAllow, askRemove, closeRemove, doRemove,
            assign, policies, createPolicy, uploadPolicy, deactivatePolicy,
            modules, createModule, deactivateModule, ticketing, saveTicketConfig,
-           testTicket, settings, saveSettings, testSettings };
+           testTicket, settings, sicReload, saveSettings, testSettings };
 })();
 
 document.addEventListener('DOMContentLoaded', App.boot);
