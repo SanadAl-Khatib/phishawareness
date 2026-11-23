@@ -2825,7 +2825,7 @@ const Adm = (() => {
     if(!more) return;
     if(value==='chosen'){
       more.innerHTML = `<fieldset class="field"><legend>The countries to allow (1 to 30)</legend>
-          <ul class="plain-list" id="allow-listed">${listed.map(box).join('')}</ul>
+          <ul class="plain-list" id="allow-listed" role="list">${listed.map(box).join('')}</ul>
           <label for="allow-find">Find a country by name or code</label>
           <input id="allow-find" type="search" maxlength="60" autocomplete="off" aria-describedby="allow-count">
           <p class="small muted" id="allow-found" role="status"></p>
@@ -2882,7 +2882,8 @@ const Adm = (() => {
     const all=BY_NAME.filter((code)=>!listed.includes(code)
       && (code.toLowerCase()===typed || COUNTRY_NAMES[code].toLowerCase().includes(typed)));
     const shown=all.slice(0, PICK_SHOWN);
-    out.innerHTML = shown.length ? `<ul class="plain-list">${shown.map(box).join('')}</ul>` : '';
+    // role="list": an unbulleted list keeps its list role in Safari too (7b review A7, N459 - 7a's A5)
+    out.innerHTML = shown.length ? `<ul class="plain-list" role="list">${shown.map(box).join('')}</ul>` : '';
     const text = !all.length ? NONE_MATCHES
       : all.length>PICK_SHOWN ? PICK_SHOWN+' shown - type more of the name to see the others.'
       : all.length===1 ? '1 country matches.' : all.length+' countries match.';
