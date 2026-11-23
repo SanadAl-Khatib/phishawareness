@@ -9,6 +9,10 @@ import { countryName } from "../signIns.js";
 // them; one ticked there joins the list above and the focus goes back to the
 // search. 1 to `max` (at the most, no more can be ticked). `chosen`: codes, in
 // the order ticked; `onChange(codes)`; `legend`: what the countries are for.
+// Enter in the search submits nothing (review FX40, N457): the search is a
+// field of the form the picker serves, and the browser's Enter there would
+// send that form - the setting saved, or "Allow until" given - before the
+// country was even found.
 const SHOWN = 12;
 const BY_NAME = Object.keys(NAMES).sort((a, b) => NAMES[a].localeCompare(NAMES[b]));
 
@@ -46,7 +50,9 @@ export default function CountryPicker({ legend, chosen, onChange, max = 30 }) {
       {listed.length > 0 && <ul className="plain-list">{listed.map(box)}</ul>}
       <label htmlFor={`${id}-find`}>Find a country by name or code</label>
       <input id={`${id}-find`} ref={search} type="search" className="input" maxLength={60} value={find}
-             onChange={(e) => setFind(e.target.value)} aria-describedby={`${id}-count`} />
+             onChange={(e) => setFind(e.target.value)}
+             onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
+             aria-describedby={`${id}-count`} />
       {typed && (matches.length
         ? <ul className="plain-list">{matches.map(box)}</ul>
         : <p className="field-hint">No other country matches that.</p>)}
