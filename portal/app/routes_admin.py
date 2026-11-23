@@ -612,7 +612,10 @@ def activity_review(state: Literal["open", "reviewed", "allowed"] = "open", admi
     kinds (PhishAwareness tells the administrators of those at once).
     `state=allowed` (Phase 7b, N214): the entries an allowance is active on,
     reviewed or not, whatever their age - Remove stays in reach. Each entry
-    carries its active allowances and where its network was (`country`)."""
+    carries its active allowances and where its network was (`country`).
+    `time_zone`: the organisation's, as this portal holds it (None: it names
+    none - UTC, as `trusted_countries` counts then) - the page counts "Allow
+    until"'s days by it, as `activity_allow` does (FX34's W4 and W6, N469)."""
     e, u, a = m.PortalSignInEvent, m.PortalUser, m.PortalSignInAllowance
     now = sessions._now()
     # `allowed`: by the active allowances (a few rows), not by the 90 days
@@ -628,7 +631,7 @@ def activity_review(state: Literal["open", "reviewed", "allowed"] = "open", admi
          "browser": row.ua_family, "network": row.ip_prefix, "at": _at(row.created_at), "count": row.count,
          "reviewed_at": _at(row.reviewed_at), "reviewed_by": row.reviewed_by, "note": row.review_note,
          "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, [])}
-        for row, email in rows]}
+        for row, email in rows], "time_zone": trusted_countries.stored(db).time_zone}
 
 
 @router.post("/activity/review/{entry_id}/reviewed")

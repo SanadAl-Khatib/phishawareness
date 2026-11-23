@@ -163,8 +163,8 @@ describe("the Allowed list and an entry's allowances (N394, N214)", () => {
     expect(button("Allowed").getAttribute("aria-pressed")).toBe("true");
     const said = [...document.querySelectorAll("#rv-list .allowances li")].map(text);
     expect(said).toEqual([
-      "Allowed from United States (US) and Canada (CA) until 26 November 2026 at 22:59 - by boss2@acme.test. Remove",
-      "Allowed from any country until 26 November 2026 at 22:59 - by boss2@acme.test. Remove"]);
+      "Allowed from United States (US) and Canada (CA) until the end of 26 November 2026 - by boss2@acme.test. Remove",
+      "Allowed from any country until the end of 26 November 2026 - by boss2@acme.test. Remove"]);
     const remove = document.querySelector("#rv-list .allowances button");
     expect(remove.getAttribute("aria-describedby")).toBe("allowance-a1");
     expect(text($("allowance-a1"))).toContain("Allowed from United States (US)");
@@ -442,7 +442,7 @@ describe("Remove (N394)", () => {
     expect(d.getAttribute("aria-labelledby")).toBe("remove-h");
     expect(d.getAttribute("aria-describedby")).toBe("remove-p remove-points");
     expect(text($("remove-p"))).toBe("ann@example.test Allowed from United States (US) and Canada (CA) until "
-      + "26 November 2026 at 22:59 - by boss2@acme.test.");
+      + "the end of 26 November 2026 - by boss2@acme.test.");
     expect([...d.querySelectorAll("li")].map(text)).toEqual([
       "From the next sign-in or request it lets nothing through: from outside the trusted countries, Block stops "
         + "them again.", "They are told by email."]);

@@ -351,6 +351,8 @@ const App = (() => {
     // only spaces in a field that must hold something is "missing" too
     if(f.validity.valueMissing || (f.required && !f.value.trim())) return f.dataset.missing || 'Fill in this field.';
     if(f.validity.typeMismatch && f.type==='email') return 'Enter an address like name@company.com.';
+    // a day before the field's first or after its last (its min / max): its own words (Phase 7b, FX34's W6)
+    if(f.validity.rangeUnderflow || f.validity.rangeOverflow) return f.dataset.range || 'Check this field.';
     return 'Check this field.';
   }
   function checkFields(form){
@@ -2538,10 +2540,30 @@ const Adm = (() => {
     ? r.actor_email : 'the employee';
   // --- where a network was (Phase 7b): App's helpers - the employee's Security page says it too (N410) ------
   const {COUNTRY_NAMES, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf, outsideOf, CREDIT_HTML}=App;
-  // An active allowance in words (N394): until when in the viewer's time - the organisation's day ends then.
+  // The organisation's own days (Phase 7b - FX34's W4 and W6, N469): "Allow until" counts them as the server does
+  // (trusted_countries.today / end_of), by the organisation's time zone the review list says - UTC when it names
+  // none, or one this browser does not know (the server's own rule). The viewer's zone counts for nothing.
+  let rvZone='UTC';
+  function zoneOf(name){
+    if(typeof name!=='string' || !name) return 'UTC';
+    try{ new Intl.DateTimeFormat('en-GB', {timeZone:name}); return name; }catch(e){ return 'UTC'; }
+  }
+  // the organisation's date at the instant `ms`, as a date field holds it ("2026-11-28")
+  function orgDay(ms){
+    const parts=new Intl.DateTimeFormat('en-GB', {timeZone:rvZone, year:'numeric', month:'2-digit', day:'2-digit'})
+      .formatToParts(new Date(ms));
+    const part=(type)=>parts.find((p)=>p.type===type).value;
+    return part('year')+'-'+part('month')+'-'+part('day');
+  }
+  // a day `n` days on, and a day in words ("28 November 2026") - calendar days, whatever the zone
+  const daysOn=(day, n)=>new Date(Date.parse(day+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+  const dayWords=(day)=>new Date(day+'T12:00:00Z').toLocaleDateString('en-GB',
+    {day:'numeric', month:'long', year:'numeric', timeZone:'UTC'});
+  // An active allowance in words (N394): it lasts to the end of a day of the organisation's - that day is named,
+  // as the dialog and the emails name it (W4: the next midnight in the viewer's time read as another day).
   const allowedOf=(a)=>'Allowed from '+(a.scope==='any' ? 'any country'
-    : countryNames((a.countries||[]).map(countryName)))+' until '+App.when(a.until)+' - by '
-    +(a.granted_by || 'an administrator')+'.';
+    : countryNames((a.countries||[]).map(countryName)))+' until the end of '+dayWords(orgDay(Date.parse(a.until)-1))
+    +' - by '+(a.granted_by || 'an administrator')+'.';
 
   // --- what waits for review (Phase 7a, N20 - the console's "To review" list):
   // what the sign-in watch put on the administrators' list about employees'
@@ -2721,24 +2743,21 @@ const Adm = (() => {
   // N393): the employee may sign in from outside the trusted countries until the end of a day -
   // from the countries that were outside then ("these", preselected: one step), chosen ones (a
   // picker, 1 to 30, the stopped ones ticked already) or all countries - which is Block switched
-  // off for them, so it needs YOUR code (PhishAwareness checks it). The day: 7 on unless changed, at
-  // most 30, by the organisation's own days - the server checks and says so (the field goes by the
-  // viewer's days and has no min / max: the page's own check could only say "Check this field.").
+  // off for them, so it needs YOUR code (PhishAwareness checks it). The day: a week on unless changed,
+  // from today to 30 days on - the organisation's own days (FX34's W6, N469: its time zone, from the
+  // review list): the field offers only those, and a day typed outside them is said at the field in
+  // the server's own words before anything is sent; the server checks again.
   // The entry is marked reviewed with it, with the note. Every refusal is said in the dialog, the
   // focus on it; a wrong code empties the field; gone meanwhile (404): the list again, said there.
   const ALLOW_TITLE='Allow sign-ins from outside the trusted countries?';
-  const ALLOW_DAYS=7, PICK_MAX=30, PICK_SHOWN=12;
+  const ALLOW_DAYS=7, ALLOW_FURTHEST=30, PICK_MAX=30, PICK_SHOWN=12;
+  // a day out of range, in the server's words (routes_admin.BAD_DATE)
+  const BAD_DATE="Pick a date from today to 30 days from now, by your organisation's own days.";
   const CHOOSE_ONE='Choose at least one country.';
   const ALLOWED_SAID='Allowed. While it lasts, the entry is on the Allowed list - with Remove.';
   const ALLOW_WAIT='Wait a moment - it is being allowed.';
   const BY_NAME=Object.keys(COUNTRY_NAMES).sort((a,b)=>COUNTRY_NAMES[a].localeCompare(COUNTRY_NAMES[b]));
   let allowing=null, allowBusy=false, allowFrom=null, picked=[], listed=[];
-  // the day `n` days from the viewer's today, as a date field holds it
-  function dayIn(n){
-    const d=new Date();
-    d.setDate(d.getDate()+n);
-    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-  }
   function allowDialog(){
     let d=$id('allow-dlg');
     if(d) return d;
@@ -2773,6 +2792,7 @@ const Adm = (() => {
     picked=outside.map((p)=>p.code).filter((code)=>code!==UNKNOWN_COUNTRY);
     listed=[...picked];
     const these=countryNames(outside.map((p)=>p.name)) || 'the countries it came from';
+    const today=orgDay(Date.now());          // the organisation's (W6, N469)
     const choice=(value, label, on)=>`<label class="check"><input type="radio" name="allow-scope" value="${value}"`
       +`${on ? ' checked' : ''}> ${App.esc(label)}</label>`;
     const d=allowDialog();
@@ -2784,7 +2804,7 @@ const Adm = (() => {
         </fieldset>
         <div id="allow-more"></div>
         <label for="allow-date">Until the end of</label>
-        <input id="allow-date" type="date" required data-missing="Pick the last day it allows." value="${dayIn(ALLOW_DAYS)}" aria-describedby="allow-date-hint allow-date-error">
+        <input id="allow-date" type="date" required min="${today}" max="${daysOn(today, ALLOW_FURTHEST)}" value="${daysOn(today, ALLOW_DAYS)}" data-missing="Pick the last day it allows." data-range="${App.esc(BAD_DATE)}" aria-describedby="allow-date-hint allow-date-error">
         <p class="small field-error" id="allow-date-error"></p>
         <p class="small muted" id="allow-date-hint">At most 30 days from today, by your organisation's own days.</p>
         <label for="allow-note">Note (optional)</label>
@@ -2993,6 +3013,7 @@ const Adm = (() => {
     let html;
     try{
       if(!Array.isArray(rows) || !App.allLists(review, ['entries'])) throw new Error(App.UNREADABLE);
+      rvZone=zoneOf(review.time_zone);       // before an allowance's day is put in words (W4, N469)
       html=activityHtml(rows, review.entries);
     }catch(e){ return activityFailed(App.UNREADABLE); }
     rvEntries=review.entries;

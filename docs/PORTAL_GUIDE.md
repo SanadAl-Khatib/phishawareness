@@ -473,7 +473,8 @@ other failure does.
   - has **Allow until**: these countries only (preselected), chosen countries
   (1 to 30, by name or code) or all countries (your own code - checked by
   PhishAwareness, `at` "allow_any"), until the end of a day (a week on unless
-  changed; at most 30 days by the organisation's days), with a note; the entry
+  changed; from today to 30 days on by the organisation's days - the list says
+  its time zone, so the date field offers only those days), with a note; the entry
   is marked reviewed and the employee is emailed (`POST
   /api/portal/admin/activity/review/{id}/allow`). Nobody allows their own
   sign-in. An allowance wider than the entry is told to the organisation's
@@ -484,7 +485,8 @@ other failure does.
   is allowed. Each entry shows where its network was ("Where: ...", the
   lookup service's answer when it differs, with IPinfo's credit line "IP
   address data is powered by IPinfo" linked to https://ipinfo.io) and its
-  active allowances, each with **Remove** (it asks first; `POST
+  active allowances ("Allowed from ... until the end of <the organisation's
+  day> - by <who>."), each with **Remove** (it asks first; `POST
   .../review/allowances/{id}/remove`; the employee is told); the **Allowed**
   list (`?state=allowed`) holds every entry an allowance is active on.
 - **The daily summary** (9b) also says, while the check is on, when the portal
