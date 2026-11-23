@@ -16,7 +16,8 @@ import IpinfoCredit from "./IpinfoCredit.jsx";
 // there is none (N184) -, "your address now" by the registries' files and,
 // with the tick saved, the lookup's remembered answer; the lookup's state (its
 // last answer, yesterday's questions it could not be asked - N208) under its
-// credit line. A save needs YOUR code (a step-up, never sent again after a
+// credit line; with a portal, whether it has read the setting since its last
+// change (FX18, N501). A save needs YOUR code (a step-up, never sent again after a
 // pause). Every refusal is said in the server's words, the focus on it - a
 // 409 keeps the code (it was not used), a wrong one empties the field for the
 // next; the lookup service's refusal of your own address is said in the
@@ -39,7 +40,8 @@ const notListed = (zone) => `${zone} is not on the list of time zones. Pick one 
 const zoneRefused = (zone) => `This server does not know the time zone ${zone}. Pick another from the list - a city `
   + "with the same time will do. Nothing was saved.";
 const CODE_FIRST = "Type the code your authenticator app shows now.";
-const SAVED = "Saved. The other administrators are told by email. The portal follows the change within 5 minutes.";
+const SAVED = "Saved. The other administrators are told by email.";
+const PORTAL_FOLLOWS = "The portal follows the change within 5 minutes.";    // with a portal only (N501, FX18)
 const UNCHANGED = "Nothing was changed - the setting was already this.";
 // With the tick, the lookup service placed YOUR address outside the countries chosen - though the registry files
 // (and "Your address now") put it inside: its own refusal, said with its country (review FX33, N502). Without the
@@ -108,6 +110,18 @@ function lookupLines(lk) {
     + "were checked with the registry files only." : "Yesterday (UTC) it could be asked every time.";
   return `The lookup service (${lk.provider}): ${last} ${missed}`;
 }
+// Whether the portal has read the setting since its last change (N501, review FX18 - F5): said only when the
+// organisation has a portal token and the setting was ever saved - else null.
+function portalLine(c) {
+  if (!c.portal_token || !c.updated_at) return null;
+  const read = c.portal_read_at;
+  if (read && Date.parse(read) >= Date.parse(c.updated_at)) {
+    return `The portal last read this setting on ${localDateTime(read)}.`;
+  }
+  const before = read ? ` - it last read it on ${localDateTime(read)}` : "";
+  return `The portal has not read this setting since it was last changed${before}. It reads it every 5 minutes; `
+    + "if it still has not after that, the portal's log says why.";
+}
 
 export default function SignInCountries({ tenantId }) {
   const [cfg, setCfg] = useState(null);
@@ -174,7 +188,7 @@ export default function SignInCountries({ tenantId }) {
     setBusy(false);
     setCode("");
     show(c);
-    say(changed ? [SAVED, c.warning].filter(Boolean).join(" ") : UNCHANGED);
+    say(changed ? [SAVED, c.portal_token && PORTAL_FOLLOWS, c.warning].filter(Boolean).join(" ") : UNCHANGED);
   }
 
   if (!cfg) {
@@ -194,6 +208,7 @@ export default function SignInCountries({ tenantId }) {
   const second = cfg.second_source;               // the server gives its answer only with the tick saved
   // IPinfo's credit line wherever an answer of the service shows - the refusal that names its country too
   const credit = lk.service || (second && address.second && address.second !== "none") || byLookup;
+  const portal = portalLine(cfg);
   return (
     <div className="panel">
       <div className="panel-head"><h2>{TITLE}</h2></div>
@@ -219,6 +234,7 @@ export default function SignInCountries({ tenantId }) {
           {lk.service && <p>{lookupLines(lk)}</p>}
           {credit && <IpinfoCredit credit={lk.credit} url={lk.credit_url} />}
           {cfg.updated_by && <p className="dim">Last changed by {cfg.updated_by}, {localDateTime(cfg.updated_at)}.</p>}
+          {portal && <p>{portal}</p>}
         </div>
         <form onSubmit={save} aria-labelledby={`${id}-title`}>
           {/* a group of choices, not a field: the Scoring model's cards (FX31) */}

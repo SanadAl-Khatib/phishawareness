@@ -878,12 +878,15 @@ function settingShaped(b) {
     && [a.country, a.name, a.second, a.second_name].every(textOrNone)
     && typeof d.has_data === "boolean" && typeof d.is_old === "boolean" && (!d.has_data || aDay(d.date))
     && typeof b.install_off === "boolean" && typeof b.install_switch_unknown === "boolean" && textOrNone(b.warning)
+    && typeof b.portal_token === "boolean" && (b.portal_read_at === null || aTime(b.portal_read_at))
     && filled(lk.provider) && filled(lk.credit) && typeof lk.credit_url === "string" && typeof lk.service === "boolean"
     && (lk.last_answer === null || aTime(lk.last_answer))
     && Number.isInteger(lk.not_asked_yesterday) && lk.not_asked_yesterday >= 0;
 }
-// The setting as saved, the caller's address now, the country data's state and the lookup's
-// (backend SignInCountriesOut). Of another shape: a failed read.
+// The setting as saved, the caller's address now, the country data's state and the lookup's, and the
+// portal's reads of it - `portal_token` (the organisation has one) and `portal_read_at` (when its portal
+// last read the setting; null: never noted - N501) (backend SignInCountriesOut). Of another shape: a
+// failed read.
 export async function getSignInCountries(tid) {
   const body = await req(`${mg(tid)}/sign-in-countries`);
   if (!settingShaped(body)) throw notProper(200);

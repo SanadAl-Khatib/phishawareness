@@ -246,9 +246,12 @@ or when your own network is outside the countries you are saving - by the
 registry files, or, with the lookup ticked, by IPinfo Lite (that refusal says
 which country IPinfo places you in, and the page names that country). It shows
 "Your address now" (the country this server places you in - check it before
-choosing Block), the country data's date (red when there is none), and the
-lookup service's last answer and yesterday's misses. The super administrator
-is never checked (no organisation).
+choosing Block), the country data's date (red when there is none), the
+lookup service's last answer and yesterday's misses, and - when the
+organisation has a portal token - when the portal last read the setting, or
+that it has not read it since the last change (the portal reads it every 5
+minutes; if it does not, its own log says why). The super administrator is
+never checked (no organisation).
 
 **Where an address is.** The network of the address (its /24, or /48 for
 IPv6) is looked up in the internet registries' daily file: the country the
