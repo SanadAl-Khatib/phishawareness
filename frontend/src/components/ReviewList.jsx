@@ -163,19 +163,6 @@ export default function ReviewList({ role }) {
                       {whereOf(e.country) && <>{" "}<span className="dim">{whereOf(e.country)}</span></>}
                       {outsideOf(e.country) && <>{" "}<span className="dim">{outsideOf(e.country)}</span></>}
                       {e.reviewed_at && <>{" "}<span className="dim">{reviewed(e)}</span></>}
-                      {(e.allowances || []).length > 0 && (
-                        <ul className="allowances" role="list">
-                          {e.allowances.map((a) => (
-                            <li key={a.id}>
-                              <span id={`allowance-${a.id}`}>{allowedOf(a)}</span>{" "}
-                              <button type="button" className="btn btn-xs" aria-describedby={`allowance-${a.id}`}
-                                      onClick={() => ask(() => setRemoving({ entry: e, allowance: a }))}>
-                                Remove
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
                     </div>
                     {state === "open" && (
                       <button type="button" className="btn btn-xs" aria-describedby={`review-${e.id}`}
@@ -188,6 +175,20 @@ export default function ReviewList({ role }) {
                               onClick={() => ask(() => setAllowing(e))}>
                         Allow until
                       </button>
+                    )}
+                    {/* after the entry's words, which describe its buttons: not in them (review FX44, N461) */}
+                    {(e.allowances || []).length > 0 && (
+                      <ul className="allowances" role="list">
+                        {e.allowances.map((a) => (
+                          <li key={a.id}>
+                            <span id={`allowance-${a.id}`}>{allowedOf(a)}</span>{" "}
+                            <button type="button" className="btn btn-xs" aria-describedby={`allowance-${a.id}`}
+                                    onClick={() => ask(() => setRemoving({ entry: e, allowance: a }))}>
+                              Remove
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </li>
                 ))}

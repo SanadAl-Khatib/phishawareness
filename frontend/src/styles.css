@@ -373,6 +373,13 @@ button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .sec-what strong { display: block; font-weight: 550; }
 .sec-what > span { display: block; font-size: 12px; }
 .sec-what .tag { margin-left: 4px; vertical-align: 1px; }
+/* an entry's active allowances on "To review" (Phase 7b): a line of their own under the entry and its buttons */
+/* - outside .sec-what, whose words describe those buttons (review FX44); at 320 px each Remove wraps under it */
+.sec-item > .allowances { flex: 1 1 100%; min-width: 0; list-style: none; margin: 0; padding: 0;
+  overflow-wrap: anywhere; }
+.sec-item > .allowances li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 12px; padding: 4px 0; }
+.sec-item > .allowances li > span { flex: 1 1 200px; min-width: 0; }
 .tag.high-risk { color: var(--critical-text); border-color: color-mix(in srgb, var(--critical) 45%, transparent); }
 .field textarea { width: 100%; resize: vertical; }
 .center-msg { text-align: center; color: var(--text-dim); padding: 60px 0; }
