@@ -529,9 +529,14 @@ class SignInCountriesIn(BaseModel):
 
 
 class SignInCountriesRefusedOut(BaseModel):
-    """409: nothing was saved, and the code was not used."""
+    """409: nothing was saved, and the code was not used. A refusal by the
+    lookup service's answer (`own_network_outside_lookup`, FX33) carries that
+    answer as "your address now" has it: `second`, a code, and `second_name`."""
     detail: str
-    code: Literal["no_country_data", "own_network_outside", "no_lookup_service", "no_address"]
+    code: Literal["no_country_data", "own_network_outside", "own_network_outside_lookup", "no_lookup_service",
+                  "no_address"]
+    second: Optional[str] = None              # own_network_outside_lookup only: the service's answer, a code
+    second_name: Optional[str] = None         # ... and its name, "France (FR)"
 
 
 class ScoringSettingsUpdate(BaseModel):

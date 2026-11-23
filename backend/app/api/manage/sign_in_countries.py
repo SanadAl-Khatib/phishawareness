@@ -14,7 +14,9 @@ Block when the saver's own request came with no client address
 for any saver); an organisation administrator whose own network is outside
 the new list
 (`own_network_outside` - N187; not for the super administrator, who is not
-covered). Every change is on the record with its old and new values, and the
+covered) - or, with the lookup ticked, whose own network the lookup service
+places outside it (`own_network_outside_lookup`, with its answer - FX33,
+N502). Every change is on the record with its old and new values, and the
 organisation's other active administrators and the super administrator are
 emailed who changed it, from what to what (N186) - after the commit.
 """
@@ -49,6 +51,9 @@ NO_LOOKUP_SERVICE = ("This server has no lookup service set up, so it cannot als
 OWN_NETWORK_OUTSIDE = ("Your own address now is outside the countries you chose: this setting would "
                        "stop you too. Add your country, or save it from inside one of them. "
                        "Nothing was saved.")
+OWN_NETWORK_OUTSIDE_LOOKUP = ("The lookup service ({service}) places your own address now in {country}, "
+                              "outside the countries you chose: this setting would stop you too. Add "
+                              "{country}, or save it from inside one of them. Nothing was saved.")   # FX33
 NO_ADDRESS = ("This server cannot see the address your request came from, so Alert and Block would check "
               "nobody. It may be behind a proxy it does not trust: check FORWARDED_ALLOW_IPS. "
               "Nothing was saved.")
@@ -65,7 +70,10 @@ _REFUSALS = {
           "description": "Nothing was saved, and the code was not used: no country data "
                          "(`no_country_data`), no lookup service on this server (`no_lookup_service`), "
                          "no client address seen on your request (`no_address`: this server would check "
-                         "nobody), or your own network is outside the new list (`own_network_outside`)."},
+                         "nobody), or your own network is outside the new list (`own_network_outside`) - or, "
+                         "with the lookup ticked, the lookup service places it outside "
+                         "(`own_network_outside_lookup`, with its answer: `second`, a code, and "
+                         "`second_name`)."},
     429: {"model": s.ErrorOrStepRefused,
           "description": "Too many attempts from this address (`detail` only) - or too many wrong "
                          "codes for YOUR account (`locked`, with `until`)."},
@@ -148,8 +156,8 @@ def get_sign_in_countries(tenant_id: str, request: Request, db: Session = Depend
     return _out(db, tenant, tc.stored(db, tenant_id), sessions.ip_prefix(client_ip(request)))
 
 
-def _refused(detail: str, code: str) -> StepRefused:
-    return StepRefused(409, detail, code)
+def _refused(detail: str, code: str, **more) -> StepRefused:
+    return StepRefused(409, detail, code, **more)
 
 
 @router.put("/sign-in-countries", response_model=s.SignInCountriesOut, responses=_REFUSALS)
@@ -217,9 +225,11 @@ def _own_network_by_the_lookup(db: Session, new: tc.Setting, network: str | None
     most LOOKUP_WAIT_S, BEFORE the save's transaction (no write lock held,
     N207) and with no database connection held (give_back - the database
     review's D3, N444; the save reads again under its locks). Outside by the
-    service: refused (409 own_network_outside), nothing saved, the code not
-    used. No answer in time: saved by the files' answer, with NO_ANSWER for
-    the page. Its "no country": no opinion - saved."""
+    service: refused (409 own_network_outside_lookup - FX33, N502: its own
+    code, the service's answer and a sentence that names both, as the page
+    shows the files' answer), nothing saved, the code not used. No answer in
+    time: saved by the files' answer, with NO_ANSWER for the page. Its "no
+    country": no opinion - saved."""
     if not standing.stand(True, new.countries, network, second_source=True, available=lookup.available()).ask:
         return None
     give_back(db)
@@ -228,5 +238,7 @@ def _own_network_by_the_lookup(db: Session, new: tc.Setting, network: str | None
         return NO_ANSWER
     if standing.stand(True, new.countries, network, second_source=True, available=True,
                       answer=answer).where == standing.OUTSIDE:
-        raise _refused(OWN_NETWORK_OUTSIDE, "own_network_outside")
+        name = _second_name(answer)
+        raise _refused(OWN_NETWORK_OUTSIDE_LOOKUP.format(service=lookup.NAME, country=name),
+                       "own_network_outside_lookup", second=answer, second_name=name)
     return None

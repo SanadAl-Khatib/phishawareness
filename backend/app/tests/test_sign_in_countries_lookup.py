@@ -3,7 +3,7 @@ step 4 item 6: N187, N209; design calls N299 onward). PUT
 /manage/sign-in-countries with the tick on, Alert or Block, an organisation
 administrator, and the files putting the saver's network inside: the lookup is
 waited for (at most LOOKUP_WAIT_S) BEFORE the save's transaction. Outside by the
-service: 409 own_network_outside, nothing saved, the code not used. No answer:
+service: 409 own_network_outside_lookup (FX33), nothing saved, the code not used. No answer:
 saved by the files, with a warning. GET's "your address now" gives the
 remembered answer too - it never waits. A fake provider replaces the opener;
 nothing is sent outside."""
@@ -72,7 +72,7 @@ def test_the_services_inside_answer_saves(org, table, provider, monkeypatch, set
 def test_the_services_outside_answer_refuses_and_keeps_the_code(org, table, provider, setting):
     provider.country = "US"
     boss = Browser(org["boss"], FR)
-    code = _refused_and_code_kept(boss, org["tid"], "own_network_outside", **setting, **TICKED)
+    code = _refused_and_code_kept(boss, org["tid"], "own_network_outside_lookup", **setting, **TICKED)
     assert boss.put(org["tid"], code=code, **setting).status_code == 200       # the code still works
 
 
