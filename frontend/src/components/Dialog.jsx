@@ -17,6 +17,17 @@ import { focusBack } from "../hooks.js";
 const STOPS = ["input", "select", "textarea", "button"].map((tag) => `${tag}:not([disabled])`)
   .concat("a[href]", '[tabindex]:not([tabindex="-1"])').join(", ");
 
+// The stop a control is, in the browser's own Tab order (review A4, FX39,
+// N456): a group of radio buttons (one name, one form) is ONE stop - its
+// checked radio, or its first while none is checked; the arrow keys move
+// inside it. `all`: the dialog's controls that can take the focus (anything
+// else - the box itself, the page - is its own).
+function stopOf(el, all) {
+  if (el?.type !== "radio" || !el.name || !all.includes(el)) return el;
+  const group = all.filter((r) => r.type === "radio" && r.name === el.name && r.form === el.form);
+  return group.find((r) => r.checked) || group[0];
+}
+
 // The console's open dialogs, lowest first (review A2, FX21): only the top
 // one is live. One may close while another is above it (the code to go on
 // opened over "Mark reviewed", whose answer came first): it then neither
@@ -68,10 +79,11 @@ export default function Dialog({ title, describedBy, onCancel, children }) {
         return;
       }
       if (e.key !== "Tab") return;
-      const stops = box.current.querySelectorAll(STOPS);
+      const all = [...box.current.querySelectorAll(STOPS)];
+      const stops = all.filter((el) => stopOf(el, all) === el);
       const first = stops[0];
       const last = stops[stops.length - 1];
-      const at = document.activeElement;
+      const at = stopOf(document.activeElement, all);         // a radio is where its group's stop is
       const leaving = e.shiftKey ? at === first || at === box.current : at === last;
       if (leaving || !box.current.contains(at)) {
         e.preventDefault();
