@@ -49,6 +49,9 @@ const lookupOutside = (country) => `The lookup service places your own address n
   + `countries you chose, so this setting would stop you too. Add ${country}, or save it from inside one of them. `
   + "Nothing was saved.";
 const NO_DATA = "This server has no country data yet, so Alert and Block cannot be saved: they would check nothing.";
+// ... with Alert or Block saved: it checks nothing until data comes - the check is skipped (N184, review FX34)
+const noDataSaved = (label) => `This server has no country data yet, so the saved ${label} checks nothing until it `
+  + "has some: sign-ins go on as with Off. Alert and Block cannot be saved until then.";
 const INSTALL_OFF = "This server has the check switched off for every organisation (SIGN_IN_COUNTRIES=off): what "
   + "you save here applies once its operator switches it on again.";
 const INSTALL_UNKNOWN = "This server's switch (SIGN_IN_COUNTRIES) has a value it does not know, so it is taken as "
@@ -203,7 +206,11 @@ export default function SignInCountries({ tenantId }) {
         {cfg.install_off && <p className="banner banner-info flush">{INSTALL_OFF}</p>}
         {cfg.install_switch_unknown && <p className="banner banner-error flush">{INSTALL_UNKNOWN}</p>}
         <div className="countries-facts">
-          {cfg.data.has_data ? <p>{dataLine(cfg.data)}</p> : <p className="banner banner-error flush">{NO_DATA}</p>}
+          {cfg.data.has_data ? <p>{dataLine(cfg.data)}</p> : (
+            <p className="banner banner-error flush">
+              {cfg.mode === "off" ? NO_DATA : noDataSaved(MODES.find((m) => m.key === cfg.mode).label)}
+            </p>
+          )}
           <p>
             Your address now: {address.name || "not known"}.
             {second && <> {secondLine(address)}</>}

@@ -253,7 +253,8 @@ IPv6) is looked up in the internet registries' daily file: the country the
 block was **registered** to - not where it is used (clouds, VPNs, roaming
 phones). A private network counts as inside; an address the file does not
 place counts as outside. With no country data the check is skipped - never a
-lock-out - and the setting page and the daily summary say so.
+lock-out - and the setting page (a saved Alert or Block checks nothing until
+data comes) and the daily summary say so.
 
 **A device trusted for the day** (Alert and Block). A device that completes a
 sign-in - or types the code to go on - on a network inside the trusted
