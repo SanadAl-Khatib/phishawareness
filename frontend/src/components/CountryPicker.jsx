@@ -12,7 +12,9 @@ import { countryName } from "../signIns.js";
 // Enter in the search submits nothing (review FX40, N457): the search is a
 // field of the form the picker serves, and the browser's Enter there would
 // send that form - the setting saved, or "Allow until" given - before the
-// country was even found.
+// country was even found. The Enter that ends an input method's composition
+// is the IME's own and submits nothing: it is left alone (review FX69, as the
+// portal page's - N592).
 // What the search found, and a match ticked, are said in a polite live region
 // present from the start (review FX38, N455): how many other countries match,
 // "No other country matches that.", that more of the name finds the others
@@ -74,7 +76,7 @@ export default function CountryPicker({ legend, chosen, onChange, max = 30 }) {
       <label htmlFor={`${id}-find`}>Find a country by name or code</label>
       <input id={`${id}-find`} ref={search} type="search" className="input" maxLength={60} value={find}
              onChange={(e) => look(e.target.value)}
-             onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
+             onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault(); }}
              aria-describedby={`${id}-count`} />
       <div className="field-hint" aria-live="polite" aria-atomic="true">{said}</div>
       {matches.length > 0 && <ul className="plain-list" role="list">{matches.map(box)}</ul>}
