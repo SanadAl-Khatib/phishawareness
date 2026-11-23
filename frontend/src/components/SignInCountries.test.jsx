@@ -31,7 +31,8 @@ const setting = (extra = {}) => ({
   tenant_id: "t1", mode: "off", countries: [], time_zone: null, second_source: false, updated_at: null,
   updated_by: null, your_address: { country: "FR", name: "France (FR)", second: null, second_name: null },
   data: { has_data: true, date: "2026-11-10", is_old: false }, install_off: false, lookup_service: false,
-  install_switch_unknown: false, warning: null, lookup: LOOKUP, portal_token: true, portal_read_at: null, ...extra });
+  install_switch_unknown: false, warning: null, lookup: LOOKUP, portal_token: true, portal_read_at: null,
+  changed: false, ...extra });
 const BLOCK = setting({ mode: "block", countries: [FR, DE], time_zone: "Europe/Paris", second_source: true,
                         lookup_service: true, lookup: SERVICE, updated_at: "2026-11-18T08:00:00Z",
                         updated_by: "boss@example.test" });

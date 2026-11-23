@@ -16,10 +16,11 @@ import { ALERT_JO, CODE, CREDIT, LOOKUP, PAGE, SAVE, TICK, page, paragraph, save
 const said = (country) => `The lookup service places your own address now in ${country} - outside the countries `
   + `you chose, so this setting would stop you too. Add ${country}, or save it from inside one of them. `
   + "Nothing was saved.";
-// the server's own sentence (N502: it names the lookup service and the country - the page says its own words
-// when the answer carries the country)
-const SERVERS = "The lookup service places your own address now in France (FR), outside the countries you chose: "
-  + "this setting would stop you too. Nothing was saved.";
+// the server's own sentence (N502: it names the lookup service and the country - agent A's words, c900049; the
+// page says its own words when the answer carries the country)
+const SERVERS = "The lookup service (IPinfo Lite) places your own address now in France (FR), outside the countries "
+  + "you chose: this setting would stop you too. Add France (FR), or save it from inside one of them. Nothing was "
+  + "saved.";
 const refused = (extra = {}) => ({ status: 409, body: { detail: SERVERS, code: "own_network_outside_lookup",
                                                         second: "FR", second_name: "France (FR)", ...extra } });
 const WRONG = "That code is not right. Type the code your authenticator app shows now.";
