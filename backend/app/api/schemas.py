@@ -482,6 +482,8 @@ class SignInCountriesOut(BaseModel):
     lookup_service: bool                      # COUNTRY_LOOKUP is set on this server (N209's tick box)
     warning: Optional[str] = None             # a save: the lookup did not answer in time (N209)
     lookup: LookupStateOut                    # the lookup service's state (N208)
+    portal_token: bool                        # it has a portal token: a portal can read it (FX18, N501)
+    portal_read_at: Optional[datetime] = None  # when its portal last read it (FX18) - None: never noted
 
 
 class SignInCountriesIn(BaseModel):

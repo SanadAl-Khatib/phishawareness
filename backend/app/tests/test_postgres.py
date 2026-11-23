@@ -481,6 +481,7 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.session_networks_are_one_per_session_and_network_and_go_with_their_session,
     cases.the_new_device_downgrade_drops_only_what_it_added,
     cases.the_list_indexes_downgrade_drops_only_them,
+    cases.the_portal_reads_downgrade_drops_only_them,
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a

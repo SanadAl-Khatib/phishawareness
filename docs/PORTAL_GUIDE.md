@@ -434,7 +434,9 @@ PhishAwareness console (Manage -> Settings, "Sign-in countries" - see
 organisation's time zone, and whether IPinfo Lite is asked too. The portal
 keeps its own copy (`portal/app/accounts/trusted_countries.py`, read from
 `GET /api/v1/tenants/{tid}/portal/sign-in-countries` by its upkeep job - a
-change reaches it within 5 minutes), its own country data
+change reaches it within 5 minutes; PhishAwareness notes when the portal last
+read it, its setting page shows that time, and its daily summary says when the
+portal has not read it for an hour), its own country data
 (`portal/app/countries/`, `PORTAL_COUNTRY_DATA_DIR`) and its own lookup
 service (`PORTAL_COUNTRY_LOOKUP`, `PORTAL_COUNTRY_LOOKUP_KEY` - the tick counts
 only where the portal has one): an employee's sign-in never waits for

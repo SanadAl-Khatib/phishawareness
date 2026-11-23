@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable
+from datetime import datetime
 from urllib.parse import urlsplit
 
 from app.config import settings
@@ -202,7 +203,24 @@ def review_summary(to: str, *, accounts: int, events: int, high: int, notes: Ite
                 body="\n\n".join(parts) + "\n\n" + FOOTER, kind="notice")
 
 
-PORTAL_REVIEW_SUBJECT = "PhishAwareness: employee sign-in events wait on the portal's Activity page"
+def portal_not_read(organisation: str, read_at: datetime | None) -> str:
+    """One of review_summary's notes (Phase 7b review FX18, N501): the
+    organisation's portal has not read the sign-in countries setting for an
+    hour - when it last did, or that PhishAwareness has no record of a read.
+    The organisation is named: a super administrator may hear it for
+    several."""
+    portal = f"the portal of {_value(organisation, 200)}"
+    if read_at is None:
+        said = (f"PhishAwareness has no record that {portal} has read the sign-in countries setting. "
+                "Until it does")
+    else:
+        said = (f"T{portal[1:]} last read the sign-in countries setting from PhishAwareness at "
+                f"{read_at:%Y-%m-%d %H:%M} UTC, more than an hour ago. Until it reads it again")
+    return (f"{said}, the portal checks sign-ins with the last copy it has, or not by country at all if it "
+            "has none. Ask the operator of the portal's server to check the portal's log.")
+
+
+PORTAL_REVIEW_SUBJECT ="PhishAwareness: employee sign-in events wait on the portal's Activity page"
 PORTAL_COUNTRIES_SUBJECT = "PhishAwareness: the portal's sign-in countries check needs a look"   # Phase 7b
 
 

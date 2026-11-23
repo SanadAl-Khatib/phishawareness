@@ -549,7 +549,10 @@ class PortalSignInCountriesOut(BaseModel):
 def portal_sign_in_countries(tenant_id: str, db: Session = Depends(get_db),
                              tenant: m.Tenant = Depends(require_portal_token)):
     """The organisation's setting, for the portal's own checks of its
-    employees' and administrators' sign-ins (Phase 7b, N194)."""
+    employees' and administrators' sign-ins (Phase 7b, N194). The read is
+    noted - when the portal last read it (FX18, N501): the setting page and
+    the daily summary say it; a busy database skips the note, never the read."""
     setting = trusted_countries.stored(db, tenant.id)
+    trusted_countries.note_portal_read(db, tenant.id, setting, sessions._now())
     return {"mode": setting.mode, "countries": list(setting.countries), "time_zone": setting.time_zone,
             "second_source": setting.second_source}

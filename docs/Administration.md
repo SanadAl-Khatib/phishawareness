@@ -331,7 +331,12 @@ IPinfo Lite".
   client can choose its own address with an X-Forwarded-For header (a private
   one counts as inside), and Block checks nothing.
 - *The daily summary* says when there is no country data while a check is on,
-  and how often the lookup service could not be asked yesterday.
+  and how often the lookup service could not be asked yesterday. For an
+  organisation with a portal token it also says when the portal has not read
+  the setting for an hour - whatever this server's switch says, as the portal
+  follows the setting as saved. The hour counts from this server's own start
+  too: a portal cannot read while PhishAwareness is down, so the first summary
+  after a start (a minute after it) never says it.
 
 ## CSV export
 

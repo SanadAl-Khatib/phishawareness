@@ -89,11 +89,14 @@ def _second_name(answer: str | None) -> str | None:
     return NO_COUNTRY_NAME if answer == lookup.NO_COUNTRY else countries.name_of(answer)
 
 
-def _out(db: Session, tenant_id: str, setting: tc.Setting, network: str | None,
+def _out(db: Session, tenant: m.Tenant, setting: tc.Setting, network: str | None,
          warning: str | None = None) -> s.SignInCountriesOut:
     """The page's answer. With the tick on, "your address now" gives the
     lookup's answer too - the remembered one only: it never waits (N209).
-    The lookup's state is read from the tables every process writes (N208)."""
+    The lookup's state is read from the tables every process writes (N208).
+    Whether the organisation has a portal token, and when its portal last
+    read the setting (FX18, N501)."""
+    tenant_id = tenant.id
     where = countries.country_of(network)
     second = lookup.remembered(network, db=db) if setting.second_source else None
     day = refresh.data_date()
@@ -113,7 +116,8 @@ def _out(db: Session, tenant_id: str, setting: tc.Setting, network: str | None,
         lookup_service=service, warning=warning,
         lookup=s.LookupStateOut(provider=lookup.NAME, credit=state.credit, credit_url=state.credit_url,
                                 service=service, last_answer=state.last_answer,
-                                not_asked_yesterday=state.not_asked_yesterday))
+                                not_asked_yesterday=state.not_asked_yesterday),
+        portal_token=bool(tenant.portal_service_token), portal_read_at=setting.portal_read_at)
 
 
 def _told(db: Session, tenant_id: str, saver_id: str) -> list[str]:
@@ -140,8 +144,8 @@ def get_sign_in_countries(tenant_id: str, request: Request, db: Session = Depend
     last answer, yesterday's questions it could not be asked). The page asks
     the lookup nothing. Administrators only."""
     enforce_tenant(user, tenant_id)
-    _tenant(db, tenant_id)
-    return _out(db, tenant_id, tc.stored(db, tenant_id), sessions.ip_prefix(client_ip(request)))
+    tenant = _tenant(db, tenant_id)
+    return _out(db, tenant, tc.stored(db, tenant_id), sessions.ip_prefix(client_ip(request)))
 
 
 def _refused(detail: str, code: str) -> StepRefused:
@@ -204,7 +208,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     if refusal is not None:
         raise two_step.refuse(refusal)
     two_step.notify(*mails)
-    return _out(db, tenant_id, tc.stored(db, tenant_id), network, warning)
+    return _out(db, tenant, tc.stored(db, tenant_id), network, warning)
 
 
 def _own_network_by_the_lookup(db: Session, new: tc.Setting, network: str | None, saver: str) -> str | None:

@@ -386,7 +386,9 @@ endpoints actively reject credential-shaped fields.
   emailed to the other administrators (and the super administrator) - all on
   the record. Remove (asked first) ends one at once; the entries an allowance
   is active on have a list of their own ("Allowed"). *The portal* keeps its own
-  copy of the setting (read from PhishAwareness by its upkeep job), its own
+  copy of the setting (read from PhishAwareness by its upkeep job;
+  PhishAwareness notes the reads - its setting page says when the portal last
+  read it, and its daily summary says when it has not for an hour), its own
   country data and its own lookup service, and checks its employees' sign-ins
   and requests itself - an employee never waits for PhishAwareness; its
   administrators' sessions are checked too (their allowances are

@@ -26,6 +26,8 @@ LOCK_LADDER = "b0c1d2e3f4a5"
 WAITING_KEY = "c1d2e3f4a5b6"
 NEW_DEVICES = "d2e3f4a5b6c7"
 LIST_INDEXES = "e3f4a5b6c7d8"
+COUNTRY_LOOKUP_DAYS = "a5b6c7d8e9f0"
+PORTAL_READS = "b6c7d8e9f0a1"
 
 # the demo logins the old seed created (passwords published in the README and
 # on the console's sign-in page), in every spelling a hand-made copy might use
@@ -663,3 +665,45 @@ def the_list_indexes_downgrade_drops_only_them(eng):
     with eng.connect() as c:
         assert "ix_audit_log_tenant_action_created" in _index_names(c, "audit_log")
         assert "ix_sign_in_events_listed" in _index_names(c, "sign_in_events")
+
+
+# --- Phase 7b's review fixes -----------------------------------------------------------------
+def _columns(c, table):
+    return {col["name"] for col in inspect(c).get_columns(table)}
+
+
+def the_portal_reads_downgrade_drops_only_them(eng):
+    """Phase 7b review FX18 + FX27 (N501, N510): the setting row's
+    portal_read_at - when its portal last read the setting; NULL, never noted,
+    for every row the upgrade finds - and a full index on
+    sign_in_allowances.user_id (the foreign key; its partial "active" index
+    stays). downgrade(): the column and the index go, every setting and
+    allowance stays - and it upgrades again, with nothing noted."""
+    _upgrade(eng, COUNTRY_LOOKUP_DAYS)
+    with eng.begin() as c:
+        _add_tenant(c)
+        _add_user(c, "u1", "one@acme.test", "x", status="active")
+        _insert(c, "sign_in_countries", {"tenant_id": "t1", "mode": "block", "countries": '["FR"]',
+                                         "time_zone": "Europe/Paris", "second_source": False,
+                                         "updated_at": _NOW})
+        _insert(c, "sign_in_allowances", {"id": "a1", "user_id": "u1", "scope": "any", "until": _NOW,
+                                          "granted_by": "boss@acme.test", "created_at": _NOW})
+    _upgrade(eng, PORTAL_READS)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT portal_read_at FROM sign_in_countries")).scalar() is None
+        assert {"ix_sign_in_allowances_user_id", "ix_sign_in_allowances_active"} <= _index_names(
+            c, "sign_in_allowances")
+    with eng.begin() as c:
+        c.execute(text("UPDATE sign_in_countries SET portal_read_at = :now"), {"now": _NOW})
+    _downgrade(eng, COUNTRY_LOOKUP_DAYS)
+    with eng.connect() as c:
+        assert "portal_read_at" not in _columns(c, "sign_in_countries")
+        assert "ix_sign_in_allowances_user_id" not in _index_names(c, "sign_in_allowances")
+        assert "ix_sign_in_allowances_active" in _index_names(c, "sign_in_allowances")     # 7b's own stays
+        kept = c.execute(text("SELECT mode, time_zone FROM sign_in_countries")).one()
+        assert tuple(kept) == ("block", "Europe/Paris")
+        assert c.execute(text("SELECT id FROM sign_in_allowances")).scalars().all() == ["a1"]
+    _upgrade(eng, PORTAL_READS)
+    with eng.connect() as c:
+        assert c.execute(text("SELECT portal_read_at FROM sign_in_countries")).scalar() is None
+        assert "ix_sign_in_allowances_user_id" in _index_names(c, "sign_in_allowances")

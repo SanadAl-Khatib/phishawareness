@@ -118,6 +118,10 @@ def test_the_list_indexes_downgrade_drops_only_them(eng):
     cases.the_list_indexes_downgrade_drops_only_them(eng)
 
 
+def test_the_portal_reads_downgrade_drops_only_them(eng):
+    cases.the_portal_reads_downgrade_drops_only_them(eng)
+
+
 def test_the_models_and_the_migration_build_the_same_new_device_tables(eng, tmp_path):
     """Phase 7a: a database built from the models (create_all - tests and
     tools) holds the device, sign-in event and session network tables, and

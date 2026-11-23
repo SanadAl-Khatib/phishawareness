@@ -12,6 +12,9 @@ module the sign-in checks ask.
   country data: N184 - the check is skipped, which is NOT inside).
 - `end_of_day(time_zone, now)`: the next midnight in the organisation's time
   zone, as a UTC time (N188's "trusted until the end of the day").
+- `note_portal_read(db, tenant_id, setting, now)`: the organisation's portal
+  read its setting - noted on the row (FX18, N501), for the setting page and
+  the daily summary.
 A sign-in or a request that reaches the check with no client address while
 the setting is on goes on unchecked (N34) - and is said in the log at once,
 then about once a day while it lasts (the early review's S2).
@@ -24,10 +27,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 from functools import lru_cache
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import countries
+from app.accounts import sessions
 from app.countries import lookup, refresh, standing
 from app.db import models as m
 from app.logging_config import get_logger
@@ -35,6 +40,7 @@ from app.logging_config import get_logger
 log = get_logger(__name__)
 MAX_COUNTRIES = 30
 NO_ADDRESS_LOG_EVERY = timedelta(days=1)
+PORTAL_READ_EVERY = timedelta(minutes=1)    # the portal's read is noted at most this often (FX18, N501)
 INSIDE, OUTSIDE, SKIPPED = standing.INSIDE, standing.OUTSIDE, standing.SKIPPED
 
 
@@ -47,6 +53,7 @@ class Setting:
     second_source: bool = False
     updated_at: datetime | None = field(default=None, compare=False)
     updated_by: str | None = field(default=None, compare=False)
+    portal_read_at: datetime | None = field(default=None, compare=False)    # its portal's last read (FX18)
 
     @property
     def on(self) -> bool:
@@ -65,13 +72,45 @@ def _of(row: m.SignInCountries) -> Setting:
     mode = row.mode.value if hasattr(row.mode, "value") else str(row.mode)
     return Setting(mode=mode, countries=tuple(row.countries or ()), time_zone=row.time_zone,
                    second_source=bool(row.second_source), updated_at=row.updated_at,
-                   updated_by=row.updated_by)
+                   updated_by=row.updated_by, portal_read_at=row.portal_read_at)
 
 
 def stored(db: Session, tenant_id: str) -> Setting:
     """The organisation's saved setting - OFF when it has none (N185)."""
     row = db.get(m.SignInCountries, tenant_id)
     return OFF if row is None else _of(row)
+
+
+def note_portal_read(db: Session, tenant_id: str, setting: Setting, now: datetime) -> None:
+    """The organisation's portal was given `setting` (its proved read - FX18,
+    N501): noted on the row when none is noted, when the noted one is over
+    PORTAL_READ_EVERY old, or when the setting was saved after it - so the
+    first read after a change is always noted. Only the setting as it was
+    read: a save committed meanwhile (its `updated_at` changed) leaves the
+    note to the next read. Noted at the read's time, never earlier than the
+    save it read (another process's clock), and never back (a later note of
+    another process stays). No row (OFF): nothing - a read never makes one.
+    A side write on the request's own connection (base.side_write), waiting
+    at most sessions.TOUCH_WAIT_MS for the database: a busy or failing one is
+    logged and skipped - the read never fails or waits longer for it; the
+    next read notes it."""
+    saved, read = setting.updated_at, setting.portal_read_at
+    if saved is None:
+        return
+    if read is not None and read >= saved and now - read <= PORTAL_READ_EVERY:
+        return
+    at = max(now, saved)
+    c = m.SignInCountries
+    from app.db import base
+    try:
+        base.side_write(db, lambda conn: conn.execute(
+            update(c).where(c.tenant_id == tenant_id, c.updated_at == saved,
+                            or_(c.portal_read_at.is_(None), c.portal_read_at < at))
+            .values(portal_read_at=at)), sessions.TOUCH_WAIT_MS)
+    except SQLAlchemyError as exc:
+        log.warning("sign-in countries: the portal's read of organisation %s's setting could not be noted "
+                    "(%s: %s) - the read went on; the next one notes it", tenant_id, type(exc).__name__,
+                    getattr(exc, "orig", exc))
 
 
 def effective(db: Session, tenant_id: str | None) -> Setting:

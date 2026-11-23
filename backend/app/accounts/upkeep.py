@@ -31,7 +31,8 @@ from starting (the tests turn it off).
   on the "To review" list gets ONE email of how many (N20) - every entry, claimed
   by an UPDATE, in one summary only. With it - or alone - the lines about the
   sign-in countries check of each organisation whose setting is on (Phase 7b:
-  no country data, the lookup's misses of yesterday), once a day for each
+  no country data, the lookup's misses of yesterday, a portal that has not
+  read the setting for an hour - FX18), once a day for each
   organisation: its record of the day is the claim (N344-N346).
 * The country data (Phase 7b, app/countries/refresh.py), at every run: the
   saved table read when another writer changed it; once a day - an hour later
@@ -54,6 +55,7 @@ from starting (the tests turn it off).
 """
 from __future__ import annotations
 
+import contextvars
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -255,6 +257,10 @@ NO_COUNTRY_DATA = ("This PhishAwareness server has no country data. Sign-ins are
                    "the download of the registries' file.")
 COUNTRY_CLAIM = "country_summary"        # an organisation's record that its lines went (the claim of the day)
 COUNTRY_EVERY = SUMMARY_EVERY - timedelta(hours=1)    # ... once a day, whichever process's summary says them
+PORTAL_READ_LATE = timedelta(hours=1)    # a portal that has not read its setting this long (FX18, N501)
+# The upkeep job's start in this process, while it runs its summary (Job._summarise) - the portal's line
+# counts the hour from it too (N512). None for a call outside the job (the tests' own).
+_started: contextvars.ContextVar[datetime | None] = contextvars.ContextVar("upkeep_started", default=None)
 
 
 def not_asked(times: int) -> str:
@@ -262,22 +268,44 @@ def not_asked(times: int) -> str:
             "those sign-ins were checked with the registry files only.")
 
 
+def _portal_late(read_at: datetime | None, saved: datetime, now: datetime) -> bool:
+    """Has the organisation's portal not read its setting for PORTAL_READ_LATE
+    (FX18, N501, N512)? Counted from its last noted read - none noted: from
+    the setting's save - and, in the upkeep job, from the job's own start: a
+    portal cannot read while PhishAwareness is down, and right after an
+    upgrade nothing is noted yet."""
+    since = as_utc(read_at if read_at is not None else saved)
+    started = _started.get()
+    if started is not None:
+        since = max(since, started)
+    return now - since >= PORTAL_READ_LATE
+
+
 def _country_lines(db, now: datetime) -> dict[str, list[str]]:
     """The lines each organisation whose setting is on hears today, by its
     id (in that order): no country data at all on this server (N184); with
-    the lookup ticked, how often it could not be asked yesterday (N208)."""
-    if not country_data.enabled():
-        return {}
-    c = m.SignInCountries
-    data, missed, lines = country_data.has_data(), None, {}
-    for tenant_id, second_source in db.execute(select(c.tenant_id, c.second_source)
-                                               .where(c.mode != m.CountryMode.off).order_by(c.tenant_id)):
+    the lookup ticked, how often it could not be asked yesterday (N208) -
+    these two while this server's switch leaves its checks on; and, whatever
+    that switch says, that its portal has not read the setting lately (FX18,
+    N501): the portal follows the setting as saved, with its own switch
+    (N340). An organisation has a portal token when the column holds one -
+    never decrypted here: one this server cannot read counts, and stops no
+    other organisation's lines."""
+    here = country_data.enabled()
+    c, t = m.SignInCountries, m.Tenant
+    data, missed, lines = not here or country_data.has_data(), None, {}
+    token = and_(t.portal_service_token.is_not(None), t.portal_service_token != "")
+    for tenant_id, second_source, name, has_token, read_at, saved in db.execute(
+            select(c.tenant_id, c.second_source, t.name, token, c.portal_read_at, c.updated_at)
+            .join(t, t.id == c.tenant_id).where(c.mode != m.CountryMode.off).order_by(c.tenant_id)):
         said = [] if data else [NO_COUNTRY_DATA]
-        if second_source:
+        if here and second_source:
             if missed is None:
                 missed = country_lookup.state(now=now, db=db).not_asked_yesterday
             if missed:
                 said.append(not_asked(missed))
+        if has_token and _portal_late(read_at, saved, now):
+            said.append(templates.portal_not_read(name, read_at))
         if said:
             lines[tenant_id] = said
     return lines
@@ -536,8 +564,16 @@ class Job:
               country_data.upkeep_step, now)
         if now >= self._due(self.summarised, SUMMARY_EVERY):
             if _step("the administrators' summary", "the administrators' summary waits for the next run - "
-                     "the database was busy (%s)", summarise, now) is not None:
+                     "the database was busy (%s)", self._summarise, now) is not None:
                 self.summarised = now
+
+    def _summarise(self, now: datetime) -> int:
+        """summarise(now), knowing when this job started (N512)."""
+        began = _started.set(self.started)
+        try:
+            return summarise(now)
+        finally:
+            _started.reset(began)
 
 
 # --- the thread ----------------------------------------------------------------------------
