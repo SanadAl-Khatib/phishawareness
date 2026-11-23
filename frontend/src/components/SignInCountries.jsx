@@ -19,7 +19,9 @@ import IpinfoCredit from "./IpinfoCredit.jsx";
 // credit line. A save needs YOUR code (a step-up, never sent again after a
 // pause). Every refusal is said in the server's words, the focus on it - a
 // 409 keeps the code (it was not used), a wrong one empties the field for the
-// next. After a save: what it did, and its warning (N209).
+// next; the lookup service's refusal of your own address is said in the
+// page's words, with the country it gave (FX33, N502). After a save: what it
+// did, and its warning (N209).
 export const TITLE = "Sign-in countries";
 const MODES = [
   { key: "off", label: "Off", desc: "Sign-ins are not checked by country." },
@@ -35,6 +37,13 @@ const ZONE_FIRST = "Type your organisation's time zone - an IANA name, such as E
 const CODE_FIRST = "Type the code your authenticator app shows now.";
 const SAVED = "Saved. The other administrators are told by email. The portal follows the change within 5 minutes.";
 const UNCHANGED = "Nothing was changed - the setting was already this.";
+// With the tick, the lookup service placed YOUR address outside the countries chosen - though the registry files
+// (and "Your address now") put it inside: its own refusal, said with its country (review FX33, N502). Without the
+// country in the answer, the server's sentence is said.
+const LOOKUP_OUTSIDE = "own_network_outside_lookup";
+const lookupOutside = (country) => `The lookup service places your own address now in ${country} - outside the `
+  + `countries you chose, so this setting would stop you too. Add ${country}, or save it from inside one of them. `
+  + "Nothing was saved.";
 const NO_DATA = "This server has no country data yet, so Alert and Block cannot be saved: they would check nothing.";
 const INSTALL_OFF = "This server has the check switched off for every organisation (SIGN_IN_COUNTRIES=off): what "
   + "you save here applies once its operator switches it on again.";
@@ -83,6 +92,7 @@ export default function SignInCountries({ tenantId }) {
   const [ticked, setTicked] = useState(false);
   const [code, setCode] = useState("");
   const [err, setErr] = useState("");
+  const [byLookup, setByLookup] = useState(false);  // the refusal said shows the lookup service's answer (FX33)
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState(0);        // a new picker after each answer: its boxes are the saved ones
   const [said, say] = useSaid();
@@ -110,6 +120,7 @@ export default function SignInCountries({ tenantId }) {
     if (busy) return;
     const from = document.activeElement;
     setErr("");
+    setByLookup(false);
     say("");
     const on = mode !== "off";
     const first = on && !chosen.length ? CHOOSE_ONE : on && !zone.trim() ? ZONE_FIRST : !code.trim() ? CODE_FIRST : "";
@@ -125,7 +136,8 @@ export default function SignInCountries({ tenantId }) {
                                                 second_source: ticked, code: code.trim() });
     } catch (ex) {
       setBusy(false);
-      setErr(refusalText(ex));
+      setErr(ex.code === LOOKUP_OUTSIDE && ex.secondName ? lookupOutside(ex.secondName) : refusalText(ex));
+      setByLookup(ex.code === LOOKUP_OUTSIDE);
       if (ex.code === "wrong_code" || ex.code === NOT_RESENT) setCode("");      // each code works once
       if (focusIsStill(from)) problem.current?.focus();
       return;
@@ -152,7 +164,8 @@ export default function SignInCountries({ tenantId }) {
   const lk = cfg.lookup;
   const address = cfg.your_address;
   const second = cfg.second_source;               // the server gives its answer only with the tick saved
-  const credit = lk.service || (second && address.second && address.second !== "none");
+  // IPinfo's credit line wherever an answer of the service shows - the refusal that names its country too
+  const credit = lk.service || (second && address.second && address.second !== "none") || byLookup;
   return (
     <div className="panel">
       <div className="panel-head"><h2>{TITLE}</h2></div>

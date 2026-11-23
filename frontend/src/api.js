@@ -156,9 +156,11 @@ function handleUnauthorized(reason) {
 // A refusal that says what it is carries its `code` - for a code of two-step
 // sign-in (the backend's StepRefusedOut): "wrong_code" with `triesLeft` at a
 // sign-in, "locked" with `until` (ISO), "start_again", "no_secret".
+// `secondName`: the lookup service's country in a refusal that names it (the
+// setting's save, "own_network_outside_lookup" - N502), e.g. "France (FR)".
 export class ApiError extends Error {
   constructor(status, message, { problems = [], retryAfter = null, code = null, triesLeft = null,
-                                 until = null } = {}) {
+                                 until = null, secondName = null } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
@@ -168,6 +170,7 @@ export class ApiError extends Error {
     this.code = code;
     this.triesLeft = triesLeft;
     this.until = until;
+    this.secondName = secondName;
   }
 }
 
@@ -189,7 +192,8 @@ function toError(res, body) {
   const header = (res.headers.get("Retry-After") || "").trim();     // seconds; a date is ignored
   const retryAfter = /^\d+$/.test(header) ? Number(header) : null;
   const extra = { retryAfter, code: textOrNull(body?.code), until: textOrNull(body?.until),
-                  triesLeft: Number.isInteger(body?.tries_left) ? body.tries_left : null };
+                  triesLeft: Number.isInteger(body?.tries_left) ? body.tries_left : null,
+                  secondName: textOrNull(body?.second_name) };
   if (typeof detail === "string" && detail) return new ApiError(res.status, detail, extra);
   if (detail && Array.isArray(detail.password)) {
     return new ApiError(res.status, "This password cannot be used.",
@@ -857,8 +861,9 @@ export const updateSettings = (tid, body) =>
 export const getSignInCountries = (tid) => req(`${mg(tid)}/sign-in-countries`);
 // The whole setting, and `code`: YOUR authenticator's (a step-up - never sent again after a pause,
 // N125). Off takes no countries and no time zone. Refused with nothing saved and the code not used:
-// 409 with its `code` (no_country_data, no_lookup_service, no_address, own_network_outside); a wrong
-// code (403 wrong_code) or a lock (429 locked) count as at any step-up.
+// 409 with its `code` (no_country_data, no_lookup_service, no_address, own_network_outside - by the
+// registry files -, own_network_outside_lookup - by the lookup service, with its country: `secondName`,
+// N502); a wrong code (403 wrong_code) or a lock (429 locked) count as at any step-up.
 export const saveSignInCountries = (tid, { mode, countries, time_zone, second_source, code }) => {
   const on = mode !== "off";
   const body = { mode, countries: on ? countries : [], time_zone: on ? time_zone : null,

@@ -242,7 +242,7 @@ page refuses, in words, what would lock you out or check nothing: Alert or
 Block when the server has no country data, when it sees no address for you,
 or when your own network is outside the countries you are saving - by the
 registry files, or, with the lookup ticked, by IPinfo Lite (that refusal says
-which country IPinfo places you in). It shows
+which country IPinfo places you in, and the page names that country). It shows
 "Your address now" (the country this server places you in - check it before
 choosing Block), the country data's date (red when there is none), and the
 lookup service's last answer and yesterday's misses. The super administrator
