@@ -288,7 +288,8 @@ def test_the_two_fields_are_in_the_answers_description():
     assert {"type": "null"} in props["portal_read_at"]["anyOf"]
     assert set(props) == {"tenant_id", "mode", "countries", "time_zone", "second_source", "updated_at",
                           "updated_by", "your_address", "data", "install_off", "install_switch_unknown",
-                          "lookup_service", "warning", "lookup", "portal_token", "portal_read_at"}
+                          "lookup_service", "warning", "lookup", "portal_token", "portal_read_at",
+                          "changed"}                         # FX49's (N503)
 
 
 # --- the daily summary's line (N501, N512, N513) ----------------------------------------------------------

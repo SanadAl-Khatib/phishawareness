@@ -98,12 +98,13 @@ def _second_name(answer: str | None) -> str | None:
 
 
 def _out(db: Session, tenant: m.Tenant, setting: tc.Setting, network: str | None,
-         warning: str | None = None) -> s.SignInCountriesOut:
+         warning: str | None = None, changed: bool = False) -> s.SignInCountriesOut:
     """The page's answer. With the tick on, "your address now" gives the
     lookup's answer too - the remembered one only: it never waits (N209).
     The lookup's state is read from the tables every process writes (N208).
     Whether the organisation has a portal token, and when its portal last
-    read the setting (FX18, N501)."""
+    read the setting (FX18, N501). `changed`: true only for a save that
+    wrote the setting - and told the other administrators (FX49, N503)."""
     tenant_id = tenant.id
     where = countries.country_of(network)
     second = lookup.remembered(network, db=db) if setting.second_source else None
@@ -121,7 +122,7 @@ def _out(db: Session, tenant: m.Tenant, setting: tc.Setting, network: str | None
                               is_old=refresh.is_old(_now())),
         install_off=not refresh.enabled(),
         install_switch_unknown=refresh.switch_unknown() is not None,
-        lookup_service=service, warning=warning,
+        lookup_service=service, warning=warning, changed=changed,
         lookup=s.LookupStateOut(provider=lookup.NAME, credit=state.credit, credit_url=state.credit_url,
                                 service=service, last_answer=state.last_answer,
                                 not_asked_yesterday=state.not_asked_yesterday),
@@ -166,7 +167,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     """Save the whole setting. `code`: the code YOUR authenticator shows now
     (a wrong one counts on your account). Nothing is saved when it is
     refused (see the module's text); a save that changes nothing writes
-    nothing and tells nobody."""
+    nothing and tells nobody - its answer says `changed: false` (FX49)."""
     enforce_tenant(user, tenant_id)
     tenant = _tenant(db, tenant_id)
     network = sessions.ip_prefix(client_ip(request))
@@ -187,7 +188,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     warning = None
     if new.on and new.second_source and not user.is_super_admin:
         warning = _own_network_by_the_lookup(db, new, network, user.id)
-    mails = []
+    mails, changed = [], False
     with two_step.short_wait(db):                          # a busy database: 503, nothing done
         sessions.lock_person(db, user.id)                  # the saver's row first (sessions' order),
         # then the org's - FOR NO KEY UPDATE, as lock_roster (review DB2): an insert that checks a foreign key
@@ -197,6 +198,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
         if refusal is None:
             old = tc.stored(db, tenant_id)
             if old != new:
+                changed = True
                 row = db.get(m.SignInCountries, tenant_id)
                 if row is None:
                     row = m.SignInCountries(tenant_id=tenant_id)
@@ -216,7 +218,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     if refusal is not None:
         raise two_step.refuse(refusal)
     two_step.notify(*mails)
-    return _out(db, tenant, tc.stored(db, tenant_id), network, warning)
+    return _out(db, tenant, tc.stored(db, tenant_id), network, warning, changed)
 
 
 def _own_network_by_the_lookup(db: Session, new: tc.Setting, network: str | None, saver: str) -> str | None:

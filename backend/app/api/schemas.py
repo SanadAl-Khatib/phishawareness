@@ -481,6 +481,7 @@ class SignInCountriesOut(BaseModel):
     install_switch_unknown: bool              # a value the switch does not know: taken as on (F6, N436)
     lookup_service: bool                      # COUNTRY_LOOKUP is set on this server (N209's tick box)
     warning: Optional[str] = None             # a save: the lookup did not answer in time (N209)
+    changed: bool                             # this save wrote it, and told the others (FX49, N503)
     lookup: LookupStateOut                    # the lookup service's state (N208)
     portal_token: bool                        # it has a portal token: a portal can read it (FX18, N501)
     portal_read_at: Optional[datetime] = None  # when its portal last read it (FX18) - None: never noted
