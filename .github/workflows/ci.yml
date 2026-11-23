@@ -21,7 +21,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install (hash-checked lock)
-        run: pip install --require-hashes -r backend/requirements-dev.txt
+        run: python -m pip install --require-hashes -r backend/requirements-dev.txt
       - name: ruff
         run: ruff check backend portal
       - name: Backend and portal locks agree on shared packages
@@ -41,7 +41,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install (hash-checked lock)
-        run: pip install --require-hashes -r requirements-dev.txt
+        run: python -m pip install --require-hashes -r requirements-dev.txt
       - name: Test suite (SQLite)
         run: python -m pytest app/tests -q
       - name: Scoring evaluation gate
@@ -64,7 +64,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install (hash-checked lock)
-        run: pip install --require-hashes -r backend/requirements-dev.txt
+        run: python -m pip install --require-hashes -r backend/requirements-dev.txt
       - name: Known vulnerabilities (pip-audit)
         run: |
           pip-audit -r backend/requirements.txt --require-hashes --disable-pip
@@ -100,7 +100,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install (hash-checked lock)
-        run: pip install --require-hashes -r requirements-dev.txt
+        run: python -m pip install --require-hashes -r requirements-dev.txt
       - name: Migrations up, drift check, down, up
         run: |
           alembic upgrade head
@@ -126,7 +126,7 @@ jobs:
           cache: pip
           cache-dependency-path: portal/requirements-dev.txt
       - name: Install (hash-checked lock)
-        run: pip install --require-hashes -r requirements-dev.txt
+        run: python -m pip install --require-hashes -r requirements-dev.txt
       - name: Test suite
         run: python -m pytest app/tests -q
       - name: Known vulnerabilities (pip-audit)

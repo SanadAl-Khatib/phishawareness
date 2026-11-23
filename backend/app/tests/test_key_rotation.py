@@ -268,18 +268,36 @@ def test_the_script_as_the_installer_runs_it(tmp_path):
     assert _copies_left(tmp_path) == []
 
 
-def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypatch):
+@pytest.mark.parametrize("built_with", ["ON", "OFF"])
+def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypatch, built_with):
     """Review SEC-F1: SQLite keeps replaced and deleted values in free pages
     and in the -wal until it rewrites the file - a copy of the .db would still
-    give them up to the published key. A checked rotation compacts the file."""
+    give them up to the published key. A checked rotation compacts the file.
+    Whether a deleted value keeps its bytes is SQLite's secure_delete, and its
+    default comes with the build: Ubuntu's (GitHub's CI) zero-fills them, the
+    one Python bundles on Windows keeps them. `built_with` plays each default;
+    the connection that deletes keeps the bytes on both, and a checkpoint puts
+    them in the file itself, so the deleted tenant's secrets are there for the
+    VACUUM to remove wherever the test runs - not only in the -wal's older
+    frames, which the TRUNCATE checkpoint alone empties (FX56)."""
     path, eng = _db(tmp_path)
-    old_tokens = []
+    eng.dispose()                                    # every connection from here on is a new one
+
+    @sa.event.listens_for(eng, "connect")
+    def _as_built(dbapi_conn, _record):
+        dbapi_conn.execute(f"PRAGMA secure_delete = {built_with}")
+    old_tokens, deleted = [], []
     for i in range(20):
         secrets = {c: _under(OLD, f"{c}-{i}") for c in ("gophish_api_key", "webhook_secret", "ingest_token")}
         old_tokens += secrets.values()
+        deleted += secrets.values() if i == 3 else []
         _tenant(eng, f"t{i}", **secrets)
     with eng.begin() as c:
+        c.exec_driver_sql("PRAGMA secure_delete = OFF")             # the deleted values keep their bytes
         c.execute(sa.text("DELETE FROM tenants WHERE id = 't3'"))   # a deleted tenant's too
+    with eng.connect() as c:
+        assert c.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").one()[0] == 0
+    assert [t for t in deleted if t.encode() not in path.read_bytes()] == []   # they are really there
     script = _script(monkeypatch, eng)
     assert script.main(["--backup"]) == 0
     eng.dispose()

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -148,6 +149,21 @@ def test_windows_scripts_keep_crlf_line_endings():
     for path in sorted([*ROOT.glob("*.bat"), *ROOT.glob("*.ps1")]):
         data = path.read_bytes()
         assert data.count(b"\n") == data.count(b"\r\n") > 0, path.name
+
+
+def test_every_pip_install_runs_as_python_m_pip():
+    """The hash-checked locks pin pip itself, and on Windows pip.exe cannot
+    replace itself ("ERROR: To modify pip, please run ... python -m pip
+    install ...") - GitHub's Windows job stopped there (22 Nov, FX57). Every
+    install that CI and the install scripts run goes through -m pip."""
+    workflow = yaml.safe_load(ROOT.joinpath(".github", "workflows", "ci.yml").read_text(encoding="utf-8"))
+    ci = [line.strip() for job in workflow["jobs"].values() for step in job["steps"]
+          for line in step.get("run", "").splitlines() if "pip install" in line]
+    assert ci and [line for line in ci if not line.startswith("python -m pip install ")] == []
+    scripts = [line.strip() for path in sorted([*ROOT.glob("*.bat"), *ROOT.glob("*.ps1")])
+               for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+               if "pip install" in line]
+    assert scripts and [line for line in scripts if " -m pip install " not in line] == []
 
 
 @pytest.mark.parametrize(("folder", "script"), [

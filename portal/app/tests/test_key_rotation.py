@@ -238,17 +238,29 @@ def test_the_script_as_the_installer_runs_it(tmp_path):
     assert _copies_left(tmp_path) == []
 
 
-def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypatch):
+@pytest.mark.parametrize("built_with", ["ON", "OFF"])
+def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypatch, built_with):
     """Review SEC-F1: an earlier ticketing auth header too long for one page
     (a long API token) leaves its overflow pages on SQLite's free list when a
     shorter one replaces it - a copy of the .db would still give it up to the
-    published key. A checked rotation compacts the file."""
+    published key. A checked rotation compacts the file.
+    Whether freed pages keep their bytes is SQLite's secure_delete, and its
+    default comes with the build: Ubuntu's (GitHub's CI) zero-fills them, the
+    one Python bundles on Windows keeps them. `built_with` plays each default;
+    the connection that replaces the header keeps the bytes on both, so the
+    remnant is there to be removed wherever the test runs (FX56)."""
     _, eng = _db(tmp_path)
+    eng.dispose()                                    # every connection from here on is a new one
+
+    @sa.event.listens_for(eng, "connect")
+    def _as_built(dbapi_conn, _record):
+        dbapi_conn.execute(f"PRAGMA secure_delete = {built_with}")
     earlier = _under(OLD, "Bearer " + "x" * 6000)
     _store(eng, token=_under(OLD, "svc"), header=earlier)
     with eng.begin() as c:
+        c.exec_driver_sql("PRAGMA secure_delete = OFF")              # the freed pages keep their bytes
         c.execute(sa.text("UPDATE ticket_config SET auth_header_value = :v"), {"v": _under(OLD, "hdr")})
-    pieces = [earlier[i:i + 80].encode() for i in range(0, len(earlier) - 80, 400)]
+    pieces =[earlier[i:i + 80].encode() for i in range(0, len(earlier) - 80, 400)]
     blob = (tmp_path / "rekey.db").read_bytes()
     assert any(p in blob for p in pieces)                        # the remnant is really there
     script = _script(monkeypatch, eng)
