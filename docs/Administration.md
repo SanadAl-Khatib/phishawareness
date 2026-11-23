@@ -237,7 +237,9 @@ it):
 
 Saving needs **your own code** from your authenticator app (a session left
 open cannot change it); the change is on the audit log, the other
-administrators are emailed, and the portal follows it within 5 minutes. The
+administrators are emailed, and the portal follows it within 5 minutes. A save
+that changes nothing - another administrator may have saved the same
+meanwhile - tells nobody, and the page says "Nothing was changed". The
 page refuses, in words, what would lock you out or check nothing: Alert or
 Block when the server has no country data, when it sees no address for you,
 or when your own network is outside the countries you are saving - by the

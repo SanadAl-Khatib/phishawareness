@@ -256,7 +256,7 @@ describe("a save", () => {
   test("Alert with a country found by name, a time zone and the code: sent whole, then said - the code emptied",
     async () => {
       const answer = setting({ mode: "alert", countries: [FR], time_zone: "Europe/Paris",
-                               updated_at: "2026-11-19T10:00:00Z", updated_by: "admin@example.test" });
+                               updated_at: "2026-11-19T10:00:00Z", updated_by: "admin@example.test", changed: true });
       const { server, user } = page({ [SAVE]: { body: answer } });
       const sec = await section();
       await user.click(within(sec).getByRole("radio", { name: /^Alert/ }));
@@ -276,7 +276,7 @@ describe("a save", () => {
     });
 
   test("a save that changed nothing says so", async () => {
-    const { user } = page({ [PAGE]: { body: BLOCK }, [SAVE]: { body: BLOCK } });
+    const { user } = page({ [PAGE]: { body: BLOCK }, [SAVE]: { body: { ...BLOCK, changed: false } } });
     const sec = await section();
     await typeCode(user, sec);
     await save(user, sec);
@@ -284,7 +284,7 @@ describe("a save", () => {
   });
 
   test("the save's warning is said after it saves", async () => {
-    const answer = { ...BLOCK, updated_at: "2026-11-19T10:00:00Z", warning: NO_ANSWER };
+    const answer = { ...BLOCK, updated_at: "2026-11-19T10:00:00Z", warning: NO_ANSWER, changed: true };
     const { server, user } = page({ [PAGE]: { body: BLOCK }, [SAVE]: { body: answer } });
     const sec = await section();
     await typeCode(user, sec);
@@ -296,7 +296,7 @@ describe("a save", () => {
 
   test("Off sends no countries, no time zone and no tick", async () => {
     const { server, user } = page({ [PAGE]: { body: BLOCK },
-                                    [SAVE]: { body: setting({ updated_at: "2026-11-19T10:00:00Z" }) } });
+                                    [SAVE]: { body: setting({ updated_at: "2026-11-19T10:00:00Z", changed: true }) } });
     const sec = await section();
     await user.click(within(sec).getByRole("radio", { name: /^Off/ }));
     await typeCode(user, sec);
@@ -307,7 +307,7 @@ describe("a save", () => {
   });
 
   test("a country unticked, and the tick ticked, are sent so - then the page is the saved setting", async () => {
-    const answer = { ...BLOCK, countries: [FR], updated_at: "2026-11-19T10:00:00Z" };
+    const answer = { ...BLOCK, countries: [FR], updated_at: "2026-11-19T10:00:00Z", changed: true };
     const { server, user } = page({ [PAGE]: { body: { ...BLOCK, second_source: false } }, [SAVE]: { body: answer } });
     const sec = await section();
     await user.click(within(sec).getByRole("checkbox", { name: "Germany (DE)" }));

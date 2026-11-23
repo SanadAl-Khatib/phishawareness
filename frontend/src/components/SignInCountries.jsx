@@ -170,7 +170,7 @@ export default function SignInCountries({ tenantId }) {
       if (focusIsStill(from)) problem.current?.focus();
       return;
     }
-    const changed = c.updated_at !== cfg.updated_at;
+    const changed = c.changed;        // this save wrote it - not another administrator's meanwhile (N503, FX49)
     setBusy(false);
     setCode("");
     show(c);

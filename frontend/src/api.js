@@ -893,8 +893,9 @@ export async function getSignInCountries(tid) {
 // N125). Off takes no countries and no time zone. Refused with nothing saved and the code not used:
 // 409 with its `code` (no_country_data, no_lookup_service, no_address, own_network_outside - by the
 // registry files -, own_network_outside_lookup - by the lookup service, with its country: `secondName`,
-// N502); a wrong code (403 wrong_code) or a lock (429 locked) count as at any step-up. An answer of
-// another shape: the save may have gone through - SAVE_UNREAD says so.
+// N502); a wrong code (403 wrong_code) or a lock (429 locked) count as at any step-up. Its answer
+// says whether this save changed the setting - `changed` (N503, review FX49: only then were the other
+// administrators told). An answer of another shape: the save may have gone through - SAVE_UNREAD says so.
 const SAVE_UNREAD = "The server's answer to the save could not be read, so this page cannot tell whether the "
   + "setting was saved. Load the page again to see it.";
 export async function saveSignInCountries(tid, { mode, countries, time_zone, second_source, code }) {
@@ -903,7 +904,7 @@ export async function saveSignInCountries(tid, { mode, countries, time_zone, sec
                  second_source: on && second_source, code };
   const answer = await req(`${mg(tid)}/sign-in-countries`,
                            { method: "PUT", body: JSON.stringify(body), oneTimeCode: true });
-  if (!settingShaped(answer)) throw new ApiError(200, SAVE_UNREAD);
+  if (!settingShaped(answer) || typeof answer.changed !== "boolean") throw new ApiError(200, SAVE_UNREAD);
   return answer;
 }
 

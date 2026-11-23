@@ -24,7 +24,7 @@ export const setting = (extra = {}) => ({
   tenant_id: "t1", mode: "off", countries: [], time_zone: null, second_source: false, updated_at: null,
   updated_by: null, your_address: { country: "JO", name: "Jordan (JO)", second: null, second_name: null },
   data: { has_data: true, date: "2026-11-10", is_old: false }, install_off: false, install_switch_unknown: false,
-  lookup_service: false, warning: null, lookup: LOOKUP, ...extra });
+  lookup_service: false, warning: null, lookup: LOOKUP, changed: false, ...extra });     // changed: a PUT's (N503)
 // Alert, Jordan trusted, saved earlier by another administrator; a lookup service on this server
 export const ALERT_JO = setting({ mode: "alert", countries: [JO], time_zone: "Asia/Amman", lookup_service: true,
                                   lookup: SERVICE, updated_at: "2026-11-18T08:00:00Z",
