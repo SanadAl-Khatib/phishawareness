@@ -15,7 +15,6 @@ import CountryPicker from "./CountryPicker.jsx";
 import ReviewList from "./ReviewList.jsx";
 import { allowUntil, confirmNetwork, pendingQuestion, setSession } from "../api.js";
 import { NAMES } from "../countryNames.js";
-import { localDateTime } from "../time.js";
 import { checkedAgain } from "../twoStep.js";
 import { fakeServer, signIn } from "../test/server.js";
 
@@ -267,7 +266,7 @@ describe("an active allowance", () => {
                                     [REMOVE("a1")]: { body: { status: "removed" } } });
     const row = await rowOf("ana@example.test");
     expect(row).toHaveTextContent(
-      `Allowed from United States (US) and Canada (CA) until ${localDateTime(UNTIL)} - by boss@example.test.`);
+      `Allowed from United States (US) and Canada (CA) until the end of 25 November 2026 - by boss@example.test.`);
     await user.click(within(row).getByRole("button", { name: "Remove" }));
     const dialog = screen.getByRole("dialog", { name: "Remove this allowance?" });
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
@@ -284,7 +283,7 @@ describe("an active allowance", () => {
     const { server, user } = list({ [LIST]: [answer(entry("e1", { allowances: [ANY] })), answer(BLOCKED)],
                                     [REMOVE("a2")]: { status: 404, body: { detail: NO_ALLOWANCE } } });
     const row = await rowOf("ana@example.test");
-    expect(row).toHaveTextContent(`Allowed from any country until ${localDateTime(UNTIL)} - by boss@example.test.`);
+    expect(row).toHaveTextContent(`Allowed from any country until the end of 25 November 2026 - by boss@example.test.`);
     await user.click(within(row).getByRole("button", { name: "Remove" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Yes, remove it" }));
     await waitFor(() => expect(alertRegion()).toHaveTextContent(NO_ALLOWANCE));
