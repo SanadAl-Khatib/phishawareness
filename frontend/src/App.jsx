@@ -487,8 +487,9 @@ export default function App({ initialLink = null }) {
               <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
             </div>
           )}
-          {/* not an end: it goes once a request from a trusted network goes through */}
-          {outside && <div className="banner banner-error" role="alert">{outside}</div>}
+          {/* not an end: it goes once a request from a trusted network goes through. An alert region on the
+              page from the start, so what appears in it is announced (review FX45, N462) - empty, unseen */}
+          <div className={outside ? "banner banner-error" : undefined} role="alert">{outside}</div>
           {/* a plain live region (a view's own status region stays the only one),
               filled just after it is on screen; its buttons are not part of what is announced */}
           <div className={codesLeft !== null ? "banner banner-info" : undefined}>

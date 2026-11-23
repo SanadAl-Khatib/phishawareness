@@ -133,11 +133,15 @@ export async function typeCode(user, code = "123456") {
 }
 
 // A live region present from the start (role status / alert) that now says
-// `text` - or anything at all when no text is given.
+// `text` - or anything at all when no text is given. The console may hold
+// more than one region of a role - App's running-session line is an alert
+// region from the start (review FX45): the one that says it.
 export function announced(role, text) {
   return waitFor(() => {
-    const region = screen.getByRole(role);
-    if (text === undefined) expect(region).not.toBeEmptyDOMElement();
-    else expect(region).toHaveTextContent(text);
+    const regions = screen.getAllByRole(role);
+    const saying = regions.filter((region) => (text === undefined ? region.textContent !== ""
+      : region.textContent.replace(/\s+/g, " ").includes(text)));
+    expect(saying, `a ${role} region saying ${text === undefined ? "anything" : JSON.stringify(text)} - `
+      + `they say ${JSON.stringify(regions.map((region) => region.textContent))}`).not.toEqual([]);
   });
 }
