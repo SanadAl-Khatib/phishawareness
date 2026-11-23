@@ -2732,10 +2732,11 @@ const Adm = (() => {
   }
   // After a change: the lists again (the entry's buttons with them - the focus goes to the list's
   // heading) and what happened said - not when signed out meanwhile (FX37), nor over the lists'
-  // failure card, which has said why (RF2).
+  // failure card, which has said why (RF2) - and leads with what happened: an allowance, or its
+  // removal, went through all the same (7b review R4, N465).
   async function listAgain(said, alert){
     const was=pageRun;
-    const shown=await activity();
+    const shown=await activity(said);
     if(was!==pageRun || !shown) return;
     const h=$id('rv-h'); if(h) h.focus();
     App.say(said, alert ? 'alert' : 'status');
@@ -3028,14 +3029,15 @@ const Adm = (() => {
   // review R3): both review lists may be asked at once, and the one asked
   // for last is the one pressed. true: shown.
   let actAsked=0;
-  async function activity(){
+  // `lead`: what a change that went through said, for the failure card (listAgain - FX48)
+  async function activity(lead=''){
     const asked=++actAsked;
     let rows, review;
     try{ [rows, review]=await Promise.all([api('/api/portal/admin/activity'),
                                           api('/api/portal/admin/activity/review?state='+rvState)]); }
     catch(e){
       if(e.handled || asked!==actAsked) return false;   // signed out (or another account): that screen says so
-      return activityFailed(e.message);
+      return activityFailed(e.message, lead);
     }
     if(asked!==actAsked) return false;
     // both lists lists, every row drawn - or "could not be loaded" (FX29): an
@@ -3045,19 +3047,22 @@ const Adm = (() => {
       if(!Array.isArray(rows) || !App.allLists(review, ['entries'])) throw new Error(App.UNREADABLE);
       rvZone=zoneOf(review.time_zone);       // before an allowance's day is put in words (W4, N469)
       html=activityHtml(rows, review.entries);
-    }catch(e){ return activityFailed(App.UNREADABLE); }
+    }catch(e){ return activityFailed(App.UNREADABLE, lead); }
     rvEntries=review.entries;
     $id('admbody').innerHTML=html;
     return true;
   }
-  function activityFailed(text){
+  // `lead`: a change went through before this read (FX48): the card leads with it, and its one alert says
+  // it first, then the failed read
+  const ACTIVITY_FAILED='The activity could not be loaded';
+  function activityFailed(text, lead=''){
     $id('admbody').innerHTML = `
       <div class="card">
-        <h2>The activity could not be loaded</h2>
-        <p>${App.esc(text)}</p>
+        <h2>${ACTIVITY_FAILED}</h2>
+        ${lead ? `<p>${App.esc(lead)}</p>` : ''}<p>${App.esc(text)}</p>
         <button class="primary" data-n="${NONCE}" data-act="Adm.retryActivity">Try again</button>
       </div>`;
-    App.focusHeading(); App.say(text,'alert');
+    App.focusHeading(); App.say(lead ? lead+' '+ACTIVITY_FAILED+': '+text : text,'alert');
     return false;
   }
   function activityHtml(rows, entries){
