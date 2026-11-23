@@ -13,23 +13,45 @@ import { countryName } from "../signIns.js";
 // field of the form the picker serves, and the browser's Enter there would
 // send that form - the setting saved, or "Allow until" given - before the
 // country was even found.
+// What the search found, and a match ticked, are said in a polite live region
+// present from the start (review FX38, N455): how many other countries match,
+// "No other country matches that.", that more of the name finds the others
+// when more match than are shown - and which country a ticked match added (the
+// focus leaves its box for the search, so the box's own new state is not
+// heard). Set when the search changes, not at each render: a line that stays
+// the same is not said again at the next key.
 const SHOWN = 12;
 const BY_NAME = Object.keys(NAMES).sort((a, b) => NAMES[a].localeCompare(NAMES[b]));
+const typedOf = (text) => text.trim().toLowerCase();
+// every other country a search finds - by its code, or by a part of its name
+const found = (typed, listed) => (typed ? BY_NAME.filter((code) => !listed.includes(code)
+  && (code.toLowerCase() === typed || NAMES[code].toLowerCase().includes(typed))) : []);
+function foundLine(typed, listed) {
+  if (!typed) return "";
+  const n = found(typed, listed).length;
+  if (!n) return "No other country matches that.";
+  if (n > SHOWN) return `${SHOWN} shown - type more of the name to see the others.`;
+  return n === 1 ? "1 country matches." : `${n} countries match.`;
+}
 
 export default function CountryPicker({ legend, chosen, onChange, max = 30 }) {
   const [listed, setListed] = useState(chosen);
   const [find, setFind] = useState("");
+  const [said, setSaid] = useState("");           // what the search found, or the match just ticked (FX38)
   const search = useRef(null);
   const id = useId();
-  const typed = find.trim().toLowerCase();
-  const matches = typed ? BY_NAME.filter((code) => !listed.includes(code)
-    && (code.toLowerCase() === typed || NAMES[code].toLowerCase().includes(typed))).slice(0, SHOWN) : [];
+  const matches = found(typedOf(find), listed).slice(0, SHOWN);
   const full = chosen.length >= max;
 
+  function look(text) {
+    setFind(text);
+    setSaid(foundLine(typedOf(text), listed));
+  }
   function tick(code, on) {
     onChange(on ? [...chosen, code] : chosen.filter((c) => c !== code));
     if (on && !listed.includes(code)) {
       setListed([...listed, code]);
+      setSaid(`${countryName(code)} added.`);
       search.current?.focus();
     }
   }
@@ -50,13 +72,15 @@ export default function CountryPicker({ legend, chosen, onChange, max = 30 }) {
       {listed.length > 0 && <ul className="plain-list">{listed.map(box)}</ul>}
       <label htmlFor={`${id}-find`}>Find a country by name or code</label>
       <input id={`${id}-find`} ref={search} type="search" className="input" maxLength={60} value={find}
-             onChange={(e) => setFind(e.target.value)}
+             onChange={(e) => look(e.target.value)}
              onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
              aria-describedby={`${id}-count`} />
-      {typed && (matches.length
-        ? <ul className="plain-list">{matches.map(box)}</ul>
-        : <p className="field-hint">No other country matches that.</p>)}
-      <div id={`${id}-count`} className="field-hint" aria-live="polite">{chosen.length} chosen - at most {max}.</div>
+      <div className="field-hint" aria-live="polite" aria-atomic="true">{said}</div>
+      {matches.length > 0 && <ul className="plain-list">{matches.map(box)}</ul>}
+      {/* atomic: the count is said whole ("2 chosen - at most 30."), not only the number that changed */}
+      <div id={`${id}-count`} className="field-hint" aria-live="polite" aria-atomic="true">
+        {chosen.length} chosen - at most {max}.
+      </div>
     </fieldset>
   );
 }
