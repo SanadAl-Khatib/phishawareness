@@ -635,17 +635,18 @@ def still_news(db: Session, row: m.PortalSignInEvent) -> bool:
     it - wrong codes there, "This wasn't me" (told already) -, nor when the
     sign-in was completed, told at once already (tries used up), ended by the
     employee or reported - nor when a completed sign-in of theirs followed:
-    it was them."""
+    it was them. The session is read only when the event has one (FX58: by a
+    NULL id SQLAlchemy warns, and may raise in a later release)."""
     s, n = m.PortalSession, m.PortalSessionNetwork
     if row.kind == NETWORK_PAUSED_KIND:
         confirmed = db.execute(select(n.id).where(n.session_id == row.session_id,
                                                   n.ip_prefix == row.ip_prefix,
                                                   n.confirmed_at.is_not(None))).first()
-        session = db.get(s, row.session_id)
+        session = db.get(s, row.session_id) if row.session_id is not None else None
         return confirmed is None and not (session is not None and session.revoked_reason in
                                           (sessions.NETWORK_CODE_FAILED, sessions.REPORTED))
     if row.kind == UNFINISHED_KIND:
-        sign_in = db.get(s, row.session_id)
+        sign_in = db.get(s, row.session_id) if row.session_id is not None else None
         if sign_in is None or sign_in.revoked_reason in _TOLD_OR_DONE:
             return False
     later = db.execute(_completed(row.user_id, "").where(s.created_at > row.created_at).limit(1)).first()

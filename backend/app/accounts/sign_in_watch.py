@@ -672,17 +672,19 @@ def still_news(db: Session, row: m.SignInEvent) -> bool:
     """Is a delayed event that came due still worth telling? Not when the
     code was typed on that network after all (N19), nor when the sign-in was
     completed, told at once already (tries used up), or ended by the owner -
-    nor when a completed sign-in of that app followed: it was the owner."""
+    nor when a completed sign-in of that app followed: it was the owner. The
+    session is read only when the event has one (FX58: by a NULL id
+    SQLAlchemy warns, and may raise in a later release)."""
     s, n = m.AuthSession, m.SessionNetwork
     if row.kind == K.network_paused:
         confirmed = db.execute(select(n.id).where(n.session_id == row.session_id,
                                                   n.ip_prefix == row.ip_prefix,
                                                   n.confirmed_at.is_not(None))).first()
-        session = db.get(s, row.session_id)
+        session = db.get(s, row.session_id) if row.session_id is not None else None
         return confirmed is None and not (session is not None and session.revoked_reason in
                                           (sessions.NETWORK_CODE_FAILED, sessions.REPORTED))
     if row.kind == K.unfinished:
-        sign_in = db.get(s, row.session_id)
+        sign_in = db.get(s, row.session_id) if row.session_id is not None else None
         if sign_in is None or sign_in.revoked_reason in _TOLD_OR_DONE:
             return False
     later = db.execute(_completed(row.user_id, "").where(s.app == row.app, s.created_at > row.created_at)
