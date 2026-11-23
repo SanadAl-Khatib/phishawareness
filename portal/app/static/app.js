@@ -2721,9 +2721,11 @@ const Adm = (() => {
     App.say(gone || MARKED, gone ? 'alert' : 'status');
   }
 
-  // A refusal said in a dialog: emptied, the text a moment later (announced), the focus on it.
+  // A refusal said in a dialog: emptied, the text a moment later (announced), the focus on it - and shown,
+  // whatever a wrong code heard there before left (refusedAt's "not seen twice" - FX43).
   function sayIn(id, text){
     const p=$id(id);
+    p.classList.remove('sr-only');
     p.textContent='';
     setTimeout(()=>{ p.textContent=text; },100);
     p.focus();
@@ -2907,6 +2909,7 @@ const Adm = (() => {
     const note=$id('allow-note').value.trim();
     if(note) body.note=note;
     if(scope==='any') body.code=$id('allow-code').value.trim();
+    const from=document.activeElement;
     allowBusy=true;
     App.say('Allowing...');                // the dialog's own status line
     let gone=null;
@@ -2923,6 +2926,13 @@ const Adm = (() => {
         const said=App.refusalText(x);
         // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
         if(!$id('allow-dlg').open){ App.say(said,'alert'); return; }
+        // a refusal of your code is said at its field, as on the page's other code forms (6c's FX13,
+        // refusedAt; 7b review A8, N460): a wrong one marks it, and the focus goes back into it for the
+        // next code; the code to go on first, or a lock - in the alert, the field not marked
+        if(code && (x.code==='wrong_code' || x.code==='not_resent' || x.code==='locked')){
+          App.refusedAt(code, x, said, from);
+          return;
+        }
         sayIn('allow-err', said);
         return;
       }

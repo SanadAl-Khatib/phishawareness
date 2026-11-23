@@ -359,15 +359,16 @@ describe("Allow until (N392, N212, N213)", () => {
     expect(region("say")).toBe(ALLOWED);
   });
 
-  test("a wrong code: said in the dialog, the field emptied for the next one", async () => {
+  test("a wrong code: said at the field, the focus back in it, the field emptied for the next one", async () => {
     await activityPage({ [ALLOW("e1")]: { status: 403, body: { detail: WRONG, code: "wrong_code" } } });
     await tap("Allow until");
     choose("any");
     $("allow-code").value = "111111";
     await submitAllow();
     expect(allowDlg().open).toBe(true);
-    expect($("allow-err").textContent).toBe(WRONG);
-    expect(document.activeElement).toBe($("allow-err"));
+    expect($("allow-err").textContent).toBe(WRONG);                   // heard there (FX43: not seen twice)
+    expect($("allow-code-error").textContent).toBe(WRONG);            // FX43: at the field, as the page's code forms
+    expect(document.activeElement).toBe($("allow-code"));
     expect($("allow-code").value).toBe("");
   });
 
