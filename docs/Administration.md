@@ -229,9 +229,9 @@ it):
   portal stays signed in: it says so until a request from a trusted network
   goes through.
 - **The trusted countries:** 1 to 30, picked by name or code.
-- **Your organisation's time zone** (an IANA name, such as Europe/Paris): the
-  organisation's days end at midnight there - for a device trusted for the
-  day, and for "Allow until".
+- **Your organisation's time zone** (an IANA name, such as Europe/Paris -
+  picked from the page's list, whatever its case): the organisation's days end
+  at midnight there - for a device trusted for the day, and for "Allow until".
 - **Also check with IPinfo Lite** (the second source, below): only when this
   server has a lookup service set up.
 

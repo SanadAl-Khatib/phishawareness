@@ -34,6 +34,10 @@ const MODES = [
 ];
 const CHOOSE_ONE = "Choose at least one country.";
 const ZONE_FIRST = "Type your organisation's time zone - an IANA name, such as Europe/Paris.";
+// the time zone is picked from the form's list, and a refusal of it is said in plain words (review FX32)
+const notListed = (zone) => `${zone} is not on the list of time zones. Pick one from the list, such as Europe/Paris.`;
+const zoneRefused = (zone) => `This server does not know the time zone ${zone}. Pick another from the list - a city `
+  + "with the same time will do. Nothing was saved.";
 const CODE_FIRST = "Type the code your authenticator app shows now.";
 const SAVED = "Saved. The other administrators are told by email. The portal follows the change within 5 minutes.";
 const UNCHANGED = "Nothing was changed - the setting was already this.";
@@ -55,11 +59,30 @@ const TICK_HINT = "Only each network's first address is sent, at most once a day
   + "time, the registry files decide.";
 const NO_SERVICE = "This server has no lookup service set up, so this cannot be ticked - its operator sets "
   + "COUNTRY_LOOKUP and its key.";
-const ZONES = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+// the IANA names this browser knows - and "UTC", which some leave out (Chrome's list has none); none: an old browser
+const ZONES = typeof Intl.supportedValuesOf === "function"
+  ? [...new Set([...Intl.supportedValuesOf("timeZone"), "UTC"])] : [];
 
 // the viewer's own time zone - a first answer when none is saved yet
 function browserZone() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; }
+}
+// The form's list of time zones (FX32): the browser's names, the saved zone and the viewer's own - either may be a
+// name the browser's list spells another way (Asia/Kolkata for its Asia/Calcutta).
+const zoneNames = (saved, list = ZONES) => [...new Set([...list, saved, browserZone()].filter(Boolean))];
+// The zone to send: the list's own spelling of what was typed, whatever its case - null when it is not on the list.
+// A browser with no list of names sends it as typed: the server checks it.
+export function pickZone(typed, saved, list = ZONES) {
+  const name = typed.trim();
+  if (!list.length) return name;
+  const key = name.toLowerCase();
+  return zoneNames(saved, list).find((z) => z.toLowerCase() === key) ?? null;
+}
+// A refusal of the save in the page's words where the server's would not do (FX32, FX33) - else the server's.
+function refusal(ex, zone) {
+  if (ex.code === LOOKUP_OUTSIDE && ex.secondName) return lookupOutside(ex.secondName);
+  if (ex.fields.includes("time_zone")) return zoneRefused(zone);
+  return refusalText(ex);
 }
 // a file's date (YYYY-MM-DD) as the console writes dates - the same day wherever the viewer is
 export const dayOf = (ymd) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" })
@@ -123,7 +146,9 @@ export default function SignInCountries({ tenantId }) {
     setByLookup(false);
     say("");
     const on = mode !== "off";
-    const first = on && !chosen.length ? CHOOSE_ONE : on && !zone.trim() ? ZONE_FIRST : !code.trim() ? CODE_FIRST : "";
+    const picked = pickZone(zone, cfg.time_zone);       // from the form's list - null when not on it (FX32)
+    const first = on && !chosen.length ? CHOOSE_ONE : on && !zone.trim() ? ZONE_FIRST
+      : on && !picked ? notListed(zone.trim()) : !code.trim() ? CODE_FIRST : "";
     if (first) {
       setErr(first);
       problem.current?.focus();
@@ -132,11 +157,11 @@ export default function SignInCountries({ tenantId }) {
     setBusy(true);
     let c;
     try {
-      c = await saveSignInCountries(tenantId, { mode, countries: chosen, time_zone: zone.trim(),
+      c = await saveSignInCountries(tenantId, { mode, countries: chosen, time_zone: picked,
                                                 second_source: ticked, code: code.trim() });
     } catch (ex) {
       setBusy(false);
-      setErr(ex.code === LOOKUP_OUTSIDE && ex.secondName ? lookupOutside(ex.secondName) : refusalText(ex));
+      setErr(refusal(ex, picked));
       setByLookup(ex.code === LOOKUP_OUTSIDE);
       if (ex.code === "wrong_code" || ex.code === NOT_RESENT) setCode("");      // each code works once
       if (focusIsStill(from)) problem.current?.focus();
@@ -214,10 +239,12 @@ export default function SignInCountries({ tenantId }) {
               <input id={`${id}-zone`} className="input mono" list={`${id}-zones`} maxLength={64} value={zone}
                      autoComplete="off" spellCheck={false} onChange={(e) => setZone(e.target.value)}
                      aria-describedby={`${id}-zone-hint`} />
-              <datalist id={`${id}-zones`}>{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
+              <datalist id={`${id}-zones`}>
+                {zoneNames(cfg.time_zone).map((z) => <option key={z} value={z} />)}
+              </datalist>
               <div id={`${id}-zone-hint`} className="field-hint">
-                An IANA name, such as Europe/Paris. Your organisation&apos;s days end at midnight there - a device
-                trusted for the day, and &quot;Allow until&quot;.
+                Pick it from the list - an IANA name, such as Europe/Paris. Your organisation&apos;s days end at
+                midnight there - a device trusted for the day, and &quot;Allow until&quot;.
               </div>
             </div>
           )}

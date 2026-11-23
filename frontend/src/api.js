@@ -158,9 +158,10 @@ function handleUnauthorized(reason) {
 // sign-in, "locked" with `until` (ISO), "start_again", "no_secret".
 // `secondName`: the lookup service's country in a refusal that names it (the
 // setting's save, "own_network_outside_lookup" - N502), e.g. "France (FR)".
+// `fields`: the fields a 422 names (FastAPI's `loc`), e.g. ["time_zone"].
 export class ApiError extends Error {
   constructor(status, message, { problems = [], retryAfter = null, code = null, triesLeft = null,
-                                 until = null, secondName = null } = {}) {
+                                 until = null, secondName = null, fields = [] } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
@@ -171,6 +172,7 @@ export class ApiError extends Error {
     this.triesLeft = triesLeft;
     this.until = until;
     this.secondName = secondName;
+    this.fields = fields;
   }
 }
 
@@ -206,7 +208,8 @@ function toError(res, body) {
       const said = what.charAt(0).toLowerCase() + what.slice(1);
       return field ? `${field}: ${said}` : said;
     });
-    return new ApiError(res.status, `${parts.join("; ")}.`, extra);
+    return new ApiError(res.status, `${parts.join("; ")}.`,
+      { ...extra, fields: detail.map((d) => (Array.isArray(d?.loc) ? String(d.loc[d.loc.length - 1]) : "")) });
   }
   return new ApiError(res.status,
     `The server did not answer properly (${res.status}) - try again in a moment.`, extra);
