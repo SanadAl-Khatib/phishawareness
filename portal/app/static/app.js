@@ -3344,9 +3344,20 @@ const Adm = (() => {
     }
     const box=$id('sic-body');
     if(!still() || !box) return;
-    // IPinfo's credit line goes with the lookup service's state (N210 - the console's settings section)
-    box.innerHTML=sicLines(d).map((l)=>`<p>${App.esc(l)}</p>`).join('')+((d.lookup || {}).service ? CREDIT_HTML : '');
+    // an answer of the wrong shape is no setting (FX29's rule; 7b review R3, N464) - nor one that cannot be
+    // drawn: said as a failed read, never as Off
+    let html;
+    try{
+      if(!sicShaped(d)) throw new Error(App.UNREADABLE);
+      // IPinfo's credit line goes with the lookup service's state (N210 - the console's settings section)
+      html=sicLines(d).map((l)=>`<p>${App.esc(l)}</p>`).join('')+((d.lookup || {}).service ? CREDIT_HTML : '');
+    }catch(e){ sicFailed(App.UNREADABLE); return; }
+    box.innerHTML=html;
   }
+  // the setting as this card reads it: an object with one of the three modes (its own key - not one every object
+  // has) and a list of countries
+  const sicShaped=(d)=>!!d && typeof d==='object' && Object.prototype.hasOwnProperty.call(SIC_MODES, d.mode)
+    && Array.isArray(d.countries);
   // A failed read is said as the page's other failed reads (7b review A6, N458): in the alert line - the card
   // loads after the page has taken the focus -, in the card not muted (it is no fact of the setting), with Try again.
   function sicFailed(why){
