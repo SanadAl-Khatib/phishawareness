@@ -69,14 +69,15 @@ export default function CountryPicker({ legend, chosen, onChange, max = 30 }) {
   return (
     <fieldset className="field country-picker">
       <legend>{legend}</legend>
-      {listed.length > 0 && <ul className="plain-list">{listed.map(box)}</ul>}
+      {/* role said outright: WebKit drops it from a list without bullets (review FX42, N459) */}
+      {listed.length > 0 && <ul className="plain-list" role="list">{listed.map(box)}</ul>}
       <label htmlFor={`${id}-find`}>Find a country by name or code</label>
       <input id={`${id}-find`} ref={search} type="search" className="input" maxLength={60} value={find}
              onChange={(e) => look(e.target.value)}
              onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
              aria-describedby={`${id}-count`} />
       <div className="field-hint" aria-live="polite" aria-atomic="true">{said}</div>
-      {matches.length > 0 && <ul className="plain-list">{matches.map(box)}</ul>}
+      {matches.length > 0 && <ul className="plain-list" role="list">{matches.map(box)}</ul>}
       {/* atomic: the count is said whole ("2 chosen - at most 30."), not only the number that changed */}
       <div id={`${id}-count`} className="field-hint" aria-live="polite" aria-atomic="true">
         {chosen.length} chosen - at most {max}.
