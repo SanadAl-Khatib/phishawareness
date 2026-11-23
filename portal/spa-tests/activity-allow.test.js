@@ -242,7 +242,7 @@ describe("Allow until (N392, N212, N213)", () => {
     expect(boxes($("allow-listed"))).toEqual(["United States (US) [x]", "Canada (CA) [x]"]);
     expect(document.activeElement).toBe($("allow-find"));
     expect(boxes($("allow-matches"))).toEqual([]);                            // listed now, not a match
-    expect($("allow-count").textContent).toBe("2 chosen - at most 30.");
+    expect($("allow-count").textContent).toBe("Canada (CA) added - 2 chosen - at most 30.");      // FX38
     await submitAllow();
     expect(server.sent(ALLOW("e1"))[0].json()).toEqual({ scope: "chosen", countries: ["US", "CA"],
                                                          until: "2026-11-26" });
@@ -260,7 +260,9 @@ describe("Allow until (N392, N212, N213)", () => {
     find("a");
     expect(boxes($("allow-matches"))).toHaveLength(12);                      // never more
     find("zzz");
-    expect($("allow-matches").textContent.trim()).toBe("No other country matches that.");
+    await wait(200);                                                          // FX38: in its status line
+    expect($("allow-found").textContent).toBe("No other country matches that.");
+    expect($("allow-matches").textContent.trim()).toBe("");
     find("");
     expect($("allow-matches").textContent.trim()).toBe("");
   });

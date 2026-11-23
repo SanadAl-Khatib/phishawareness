@@ -2828,6 +2828,7 @@ const Adm = (() => {
           <ul class="plain-list" id="allow-listed">${listed.map(box).join('')}</ul>
           <label for="allow-find">Find a country by name or code</label>
           <input id="allow-find" type="search" maxlength="60" autocomplete="off" aria-describedby="allow-count">
+          <p class="small muted" id="allow-found" role="status"></p>
           <div id="allow-matches"></div>
           <p class="small muted" id="allow-count" aria-live="polite">${picked.length} chosen - at most ${PICK_MAX}.</p>
         </fieldset>`;
@@ -2851,27 +2852,41 @@ const Adm = (() => {
   };
   function pick(code, on){
     picked = on ? [...picked.filter((c)=>c!==code), code] : picked.filter((c)=>c!==code);
+    const count=picked.length+' chosen - at most '+PICK_MAX+'.';
     if(on && !listed.includes(code)){
       listed.push(code);
       $id('allow-listed').innerHTML=listed.map(box).join('');
-      findCountries();
+      findCountries(false);
       $id('allow-find').focus();
-    } else {
-      for(const b of $id('allow-dlg').querySelectorAll('input[name="allow-country"]')){
-        b.disabled = !b.checked && picked.length>=PICK_MAX;
-      }
+      // the focus has left the ticked box: the count line names what was added (7b review A3, N455)
+      $id('allow-count').textContent=countryName(code)+' added - '+count;
+      return;
     }
-    $id('allow-count').textContent=picked.length+' chosen - at most '+PICK_MAX+'.';
+    for(const b of $id('allow-dlg').querySelectorAll('input[name="allow-country"]')){
+      b.disabled = !b.checked && picked.length>=PICK_MAX;
+    }
+    $id('allow-count').textContent=count;
   }
-  function findCountries(){
-    const f=$id('allow-find'), out=$id('allow-matches');
-    if(!f || !out) return;
+  // What the search found is said in its polite status line (7b review A3, N455): emptied, then said a moment
+  // later - as say(): the same words again are heard again; a newer search cancels a waiting one. `said:
+  // false` - after a tick, whose own words are in the count line: the line is only emptied.
+  const NONE_MATCHES='No other country matches that.';
+  let foundLater=null;
+  function findCountries(said=true){
+    const f=$id('allow-find'), out=$id('allow-matches'), line=$id('allow-found');
+    if(!f || !out || !line) return;
+    clearTimeout(foundLater);
+    line.textContent='';
     const typed=f.value.trim().toLowerCase();
     if(!typed){ out.innerHTML=''; return; }
-    const found=BY_NAME.filter((code)=>!listed.includes(code)
-      && (code.toLowerCase()===typed || COUNTRY_NAMES[code].toLowerCase().includes(typed))).slice(0, PICK_SHOWN);
-    out.innerHTML = found.length ? `<ul class="plain-list">${found.map(box).join('')}</ul>`
-      : '<p class="small muted">No other country matches that.</p>';
+    const all=BY_NAME.filter((code)=>!listed.includes(code)
+      && (code.toLowerCase()===typed || COUNTRY_NAMES[code].toLowerCase().includes(typed)));
+    const shown=all.slice(0, PICK_SHOWN);
+    out.innerHTML = shown.length ? `<ul class="plain-list">${shown.map(box).join('')}</ul>` : '';
+    const text = !all.length ? NONE_MATCHES
+      : all.length>PICK_SHOWN ? PICK_SHOWN+' shown - type more of the name to see the others.'
+      : all.length===1 ? '1 country matches.' : all.length+' countries match.';
+    if(said) foundLater=setTimeout(()=>{ line.textContent=text; },100);
   }
   function closeAllow(){
     if(allowBusy){ App.say(ALLOW_WAIT); return; }
