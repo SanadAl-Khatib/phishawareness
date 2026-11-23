@@ -859,20 +859,53 @@ export const updateSettings = (tid, body) =>
   req(`${mg(tid)}/settings`, { method: "PATCH", body: JSON.stringify(body) });
 
 // --- management: the sign-in countries (Phase 7b, N185-N187, N209; administrators) ---
+// The answer has the shape the page draws (review FX47 - FX29's rule): every field it reads, of its
+// type - else it is not the setting (a proxy's page, an older or broken server) and is never drawn as
+// one: a page that would go blank, or a setting that is not.
+const textOrNone = (v) => v === null || typeof v === "string";
+const aTime = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+// a day as the server writes one (YYYY-MM-DD) - a real one
+const aDay = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && aTime(`${v}T00:00:00Z`)
+  && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
+const anObject = (v) => v !== null && typeof v === "object";
+function settingShaped(b) {
+  if (!anObject(b) || !anObject(b.your_address) || !anObject(b.data) || !anObject(b.lookup)) return false;
+  const { your_address: a, data: d, lookup: lk } = b;
+  return ["off", "alert", "block"].includes(b.mode)
+    && Array.isArray(b.countries) && b.countries.every((c) => filled(c?.code) && filled(c?.name))
+    && textOrNone(b.time_zone) && typeof b.second_source === "boolean"
+    && (b.updated_at === null || aTime(b.updated_at)) && textOrNone(b.updated_by)
+    && [a.country, a.name, a.second, a.second_name].every(textOrNone)
+    && typeof d.has_data === "boolean" && typeof d.is_old === "boolean" && (!d.has_data || aDay(d.date))
+    && typeof b.install_off === "boolean" && typeof b.install_switch_unknown === "boolean" && textOrNone(b.warning)
+    && filled(lk.provider) && filled(lk.credit) && typeof lk.credit_url === "string" && typeof lk.service === "boolean"
+    && (lk.last_answer === null || aTime(lk.last_answer))
+    && Number.isInteger(lk.not_asked_yesterday) && lk.not_asked_yesterday >= 0;
+}
 // The setting as saved, the caller's address now, the country data's state and the lookup's
-// (backend SignInCountriesOut).
-export const getSignInCountries = (tid) => req(`${mg(tid)}/sign-in-countries`);
+// (backend SignInCountriesOut). Of another shape: a failed read.
+export async function getSignInCountries(tid) {
+  const body = await req(`${mg(tid)}/sign-in-countries`);
+  if (!settingShaped(body)) throw notProper(200);
+  return body;
+}
 // The whole setting, and `code`: YOUR authenticator's (a step-up - never sent again after a pause,
 // N125). Off takes no countries and no time zone. Refused with nothing saved and the code not used:
 // 409 with its `code` (no_country_data, no_lookup_service, no_address, own_network_outside - by the
 // registry files -, own_network_outside_lookup - by the lookup service, with its country: `secondName`,
-// N502); a wrong code (403 wrong_code) or a lock (429 locked) count as at any step-up.
-export const saveSignInCountries = (tid, { mode, countries, time_zone, second_source, code }) => {
+// N502); a wrong code (403 wrong_code) or a lock (429 locked) count as at any step-up. An answer of
+// another shape: the save may have gone through - SAVE_UNREAD says so.
+const SAVE_UNREAD = "The server's answer to the save could not be read, so this page cannot tell whether the "
+  + "setting was saved. Load the page again to see it.";
+export async function saveSignInCountries(tid, { mode, countries, time_zone, second_source, code }) {
   const on = mode !== "off";
   const body = { mode, countries: on ? countries : [], time_zone: on ? time_zone : null,
                  second_source: on && second_source, code };
-  return req(`${mg(tid)}/sign-in-countries`, { method: "PUT", body: JSON.stringify(body), oneTimeCode: true });
-};
+  const answer = await req(`${mg(tid)}/sign-in-countries`,
+                           { method: "PUT", body: JSON.stringify(body), oneTimeCode: true });
+  if (!settingShaped(answer)) throw new ApiError(200, SAVE_UNREAD);
+  return answer;
+}
 
 // --- management: GoPhish sync (single-console, read-only pull) ---
 export const getGoPhishStatus = (tid) => req(`${mg(tid)}/integration/gophish/status`);
