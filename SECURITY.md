@@ -322,9 +322,7 @@ endpoints actively reject credential-shaped fields.
   zone (an IANA name - its days end at midnight there), and a tick for the
   second source below. A save needs the administrator's own authenticator code
   (a step-up, used once), is on the audit log and is emailed to the other
-  administrators; the portal follows a change within 5 minutes (the setting
-  page says when the organisation's portal last read it, or that it has not
-  since the last change). It refuses
+  administrators; the portal follows a change within 5 minutes. It refuses
   what would lock the organisation out or check nothing: Alert or Block with no
   country data on the server, with no address for the saving administrator, or
   from a network outside the countries being saved (no lock-out of the one who
@@ -390,7 +388,8 @@ endpoints actively reject credential-shaped fields.
   is active on have a list of their own ("Allowed"). *The portal* keeps its own
   copy of the setting (read from PhishAwareness by its upkeep job;
   PhishAwareness notes the reads - its setting page says when the portal last
-  read it, and its daily summary says when it has not for an hour), its own
+  read it, or that it has not since the setting's last change, and its daily
+  summary says when it has not for an hour), its own
   country data and its own lookup service, and checks its employees' sign-ins
   and requests itself - an employee never waits for PhishAwareness; its
   administrators' sessions are checked too (their allowances are
