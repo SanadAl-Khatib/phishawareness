@@ -189,7 +189,8 @@ export default function SignInCountries({ tenantId }) {
           {cfg.updated_by && <p className="dim">Last changed by {cfg.updated_by}, {localDateTime(cfg.updated_at)}.</p>}
         </div>
         <form onSubmit={save} aria-labelledby={`${id}-title`}>
-          <fieldset className="field countries-modes">
+          {/* a group of choices, not a field: the Scoring model's cards (FX31) */}
+          <fieldset className="countries-modes">
             <legend id={`${id}-title`}>When a sign-in comes from outside the trusted countries</legend>
             <div className="set-modes">
               {MODES.map((m) => (
