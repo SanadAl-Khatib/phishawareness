@@ -2752,6 +2752,11 @@ const Adm = (() => {
       else if(t.name==='allow-country') pick(t.value, t.checked);
     });
     d.addEventListener('input',(ev)=>{ if(ev.target.id==='allow-find') findCountries(); });
+    // Enter in the search finds - it never sends the form (7b review A5 / R1, N457): by HTML's implicit
+    // submission it gave "Allow until" at once, with what was ticked so far. An IME's Enter is the IME's.
+    d.addEventListener('keydown',(ev)=>{
+      if(ev.key==='Enter' && ev.target.id==='allow-find' && !ev.isComposing) ev.preventDefault();
+    });
     document.body.appendChild(d);
     return d;
   }
