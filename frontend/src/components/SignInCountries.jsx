@@ -101,10 +101,18 @@ function dataLine(data) {
   return data.is_old ? `${line} They are more than 7 days old - still used, but this server may not be getting `
     + "new ones: its log says why." : line;
 }
-function secondLine(address) {
-  if (address.second === null || address.second === undefined) return "The lookup service has no answer for it yet.";
-  if (address.second === "none") return "The lookup service names no country for it.";
-  return `The lookup service places it in ${address.second_name}.`;
+// What the lookup service says of your address now, with the tick saved (N402) - only what is true (review FX74,
+// RF3): with nothing remembered, "no answer yet" only where it will be asked - a network the files put inside, and
+// under Block one they put outside (asked at a sign-in, N325). Never asked: a private network (said so), an
+// address this server cannot place or see, any while it has no service, one outside under Alert (null: no line).
+function secondLine(c) {
+  const a = c.your_address;
+  if (a.second === "none") return "The lookup service names no country for it.";
+  if (a.second) return `The lookup service places it in ${a.second_name}.`;
+  if (a.country === "private") return "The lookup service is never asked about a private network.";
+  const inside = c.countries.some((x) => x.code === a.country);
+  return a.country && c.lookup.service && (inside || c.mode === "block")
+    ? "The lookup service has no answer for it yet." : null;
 }
 function lookupLines(lk) {
   const last = lk.last_answer ? `Its last answer came ${localDateTime(lk.last_answer)}.` : "It has not answered yet.";
@@ -219,6 +227,7 @@ export default function SignInCountries({ tenantId }) {
   const lk = cfg.lookup;
   const address = cfg.your_address;
   const second = cfg.second_source;               // the server gives its answer only with the tick saved
+  const lookupLine = second && secondLine(cfg);     // null: the service is never asked about it (FX74)
   // IPinfo's credit line wherever an answer of the service shows - the refusal that names its country too
   const credit = lk.service || (second && address.second && address.second !== "none") || byLookup;
   const portal = portalLine(cfg);
@@ -241,7 +250,7 @@ export default function SignInCountries({ tenantId }) {
           )}
           <p>
             Your address now: {address.name || "not known"}.
-            {second && <> {secondLine(address)}</>}
+            {lookupLine && <> {lookupLine}</>}
           </p>
           {address.country === "private" && <p className="field-hint">{PRIVATE_HINT}</p>}
           {lk.service && <p>{lookupLines(lk)}</p>}
