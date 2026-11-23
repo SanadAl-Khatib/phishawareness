@@ -19,10 +19,10 @@ import IpinfoCredit from "./IpinfoCredit.jsx";
 // credit line; with a portal, whether it has read the setting since its last
 // change (FX18, N501). A save needs YOUR code (a step-up, never sent again after a
 // pause). Every refusal is said in the server's words, the focus on it - a
-// 409 keeps the code (it was not used), a wrong one empties the field for the
-// next; the lookup service's refusal of your own address is said in the
-// page's words, with the country it gave (FX33, N502). After a save: what it
-// did, and its warning (N209).
+// 409 keeps the code (it was not used); a refused code is the field's, empty
+// and focused for the next (FX43); the lookup service's refusal of your own
+// address is said in the page's words, with the country it gave (FX33, N502).
+// After a save: what it did, and its warning (N209).
 export const TITLE = "Sign-in countries";
 const MODES = [
   { key: "off", label: "Off", desc: "Sign-ins are not checked by country." },
@@ -137,6 +137,12 @@ export default function SignInCountries({ tenantId }) {
   const [picker, setPicker] = useState(0);        // a new picker after each answer: its boxes are the saved ones
   const [said, say] = useSaid();
   const problem = useRef(null);
+  // a refused code is the code field's (review FX43, N460): emptied and focused for the next one - marked
+  // after a wrong one; after a code the code to go on used up, once that question's dialog has gone
+  const field = useRef(null);
+  const [codeWrong, setCodeWrong] = useState(false);
+  const [again, setAgain] = useState(0);
+  useEffect(() => { if (again) field.current?.focus(); }, [again]);
   const latest = useLatest();
   const id = useId();
 
@@ -161,6 +167,7 @@ export default function SignInCountries({ tenantId }) {
     const from = document.activeElement;
     setErr("");
     setByLookup(false);
+    setCodeWrong(false);
     say("");
     const on = mode !== "off";
     const picked = pickZone(zone, cfg.time_zone);       // from the form's list - null when not on it (FX32)
@@ -180,8 +187,11 @@ export default function SignInCountries({ tenantId }) {
       setBusy(false);
       setErr(refusal(ex, picked));
       setByLookup(ex.code === LOOKUP_OUTSIDE);
-      if (ex.code === "wrong_code" || ex.code === NOT_RESENT) setCode("");      // each code works once
-      if (focusIsStill(from)) problem.current?.focus();
+      const spent = ex.code === "wrong_code" || ex.code === NOT_RESENT;        // each code works once
+      if (spent) setCode("");
+      if (ex.code === "wrong_code") setCodeWrong(true);
+      if (ex.code === NOT_RESENT) setAgain((n) => n + 1);
+      if (focusIsStill(from)) (spent ? field : problem).current?.focus();
       return;
     }
     const changed = c.changed;        // this save wrote it - not another administrator's meanwhile (N503, FX49)
@@ -283,15 +293,17 @@ export default function SignInCountries({ tenantId }) {
           )}
           <div className="field">
             <label htmlFor={`${id}-code`}>Your code from your authenticator app</label>
-            <input id={`${id}-code`} className="input mono" maxLength={64} inputMode="numeric"
+            <input id={`${id}-code`} ref={field} className="input mono" maxLength={64} inputMode="numeric"
                    autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)}
-                   aria-describedby={`${id}-code-hint`} />
+                   aria-invalid={codeWrong || undefined}
+                   aria-describedby={codeWrong ? `${id}-code-hint ${id}-err` : `${id}-code-hint`} />
             <div id={`${id}-code-hint`} className="field-hint">
               Saving needs your own code, so a session left open cannot change this.
             </div>
           </div>
           {/* live regions present from the start: what appears in them is announced */}
-          <div role="alert" ref={problem} tabIndex={-1} className={err ? "banner banner-error flush" : undefined}>
+          <div role="alert" id={`${id}-err`} ref={problem} tabIndex={-1}
+               className={err ? "banner banner-error flush" : undefined}>
             {err}
           </div>
           <div role="status" className={said ? "banner banner-ok flush" : undefined}>{said}</div>

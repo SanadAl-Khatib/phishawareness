@@ -353,7 +353,7 @@ describe("a save", () => {
     await save(user, sec);
     const alert = within(sec).getByRole("alert");
     await waitFor(() => expect(alert).toHaveTextContent(wrong));
-    expect(alert).toHaveFocus();
+    expect(within(sec).getByLabelText(CODE)).toHaveFocus();       // the field's, for the next code (FX43)
     expect(within(sec).getByLabelText(CODE)).toHaveValue("");
     await typeCode(user, sec, "654321");
     await save(user, sec);

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { NOT_RESENT, allowUntil } from "../api.js";
 import { focusIsStill } from "../hooks.js";
 import { countryNames } from "../signIns.js";
@@ -16,9 +16,14 @@ import Dialog from "./Dialog.jsx";
 // reviewed with it (a review given stays), with the note. `entry`: the list's
 // row; `summary`: the entry in words; `onDone()`; `onGone(sentence)` - not
 // there any more (404); `onCancel()`. Any other refusal is said here, the
-// focus on it: your own entry (403), a wrong code (the field emptied for the
-// next one), a lock on your codes (429, with when they are checked again),
-// the date (422). (A 401 has signed the console out.)
+// focus on it: your own entry (403), a lock on your codes (429, with when
+// they are checked again), the date (422). A refused code is the code field's
+// (review FX43, N460 - the apps' code-form rule, 6c FX13): each code works
+// once, so the field is emptied and has the focus for the next one - marked
+// invalid (and described by the refusal) after a wrong code; unmarked after
+// a code the code to go on used up (NOT_RESENT, N125), once that question's
+// dialog has gone. The mark goes when the form is sent again. (A 401 has
+// signed the console out.)
 export const TITLE = "Allow sign-ins from outside the trusted countries?";
 const DAYS = 7;
 const MOST_DAYS = 30;
@@ -39,15 +44,22 @@ export default function AllowUntil({ entry, summary, onDone, onGone, onCancel })
   const [until, setUntil] = useState(() => day(DAYS));
   const [note, setNote] = useState("");
   const [code, setCode] = useState("");
+  const [codeWrong, setCodeWrong] = useState(false);       // the last code sent was wrong: the field is marked
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const problem = useRef(null);
+  const field = useRef(null);
+  // a code the code to go on used up: the field gets the focus once that
+  // question's dialog has gone and given it back (as ResetTwoStep)
+  const [again, setAgain] = useState(0);
+  useEffect(() => { if (again) field.current?.focus(); }, [again]);
 
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
     const from = document.activeElement;
     setErr("");
+    setCodeWrong(false);
     if (scope === "chosen" && !chosen.length) {
       setErr(CHOOSE_ONE);
       problem.current?.focus();
@@ -63,8 +75,11 @@ export default function AllowUntil({ entry, summary, onDone, onGone, onCancel })
         return;
       }
       setErr(refusalText(ex));
-      if (ex.code === "wrong_code" || ex.code === NOT_RESENT) setCode("");      // each code works once
-      if (focusIsStill(from)) problem.current?.focus();
+      const spent = ex.code === "wrong_code" || ex.code === NOT_RESENT;        // each code works once
+      if (spent) setCode("");
+      if (ex.code === "wrong_code") setCodeWrong(true);
+      if (ex.code === NOT_RESENT) setAgain((n) => n + 1);
+      if (focusIsStill(from)) (spent && field.current ? field : problem).current?.focus();
       return;
     }
     onDone();
@@ -98,9 +113,10 @@ export default function AllowUntil({ entry, summary, onDone, onGone, onCancel })
         {scope === "any" && (
           <div className="field">
             <label htmlFor="allow-until-code">Your code from your authenticator app</label>
-            <input id="allow-until-code" className="input mono" maxLength={64} inputMode="numeric"
+            <input id="allow-until-code" ref={field} className="input mono" maxLength={64} inputMode="numeric"
                    autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)}
-                   aria-describedby="allow-until-code-hint" />
+                   aria-invalid={codeWrong || undefined}
+                   aria-describedby={codeWrong ? "allow-until-code-hint allow-until-err" : "allow-until-code-hint"} />
             <div id="allow-until-code-hint" className="field-hint">
               All countries switches Block off for this person until then, so it needs your own code.
             </div>
@@ -124,7 +140,8 @@ export default function AllowUntil({ entry, summary, onDone, onGone, onCancel })
           </div>
         </div>
         {/* a live region present from the start: a refusal that appears in it is announced */}
-        <div role="alert" ref={problem} tabIndex={-1} className={err ? "banner banner-error flush" : undefined}>
+        <div role="alert" id="allow-until-err" ref={problem} tabIndex={-1}
+             className={err ? "banner banner-error flush" : undefined}>
           {err}
         </div>
         <div className="form-actions">
