@@ -89,6 +89,9 @@ function refusal(ex, zone) {
   if (ex.fields.includes("time_zone")) return zoneRefused(zone);
   return refusalText(ex);
 }
+// A yes the page could not read (api.js SAVE_UNREAD, or no JSON at all - review FX67): the save may have gone
+// through, so its code was used - spent, as a wrong one is, but not wrong
+const unread = (ex) => ex.status >= 200 && ex.status < 300;
 // a file's date (YYYY-MM-DD) as the console writes dates - the same day wherever the viewer is
 export const dayOf = (ymd) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" })
   .format(new Date(`${ymd}T00:00:00Z`));
@@ -187,7 +190,7 @@ export default function SignInCountries({ tenantId }) {
       setBusy(false);
       setErr(refusal(ex, picked));
       setByLookup(ex.code === LOOKUP_OUTSIDE);
-      const spent = ex.code === "wrong_code" || ex.code === NOT_RESENT;        // each code works once
+      const spent = ex.code === "wrong_code" || ex.code === NOT_RESENT || unread(ex);     // each code works once
       if (spent) setCode("");
       if (ex.code === "wrong_code") setCodeWrong(true);
       if (ex.code === NOT_RESENT) setAgain((n) => n + 1);
