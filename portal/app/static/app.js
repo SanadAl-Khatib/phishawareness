@@ -2922,14 +2922,18 @@ const Adm = (() => {
       if(x.status!==404){
         App.say('');
         const code=$id('allow-code');
-        if(code && (x.code==='wrong_code' || x.code==='not_resent')) code.value='';     // each code works once
-        const said=App.refusalText(x);
+        // each code works once: emptied after a wrong one - and after a 503 or no answer too: they may come
+        // after PhishAwareness used it, and the same code again would be a replay, counted as a wrong one on
+        // your account (the reset's S2 / FX4 rule; 7b review R2, N463) - the words ask for a new one
+        const spent = x.code==='wrong_code' || x.code==='not_resent' || x.status===503 || !x.status;
+        if(code && spent) code.value='';
+        const said = code && !x.status ? RESET_NO_ANSWER : App.refusalText(x);
         // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
         if(!$id('allow-dlg').open){ App.say(said,'alert'); return; }
         // a refusal of your code is said at its field, as on the page's other code forms (6c's FX13,
         // refusedAt; 7b review A8, N460): a wrong one marks it, and the focus goes back into it for the
-        // next code; the code to go on first, or a lock - in the alert, the field not marked
-        if(code && (x.code==='wrong_code' || x.code==='not_resent' || x.code==='locked')){
+        // next code; the code to go on first, a lock, a spent one - in the alert, the field not marked
+        if(code && (spent || x.code==='locked')){
           App.refusedAt(code, x, said, from);
           return;
         }
