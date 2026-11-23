@@ -1474,3 +1474,44 @@ def test_two_summaries_at_once_say_an_organisations_lines_once_on_postgres(monke
     with base.SessionLocal() as db:
         records = db.execute(select(a.id).where(a.tenant_id == tid, a.action == upkeep.COUNTRY_CLAIM)).all()
     assert len(records) == 1
+
+
+def test_the_summary_lets_an_organisation_go_before_it_claims_the_entries_on_postgres(monkeypatch, dev_mail):
+    """The database review's Q2 (FX11 + DQ2, N519): each organisation's lines are claimed in a short
+    transaction of its own - while the summary claims the entries, the organisation's row is free: another
+    writer takes its lock at once (before: the summary held every such lock until its one commit, and the
+    other waited past its 1 s limit)."""
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from app import countries
+    from app.accounts import upkeep
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name=f"DQ2 {uuid.uuid4().hex[:8]}")
+        db.add(tenant)
+        db.flush()
+        db.add(m.SignInCountries(tenant_id=tenant.id, mode=m.CountryMode.alert, countries=["FR"],
+                                 time_zone="Europe/Paris"))
+        db.commit()
+        tid = tenant.id
+    make_user(tid, "org_admin")
+    monkeypatch.setattr(countries, "_table", None)            # no country data: the organisation has a line
+    real, seen = upkeep._claim_for_summary, []
+
+    def claim(db, now):                                       # the entries' claim: is the organisation free?
+        other = base.SessionLocal()
+        try:
+            other.execute(text("SET LOCAL lock_timeout = '1000ms'"))
+            other.execute(text("SELECT id FROM tenants WHERE id = :t FOR NO KEY UPDATE"), {"t": tid})
+            seen.append("free")
+        except OperationalError as exc:
+            seen.append(type(exc.orig).__name__)
+        finally:
+            other.rollback()
+            other.close()
+        return real(db, now)
+    monkeypatch.setattr(upkeep, "_claim_for_summary", claim)
+    upkeep.summarise(datetime.now(timezone.utc))
+    assert seen == ["free"]

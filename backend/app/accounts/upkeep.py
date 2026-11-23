@@ -352,41 +352,58 @@ def summarise(now: datetime) -> int:
     entry any of its administrators got stays summarised - one refused
     administrator does not make the others get it again; an entry NONE of
     them got goes back, into the next summary - and so do an organisation's
-    lines. How many emails went."""
+    lines. Each organisation's lines are claimed in a short transaction of
+    its own, its lock let go at its commit (the database review's Q2, N519),
+    then the entries; a run that fails after some claims puts them back - the
+    next run says those lines. How many emails went."""
     e = m.SignInEvent
-    with base.SessionLocal() as db:
-        seen: dict[str, dict] = {}
+    seen: dict[str, dict] = {}
 
-        def theirs(admin: str) -> dict:
-            return seen.setdefault(admin, {"accounts": set(), "events": set(), "high": 0, "notes": [],
-                                           "claims": set()})
-        # the organisations' locks first, by id - then the entries' claims: one order for every process
-        for tenant_id, lines in _country_lines(db, now).items():
-            claim = _claim_lines(db, tenant_id, lines, now)
-            for admin in _organisation_admins(db, tenant_id) if claim is not None else ():
+    def theirs(admin: str) -> dict:
+        return seen.setdefault(admin, {"accounts": set(), "events": set(), "high": 0, "notes": [],
+                                       "claims": set()})
+    claims: list[str] = []
+    try:
+        with base.SessionLocal() as db:
+            lines_of = _country_lines(db, now)
+        # the organisations' locks first, by id, each held for its own claim only - then the entries' claims:
+        # one order for every process
+        for tenant_id, lines in lines_of.items():
+            with base.SessionLocal() as db:
+                claim = _claim_lines(db, tenant_id, lines, now)
+                admins = _organisation_admins(db, tenant_id) if claim is not None else []
+                db.commit()                  # its record - and its lock goes with it (DQ2)
+            if claim is not None:
+                claims.append(claim)
+            for admin in admins:
                 told = theirs(admin)
                 told["claims"].add(claim)
                 told["notes"] += [line for line in lines if line not in told["notes"]]
-        for row in db.execute(select(e).where(e.id.in_(_claim_for_summary(db, now)))).scalars():
-            account = db.get(m.User, row.user_id)
-            for admin in sign_in_watch.admins_to_tell(db, account) if account is not None else ():
-                told = theirs(admin)
-                told["accounts"].add(account.id)
-                told["events"].add(row.id)
-                told["high"] += row.kind in sign_in_watch.HIGH_RISK
-        mails = [(templates.review_summary(to, accounts=len(t["accounts"]), events=len(t["events"]),
-                                           high=t["high"], notes=t["notes"]), t["events"], t["claims"])
-                 for to, t in sorted(seen.items())]
-        db.commit()                      # the claims first: nothing is held while the mail server is asked
+        with base.SessionLocal() as db:
+            for row in db.execute(select(e).where(e.id.in_(_claim_for_summary(db, now)))).scalars():
+                account = db.get(m.User, row.user_id)
+                for admin in sign_in_watch.admins_to_tell(db, account) if account is not None else ():
+                    told = theirs(admin)
+                    told["accounts"].add(account.id)
+                    told["events"].add(row.id)
+                    told["high"] += row.kind in sign_in_watch.HIGH_RISK
+            db.commit()                      # the claims first: nothing held while the mail server is asked
+    except Exception:                        # deliberate: whatever stopped the run, its lines are not lost
+        if claims:
+            _unclaim(claims, "were not told: the summary stopped before its emails")
+        raise
+    mails = [(templates.review_summary(to, accounts=len(t["accounts"]), events=len(t["events"]),
+                                       high=t["high"], notes=t["notes"]), t["events"], t["claims"])
+             for to, t in sorted(seen.items())]
     sent, got, missed, kept, lost = 0, set(), set(), set(), set()
-    for mail, events, claims in mails:
+    for mail, events, claims_of in mails:
         if _sent(mail):
             sent += 1
             got |= events
-            kept |= claims
+            kept |= claims_of
         else:
             missed |= events
-            lost |= claims
+            lost |= claims_of
     if missed - got:
         _put_back(sorted(missed - got), "they go in the next summary", summarised_at=None)
     if lost - kept:
@@ -394,21 +411,20 @@ def summarise(now: datetime) -> int:
     return sent
 
 
-def _unclaim(claims: list[str]) -> None:
-    """The country lines of these organisations reached none of their
-    administrators: their records go, in a short write of its own, so the
-    next summary says them (N346). Should that fail, the log says so."""
+def _unclaim(claims: list[str], why: str = "reached no administrator") -> None:
+    """The country lines of these organisations were not told (`why`): their
+    records go, in a short write of its own, so the next summary says them
+    (N346). Should that fail, the log says so."""
     try:
         with base.SessionLocal() as db:
             db.execute(delete(m.AuditLog).where(m.AuditLog.id.in_(claims)))
             db.commit()
     except SQLAlchemyError as exc:
-        log.error("upkeep: the sign-in countries lines of %d organisation(s) reached no administrator, "
-                  "and could not be put back (%s) - they are said again tomorrow", len(claims),
-                  type(exc).__name__)
+        log.error("upkeep: the sign-in countries lines of %d organisation(s) %s, and could not be put back "
+                  "(%s) - they are said again tomorrow", len(claims), why, type(exc).__name__)
         return
-    log.warning("upkeep: the sign-in countries lines of %d organisation(s) reached no administrator - the "
-                "next summary says them", len(claims))
+    log.warning("upkeep: the sign-in countries lines of %d organisation(s) %s - the next summary says them",
+                len(claims), why)
 
 
 def _sent(mail) -> bool:
