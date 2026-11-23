@@ -80,6 +80,11 @@ test("a wrong code is said, the field is emptied and focused for the next one, a
 });
 
 test("a locked account's refusal says from when codes are checked again", async () => {
+  // at midday: the lock ends today, so only its time is said (review FX63 - from 23:45 on, a lock 15 minutes
+  // long ends tomorrow and the page rightly says the date too: ConfirmNetworkLockDay.test.jsx)
+  vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date(2026, 10, 23, 12, 0, 0));
+  onTestFinished(() => vi.useRealTimers());
   const user = userEvent.setup();
   const until = new Date(Date.now() + 15 * 60_000).toISOString();
   pausedConsole({ status: 429, headers: { "Retry-After": "900" }, body: { detail: LOCKED_SAID, code: "locked", until } });
