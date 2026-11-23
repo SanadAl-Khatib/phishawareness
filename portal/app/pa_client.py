@@ -644,12 +644,14 @@ SUMMARY_DONE = ("sent", "throttled")
 
 
 def review_summary(db, *, entries: int, high: int, employees: int, no_country_data: bool,
-                   not_asked: int) -> str:
+                   not_asked: int, no_lookup_service: bool = False) -> str:
     """Give PhishAwareness the portal's daily summary for the organisation's
     administrators (Phase 7b, N200, N378): numbers and flags only - how many
     employee entries are new on the Activity page, how many of them are high
     risk, about how many employees; no country data here while the check is
-    on; how often this portal's lookup service could not be asked yesterday.
+    on; how often this portal's lookup service could not be asked yesterday;
+    the lookup ticked while this portal has none (FX22 - sent only when true:
+    an older PhishAwareness refuses a field it does not know).
     PhishAwareness knows who the administrators are (N83) and words the
     email: POST .../portal/review-summary with the service token. Returns
     "sent", or "throttled" (said today already - by another of this portal's
@@ -657,9 +659,11 @@ def review_summary(db, *, entries: int, high: int, employees: int, no_country_da
     summary, or no such organisation; 503: no administrator could be
     emailed)."""
     conn = _conn(db)
-    answer = _req(conn, "POST", f"{conn.portal_base}/review-summary",
-                  json={"entries": entries, "high": high, "employees": employees,
-                        "no_country_data": no_country_data, "not_asked": not_asked})
+    body = {"entries": entries, "high": high, "employees": employees, "no_country_data": no_country_data,
+            "not_asked": not_asked}
+    if no_lookup_service:
+        body["no_lookup_service"] = True
+    answer = _req(conn, "POST", f"{conn.portal_base}/review-summary", json=body)
     status = answer.get("status") if isinstance(answer, dict) else None
     if status not in SUMMARY_DONE:
         raise PAError("POST review-summary: PhishAwareness did not say sent or throttled",

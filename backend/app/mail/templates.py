@@ -220,7 +220,7 @@ def portal_not_read(organisation: str, read_at: datetime | None) -> str:
             "has none. Ask the operator of the portal's server to check the portal's log.")
 
 
-PORTAL_REVIEW_SUBJECT ="PhishAwareness: employee sign-in events wait on the portal's Activity page"
+PORTAL_REVIEW_SUBJECT = "PhishAwareness: employee sign-in events wait on the portal's Activity page"
 PORTAL_COUNTRIES_SUBJECT = "PhishAwareness: the portal's sign-in countries check needs a look"   # Phase 7b
 
 

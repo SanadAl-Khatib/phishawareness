@@ -340,7 +340,8 @@ IPinfo Lite".
   client can choose its own address with an X-Forwarded-For header (a private
   one counts as inside), and Block checks nothing.
 - *The daily summary* says when there is no country data while a check is on,
-  and how often the lookup service could not be asked yesterday. For an
+  when the lookup service is ticked but this server has none set up (its key
+  unset), and how often the lookup service could not be asked yesterday. For an
   organisation with a portal token it also says when the portal has not read
   the setting for an hour - whatever this server's switch says, as the portal
   follows the setting as saved. The hour counts from this server's own start

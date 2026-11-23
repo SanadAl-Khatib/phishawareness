@@ -82,7 +82,7 @@ def test_each_administrator_hears_how_much_waits_on_the_portal(admins, clock):
         assert NO_LINKS in body and "://" not in body
     assert _mails(ROOT) == [] and _mails(OPS) == []
     assert _records(admins) == [{"entries": 5, "high": 2, "employees": 3, "no_country_data": False,
-                                 "not_asked": 0, "admins": 2}]
+                                 "not_asked": 0, "no_lookup_service": False, "admins": 2}]     # FX22's flag
 
 
 def test_one_entry_is_said_so(admins, clock):
@@ -224,7 +224,7 @@ def test_it_is_in_the_openapi_description():
     spec = app.openapi()
     assert "/api/v1/tenants/{tenant_id}/portal/review-summary" in spec["paths"]
     assert set(spec["components"]["schemas"]["PortalSummaryIn"]["properties"]) == {
-        "entries", "high", "employees", "no_country_data", "not_asked"}
+        "entries", "high", "employees", "no_country_data", "not_asked", "no_lookup_service"}     # FX22
 
 
 def summaries_at_once(tenant_id, monkeypatch, n=2, seconds=0.4):

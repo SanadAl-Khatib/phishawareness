@@ -438,6 +438,10 @@ NOT_ASKED_MAX = 10 * SUMMARY_MAX             # the lookup's misses: the portal s
 PORTAL_NO_COUNTRY_DATA = ("The portal has no country data. Its sign-ins are not checked by country until it "
                           "has some: Alert and Block do nothing there now. Ask the operator of the portal's "
                           "server to check the download of the registries' file.")
+PORTAL_NO_LOOKUP_SERVICE = ("The lookup service is ticked in the sign-in countries setting, but the portal "
+                            "has none set up: the portal's sign-ins are checked with the registry files "
+                            "only. Ask the operator of the portal's server to set it up "
+                            "(PORTAL_COUNTRY_LOOKUP and its key).")                       # FX22, N439
 
 
 def portal_not_asked(times: int) -> str:
@@ -455,20 +459,22 @@ class PortalSummaryIn(BaseModel):
     about how many employees they are about; `no_country_data`: the portal
     has no country data while the organisation's check is on; `not_asked`:
     how often the portal's own lookup service could not be asked
-    yesterday."""
+    yesterday; `no_lookup_service`: the lookup service is ticked while the
+    portal has none set up (FX22 - the portal sends it only when true)."""
     model_config = ConfigDict(extra="forbid")
     entries: int = Field(default=0, ge=0, le=SUMMARY_MAX, strict=True)
     high: int = Field(default=0, ge=0, le=SUMMARY_MAX, strict=True)
     employees: int = Field(default=0, ge=0, le=SUMMARY_MAX, strict=True)
     no_country_data: bool = Field(default=False, strict=True)
     not_asked: int = Field(default=0, ge=0, le=NOT_ASKED_MAX, strict=True)
+    no_lookup_service: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def _numbers(self) -> "PortalSummaryIn":
         some = self.entries > 0
         if self.high > self.entries or self.employees > self.entries or some != (self.employees > 0):
             raise ValueError("high and employees: at most the entries - and entries are about an employee")
-        if not (self.entries or self.no_country_data or self.not_asked):
+        if not (self.entries or self.no_country_data or self.not_asked or self.no_lookup_service):
             raise ValueError("nothing to say")
         return self
 
@@ -514,6 +520,7 @@ def portal_review_summary(tenant_id: str, body: PortalSummaryIn, db: Session = D
         return {"status": "throttled", "admins": 0}
     admins = _employee_admins(db, tenant_id)
     notes = [*([PORTAL_NO_COUNTRY_DATA] if body.no_country_data else []),
+             *([PORTAL_NO_LOOKUP_SERVICE] if body.no_lookup_service else []),
              *([portal_not_asked(body.not_asked)] if body.not_asked else [])]
     mails = [templates.portal_review_summary(to, organisation=tenant.name, entries=body.entries,
                                              employees=body.employees, high=body.high, notes=notes)

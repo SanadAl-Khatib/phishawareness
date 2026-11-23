@@ -61,6 +61,12 @@ def _setting(tenant_id, **values):
         s.commit()
 
 
+def _service(monkeypatch):
+    """This server has a lookup service (FX22: a tick without one is a line of its own)."""
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "test-lookup-token")
+
+
 def _not_asked_yesterday(now, n):
     with base.SessionLocal() as s:
         s.add(m.CountryLookupDay(day=(now - timedelta(days=1)).date(), asked=10, not_asked=n))
@@ -184,14 +190,16 @@ def test_one_miss_is_one_time(org, clock):
 
 
 @pytest.mark.parametrize("ticked, missed", [(False, 3), (True, 0)])
-def test_no_line_without_the_tick_or_without_a_miss(org, clock, ticked, missed):
+def test_no_line_without_the_tick_or_without_a_miss(org, clock, monkeypatch, ticked, missed):
+    _service(monkeypatch)                     # a tick with no service is said (FX22) - here there is one
     _with_data()
     _setting(org["tid"], second_source=ticked)
     _not_asked_yesterday(clock[0], missed)
     assert upkeep.summarise(clock[0]) == 0
 
 
-def test_todays_misses_wait_for_tomorrows_summary(org, clock):
+def test_todays_misses_wait_for_tomorrows_summary(org, clock, monkeypatch):
+    _service(monkeypatch)
     _with_data()
     _setting(org["tid"], second_source=True)
     with base.SessionLocal() as s:

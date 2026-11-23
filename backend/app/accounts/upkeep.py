@@ -255,6 +255,9 @@ def _claim_for_summary(db, now: datetime) -> list[str]:
 NO_COUNTRY_DATA = ("This PhishAwareness server has no country data. Sign-ins are not checked by country "
                    "until it has some: Alert and Block do nothing now. Ask the server's operator to check "
                    "the download of the registries' file.")
+NO_LOOKUP_SERVICE = ("The lookup service is ticked in the sign-in countries setting, but this PhishAwareness "
+                     "server has none set up: sign-ins are checked with the registry files only. Ask the "
+                     "server's operator to set it up again (COUNTRY_LOOKUP and its key), or untick it.")
 COUNTRY_CLAIM = "country_summary"        # an organisation's record that its lines went (the claim of the day)
 COUNTRY_EVERY = SUMMARY_EVERY - timedelta(hours=1)    # ... once a day, whichever process's summary says them
 PORTAL_READ_LATE = timedelta(hours=1)    # a portal that has not read its setting this long (FX18, N501)
@@ -284,8 +287,9 @@ def _portal_late(read_at: datetime | None, saved: datetime, now: datetime) -> bo
 def _country_lines(db, now: datetime) -> dict[str, list[str]]:
     """The lines each organisation whose setting is on hears today, by its
     id (in that order): no country data at all on this server (N184); with
-    the lookup ticked, how often it could not be asked yesterday (N208) -
-    these two while this server's switch leaves its checks on; and, whatever
+    the lookup ticked, that this server has no lookup service (FX22, N439)
+    and how often it could not be asked yesterday (N208) - these while this
+    server's switch leaves its checks on; and, whatever
     that switch says, that its portal has not read the setting lately (FX18,
     N501): the portal follows the setting as saved, with its own switch
     (N340). An organisation has a portal token when the column holds one -
@@ -300,6 +304,8 @@ def _country_lines(db, now: datetime) -> dict[str, list[str]]:
             .join(t, t.id == c.tenant_id).where(c.mode != m.CountryMode.off).order_by(c.tenant_id)):
         said = [] if data else [NO_COUNTRY_DATA]
         if here and second_source:
+            if not country_lookup.available():   # ticked, no service here: nothing is asked or counted (FX22)
+                said.append(NO_LOOKUP_SERVICE)
             if missed is None:
                 missed = country_lookup.state(now=now, db=db).not_asked_yesterday
             if missed:

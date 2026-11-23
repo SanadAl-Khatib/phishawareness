@@ -413,19 +413,21 @@ def read_sign_in_countries(now: datetime | None = None) -> bool:
 
 
 # --- the administrators' daily summary (Phase 7b, N200; Q4 = A) -------------------------------------
-def _summary_lines(db, now: datetime) -> tuple[bool, int]:
+def _summary_lines(db, now: datetime) -> tuple[bool, int, bool]:
     """The portal's own lines while the organisation's check is on - by the
     portal's copy of the setting and this install's switch (effective: N196,
     N351): (no country data here - N184; how often this portal's lookup
     service could not be asked yesterday, with the tick and a service here -
-    N208, N209) - at most NOT_ASKED_MAX, PhishAwareness's bound (more would
-    refuse the whole summary: P5, N429; it says "at least" there). Off:
-    nothing to say."""
+    N208, N209 - at most NOT_ASKED_MAX, PhishAwareness's bound: more would
+    refuse the whole summary, P5, N429, it says "at least" there; the tick
+    while this portal has no lookup service - by the setting as saved, as
+    effective() drops the tick here: FX22, N439). Off: nothing to say."""
     setting = trusted_countries.effective(db)
     if not setting.on:
-        return False, 0
+        return False, 0, False
     missed = country_lookup.state(now=now, db=db).not_asked_yesterday if setting.second_source else 0
-    return not country_data.has_data(), min(missed, NOT_ASKED_MAX)
+    no_service = trusted_countries.stored(db).second_source and not country_lookup.available()
+    return not country_data.has_data(), min(missed, NOT_ASKED_MAX), no_service
 
 
 def _new_entries(db, now: datetime) -> list:
@@ -478,9 +480,9 @@ def summarise(now: datetime) -> int:
             conn = pa.resolve_conn(db)
         except CryptoError:
             conn = None
-        no_data, missed = _summary_lines(db, now)
+        no_data, missed, no_service = _summary_lines(db, now)
         rows = _new_entries(db, now)
-        if not (rows or no_data or missed):
+        if not (rows or no_data or missed or no_service):
             return 0
         if conn is None or not (conn.token and conn.tenant_id):
             _failed("summary:no_token", now, "administrators' summary: not given to PhishAwareness - the "
@@ -489,14 +491,14 @@ def summarise(now: datetime) -> int:
             return 0
         # the claims committed first, a batch at a time: nothing is held while PhishAwareness is asked
         claimed = _claim_for_summary(db, rows, now)
-    if not (claimed or no_data or missed):  # another process took them meanwhile - and says them
+    if not (claimed or no_data or missed or no_service):    # another process took them meanwhile
         return 0
     status = None
     try:
         status = pa.review_summary(conn, entries=len(claimed),
                                    high=sum(row.kind in sign_in_watch.HIGH_RISK for row in claimed),
                                    employees=len({row.user_id for row in claimed}),
-                                   no_country_data=no_data, not_asked=missed)
+                                   no_country_data=no_data, not_asked=missed, no_lookup_service=no_service)
     except pa.PAError as exc:
         _summary_failed(exc, len(claimed), now)
     finally:

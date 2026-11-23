@@ -394,7 +394,8 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   one summary with no link (`POST /api/v1/tenants/{tid}/portal/review-summary`,
   the service token; once a day per organisation). While the organisation's
   sign-in countries check is on, the summary also says when the portal has no
-  country data, or its lookup service could not be asked the day before.
+  country data, when the lookup service is ticked but the portal has none set
+  up, or when its lookup service could not be asked the day before.
   When PhishAwareness is not told (away, older than the summary, or none of
   the administrators could be emailed), the entries are in the next day's
   summary - the log says so at once, then about once a day.
@@ -490,8 +491,9 @@ other failure does.
   .../review/allowances/{id}/remove`; the employee is told); the **Allowed**
   list (`?state=allowed`) holds every entry an allowance is active on.
 - **The daily summary** (9b) also says, while the check is on, when the portal
-  has no country data, and how often its lookup service could not be asked the
-  day before. The Settings card says the first too, as an alert: with Alert or
+  has no country data, when the lookup service is ticked but the portal has
+  none set up, and how often its lookup service could not be asked the day
+  before. The Settings card says the first too, as an alert: with Alert or
   Block saved and no country data on this portal, the saved setting checks
   nothing here until data arrives. The two new kinds (`outside_country`, `blocked_country`) reach
   the administrators at once through PhishAwareness (N12).
