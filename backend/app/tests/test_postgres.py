@@ -1351,6 +1351,18 @@ def test_an_allowance_shows_on_its_entry_and_is_removed_once_on_postgres(client)
     assert client.get("/api/v1/review", params={"state": "allowed"}, headers=auth).json()["entries"] == []
 
 
+# --- FX30: "Allow until" given on an entry the 90-day cleanup deletes at that moment ------------------
+from app.tests import allow_until_cleanup_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", allow_until_cleanup_cases.POSTGRES_CASES, ids=lambda case: case.__name__)
+def test_allow_until_and_the_cleanup_at_once_on_postgres(case, dev_mail):
+    """The database review's DQ1 (FX30): never an active allowance on no entry, never a
+    500 - whichever of the two holds the entry first; and the cleanup holds a batch in the
+    order of its ids (allow_until_cleanup_cases)."""
+    case()
+
+
 def test_two_portal_summaries_at_once_send_one_on_postgres(monkeypatch, dev_mail):
     """Phase 7b, N200 (step 10): READ COMMITTED does not show one summary the
     other's uncommitted record of the day - the organisation's lock makes the

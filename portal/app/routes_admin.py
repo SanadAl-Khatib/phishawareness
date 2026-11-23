@@ -766,9 +766,11 @@ def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depend
     tells the organisation's other administrators first (N374). Then one
     transaction: the allowance, the entry marked reviewed (if it was not: a
     review given stays), the record; then the employee is emailed. Only a
-    listed blocked entry (404 otherwise); nobody approves themselves - the
-    employee's address is yours (403). Organisation administrators, their
-    role as PhishAwareness says it now (acting_org_admin)."""
+    listed blocked entry (404 otherwise - also when the 90-day cleanup
+    deletes it meanwhile: the entry is held before anything is kept, FX30);
+    nobody approves themselves - the employee's address is yours (403).
+    Organisation administrators, their role as PhishAwareness says it now
+    (acting_org_admin)."""
     row, who = acting
     giver = who.get("email") or ""
     e, u = m.PortalSignInEvent, m.PortalUser
@@ -805,8 +807,13 @@ def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depend
     allowance_id = str(uuid.uuid4())
     try:
         with short_wait(db):
+            # the entry, held (FX30): a no-op UPDATE as this transaction's first write takes the write lock
+            # (another database: the row) - the 90-day cleanup may have deleted the entry since it was read,
+            # which a read from this session's memory would not see: gone, nothing is kept
+            held = db.execute(update(e).where(e.id == entry_id).values(id=e.id)
+                              .execution_options(synchronize_session=False)).rowcount == 1
             employee = db.get(m.PortalUser, user_id)            # read again: PhishAwareness took a while
-            if employee is None or db.get(m.PortalSignInEvent, entry_id) is None:
+            if employee is None or not held:
                 raise HTTPException(404, NOT_TO_REVIEW)
             db.add(m.PortalSignInAllowance(id=allowance_id, user_id=user_id, scope=scope, countries=codes,
                                            until=until, granted_by=giver, created_at=now, event_id=entry_id))

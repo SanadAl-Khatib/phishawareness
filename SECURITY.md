@@ -784,8 +784,11 @@ endpoints actively reject credential-shaped fields.
   late "outside" that PhishAwareness's own service gives for an
   administrator's sign-in is emailed but not followed by the portal's refusal.
   (13) The 90-day cleanup keeps an entry while an allowance on it is active
-  (N336) - at most 30 days longer. An allowance's end is the organisation's
-  midnight; the review lists show it in the viewer's own time.
+  (N336) - at most 30 days longer -, also one given at the moment the cleanup
+  comes to that entry (FX30: the first to hold the entry goes on; an entry
+  the cleanup deleted first is not found, and nothing is allowed). An
+  allowance's end is the organisation's midnight; the review lists show it in
+  the viewer's own time.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the

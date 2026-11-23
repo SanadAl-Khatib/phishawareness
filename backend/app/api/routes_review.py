@@ -182,7 +182,9 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
     marked reviewed (if it was not: a review given stays), the record; then
     the owner is emailed, and - when it is wider than the entry - the other
     administrators too. Only a blocked entry of an account you review (404
-    otherwise); nobody approves themselves (403)."""
+    otherwise - also when the 90-day cleanup deletes it meanwhile: the entry
+    is held before anything is kept, FX30); nobody approves themselves
+    (403)."""
     e, u = m.SignInEvent, m.User
     owner = db.execute(select(e.user_id).where(e.id == entry_id, e.listed_at.is_not(None))).scalar()
     if owner is not None and owner == user.id:
@@ -210,6 +212,10 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
     allowance_id, refusal, mails = str(uuid.uuid4()), None, []
     with two_step.short_wait(db):
         sessions.lock_person(db, user.id)                  # the giver's row: a step-up counts there
+        # the entry, held (FX30): the 90-day cleanup may have deleted it since it was read - then nothing
+        # is kept; while it is held, the cleanup waits for this transaction and then sees the allowance
+        if db.execute(select(e.id).where(e.id == entry.id).with_for_update(key_share=True)).scalar() is None:
+            raise HTTPException(404, NOT_FOUND)
         if scope == m.AllowanceScope.any:
             refusal, _ = two_step.step_up(db, user, body.code or "", AT_ANY, account=person.email)
         if refusal is None:

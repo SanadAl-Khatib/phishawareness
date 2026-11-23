@@ -122,10 +122,19 @@ def _key(model):
 def _delete_batch(model, ids: list[str], old) -> int:
     """One batch, in its own transaction - a session's networks with it. The
     DELETE repeats the age condition `old` (review DB3): a row renewed since it
-    was picked - a device that signed in meanwhile - stays. How many went."""
+    was picked - a device that signed in meanwhile - stays. Events are held
+    first, in the order of their ids (FX30): their condition reads the active
+    allowances - another table, which a DELETE that waited for a row does not
+    read again (Postgres re-checks only the row) - so the DELETE, a statement
+    of its own after the hold, sees an allowance whose giver held the entry
+    meanwhile; two cleanups at once hold a batch in one order. SQLite: the
+    DELETE reads the allowances under the write lock anyway. How many went."""
     with base.SessionLocal() as db:
         if model is m.AuthSession:      # a session that ended cannot become recent again
             db.execute(delete(m.SessionNetwork).where(m.SessionNetwork.session_id.in_(ids)))
+        if model is m.SignInEvent:
+            db.execute(select(_key(model)).where(_key(model).in_(ids)).order_by(_key(model))
+                       .with_for_update()).all()
         gone = db.execute(delete(model).where(_key(model).in_(ids), old)).rowcount
         db.commit()
     return gone
