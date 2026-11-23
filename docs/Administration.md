@@ -227,7 +227,7 @@ it):
   from outside the countries your organisation trusts. An administrator must
   approve it. ..." - never which countries are trusted. A running console or
   portal stays signed in: it says so until a request from a trusted network
-  goes through.
+  goes through (in the console, a request sent after the refused one).
 - **The trusted countries:** 1 to 30, picked by name or code.
 - **Your organisation's time zone** (an IANA name, such as Europe/Paris -
   picked from the page's list, whatever its case): the organisation's days end

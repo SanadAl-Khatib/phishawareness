@@ -350,7 +350,9 @@ endpoints actively reject credential-shaped fields.
   under Block a request from a network outside is refused - a 401
   `outside_country` that is NOT an end: the session stands, the next request
   from a trusted network simply works, and both apps' pages say why until one
-  does. *The day trust* (Alert and Block): a device that completed a
+  does (the console counts only a request sent after the refused one: an
+  earlier one, answered late, may have left before the network moved - N467).
+  *The day trust* (Alert and Block): a device that completed a
   sign-in, or typed the code to go on (Phase 7a's N19), on a network inside
   is trusted until the
   organisation's midnight on every other network inside - the code to go on is

@@ -41,6 +41,12 @@ let pause = null;
 // Block refused this account's last request on this network (Phase 7b, N192 -
 // see outsideSaid()): what the console says until a request goes through.
 let outside = false;
+// The requests sent so far, counted, and the place of the latest one refused
+// as outside (review FX50, RQ1, N467): only a request sent after that one says
+// the network is let in again - one sent before it may have left before the
+// network moved, however late its answer comes (see call()).
+let requestsSent = 0;
+let refusedPlace = 0;
 function nextAccount() {
   generation += 1;
   const over = pause;
@@ -256,9 +262,13 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
   if (account !== "mine") throw notThisTabs(account);
   const asked = generation;
   const before = confirms;              // the confirms heard before this request went (FX16)
+  const place = ++requestsSent;         // ... and its place among the requests sent (RQ1)
   const res = await send(path, opts);
   if (res.ok) {
-    if (!noSession && generation === asked) outsideOver();    // this network is let in again
+    // this network is let in again - if this request was sent after the latest one refused (RQ1,
+    // N467). So never by an account this tab has left: every request of the next one was sent after
+    // all of its own, so the next one's line has a later refusal than any of them (R7)
+    if (!noSession && place > refusedPlace) outsideOver();
     return res;
   }
   const body = await bodyOf(res);
@@ -266,7 +276,7 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
   // next request from a trusted network simply works
   if (res.status === 401 && !noSession && body?.code === OUTSIDE_COUNTRY) {
     const sentence = textOrNull(body.detail) || OUTSIDE_SENTENCE;
-    if (generation === asked) outsideSaid(sentence);
+    if (generation === asked) outsideSaid(sentence, place);
     throw new ApiError(401, sentence, { code: OUTSIDE_COUNTRY });
   }
   // not an end: the request waits for the owner's code, then goes again (N19)
@@ -311,14 +321,15 @@ const CONFIRM_SENTENCE = "This sign-in is being used from a network it has not u
 // which is NOT an end either: nothing is signed out, the request fails with
 // the server's sentence, and the next request from a trusted network simply
 // works. The App hears "phish-outside-country" (`detail.sentence`) and says it
-// until a request of this account goes through ("phish-outside-over") - or
-// the account leaves this tab. The code to go on is refused so too, before any
+// until a request of this account sent after the refused one goes through
+// ("phish-outside-over" - RQ1) - or the account leaves this tab. The code to go on is refused so too, before any
 // code is looked at: its question stays.
 export const OUTSIDE_COUNTRY = "outside_country";
 const OUTSIDE_SENTENCE = "This network is outside the countries your organisation trusts. An administrator must "
   + "approve it. Your administrators have been told.";
-function outsideSaid(sentence) {
+function outsideSaid(sentence, place) {
   outside = true;
+  refusedPlace = Math.max(refusedPlace, place);     // refusals may come back in another order
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("phish-outside-country", { detail: { sentence } }));
   }
@@ -388,6 +399,7 @@ async function shownAgain() {
   // latest probe - it must not be handed this one's answer
   const probe = p.probe;
   const asked = generation;
+  const place = ++requestsSent;         // a request sent too (RQ1)
   let res;
   try {
     res = await send(probe.path, probe.opts);
@@ -404,7 +416,7 @@ async function shownAgain() {
   }
   const body = await bodyOf(res);
   if (res.status === 401 && body?.code === OUTSIDE_COUNTRY) {      // no end: the question stays (N192)
-    if (generation === asked) outsideSaid(textOrNull(body.detail) || OUTSIDE_SENTENCE);
+    if (generation === asked) outsideSaid(textOrNull(body.detail) || OUTSIDE_SENTENCE, place);
     return;
   }
   if (res.status === 401 && body?.code !== CONFIRM_AGAIN && generation === asked) {
