@@ -63,6 +63,11 @@ WIDER_ADMIN = "An account may sign in from more countries than it was stopped fr
 # what to do, and where: once allowed, the entry is on the Allowed list (FX34, W5) - no reset text
 WIDER_FACT = ("What to do", "if it should not be, remove it: in the console, open To review, then "
                             "Allowed - it is on the account's stopped sign-in.")
+# ... for a reader whose own lists do not show the account - a super administrator, when the account's
+# organisation has its own administrators (_theirs): who can act (FX116, N632)
+WIDER_FACT_ASK = ("What to do", "if it should not be, ask the administrators of the account's organisation "
+                                "to remove it - they find it in the console under To review, then Allowed. "
+                                "Your own lists do not show it.")
 WIDER_CLOSING = ("The account's owner was told too. If you do not know why it was given, ask the "
                  "administrator who gave it. Open PhishAwareness yourself - type its address or use your "
                  "own bookmark, not a link in an email.")
@@ -81,15 +86,23 @@ _ALLOW_REFUSALS = {
 }
 
 
+def _supers_review():
+    """The accounts whose entries a super administrator reviews - every
+    super administrator alike: the organisation administrators', and every
+    account of an organisation with no other active organisation
+    administrator; never a super administrator's own."""
+    u, other = m.User, aliased(m.User)
+    administered = exists(select(other.id).where(
+        other.tenant_id == u.tenant_id, other.role == m.UserRole.org_admin,
+        other.status == m.UserStatus.active, other.id != u.id))
+    return and_(u.role != m.UserRole.super_admin, or_(u.role == m.UserRole.org_admin, ~administered))
+
+
 def _theirs(user: CurrentUser):
     """The accounts whose entries `user` reviews."""
     u = m.User
     if user.role == m.UserRole.super_admin.value:
-        other = aliased(m.User)
-        administered = exists(select(other.id).where(
-            other.tenant_id == u.tenant_id, other.role == m.UserRole.org_admin,
-            other.status == m.UserStatus.active, other.id != u.id))
-        return and_(u.role != m.UserRole.super_admin, or_(u.role == m.UserRole.org_admin, ~administered))
+        return _supers_review()
     return and_(u.tenant_id == user.tenant_id, u.id != user.id)
 
 
@@ -172,11 +185,14 @@ def _day(day: date) -> str:
     return f"{day.day} {day.strftime('%B %Y')}"
 
 
-def _others(db: Session, tenant_id: str | None, giver_id: str, person_id: str) -> list[str]:
+def _others(db: Session, tenant_id: str | None, giver_id: str, person_id: str) -> list[tuple[str, bool]]:
     """N213: the organisation's other active administrators and the super
     administrator - never the one who gave it, and never the person it is for
     (an organisation administrator's own entry, allowed by the super
-    administrator: they have the owner's notice - N333)."""
+    administrator: they have the owner's notice - N333). Each with whether
+    their own lists show the person's entries (FX116, N632): an organisation
+    administrator's always do; a super administrator's when the person is
+    theirs to review (_supers_review)."""
     u = m.User
     admins = [] if tenant_id is None else db.execute(select(u.email).where(
         u.tenant_id == tenant_id, u.role == m.UserRole.org_admin, u.status == m.UserStatus.active,
@@ -184,7 +200,8 @@ def _others(db: Session, tenant_id: str | None, giver_id: str, person_id: str) -
     supers = db.execute(select(u.email).where(
         u.role == m.UserRole.super_admin, u.status == m.UserStatus.active, u.id != giver_id)
         .order_by(u.email)).scalars().all()
-    return [*admins, *supers]
+    theirs = db.execute(select(u.id).where(u.id == person_id, _supers_review())).first() is not None
+    return [*((to, True) for to in admins), *((to, theirs) for to in supers)]
 
 
 @router.post("/{entry_id}/allow", response_model=s.AllowDone, responses=_ALLOW_REFUSALS)
@@ -255,10 +272,12 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
                 closing=ALLOWED_CLOSING)]
             if wider:
                 said = f"{user.email} allowed {person.email} to sign in from {where} until the end of {day}"
+                # what to do, as true for each reader (FX116, N632): only the lists that show it remove it
                 mails += [templates.admin_alert(to, headline=WIDER_ADMIN, facts=[
                     ("Account", person.email), ("What", said),
-                    ("Stopped from", trusted_countries.names(outside)), WIDER_FACT], closing=WIDER_CLOSING)
-                    for to in _others(db, person.tenant_id, user.id, person.id)]
+                    ("Stopped from", trusted_countries.names(outside)),
+                    WIDER_FACT if sees else WIDER_FACT_ASK], closing=WIDER_CLOSING)
+                    for to, sees in _others(db, person.tenant_id, user.id, person.id)]
     db.commit()                                            # a counted miss stays counted
     if refusal is not None:
         raise two_step.refuse(refusal)

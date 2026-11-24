@@ -394,8 +394,9 @@ endpoints actively reject credential-shaped fields.
   then, from chosen countries (1 to 30), or from all countries - which needs
   that administrator's own code; the entry is marked reviewed with an optional
   note, the person is emailed, and an allowance wider than the entry is
-  emailed to the other administrators (and the super administrator) - all on
-  the record. Remove (asked first) ends one at once; the entries an allowance
+  emailed to the other administrators (and the super administrator - who, when
+  the account is not theirs to review, is told who can remove it: the
+  organisation's administrators, FX116) - all on the record. Remove (asked first) ends one at once; the entries an allowance
   is active on have a list of their own ("Allowed"). *The portal* keeps its own
   copy of the setting (read from PhishAwareness by its upkeep job;
   PhishAwareness notes the reads - its setting page says when the portal last

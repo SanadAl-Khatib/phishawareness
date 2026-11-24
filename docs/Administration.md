@@ -286,7 +286,9 @@ the organisation's days):
   your own code.
 A note goes with the entry, which is marked reviewed. The person is emailed;
 an allowance wider than the entry is emailed to the other administrators (and
-the super administrator); all of it is on the record. The entry shows its
+the super administrator - when the account is not on their own lists, the
+email says who can remove it: the organisation's administrators); all of it is
+on the record. The entry shows its
 active allowances with **Remove** (it asks first; the person is told), and
 the **Allowed** list holds every entry an allowance is active on. The
 portal's Activity page does the same for its employees (the portal's guide,
