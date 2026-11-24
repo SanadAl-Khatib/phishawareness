@@ -337,6 +337,22 @@ def allowed(answer: dict) -> list[dict]:
     return kept
 
 
+def _answered(r, what: str, done: tuple[str, ...]) -> None:
+    """A 200 that tells PhishAwareness something its administrators must
+    hear of is done only when it is PhishAwareness's own answer (FX114 - the
+    re-review's RQB-2, N634): its `status` is one of `done`. Anything else -
+    no JSON, another shape - may come from something in front of it (a
+    proxy's page, a wrong address): not told - PAUnavailable (kind "answer"),
+    so the caller retries or refuses as when PhishAwareness does not answer."""
+    try:
+        said = r.json()
+    except ValueError:
+        said = None
+    if not (isinstance(said, dict) and said.get("status") in done):
+        raise PAUnavailable(f"{what}: not PhishAwareness's answer", status=r.status_code,
+                            detail=f"{what}: not PhishAwareness's answer", kind="answer")
+
+
 def portal_outside(base_url: str, token: str, verify_tls=True, *, network: str, browser: str | None,
                    country: str, second: str | None) -> None:
     """Tell PhishAwareness that its administrator's running session was used
@@ -345,8 +361,8 @@ def portal_outside(base_url: str, token: str, verify_tls=True, *, network: str, 
     token - the network and browser as the portal names them, where the
     network is (`country` the files', `second` the lookup's, when it placed
     it). PhishAwareness puts it on record and tells. Raises PASessionEnded
-    (the session there has ended), PAUnavailable (not told). The token is
-    never logged."""
+    (the session there has ended), PAUnavailable (not told - also for a 200
+    that is not its answer, FX114). The token is never logged."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/outside"
     body = {"network": network, "browser": browser, "country": country}
     if second is not None:
@@ -366,6 +382,7 @@ def portal_outside(base_url: str, token: str, verify_tls=True, *, network: str, 
                              ended.get("where") if isinstance(ended.get("where"), dict) else None)
     if r.status_code != 200:
         raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
+    _answered(r, "portal-session/outside", ("ok",))
 
 
 DAY_FULL = "day_full"            # PhishAwareness's 429 code: its day of wider allowances is full (FX1)
@@ -390,7 +407,8 @@ def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: 
     hours as PhishAwareness tells in a day - FX1, N422: not told), PAError
     with the code NOT_SENT (none of them could be emailed - FX34: not told),
     a PAError of its own refusal (403, 404, 422 - FX34), PAUnavailable (no
-    answer: not told). The token is never logged."""
+    answer: not told - also a 200 that is not its answer, FX114). The token
+    is never logged."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/allowed"
     body = {"organisation": organisation, "employee": employee, "scope": scope, "countries": countries,
             "until": until.isoformat(), "stopped_from": list(stopped_from),
@@ -426,6 +444,7 @@ def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: 
                           code=said.get("code"))
     if r.status_code != 200:
         raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
+    _answered(r, "portal-session/allowed", ("ok", "throttled"))
 
 
 def portal_logout(base_url: str, token: str, verify_tls=True, *, why: str | None = None,
@@ -435,8 +454,9 @@ def portal_logout(base_url: str, token: str, verify_tls=True, *, why: str | None
     token. `why` (Phase 7a, N6 (i)): the portal ended the session itself -
     "different_browser" - with the browser and network it saw; then
     PhishAwareness tells the admin and their administrators. Raises
-    PAUnavailable when it could not be told - the caller logs it; that
-    session then ends on its own (idle, at most 30 minutes)."""
+    PAUnavailable when it could not be told - also for a 200 that is not its
+    answer (FX114) - the caller logs it; that session then ends on its own
+    (idle, at most 30 minutes)."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/logout"
     reason = {"json": {"why": why, "browser": browser, "network": network}} if why else {}
     try:
@@ -447,6 +467,7 @@ def portal_logout(base_url: str, token: str, verify_tls=True, *, why: str | None
     if r.status_code != 200:
         # its status, so the log says "HTTP 500" - not "no answer" (review CR-L4)
         raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
+    _answered(r, "portal-session/logout", ("logged_out",))
 
 
 class PAStepRefused(PAError):

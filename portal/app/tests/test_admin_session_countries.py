@@ -295,7 +295,8 @@ def test_the_portal_tells_phishawareness_with_the_sessions_own_token(monkeypatch
 
     def post(url, **kw):
         sent.append((url, kw["json"], kw["headers"]))
-        return httpx.Response(sent[0] and len(sent) == 1 and 200 or 401, json={"code": "idle"},
+        return httpx.Response(sent[0] and len(sent) == 1 and 200 or 401,     # a 200 is its own answer (FX114)
+                              json={"status": "ok"} if len(sent) == 1 else {"code": "idle"},
                               request=httpx.Request("POST", url))
     monkeypatch.setattr(httpx, "post", post)
     pa.portal_outside("https://pa.test/", "pas_token", True, network=US_NET, browser="Firefox on Windows",
