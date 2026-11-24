@@ -374,10 +374,12 @@ def _ask_early(db: Session, user: m.PortalUser, network: str | None) -> None:
     """The password was right and the unfinished sign-in is committed: the
     question goes out in the background, for Alert and for Block - its answer
     is normally there before the code is typed (N207). Counted on the
-    employee (S4). Nothing in the password step's answer changes."""
+    employee (S4). Nothing in the password step's answer changes. A refusal
+    here is not counted as not asked: a sign-in counts once, by its late ask
+    (_ask_late - FX121)."""
     ask, _ = _to_ask(db, network)
     if ask:
-        lookup.ask(network, account=user.id)
+        lookup.ask(network, account=user.id, counted=True)
 
 
 def _wait_for_the_lookup(db: Session, user: m.PortalUser, network: str | None) -> None:
@@ -387,12 +389,13 @@ def _wait_for_the_lookup(db: Session, user: m.PortalUser, network: str | None) -
     No answer in time: the files decide; the question goes on. Nor is a
     database connection held while it waits (give_back - the database
     review's D3, N444): the caller reads again, under the lock, what it
-    decides on."""
+    decides on. A refusal here is not counted as not asked: the sign-in's
+    late ask counts it (FX121)."""
     ask, setting = _to_ask(db, network)
     if ask and setting.mode == "block" and lookup.remembered(network, db=db) is None:
         account = user.id
         give_back(db)
-        lookup.wait(network, LOOKUP_WAIT_S, account=account)
+        lookup.wait(network, LOOKUP_WAIT_S, account=account, counted=True)
 
 
 def _wait_at_the_second_step(db: Session, request: Request, stage: str) -> None:
@@ -411,7 +414,8 @@ def _wait_at_the_second_step(db: Session, request: Request, stage: str) -> None:
 def _ask_late(countries: _Countries, user: m.PortalUser, session: m.PortalSession,
               device: str | None) -> None:
     """A sign-in went on by the files alone (N207): its question goes on
-    with a callback - security.late_answer - once the sign-in is committed."""
+    with a callback - security.late_answer - once the sign-in is committed.
+    Refused, it is the sign-in's one count as not asked (FX121)."""
     if countries.late is None:
         return
     asked = lookup.ask(countries.late, partial(

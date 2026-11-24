@@ -712,7 +712,7 @@ def _others_while_waiting(monkeypatch, then=None) -> list:
     def wait(network, seconds, **kw):
         had.append(a_connection(then))
     monkeypatch.setattr(lookup, "wait", wait)
-    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None: True)
+    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None, counted=False: True)
     return had
 
 

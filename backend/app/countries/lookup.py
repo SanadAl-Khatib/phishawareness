@@ -49,7 +49,7 @@ questions were sent (`asked`) and how many could not be asked (`not_asked`),
 each an UPDATE that adds one, right across processes and restarts. A
 question takes its place under COUNTRY_LOOKUP_DAILY_MAX there before it is
 sent. The upkeep job deletes the rows after 90 days. A refusal the caller
-says was counted earlier that day is not counted again (FX76).
+says is counted elsewhere is not counted here (FX76, FX121).
 
 What callers have:
 - available(): a known provider AND a token on this server;
@@ -60,7 +60,7 @@ What callers have:
   answer or None; `account`: whose question it is - a new question counts on
   it (joining one in flight, or a remembered answer, costs nothing); when
   none goes out, its false answer says why (NotAsked);
-- wait(network, seconds, account=None): ask, and wait at most that long -
+- wait(network, seconds, account=None, counted=False): ask, and wait at most that long -
   None at once when nothing may be asked, the breaker is open, today's cap
   or the account's is reached or every worker is busy (the question still
   goes, in the background);
@@ -606,23 +606,24 @@ def ask(network, then=None, *, account: str | None = None, counted: bool = False
     silent-failure review's F3, N433). Its text says why: "nothing",
     "no_service", "breaker" or "busy" (either may pass in BREAKER_FOR), "cap"
     or "account" (DAILY_REFUSALS: neither frees before the next UTC day -
-    FX76, N620). `counted`: a refusal of this question was counted earlier
-    this UTC day - the caller's (session, network) pair - so a refusal now
-    is not counted again (N620)."""
+    FX76, N620). `counted`: a refusal now is counted elsewhere, not here -
+    the caller's (session, network) pair was refused earlier this UTC day
+    (N620), or a sign-in's password or code step asks, whose refusal its
+    late ask counts (FX121)."""
     q, answer, why = _start(network_of(network), then, account, counted)
     if q is None and then is not None:
         _POOL.submit(_call, then, answer)
     return True if q is not None or answer is not None else NotAsked(why)
 
 
-def wait(network, seconds: float, *, account: str | None = None) -> str | None:
+def wait(network, seconds: float, *, account: str | None = None, counted: bool = False) -> str | None:
     """Ask and wait at most `seconds`: a code, NO_COUNTRY, or None (no answer
     in time - the question goes on in the background). `account`: whose
-    question it is (S4)."""
+    question it is (S4); `counted`: as ask's."""
     net = network_of(network)
     with _lock:
         queued = net is not None and net not in _in_flight and len(_in_flight) >= WORKERS
-    q, answer, _ = _start(net, None, account)
+    q, answer, _ = _start(net, None, account, counted)
     if q is None:
         return answer
     if queued:                                          # behind every worker: nobody waits (N207)

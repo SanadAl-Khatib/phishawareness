@@ -378,7 +378,7 @@ def test_while_block_waits_its_connection_is_free_for_others(people, provider, m
     _set("block")
     had = []
     monkeypatch.setattr(lookup, "wait", lambda network, seconds, **kw: had.append(_a_connection()))
-    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None: True)
+    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None, counted=False: True)
     run = c._code_step if step == "code" else c._set_up_step
     assert run(FR_IP)[2].status_code == 200
     assert had == [True]

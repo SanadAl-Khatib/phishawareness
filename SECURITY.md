@@ -379,7 +379,9 @@ endpoints actively reject credential-shaped fields.
   outside clears as a first answer would (FX82). One that either daily cap
   kept back is asked again only once the UTC day has changed, and a session's
   question about one network counts as not asked once a UTC day at most,
-  however often it is asked again (FX76).
+  however often it is asked again (FX76). A sign-in counts there once, by the
+  question asked after the file alone let it in - its password and code
+  steps' own questions do not count (FX121).
   IPinfo's data is under CC BY-SA 4.0:
   its credit line - "IP address data is powered by IPinfo", linked to
   `https://ipinfo.io` - is shown wherever one of its answers is (the setting
