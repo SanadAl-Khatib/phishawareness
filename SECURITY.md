@@ -795,7 +795,15 @@ endpoints actively reject credential-shaped fields.
   comes to that entry (FX30: the first to hold the entry goes on; an entry
   the cleanup deleted first is not found, and nothing is allowed). An
   allowance's end is the organisation's midnight; the review lists show it in
-  the viewer's own time.
+  the viewer's own time. (14) The daily summary commits its claim on an
+  organisation's trusted-countries lines before it claims the entries
+  (N519). When that run then fails, it puts its claims back - but another
+  process whose summary ran in between has skipped that organisation: those
+  lines come with the failing process's next run that goes through (5
+  minutes later at the earliest). A put-back that fails too (the database
+  still busy) is kept and made first by that process's next summary (FX104);
+  a process that stops while one is kept leaves the claim, and that
+  organisation's lines come the next day - late, never lost.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
