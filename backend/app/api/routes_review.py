@@ -197,8 +197,9 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
     marked reviewed (if it was not: a review given stays), the record; then
     the owner is emailed, and - when it is wider than the entry - the other
     administrators too. Only a blocked entry of an account you review (404
-    otherwise - also when the 90-day cleanup deletes it meanwhile: the entry
-    is held before anything is kept, FX30); nobody approves themselves
+    otherwise - also when the 90-day cleanup deletes it meanwhile, or the
+    account is deleted with it: the person's row and then the entry are held
+    before anything is kept, FX30, FX112); nobody approves themselves
     (403)."""
     e, u = m.SignInEvent, m.User
     owner = db.execute(select(e.user_id).where(e.id == entry_id, e.listed_at.is_not(None))).scalar()
@@ -227,6 +228,11 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
     allowance_id, refusal, mails = str(uuid.uuid4()), None, []
     with two_step.short_wait(db):
         sessions.lock_person(db, user.id)                  # the giver's row: a step-up counts there
+        # the person's row, held before their entry (FX112, N633) - the order a deletion of their account
+        # takes them in (the row, then its entries): the deletion waits for this transaction, or this one
+        # for the deletion, and then finds the entry gone with the account (the hold below: 404). FOR KEY
+        # SHARE - what the allowance's foreign key takes at the commit anyway - keeps nothing else waiting
+        db.execute(select(u.id).where(u.id == person.id).with_for_update(read=True, key_share=True)).all()
         # the entry, held (FX30): the 90-day cleanup may have deleted it since it was read - then nothing
         # is kept; while it is held, the cleanup waits for this transaction and then sees the allowance
         if db.execute(select(e.id).where(e.id == entry.id).with_for_update(key_share=True)).scalar() is None:

@@ -1363,6 +1363,19 @@ def test_allow_until_and_the_cleanup_at_once_on_postgres(case, dev_mail):
     case()
 
 
+# --- FX112: "Allow until" given on an entry while the person's account is deleted --------------------
+from app.tests import allow_until_deletion_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", allow_until_deletion_cases.CASES, ids=lambda case: case.__name__)
+def test_allow_until_and_the_deletion_at_once_on_postgres(case, dev_mail):
+    """The re-review's RB2-3 (FX112, N633): the giver takes the person's row (FOR KEY SHARE) before
+    the entry - the order the deletion of the account takes them in - so the two never deadlock: the
+    deletion waits for the giver, or the giver for the deletion and answers 404
+    (allow_until_deletion_cases)."""
+    case()
+
+
 def test_two_portal_summaries_at_once_send_one_on_postgres(monkeypatch, dev_mail):
     """Phase 7b, N200 (step 10): READ COMMITTED does not show one summary the
     other's uncommitted record of the day - the organisation's lock makes the
