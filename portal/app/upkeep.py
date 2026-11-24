@@ -447,15 +447,16 @@ def _claim_for_summary(db, rows: list, now: datetime) -> list:
     """The rows this run tells - claimed CLEANUP_BATCH at a time: each batch
     ONE set-based UPDATE of summarised_at, committed at once (the database
     review's D5, N446 - a sign-in waits for one batch at most, never for the
-    whole backlog in one write); this run's are the ones it marked `now`, so
-    one another process took first is not among them."""
+    whole backlog in one write). This run's are the ones its UPDATEs answer
+    (RETURNING - FX55): one another process took first is not among them,
+    even when that process's run marked the same `now` (one clock tick)."""
     e = m.PortalSignInEvent
     mine: set = set()
     for start in range(0, len(rows), CLEANUP_BATCH):
         ids = [row.id for row in rows[start:start + CLEANUP_BATCH]]
-        db.execute(update(e).where(e.id.in_(ids), e.summarised_at.is_(None)).values(summarised_at=now)
-                   .execution_options(synchronize_session=False))
-        mine.update(db.execute(select(e.id).where(e.id.in_(ids), e.summarised_at == now)).scalars())
+        mine.update(db.execute(update(e).where(e.id.in_(ids), e.summarised_at.is_(None))
+                               .values(summarised_at=now).returning(e.id)
+                               .execution_options(synchronize_session=False)).scalars())
         db.commit()
     return [row for row in rows if row.id in mine]
 
