@@ -1376,6 +1376,68 @@ def test_allow_until_and_the_deletion_at_once_on_postgres(case, dev_mail):
     case()
 
 
+# --- N635: two administrators allow each other's stopped sign-ins at once (a residual, pinned) -----------
+def test_two_administrators_who_allow_each_other_at_once_on_postgres(dev_mail):
+    """The manager's N635 (found checking FX112, accepted as a residual): two administrators press "Allow
+    until" on EACH OTHER's stopped sign-in at the same moment. Each takes its own row first (lock_person - a
+    step-up counts there), then the other's (FX112): Postgres finds a deadlock and aborts one of the two. That
+    is inside short_wait: the one aborted is told the server is busy (503, Retry-After) and nothing of its try
+    is kept - never a 500; the other's allowance stands. A is paused right after its own row lock until B
+    waits for it. The real route on two connections."""
+    import threading
+
+    from sqlalchemy import event, select
+
+    from app.api import two_step
+    from app.mail import mailer
+    from app.tests.allow_until_cleanup_cases import _allow, _blocked_entry, _organisation, _waits
+    from app.tests.allow_until_deletion_cases import _answer, _said, _status
+    own_row = "SELECT USERS.ID FROM USERS WHERE USERS.ID ="          # lock_person: ... FOR UPDATE
+    now = datetime.now(timezone.utc)
+    tid = _organisation()
+    giver = {"a": make_user(tid, "org_admin"), "b": make_user(tid, "org_admin")}
+    entry = {who: _blocked_entry(giver[who]["id"], now, reviewed=False) for who in "ab"}
+    tried = {"a": "b", "b": "a"}                                     # A allows B's entry, B allows A's
+    browser = {who: TestClient(app) for who in "ab"}
+    auth = {who: {"Authorization": f"Bearer {login(browser[who], giver[who])}"} for who in "ab"}
+    seen: dict = {}
+
+    def give(who):
+        return _answer(lambda: _allow(browser[who], auth[who], entry[tried[who]], now))
+
+    def b_meanwhile(conn, cursor, statement, parameters, context, executemany):
+        said = _said(statement)
+        if "worker" in seen or not (said.startswith(own_row) and said.endswith("FOR UPDATE")):
+            return                                                   # ... A has just locked its own row
+        seen["worker"] = threading.Thread(target=lambda: seen.update(b=give("b")))
+        seen["worker"].start()
+        seen["waited"] = _waits(seen["worker"], threading.Event())
+    event.listen(base.engine, "after_cursor_execute", b_meanwhile)
+    try:
+        seen["a"] = give("a")
+    finally:
+        event.remove(base.engine, "after_cursor_execute", b_meanwhile)
+    assert "worker" in seen, repr(seen["a"])
+    seen["worker"].join(30)
+    mailer.wait_until_sent()
+    said = {who: _status(seen[who]) for who in "ab"}
+    assert sorted(said.values(), key=str) == [200, 503], f"(A, B) = {said}"      # never a 500
+    assert seen["waited"] is True, "B did not come while A held its own row"
+    busy = next(who for who in "ab" if said[who] == 503)
+    went = tried[busy]
+    assert (seen[busy].json()["detail"], seen[busy].headers.get("Retry-After")) == (two_step.BUSY, "5")
+    al, log = m.SignInAllowance, m.AuditLog
+    with base.SessionLocal() as db:                                  # of the refused try nothing is kept
+        kept = {who: db.execute(select(al.id).where(al.user_id == giver[tried[who]]["id"])).all()
+                for who in "ab"}
+        reviewed = {who: db.get(m.SignInEvent, entry[tried[who]]).reviewed_by for who in "ab"}
+        recorded = [actor for (actor,) in db.execute(select(log.actor).where(
+            log.tenant_id == tid, log.action == "sign_in_allowed")).all()]
+    assert (len(kept[went]), kept[busy]) == (1, []), kept
+    assert (reviewed[went], reviewed[busy]) == (giver[went]["email"], None), reviewed
+    assert recorded == [giver[went]["email"]], recorded
+
+
 def test_two_portal_summaries_at_once_send_one_on_postgres(monkeypatch, dev_mail):
     """Phase 7b, N200 (step 10): READ COMMITTED does not show one summary the
     other's uncommitted record of the day - the organisation's lock makes the
