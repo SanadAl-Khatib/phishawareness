@@ -135,7 +135,8 @@ export const ENDED_CODES = ["signed_out", "idle", "expired", "signed_in_elsewher
                             "password_changed", "access_changed", "removed",
                             // Phase 7a (N18, N19)
                             "different_browser", "reported", "ended_by_owner", "network_code_failed"];
-const textOrNull = (v) => (typeof v === "string" && v ? v : null);
+// a server's text, or null - one of only white space is no text (review FX117, as FX108's `detail`)
+const textOrNull = (v) => (typeof v === "string" && v.trim() ? v : null);
 function endedReason(body) {
   if (!body || !ENDED_CODES.includes(body.code)) return { code: "signed_out", detail: "", where: null };
   const w = body.where && typeof body.where === "object" ? body.where : null;
