@@ -265,6 +265,30 @@ def _no_wrong_passwords_waiting():
     wrong_passwords.clear()
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item, nextitem):
+    """Every mail a test queued is written before any of its fixtures is torn
+    down (the re-review's O-2, FX115) - while its outbox (its module's mail
+    fixture, own_outbox, or one the test itself set) and its database are
+    still its own: the background sender wrote a test's late mail into the
+    next test's outbox, or - once monkeypatch had undone the test's own -
+    into portal/mail_outbox. A hook, not an autouse fixture: a fixture that
+    asks for monkeypatch moves monkeypatch's teardown against the fixtures
+    that swap the database by hand."""
+    from app.mail import mailer
+    mailer.wait_until_sent()
+
+
+@pytest.fixture
+def own_outbox(monkeypatch, tmp_path):
+    """The test's own dev outbox, nothing else changed (FX115): a test whose
+    sign-ins send notices, in a module with no mail fixture of its own,
+    wrote them into portal/mail_outbox."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "MAIL_OUTBOX_DIR", str(tmp_path / "outbox"))
+    return tmp_path / "outbox"
+
+
 @pytest.fixture(autouse=True)
 def _no_dns(monkeypatch):
     """No real DNS lookups in tests: every name resolves to one public

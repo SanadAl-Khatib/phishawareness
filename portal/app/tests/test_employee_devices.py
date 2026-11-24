@@ -117,6 +117,7 @@ def test_a_value_that_is_no_device_cookie_of_ours_gets_a_new_one(fake_pa, cookie
     assert [d.cookie_hash for d in _devices(ann)] == [_sha(value)]
 
 
+@pytest.mark.usefixtures("own_outbox")               # its sign-ins' notices: the test's own outbox (FX115)
 def test_each_sign_in_gets_its_own_new_cookie_until_one_is_kept(fake_pa):
     make_employee(fake_pa, "ann@acme.test")
     first = _device_cookie(_sign_in(_browser()))["value"]
@@ -124,6 +125,7 @@ def test_each_sign_in_gets_its_own_new_cookie_until_one_is_kept(fake_pa):
     assert first != second and len(_devices()) == 2
 
 
+@pytest.mark.usefixtures("own_outbox")               # its sign-ins' notices: the test's own outbox (FX115)
 def test_signing_in_again_moves_the_network_and_the_last_sign_in(fake_pa):
     """N25: the row keeps the browser it was first seen as and when; its
     network and latest sign-in are the latest completed sign-in's."""

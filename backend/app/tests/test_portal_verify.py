@@ -181,6 +181,7 @@ def test_a_disabled_account_is_shut_out_of_the_portal_at_once(portal, tid):
     assert (r.status_code, r.json()["code"]) == (401, "removed")
 
 
+@pytest.mark.usefixtures("dev_mail")                 # its sign-ins' notices: the test's own outbox (FX115)
 def test_signing_in_to_the_portal_again_ends_only_the_earlier_portal_session(portal, tid):
     admin = make_user(tid, "org_admin")
     first = _verify(portal, admin).json()["session_token"]
@@ -667,6 +668,7 @@ def test_an_account_without_an_authenticator_is_sent_to_the_console_first(portal
     assert (wrong.status_code, wrong.json()) == (401, REFUSED)
 
 
+@pytest.mark.usefixtures("dev_mail")                 # the lock's emails: the test's own outbox (FX115)
 def test_a_locked_account_gets_the_same_401_with_the_right_code(portal, tid):
     admin = make_user(tid, "org_admin")
     for _ in range(10):

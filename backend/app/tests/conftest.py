@@ -55,6 +55,20 @@ def _no_wrong_passwords_waiting():
     wrong_passwords.clear()
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item, nextitem):
+    """Every mail a test queued is written before any of its fixtures is torn
+    down (the re-review's O-2, FX115) - while its outbox (dev_mail's, or one
+    its fixtures or the test itself set) and its database are still its own:
+    the background sender wrote a test's late mail into the next test's
+    outbox, or - once monkeypatch had undone dev_mail - into
+    backend/mail_outbox. A hook, not an autouse fixture: a fixture that asks
+    for monkeypatch moves monkeypatch's teardown after fresh_db's, whose
+    engine it then put back on a stale one."""
+    from app.mail import mailer
+    mailer.wait_until_sent()
+
+
 @pytest.fixture(scope="session")
 def _migrated_template(tmp_path_factory):
     """One migrated SQLite file, copied for every fresh_db (migrating is slow)."""

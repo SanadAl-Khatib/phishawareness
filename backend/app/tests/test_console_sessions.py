@@ -346,6 +346,8 @@ def test_production_cookies_are_host_only_secure_and_lax(client, tid, monkeypatc
 
 
 # --- the newest sign-in wins (task 5) -------------------------------------------
+# (dev_mail: their sign-ins' notices go to the test's own outbox - FX115)
+@pytest.mark.usefixtures("dev_mail")
 def test_a_newer_sign_in_tells_the_old_browser_where_it_came_from(tid, clock):
     user = make_user(tid, "operator")
     old = TestClient(app)
@@ -363,6 +365,7 @@ def test_a_newer_sign_in_tells_the_old_browser_where_it_came_from(tid, clock):
     assert new.get(_summary(tid)).status_code == 200
 
 
+@pytest.mark.usefixtures("dev_mail")
 def test_without_a_record_of_the_newer_sign_in_there_is_no_where(tid):
     user = make_user(tid, "operator")
     old = TestClient(app)
@@ -374,6 +377,7 @@ def test_without_a_record_of_the_newer_sign_in_there_is_no_where(tid):
     assert body["code"] == "signed_in_elsewhere" and "where" not in body
 
 
+@pytest.mark.usefixtures("dev_mail")
 def test_two_sign_ins_at_once_leave_exactly_one_session(tid, monkeypatch):
     """Newest wins even when two sign-ins race: each takes the person's lock
     before reading their sessions, so the later one ends the earlier - never

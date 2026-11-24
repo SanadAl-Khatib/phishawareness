@@ -557,6 +557,7 @@ def test_the_setup_code_is_issued_by_one_starting_server_at_a_time():
         assert c.execute(text("SELECT count(*) FROM setup_codes")).scalar() == 1
 
 
+@pytest.mark.usefixtures("dev_mail")                 # its sign-ins' notices: the test's own outbox (FX115)
 def test_two_sign_ins_at_once_leave_exactly_one_session_on_postgres(monkeypatch):
     """Phase 6a-1: READ COMMITTED does not show one sign-in the other's
     uncommitted session - the person's row FOR UPDATE makes the second wait,
@@ -980,6 +981,7 @@ def test_the_rotation_script_takes_no_copy_of_postgres_and_changes_nothing_on_fa
             c.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": tid})
 
 
+@pytest.mark.usefixtures("dev_mail")                 # the summary's emails: the test's own outbox (FX115)
 @pytest.mark.parametrize("case", claim_cases.CASES, ids=lambda case: case.__name__)
 def test_the_upkeeps_claims_on_postgres(case):
     """Review DB6 / PY4 (FX12): two processes claiming the same delayed emails
@@ -1311,7 +1313,7 @@ def test_a_cleanup_that_rolls_back_leaves_the_device_to_the_sign_in_on_postgres(
     assert _device(device_id).last_seen_at == now
 
 
-def test_an_allowance_shows_on_its_entry_and_is_removed_once_on_postgres(client):
+def test_an_allowance_shows_on_its_entry_and_is_removed_once_on_postgres(client, dev_mail):    # FX115
     """Phase 7b step 6 item 2 (N335-N337) on Postgres: the list's `allowed` state and each entry's active
     allowances, Remove's one-winner UPDATE, and the cleanup keeping an entry while an allowance on it
     is active - its condition read as a SELECT (the shared database's other rows are not deleted)."""

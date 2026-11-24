@@ -210,6 +210,7 @@ def test_another_site_cannot_sign_anyone_out(client, fake_pa):
     assert client.get("/api/portal/me").status_code == 200
 
 
+@pytest.mark.usefixtures("own_outbox")               # its sign-ins' notices: the test's own outbox (FX115)
 def test_forgetting_an_ended_sign_in_leaves_a_live_one_alone(client, fake_pa):
     """Review CR-L5: after showing why a session ended, the SPA clears its
     cookies (?ended=1) - a sign-in made meanwhile in another tab (its cookie
@@ -322,6 +323,7 @@ def test_a_reset_racing_a_sign_in_waits_for_it_and_then_ends_its_session(
     assert live == 0
 
 
+@pytest.mark.usefixtures("own_outbox")               # its sign-ins' notices: the test's own outbox (FX115)
 def test_a_newer_sign_in_ends_the_older_one_and_says_where(fake_pa):
     make_employee(fake_pa, "ann@acme.test")
     first = TestClient(app)

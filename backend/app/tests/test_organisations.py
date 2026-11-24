@@ -148,12 +148,12 @@ def test_nothing_is_kept_when_the_invitation_cannot_be_sent(client, root, monkey
 def test_nothing_is_kept_when_sending_fails_in_an_unexpected_way(client, root, monkeypatch):
     def save(msg):
         raise OSError("disk full")
-    monkeypatch.setattr(outbox, "save", save)
-    r = TestClient(app, raise_server_exceptions=False).post(
-        ORGS, headers=root.h, json={"name": "Northwind Traders", "admin_email": "boss@northwind.test"})
+    with monkeypatch.context() as failing:   # only the failure ends with it - not the test's outbox (FX115)
+        failing.setattr(outbox, "save", save)
+        r = TestClient(app, raise_server_exceptions=False).post(
+            ORGS, headers=root.h, json={"name": "Northwind Traders", "admin_email": "boss@northwind.test"})
     assert r.status_code == 500 and "Nothing was created" in r.json()["detail"]
     assert _tenants() == []
-    monkeypatch.undo()
     assert _create(client, root).status_code == 201
 
 
