@@ -459,19 +459,23 @@ other failure does.
   told). *What to do:* ask an administrator - or sign in from a trusted
   network. A running session used from outside under Block is not signed out:
   each request is refused (401 `outside_country`) and the page says why in one
-  alert line until a request from a trusted network goes through; a page
-  opened there says the sign-in could not be checked. A device that signed in
-  (or typed the code to go on) inside the trusted countries is not asked for
-  the code again on another network inside them until the organisation's
-  midnight.
+  alert line until a request from a trusted network goes through (the page goes
+  by the order its requests were sent: a late answer to an earlier one changes
+  nothing); a page opened there says the sign-in could not be checked. A device
+  that signed in (or typed the code to go on) inside the trusted countries is
+  not asked for the code again on another network inside them until the
+  organisation's midnight.
 - **The portal's administrators** are checked the same way - their sign-in
   by PhishAwareness (the page says its refusal as it came, and empties the
   password and the used code), their running session by the portal (their
   allowances are PhishAwareness's). They get no day trust: their devices are
   PhishAwareness's.
 - **"Allow until" on the Activity page** (organisation administrators): an
-  entry "Stopped: a sign-in from outside the trusted countries" - in any list
-  - has **Allow until**: these countries only (preselected), chosen countries
+  entry Block stopped - in any list: "Stopped: a sign-in from outside the
+  trusted countries", "A signed-in account was refused on a network outside the
+  trusted countries" for a running session, or "Let in by the registry files,
+  then refused - ..." when the lookup service's answer came after the files had
+  let it through - has **Allow until**: these countries only (preselected), chosen countries
   (1 to 30, by name or code) or all countries (your own code - checked by
   PhishAwareness, `at` "allow_any"), until the end of a day (a week on unless
   changed; from today to 30 days on by the organisation's days - the list says
