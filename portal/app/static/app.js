@@ -1302,6 +1302,9 @@ const Emp = (() => {
     return true;
   }
   async function linkPage(){
+    // the link page takes the tab over: an answer for the account its pages showed lands nowhere (FX65 -
+    // FX37's guard; forget() would drop the link's own token and the address the sign-in form gets)
+    pageRun+=1;
     App.state.mode='employee'; App.setChrome();
     App.say('Checking your link...');    // "Try again" too (re-review A5)
     let info=null, failed=null;
