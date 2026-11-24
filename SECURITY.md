@@ -373,7 +373,9 @@ endpoints actively reject credential-shaped fields.
   account (50) bound it; without its answer the file decides alone, and the
   daily summary says how often that was. A question they kept back is asked
   again by the session's next request once 5 minutes have passed or the day
-  has changed - a sign-in's, about the network it signed in from (FX16).
+  has changed - a sign-in's, about the network it signed in from (FX16) -
+  with the day trust that sign-in or code to go on gave, which an answer
+  outside clears as a first answer would (FX82).
   IPinfo's data is under CC BY-SA 4.0:
   its credit line - "IP address data is powered by IPinfo", linked to
   `https://ipinfo.io` - is shown wherever one of its answers is (the setting

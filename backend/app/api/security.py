@@ -579,6 +579,7 @@ def _outside_on_record(request: Request, db: Session, row: m.AuthSession, accoun
 # --- the lookup service for a running session (Phase 7b, N207) ------------------------------------------
 ASKED_MAX = 4096         # (session, network) pairs a request asked about, kept in this process at most
 _asked: dict[tuple[str, str], datetime | None] = {}    # oldest first; a time: refused unsent then (FX16)
+_carried: dict[tuple[str, str], tuple] = {}   # what a refused first ask carried: (device, trusted, sign_in)
 _asked_lock = threading.Lock()
 
 
@@ -600,18 +601,33 @@ def _first_time(session_id: str, network: str, now: datetime) -> bool:
         return True
 
 
-def refused_unsent(session_id: str, network: str, now: datetime) -> None:
+def refused_unsent(session_id: str, network: str, now: datetime, *, device: str | None = None,
+                   trusted: datetime | None = None, sign_in: bool = False) -> None:
     """The lookup sent no question about `network` for this session - the
     breaker, the cap, too many waiting, the account's quota (the
     silent-failure review's F3, N433): kept with its time, so a later
     request asks again (_again) - for a sign-in's question, about the
-    session's own network too."""
+    session's own network too. What the first ask carried - the device and
+    the day trust its sign-in or code to go on gave - is kept with it, so
+    the later ask's answer clears that trust as a first answer would (the
+    re-review's RS5, FX82)."""
     key = (session_id, network)
     with _asked_lock:
         _asked.pop(key, None)
+        _carried.pop(key, None)
         while len(_asked) >= ASKED_MAX:
             del _asked[next(iter(_asked))]
         _asked[key] = now
+        if trusted is not None:
+            while len(_carried) >= ASKED_MAX:
+                del _carried[next(iter(_carried))]
+            _carried[key] = (device, trusted, sign_in)
+
+
+def _carried_by(session_id: str, network: str) -> tuple | None:
+    """What a refused first ask carried (device, trusted, sign_in) - taken: once."""
+    with _asked_lock:
+        return _carried.pop((session_id, network), None)
 
 
 def _refused_unsent(session_id: str, network: str) -> bool:
@@ -648,10 +664,14 @@ def ask_for_session(row: m.AuthSession, user_id: str, network: str | None, where
     now = lookup._now()
     if trusted is None and not _first_time(row.id, network, now):
         return
+    sign_in = False
+    carried = _carried_by(row.id, network) if trusted is None else None
+    if carried is not None:                # asked again: what its first ask carried (FX82)
+        device, trusted, sign_in = carried
     if not lookup.ask(network, partial(late_answer, user_id=user_id, app=m.SessionApp(row.app),
                                        session_id=row.id, judged=network, network=network, family=family,
-                                       device=device, trusted=trusted), account=user_id):
-        refused_unsent(row.id, network, now)
+                                       device=device, trusted=trusted, sign_in=sign_in), account=user_id):
+        refused_unsent(row.id, network, now, device=device, trusted=trusted, sign_in=sign_in)
 
 
 LATE_TRIES = 3          # the late answer's transaction: tried this often on a busy database (FX23, N441),
