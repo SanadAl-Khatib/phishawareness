@@ -93,7 +93,9 @@ def note_portal_read(db: Session, tenant_id: str, setting: Setting, now: datetim
     A side write on the request's own connection (base.side_write), waiting
     at most sessions.TOUCH_WAIT_MS for the database: a busy or failing one is
     logged and skipped - the read never fails or waits longer for it; the
-    next read notes it."""
+    next read notes it. So is a request whose session has changes of its own
+    pending: side_write will not commit them with the note (its
+    RuntimeError) - they stay for the caller's own commit (FX102, N625)."""
     saved, read = setting.updated_at, setting.portal_read_at
     if saved is None:
         return
@@ -111,6 +113,10 @@ def note_portal_read(db: Session, tenant_id: str, setting: Setting, now: datetim
         log.warning("sign-in countries: the portal's read of organisation %s's setting could not be noted "
                     "(%s: %s) - the read went on; the next one notes it", tenant_id, type(exc).__name__,
                     getattr(exc, "orig", exc))
+    except RuntimeError as exc:          # side_write's: the session has changes of its own pending (N625)
+        log.warning("sign-in countries: the portal's read of organisation %s's setting could not be noted "
+                    "(its request has changes pending: %s) - the read went on; the next one notes it",
+                    tenant_id, exc)
 
 
 def effective(db: Session, tenant_id: str | None) -> Setting:
