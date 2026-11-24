@@ -890,8 +890,13 @@ const App = (() => {
     YE:"Yemen", YT:"Mayotte", ZA:"South Africa", ZM:"Zambia", ZW:"Zimbabwe"
   };
   const NO_COUNTRY='none', UNKNOWN_COUNTRY='unknown';
-  // A country as the page says it: "France (FR)" - a code the table does not hold, as itself.
-  const countryName=(code)=>COUNTRY_NAMES[code] ? COUNTRY_NAMES[code]+' ('+code+')' : String(code);
+  // A country as the page says it: "France (FR)" - the special codes as the server's name_of says them, the
+  // table's OWN names only (a code that is a name every object has is no country), else the code as itself
+  // (the re-review's O2, FX79 - the console's N589).
+  const SAID_NAMES={private:'a private network', [UNKNOWN_COUNTRY]:'an unknown country'};
+  const own=(o, k)=>Object.prototype.hasOwnProperty.call(o, k);
+  const countryName=(code)=>own(SAID_NAMES, code) ? SAID_NAMES[code]
+    : own(COUNTRY_NAMES, code) ? COUNTRY_NAMES[code]+' ('+code+')' : String(code);
   // Names in a row: "A", "A and B", "A, B and C".
   const countryNames=(names)=>names.length<2 ? names.join('')
     : names.slice(0,-1).join(', ')+' and '+names[names.length-1];
