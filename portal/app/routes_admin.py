@@ -665,6 +665,7 @@ def activity_reviewed(entry_id: str, body: ReviewIn, admin=Depends(current_org_a
 # --- "Allow until" on a blocked entry, and Remove (Phase 7b, N191, N212-N214; N372 onward) ----------
 ALLOW_DAYS = 30                               # the furthest date, from the organisation's today
 TOLD_EVERY = timedelta(hours=1)               # PhishAwareness's WIDER_EVERY: a repeat within is `throttled`
+TOLD_MARGIN = timedelta(minutes=5)            # ... counted there from its own record, made later (N631)
 AT_ANY = "allow_any"                          # PhishAwareness's step-up for "all countries" (N343)
 OWN_ENTRY = "Nobody approves their own sign-in - another administrator must."
 BAD_DATE = "Pick a date from today to 30 days from now, by your organisation's own days."
@@ -750,17 +751,22 @@ def _day(day: date) -> str:
 
 
 def _taken_away(db: Session, user_id: str, giver: str, codes, until: datetime, now: datetime) -> bool:
-    """Was this same widening - this administrator's, for this employee, with these countries (none:
-    "all countries" - they say the scope), to this end - given within TOLD_EVERY and every such allowance
-    taken away since (FX80 - the re-review's RS1, N509)? Then PhishAwareness is told it again: it never
-    hears of a removal (N338), and it answers a plain repeat within the hour `throttled` - nobody told.
-    Any of them still active: a plain repeat."""
+    """Is this widening told as given AGAIN (FX80 - the re-review's RS1, N509; FX111 - RB2-2, N631)?
+    PhishAwareness never hears of a removal (N338), and answers a repeat of the same widening - this
+    administrator's, for this employee, with these countries (none: "all countries" - they say the
+    scope), to the same LAST DAY - within its hour `throttled`: nobody told. So the portal errs towards
+    telling (once more costs one email within the day's cap; once less is RS1 again): yes when none of
+    this administrator's allowances for this employee with these countries and this end is active - that
+    is a plain repeat - and one of them, to any end (a change of the organisation's time zone moves the
+    end of the same last day), given within TOLD_EVERY and TOLD_MARGIN was taken away."""
     a = m.PortalSignInAllowance
-    given = db.execute(select(a.countries, a.removed_at).where(
-        a.user_id == user_id, a.granted_by == giver, a.until == until,
-        a.created_at > now - TOLD_EVERY)).all()
-    same = [removed for countries, removed in given if sorted(countries or ()) == sorted(codes or ())]
-    return bool(same) and all(removed is not None for removed in same)
+    given = db.execute(select(a.countries, a.until, a.removed_at, a.created_at).where(
+        a.user_id == user_id, a.granted_by == giver)).all()
+    same = [(as_utc(end), removed, as_utc(at)) for countries, end, removed, at in given
+            if sorted(countries or ()) == sorted(codes or ())]
+    if any(removed is None and end == as_utc(until) for end, removed, _ in same):
+        return False                                       # still active: a plain repeat
+    return any(removed is not None and at > now - TOLD_EVERY - TOLD_MARGIN for _, removed, at in same)
 
 
 def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str, codes, until: date,
