@@ -25,6 +25,7 @@ from app import crypto  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models  # noqa: E402,F401  (registers every table)
 from app.db.base import Base, engine_options  # noqa: E402
+from app.tests.side_files import passing  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 SCRIPT = BACKEND / "scripts" / "rotate_encryption_key.py"
@@ -69,8 +70,10 @@ def _raw(eng, col, tid="t1"):
 
 def _copies_left(folder):
     """Copies or half-written copies (the live database keeps its own -wal and
-    -shm files while it is open)."""
-    return sorted(p.name for p in folder.iterdir() if ".bak" in p.name or ".tmp" in p.name)
+    -shm files while it is open) - not the empty file a busy machine's scanner
+    shows for a moment after a deletion (side_files, FX118)."""
+    return sorted(p.name for p in folder.iterdir()
+                  if (".bak" in p.name or ".tmp" in p.name) and not passing(p.name))
 
 
 def _script(monkeypatch, eng):

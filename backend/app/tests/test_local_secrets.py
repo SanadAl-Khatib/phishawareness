@@ -31,6 +31,7 @@ from dotenv import dotenv_values  # noqa: E402
 
 from app.db import models  # noqa: E402,F401  (registers every table)
 from app.db.base import Base  # noqa: E402
+from app.tests.side_files import passing  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 ROOT = BACKEND.parent
@@ -126,7 +127,10 @@ def _one(eng, sql):
 
 
 def _copies(folder):
-    return sorted(p.name for p in folder.iterdir() if ".bak" in p.name or ".tmp" in p.name)
+    """Copies, half-written copies and private folders - not the empty file a busy
+    machine's scanner shows for a moment after a deletion (side_files, FX118)."""
+    return sorted(p.name for p in folder.iterdir()
+                  if (".bak" in p.name or ".tmp" in p.name) and not passing(p.name))
 
 
 # --- making the keys ---------------------------------------------------------

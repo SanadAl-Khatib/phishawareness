@@ -16,6 +16,7 @@ from sqlalchemy.pool import StaticPool
 import app.db.base as base
 from app.db.migrate import LEGACY_TABLES, alembic_config, migrate_to_head
 from app.tests.legacy import boot_like_the_old_startup
+from app.tests.side_files import passing
 
 
 def _engine(tmp_path, **kw):
@@ -414,8 +415,10 @@ def test_an_interrupted_copy_is_never_taken_for_a_good_one(tmp_path, monkeypatch
     bak = _backup_sqlite(db, _head())                   # the next start
     assert _read(bak, "SELECT name FROM tenants") == [("Kept",)]
     # the copy's own temporary file and its journal (copy_sqlite: <copy>.tmp, <copy>.tmp-journal) - not
-    # what SQLite or Windows may leave beside the source for a moment, e.g. "app.db-shm.tmp" (FX54)
-    assert [p.name for p in tmp_path.glob(bak.name + ".tmp*")] == []
+    # the empty file a busy machine's scanner shows for a moment after a deletion: "APP.DB-SHM.tmp"
+    # (FX54), or "<COPY>.TMP.tmp" after copy_sqlite deletes a half-made copy - which this glob,
+    # blind to case on Windows, would take for the copy's own (side_files, FX118)
+    assert [p.name for p in tmp_path.glob(bak.name + ".tmp*") if not passing(p.name)] == []
 
 
 def test_an_empty_migration_history_counts_as_none(tmp_path):

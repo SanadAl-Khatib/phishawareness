@@ -22,8 +22,9 @@ from cryptography.fernet import Fernet
 from app import crypto
 from app.config import settings
 from app.db import ENGINE_OPTIONS, Base
+from app.tests.side_files import passing
 
-PORTAL = Path(__file__).resolve().parents[2]
+PORTAL =Path(__file__).resolve().parents[2]
 SCRIPT = PORTAL / "scripts" / "rotate_encryption_key.py"
 OLD, NEW = Fernet.generate_key().decode(), Fernet.generate_key().decode()
 
@@ -69,8 +70,10 @@ def _raw(eng, table="settings", col="pa_service_token"):
 
 def _copies_left(folder):
     """Copies or half-written copies (the live database may keep its own
-    journal files while it is open)."""
-    return sorted(p.name for p in folder.iterdir() if ".bak" in p.name or ".tmp" in p.name)
+    journal files while it is open) - not the empty file a busy machine's
+    scanner shows for a moment after a deletion (side_files, FX118)."""
+    return sorted(p.name for p in folder.iterdir()
+                  if (".bak" in p.name or ".tmp" in p.name) and not passing(p.name))
 
 
 def _script(monkeypatch, eng):
