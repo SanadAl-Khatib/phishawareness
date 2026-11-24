@@ -105,7 +105,10 @@ function dataLine(data) {
 // RF3): with nothing remembered, "no answer yet" only where it will be asked - a network the files put inside, and
 // under Block one they put outside (asked at a sign-in, N325). Never asked: a private network (said so), an
 // address this server cannot place or see, any while it has no service, one outside under Alert (null: no line).
+// With this server's switch off nothing is said of it at all - no sign-in or running session asks it then, and a
+// remembered answer is not said either (review FX91, RF2-2 - N627, the portal card's rule: FX75, N613).
 function secondLine(c) {
+  if (c.install_off) return null;
   const a = c.your_address;
   if (a.second === "none") return "The lookup service names no country for it.";
   if (a.second) return `The lookup service places it in ${a.second_name}.`;
@@ -229,7 +232,7 @@ export default function SignInCountries({ tenantId }) {
   const second = cfg.second_source;               // the server gives its answer only with the tick saved
   const lookupLine = second && secondLine(cfg);     // null: the service is never asked about it (FX74)
   // IPinfo's credit line wherever an answer of the service shows - the refusal that names its country too
-  const credit = lk.service || (second && address.second && address.second !== "none") || byLookup;
+  const credit = lk.service || (lookupLine && address.second && address.second !== "none") || byLookup;
   const portal = portalLine(cfg);
   return (
     <div className="panel">
