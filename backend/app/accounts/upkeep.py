@@ -72,7 +72,6 @@ from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
 from app.mail import mailer, templates
-from app.tenancy import lock_roster
 from app.timeutil import as_utc
 
 log = get_logger(__name__)
@@ -317,11 +316,25 @@ def _country_lines(db, now: datetime) -> dict[str, list[str]]:
     return lines
 
 
+def _lock_organisation(db, tenant_id: str) -> None:
+    """The organisation's lock, as tenancy.lock_roster takes it - Postgres:
+    its row FOR NO KEY UPDATE (the inserts that check a foreign key to it go
+    on); SQLite: a no-op UPDATE of its name (the database's write lock) - but
+    without loading the row (FX60): its secret columns are not decrypted, so
+    one this server cannot read (another ENCRYPTION_KEY) stops no
+    organisation's summary."""
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(name=m.Tenant.name)
+                   .execution_options(synchronize_session=False))
+    else:
+        db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update(key_share=True))
+
+
 def _claim_lines(db, tenant_id: str, lines: list[str], now: datetime) -> str | None:
     """The organisation's lines, claimed for the day: under its lock, its
     record of them - unless one was written within COUNTRY_EVERY (another
     process said them). The record's id; None: not this process's to say."""
-    lock_roster(db, tenant_id)
+    _lock_organisation(db, tenant_id)
     a = m.AuditLog
     if db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == COUNTRY_CLAIM,
                                      a.created_at > now - COUNTRY_EVERY).limit(1)).first() is not None:

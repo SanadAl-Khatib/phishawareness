@@ -1515,3 +1515,45 @@ def test_the_summary_lets_an_organisation_go_before_it_claims_the_entries_on_pos
     monkeypatch.setattr(upkeep, "_claim_for_summary", claim)
     upkeep.summarise(datetime.now(timezone.utc))
     assert seen == ["free"]
+
+
+def test_the_summarys_organisation_lock_lets_its_other_inserts_go_on_postgres(monkeypatch, dev_mail):
+    """FX60 (N520): the summary locks an organisation by its id alone - FOR NO KEY UPDATE, as lock_roster does
+    (review DB2), so an insert that checks a foreign key to it (an audit row here) goes in while the summary
+    holds it; the stronger FOR UPDATE would make it wait."""
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from app import countries
+    from app.accounts import upkeep
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name=f"FX60 {uuid.uuid4().hex[:8]}")
+        db.add(tenant)
+        db.flush()
+        db.add(m.SignInCountries(tenant_id=tenant.id, mode=m.CountryMode.alert, countries=["FR"],
+                                 time_zone="Europe/Paris"))
+        db.commit()
+        tid = tenant.id
+    make_user(tid, "org_admin")
+    monkeypatch.setattr(countries, "_table", None)            # no country data: the organisation has a line
+    real, seen = upkeep._organisation_admins, []
+
+    def inside(db, tenant_id):                                # inside the organisation's lock
+        if tenant_id == tid:
+            other = base.SessionLocal()
+            try:
+                other.execute(text("SET LOCAL lock_timeout = '1000ms'"))
+                other.add(m.AuditLog(tenant_id=tid, actor="fx60", action="fx60_probe"))
+                other.flush()
+                seen.append("went in")
+            except OperationalError as exc:
+                seen.append(type(exc.orig).__name__)
+            finally:
+                other.rollback()
+                other.close()
+        return real(db, tenant_id)
+    monkeypatch.setattr(upkeep, "_organisation_admins", inside)
+    upkeep.summarise(datetime.now(timezone.utc))
+    assert seen == ["went in"]
