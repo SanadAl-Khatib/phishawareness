@@ -3361,7 +3361,8 @@ const Adm = (() => {
       d.read_at ? 'Read from PhishAwareness '+App.when(d.read_at)+'.' : SIC_NEVER,
       d.gone_since ? 'PhishAwareness has no such setting (HTTP 404) since '+App.when(d.gone_since)+'.' : '',
       SIC_WHERE,
-      ...sicAddress(d, on && d.second_source===true && !!(d.lookup || {}).service),
+      // its lookup line by sicLookup's own rule: on, this install's switch on, ticked, a service (FX75, RF4)
+      ...sicAddress(d, on && !d.install_off && d.second_source===true && !!(d.lookup || {}).service),
       d.install_off ? SIC_INSTALL_OFF : '',
       d.install_switch_unknown ? SIC_INSTALL_UNKNOWN : '',
       sicLookup(d, on && !d.install_off)].filter(Boolean);

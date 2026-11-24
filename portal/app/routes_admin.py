@@ -1219,7 +1219,10 @@ def sign_in_countries_copy(request: Request, admin=Depends(current_org_admin), d
     setting = trusted_countries.stored(db)
     network = sessions.ip_prefix(client_ip(request))
     where = country_of(network)
-    second = lookup.remembered(network, db=db) if setting.second_source and lookup.available() else None
+    # the lookup's answer only while the check runs here with it - on, this install's switch on, ticked and a
+    # service (FX75, RF4 - N495's rule, as the card's lookup line): else nothing is asked, nothing is said
+    checks = trusted_countries.effective(db)
+    second = lookup.remembered(network, db=db) if checks.on and checks.second_source else None
     return {
         "mode": setting.mode,
         "countries": [{"code": code, "name": name_of(code)} for code in setting.countries],
