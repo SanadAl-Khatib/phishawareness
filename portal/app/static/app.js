@@ -3004,11 +3004,11 @@ const Adm = (() => {
         App.say('');
         const code=$id('allow-code');
         // each code works once: emptied after a wrong one - and after a 503, a full day of wider allowances
-        // (`day_full` - RF2) or no answer too: they may come after PhishAwareness used it, and the same code
-        // again would be a replay, counted as a wrong one on your account (the reset's S2 / FX4 rule; 7b
-        // review R2, N463) - the words ask for a new one
-        const spent = x.code==='wrong_code' || x.code==='not_resent' || x.code==='day_full' || x.status===503
-          || !x.status;
+        // (`day_full` - RF2), PhishAwareness refusing to be told (`not_told` - FX97, N623) or no answer too:
+        // they may come after PhishAwareness used it, and the same code again would be a replay, counted as a
+        // wrong one on your account (the reset's S2 / FX4 rule; 7b review R2, N463) - the words ask for a new one
+        const spent = x.code==='wrong_code' || x.code==='not_resent' || x.code==='day_full' || x.code==='not_told'
+          || x.status===503 || !x.status;
         if(code && spent) code.value='';
         const said = code && !x.status ? RESET_NO_ANSWER : App.refusalText(x);
         // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
