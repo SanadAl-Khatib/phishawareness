@@ -2538,8 +2538,10 @@ const Adm = (() => {
   function happened(r){
     const d=(r.detail && typeof r.detail==='object') ? r.detail : {};
     if(r.action==='recovery_code_used'){
-      return (d.at==='replace' ? 'Used a recovery code to begin changing the authenticator app'
-                               : 'Signed in with a recovery code')
+      // spent on a sign-in Block stopped (FX17's record {left, stopped: true}): no sign-in happened (RF1)
+      return (d.stopped===true ? 'A recovery code was used up on a sign-in that was stopped'
+              : d.at==='replace' ? 'Used a recovery code to begin changing the authenticator app'
+              : 'Signed in with a recovery code')
         +(Number.isInteger(d.left) ? ' - '+d.left+' left' : '');
     }
     let text=HAPPENED[r.action]||String(r.action);
