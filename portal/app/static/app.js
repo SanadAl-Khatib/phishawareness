@@ -2660,6 +2660,8 @@ const Adm = (() => {
   const REVIEW_NONE={open:'Nothing waits for your review.', reviewed:'Nothing was reviewed in the last 90 days.',
                      allowed:'No allowance is active now.'};
   const MARKED='Marked as reviewed. It is on the Reviewed list now.';
+  // a 404 with no words of its own: the page's (FX103 - never MARKED, which did not happen)
+  const REVIEW_GONE='This entry no longer waits for your review.';
   const REVIEW_WAIT='Wait a moment - it is being marked.';
   let rvState='open', rvEntries=[], marking=null, markBusy=false, markFrom=null;
   // W1 (N508): a country entry says how it came - a running session's request, or the lookup service's late answer
@@ -2778,7 +2780,7 @@ const Adm = (() => {
         p.focus();
         return;
       }
-      gone=x.message;
+      gone=goneWords(x, REVIEW_GONE);
     }
     markBusy=false;
     if(marking!==e) return;
@@ -2816,6 +2818,9 @@ const Adm = (() => {
     const h=$id('rv-h'); if(h) h.focus();
     App.say(said, alert ? 'alert' : 'status');
   }
+  // What a 404 ("gone meanwhile") says: its own words - or, when it has none (empty, only spaces), the dialog's
+  // own sentence of what is there now (FX103). Never nothing, and never the dialog's success: it did not happen.
+  const goneWords=(x, own)=>x.message.trim() ? x.message : own;
 
   // --- "Allow until" on a sign-in Block stopped (Phase 7b, N191, N212, N213 - the console's N392,
   // N393): the employee may sign in from outside the trusted countries until the end of a day -
@@ -2833,6 +2838,8 @@ const Adm = (() => {
   const BAD_DATE="Pick a date from today to 30 days from now, by your organisation's own days.";
   const CHOOSE_ONE='Choose at least one country.';
   const ALLOWED_SAID='Allowed. While it lasts, the entry is on the Allowed list - with Remove.';
+  // a 404 with no words of its own: the page's (FX103 - never ALLOWED_SAID, which did not happen)
+  const ALLOW_GONE='This entry is no longer there to allow.';
   // a yes this page cannot read (7b re-review FX98 / FX99, N624 - the console's ALLOW_UNREAD, N621)
   const ALLOW_UNREAD="The server's answer could not be read, so this page cannot tell whether the allowance was "
     +'given. Look at the Allowed list to see it.';
@@ -3023,7 +3030,7 @@ const Adm = (() => {
         sayIn('allow-err', said);
         return;
       }
-      gone=x.message;
+      gone=goneWords(x, ALLOW_GONE);
     }
     allowBusy=false;
     if(allowing!==e) return;
@@ -3045,6 +3052,8 @@ const Adm = (() => {
   const REMOVE_POINTS=['From the next sign-in or request it lets nothing through: from outside the trusted '
     +'countries, Block stops them again.', 'They are told by email.'];
   const REMOVED_SAID='Removed. From the next sign-in or request it lets nothing through; the person is told.';
+  // a 404 with no words of its own: the page's (FX103 - never REMOVED_SAID, which did not happen)
+  const REMOVE_GONE='This allowance is no longer active.';
   const REMOVE_WAIT='Wait a moment - it is being removed.';
   let removing=null, removeBusy=false, removeFrom=null;
   function removeDialog(){
@@ -3100,7 +3109,7 @@ const Adm = (() => {
         sayIn('remove-err', said);
         return;
       }
-      gone=x.message;
+      gone=goneWords(x, REMOVE_GONE);
     }
     removeBusy=false;
     if(removing!==a) return;
