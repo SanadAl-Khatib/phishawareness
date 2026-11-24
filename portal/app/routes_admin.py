@@ -705,6 +705,9 @@ ALLOW_DAY_FULL_CODE = ("Nothing was allowed: in the last 24 hours your other adm
                        "countries only\", or try again later with a new code - the one you typed has been "
                        "used.")
 DAY_FULL = "day_full"
+# PhishAwareness refused to be told (ALLOW_REFUSED*): the refusal's code - with "all countries" it comes after
+# the code was used, and the page empties the field for it as for DAY_FULL (FX97 - re-review RF2-9, N623)
+NOT_TOLD = "not_told"
 ALLOW_BUSY = "The server is busy, so nothing was allowed. Try again in a moment."
 ALLOW_BUSY_CODE = ("The server is busy, so nothing was allowed. Try again in a moment with a new code - the "
                    "one you typed has been used.")
@@ -770,7 +773,7 @@ def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str,
     wider allowances full -> 429 `day_full` (code DAY_FULL), nothing kept
     (FX1, N422 - a widening told of exactly this within the hour is kept);
     not told, nothing kept, by its cause (FX34): none of them could be
-    emailed -> 503 ALLOW_NOT_SENT; PhishAwareness refused -> 403
+    emailed -> 503 ALLOW_NOT_SENT; PhishAwareness refused -> 403 `not_told`
     ALLOW_REFUSED; no answer -> 503 ALLOW_UNAVAILABLE - each `with_code`'s
     own (ALLOW_DAY_FULL_CODE too) when "All countries" checked a code first."""
     base, token = row.pa_base_url, row.backend_token
@@ -795,7 +798,7 @@ def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str,
         if not isinstance(exc, pa.PAUnavailable):
             log.warning("allow until: PhishAwareness refused to tell of an allowance wider than its entry "
                         "(%s) - nothing was kept", pa.describe(exc))
-            raise HTTPException(403, ALLOW_REFUSED_CODE if with_code else ALLOW_REFUSED) from None
+            raise StepRefused(403, ALLOW_REFUSED_CODE if with_code else ALLOW_REFUSED, NOT_TOLD) from None
         log.warning("allow until: PhishAwareness was not told of an allowance wider than its entry (%s) - "
                     "nothing was kept", pa.describe(exc))
         raise HTTPException(503, ALLOW_UNAVAILABLE_CODE if with_code else ALLOW_UNAVAILABLE,
