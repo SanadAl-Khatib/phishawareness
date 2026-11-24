@@ -1165,7 +1165,9 @@ class ReviewEntry(BaseModel):
     looks after - `high`: one of the high-risk kinds. `country`: where its
     network is (Phase 7b; None - no network, or no country data).
     `allowances`: the active ones given on this entry ("Allow until", Phase
-    7b - each with its Remove: POST /api/v1/review/allowances/{id}/remove)."""
+    7b - each with its Remove: POST /api/v1/review/allowances/{id}/remove).
+    `time_zone`: the entry's organisation's, as its sign-in countries
+    setting holds it - null when it names none (its days are UTC's) - FX66."""
     id: str
     account: str
     role: str
@@ -1182,6 +1184,7 @@ class ReviewEntry(BaseModel):
     note: Optional[str] = None
     country: Optional[EventCountry] = None
     allowances: list[AllowanceOut] = []
+    time_zone: Optional[str] = None
 
 
 class ReviewList(BaseModel):

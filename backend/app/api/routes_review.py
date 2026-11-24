@@ -120,15 +120,18 @@ def review_list(state: Literal["open", "reviewed", "allowed"] = "open", user: Cu
                 db: Session = Depends(get_db)):
     """The entries that wait for review - or those reviewed, or those an
     allowance is active on (N214) - newest first, each with its active
-    allowances."""
-    e, u, t, a = m.SignInEvent, m.User, m.Tenant, m.SignInAllowance
+    allowances and its organisation's time zone as its setting holds it
+    (FX66, N507: null - none, its days are UTC's; per entry, as a super
+    administrator's list spans organisations)."""
+    e, u, t, a, sc = m.SignInEvent, m.User, m.Tenant, m.SignInAllowance, m.SignInCountries
     now = sessions._now()
     # `allowed`: by the active allowances (a few rows), not by the 90 days - Remove stays in reach
     which = ((e.id.in_(select(a.event_id).where(_active(now))),)
              if state == "allowed" else
              (e.created_at >= now - sign_in_watch.LOOK_BACK,
               e.reviewed_at.is_(None) if state == "open" else e.reviewed_at.is_not(None)))
-    q = (select(e, u.email, u.role, t.name).join(u, u.id == e.user_id).outerjoin(t, t.id == u.tenant_id)
+    q = (select(e, u.email, u.role, t.name, sc.time_zone).join(u, u.id == e.user_id)
+         .outerjoin(t, t.id == u.tenant_id).outerjoin(sc, sc.tenant_id == u.tenant_id)
          .where(e.listed_at.is_not(None), _theirs(user), *which)
          .order_by(e.created_at.desc()).limit(LIST_MAX))
     rows = db.execute(q).all()
@@ -138,8 +141,8 @@ def review_list(state: Literal["open", "reviewed", "allowed"] = "open", user: Cu
          "kind": row.kind.value, "high": row.kind in sign_in_watch.HIGH_RISK, "app": row.app.value,
          "browser": row.ua_family, "network": row.ip_prefix, "at": row.created_at, "count": row.count,
          "reviewed_at": row.reviewed_at, "reviewed_by": row.reviewed_by, "note": row.review_note,
-         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, [])}
-        for row, email, role, organisation in rows]}
+         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, []), "time_zone": zone}
+        for row, email, role, organisation, zone in rows]}
 
 
 @router.post("/{entry_id}/reviewed", response_model=s.ReviewDone, responses=s.refusals(401, 403, 404, 503))
