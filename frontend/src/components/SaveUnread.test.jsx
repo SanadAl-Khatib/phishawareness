@@ -1,9 +1,10 @@
 // The save's answer said yes but could not be read (Phase 7b, review FX67 - C1's find, FX43's field rule). The
-// sign-in countries' save answered 200 with an answer of another shape (api.js SAVE_UNREAD), or with no JSON at
-// all (a proxy's page, notProper): the save may have gone through, so the code in the field was used - each
-// code works once. The field is emptied and has the focus for the next code, as after any spent code - and it
-// is not marked invalid: the code was not wrong. The next save sends the next code. Driven through Manage ->
-// Settings with the page's own fixtures; only fetch is replaced.
+// sign-in countries' save answered 200 with an answer of another shape, or a 2xx with no JSON at all (a proxy's
+// page): the save may have gone through, so the code in the field was used - each code works once. Both say
+// api.js SAVE_UNREAD (review FX92 - the re-review's RF2-3: the no-JSON one said notProper's "try again in a
+// moment", where Allow until's twin says it cannot tell - FX85). The field is emptied and has the focus for the
+// next code, as after any spent code - and it is not marked invalid: the code was not wrong. The next save sends
+// the next code. Driven through Manage -> Settings with the page's own fixtures; only fetch is replaced.
 import { waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { ALERT_JO, CODE, PAGE, SAVE, page, save, section, typeCode } from "../test/signInCountries.jsx";
@@ -47,7 +48,8 @@ describe("a save whose yes cannot be read", () => {
     const sec = await section();
     await typeCode(user, sec, "123456");
     await save(user, sec);
-    await spent(sec, `The server did not answer properly (${status}) - try again in a moment.`);
+    await spent(sec, SAVE_UNREAD);
+    expect(within(sec).getByRole("alert")).not.toHaveTextContent("try again in a moment");
     expect(server.sent(SAVE)).toHaveLength(0);           // (it went to the proxy)
   });
 });

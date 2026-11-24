@@ -944,15 +944,22 @@ export async function getSignInCountries(tid) {
 // registry files -, own_network_outside_lookup - by the lookup service, with its country: `secondName`,
 // N502); a wrong code (403 wrong_code) or a lock (429 locked) count as at any step-up. Its answer
 // says whether this save changed the setting - `changed` (N503, review FX49: only then were the other
-// administrators told). An answer of another shape: the save may have gone through - SAVE_UNREAD says so.
+// administrators told). An answer of another shape, or a yes with no JSON at all (a proxy's page - review FX92,
+// as `allowUntil`): the save may have gone through - SAVE_UNREAD says so.
 const SAVE_UNREAD = "The server's answer to the save could not be read, so this page cannot tell whether the "
   + "setting was saved. Load the page again to see it.";
 export async function saveSignInCountries(tid, { mode, countries, time_zone, second_source, code }) {
   const on = mode !== "off";
   const body = { mode, countries: on ? countries : [], time_zone: on ? time_zone : null,
                  second_source: on && second_source, code };
-  const answer = await req(`${mg(tid)}/sign-in-countries`,
-                           { method: "PUT", body: JSON.stringify(body), oneTimeCode: true });
+  let answer;
+  try {
+    answer = await req(`${mg(tid)}/sign-in-countries`,
+                       { method: "PUT", body: JSON.stringify(body), oneTimeCode: true });
+  } catch (ex) {
+    if (ex.status >= 200 && ex.status < 300) throw new ApiError(ex.status, SAVE_UNREAD);    // no JSON
+    throw ex;
+  }
   if (!settingShaped(answer) || typeof answer.changed !== "boolean") throw new ApiError(200, SAVE_UNREAD);
   return answer;
 }
