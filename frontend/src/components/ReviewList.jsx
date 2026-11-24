@@ -224,6 +224,7 @@ export default function ReviewList({ role }) {
         <AllowUntil key={allowing.id} entry={allowing}
                     summary={`${what(allowing)} - ${allowing.account}, ${at(allowing.at)}.`}
                     onDone={() => after(true, ALLOWED)} onGone={(sentence) => after(false, sentence)}
+                    onUnread={(sentence) => after(false, sentence)}
                     onCancel={() => setAllowing(null)} />
       )}
       {removing && (

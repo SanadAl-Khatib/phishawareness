@@ -16,11 +16,15 @@ import Dialog from "./Dialog.jsx";
 // its time zone the entry's (review FX66, N507; the server checks too). The entry is marked
 // reviewed with it (a review given stays), with the note. `entry`: the list's
 // row; `summary`: the entry in words; `onDone()`; `onGone(sentence)` - not
-// there any more (404); `onCancel()`. Any other refusal is said here, the
-// focus on it: your own entry (403), a lock on your codes (429, with when
-// they are checked again), the date (422). A refused code is the code field's
-// (review FX43, N460 - the apps' code-form rule, 6c FX13): each code works
-// once, so the field is emptied and has the focus for the next one - marked
+// there any more (404); `onUnread(sentence)` - a yes this page could not read
+// (api.js ALLOW_UNREAD): the allowance may have been given, so the dialog goes
+// and the page says it - not here, where one more press could give a second
+// (review FX99, the front re-review's Q3 - N624); `onCancel()`. Any other
+// refusal is said here, the focus on it: your own entry (403), a lock on
+// your codes (429, with when they are checked again), the date (422). A
+// refused code is the code field's (review FX43, N460 - the apps' code-form
+// rule, 6c FX13): each code works once, so the field is emptied and has the
+// focus for the next one - marked
 // invalid (and described by the refusal) after a wrong code; unmarked after
 // a code the code to go on used up (NOT_RESENT, N125), once that question's
 // dialog has gone. The mark goes when the form is sent again. (A 401 has
@@ -31,7 +35,7 @@ const MOST_DAYS = 30;
 const UNKNOWN = "unknown";             // an unknown country cannot be chosen (N212): "these" covers it
 const CHOOSE_ONE = "Choose at least one country.";
 
-export default function AllowUntil({ entry, summary, onDone, onGone, onCancel }) {
+export default function AllowUntil({ entry, summary, onDone, onGone, onUnread, onCancel }) {
   const outside = entry.country?.outside || [];
   const [scope, setScope] = useState("these");
   const [chosen, setChosen] = useState(() => outside.map((p) => p.code).filter((code) => code !== UNKNOWN));
@@ -70,9 +74,12 @@ export default function AllowUntil({ entry, summary, onDone, onGone, onCancel })
         onGone(ex.message);
         return;
       }
+      if (ex.status >= 200 && ex.status < 300) {         // a yes that could not be read (FX99, N624)
+        onUnread(ex.message);
+        return;
+      }
       setErr(refusalText(ex));
-      // each code works once - also after a yes that could not be read (FX85: it may have been used)
-      const spent = ex.code === "wrong_code" || ex.code === NOT_RESENT || (ex.status >= 200 && ex.status < 300);
+      const spent = ex.code === "wrong_code" || ex.code === NOT_RESENT;        // each code works once
       if (spent) setCode("");
       if (ex.code === "wrong_code") setCodeWrong(true);
       if (ex.code === NOT_RESENT) setAgain((n) => n + 1);
