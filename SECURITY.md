@@ -780,7 +780,11 @@ endpoints actively reject credential-shaped fields.
   unticks it, or the operator unsets the key or sets `SIGN_IN_COUNTRIES=off`).
   A provider that is down, slow or over its limit leaves the file to decide
   alone - and so does whoever uses up the daily cap; the daily summary says how
-  often. A leaked token lets others use up its limit. (11) Block's 2-second
+  often. A question that was sent but failed (the 5-second deadline, an error,
+  the provider's limit) is not asked again for the sign-ins and sessions that
+  asked it - the file decided for them; only one the lookup kept back unsent
+  is asked again (FX16, FX122). A leaked token lets others use up its limit.
+  (11) Block's 2-second
   wait at a sign-in: an answer that comes later lets that sign-in in by the
   file (it has replaced the owner's earlier session); a late "outside" stops
   it from its next request - a day-trusted device may make a few requests
