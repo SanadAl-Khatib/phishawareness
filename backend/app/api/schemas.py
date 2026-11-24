@@ -1116,6 +1116,9 @@ class SecurityEvent(BaseModel):
     waiting: bool = False
     # where its network is (Phase 7b) - None: no network, or no country data
     country: Optional[EventCountry] = None
+    # how an outside kind's event came about (W1, N508): a sign-in, a running session's request, or the
+    # lookup service's late answer - None for every other kind
+    how: Optional[Literal["sign_in", "session", "late"]] = None
 
 
 class SecurityWrongPasswords(BaseModel):
@@ -1185,6 +1188,7 @@ class ReviewEntry(BaseModel):
     country: Optional[EventCountry] = None
     allowances: list[AllowanceOut] = []
     time_zone: Optional[str] = None
+    how: Optional[Literal["sign_in", "session", "late"]] = None        # W1 (N508): as SecurityEvent's
 
 
 class ReviewList(BaseModel):

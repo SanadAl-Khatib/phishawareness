@@ -388,7 +388,7 @@ def past_the_cap(db: Session, user_id: str, session_id: str) -> bool:
 
 def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | None, family: str | None,
                     network: str | None, outside: Outside, fold: _Fold | None = None,
-                    running: bool = False) -> list[mailer.Mail]:
+                    running: bool = False, late: bool = False) -> list[mailer.Mail]:
     """THE writer of a sign-in's - or a running session's - use of a network
     outside the trusted countries (N189, N190, N207): at most one event per
     session and network, whoever writes it first (the person's lock, taken
@@ -402,7 +402,8 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
     own as before. `running`: it is about a session that is signed in (a
     request of it, or the lookup's late answer under Block - N304): the
     session's words, `"running": true` in the detail, and no `unfinished`
-    event is touched."""
+    event is touched. `late`: the lookup service's late answer writes it -
+    `"late": true` in the detail, so the lists can say so (W1, N508)."""
     sessions.lock_person(db, user.id)
     folded = [] if fold is None else [_notice(fold.row, user.email, fold.headline, fold.facts)]
     where, kind = outside.standing, outside.kind
@@ -423,6 +424,8 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
         detail["second"] = where.second
     if running:
         detail["running"] = True
+    if late:
+        detail["late"] = True
     if outside.let_in:
         detail["allowed"] = True
         _event(db, user.id, app, kind, session_id=session_id, family=family, network=network, now=now,
@@ -506,6 +509,17 @@ def where_from(row: m.SignInEvent) -> dict | None:
                 "outside": [_place(code) for code in detail.get("outside") or ()]}
     files = country_of(row.ip_prefix)
     return None if files is None else {"files": _place(files), "lookup": None, "outside": []}
+
+
+def how(row: m.SignInEvent) -> str | None:
+    """How an entry of the outside kinds came about, for the lists' words
+    (W1, N508): "late" - the lookup service's answer, after the files let
+    the sign-in or the request through; "session" - a running session's
+    request; "sign_in" - a sign-in's own check. None for any other kind."""
+    if row.kind not in COUNTRY_KINDS:
+        return None
+    detail = row.detail or {}
+    return "late" if detail.get("late") else "session" if detail.get("running") else "sign_in"
 
 
 def _second_said(files: str, second: str | None) -> bool:

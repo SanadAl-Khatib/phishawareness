@@ -452,7 +452,7 @@ def test_a_late_outside_answer_under_block_is_put_on_record_and_clears_the_day_t
     _settle()
     assert late == ["US"]
     assert _events(org["amy"]) == [(K.blocked_country, {"country": "FR", "second": "US", "outside": ["US"],
-                                                        "running": True, "admins": True})]
+                                                        "running": True, "late": True, "admins": True})]
     assert _trusted(org["amy"]) == [None]
     assert [x["subject"] for x in sent_mail("amy@northwind.test")] == [
         "PhishAwareness security notice: " + sign_in_watch.RUNNING_BLOCKED]    # N304
@@ -550,7 +550,7 @@ def test_a_late_answer_under_block_with_an_allowance_is_quiet(org, provider, lat
     _until(lambda: late)
     _settle()
     assert _events(org["amy"]) == [(K.outside_country, {"country": "FR", "second": "US", "outside": ["US"],
-                                                        "running": True, "allowed": True})]
+                                                        "running": True, "late": True, "allowed": True})]
     assert sent_mail("amy@northwind.test") == []
 
 

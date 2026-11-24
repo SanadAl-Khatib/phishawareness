@@ -118,7 +118,7 @@ def test_a_late_outside_answer_under_block_reaches_the_running_session(people, p
     lk._until(lambda: late)
     assert late == ["US"]
     assert _running() == [("blocked_country", DE_NET, {"country": "DE", "second": "US", "outside": ["US"],
-                                                       "running": True, "admins": True})]
+                                                       "running": True, "late": True, "admins": True})]
     assert c._headlines() == [s.RUNNING_BLOCKED]
     assert _said(away.get(SESSION)) == OUTSIDE_401             # the remembered answer: refused from now on
     assert len(_running()) == 1                                 # still one event

@@ -725,7 +725,7 @@ def _late_answer_written(answer, *, user_id: str, app: m.SessionApp, session_id:
             notices = sign_in_watch.outside_country(
                 db, user, app=app, session_id=session_id, family=family, network=network,
                 outside=sign_in_watch.Outside(where, setting.countries, setting.mode, allowed),
-                running=not sign_in or setting.mode == m.CountryMode.block.value)
+                running=not sign_in or setting.mode == m.CountryMode.block.value, late=True)
             if trusted is not None and device is not None:
                 devices.untrust(db, user.id, app, device, trusted)
         finally:

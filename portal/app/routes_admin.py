@@ -631,7 +631,8 @@ def activity_review(state: Literal["open", "reviewed", "allowed"] = "open", admi
         {"id": row.id, "account": email, "kind": row.kind, "high": row.kind in sign_in_watch.HIGH_RISK,
          "browser": row.ua_family, "network": row.ip_prefix, "at": _at(row.created_at), "count": row.count,
          "reviewed_at": _at(row.reviewed_at), "reviewed_by": row.reviewed_by, "note": row.review_note,
-         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, [])}
+         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, []),
+         "how": sign_in_watch.how(row)}                                    # W1 (N508)
         for row, email in rows], "time_zone": trusted_countries.stored(db).time_zone}
 
 

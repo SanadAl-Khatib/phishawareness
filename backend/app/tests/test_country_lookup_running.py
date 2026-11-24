@@ -189,7 +189,7 @@ def test_a_late_outside_answer_under_block_reaches_the_running_session(people, t
     _answer(provider, late, "US")
     assert _events(amy) == [(K.blocked_country, PARIS_NET,
                              {"country": "FR", "second": "US", "outside": ["US"], "running": True,
-                              "admins": True}, True)]
+                              "late": True, "admins": True}, True)]
     assert _subjects("amy@northwind.test") == [NOTICE + sign_in_watch.RUNNING_BLOCKED]
     assert _subjects("boss@northwind.test") == [ALERT + sign_in_watch.RUNNING_BLOCKED_ADMIN]
     assert _code(away.get(f"{A}/session")) == REFUSED_401             # from now on: refused there

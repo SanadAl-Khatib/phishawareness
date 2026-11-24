@@ -141,7 +141,8 @@ def review_list(state: Literal["open", "reviewed", "allowed"] = "open", user: Cu
          "kind": row.kind.value, "high": row.kind in sign_in_watch.HIGH_RISK, "app": row.app.value,
          "browser": row.ua_family, "network": row.ip_prefix, "at": row.created_at, "count": row.count,
          "reviewed_at": row.reviewed_at, "reviewed_by": row.reviewed_by, "note": row.review_note,
-         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, []), "time_zone": zone}
+         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, []), "time_zone": zone,
+         "how": sign_in_watch.how(row)}                                    # W1 (N508)
         for row, email, role, organisation, zone in rows]}
 
 
