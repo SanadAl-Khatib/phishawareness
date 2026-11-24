@@ -483,7 +483,10 @@ other failure does.
   nothing is allowed. PhishAwareness tells at most 20 wider allowances of an
   organisation in 24 hours (past that, nothing is allowed - "These countries
   only" still is); the same one again within the hour is not told twice and
-  is allowed. Each entry shows where its network was ("Where: ...", the
+  is allowed. A country entry says how it came - a sign-in's own check, a
+  running session used from outside, or the lookup service's answer that came
+  after the registry files let it through - in words of its own (as the
+  employee's Security page). Each entry shows where its network was ("Where: ...", the
   lookup service's answer when it differs, with IPinfo's credit line "IP
   address data is powered by IPinfo" linked to https://ipinfo.io) and its
   active allowances ("Allowed from ... until the end of <the organisation's

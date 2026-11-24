@@ -895,6 +895,9 @@ const App = (() => {
   // (the re-review's O2, FX79 - the console's N589).
   const SAID_NAMES={private:'a private network', [UNKNOWN_COUNTRY]:'an unknown country'};
   const own=(o, k)=>Object.prototype.hasOwnProperty.call(o, k);
+  // A country entry's words by how it came (W1, the manager's N508): `table[kind][how]` - "session" or "late" -
+  // else '' (the kind's own words: "sign_in", none, any other kind)
+  const howOf=(table, r)=>!!r && own(table, r.kind) && own(table[r.kind], r.how) ? table[r.kind][r.how] : '';
   const countryName=(code)=>own(SAID_NAMES, code) ? SAID_NAMES[code]
     : own(COUNTRY_NAMES, code) ? COUNTRY_NAMES[code]+' ('+code+')' : String(code);
   // Names in a row: "A", "A and B", "A, B and C".
@@ -923,7 +926,7 @@ const App = (() => {
            clock, fieldProblem, refusedAt, refusalText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, confirmCode, ended,
            escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,
-           outsideOf, CREDIT_HTML };
+           outsideOf, CREDIT_HTML, howOf };
 })();
 
 
@@ -1728,7 +1731,19 @@ const Emp = (() => {
   // an unfinished sign-in the server says can still be completed (`waiting`, Gate 2 G2-F 2) has
   // not stopped - it stands under "Waiting for a code"; a row without the field reads as before
   const NOTICED_WAITING='Your password was typed - the sign-in is waiting for its code';
-  const noticed=(r)=>(r.kind==='unfinished' && r.waiting===true ? NOTICED_WAITING : NOTICED[r.kind] || NOTICED_ELSE);
+  // W1 (N508): a country event by how it came, in the owner's words (the Activity review's, with "the countries your
+  // organisation trusts")
+  const NOTICED_HOW={
+    outside_country:{session:'Your signed-in account was used from outside the countries your organisation trusts',
+      late:'Let in by the registry files, then placed outside the countries your organisation trusts by the lookup '
+        +'service'},
+    blocked_country:{session:'Your signed-in account was refused on a network outside the countries your organisation '
+        +'trusts',
+      late:'Let in by the registry files, then refused - the lookup service placed it outside the countries your '
+        +'organisation trusts'},
+  };
+  const noticed=(r)=>(r.kind==='unfinished' && r.waiting===true ? NOTICED_WAITING
+    : App.howOf(NOTICED_HOW, r) || NOTICED[r.kind] || NOTICED_ELSE);
   const ENDED={
     signed_out:'Signed out.',
     idle:'Ended after a while without activity.',
@@ -2632,7 +2647,16 @@ const Adm = (() => {
   const MARKED='Marked as reviewed. It is on the Reviewed list now.';
   const REVIEW_WAIT='Wait a moment - it is being marked.';
   let rvState='open', rvEntries=[], marking=null, markBusy=false, markFrom=null;
-  const aboutOf=(e)=>(ABOUT[e.kind] || ABOUT_ELSE)+(e.count>1 ? ' ('+e.count+' times)' : '');
+  // W1 (N508): a country entry says how it came - a running session's request, or the lookup service's late answer
+  // after the registry files had let it through; a sign-in's own check keeps ABOUT's words (the emails' words; the
+  // console's alike - agent C2's)
+  const ABOUT_HOW={
+    outside_country:{session:'A signed-in account was used from outside the trusted countries',
+      late:'Let in by the registry files, then placed outside the trusted countries by the lookup service'},
+    blocked_country:{session:'A signed-in account was refused on a network outside the trusted countries',
+      late:'Let in by the registry files, then refused - the lookup service placed it outside the trusted countries'},
+  };
+  const aboutOf=(e)=>(App.howOf(ABOUT_HOW, e) || ABOUT[e.kind] || ABOUT_ELSE)+(e.count>1 ? ' ('+e.count+' times)' : '');
   const fromOf=(e)=>(e.browser || 'Unknown browser')+', '+(e.network ? 'network '+e.network : 'unknown network');
   // An entry's active allowances (Phase 7b, N394), each with Remove - described by its own words.
   const allowancesHtml=(e)=>(e.allowances||[]).length ? `<ul class="allowances" role="list">${e.allowances.map((a)=>
