@@ -377,7 +377,10 @@ def summarise(now: datetime) -> int:
     lines. Each organisation's lines are claimed in a short transaction of
     its own, its lock let go at its commit (the database review's Q2, N519),
     then the entries; a run that fails after some claims puts them back - the
-    next run says those lines. How many emails went."""
+    next run says those lines. A put-back that failed is owed: put back
+    first, before any claim is looked for (_pay_back - FX104, N630). How
+    many emails went."""
+    _pay_back(now)
     e = m.SignInEvent
     seen: dict[str, dict] = {}
 
@@ -412,7 +415,7 @@ def summarise(now: datetime) -> int:
             db.commit()                      # the claims first: nothing held while the mail server is asked
     except Exception:                        # deliberate: whatever stopped the run, its lines are not lost
         if claims:
-            _unclaim(claims, "were not told: the summary stopped before its emails")
+            _unclaim(claims, now, "were not told: the summary stopped before its emails")
         raise
     mails = [(templates.review_summary(to, accounts=len(t["accounts"]), events=len(t["events"]),
                                        high=t["high"], notes=t["notes"]), t["events"], t["claims"])
@@ -429,24 +432,72 @@ def summarise(now: datetime) -> int:
     if missed - got:
         _put_back(sorted(missed - got), "they go in the next summary", summarised_at=None)
     if lost - kept:
-        _unclaim(sorted(lost - kept))
+        _unclaim(sorted(lost - kept), now)
     return sent
 
 
-def _unclaim(claims: list[str], why: str = "reached no administrator") -> None:
+# A claim on an organisation's lines whose put-back failed - the database busy or failing as the run was - is
+# OWED, in this process: the next summary puts it back first, so it says those lines then, not a day later
+# (FX104, the re-review's RS2-1, N630). A process that stops meanwhile leaves the claim: its day goes by.
+OWED_MAX = BATCH                         # claims owed at most - past it the oldest is let go (its day passes)
+PUT_BACK = "the sign-in countries put-back"     # its failures' key: said at once, then about once a day
+_owed: dict[str, None] = {}              # the claims owed, oldest first
+_owed_lock = threading.Lock()
+
+
+def _unclaim(claims: list[str], now: datetime, why: str = "reached no administrator") -> None:
     """The country lines of these organisations were not told (`why`): their
     records go, in a short write of its own, so the next summary says them
-    (N346). Should that fail, the log says so."""
+    (N346). Should that fail, they are owed (_owe): the next summary puts
+    them back first (_pay_back); the failure is said at once, then about
+    once a day while it lasts (_failed)."""
     try:
         with base.SessionLocal() as db:
             db.execute(delete(m.AuditLog).where(m.AuditLog.id.in_(claims)))
             db.commit()
     except SQLAlchemyError as exc:
-        log.error("upkeep: the sign-in countries lines of %d organisation(s) %s, and could not be put back "
-                  "(%s) - they are said again tomorrow", len(claims), why, type(exc).__name__)
+        _owe(claims)
+        _failed(_putting_back(len(claims)), now, _database(exc)[1], key=PUT_BACK)
         return
     log.warning("upkeep: the sign-in countries lines of %d organisation(s) %s - the next summary says them",
                 len(claims), why)
+
+
+def _putting_back(organisations: int) -> str:
+    return f"putting back the sign-in countries lines of {organisations} organisation(s) that were not told"
+
+
+def _owe(claims: list[str]) -> None:
+    """These claims' put-back failed: kept, oldest first, at most OWED_MAX."""
+    with _owed_lock:
+        for claim in claims:
+            while len(_owed) >= OWED_MAX:
+                del _owed[next(iter(_owed))]
+            _owed[claim] = None
+
+
+def _pay_back(now: datetime) -> None:
+    """The put-backs owed (_owe), made before this summary looks for any
+    claim - so it says those organisations' lines as any others' (FX104,
+    N630). Failing again: still owed, said about once a day (_failed); gone
+    through: said, and its next failure is news at once."""
+    with _owed_lock:
+        owed = list(_owed)
+    if not owed:
+        return
+    try:
+        with base.SessionLocal() as db:
+            db.execute(delete(m.AuditLog).where(m.AuditLog.id.in_(owed)))
+            db.commit()
+    except SQLAlchemyError as exc:
+        _failed(_putting_back(len(owed)), now, _database(exc)[1], key=PUT_BACK)
+        return
+    with _owed_lock:
+        for claim in owed:
+            _owed.pop(claim, None)
+    _worked(PUT_BACK)
+    log.warning("upkeep: the sign-in countries lines of %d organisation(s) that were not told are put back - "
+                "this summary says them", len(owed))
 
 
 def _sent(mail) -> bool:
