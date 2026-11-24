@@ -2534,6 +2534,9 @@ const Adm = (() => {
     wasnt_me:"Said a sign-in wasn't them - every sign-in ended and the password stopped working",
     network_code_refused:'A wrong code to go on from a new network',
     sign_in_reviewed:'Marked an entry of the review list reviewed',
+    // Phase 7b's own records (the re-review's O1, FX78): where from, to the end of which day - in happened()
+    sign_in_allowed:'Allowed sign-ins from outside the trusted countries',
+    sign_in_allowance_removed:'Withdrew an allowance to sign in from outside the trusted countries',
   };
   function happened(r){
     const d=(r.detail && typeof r.detail==='object') ? r.detail : {};
@@ -2545,6 +2548,13 @@ const Adm = (() => {
         +(Number.isInteger(d.left) ? ' - '+d.left+' left' : '');
     }
     let text=HAPPENED[r.action]||String(r.action);
+    // an allowance's record: where from and the day it lasts to the end of (the record's own day - FX78)
+    if((r.action==='sign_in_allowed' || r.action==='sign_in_allowance_removed') && typeof d.until==='string'
+       && /^\d{4}-\d{2}-\d{2}$/.test(d.until)){
+      const where=d.scope==='any' ? 'any country'
+        : countryNames((Array.isArray(d.countries) ? d.countries : []).map(countryName));
+      text+=' -'+(where ? ' from '+where : '')+' until the end of '+dayWords(d.until);
+    }
     if(r.action==='reset_two_step' && Number.isInteger(d.sessions_ended)){
       text+=' - '+d.sessions_ended+' sign-in'+(d.sessions_ended===1?'':'s')+' ended';
     }
