@@ -269,8 +269,11 @@ the organisation's midnight (Phase 7a's code to go on still asks for a new
 network outside them, and everywhere with Off). The portal's administrators
 get no day trust: their devices are PhishAwareness's.
 
-**"Allow until"** (on "To review", on an entry "Stopped: a sign-in from
-outside the trusted countries" - in any list). Another administrator - never
+**"Allow until"** (on "To review", on an entry Block stopped - in any list:
+"Stopped: a sign-in from outside the trusted countries", "A signed-in account
+was refused on a network outside the trusted countries" for a running session,
+or "Let in by the registry files, then refused - ..." when the lookup service's
+answer came after the files had let it through). Another administrator - never
 the person - allows that person to sign in from outside the trusted countries
 until the end of a day (a week on unless you change it; at most 30 days, by
 the organisation's days):

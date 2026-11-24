@@ -44,13 +44,25 @@ const NOTICED = {
   blocked_country: "Stopped: a sign-in from outside the countries your organisation trusts",
 };
 const NOTICED_ELSE = "Something about your sign-ins was noticed";        // a kind of a later version
+// How a country event came about (W1, N508 - the emails' words): "session" - a running session's request from
+// outside; "late" - the lookup service's answer after the registry files had let it through; else NOTICED's.
+const NOTICED_HOW = {
+  outside_country: {
+    session: "Your signed-in account was used from outside the countries your organisation trusts",
+    late: "Let in by the registry files, then placed outside the countries your organisation trusts by the lookup "
+      + "service" },
+  blocked_country: {
+    session: "Your signed-in account was refused on a network outside the countries your organisation trusts",
+    late: "Let in by the registry files, then refused - the lookup service placed it outside the countries your "
+      + "organisation trusts" },
+};
 // an event's network, said where it was (Phase 7b): "" when nothing is known
 const whereAll = (row) => [whereOf(row.country), outsideOf(row.country)].filter(Boolean).map((s) => ` ${s}`).join("");
 // an unfinished sign-in the server says can still be completed (`waiting`, Gate 2 G2-F 2) has not
 // stopped - it stands under "Waiting for a code"; a row without the field reads as before
 const NOTICED_WAITING = "Your password was typed - the sign-in is waiting for its code";
 const noticed = (row) => (row.kind === "unfinished" && row.waiting === true ? NOTICED_WAITING
-  : NOTICED[row.kind] || NOTICED_ELSE);
+  : NOTICED_HOW[row.kind]?.[row.how] || NOTICED[row.kind] || NOTICED_ELSE);
 // why a completed sign-in no longer works (backend sessions.why_ended)
 const ENDED = {
   signed_out: "Signed out.",

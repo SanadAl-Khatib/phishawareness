@@ -48,6 +48,17 @@ const ABOUT = {
   blocked_country: "Stopped: a sign-in from outside the trusted countries",
 };
 const ABOUT_ELSE = "Something about the account's sign-ins was noticed";       // a kind of a later version
+// How a country entry came about (the browser check's W1, N508 - the emails' words): a running session's request
+// from outside ("session": it did not sign in there), or the lookup service's answer after the registry files had
+// let it through ("late": its sign-in was not stopped); "sign_in", or none: ABOUT's words.
+const ABOUT_HOW = {
+  outside_country: {
+    session: "A signed-in account was used from outside the trusted countries",
+    late: "Let in by the registry files, then placed outside the trusted countries by the lookup service" },
+  blocked_country: {
+    session: "A signed-in account was refused on a network outside the trusted countries",
+    late: "Let in by the registry files, then refused - the lookup service placed it outside the trusted countries" },
+};
 const ROLES = { org_admin: "Organisation admin", operator: "Operator", dept_viewer: "Department viewer" };
 const LISTS = { open: "Waiting for review", reviewed: "Reviewed", allowed: "Allowed" };
 const EMPTY = { open: "Nothing waits for your review.", reviewed: "Nothing was reviewed in the last 90 days.",
@@ -56,7 +67,7 @@ const MARKED = "Marked as reviewed. It is on the Reviewed list now.";
 const ALLOWED = "Allowed. While it lasts, the entry is on the Allowed list - with Remove.";
 const REMOVED = "Removed. From the next sign-in or request it lets nothing through; the person is told.";
 const at = localDateTime;
-const what = (e) => `${ABOUT[e.kind] || ABOUT_ELSE}${timesOf(e)}`;
+const what = (e) => `${ABOUT_HOW[e.kind]?.[e.how] || ABOUT[e.kind] || ABOUT_ELSE}${timesOf(e)}`;
 // An allowance's end in the words of the dialog and the emails (review FX34 W4, N504): "until the end of 28
 // November 2026" - the last day of it, by its entry's organisation's time zone, which the list says (review FX66,
 // N507: UTC when it names none, or one this browser does not know).
