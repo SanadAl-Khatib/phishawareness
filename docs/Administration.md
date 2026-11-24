@@ -312,7 +312,9 @@ IPinfo Lite".
 - *Its credit line:* IPinfo's data is under CC BY-SA 4.0 and must be credited
   wherever an answer is shown - "IP address data is powered by IPinfo", linked
   to `https://ipinfo.io`. The setting page, both review lists and the
-  console's Security panel show it.
+  console's Security panel show it; an email that names one of its answers
+  carries it as plain text ("Credit: ..." after the "From") - emails carry no
+  links.
 - *Before turning it on,* check your own data-protection duties: these
   addresses are personal data, processed in the United States. *To stop it:*
   untick it (one organisation), or unset `COUNTRY_LOOKUP` / its key (the whole

@@ -53,7 +53,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts import devices, sessions, trusted_countries
 from app.countries import country_of, name_of
-from app.countries.lookup import NO_COUNTRY
+from app.countries.lookup import CREDIT, NO_COUNTRY
 from app.countries.standing import Standing
 from app.db import base
 from app.db import models as m
@@ -437,7 +437,7 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
     row = _event(db, user.id, app, kind, session_id=session_id, family=family, network=network, now=now,
                  detail=detail, mailed=mail, listed=True)
     facts = [("Signing in to" if stopped and not running else "Signed in to", _APP_WORDS[app]),
-             ("From", from_words(where.files, where.second)),
+             *from_facts(where.files, where.second),
              ("Trusted countries", trusted_words(tuple(outside.trusted))),
              ("Browser", family or "unknown"), ("Network", network or "unknown")]
     headline, admin_headline = _OUTSIDE_WORDS[(running, stopped)]
@@ -508,12 +508,25 @@ def where_from(row: m.SignInEvent) -> dict | None:
     return None if files is None else {"files": _place(files), "lookup": None, "outside": []}
 
 
+def _second_said(files: str, second: str | None) -> bool:
+    """Is the lookup service's answer said besides the files' (N205): it gave one, and it differs."""
+    return second is not None and second != NO_COUNTRY and second != files
+
+
 def from_words(files: str, second: str | None) -> str:
     """Where a network is, in words: both answers when they differ (N205) -
     a sign-in's here, an employee's as the portal reports it (N12, N341)."""
-    if second is None or second == NO_COUNTRY or second == files:
+    if not _second_said(files, second):
         return name_of(files)
     return f"registered in {name_of(files)}; the lookup service places it in {name_of(second)}"
+
+
+def from_facts(files: str, second: str | None) -> list[tuple[str, str]]:
+    """An email's "From" - and, when it names the lookup service's answer,
+    IPinfo's credit on the line after it (FX35): its data is under CC BY-SA
+    4.0; the screens link the credit, an email carries no link - plain text."""
+    credit = [("Credit", CREDIT)] if _second_said(files, second) else []
+    return [("From", from_words(files, second)), *credit]
 
 
 TRUSTED_WORDS_MAX = 190      # an email's fact holds 200 characters (templates._lines)

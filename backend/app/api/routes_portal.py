@@ -377,7 +377,7 @@ def portal_security_alert(tenant_id: str, body: SecurityAlertIn, db: Session = D
     facts = [("Employee", email), ("Organisation", tenant.name)]
     if body.kind in COUNTRY_KINDS:                       # and what is trusted
         trusted = trusted_countries.stored(db, tenant_id).countries
-        facts += [("From", sign_in_watch.from_words(body.country, body.second)),
+        facts += [*sign_in_watch.from_facts(body.country, body.second),             # IPinfo's credit (FX35)
                   *([("Trusted countries", sign_in_watch.trusted_words(trusted))] if trusted else [])]
     facts += [("Browser", body.browser or "unknown"), ("Network", body.network or "unknown"),
               ("When", f"{at:%Y-%m-%d %H:%M} UTC")]

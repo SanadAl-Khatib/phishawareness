@@ -72,7 +72,7 @@ from app import models as m
 from app import sessions
 from app.accounts import devices, trusted_countries
 from app.countries import country_of, name_of
-from app.countries.lookup import NO_COUNTRY
+from app.countries.lookup import CREDIT, NO_COUNTRY
 from app.countries.standing import Standing
 from app.db import SessionLocal
 from app.mail import mailer, templates
@@ -456,7 +456,7 @@ def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family:
                  detail=detail, mailed=mail, listed=True, admins=admins)
     if not mail:
         return folded
-    facts = [("From", from_words(where.files, where.second)),
+    facts = [*from_facts(where.files, where.second),
              ("Trusted countries", trusted_words(tuple(outside.trusted))), *_where(family, network)]
     lines, told = ([], (row.id,)) if fold is None else (fold.lines, (row.id, fold.row.id))
     if_you = templates.IF_YOU if not stopped else RUNNING_BLOCKED_IF_YOU if running else BLOCKED_IF_YOU
@@ -484,11 +484,24 @@ def where_from(row: m.PortalSignInEvent) -> dict | None:
     return None if files is None else {"files": _place(files), "lookup": None, "outside": []}
 
 
+def _second_said(files: str, second: str | None) -> bool:
+    """Is the lookup service's answer said besides the files' (N205): it gave one, and it differs."""
+    return second is not None and second != NO_COUNTRY and second != files
+
+
 def from_words(files: str, second: str | None) -> str:
     """Where a network is, in words: both answers when they differ (N205)."""
-    if second is None or second == NO_COUNTRY or second == files:
+    if not _second_said(files, second):
         return name_of(files)
     return f"registered in {name_of(files)}; the lookup service places it in {name_of(second)}"
+
+
+def from_facts(files: str, second: str | None) -> list[tuple[str, str]]:
+    """An email's "From" - and, when it names the lookup service's answer,
+    IPinfo's credit on the line after it (FX35): its data is under CC BY-SA
+    4.0; the screens link the credit, an email carries no link - plain text."""
+    credit = [("Credit", CREDIT)] if _second_said(files, second) else []
+    return [("From", from_words(files, second)), *credit]
 
 
 TRUSTED_WORDS_MAX = 190      # an email's fact holds 200 characters (templates._value)

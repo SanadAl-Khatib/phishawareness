@@ -491,7 +491,8 @@ other failure does.
   after the registry files let it through - in words of its own (as the
   employee's Security page). Each entry shows where its network was ("Where: ...", the
   lookup service's answer when it differs, with IPinfo's credit line "IP
-  address data is powered by IPinfo" linked to https://ipinfo.io) and its
+  address data is powered by IPinfo" linked to https://ipinfo.io - in an
+  email that names the service's answer, as plain text after the "From") and its
   active allowances ("Allowed from ... until the end of <the organisation's
   day> - by <who>."), each with **Remove** (it asks first; `POST
   .../review/allowances/{id}/remove`; the employee is told); the **Allowed**

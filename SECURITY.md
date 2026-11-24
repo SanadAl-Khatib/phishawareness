@@ -378,7 +378,8 @@ endpoints actively reject credential-shaped fields.
   its credit line - "IP address data is powered by IPinfo", linked to
   `https://ipinfo.io` - is shown wherever one of its answers is (the setting
   page, both review lists, the console's Security panel), and in these
-  documents. *Allow
+  documents; an email that names one of its answers carries the line as plain
+  text, on its own after the "From" - emails carry no links (FX35). *Allow
   until:* on a sign-in Block stopped, another administrator (never the person
   themself) may let that person in from outside until the end of a day at most
   30 days on (the organisation's days): from the countries that were outside
