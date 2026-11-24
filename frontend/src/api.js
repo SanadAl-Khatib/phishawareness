@@ -602,9 +602,13 @@ export async function replaceCancel() {
 // here asks for a code of its own (N11): it only takes access away. On a
 // network the sign-in has not used it is paused like every request (Gate 2 A2).
 const SECURITY_LISTS = ["sessions", "unfinished", "devices", "sign_ins", "events", "wrong_passwords"];
+// Each row of the six lists is an object, and each event's country of the shape the lists draw (`outsideShaped`,
+// below): anything else would throw while the page is drawn - no proper answer, never a blank console (review
+// FX106, N725).
 export async function getSecurity() {
   const body = await req("/api/v1/security");
-  if (!body || !SECURITY_LISTS.every((list) => Array.isArray(body[list]))) throw notProper(200);
+  if (!body || !SECURITY_LISTS.every((list) => Array.isArray(body[list]) && body[list].every(anObject))
+      || !body.events.every((row) => outsideShaped(row.country))) throw notProper(200);
   return body;
 }
 // Another sign-in of the account ends - a running one or one waiting for its
@@ -645,15 +649,22 @@ export async function wasntMe() {
 // Each entry is an object, and its active allowances are none (null, or not there) or a list - each with its
 // `until` a time (the list names its last day by it) and its `countries` none or a list (review FX90 - the
 // re-review's RF2-1, FX47's rule): anything else would throw while the list is drawn, and the console would go
-// blank - it is no proper answer, a failed read. (`aTime`, `anObject`: the setting's checks, below.)
+// blank - it is no proper answer, a failed read. Its account is text - it is drawn as it is (review FX106, N725).
+// (`aTime`, `anObject`: the setting's checks, below.)
 const noneOr = (v, shaped) => v === undefined || v === null || shaped(v);
 const allowancesShaped = (list) => noneOr(list, (l) => Array.isArray(l)
   && l.every((a) => aTime(a?.until) && noneOr(a.countries, Array.isArray)));
+// An event's country as the lists draw it (review FX106, N725): its `outside` none (null, or not there) or a list
+// of countries, each an object whose code is text - the lists map it, measure it and read each member, and "Allow
+// until" draws each code in its picker. (No country, or no `files` / `lookup`: drawn as nothing - they never throw.)
+const outsideShaped = (country) => noneOr(country?.outside, (list) => Array.isArray(list)
+  && list.every((p) => anObject(p) && typeof p.code === "string"));
 export async function getReview(state = "open") {
   const body = await req(`/api/v1/review?state=${state}`);
   // each entry's organisation's time zone (N507, FX66): a name, or none (null - UTC's days); not there: none
   const zoned = (e) => e?.time_zone === undefined || e.time_zone === null || typeof e.time_zone === "string";
-  const shaped = (e) => anObject(e) && zoned(e) && allowancesShaped(e.allowances);
+  const shaped = (e) => anObject(e) && typeof e.account === "string" && zoned(e) && outsideShaped(e.country)
+    && allowancesShaped(e.allowances);
   if (!Array.isArray(body?.entries) || !body.entries.every(shaped)) throw notProper(200);
   return body.entries;
 }
