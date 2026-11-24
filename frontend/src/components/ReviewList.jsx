@@ -4,6 +4,7 @@ import { focusIsStill, useLatest } from "../hooks.js";
 import {
   appOf, browserOf, countryName, countryNames, lookupSaid, networkOf, outsideOf, timesOf, whereOf,
 } from "../signIns.js";
+import { lastDayOf } from "../orgDays.js";
 import { localDateTime } from "../time.js";
 import AllowUntil from "./AllowUntil.jsx";
 import IpinfoCredit from "./IpinfoCredit.jsx";
@@ -57,23 +58,10 @@ const REMOVED = "Removed. From the next sign-in or request it lets nothing throu
 const at = localDateTime;
 const what = (e) => `${ABOUT[e.kind] || ABOUT_ELSE}${timesOf(e)}`;
 // An allowance's end in the words of the dialog and the emails (review FX34 W4, N504): "until the end of 28
-// November 2026" - the organisation's last day. Its `until` is the next midnight in the organisation's time
-// zone (N330), which this list is not told; but the offsets a time zone can have (UTC-12 to UTC+14) put that
-// moment on a midnight only once - except near the date line (UTC+12 to +14 against UTC-10 to -12), where two
-// days fit: then, and for a moment that is on no whole minute, the moment is said in the viewer's time.
-const WEST_MOST = -12 * 60;                       // minutes east of UTC
-const EAST_MOST = 14 * 60;
-const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-function untilOf(until) {
-  const end = new Date(until);
-  const east = (1440 - (end.getUTCHours() * 60 + end.getUTCMinutes())) % 1440;     // puts it on a midnight
-  const offsets = end.getUTCSeconds() || end.getUTCMilliseconds() ? []
-    : [east, east - 1440].filter((o) => o >= WEST_MOST && o <= EAST_MOST);
-  if (offsets.length !== 1) return `until ${at(until)}`;
-  return `until the end of ${DAY.format(new Date(end.getTime() + (offsets[0] - 1440) * 60000))}`;
-}
-const allowedOf = (a) => `Allowed from ${a.scope === "any" ? "any country" : countryNames((a.countries || [])
-  .map(countryName))} ${untilOf(a.until)} - by ${a.granted_by}.`;
+// November 2026" - the last day of it, by its entry's organisation's time zone, which the list says (review FX66,
+// N507: UTC when it names none, or one this browser does not know).
+const allowedOf = (a, zone) => `Allowed from ${a.scope === "any" ? "any country" : countryNames((a.countries || [])
+  .map(countryName))} until the end of ${lastDayOf(a.until, zone)} - by ${a.granted_by}.`;
 
 export default function ReviewList({ role }) {
   const superAdmin = role === "super_admin";
@@ -197,7 +185,7 @@ export default function ReviewList({ role }) {
                       <ul className="allowances" role="list">
                         {e.allowances.map((a) => (
                           <li key={a.id}>
-                            <span id={`allowance-${a.id}`}>{allowedOf(a)}</span>{" "}
+                            <span id={`allowance-${a.id}`}>{allowedOf(a, e.time_zone)}</span>{" "}
                             <button type="button" className="btn btn-xs" aria-describedby={`allowance-${a.id}`}
                                     onClick={() => ask(() => setRemoving({ entry: e, allowance: a }))}>
                               Remove
@@ -229,7 +217,7 @@ export default function ReviewList({ role }) {
       )}
       {removing && (
         <RemoveAllowance key={removing.allowance.id} allowance={removing.allowance} account={removing.entry.account}
-                         said={allowedOf(removing.allowance)}
+                         said={allowedOf(removing.allowance, removing.entry.time_zone)}
                          onDone={() => after(true, REMOVED)} onGone={(sentence) => after(false, sentence)}
                          onCancel={() => setRemoving(null)} />
       )}

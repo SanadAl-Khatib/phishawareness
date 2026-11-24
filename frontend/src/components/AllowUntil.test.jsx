@@ -50,12 +50,9 @@ const NO_ALLOWANCE = "No such allowance is active for an account you review.";
 const TITLE = "Allow sign-ins from outside the trusted countries?";
 const CODE_FIELD = "Your code from your authenticator app";
 
-// the date `n` days from today, as a date field holds it (the viewer's own days)
-function day(n) {
-  const d = new Date();
-  d.setDate(d.getDate() + n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
+// the date `n` days from today, as a date field holds it - by the organisation's days: these entries name no time
+// zone, so UTC's (review FX66, N507 - not the viewer's)
+const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 
 function list(routes = {}) {
   signIn({ email: "admin@example.test", role: "org_admin" });

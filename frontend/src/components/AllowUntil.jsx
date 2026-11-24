@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { NOT_RESENT, allowUntil } from "../api.js";
 import { focusIsStill } from "../hooks.js";
+import { daysOn, orgDay } from "../orgDays.js";
 import { countryNames } from "../signIns.js";
 import { refusalText } from "../twoStep.js";
 import CountryPicker from "./CountryPicker.jsx";
@@ -11,8 +12,8 @@ import Dialog from "./Dialog.jsx";
 // date - from the countries that were outside then ("these", preselected: one
 // step), chosen ones (1 to 30, the stopped ones ticked already), or all
 // countries - which is Block switched off for them, so it needs YOUR code. The
-// date: 7 days on unless changed, at most 30 - by the organisation's own days
-// (the server checks; the field goes by the viewer's). The entry is marked
+// date: 7 days on unless changed, at most 30 - by the organisation's own days,
+// its time zone the entry's (review FX66, N507; the server checks too). The entry is marked
 // reviewed with it (a review given stays), with the note. `entry`: the list's
 // row; `summary`: the entry in words; `onDone()`; `onGone(sentence)` - not
 // there any more (404); `onCancel()`. Any other refusal is said here, the
@@ -30,18 +31,13 @@ const MOST_DAYS = 30;
 const UNKNOWN = "unknown";             // an unknown country cannot be chosen (N212): "these" covers it
 const CHOOSE_ONE = "Choose at least one country.";
 
-// the date `n` days from today, as a date field holds it (the viewer's own days)
-function day(n) {
-  const d = new Date();
-  d.setDate(d.getDate() + n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 export default function AllowUntil({ entry, summary, onDone, onGone, onCancel }) {
   const outside = entry.country?.outside || [];
   const [scope, setScope] = useState("these");
   const [chosen, setChosen] = useState(() => outside.map((p) => p.code).filter((code) => code !== UNKNOWN));
-  const [until, setUntil] = useState(() => day(DAYS));
+  // the organisation's today, when the dialog opens (FX66): the viewer's days count for nothing
+  const [today] = useState(() => orgDay(Date.now(), entry.time_zone));
+  const [until, setUntil] = useState(() => daysOn(today, DAYS));
   const [note, setNote] = useState("");
   const [code, setCode] = useState("");
   const [codeWrong, setCodeWrong] = useState(false);       // the last code sent was wrong: the field is marked
@@ -124,8 +120,8 @@ export default function AllowUntil({ entry, summary, onDone, onGone, onCancel })
         )}
         <div className="field">
           <label htmlFor="allow-until-date">Until the end of</label>
-          <input id="allow-until-date" type="date" className="input" value={until} min={day(0)}
-                 max={day(MOST_DAYS)} onChange={(e) => setUntil(e.target.value)}
+          <input id="allow-until-date" type="date" className="input" value={until} min={today}
+                 max={daysOn(today, MOST_DAYS)} onChange={(e) => setUntil(e.target.value)}
                  aria-describedby="allow-until-date-hint" />
           <div id="allow-until-date-hint" className="field-hint">
             At most 30 days from today, by your organisation&apos;s own days.

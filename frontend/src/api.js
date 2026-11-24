@@ -644,7 +644,9 @@ export async function wasntMe() {
 // (anyone else: a 403). `state`: "open" (what waits) or "reviewed".
 export async function getReview(state = "open") {
   const body = await req(`/api/v1/review?state=${state}`);
-  if (!Array.isArray(body?.entries)) throw notProper(200);
+  // each entry's organisation's time zone (N507, FX66): a name, or none (null - UTC's days); not there: none
+  const zoned = (e) => e?.time_zone === undefined || e.time_zone === null || typeof e.time_zone === "string";
+  if (!Array.isArray(body?.entries) || !body.entries.every(zoned)) throw notProper(200);
   return body.entries;
 }
 // An entry is reviewed, with what the administrator found if they wrote it
