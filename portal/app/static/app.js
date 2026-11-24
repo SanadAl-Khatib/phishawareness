@@ -3073,7 +3073,8 @@ const Adm = (() => {
                                           api('/api/portal/admin/activity/review?state='+rvState)]); }
     catch(e){
       if(e.handled || asked!==actAsked) return false;   // signed out (or another account): that screen says so
-      return activityFailed(e.message, lead);
+      // no answer: the page's own words, not the browser's ("Failed to fetch" - FX86)
+      return activityFailed(e.status ? e.message : 'The portal did not answer.', lead);
     }
     if(asked!==actAsked) return false;
     // both lists lists, every row drawn - or "could not be loaded" (FX29): an
