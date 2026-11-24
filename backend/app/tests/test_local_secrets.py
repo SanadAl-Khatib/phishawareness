@@ -653,22 +653,31 @@ def test_an_old_key_list_holding_the_development_key_spelt_otherwise_is_finished
 
 
 def test_a_reencryption_that_hangs_is_stopped_and_can_be_finished_later(install, monkeypatch, capsys):
-    """A database another program holds exclusively makes SQLite's backup wait
-    for ever, and the output is captured - the launcher window would just sit
-    there (review PY-L1). The run gives up after ROTATE_TIMEOUT_S: the app
-    keeps working (the old key stays listed) and the next run finishes it."""
+    """A database another program holds makes the rotation wait, and the output
+    is captured - the launcher window would just sit there (review PY-L1). A
+    file with a rollback journal (the portal's) keeps SQLite's backup waiting
+    for ever; this one is in WAL, so the copy is made and the re-encryption
+    waits for the write lock. The run gives up after ROTATE_TIMEOUT_S: the app
+    keeps working (the old key stays listed) and the next run finishes it.
+    The test's 3 s limit holds only while the database is held (FX118): a
+    rotation child needs one to two seconds just to start (Python and its
+    imports) and more than three on a busy machine - the run that must finish
+    keeps the script's own limit."""
     import contextlib
     import sqlite3 as driver
     _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp"))).dispose()
     path = Path(os.environ["DATABASE_URL"].removeprefix("sqlite:///"))
-    monkeypatch.setattr(gen, "ROTATE_TIMEOUT_S", 3)
-    with contextlib.closing(driver.connect(path, isolation_level=None)) as holder:
+    own_limit = gen.ROTATE_TIMEOUT_S
+    holding = contextlib.closing(driver.connect(path, isolation_level=None))
+    with monkeypatch.context() as held, holding as holder:
+        held.setattr(gen, "ROTATE_TIMEOUT_S", 3)
         holder.execute("BEGIN EXCLUSIVE")
         assert gen.main([]) == 1
         holder.execute("ROLLBACK")
     said = capsys.readouterr().out
-    assert "did not finish" in said
+    assert "backend: moving the stored secrets did not finish within 3 s" in said
     assert _env(install.backend.env_file)["ENCRYPTION_OLD_KEYS"] == BACKEND_DEV
+    assert gen.ROTATE_TIMEOUT_S == own_limit                     # the run that must finish
     assert gen.main([]) == 0                                     # nothing holds it now
     assert "ENCRYPTION_OLD_KEYS" not in _env(install.backend.env_file)
 
