@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "../App.jsx";
 import { CODE, LOGIN, deferred, fakeServer, signIn } from "../test/server.js";
+import { localTime } from "../time.js";
 
 // "Still there?" (Phase 6a-1, WCAG 2.2.1): while signed in the console asks
 // the server every minute how long the session lasts (asking is not
@@ -14,6 +15,10 @@ const T0 = Date.parse("2026-10-09T09:00:00Z");
 const GET = "GET /api/v1/auth/session";
 const KEEP = "POST /api/v1/auth/session/keepalive";
 const iso = (ms) => new Date(ms).toISOString();
+// the time at `ms` as the page writes it (time.js localTime: the viewer's language - TZ is UTC here), for a pattern:
+// a narrow space before AM / PM is read as any space (review FX96 - "0?5:00\sPM|17:00" held only where times are
+// written so: not under en-GB's "5:00", en-AU's "5:00 pm", en-CA's "5:00 p.m.", fi-FI's "17.00")
+const timeAt = (ms) => localTime(iso(ms)).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
 const never = () => new Promise(() => {});
 const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const at = (ms) => wait(ms - Date.now());              // move the browser's clock to `ms`
@@ -129,7 +134,7 @@ describe("two minutes before the idle end", () => {
     await at(T0 + 28 * MIN);
     const dialog = screen.getByRole("alertdialog", { name: "Still there?" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
-    expect(dialog).toHaveAccessibleDescription(/sign you out at 0?9:30\b/);
+    expect(dialog).toHaveAccessibleDescription(new RegExp(`sign you out at ${timeAt(T0 + 30 * MIN)}\\.`));
     expect(within(dialog).getByRole("button", { name: "Stay signed in" })).toHaveFocus();
     expect(document.querySelector(".shell")).toHaveAttribute("inert");    // nothing behind it reachable
   });
@@ -468,7 +473,7 @@ describe("signed in until", () => {
   test("the header says until when the sign-in lasts, in local time", async () => {
     session();                                         // 8 hours from 09:00 UTC
     await open();
-    expect(until()).toHaveTextContent(/^Signed in until (0?5:00\sPM|17:00)$/);
+    expect(until()).toHaveTextContent(new RegExp(`^Signed in until ${timeAt(T0 + 8 * 60 * MIN)}$`));
   });
 
   test("before the server's first answer it is the sign-in's own; then the server's", async () => {
@@ -477,10 +482,10 @@ describe("signed in until", () => {
     const held = deferred();
     s.held = held;
     await open();
-    expect(until()).toHaveTextContent(/(0?4:00\sPM|16:00)$/);
+    expect(until()).toHaveTextContent(new RegExp(`^Signed in until ${timeAt(T0 + 7 * 60 * MIN)}$`));
     held.resolve();
     await wait(0);
-    expect(until()).toHaveTextContent(/(0?5:00\sPM|17:00)$/);
+    expect(until()).toHaveTextContent(new RegExp(`^Signed in until ${timeAt(T0 + 8 * 60 * MIN)}$`));
   });
 
   test("in the last 15 minutes: the minutes left (never more than there are), and one polite announcement", async () => {
@@ -495,7 +500,8 @@ describe("signed in until", () => {
     await at(T0 + 5 * MIN);
     // 15.5 minutes left - shown until the next answer, a minute on: never more than there are then
     expect(until()).toHaveTextContent(/\(14 min left\)$/);
-    expect(said).toHaveTextContent(/^This sign-in ends at (0?9:20\sAM|09:20) - then you need to sign in again\.$/);
+    expect(said).toHaveTextContent(
+      new RegExp(`^This sign-in ends at ${timeAt(T0 + 20 * MIN + 30_000)} - then you need to sign in again\\.$`));
     const first = said.textContent;
     await at(T0 + 6 * MIN - 1000);                       // just before the next answer: 14.5 left
     expect(until()).toHaveTextContent(/\(14 min left\)$/);
@@ -523,7 +529,7 @@ describe("signed in until", () => {
     await open();
     await at(T0 + 28 * MIN);
     expect(screen.getByRole("alertdialog")).toHaveTextContent(
-      /Your sign-in ends at (0?9:40\sAM|09:40) in any case - staying keeps you until then\./);
+      new RegExp(`Your sign-in ends at ${timeAt(T0 + 40 * MIN)} in any case - staying keeps you until then\\.`));
   });
 
   test("with the 8-hour end far away the question does not mention it", async () => {

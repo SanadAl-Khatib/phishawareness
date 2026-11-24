@@ -10,7 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, onTestFinished, test, vi } from "vitest";
 import App from "../App.jsx";
 import { fakeServer, signIn } from "../test/server.js";
-import { localDateTime } from "../time.js";
+import { localDate, localDateTime } from "../time.js";
 
 const PAUSED_SAID = "This sign-in is being used from a network it has not used before. Type the code from your "
   + "authenticator app to go on.";
@@ -40,5 +40,7 @@ test("at 23:50, a 15-minute lock ends tomorrow: the dialog says its date and tim
   await user.click(within(box).getByRole("button", { name: "Go on" }));
   await waitFor(() => expect(within(box).getByRole("alert"))
     .toHaveTextContent(`${LOCKED_SAID} Try again after ${localDateTime(until)}.`));
-  expect(localDateTime(until)).toMatch(/Nov 24, 2026/);           // tomorrow's date, said
+  // tomorrow's date, said - in the viewer's own form of a date (time.js: the default locale; review FX96, RF2-8 (b):
+  // "Nov 24, 2026" held only where dates are written so)
+  expect(localDateTime(until)).toContain(localDate(new Date(2026, 10, 24, 12, 0, 0).toISOString()));
 });

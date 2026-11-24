@@ -10,7 +10,7 @@
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import CountryPicker from "./CountryPicker.jsx";
 import ReviewList from "./ReviewList.jsx";
 import { allowUntil, confirmNetwork, pendingQuestion, setSession } from "../api.js";
@@ -53,6 +53,16 @@ const CODE_FIELD = "Your code from your authenticator app";
 // the date `n` days from today, as a date field holds it - by the organisation's days: these entries name no time
 // zone, so UTC's (review FX66, N507 - not the viewer's)
 const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+// The Date is set to midday UTC and runs on from there, as AllowedUntilDay.test.jsx sets it (review FX96, RF2-8
+// (a)): the dialog takes its today when it opens and `day` reads the clock when an assertion runs - on the real
+// clock, 00:00 UTC (03:00 in Amman) passing between the two made them a day apart. A sentence built before the
+// tests run (a test.each table) is built for that moment too.
+const NOW = new Date("2026-11-18T12:00:00Z");
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => { vi.useRealTimers(); });
 
 function list(routes = {}) {
   signIn({ email: "admin@example.test", role: "org_admin" });
@@ -185,7 +195,7 @@ describe("Allow until", () => {
     ["your own entry (403)", { status: 403, body: { detail: OWN } }, OWN],
     ["the date (422)", { status: 422, body: { detail: BAD_DATE } }, BAD_DATE],
     ["a lock on your codes (429)", { status: 429, body: { detail: LOCKED_SAID, code: "locked", until: LOCK_UNTIL } },
-     `${LOCKED_SAID} Try again after ${checkedAgain(LOCK_UNTIL)}.`],
+     `${LOCKED_SAID} Try again after ${checkedAgain(LOCK_UNTIL, NOW)}.`],
   ])("every refusal is said in the dialog: %s", async (_, refusal, said) => {
     const { user } = list({ [ALLOW("e1")]: refusal });
     const dialog = await openAllow(user);

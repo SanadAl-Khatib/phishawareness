@@ -67,8 +67,12 @@ test("Download saves them as a text file that says whose they are and when they 
   });
   const button = screen.getByRole("button", { name: "Download as a text file" });
   vi.useFakeTimers();
+  let madeOn;
   try {
     fireEvent.click(button);
+    // the day the file was made, read on the clock it was made by (review FX96: read again after the real clock is
+    // back, a midnight between the two reads gave another day)
+    madeOn = localDate(new Date().toISOString());
     expect(clicked).toEqual([{ name: "phishawareness-recovery-codes.txt", href: "blob:recovery-codes",
                                inPage: true }]);
     // the file's address lives on a while: a browser may fetch it after the click (review FX9)
@@ -85,7 +89,7 @@ test("Download saves them as a text file that says whose they are and when they 
   expect(made[0].type).toBe("text/plain");
   expect(await made[0].text()).toBe([
     "PhishAwareness recovery codes for op@example.test",
-    `Made on ${localDate(new Date().toISOString())}. Earlier codes of this account no longer work.`,
+    `Made on ${madeOn}. Earlier codes of this account no longer work.`,
     "",
     ...CODES,
     "",

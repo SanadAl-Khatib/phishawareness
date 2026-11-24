@@ -103,8 +103,13 @@ describe("signed in somewhere else", () => {
     expect(await screen.findByRole("heading", { name: "Signed in somewhere else" })).toBeInTheDocument();
     const status = screen.getByRole("status");
     await waitFor(() => expect(status).toHaveTextContent("This account signed in again at"));
-    expect(status).toHaveTextContent(/\b0?6:05\b/);                 // 21:05 UTC is 06:05 in Tokyo
-    expect(status).not.toHaveTextContent(/21:05/);
+    // 21:05 UTC is 06:05 on the 9th in Tokyo - as the viewer's language writes it (review FX96: "6:05" held only
+    // where times are written so); a narrow space before AM / PM is read as any space
+    const inZone = (timeZone) => new RegExp(new Intl.DateTimeFormat(undefined, { dateStyle: "medium",
+      timeStyle: "short", timeZone }).format(new Date(WHERE.at)).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replace(/\s+/g, "\\s+"));
+    expect(status).toHaveTextContent(inZone("Asia/Tokyo"));
+    expect(status).not.toHaveTextContent(inZone("UTC"));
     expect(status).toHaveTextContent("from Firefox on Windows (network 203.0.113.0/24), so it was signed out here.");
     expect(status).toHaveTextContent("If that wasn't you, reset your password.");
   });

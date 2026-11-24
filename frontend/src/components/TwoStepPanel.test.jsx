@@ -5,7 +5,7 @@
 import React from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import TwoStepPanel from "./TwoStepPanel.jsx";
 import { checkedAgain } from "../twoStep.js";
 import { localTime } from "../time.js";
@@ -228,6 +228,11 @@ describe("new recovery codes", () => {
   });
 
   test("a locked account is told until when - local time - and the code stays", async () => {
+    // the Date at midday, running on (review FX96): the page and this expectation each ask whether the end is
+    // today - a midnight between the two reads made them two different days
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 10, 23, 12, 0, 0));
+    onTestFinished(() => vi.useRealTimers());
     const until = inMinutes(14);
     const { user, form } = await opened(WHAT, { [RENEW]: {
       status: 429, headers: { "Retry-After": "840" }, body: { detail: LOCKED, code: "locked", until } } });
