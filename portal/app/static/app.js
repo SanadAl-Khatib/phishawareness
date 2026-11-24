@@ -253,7 +253,8 @@ const App = (() => {
     }catch(e){ r=null; }                 // no answer: the question stays
     p.probing=false;
     if(!r || pause!==p || asked!==epoch) return;
-    if(r.ok){ probe.data=data; pauseOver(p); return; }
+    // went through: as any request that did (FX89 - the console's N586)
+    if(r.ok){ probe.data=data; wentThrough(place); pauseOver(p); return; }
     // Block refused this network (Phase 7b, N192): no end - the question stays
     if(r.status===401 && data && data.code===OUTSIDE_COUNTRY){ outsideSaid(outsideText(data.detail), place); return; }
     if(r.status===401 && data && data.code && data.code!=='confirm_again'){
