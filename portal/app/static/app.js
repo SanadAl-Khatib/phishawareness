@@ -3333,6 +3333,12 @@ const Adm = (() => {
       !second ? '' : sicSecond(d, a),
       a.country==='private' ? SIC_PRIVATE : ''];
   }
+  // after PhishAwareness's own 404: until when the portal goes on with its copy, and that its check turns Off then
+  // (FX77, Q2) - while the copy still checks something, and only before that time (the next upkeep run drops it)
+  function sicGoneUntil(d){
+    if(!d.gone_since || !d.gone_until || d.mode==='off' || !(Date.parse(d.gone_until)>Date.now())) return '';
+    return 'The portal goes on with the copy it read last until '+App.when(d.gone_until)+' - then its check turns Off.';
+  }
   // the lookup's line for that address (FX74, RF3 - the console's N588): a remembered answer as it is; with none,
   // "yet" only where the service will be asked (an address with a country, inside the trusted countries or under
   // Block - standing.stand's ask); a private network is never asked - said so; any other never asked: no line
@@ -3360,6 +3366,7 @@ const Adm = (() => {
       on && d.time_zone ? 'Time zone: '+d.time_zone+'.' : '',
       d.read_at ? 'Read from PhishAwareness '+App.when(d.read_at)+'.' : SIC_NEVER,
       d.gone_since ? 'PhishAwareness has no such setting (HTTP 404) since '+App.when(d.gone_since)+'.' : '',
+      sicGoneUntil(d),
       SIC_WHERE,
       // its lookup line by sicLookup's own rule: on, this install's switch on, ticked, a service (FX75, RF4)
       ...sicAddress(d, on && !d.install_off && d.second_source===true && !!(d.lookup || {}).service),

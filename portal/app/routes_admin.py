@@ -67,6 +67,7 @@ from app.security import (
     verify_csrf,
 )
 from app.timeutil import as_utc
+from app.upkeep import SETTING_GONE_AFTER
 
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
 log = logging.getLogger(__name__)
@@ -1230,6 +1231,9 @@ def sign_in_countries_copy(request: Request, admin=Depends(current_org_admin), d
         "second_source": setting.second_source,
         "read_at": _at(row.sign_in_countries_at) if row is not None else None,
         "gone_since": _at(row.sign_in_countries_gone_at) if row is not None else None,
+        # ... and until when the copy stays then: the upkeep turns it Off after SETTING_GONE_AFTER (FX77, Q2)
+        "gone_until": (_at(row.sign_in_countries_gone_at + SETTING_GONE_AFTER)
+                       if row is not None and row.sign_in_countries_gone_at is not None else None),
         "your_address": {"country": where, "name": name_of(where) if where else None, "second": second,
                          "second_name": name_of(second) if second and second != lookup.NO_COUNTRY else None},
         "install_off": not refresh.enabled(),
