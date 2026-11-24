@@ -564,8 +564,8 @@ const App = (() => {
   // Only the server's yes signs this browser out (it says yes with no session
   // too): otherwise the session and its cookie stay, and the next person at
   // this computer would be let in as this one - so the tab stays signed in
-  // and says so (review CR-M1). The session signed out is the one watched: a
-  // link page shows the employee screens while an admin may be signed in.
+  // and says so (review CR-M1). The session signed out is the one watched (a
+  // link page leaves the account it took the tab from - linkTakesOver).
   async function logout(){
     const mode=watch ? watch.mode : state.mode;
     say('Signing out...');
@@ -634,6 +634,18 @@ const App = (() => {
         <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}"]'>Continue as that account</button>
       </div>`;
     focusHeading(); say('This browser is now signed in to another account.','alert');
+  }
+
+  // A link page takes the tab over (#link=... - an activation, a confirmation, a reset; 7b re-review O1,
+  // FX100 - N629): the account the tab showed is left completely, its sign-in kept in the browser - its
+  // watch stops ("Still there?" with it), a question for its code, its dialogs and the outside line go, and
+  // an answer for it still on its way lands nowhere (the epoch moves; Adm's counter too - Emp's moves in
+  // linkPage, FX65): an end heard for it never replaces the link's form. The header names no one - the
+  // link's form is no page of that account (its "Save my password" signs out the employee session here).
+  function linkTakesOver(){
+    stopWatch(); endPause(); closeDialogs();
+    state.empUser=null; state.admin=null;
+    Adm.forget();
   }
 
   // --- "Still there?" (WCAG 2.2.1): two minutes before the idle end --------------
@@ -925,7 +937,7 @@ const App = (() => {
 
   return { UNREADABLE, allLists, state, api, only, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
-           downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, confirmCode, ended,
+           downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,
            outsideOf, CREDIT_HTML, howOf };
 })();
@@ -1326,8 +1338,10 @@ const Emp = (() => {
   }
   async function linkPage(){
     // the link page takes the tab over: an answer for the account its pages showed lands nowhere (FX65 -
-    // FX37's guard; forget() would drop the link's own token and the address the sign-in form gets)
+    // FX37's guard; forget() would drop the link's own token and the address the sign-in form gets) - and
+    // the whole tab with it: that account's watch, its question, its dialogs, its header (FX100, N629)
     pageRun+=1;
+    App.linkTakesOver();
     App.state.mode='employee'; App.setChrome();
     App.say('Checking your link...');    // "Try again" too (re-review A5)
     let info=null, failed=null;
