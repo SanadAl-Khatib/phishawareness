@@ -490,7 +490,8 @@ other failure does.
   PhishAwareness tells at most 20 wider allowances of an
   organisation in 24 hours (past that, nothing is allowed - "These countries
   only" still is); the same one again within the hour is not told twice and
-  is allowed - unless it was removed meanwhile: then it is told again (FX80).
+  is allowed - unless it was removed meanwhile: then it is told again (FX80,
+  FX111 - also when the organisation's time zone changed in between).
   A country entry says how it came - a sign-in's own check, a
   running session used from outside, or the lookup service's answer that came
   after the registry files let it through - in words of its own (as the
@@ -509,9 +510,14 @@ other failure does.
   Block saved and no country data on this portal, the saved setting checks
   nothing here until data arrives. The two new kinds (`outside_country`, `blocked_country`) reach
   the administrators at once through PhishAwareness (N12).
-- **Not yet on the employee's Security page:** the countries of what was
-  noticed - the API does not carry them yet (a Gate 2 point); the two new kinds
-  read there as "Something about your sign-ins was noticed".
+- **On the employee's Security page** the two new kinds read in words of their
+  own - "Signed in from outside the countries your organisation trusts" and
+  "Stopped: a sign-in from outside the countries your organisation trusts", or
+  how it came (the signed-in account used or refused on a network outside
+  them, or the lookup service's answer that came after the registry files let
+  it through) - with where the network was ("Where: ...", the lookup service's
+  answer when it differs, with IPinfo's credit line) and the countries that
+  were outside.
 - **Ops notes:** the portal fetches the registries' file itself (HTTPS to
   `ftp.ripe.net`, `PORTAL_COUNTRY_DOWNLOAD`; without internet `python -m
   app.countries import <file or folder>` - the backend's folder may be shared);

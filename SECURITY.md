@@ -409,7 +409,8 @@ endpoints actively reject credential-shaped fields.
   PhishAwareness (N12's two new kinds), and so does its daily summary. A
   wider allowance given on the portal is told through PhishAwareness first,
   bounded as N12 is: at most 20 an organisation in 24 hours, the same one
-  once an hour, and only from a session the organisation's portal signed in
+  once an hour (unless it was removed meanwhile: then it is told again -
+  FX80, FX111), and only from a session the organisation's portal signed in
   (its forwarding proved at `/verify`) - nothing is kept that was not told.
   *Switches:* `SIGN_IN_COUNTRIES=off` (backend) and `PORTAL_SIGN_IN_COUNTRIES=off`
   (portal) make every organisation Off on that install - the emergency switch
@@ -801,8 +802,8 @@ endpoints actively reject credential-shaped fields.
   (N336) - at most 30 days longer -, also one given at the moment the cleanup
   comes to that entry (FX30: the first to hold the entry goes on; an entry
   the cleanup deleted first is not found, and nothing is allowed). An
-  allowance's end is the organisation's midnight; the review lists show it in
-  the viewer's own time. (14) The daily summary commits its claim on an
+  allowance's end is the organisation's midnight; the review lists say it as
+  the organisation's day. (14) The daily summary commits its claim on an
   organisation's trusted-countries lines before it claims the entries
   (N519). When that run then fails, it puts its claims back - but another
   process whose summary ran in between has skipped that organisation: those
@@ -810,7 +811,10 @@ endpoints actively reject credential-shaped fields.
   minutes later at the earliest). A put-back that fails too (the database
   still busy) is kept and made first by that process's next summary (FX104);
   a process that stops while one is kept leaves the claim, and that
-  organisation's lines come the next day - late, never lost.
+  organisation's lines come the next day - late, never lost. (15) Two
+  administrators who allow each other's stopped sign-ins in the same second
+  (Postgres): one of them is told the server is busy and tries again; nothing
+  is kept from the refused try (N635).
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
