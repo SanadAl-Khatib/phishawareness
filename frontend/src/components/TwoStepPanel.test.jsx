@@ -481,9 +481,15 @@ describe("another authenticator app", () => {
     const region = within(form).getByRole("status");
     await user.click(within(form).getByRole("button", { name: "Copy key" }));
     await waitFor(() => expect(region).toHaveTextContent("Key copied."));
+    // every text the region takes from here on (review FX120, as RecoveryCodes' twin): empty only until the timer
+    // says it again - a look after the click could come too late under load
+    const texts = [];
+    const observer = new MutationObserver(() => texts.push(region.textContent));
+    observer.observe(region, { childList: true, characterData: true, subtree: true });
     await user.click(within(form).getByRole("button", { name: "Copy key" }));
-    await waitFor(() => expect(region).toBeEmptyDOMElement());
     await waitFor(() => expect(region).toHaveTextContent("Key copied."));
+    observer.disconnect();
+    expect(texts).toEqual(["", "Key copied."]);
   });
 
   test("a recovery code that begins the change is counted at once - Cancel or not (review FX7)", async () => {
