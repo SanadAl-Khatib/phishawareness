@@ -1558,7 +1558,8 @@ const Emp = (() => {
       +(ts.loadErr ? `<button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.tsReload">Try again</button>` : '');
   }
   // "Try again" goes when pressed: the focus is handed to the heading first
-  function tsReload(){ $id('ts-title').focus(); return loadLeft(); }
+  // ... and what was said of the failure goes: a read that works leaves none in the alert box (FX87, N602's rule)
+  function tsReload(){ $id('ts-title').focus(); App.say(''); return loadLeft(); }
 
   // A form that asks for one code before something is changed. `any`: a
   // recovery code is taken too (letter keys, nothing offered by the
@@ -1812,7 +1813,8 @@ const Emp = (() => {
     return false;
   }
   // "Try again" goes when pressed: the focus is handed to the heading first
-  function secReload(){ $id('sec-title').focus(); return loadSecurity(); }
+  // ... and what was said of the failure goes: a read that works leaves none in the alert box (FX87, N602's rule)
+  function secReload(){ $id('sec-title').focus(); App.say(''); return loadSecurity(); }
   // `foot`: under the list (the credit line - N410)
   const secSection=(id, title, rows, empty, hint, item, foot='')=>`<section aria-labelledby="sec-h-${id}">
       <h4 id="sec-h-${id}">${title}</h4>${hint ? `<p class="small muted">${hint}</p>` : ''}
