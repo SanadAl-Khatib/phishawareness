@@ -197,7 +197,8 @@ async function bodyOf(res) {
 
 // Refusal bodies (backend schemas.py): {"detail": "<sentence>"} (ErrorOut);
 // {"detail": {"password": [...]}} (PasswordProblems); FastAPI's own 422 is a
-// list of {loc, msg} - it never echoes what was sent.
+// list of {loc, msg} - it never echoes what was sent. A sentence of only
+// white space is no words (review FX108): the not-proper sentence, as for "".
 function toError(res, body) {
   const detail = body?.detail ?? null;
   const header = (res.headers.get("Retry-After") || "").trim();     // seconds; a date is ignored
@@ -205,7 +206,7 @@ function toError(res, body) {
   const extra = { retryAfter, code: textOrNull(body?.code), until: textOrNull(body?.until),
                   triesLeft: Number.isInteger(body?.tries_left) ? body.tries_left : null,
                   secondName: textOrNull(body?.second_name) };
-  if (typeof detail === "string" && detail) return new ApiError(res.status, detail, extra);
+  if (typeof detail === "string" && detail.trim()) return new ApiError(res.status, detail, extra);
   if (detail && Array.isArray(detail.password)) {
     return new ApiError(res.status, "This password cannot be used.",
                         { ...extra, problems: detail.password.map(String) });
