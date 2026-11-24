@@ -248,7 +248,9 @@ registry files, or, with the lookup ticked, by IPinfo Lite (that refusal says
 which country IPinfo places you in, and the page names that country). It shows
 "Your address now" (the country this server places you in - check it before
 choosing Block), the country data's date (red when there is none), the
-lookup service's last answer and yesterday's misses, and - when the
+lookup service's last answer and yesterday's misses (while this server's
+switch is off: only that the service is set up, and its last answer - no
+sign-in asks it then), and - when the
 organisation has a portal token - when the portal last read the setting, or
 that it has not read it since the last change (the portal reads it every 5
 minutes; if it does not, its own log says why). The super administrator is

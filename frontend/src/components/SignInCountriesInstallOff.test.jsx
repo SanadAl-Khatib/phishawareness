@@ -4,9 +4,10 @@
 // lookup service has no answer for it yet." promised an answer the checks will not ask for; a remembered answer
 // ("places it in ...", "names no country for it") is not said either, nor that a private network is never asked -
 // and IPinfo's credit, which goes with an answer shown, goes with it. The switched-off banner says why. With the
-// switch on, every line is as before; the lookup service's own state (its last answer, yesterday's misses) and
-// its credit stay, as the portal card names its service. Driven through Manage -> Settings with the page's own
-// fixtures; only fetch is replaced.
+// switch on, every line is as before; the lookup service's own line - that it is set up (review FX109: no
+// yesterday's count while the switch is off - SignInCountriesSwitchOffState.test.jsx) - and its credit stay, as the
+// portal card names its service. Driven through Manage -> Settings with the page's own fixtures; only fetch is
+// replaced.
 import { within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { ALERT_JO, CREDIT, FR, LOOKUP, PAGE, page, paragraph, section } from "../test/signInCountries.jsx";
@@ -70,10 +71,9 @@ describe("IPinfo's credit goes with an answer shown", () => {
     expect(line).toBe("Your address now: Jordan (JO). The lookup service places it in Germany (DE).");
     expect(paragraph(sec, CREDIT)).not.toBeNull();
   });
-  test("the switch off with a service: the service's own state and its credit stay", async () => {
+  test("the switch off with a service: the service's own line and its credit stay", async () => {
     const { sec } = await shown({ ...ticked({}), install_off: true });
-    expect(paragraph(sec, "The lookup service (IPinfo Lite): It has not answered yet. Yesterday (UTC) it could be "
-                          + "asked every time.")).not.toBeNull();
+    expect(paragraph(sec, "The lookup service (IPinfo Lite) is set up on this server.")).not.toBeNull();     // FX109
     expect(paragraph(sec, CREDIT)).not.toBeNull();
   });
 });

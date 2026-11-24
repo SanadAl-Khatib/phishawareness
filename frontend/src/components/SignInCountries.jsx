@@ -117,8 +117,12 @@ function secondLine(c) {
   return a.country && c.lookup.service && (inside || c.mode === "block")
     ? "The lookup service has no answer for it yet." : null;
 }
-function lookupLines(lk) {
+// With this server's switch off (`off`) only that the service is set up, and when it last answered: no sign-in or
+// running session asks it then, so neither "not answered yet" nor yesterday's count would be true (review FX109 -
+// N627 completed, N728).
+function lookupLines(lk, off) {
   const last = lk.last_answer ? `Its last answer came ${localDateTime(lk.last_answer)}.` : "It has not answered yet.";
+  if (off) return `The lookup service (${lk.provider}) is set up on this server.${lk.last_answer ? ` ${last}` : ""}`;
   const n = lk.not_asked_yesterday;
   const missed = n ? `Yesterday (UTC) it could not be asked ${n} ${n === 1 ? "time" : "times"} - those sign-ins `
     + "were checked with the registry files only." : "Yesterday (UTC) it could be asked every time.";
@@ -256,7 +260,7 @@ export default function SignInCountries({ tenantId }) {
             {lookupLine && <> {lookupLine}</>}
           </p>
           {address.country === "private" && <p className="field-hint">{PRIVATE_HINT}</p>}
-          {lk.service && <p>{lookupLines(lk)}</p>}
+          {lk.service && <p>{lookupLines(lk, cfg.install_off)}</p>}
           {credit && <IpinfoCredit credit={lk.credit} url={lk.credit_url} />}
           {cfg.updated_by && <p className="dim">Last changed by {cfg.updated_by}, {localDateTime(cfg.updated_at)}.</p>}
           {portal && <p>{portal}</p>}
