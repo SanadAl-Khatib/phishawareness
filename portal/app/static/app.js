@@ -2819,6 +2819,9 @@ const Adm = (() => {
   const BAD_DATE="Pick a date from today to 30 days from now, by your organisation's own days.";
   const CHOOSE_ONE='Choose at least one country.';
   const ALLOWED_SAID='Allowed. While it lasts, the entry is on the Allowed list - with Remove.';
+  // a yes this page cannot read (7b re-review FX98 / FX99, N624 - the console's ALLOW_UNREAD, N621)
+  const ALLOW_UNREAD="The server's answer could not be read, so this page cannot tell whether the allowance was "
+    +'given. Look at the Allowed list to see it.';
   const ALLOW_WAIT='Wait a moment - it is being allowed.';
   const BY_NAME=Object.keys(COUNTRY_NAMES).sort((a,b)=>COUNTRY_NAMES[a].localeCompare(COUNTRY_NAMES[b]));
   let allowing=null, allowBusy=false, allowFrom=null, picked=[], listed=[];
@@ -2976,10 +2979,10 @@ const Adm = (() => {
     const from=document.activeElement;
     allowBusy=true;
     App.say('Allowing...');                // the dialog's own status line
-    let gone=null;
+    let gone=null, answer=null;
     // all countries: a step-up's code - never sent again after the code to go on (N125)
-    try{ await api('/api/portal/admin/activity/review/'+encodeURIComponent(e.id)+'/allow',
-                   {method:'POST', body, oneTimeCode: scope==='any'}); }
+    try{ answer=await api('/api/portal/admin/activity/review/'+encodeURIComponent(e.id)+'/allow',
+                          {method:'POST', body, oneTimeCode: scope==='any'}); }
     catch(x){
       allowBusy=false;
       if(allowing!==e || x.handled) return;   // signed out meanwhile: that screen
@@ -3014,7 +3017,11 @@ const Adm = (() => {
     const d=$id('allow-dlg');
     if(d && d.open) d.close();
     allowing=null;
-    await listAgain(gone || ALLOWED_SAID, gone!==null);
+    // a 2xx this page cannot read - no JSON (a proxy's own page), or not the answer's shape: the allowance
+    // may have been given (FX98 / FX99, N624). As after a success the dialog goes - one more Allow could give
+    // a second one - and the lists are read again; the page says, as an alert, that it cannot tell
+    const unread = gone===null && !(answer && answer.status==='allowed');
+    await listAgain(unread ? ALLOW_UNREAD : gone || ALLOWED_SAID, unread || gone!==null);
   }
 
   // --- Remove an active allowance, asked first (Phase 7b, N191, N214 - the console's N394; as Forget
