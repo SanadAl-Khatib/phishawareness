@@ -480,7 +480,10 @@ other failure does.
   /api/portal/admin/activity/review/{id}/allow`). Nobody allows their own
   sign-in. An allowance wider than the entry is told to the organisation's
   other administrators through PhishAwareness FIRST - when it cannot be told,
-  nothing is allowed. PhishAwareness tells at most 20 wider allowances of an
+  nothing is allowed, and the page says why: PhishAwareness did not answer,
+  could not email them, or refused (then check the PhishAwareness connection
+  under Settings and sign in again).
+  PhishAwareness tells at most 20 wider allowances of an
   organisation in 24 hours (past that, nothing is allowed - "These countries
   only" still is); the same one again within the hour is not told twice and
   is allowed. A country entry says how it came - a sign-in's own check, a

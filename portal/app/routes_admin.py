@@ -668,6 +668,11 @@ OWN_ENTRY = "Nobody approves their own sign-in - another administrator must."
 BAD_DATE = "Pick a date from today to 30 days from now, by your organisation's own days."
 ALLOWED = "You may sign in from outside the countries your organisation trusts"
 WITHDRAWN = "Your permission to sign in from outside the countries your organisation trusts was withdrawn"
+# an administrator's act, not the employee's own (FX34, W3): no "If this was you" - the backend's words
+ALLOWED_CLOSING = ("An administrator gave you this permission: there is nothing to do. If you did not ask "
+                   "for it, tell an administrator of your organisation - they can remove it.")
+WITHDRAWN_CLOSING = ("An administrator withdrew it: there is nothing to do. If you still need to sign in "
+                     "from there, ask an administrator of your organisation.")
 NO_ALLOWANCE = "No such allowance is active."
 # wider than the entry: PhishAwareness tells the other administrators FIRST (N374) - not told, nothing is
 # kept; with "all countries" PhishAwareness may have used the code already (the reset's rule, FX4)
@@ -675,6 +680,19 @@ ALLOW_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was allowed - it
                      "administrators of a wider choice. Try again in a moment.")
 ALLOW_UNAVAILABLE_CODE = ("PhishAwareness did not answer, so nothing was allowed. Try again in a moment with "
                           "a new code - the one you typed may have been used.")
+# ... it answered, and said why it could not tell them (FX34): none could be emailed (its 503 `not_sent`), or
+# it refused (its 403, 404 or 422). With "All countries" its step-up came first: the code has been used.
+ALLOW_NOT_SENT = ("PhishAwareness could not email your other administrators just now, so nothing was "
+                  "allowed - they must hear of a wider choice. Try again later.")
+ALLOW_NOT_SENT_CODE = ("PhishAwareness could not email your other administrators just now, so nothing was "
+                       "allowed. Try again later with a new code - the one you typed has been used.")
+ALLOW_REFUSED = ("PhishAwareness refused to tell your other administrators of this wider choice, so nothing "
+                 "was allowed. Check the PhishAwareness connection under Settings, then sign in again. You "
+                 "can still allow \"These countries only\".")
+ALLOW_REFUSED_CODE = ("PhishAwareness refused to tell your other administrators of this wider choice, so "
+                      "nothing was allowed - the code you typed has been used. Check the PhishAwareness "
+                      "connection under Settings, then sign in again. You can still allow \"These countries "
+                      "only\".")
 ALLOW_DAY_FULL = ("Nothing was allowed: in the last 24 hours your other administrators were told of as many "
                   "wider allowances as PhishAwareness tells in a day. You can still allow \"These countries "
                   "only\", or try again later.")
@@ -727,7 +745,7 @@ def _day(day: date) -> str:
 
 
 def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str, codes, until: date,
-                stopped_from: list[str], unavailable: str, day_full: str = ALLOW_DAY_FULL) -> None:
+                stopped_from: list[str], with_code: bool) -> None:
     """N213 through PhishAwareness (N374): an allowance wider than its entry
     is told to the organisation's other administrators - PhishAwareness
     knows them, the portal does not (N83) - with this admin's own session,
@@ -735,7 +753,10 @@ def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str,
     kept here. The session ended there -> it ends here (401); its day of
     wider allowances full -> 429 `day_full` (code DAY_FULL), nothing kept
     (FX1, N422 - a widening told of exactly this within the hour is kept);
-    not told -> 503 `unavailable`, nothing kept."""
+    not told, nothing kept, by its cause (FX34): none of them could be
+    emailed -> 503 ALLOW_NOT_SENT; PhishAwareness refused -> 403
+    ALLOW_REFUSED; no answer -> 503 ALLOW_UNAVAILABLE - each `with_code`'s
+    own (ALLOW_DAY_FULL_CODE too) when "All countries" checked a code first."""
     base, token = row.pa_base_url, row.backend_token
     conn = pa.resolve_conn(db)
     db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
@@ -749,10 +770,20 @@ def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str,
             log.warning("allow until: PhishAwareness told the organisation's administrators of as many wider "
                         "allowances in the last 24 hours as it tells in a day - this one was not told, "
                         "nothing was kept")
-            raise StepRefused(429, day_full, DAY_FULL) from None
+            raise StepRefused(429, ALLOW_DAY_FULL_CODE if with_code else ALLOW_DAY_FULL, DAY_FULL) from None
+        if exc.code == pa.NOT_SENT:
+            log.warning("allow until: PhishAwareness could not email the organisation's administrators of an "
+                        "allowance wider than its entry - nothing was kept")
+            raise HTTPException(503, ALLOW_NOT_SENT_CODE if with_code else ALLOW_NOT_SENT,
+                                headers={"Retry-After": "30"}) from None
+        if not isinstance(exc, pa.PAUnavailable):
+            log.warning("allow until: PhishAwareness refused to tell of an allowance wider than its entry "
+                        "(%s) - nothing was kept", pa.describe(exc))
+            raise HTTPException(403, ALLOW_REFUSED_CODE if with_code else ALLOW_REFUSED) from None
         log.warning("allow until: PhishAwareness was not told of an allowance wider than its entry (%s) - "
                     "nothing was kept", pa.describe(exc))
-        raise HTTPException(503, unavailable, headers={"Retry-After": "30"}) from None
+        raise HTTPException(503, ALLOW_UNAVAILABLE_CODE if with_code else ALLOW_UNAVAILABLE,
+                            headers={"Retry-After": "30"}) from None
 
 
 @router.post("/activity/review/{entry_id}/allow")
@@ -802,8 +833,7 @@ def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depend
         _own_code(db, row, body.code, at=AT_ANY, employee=email, unavailable=ALLOW_UNAVAILABLE_CODE)
     if wider:
         _tell_wider(db, row, employee=email, scope=scope, codes=codes, until=body.until, stopped_from=outside,
-                    unavailable=ALLOW_UNAVAILABLE_CODE if with_code else ALLOW_UNAVAILABLE,
-                    day_full=ALLOW_DAY_FULL_CODE if with_code else ALLOW_DAY_FULL)
+                    with_code=with_code)
     allowance_id = str(uuid.uuid4())
     try:
         with short_wait(db):
@@ -831,7 +861,8 @@ def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depend
     db.commit()
     where = "any country" if codes is None else trusted_countries.names(codes)
     two_step.notify(templates.security_notice(email, headline=ALLOWED, facts=[
-        ("Allowed", f"from {where} until the end of {_day(body.until)}"), ("Allowed by", giver)]))
+        ("Allowed", f"from {where} until the end of {_day(body.until)}"), ("Allowed by", giver)],
+        closing=ALLOWED_CLOSING))
     return {"status": "allowed", "allowance": {"id": allowance_id, "scope": scope, "countries": codes,
                                                "until": _at(until), "granted_by": giver}}
 
@@ -862,7 +893,8 @@ def activity_remove_allowance(allowance_id: str, request: Request, admin=Depends
         where = ("any country" if allowance.scope == m.ALLOW_ANY
                  else trusted_countries.names(allowance.countries or ()))
         mail = templates.security_notice(employee.email, headline=WITHDRAWN, facts=[
-            ("Was allowed", f"from {where} until the end of {_day(day)}"), ("Withdrawn by", remover)])
+            ("Was allowed", f"from {where} until the end of {_day(day)}"), ("Withdrawn by", remover)],
+            closing=WITHDRAWN_CLOSING)
     db.commit()
     two_step.notify(mail)
     return {"status": "removed"}

@@ -56,10 +56,21 @@ AT_ANY = "allow_any"                          # the step-up's `at` for "all coun
 OWN_ENTRY = "Nobody approves their own sign-in - another administrator must."
 BAD_DATE = "Pick a date from today to 30 days from now, by your organisation's own days."
 ALLOWED = "You may sign in from outside the countries your organisation trusts"
+# an administrator's act, not the person's own (FX34, W3): no "If this was you"
+ALLOWED_CLOSING = ("An administrator gave you this permission: there is nothing to do. If you did not ask "
+                   "for it, tell an administrator of your organisation - they can remove it.")
 WIDER_ADMIN = "An account may sign in from more countries than it was stopped from"
+# what to do, and where: once allowed, the entry is on the Allowed list (FX34, W5) - no reset text
+WIDER_FACT = ("What to do", "if it should not be, remove it: in the console, open To review, then "
+                            "Allowed - it is on the account's stopped sign-in.")
+WIDER_CLOSING = ("The account's owner was told too. If you do not know why it was given, ask the "
+                 "administrator who gave it. Open PhishAwareness yourself - type its address or use your "
+                 "own bookmark, not a link in an email.")
 # Remove (N191, N214)
 NO_ALLOWANCE = "No such allowance is active for an account you review."
 WITHDRAWN = "Your permission to sign in from outside the countries your organisation trusts was withdrawn"
+WITHDRAWN_CLOSING = ("An administrator withdrew it: there is nothing to do. If you still need to sign in "
+                     "from there, ask an administrator of your organisation.")
 _ALLOW_REFUSALS = {
     **s.refusals(401, 404, 503),
     403: {"model": s.ErrorOrStepRefused,
@@ -230,12 +241,13 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
             where = "any country" if codes is None else trusted_countries.names(codes)
             day = _day(body.until)
             mails = [templates.security_notice(person.email, headline=ALLOWED, facts=[
-                ("Allowed", f"from {where} until the end of {day}"), ("Allowed by", user.email)])]
+                ("Allowed", f"from {where} until the end of {day}"), ("Allowed by", user.email)],
+                closing=ALLOWED_CLOSING)]
             if wider:
                 said = f"{user.email} allowed {person.email} to sign in from {where} until the end of {day}"
                 mails += [templates.admin_alert(to, headline=WIDER_ADMIN, facts=[
                     ("Account", person.email), ("What", said),
-                    ("Stopped from", trusted_countries.names(outside))])
+                    ("Stopped from", trusted_countries.names(outside)), WIDER_FACT], closing=WIDER_CLOSING)
                     for to in _others(db, person.tenant_id, user.id, person.id)]
     db.commit()                                            # a counted miss stays counted
     if refusal is not None:
@@ -278,7 +290,8 @@ def remove_allowance(allowance_id: str, user: CurrentUser = Depends(_ADMINS), db
                                   "given_by": allowance.granted_by}))
         where = "any country" if any_country else trusted_countries.names(allowance.countries)
         mail = templates.security_notice(person.email, headline=WITHDRAWN, facts=[
-            ("Was allowed", f"from {where} until the end of {_day(day)}"), ("Withdrawn by", user.email)])
+            ("Was allowed", f"from {where} until the end of {_day(day)}"), ("Withdrawn by", user.email)],
+            closing=WITHDRAWN_CLOSING)
     db.commit()
     two_step.notify(mail)
     return {"status": "removed"}

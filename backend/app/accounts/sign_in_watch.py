@@ -95,7 +95,7 @@ BLOCKED_ADMIN = "A sign-in was stopped: it came from outside the countries its o
 BLOCKED_IF_YOU = ("If this was you, an administrator of your organisation must allow sign-ins from there "
                   "first - your administrators have been told. Sign in again once they have allowed it.")
 BLOCKED_ADMIN_FACT = ("What to do", "if the owner really is there, you can allow it: in the console, open "
-                      "To review - the choice is on this sign-in's entry")
+                      "To review - the choice is on this sign-in's entry.")
 NEW_DEVICE_FACT = ("New device", "yes - this browser had not signed in to your account before")
 # a RUNNING session's (Phase 7b step 5, N304): the words of a session, not of a sign-in
 RUNNING_OUTSIDE = "Your signed-in account was used from outside the countries your organisation trusts"

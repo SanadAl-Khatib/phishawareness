@@ -1055,7 +1055,10 @@ def portal_outside(body: s.PortalOutsideIn, user: CurrentUser = Depends(get_port
 # only PhishAwareness knows the organisation's administrators (N83)
 PORTAL_WIDER = "An employee may sign in to the portal from more countries than they were stopped from"
 PORTAL_WIDER_FACT = ("What to do", "if it should not be, remove it: on the portal's admin pages, open "
-                                    "Activity - it is on the employee's stopped sign-in")
+                                    "Activity, then Allowed - it is on the employee's stopped sign-in.")
+PORTAL_WIDER_CLOSING = ("If you do not know why it was given, ask the administrator who gave it. Open the "
+                        "portal's admin pages yourself - type their address or use your own bookmark, not a "
+                        "link in an email.")              # no reset text: no sign-in was taken (FX34, W5)
 NOT_THIS_ORGANISATION = "This account cannot give allowances for that organisation."
 BAD_LAST_DAY = "until: a day from today to 30 days on"
 _GIVERS = (m.UserRole.org_admin.value, m.UserRole.super_admin.value)
@@ -1064,6 +1067,7 @@ WIDER_ACTION = "portal_sign_in_allowed"
 WIDER_EVERY = timedelta(hours=1)     # the same widening (giver, employee, countries, until) once an hour
 WIDER_A_DAY = 20                     # per organisation, a rolling day: a stolen session floods no admins
 DAY_FULL = "day_full"
+NOT_SENT_CODE = "not_sent"          # the 503 when none could be emailed: the portal says that cause (FX34)
 WIDER_DAY_FULL = (f"The organisation's administrators were told of {WIDER_A_DAY} wider allowances in the "
                   "last 24 hours, the most in a day. This one was not told, so it must not be kept.")
 
@@ -1112,8 +1116,8 @@ def _told_within_the_hour(told: list, giver: str, body: s.PortalAllowedIn, now: 
         f"`day_full`: the organisation's administrators were told of {WIDER_A_DAY} wider allowances in the "
         "last 24 hours - this one is not told and not on the record, so the portal must not keep it.")},
     503: {"model": s.ErrorOut, "description": (
-        "None of the administrators could be emailed (nothing on the record), or the database is busy: "
-        "not told - the portal keeps nothing.")}})
+        "`not_sent`: none of the administrators could be emailed (nothing on the record); or, with no code, "
+        "the database is busy: not told - the portal keeps nothing.")}})
 def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_portal_admin),
                    db: Session = Depends(get_db)):
     """The portal tells of an "Allow until" its administrator - THIS
@@ -1129,7 +1133,7 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
     operator may not (403); a session no portal proved may not (403). On
     the record (`portal_sign_in_allowed`); the emails before the answer,
     once the record is committed (N127): none could be sent - off the record
-    again, 503, and the portal keeps nothing. Bounded as N12 is (FX1, N422):
+    again, 503 `not_sent`, and the portal keeps nothing. Bounded as N12 is (FX1, N422):
     the same widening told within the hour is `throttled` - not told again,
     the portal keeps it; past WIDER_A_DAY in the organisation's last 24
     hours, 429 `day_full` - not told, the portal keeps nothing (N374: no
@@ -1150,7 +1154,8 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
     facts = [("Employee", body.employee), ("Organisation", tenant.name), ("Allowed by", user.email),
              ("Allowed from", where), ("Until", f"the end of {day}"),
              ("Stopped from", trusted_countries.names(body.stopped_from)), PORTAL_WIDER_FACT]
-    mails = [templates.employee_alert(x, headline=PORTAL_WIDER, facts=facts) for x in to]
+    mails = [templates.employee_alert(x, headline=PORTAL_WIDER, facts=facts, closing=PORTAL_WIDER_CLOSING)
+             for x in to]
     now = sessions._now()
     record = m.AuditLog(id=str(uuid.uuid4()), tenant_id=tenant.id, actor=user.email, action=WIDER_ACTION,
                         created_at=now, detail={
@@ -1177,7 +1182,7 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
         _off_the_record(db, record.id, tenant.id, body.scope, what="portal wider allowance alert",
                         then="the same widening within the hour is answered throttled, and the portal "
                              "would keep it")
-        raise HTTPException(503, NOT_SENT)
+        return JSONResponse(status_code=503, content={"detail": NOT_SENT, "code": NOT_SENT_CODE})
     return {"status": "ok"}
 
 

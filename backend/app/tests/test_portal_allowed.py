@@ -32,8 +32,8 @@ ALERT = "PhishAwareness security alert: "
 ANN = "ann@acme.test"
 UNTIL = datetime.now(timezone.utc).date() + timedelta(days=7)
 DAY = f"{UNTIL.day} {UNTIL.strftime('%B %Y')}"
-WHAT_TO_DO = ("What to do: if it should not be, remove it: on the portal's admin pages, open Activity - it "
-              "is on the employee's stopped sign-in\n")
+WHAT_TO_DO = ("What to do: if it should not be, remove it: on the portal's admin pages, open Activity, then "
+              "Allowed - it is on the employee's stopped sign-in.\n")
 
 
 @pytest.fixture

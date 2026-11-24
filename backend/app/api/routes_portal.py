@@ -240,7 +240,7 @@ EMPLOYEE_ALERTS = {
                         "organisation trusts"),
 }
 EMPLOYEE_BLOCKED_FACT = ("What to do", "if the employee really is there, you can allow it: on the portal's "
-                         "admin pages, open Activity - the choice is on this sign-in's entry")
+                         "admin pages, open Activity - the choice is on this sign-in's entry.")
 ALERT_ACTION = "portal_security_alert"
 ALERT_EVERY = timedelta(hours=1)         # per organisation, employee and kind (a country kind's: and place)
 ALERTS_A_DAY = 50                        # per organisation: a stolen service token cannot flood admins

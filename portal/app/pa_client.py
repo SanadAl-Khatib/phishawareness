@@ -369,6 +369,8 @@ def portal_outside(base_url: str, token: str, verify_tls=True, *, network: str, 
 
 
 DAY_FULL = "day_full"            # PhishAwareness's 429 code: its day of wider allowances is full (FX1)
+NOT_SENT = "not_sent"            # its 503 code: none of the administrators could be emailed (FX34)
+_REFUSED = (403, 404, 422)       # its own refusals of the call (FX34): an answer, not a missing one
 
 
 def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: str, employee: str,
@@ -384,8 +386,10 @@ def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: 
     hour (`throttled`): returns. Raises PASessionEnded (the session there
     has ended), PAError with the code DAY_FULL (the organisation's
     administrators were told of as many wider allowances in the last 24
-    hours as PhishAwareness tells in a day - FX1, N422: not told),
-    PAUnavailable (not told). The token is never logged."""
+    hours as PhishAwareness tells in a day - FX1, N422: not told), PAError
+    with the code NOT_SENT (none of them could be emailed - FX34: not told),
+    a PAError of its own refusal (403, 404, 422 - FX34), PAUnavailable (no
+    answer: not told). The token is never logged."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/allowed"
     body = {"organisation": organisation, "employee": employee, "scope": scope, "countries": countries,
             "until": until.isoformat(), "stopped_from": list(stopped_from)}
@@ -409,6 +413,15 @@ def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: 
             said = None
         if isinstance(said, dict) and said.get("code") == DAY_FULL:
             raise PAError("PhishAwareness tells no more wider allowances today", status=429, code=DAY_FULL)
+    if r.status_code == 503 or r.status_code in _REFUSED:
+        try:
+            said = r.json()
+        except ValueError:
+            said = None
+        said = said if isinstance(said, dict) else {}
+        if r.status_code in _REFUSED or said.get("code") == NOT_SENT:
+            raise PAError(f"HTTP {r.status_code}", status=r.status_code, detail=said.get("detail"),
+                          code=said.get("code"))
     if r.status_code != 200:
         raise PAUnavailable(f"HTTP {r.status_code}", status=r.status_code)
 
