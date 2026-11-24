@@ -659,11 +659,23 @@ export const markReviewed = (id, note) => req(`/api/v1/review/${id}/reviewed`, p
 // "chosen" (`countries`, 1 to 30 codes) or "any" - with `code`, YOUR
 // authenticator's (a step-up: never sent again after a pause, N125). The entry
 // is marked reviewed with the note. Refused: 403 (your own entry, or
-// "wrong_code"), 429 "locked", 422 (the date), 404 (not there any more).
-export function allowUntil(id, { scope, countries, until, note, code }) {
+// "wrong_code"), 429 "locked", 422 (the date), 404 (not there any more). A yes
+// that cannot be read (another shape, or no JSON): the allowance may have been
+// given - ALLOW_UNREAD says so, as SAVE_UNREAD does (review FX85, N621).
+const ALLOW_UNREAD = "The server's answer could not be read, so this page cannot tell whether the allowance was "
+  + "given. Look at the Allowed list to see it.";
+export async function allowUntil(id, { scope, countries, until, note, code }) {
   const body = { scope, until, ...(scope === "chosen" ? { countries } : {}), ...(note ? { note } : {}),
                  ...(scope === "any" ? { code } : {}) };
-  return req(`/api/v1/review/${id}/allow`, { ...post(body), oneTimeCode: scope === "any" });
+  let answer;
+  try {
+    answer = await req(`/api/v1/review/${id}/allow`, { ...post(body), oneTimeCode: scope === "any" });
+  } catch (ex) {
+    if (ex.status >= 200 && ex.status < 300) throw new ApiError(ex.status, ALLOW_UNREAD);    // no JSON
+    throw ex;
+  }
+  if (answer?.status !== "allowed") throw new ApiError(200, ALLOW_UNREAD);
+  return answer;
 }
 // An active allowance is removed (N191, N214): from the next sign-in or
 // request it lets nothing through; its owner is told. 404: not active any more.

@@ -71,7 +71,8 @@ export default function AllowUntil({ entry, summary, onDone, onGone, onCancel })
         return;
       }
       setErr(refusalText(ex));
-      const spent = ex.code === "wrong_code" || ex.code === NOT_RESENT;        // each code works once
+      // each code works once - also after a yes that could not be read (FX85: it may have been used)
+      const spent = ex.code === "wrong_code" || ex.code === NOT_RESENT || (ex.status >= 200 && ex.status < 300);
       if (spent) setCode("");
       if (ex.code === "wrong_code") setCodeWrong(true);
       if (ex.code === NOT_RESENT) setAgain((n) => n + 1);
