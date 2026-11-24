@@ -2,8 +2,8 @@
 // no longer swallows what was done. The allowance or its removal has already changed who may sign in and emailed the
 // employee - but the page said only "The activity could not be loaded - ...": taken as a failure, "Allow until" again
 // gave a second allowance (a second email; with All countries, a second code). Now the failure card leads with the
-// change, and its one alert says the change first, then the failed read. "Mark reviewed" keeps RF2's rule (its
-// failure card alone says why); a list that fails with no change before it is as before.
+// change, and its one alert says the change first, then the failed read. "Mark reviewed" does the same since FX110
+// (until then RF2's rule: its failure card alone said why); a list that fails with no change before it is as before.
 import { NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
@@ -25,6 +25,7 @@ const entry = (extra = {}) => ({ id: "e1", account: "ann@example.test", kind: "b
 const list = (...entries) => ({ body: { entries, time_zone: null } });
 const ALLOWED = "Allowed. While it lasts, the entry is on the Allowed list - with Remove.";
 const REMOVED = "Removed. From the next sign-in or request it lets nothing through; the person is told.";
+const MARKED = "Marked as reviewed. It is on the Reviewed list now.";
 const BUSY = "The server is busy - try again in a moment.";
 const FAILED = "The activity could not be loaded";
 let server, page;
@@ -108,16 +109,17 @@ describe("a change went through, then the lists could not be read again (FX48, R
     expect(region("oops")).toBe(`${gone} ${FAILED}: ${BUSY}`);
   });
 
-  test("Mark reviewed, then a refusal: RF2's rule - the failure card alone", async () => {
-    await activityPage({ [REVIEW]: [list(entry({ kind: "new_device", high: false })),
-                                    { status: 503, body: { detail: BUSY } }],
-                         [REVIEWED("e1")]: { body: { status: "reviewed" } } });
-    await tap("Mark reviewed");
-    $("review-dlg").querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-    await wait(200);
-    expect(card()).toEqual([FAILED, BUSY]);
-    expect(region("oops")).toBe(BUSY);
-  });
+  test("Mark reviewed, then a refusal: the card leads with the mark too (FX110 - was RF2's failure card alone)",
+    async () => {
+      await activityPage({ [REVIEW]: [list(entry({ kind: "new_device", high: false })),
+                                      { status: 503, body: { detail: BUSY } }],
+                           [REVIEWED("e1")]: { body: { status: "reviewed" } } });
+      await tap("Mark reviewed");
+      $("review-dlg").querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+      await wait(200);
+      expect(card()).toEqual([FAILED, MARKED, BUSY]);               // was: [FAILED, BUSY]
+      expect(region("oops")).toBe(`${MARKED} ${FAILED}: ${BUSY}`);
+    });
 
   test("the lists failing with no change before them: as before", async () => {
     await activityPage({ [REVIEW]: { status: 503, body: { detail: BUSY } } });

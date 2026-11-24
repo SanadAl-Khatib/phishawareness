@@ -2788,14 +2788,10 @@ const Adm = (() => {
     const d=$id('review-dlg');
     if(d && d.open) d.close();
     marking=null;
-    const was=pageRun;
-    const shown=await activity();
-    if(was!==pageRun) return;            // signed out meanwhile: nothing is said on the next page (FX37)
-    // the lists not drawn: their failure card has said why and has the focus -
-    // nothing is said over it (RF2)
-    if(!shown) return;
-    const h=$id('rv-h'); if(h) h.focus();
-    App.say(gone || MARKED, gone ? 'alert' : 'status');
+    // the lists again and what happened said, as after Allow until and Remove (FX110 - FX48's way): when they
+    // cannot be read, their failure card leads with it and its one alert says both - nothing is said over it
+    // (RF2), and a mark that went through never reads as one that failed
+    await listAgain(gone || MARKED, gone!==null);
   }
 
   // A refusal said in a dialog: emptied, the text a moment later (announced), the focus on it - and shown,
