@@ -63,6 +63,7 @@ const describedBy = (field) => field.getAttribute("aria-describedby").split(" ")
   .map((id) => document.getElementById(id).textContent).filter(Boolean).join(" ");
 
 describe("a sign-in that another one replaced in this browser", () => {
+  // the sign-in screens: the password typed, the code step, a code typed, the password again - 0.6 s alone, up to 3.4 s beside three whole suites (FX120b)
   test("at the code step: back to the password, told why - the other sign-in is left alone", async () => {
     const { server, onSession, user } = await atSecondStep("code", { [CODE]: replaced });
     await typeCode(user, "123456");
@@ -71,7 +72,7 @@ describe("a sign-in that another one replaced in this browser", () => {
     expect(screen.getByLabelText("Email")).toHaveValue("op@example.test");
     expect(server.requests.map((r) => r.path)).not.toContain("/api/v1/auth/login/cancel");
     expect(onSession).not.toHaveBeenCalled();
-  });
+  }, 20_000);
 
   test("at the set-up, asking for the key: the same", async () => {
     await atSecondStepThatEnds({ [START]: replaced });

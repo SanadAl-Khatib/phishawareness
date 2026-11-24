@@ -24,6 +24,7 @@ function consoleFor(profile, routes = {}) {
 const account = () => within(screen.getByRole("banner")).getByRole("button", { name: "Account" });
 
 describe("the Account view", () => {
+  // the whole app: the Account view and its two-step panel read, then back to Overview - 0.7 s alone, up to 3.2 s beside three whole suites (FX120b)
   test("opens from the header with the person's own two-step sign-in, and a tab leads back", async () => {
     const { server, user } = consoleFor({ role: "operator", tenant_id: "t1" });
     expect(account()).not.toHaveAttribute("aria-current");
@@ -39,7 +40,7 @@ describe("the Account view", () => {
     expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active");
     expect(account()).not.toHaveAttribute("aria-current");
     expect(account()).not.toHaveClass("active");
-  });
+  }, 20_000);
 
   test.each([["org_admin"], ["dept_viewer"]])("is there for every role (%s)", async (role) => {
     const { user } = consoleFor({ role, tenant_id: "t1", department_scope: role === "dept_viewer" ? "Finance" : null });
@@ -130,6 +131,7 @@ describe("after signing in with a recovery code", () => {
     expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active");
   });
 
+  // the whole app: a sign-in with a recovery code, a sign-out, a sign-in with the app's code - 0.6 s alone, up to 3.1 s beside three whole suites (FX120b)
   test("it is not said again to the next sign-in, made with the authenticator's code", async () => {
     const { user } = await signedInWith(2);
     await screen.findByText(NOTE);
@@ -137,7 +139,7 @@ describe("after signing in with a recovery code", () => {
     await signInWith(user, "123456");
     await screen.findByRole("button", { name: "Overview" });
     expect(screen.queryByText(NOTE)).toBeNull();
-  });
+  }, 20_000);
 
   test("a first sign-in that set two-step sign-in up says nothing either", async () => {
     fakeServer({ ...dashboard("t1"), "GET /api/v1/setup/status": { body: { needed: false } },

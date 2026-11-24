@@ -77,6 +77,7 @@ const typeCodeIn = async (page, user, code = "123456") => {
   await user.click(page.getByRole("button", { name: "Sign in" }));
 };
 
+// the whole app: two sign-outs, two sign-ins typed (password, code), the organisations read twice - 1.0 s alone, up to 6.3 s beside three whole suites (FX120b)
 test("the next account starts fresh: no organisations, sample note or tab from the last one", async () => {
   const LIST = [{ id: "o1", name: "Contoso", created_at: null, users: 1, invited: 0, employees: 3 }];
   const profile = (role, tenant_id) => ({ role, tenant_id, email: `${role}@example.test`,
@@ -112,7 +113,7 @@ test("the next account starts fresh: no organisations, sample note or tab from t
   expect(await page.findByRole("button", { name: "Load sample data" })).toBeInTheDocument();
   expect(page.queryByText("Sample data is only available on a development server.")).toBeNull();
   expect(server.sent("GET /api/v1/organisations")).toHaveLength(2);     // loaded afresh
-});
+}, 20_000);
 
 test("the next account opens on Overview, whatever tab the last one was on", async () => {
   signIn({ role: "org_admin", tenant_id: "t1" });

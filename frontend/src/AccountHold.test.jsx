@@ -49,6 +49,7 @@ async function operatorWithNewCodes(routes = {}) {
 }
 
 describe("while new recovery codes are on screen", () => {
+  // the whole app: the Account view, new recovery codes made with a code, a tab refused, the codes saved, a tab again - 1.1 s alone, up to 5.2 s beside three whole suites (FX120b)
   test("a tab is refused and the panel says why - until they are saved", async () => {
     const { user } = await operatorWithNewCodes();
     await screen.findByRole("heading", { name: TITLE });
@@ -64,7 +65,7 @@ describe("while new recovery codes are on screen", () => {
     await user.click(tab("Overview"));
     expect(screen.queryByRole("heading", { name: "Two-step sign-in" })).toBeNull();
     expect(tab("Overview")).toHaveClass("active");
-  });
+  }, 20_000);
 
   test("asked again, it is said again: the region is emptied first", async () => {
     const { user } = await operatorWithNewCodes();
@@ -100,6 +101,7 @@ describe("while new recovery codes are on screen", () => {
     expect(screen.queryByRole("heading", { name: "Two-step sign-in" })).toBeNull();
   });
 
+  // the whole app: new recovery codes made with a code, a sign-out, a sign-in typed (password, code), People - 0.6 s alone, up to 3.0 s beside three whole suites (FX120b)
   test("signing out stays possible - and the next sign-in is held by nothing", async () => {
     const { server, user } = await operatorWithNewCodes({
       [LOGOUT]: { body: { status: "logged_out" } }, "GET /api/v1/setup/status": { body: { needed: false } },
@@ -113,7 +115,7 @@ describe("while new recovery codes are on screen", () => {
     await typeCode(user);
     await user.click(await screen.findByRole("button", { name: "People" }));
     expect(tab("People")).toHaveClass("active");
-  });
+  }, 20_000);
 });
 
 describe("while a change is on its way", () => {
@@ -132,6 +134,7 @@ describe("while a change is on its way", () => {
     expect(await screen.findByText(SAVE_FIRST)).toBeInTheDocument();
   });
 
+  // the whole app: the Account view, the authenticator changed with two codes, a tab refused at each step - 0.8 s alone, up to 3.2 s beside three whole suites (FX120b)
   test("so it is while the new app's key, and then its recovery codes, are on their way", async () => {
     const key = deferred();
     const codes = deferred();
@@ -158,7 +161,7 @@ describe("while a change is on its way", () => {
     await user.click(tab("Overview"));
     expect(await screen.findByText(SAVE_FIRST)).toBeInTheDocument();
     expect(screen.getByText(CODES[0])).toBeInTheDocument();
-  });
+  }, 20_000);
 
   test("the new app's key on screen, with nothing on its way, holds nothing", async () => {
     signIn(OPERATOR);

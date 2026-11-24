@@ -80,6 +80,7 @@ describe("the note after a sign-in with a recovery code", () => {
     expect(account()).toHaveFocus();
   });
 
+  // the whole app: a sign-in with a recovery code, the two-step panel, new recovery codes made with a code - 0.7 s alone, up to 4.1 s beside three whole suites (FX120b)
   test("the focus is moved once - a later change of the page does not take it back", async () => {
     const answer = deferred();
     const user = await signedInWithARecoveryCode({
@@ -92,7 +93,7 @@ describe("the note after a sign-in with a recovery code", () => {
     expect(screen.getByRole("button", { name: "Making..." })).toHaveFocus();
     answer.resolve({ body: { recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] } });
     expect(await screen.findByRole("heading", { name: "Save your new recovery codes" })).toHaveFocus();
-  });
+  }, 20_000);
 
   test("opening the Account view from the header leaves the focus on its button", async () => {
     const user = await signedInWithARecoveryCode();

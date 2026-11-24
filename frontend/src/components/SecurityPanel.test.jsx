@@ -701,6 +701,7 @@ describe("in the console", () => {
       expect(server.sent(PAGE)).toHaveLength(1);
     });
 
+  // the whole app: End paused for the code, a sign-out from its question, a sign-in typed, the Security page and End again - 0.5 s alone, up to 3.1 s beside three whole suites (FX120b)
   test("signed out while End waits for the code: nothing of it is left for the next sign-in (Gate 2 A2)",
     async () => {
       const profile = { role: "operator", tenant_id: "t1", email: "op@example.test", department_scope: null };
@@ -726,5 +727,5 @@ describe("in the console", () => {
       await waitFor(() => expect(said()).toHaveTextContent(ENDED_OK));
       expect(server.sent(END("s-portal"))).toHaveLength(2);
       expect(server.sent(CONFIRM)).toHaveLength(0);
-    });
+    }, 20_000);
 });
