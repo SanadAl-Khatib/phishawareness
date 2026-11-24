@@ -122,16 +122,28 @@ def has_data() -> bool:
     return countries.current() is not None
 
 
+def _day_of(table: Table | None) -> date | None:
+    return datetime.strptime(table.date, "%Y%m%d").date() if table is not None else None
+
+
 def data_date() -> date | None:
     """The date of the file the table in use was read from, None without one."""
-    table = countries.current()
-    return datetime.strptime(table.date, "%Y%m%d").date() if table is not None else None
+    return _day_of(countries.current())
 
 
 def is_old(now: datetime) -> bool:
     """Is the table in use older than OLD (no table: not old - it is missing)?"""
     day = data_date()
     return day is not None and now.date() - day > OLD
+
+
+def data_state(now: datetime) -> tuple[bool, date | None, bool]:
+    """(has_data, its date, is_old) from ONE read of the table in use (FX62):
+    a table installed between two reads - a first download finishing - never
+    answers has_data with no date."""
+    table = countries.current()
+    day = _day_of(table)
+    return table is not None, day, day is not None and now.date() - day > OLD
 
 
 _state_said: tuple[str, datetime] | None = None     # N440: the data's state said last - (which, when)

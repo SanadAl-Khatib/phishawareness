@@ -108,7 +108,7 @@ def _out(db: Session, tenant: m.Tenant, setting: tc.Setting, network: str | None
     tenant_id = tenant.id
     where = countries.country_of(network)
     second = lookup.remembered(network, db=db) if setting.second_source else None
-    day = refresh.data_date()
+    has_data, day, is_old = refresh.data_state(_now())      # one read of the table (FX62)
     state = lookup.state(now=_now(), db=db)
     service = state.provider is not None
     return s.SignInCountriesOut(
@@ -118,8 +118,7 @@ def _out(db: Session, tenant: m.Tenant, setting: tc.Setting, network: str | None
         updated_at=setting.updated_at, updated_by=setting.updated_by,
         your_address=s.YourAddressOut(country=where, name=countries.name_of(where) if where else None,
                                       second=second, second_name=_second_name(second)),
-        data=s.CountryDataOut(has_data=refresh.has_data(), date=day.isoformat() if day else None,
-                              is_old=refresh.is_old(_now())),
+        data=s.CountryDataOut(has_data=has_data, date=day.isoformat() if day else None, is_old=is_old),
         install_off=not refresh.enabled(),
         install_switch_unknown=refresh.switch_unknown() is not None,
         lookup_service=service, warning=warning, changed=changed,
