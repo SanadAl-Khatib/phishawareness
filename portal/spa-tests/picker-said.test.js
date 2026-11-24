@@ -86,7 +86,8 @@ describe("the picker says what a search found (FX38, A3)", () => {
   test("one polite status line, under the search, empty until something is typed", async () => {
     await picker();
     const line = $("allow-find").nextElementSibling;
-    expect([line.id, line.getAttribute("role")]).toEqual(["allow-found", "status"]);
+    // polite, not role="status": the dialog's one status line is its own #allow-status (FX94, N571)
+    expect([line.id, line.getAttribute("aria-live")]).toEqual(["allow-found", "polite"]);
     expect(line.textContent).toBe("");
     find("zzz");
     await wait(200);

@@ -2892,7 +2892,7 @@ const Adm = (() => {
           <ul class="plain-list" id="allow-listed" role="list">${listed.map(box).join('')}</ul>
           <label for="allow-find">Find a country by name or code</label>
           <input id="allow-find" type="search" maxlength="60" autocomplete="off" aria-describedby="allow-count">
-          <p class="small muted" id="allow-found" role="status"></p>
+          <p class="small muted" id="allow-found" aria-live="polite" aria-atomic="true"></p>
           <div id="allow-matches"></div>
           <p class="small muted" id="allow-count" aria-live="polite">${picked.length} chosen - at most ${PICK_MAX}.</p>
         </fieldset>`;
@@ -2933,7 +2933,9 @@ const Adm = (() => {
   }
   // What the search found is said in its polite status line (7b review A3, N455): emptied, then said a moment
   // later - as say(): the same words again are heard again; a newer search cancels a waiting one. `said:
-  // false` - after a tick, whose own words are in the count line: the line is only emptied.
+  // false` - after a tick, whose own words are in the count line: the line is only emptied. The line is
+  // aria-live, not role="status" (FX94 - the console's N571): the dialog keeps ONE status line, #allow-status,
+  // the one App.say() writes while the dialog is open ("Allowing...", the Escape sentence).
   const NONE_MATCHES='No other country matches that.';
   let foundLater=null;
   function findCountries(said=true){
