@@ -449,15 +449,25 @@ def _claim_for_summary(db, rows: list, now: datetime) -> list:
     review's D5, N446 - a sign-in waits for one batch at most, never for the
     whole backlog in one write). This run's are the ones its UPDATEs answer
     (RETURNING - FX55): one another process took first is not among them,
-    even when that process's run marked the same `now` (one clock tick)."""
+    even when that process's run marked the same `now` (one clock tick). A
+    batch that fails (a busy database, a full disk) puts this run's earlier
+    batches back - its own only - so the next summary counts them (FX83, the
+    re-review's RS6): its session lets go first; a put-back that fails too
+    is logged (_unclaim); the error goes on to the step's own line."""
     e = m.PortalSignInEvent
     mine: set = set()
-    for start in range(0, len(rows), CLEANUP_BATCH):
-        ids = [row.id for row in rows[start:start + CLEANUP_BATCH]]
-        mine.update(db.execute(update(e).where(e.id.in_(ids), e.summarised_at.is_(None))
-                               .values(summarised_at=now).returning(e.id)
-                               .execution_options(synchronize_session=False)).scalars())
-        db.commit()
+    try:
+        for start in range(0, len(rows), CLEANUP_BATCH):
+            ids = [row.id for row in rows[start:start + CLEANUP_BATCH]]
+            mine.update(db.execute(update(e).where(e.id.in_(ids), e.summarised_at.is_(None))
+                                   .values(summarised_at=now).returning(e.id)
+                                   .execution_options(synchronize_session=False)).scalars())
+            db.commit()
+    except Exception:          # deliberate: whatever stopped the claiming, what it claimed is not lost
+        db.rollback()
+        if mine:
+            _unclaim(sorted(mine), now)
+        raise
     return [row for row in rows if row.id in mine]
 
 
