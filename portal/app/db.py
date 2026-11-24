@@ -250,6 +250,9 @@ def _patch_schema() -> None:
         # are in the next summary)
         if ecols and "summarised_at" not in ecols:
             conn.exec_driver_sql("ALTER TABLE portal_sign_in_events ADD COLUMN summarised_at DATETIME")
+        # Phase 7b (FX88, N622): ... and by which summary run - a table made before it has none
+        if ecols and "summary_run" not in ecols:
+            conn.exec_driver_sql("ALTER TABLE portal_sign_in_events ADD COLUMN summary_run VARCHAR(36)")
 
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:

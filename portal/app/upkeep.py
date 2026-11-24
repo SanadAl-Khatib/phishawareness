@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -443,14 +444,16 @@ def _new_entries(db, now: datetime) -> list:
         .order_by(e.listed_at, e.id).limit(SUMMARY_MAX)).all()
 
 
-def _claim_for_summary(db, rows: list, now: datetime) -> list:
+def _claim_for_summary(db, rows: list, now: datetime, run: str) -> list:
     """The rows this run tells - claimed CLEANUP_BATCH at a time: each batch
-    ONE set-based UPDATE of summarised_at, committed at once (the database
-    review's D5, N446 - a sign-in waits for one batch at most, never for the
-    whole backlog in one write). This run's are the ones its UPDATEs answer
-    (RETURNING - FX55): one another process took first is not among them,
-    even when that process's run marked the same `now` (one clock tick). A
-    batch that fails (a busy database, a full disk) puts this run's earlier
+    ONE set-based UPDATE of summarised_at and summary_run, committed at once
+    (the database review's D5, N446 - a sign-in waits for one batch at most,
+    never for the whole backlog in one write). This run's are the ones that
+    carry its own value `run` (FX55, FX88 - N622: fresh per run, so one
+    another process took first is not among them, even when that process's
+    run marked the same `now`; plain UPDATE and SELECT - any SQLite the
+    portal runs on).
+    A batch that fails (a busy database, a full disk) puts this run's earlier
     batches back - its own only - so the next summary counts them (FX83, the
     re-review's RS6): its session lets go first; a put-back that fails too
     is logged (_unclaim); the error goes on to the step's own line."""
@@ -459,14 +462,15 @@ def _claim_for_summary(db, rows: list, now: datetime) -> list:
     try:
         for start in range(0, len(rows), CLEANUP_BATCH):
             ids = [row.id for row in rows[start:start + CLEANUP_BATCH]]
-            mine.update(db.execute(update(e).where(e.id.in_(ids), e.summarised_at.is_(None))
-                                   .values(summarised_at=now).returning(e.id)
-                                   .execution_options(synchronize_session=False)).scalars())
+            db.execute(update(e).where(e.id.in_(ids), e.summarised_at.is_(None))
+                       .values(summarised_at=now, summary_run=run)
+                       .execution_options(synchronize_session=False))
+            mine.update(db.execute(select(e.id).where(e.id.in_(ids), e.summary_run == run)).scalars())
             db.commit()
     except Exception:          # deliberate: whatever stopped the claiming, what it claimed is not lost
         db.rollback()
         if mine:
-            _unclaim(sorted(mine), now)
+            _unclaim(sorted(mine), run)
         raise
     return [row for row in rows if row.id in mine]
 
@@ -501,7 +505,8 @@ def summarise(now: datetime) -> int:
                     if conn is not None else UNREADABLE)
             return 0
         # the claims committed first, a batch at a time: nothing is held while PhishAwareness is asked
-        claimed = _claim_for_summary(db, rows, now)
+        run = uuid.uuid4().hex             # this run's own value: its claims carry it (FX88, N622)
+        claimed = _claim_for_summary(db, rows, now, run)
     if not (claimed or no_data or missed or no_service):    # another process took them meanwhile
         return 0
     status = None
@@ -514,7 +519,7 @@ def summarise(now: datetime) -> int:
         _summary_failed(exc, len(claimed), now)
     finally:
         if status != "sent" and claimed:     # not told - whatever stopped it: in the next summary
-            _unclaim([row.id for row in claimed], now)
+            _unclaim([row.id for row in claimed], run)
     if status is None:
         return 0
     _worked("summary")
@@ -539,16 +544,18 @@ def _summary_failed(exc: pa.PAError, entries: int, now: datetime) -> None:
             "told (%s) - %s", pa.describe(exc), then)
 
 
-def _unclaim(ids: list[str], now: datetime) -> None:
+def _unclaim(ids: list[str], run: str) -> None:
     """The summary did not tell these entries: their claims go back - only
-    while they are still this run's - in a short write of its own, so the
-    next summary counts them (N127). Should that fail, the log says so."""
+    while they carry this run's value (FX88, N622), the value going with the
+    claim - in a short write of its own, so the next summary counts them
+    (N127). Should that fail, the log says so."""
     e = m.PortalSignInEvent
     try:
         with SessionLocal() as db:
             for start in range(0, len(ids), CLEANUP_BATCH):     # a few hundred bound values at a time
-                db.execute(update(e).where(e.id.in_(ids[start:start + CLEANUP_BATCH]), e.summarised_at == now)
-                           .values(summarised_at=None).execution_options(synchronize_session=False))
+                db.execute(update(e).where(e.id.in_(ids[start:start + CLEANUP_BATCH]), e.summary_run == run)
+                           .values(summarised_at=None, summary_run=None)
+                           .execution_options(synchronize_session=False))
             db.commit()
     except SQLAlchemyError as exc:
         log.error("administrators' summary: %d new Activity entries were not told, and could not be put back "

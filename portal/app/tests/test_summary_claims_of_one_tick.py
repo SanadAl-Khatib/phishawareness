@@ -4,9 +4,10 @@ same clock tick (Windows ticks in about 15 ms - both workers' first summary a
 minute after a shared start) are told apart. Before, a run took as its own
 every entry marked with its `now`: it counted the other run's entries too,
 and, when PhishAwareness throttled it, put them ALL back - the other run had
-told them, and they were counted again the next day. Now each batch's UPDATE
-answers which entries IT claimed (RETURNING), and a run puts back only
-those. Only httpx (the outermost I/O) is faked."""
+told them, and they were counted again the next day. Now each run marks its
+claims with a value of its own (FX88: a fresh random value per run), and a
+run counts and puts back only what carries it. Only httpx (the outermost
+I/O) is faked."""
 from __future__ import annotations
 
 from sqlalchemy import update
@@ -29,7 +30,7 @@ def _another_run_takes_in_the_same_tick(monkeypatch, entry_id):
         rows = read(db, now)
         with dbm.SessionLocal() as other:
             other.execute(update(m.PortalSignInEvent).where(m.PortalSignInEvent.id == entry_id)
-                          .values(summarised_at=now))
+                          .values(summarised_at=now, summary_run="another-run"))     # its own value (FX88)
             other.commit()
         return rows
     monkeypatch.setattr(upkeep, "_new_entries", read_then_another_claims)

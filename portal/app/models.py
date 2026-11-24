@@ -335,7 +335,9 @@ class PortalSignInEvent(Base):
     and when PhishAwareness took it (`admins_told_at`): an outbox (N12) - and
     when an Activity entry went into the administrators' daily summary
     (`summarised_at` - Phase 7b, N200: upkeep.summarise; an existing
-    portal.db gains it in db._patch_schema).
+    portal.db gains it in db._patch_schema) and by which summary run
+    (`summary_run` - FX88, N622: a fresh random value per run; patched in
+    the same way).
     `kind` is a plain string (the watch's names). `session_id` names the
     sign-in with no foreign key: sessions are deleted after 90 days."""
     __tablename__ = "portal_sign_in_events"
@@ -371,6 +373,7 @@ class PortalSignInEvent(Base):
     admins_after: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     admins_told_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     summarised_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
+    summary_run: Mapped[str | None] = mapped_column(String(36), nullable=True)   # which run claimed it (FX88)
 
 
 # "Allow until" (Phase 7b, N212): the countries listed with it ("these countries only" or

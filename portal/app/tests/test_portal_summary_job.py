@@ -194,7 +194,8 @@ def test_a_claim_another_run_holds_meanwhile_stays_its_own(backend, people):
 
     def meanwhile():
         with dbm.SessionLocal() as db:
-            db.get(m.PortalSignInEvent, entry).summarised_at = other
+            row = db.get(m.PortalSignInEvent, entry)
+            row.summarised_at, row.summary_run = other, "another-run"   # another run's claim (FX88)
             db.commit()
     backend.during, backend.answer = meanwhile, httpx.ConnectError("no route")
     assert upkeep.summarise(T0) == 0
