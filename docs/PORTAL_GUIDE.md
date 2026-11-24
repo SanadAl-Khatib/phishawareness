@@ -491,7 +491,9 @@ other failure does.
   list (`?state=allowed`) holds every entry an allowance is active on.
 - **The daily summary** (9b) also says, while the check is on, when the portal
   has no country data, and how often its lookup service could not be asked the
-  day before. The two new kinds (`outside_country`, `blocked_country`) reach
+  day before. The Settings card says the first too, as an alert: with Alert or
+  Block saved and no country data on this portal, the saved setting checks
+  nothing here until data arrives. The two new kinds (`outside_country`, `blocked_country`) reach
   the administrators at once through PhishAwareness (N12).
 - **Not yet on the employee's Security page:** the countries of what was
   noticed - the API does not carry them yet (a Gate 2 point); the two new kinds

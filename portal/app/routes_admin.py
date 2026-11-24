@@ -1206,7 +1206,9 @@ def sign_in_countries_copy(request: Request, admin=Depends(current_org_admin), d
     PORTAL_SIGN_IN_COUNTRIES has the checks off (N196), or a value it does not
     know - taken as on (F6, N436); and whether this
     portal has a lookup service of its own (N209, N351 - never its key), with
-    the provider and the credit line its terms require. And the viewer's
+    the provider and the credit line its terms require. Whether this portal has
+    country data of its own (`has_data`, as its daily summary's line knows it -
+    FX64, N506, N184: without it the check is skipped). And the viewer's
     address as THIS portal sees it (the late security review's S4, N425 -
     N187's "your address now"): its country by this portal's files and, with
     the tick and a lookup service here, the service's remembered answer -
@@ -1228,6 +1230,7 @@ def sign_in_countries_copy(request: Request, admin=Depends(current_org_admin), d
         "your_address": {"country": where, "name": name_of(where) if where else None, "second": second,
                          "second_name": name_of(second) if second and second != lookup.NO_COUNTRY else None},
         "install_off": not refresh.enabled(),
+        "has_data": refresh.has_data(),
         "install_switch_unknown": refresh.switch_unknown() is not None,
         "lookup": {"provider": lookup.NAME, "credit": lookup.CREDIT, "credit_url": lookup.CREDIT_URL,
                    "service": lookup.available()},

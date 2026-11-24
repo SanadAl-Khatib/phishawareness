@@ -3353,13 +3353,25 @@ const Adm = (() => {
     if(!still() || !box) return;
     // an answer of the wrong shape is no setting (FX29's rule; 7b review R3, N464) - nor one that cannot be
     // drawn: said as a failed read, never as Off
-    let html;
+    let html, missing='';
     try{
       if(!sicShaped(d)) throw new Error(App.UNREADABLE);
+      missing=sicNoData(d);
       // IPinfo's credit line goes with the lookup service's state (N210 - the console's settings section)
-      html=sicLines(d).map((l)=>`<p>${App.esc(l)}</p>`).join('')+((d.lookup || {}).service ? CREDIT_HTML : '');
+      html=(missing ? `<p class="banner bad">${App.esc(missing)}</p>` : '')
+        +sicLines(d).map((l)=>`<p>${App.esc(l)}</p>`).join('')+((d.lookup || {}).service ? CREDIT_HTML : '');
     }catch(e){ sicFailed(App.UNREADABLE); return; }
     box.innerHTML=html;
+    if(missing) App.say(missing,'alert');
+  }
+  // No country data on this portal while Alert or Block is saved and its switch is on (FX64, the manager's N506 -
+  // N184): the check is skipped, so the saved setting checks nothing here until data arrives - first in the card, in
+  // the alert style, said as an alert (the console's twin says it of its own server's data)
+  function sicNoData(d){
+    const label={alert:'Alert', block:'Block'}[d.mode];
+    if(!label || d.install_off || d.has_data!==false) return '';
+    return 'This portal has no country data yet, so the saved '+label+' checks nothing on this portal until it has '
+      +"some: sign-ins to the portal go on as with Off. Its operator checks the download of the registries' file.";
   }
   // the setting as this card reads it: an object with one of the three modes (its own key - not one every object
   // has) and a list of countries
