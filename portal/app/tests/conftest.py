@@ -187,7 +187,7 @@ class FakePA:
         self.outside.append((token, network, browser, country, second))
 
     def portal_allowed(self, base, token, verify=True, *, organisation, employee, scope, countries, until,
-                       stopped_from):
+                       stopped_from, again=False):
         if self.allowed_refusal is not None:
             raise self.allowed_refusal
         if token in self.ended or token not in self.sessions:

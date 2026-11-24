@@ -664,6 +664,7 @@ def activity_reviewed(entry_id: str, body: ReviewIn, admin=Depends(current_org_a
 
 # --- "Allow until" on a blocked entry, and Remove (Phase 7b, N191, N212-N214; N372 onward) ----------
 ALLOW_DAYS = 30                               # the furthest date, from the organisation's today
+TOLD_EVERY = timedelta(hours=1)               # PhishAwareness's WIDER_EVERY: a repeat within is `throttled`
 AT_ANY = "allow_any"                          # PhishAwareness's step-up for "all countries" (N343)
 OWN_ENTRY = "Nobody approves their own sign-in - another administrator must."
 BAD_DATE = "Pick a date from today to 30 days from now, by your organisation's own days."
@@ -745,8 +746,22 @@ def _day(day: date) -> str:
     return f"{day.day} {day.strftime('%B %Y')}"
 
 
+def _taken_away(db: Session, user_id: str, giver: str, codes, until: datetime, now: datetime) -> bool:
+    """Was this same widening - this administrator's, for this employee, with these countries (none:
+    "all countries" - they say the scope), to this end - given within TOLD_EVERY and every such allowance
+    taken away since (FX80 - the re-review's RS1, N509)? Then PhishAwareness is told it again: it never
+    hears of a removal (N338), and it answers a plain repeat within the hour `throttled` - nobody told.
+    Any of them still active: a plain repeat."""
+    a = m.PortalSignInAllowance
+    given = db.execute(select(a.countries, a.removed_at).where(
+        a.user_id == user_id, a.granted_by == giver, a.until == until,
+        a.created_at > now - TOLD_EVERY)).all()
+    same = [removed for countries, removed in given if sorted(countries or ()) == sorted(codes or ())]
+    return bool(same) and all(removed is not None for removed in same)
+
+
 def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str, codes, until: date,
-                stopped_from: list[str], with_code: bool) -> None:
+                stopped_from: list[str], with_code: bool, again: bool = False) -> None:
     """N213 through PhishAwareness (N374): an allowance wider than its entry
     is told to the organisation's other administrators - PhishAwareness
     knows them, the portal does not (N83) - with this admin's own session,
@@ -763,7 +778,7 @@ def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str,
     db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
     try:
         pa.portal_allowed(base, token, conn.verify_tls, organisation=conn.tenant_id, employee=employee,
-                          scope=scope, countries=codes, until=until, stopped_from=stopped_from)
+                          scope=scope, countries=codes, until=until, stopped_from=stopped_from, again=again)
     except pa.PASessionEnded as ended:
         raise admin_session_ended(db, row, ended.code, ended.where) from None
     except pa.PAError as exc:
@@ -833,8 +848,9 @@ def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depend
     if with_code:
         _own_code(db, row, body.code, at=AT_ANY, employee=email, unavailable=ALLOW_UNAVAILABLE_CODE)
     if wider:
+        again = _taken_away(db, user_id, giver, codes, until, now)
         _tell_wider(db, row, employee=email, scope=scope, codes=codes, until=body.until, stopped_from=outside,
-                    with_code=with_code)
+                    with_code=with_code, again=again)
     allowance_id = str(uuid.uuid4())
     try:
         with short_wait(db):

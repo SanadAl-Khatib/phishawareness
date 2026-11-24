@@ -888,13 +888,16 @@ class PortalAllowedIn(BaseModel):
     `scope` and its `countries` (1 to 30 codes, listed only - of the names
     table, or of `stopped_from`); `until` - the organisation's last day of it;
     `stopped_from` - the countries the sign-in was stopped from (one or two:
-    codes, of the names table or not, or "unknown" - N424)."""
+    codes, of the names table or not, or "unknown" - N424); `again` - this
+    same widening was given within the hour and taken away at the portal
+    since (FX80, N509): told again, never `throttled`."""
     organisation: str = Field(min_length=1, max_length=36)
     employee: str = Field(max_length=200)
     scope: Literal["listed", "any"]
     countries: Optional[list[str]] = Field(default=None, max_length=30)
     until: date
     stopped_from: list[str] = Field(min_length=1, max_length=2)
+    again: bool = False
 
     @model_validator(mode="after")
     def _closed(self) -> "PortalAllowedIn":

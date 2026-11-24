@@ -308,7 +308,7 @@ def test_it_is_in_the_openapi_description():
     spec = app.openapi()
     assert "/api/v1/auth/portal-session/allowed" in spec["paths"]
     assert set(spec["components"]["schemas"]["PortalAllowedIn"]["properties"]) == {
-        "organisation", "employee", "scope", "countries", "until", "stopped_from"}
+        "organisation", "employee", "scope", "countries", "until", "stopped_from", "again"}     # FX80
     answers = spec["paths"]["/api/v1/auth/portal-session/allowed"]["post"]["responses"]
     assert "day_full" in answers["429"]["description"] and "portal" in answers["403"]["description"]
     assert spec["components"]["schemas"]["PortalAllowedOut"]["properties"]["status"]["enum"] == [

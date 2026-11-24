@@ -414,7 +414,8 @@ def test_phishawareness_is_told_with_the_admins_own_session(monkeypatch):
     words = {"organisation": "T1", "employee": ANN, "scope": "listed", "countries": ["US", "JP"],
              "until": date(2026, 11, 19), "stopped_from": ["US"]}
     pa.portal_allowed("https://pa.test/", "pas_token", True, **words)
-    assert sent == [("https://pa.test/api/v1/auth/portal-session/allowed", {**words, "until": "2026-11-19"},
+    assert sent == [("https://pa.test/api/v1/auth/portal-session/allowed",
+                     {**words, "until": "2026-11-19", "again": False},                   # FX80
                      {"Authorization": "Bearer pas_token"})]
     with pytest.raises(pa.PASessionEnded) as ended:
         pa.portal_allowed("https://pa.test", "pas_token", True, **words)

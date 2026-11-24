@@ -1165,7 +1165,8 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
     with _short_wait(db):
         lock_roster(db, tenant.id)           # one decision per organisation at a time, as N12's
         told = _widened(db, tenant.id, now)
-        bound = ("throttled" if _told_within_the_hour(told, user.email, body, now)
+        # a widening taken away at the portal since it was told is a new one (FX80, N509): never throttled
+        bound = ("throttled" if not body.again and _told_within_the_hour(told, user.email, body, now)
                  else DAY_FULL if len(told) >= WIDER_A_DAY else None)
         if bound is None:
             db.add(record)

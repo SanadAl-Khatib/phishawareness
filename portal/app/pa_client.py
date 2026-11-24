@@ -374,7 +374,8 @@ _REFUSED = (403, 404, 422)       # its own refusals of the call (FX34): an answe
 
 
 def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: str, employee: str,
-                   scope: str, countries: list[str] | None, until: date, stopped_from: list[str]) -> None:
+                   scope: str, countries: list[str] | None, until: date, stopped_from: list[str],
+                   again: bool = False) -> None:
     """Tell PhishAwareness that its administrator gave an employee an "Allow
     until" WIDER than the stopped sign-in it was given on (Phase 7b, N213,
     N374) - "any", or a list with a country the entry did not have: POST
@@ -392,7 +393,8 @@ def portal_allowed(base_url: str, token: str, verify_tls=True, *, organisation: 
     answer: not told). The token is never logged."""
     url = f"{base_url.rstrip('/')}/api/v1/auth/portal-session/allowed"
     body = {"organisation": organisation, "employee": employee, "scope": scope, "countries": countries,
-            "until": until.isoformat(), "stopped_from": list(stopped_from)}
+            "until": until.isoformat(), "stopped_from": list(stopped_from),
+            "again": again}            # taken away here since it was told: told again (FX80, N509)
     try:
         r = httpx.post(url, json=body, headers={"Authorization": f"Bearer {token}"},
                        timeout=SESSION_CHECK_TIMEOUT, verify=verify_tls)
