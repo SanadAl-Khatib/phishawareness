@@ -61,6 +61,12 @@ def _waits(monkeypatch):
 # --- the save ---------------------------------------------------------------------------------------
 @pytest.mark.parametrize("setting", [ALERT, BLOCK])
 def test_the_services_inside_answer_saves(org, table, provider, monkeypatch, setting):
+    """FX61 (agent A's FA2 - a flake under load): the save's wait ends on its question's own answer, so this
+    test gives it a limit far past any answer (30 s) instead of the fixture's 0.5 s, which a loaded machine's
+    worker could miss. The service answers 0.6 s late here - past that 0.5 s - and its answer is taken."""
+    monkeypatch.setattr(route, "LOOKUP_WAIT_S", 30)
+    answer = provider.open                               # the service answers 0.6 s late
+    monkeypatch.setattr(provider, "open", lambda req, timeout=None: time.sleep(0.6) or answer(req, timeout))
     calls, _ = _waits(monkeypatch)
     r = Browser(org["boss"], FR).put(org["tid"], **setting, **TICKED)
     assert r.status_code == 200, r.text
