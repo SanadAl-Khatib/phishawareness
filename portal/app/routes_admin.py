@@ -677,6 +677,13 @@ ALLOW_UNAVAILABLE_CODE = ("PhishAwareness did not answer, so nothing was allowed
 ALLOW_DAY_FULL = ("Nothing was allowed: in the last 24 hours your other administrators were told of as many "
                   "wider allowances as PhishAwareness tells in a day. You can still allow \"These countries "
                   "only\", or try again later.")
+# ... with "all countries": PhishAwareness checked - and used - the code before (FX46 with RF2); the refusal's
+# code lets the page tell it from the rate limiter's 429, which says no code either
+ALLOW_DAY_FULL_CODE = ("Nothing was allowed: in the last 24 hours your other administrators were told of as "
+                       "many wider allowances as PhishAwareness tells in a day. You can still allow \"These "
+                       "countries only\", or try again later with a new code - the one you typed has been "
+                       "used.")
+DAY_FULL = "day_full"
 ALLOW_BUSY = "The server is busy, so nothing was allowed. Try again in a moment."
 ALLOW_BUSY_CODE = ("The server is busy, so nothing was allowed. Try again in a moment with a new code - the "
                    "one you typed has been used.")
@@ -719,15 +726,15 @@ def _day(day: date) -> str:
 
 
 def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str, codes, until: date,
-                stopped_from: list[str], unavailable: str) -> None:
+                stopped_from: list[str], unavailable: str, day_full: str = ALLOW_DAY_FULL) -> None:
     """N213 through PhishAwareness (N374): an allowance wider than its entry
     is told to the organisation's other administrators - PhishAwareness
     knows them, the portal does not (N83) - with this admin's own session,
     asked of the PhishAwareness this session came from, BEFORE anything is
     kept here. The session ended there -> it ends here (401); its day of
-    wider allowances full -> 429 ALLOW_DAY_FULL, nothing kept (FX1, N422 -
-    a widening told of exactly this within the hour is kept); not told ->
-    503 `unavailable`, nothing kept."""
+    wider allowances full -> 429 `day_full` (code DAY_FULL), nothing kept
+    (FX1, N422 - a widening told of exactly this within the hour is kept);
+    not told -> 503 `unavailable`, nothing kept."""
     base, token = row.pa_base_url, row.backend_token
     conn = pa.resolve_conn(db)
     db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
@@ -741,7 +748,7 @@ def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str,
             log.warning("allow until: PhishAwareness told the organisation's administrators of as many wider "
                         "allowances in the last 24 hours as it tells in a day - this one was not told, "
                         "nothing was kept")
-            raise HTTPException(429, ALLOW_DAY_FULL) from None
+            raise StepRefused(429, day_full, DAY_FULL) from None
         log.warning("allow until: PhishAwareness was not told of an allowance wider than its entry (%s) - "
                     "nothing was kept", pa.describe(exc))
         raise HTTPException(503, unavailable, headers={"Retry-After": "30"}) from None
@@ -792,7 +799,8 @@ def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depend
         _own_code(db, row, body.code, at=AT_ANY, employee=email, unavailable=ALLOW_UNAVAILABLE_CODE)
     if wider:
         _tell_wider(db, row, employee=email, scope=scope, codes=codes, until=body.until, stopped_from=outside,
-                    unavailable=ALLOW_UNAVAILABLE_CODE if with_code else ALLOW_UNAVAILABLE)
+                    unavailable=ALLOW_UNAVAILABLE_CODE if with_code else ALLOW_UNAVAILABLE,
+                    day_full=ALLOW_DAY_FULL_CODE if with_code else ALLOW_DAY_FULL)
     allowance_id = str(uuid.uuid4())
     try:
         with short_wait(db):
