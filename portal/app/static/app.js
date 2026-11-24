@@ -3330,10 +3330,18 @@ const Adm = (() => {
   function sicAddress(d, second){
     const a=d.your_address || {};
     return ['Your address now, as this portal sees it: '+(a.name || 'not known')+'.',
-      !second ? '' : a.second===null || a.second===undefined ? 'The lookup service has no answer for it yet.'
-        : a.second==='none' ? 'The lookup service names no country for it.'
-        : 'The lookup service places it in '+(a.second_name || a.second)+'.',
+      !second ? '' : sicSecond(d, a),
       a.country==='private' ? SIC_PRIVATE : ''];
+  }
+  // the lookup's line for that address (FX74, RF3 - the console's N588): a remembered answer as it is; with none,
+  // "yet" only where the service will be asked (an address with a country, inside the trusted countries or under
+  // Block - standing.stand's ask); a private network is never asked - said so; any other never asked: no line
+  function sicSecond(d, a){
+    if(a.second==='none') return 'The lookup service names no country for it.';
+    if(a.second!==null && a.second!==undefined) return 'The lookup service places it in '+(a.second_name || a.second)+'.';
+    if(a.country==='private') return 'The lookup service is never asked about a private network.';
+    const inside=(d.countries || []).some((c)=>c && c.code===a.country);
+    return a.country && (inside || d.mode==='block') ? 'The lookup service has no answer for it yet.' : '';
   }
   // whether this portal can ask the lookup service itself (N209, N351) - and, the setting on, whether it does
   function sicLookup(d, on){
