@@ -386,6 +386,7 @@ def read_sign_in_countries(now: datetime | None = None) -> bool:
         if exc.status == 404 and exc.detail in SETTING_GONE:
             with SessionLocal() as db:
                 since, dropped = trusted_countries.gone(db, now, SETTING_GONE_AFTER)
+                on = trusted_countries.stored(db).on         # what stays (RS3, FX84): never read is Off
             if dropped:
                 _failed("sign_in_countries:off", now, "sign-in countries: PhishAwareness has had no such "
                         "setting for this portal's organisation since %s UTC (HTTP 404 - it may be older "
@@ -394,7 +395,8 @@ def read_sign_in_countries(now: datetime | None = None) -> bool:
             else:
                 _failed("sign_in_countries:gone", now, "sign-in countries: PhishAwareness has no such "
                         "setting for this portal's organisation (HTTP 404 - it may be older than this "
-                        "portal) - the setting read last stays until that has lasted a day")
+                        "portal) - %s", "the setting read last stays until that has lasted a day" if on
+                        else "Off: no sign-in is checked by country")
             return False
         with SessionLocal() as db:
             stays = ("the setting read last stays" if trusted_countries.stored(db).on
