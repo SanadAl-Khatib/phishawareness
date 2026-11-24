@@ -23,5 +23,9 @@ export const daysOn = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 
 // a day in the emails' words: "28 November 2026"
 export const dayWords = (day) => new Date(`${day}T12:00:00Z`)
   .toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-// the organisation's last day of an allowance that lasts until `until` - its next midnight there (N330)
-export const lastDayOf = (until, zone) => dayWords(orgDay(Date.parse(until) - 1, zone));
+// the organisation's last day of an allowance that lasts until `until` - its next midnight there (N330); nothing for
+// an instant it cannot read, as time.js (review FX90: Intl throws on an invalid date)
+export const lastDayOf = (until, zone) => {
+  const end = Date.parse(until);
+  return Number.isNaN(end) ? "" : dayWords(orgDay(end - 1, zone));
+};

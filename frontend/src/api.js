@@ -642,11 +642,19 @@ export async function wasntMe() {
 // --- the administrators' "To review" list (Phase 7a, N20; backend
 // routes_review.py) - organisation administrators and the super administrator
 // (anyone else: a 403). `state`: "open" (what waits) or "reviewed".
+// Each entry is an object, and its active allowances are none (null, or not there) or a list - each with its
+// `until` a time (the list names its last day by it) and its `countries` none or a list (review FX90 - the
+// re-review's RF2-1, FX47's rule): anything else would throw while the list is drawn, and the console would go
+// blank - it is no proper answer, a failed read. (`aTime`, `anObject`: the setting's checks, below.)
+const noneOr = (v, shaped) => v === undefined || v === null || shaped(v);
+const allowancesShaped = (list) => noneOr(list, (l) => Array.isArray(l)
+  && l.every((a) => aTime(a?.until) && noneOr(a.countries, Array.isArray)));
 export async function getReview(state = "open") {
   const body = await req(`/api/v1/review?state=${state}`);
   // each entry's organisation's time zone (N507, FX66): a name, or none (null - UTC's days); not there: none
   const zoned = (e) => e?.time_zone === undefined || e.time_zone === null || typeof e.time_zone === "string";
-  if (!Array.isArray(body?.entries) || !body.entries.every(zoned)) throw notProper(200);
+  const shaped = (e) => anObject(e) && zoned(e) && allowancesShaped(e.allowances);
+  if (!Array.isArray(body?.entries) || !body.entries.every(shaped)) throw notProper(200);
   return body.entries;
 }
 // An entry is reviewed, with what the administrator found if they wrote it
