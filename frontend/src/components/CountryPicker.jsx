@@ -21,7 +21,10 @@ import { countryName } from "../signIns.js";
 // when more match than are shown - and which country a ticked match added (the
 // focus leaves its box for the search, so the box's own new state is not
 // heard). Set when the search changes, not at each render: a line that stays
-// the same is not said again at the next key.
+// the same is not said again at the next key. A tick or an untick made in the
+// list itself empties the "added" line - it is no longer the last thing done,
+// and the count line says the new count; what the search found stays (review
+// FX93, RF2-4 - N628).
 const SHOWN = 12;
 const BY_NAME = Object.keys(NAMES).sort((a, b) => NAMES[a].localeCompare(NAMES[b]));
 const typedOf = (text) => text.trim().toLowerCase();
@@ -40,6 +43,7 @@ export default function CountryPicker({ legend, chosen, onChange, max = 30 }) {
   const [listed, setListed] = useState(chosen);
   const [find, setFind] = useState("");
   const [said, setSaid] = useState("");           // what the search found, or the match just ticked (FX38)
+  const [added, setAdded] = useState(false);      // ... last set by a match ticked: "<Country> added." (FX93)
   const search = useRef(null);
   const id = useId();
   const matches = found(typedOf(find), listed).slice(0, SHOWN);
@@ -48,13 +52,17 @@ export default function CountryPicker({ legend, chosen, onChange, max = 30 }) {
   function look(text) {
     setFind(text);
     setSaid(foundLine(typedOf(text), listed));
+    setAdded(false);
   }
   function tick(code, on) {
     onChange(on ? [...chosen, code] : chosen.filter((c) => c !== code));
     if (on && !listed.includes(code)) {
       setListed([...listed, code]);
       setSaid(`${countryName(code)} added.`);
+      setAdded(true);
       search.current?.focus();
+    } else if (added) {
+      setSaid("");                // a box in the list itself (FX93)
     }
   }
   const box = (code) => {
