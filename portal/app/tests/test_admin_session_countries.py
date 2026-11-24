@@ -274,7 +274,7 @@ def test_the_admins_own_network_is_asked_about_here_once(fake_pa, table, service
     browser = _signed_in(fake_pa)
     c._set("block", second=True)
     asked = []
-    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None:
+    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None, counted=False:
                         asked.append((network, then, account)))
     for _ in range(3):
         assert browser.get(OVERVIEW).status_code == 200                           # nothing waits

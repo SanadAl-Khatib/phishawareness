@@ -48,16 +48,18 @@ The days' counts: one row per day (UTC) in this app's table - how many
 questions were sent (`asked`) and how many could not be asked (`not_asked`),
 each an UPDATE that adds one, right across processes and restarts. A
 question takes its place under COUNTRY_LOOKUP_DAILY_MAX there before it is
-sent. The upkeep job deletes the rows after 90 days.
+sent. The upkeep job deletes the rows after 90 days. A refusal the caller
+says was counted earlier that day is not counted again (FX76).
 
 What callers have:
 - available(): a known provider AND a token on this server;
 - remembered(network): the fresh answer, if there is one (None otherwise);
-- ask(network, then=None, account=None): in the background - at most one
-  question in flight per network; `then(answer)` is called once, in a
-  worker's thread (never the caller's, which may hold a lock), with the
+- ask(network, then=None, account=None, counted=False): in the background -
+  at most one question in flight per network; `then(answer)` is called once,
+  in a worker's thread (never the caller's, which may hold a lock), with the
   answer or None; `account`: whose question it is - a new question counts on
-  it (joining one in flight, or a remembered answer, costs nothing);
+  it (joining one in flight, or a remembered answer, costs nothing); when
+  none goes out, its false answer says why (NotAsked);
 - wait(network, seconds, account=None): ask, and wait at most that long -
   None at once when nothing may be asked, the breaker is open, today's cap
   or the account's is reached or every worker is busy (the question still
@@ -102,6 +104,7 @@ MAX_WAITING = 64                       # questions in flight at most (sent or qu
 MEMORY = 10_000                        # networks in the in-process copy at most
 ACCOUNT_DAILY_MAX = 50                 # new questions one account may cause a day, in this process (S4)
 ACCOUNTS = 10_000                      # accounts counted at most (the one counted longest ago goes first)
+DAILY_REFUSALS = ("cap", "account")    # refusals that hold to the next UTC day: asked again only then (FX76)
 NO_COUNTRY = "none"                    # the provider's own "no country"
 _CODE = re.compile(r"[A-Z]{2}\Z")
 _POOL = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="country-lookup")
@@ -547,25 +550,28 @@ def _refusal(now: datetime) -> str | None:
     return None
 
 
-def _start(net: str | None, then, account: str | None = None) -> tuple[_Question | None, str | None]:
-    """(the question in flight, None) - or (None, the answer at once: a
-    remembered one, or None when nothing is asked). A NEW question counts on
-    `account` (S4)."""
+def _start(net: str | None, then, account: str | None = None,
+           counted: bool = False) -> tuple[_Question | None, str | None, str | None]:
+    """(the question in flight, None, None) - or (None, the answer at once -
+    a remembered one -, None), or (None, None, why none went out: "nothing"
+    to ask, "no_service", or the refusal - "breaker", "cap", "busy",
+    "account"). A NEW question counts on `account` (S4). A refusal counts as
+    not asked - unless `counted` (FX76)."""
     if net is None or _special(net):
-        return None, None
+        return None, None, "nothing"
     now = _now()
     if not available():
         _failed("no_service", now)
-        return None, None
+        return None, None, "no_service"
     hit = _in_memory(net, now)
     if hit is not None:
-        return None, hit
+        return None, hit, None
     with _lock:
         q = _in_flight.get(net)
         if q is not None:
             if then is not None:
                 q.then.append(then)
-            return q, None
+            return q, None, None
         refusal = _refusal(now)
         if refusal is None and account is not None and not _spend(account, now.date()):
             refusal = "account"
@@ -575,24 +581,38 @@ def _start(net: str | None, then, account: str | None = None) -> tuple[_Question
                 q.then.append(then)
     if refusal is not None:
         _failed(refusal, now)
-        _POOL.submit(_not_asked, now.date())
-        return None, None
+        if not counted:
+            _POOL.submit(_not_asked, now.date())
+        return None, None, refusal
     _POOL.submit(_run, net, q)
-    return q, None
+    return q, None, None
 
 
-def ask(network, then=None, *, account: str | None = None) -> bool:
+class NotAsked(str):
+    """ask's answer when no question went out: false - so `if not ask(...)`
+    reads as it always did - and its text says why (FX76)."""
+
+    def __bool__(self) -> bool:
+        return False
+
+
+def ask(network, then=None, *, account: str | None = None, counted: bool = False) -> bool | NotAsked:
     """Ask in the background (see the module's text). `then(answer)`, when
     given, is called once in a worker's thread: a code, NO_COUNTRY, or None.
     `account`: whose question it is (S4). True when a question is in flight
-    or its answer known now; False when none went out - refused (the
-    breaker, the cap, too many waiting, the account's quota), no service,
-    nothing to ask: the caller may ask again later (the silent-failure
-    review's F3, N433)."""
-    q, answer = _start(network_of(network), then, account)
+    or its answer known now; a NotAsked - false - when none went out:
+    refused (the breaker, the cap, too many waiting, the account's quota), no
+    service, nothing to ask: the caller may ask again later (the
+    silent-failure review's F3, N433). Its text says why: "nothing",
+    "no_service", "breaker" or "busy" (either may pass in BREAKER_FOR), "cap"
+    or "account" (DAILY_REFUSALS: neither frees before the next UTC day -
+    FX76, N620). `counted`: a refusal of this question was counted earlier
+    this UTC day - the caller's (session, network) pair - so a refusal now
+    is not counted again (N620)."""
+    q, answer, why = _start(network_of(network), then, account, counted)
     if q is None and then is not None:
         _POOL.submit(_call, then, answer)
-    return q is not None or answer is not None
+    return True if q is not None or answer is not None else NotAsked(why)
 
 
 def wait(network, seconds: float, *, account: str | None = None) -> str | None:
@@ -602,7 +622,7 @@ def wait(network, seconds: float, *, account: str | None = None) -> str | None:
     net = network_of(network)
     with _lock:
         queued = net is not None and net not in _in_flight and len(_in_flight) >= WORKERS
-    q, answer = _start(net, None, account)
+    q, answer, _ = _start(net, None, account)
     if q is None:
         return answer
     if queued:                                          # behind every worker: nobody waits (N207)

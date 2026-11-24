@@ -46,7 +46,7 @@ _said, _from, _csrf, _running = s._said, s._from, s._csrf, s._running
 def _asks(monkeypatch) -> list:
     """Each lookup.ask: (network, has a callback, account) - nothing is really asked; each "went out"."""
     calls = []
-    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None:
+    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None, counted=False:
                         calls.append((network, then is not None, account)) or True)
     return calls
 

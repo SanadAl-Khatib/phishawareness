@@ -790,7 +790,7 @@ def _outside_on_record(db: Session, row: m.PortalSession, user: m.PortalUser, ne
 
 # --- the lookup service for a running session (Phase 7b, N207) ------------------------------------------
 ASKED_MAX = 4096         # (session, network) pairs a request asked about, kept in this process at most
-_asked: dict[tuple[str, str], datetime | None] = {}    # oldest first; a time: refused unsent then (FX16)
+_asked: dict[tuple[str, str], tuple | None] = {}    # oldest first; (time, why): refused unsent (FX16, FX76)
 _carried: dict[tuple[str, str], tuple] = {}   # what a refused first ask carried: (device, trusted, sign_in)
 _asked_lock = threading.Lock()
 
@@ -804,7 +804,7 @@ def _first_time(session_id: str, network: str, now: datetime) -> bool:
     with _asked_lock:
         if key in _asked:
             refused = _asked.pop(key)
-            if refused is None or not _again(refused, now):
+            if refused is None or not _again(*refused, now):
                 _asked[key] = refused
                 return False
         while len(_asked) >= ASKED_MAX:
@@ -813,23 +813,24 @@ def _first_time(session_id: str, network: str, now: datetime) -> bool:
         return True
 
 
-def refused_unsent(session_id: str, network: str, now: datetime, *, device: str | None = None,
-                   trusted: datetime | None = None, sign_in: bool = False) -> None:
+def refused_unsent(session_id: str, network: str, now: datetime, *, why: str | None = None,
+                   device: str | None = None, trusted: datetime | None = None,
+                   sign_in: bool = False) -> None:
     """The lookup sent no question about `network` for this session - the
     breaker, the cap, too many waiting, the account's quota (the
-    silent-failure review's F3, N433): kept with its time, so a later
-    request asks again (_again) - for a sign-in's question, about the
-    session's own network too. What the first ask carried - the device and
-    the day trust its sign-in or code to go on gave - is kept with it, so
-    the later ask's answer clears that trust as a first answer would (the
-    re-review's RS5, FX82)."""
+    silent-failure review's F3, N433): kept with its time and `why` (the
+    lookup's NotAsked - FX76), so a later request asks again (_again) - for
+    a sign-in's question, about the session's own network too. What the
+    first ask carried - the device and the day trust its sign-in or code to
+    go on gave - is kept with it, so the later ask's answer clears that
+    trust as a first answer would (the re-review's RS5, FX82)."""
     key = (session_id, network)
     with _asked_lock:
         _asked.pop(key, None)
         _carried.pop(key, None)
         while len(_asked) >= ASKED_MAX:
             del _asked[next(iter(_asked))]
-        _asked[key] = now
+        _asked[key] = (now, why)
         if trusted is not None:
             while len(_carried) >= ASKED_MAX:
                 del _carried[next(iter(_carried))]
@@ -847,11 +848,25 @@ def _refused_unsent(session_id: str, network: str) -> bool:
         return _asked.get((session_id, network)) is not None
 
 
-def _again(refused: datetime, now: datetime) -> bool:
+def _refused_today(session_id: str, network: str, now: datetime) -> bool:
+    """Was this pair's question refused unsent earlier this UTC day (in this
+    process)? That refusal was counted as not asked: a refusal of the
+    question asked again is not counted again that day - each refused pair
+    counts once a day (FX76, N620)."""
+    with _asked_lock:
+        refused = _asked.get((session_id, network))
+    return refused is not None and refused[0].date() == now.date()
+
+
+def _again(refused: datetime, why: str | None, now: datetime) -> bool:
     """A question refused unsent is asked again after BREAKER_FOR - or once
-    the UTC day has changed, as the caps' day does."""
+    the UTC day has changed, as the caps' day does; one refused for the
+    day's cap or the account's quota only then: neither frees before
+    midnight (FX76, N620)."""
     from app.countries import lookup
-    return now - refused >= lookup.BREAKER_FOR or now.date() != refused.date()
+    if now.date() != refused.date():
+        return True
+    return why not in lookup.DAILY_REFUSALS and now - refused >= lookup.BREAKER_FOR
 
 
 def ask_for_session(row: m.PortalSession, network: str | None, where, *, family: str | None,
@@ -871,8 +886,9 @@ def ask_for_session(row: m.PortalSession, network: str | None, where, *, family:
     with no callback: the portal has no events for them, and from the
     answer on their next request from there is checked by it (N369). A
     question the lookup refused unsent is asked again once it has waited
-    (refused_unsent, FX16) - an employee session's own network too, when its
-    sign-in's question was refused so."""
+    (refused_unsent, FX16; a daily refusal the next UTC day - FX76) - an
+    employee session's own network too, when its sign-in's question was
+    refused so; refused again the same day, it is not counted again (N620)."""
     if not where.ask or where.second is not None:
         return
     own = network == row.ip_prefix and row.kind == sessions.EMPLOYEE
@@ -880,6 +896,7 @@ def ask_for_session(row: m.PortalSession, network: str | None, where, *, family:
         return
     from app.countries import lookup
     now = lookup._now()
+    counted = _refused_today(row.id, network, now)      # read before _first_time forgets the refusal
     if trusted is None and not _first_time(row.id, network, now):
         return
     sign_in = False
@@ -887,13 +904,14 @@ def ask_for_session(row: m.PortalSession, network: str | None, where, *, family:
     if carried is not None:                # asked again: what its first ask carried (FX82)
         device, trusted, sign_in = carried
     if row.kind == sessions.ADMIN:           # no callback: the next request reads the answer (N369)
-        asked = lookup.ask(network, account=row.subject)
+        asked = lookup.ask(network, account=row.subject, counted=counted)
     else:
         asked = lookup.ask(network, partial(late_answer, user_id=row.subject, session_id=row.id,
                                             judged=network, network=network, family=family, device=device,
-                                            trusted=trusted, sign_in=sign_in), account=row.subject)
-    if not asked:
-        refused_unsent(row.id, network, now, device=device, trusted=trusted, sign_in=sign_in)
+                                            trusted=trusted, sign_in=sign_in), account=row.subject,
+                           counted=counted)
+    if not asked:                          # its text says why (FX76)
+        refused_unsent(row.id, network, now, why=asked, device=device, trusted=trusted, sign_in=sign_in)
 
 
 def current_employee(request: Request, db: Session = Depends(get_db)) -> m.PortalUser:

@@ -376,7 +376,10 @@ endpoints actively reject credential-shaped fields.
   again by the session's next request once 5 minutes have passed or the day
   has changed - a sign-in's, about the network it signed in from (FX16) -
   with the day trust that sign-in or code to go on gave, which an answer
-  outside clears as a first answer would (FX82).
+  outside clears as a first answer would (FX82). One that either daily cap
+  kept back is asked again only once the UTC day has changed, and a session's
+  question about one network counts as not asked once a UTC day at most,
+  however often it is asked again (FX76).
   IPinfo's data is under CC BY-SA 4.0:
   its credit line - "IP address data is powered by IPinfo", linked to
   `https://ipinfo.io` - is shown wherever one of its answers is (the setting
