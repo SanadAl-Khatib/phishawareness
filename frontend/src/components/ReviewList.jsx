@@ -90,12 +90,21 @@ export default function ReviewList({ role }) {
   const problem = useRef(null);
   const markFrom = useRef(null);                    // the entry's button that opened a dialog
 
-  const load = useCallback((which) => {
+  // `later`: the caller says a failed read itself, next to its own sentence and in the same render (the alert line
+  // takes its words once - review FX110, N726); it gets the failure's words back ("" when the read worked).
+  const load = useCallback((which, later = false) => {
     const current = latest();
     setLoadErr("");
     return getReview(which)
-      .then((list) => current() && setEntries(list))
-      .catch((e) => current() && setLoadErr(e.message));
+      .then((list) => {
+        if (current()) setEntries(list);
+        return "";
+      })
+      .catch((e) => {
+        if (!current()) return "";
+        if (!later) setLoadErr(e.message);
+        return e.message;
+      });
   }, [latest]);
   useEffect(() => { load(state); }, [load, state]);
 
@@ -119,7 +128,13 @@ export default function ReviewList({ role }) {
     setMarking(null);
     setAllowing(null);
     setRemoving(null);
-    await load(state);
+    const failed = await load(state, true);
+    // a failed read takes the list away - the list as it was is never drawn as if it were current - and is said
+    // with the sentence, in the same render (review FX110, N726)
+    if (failed) {
+      setEntries(null);
+      setLoadErr(failed);
+    }
     if (reviewedNow) setSaid(sentence);
     else setErr(sentence);
     if (focusIsStill(markFrom.current)) (reviewedNow ? message : problem).current?.focus();
@@ -129,7 +144,7 @@ export default function ReviewList({ role }) {
     + `${appOf(e)}, ${browserOf(e)}, ${networkOf(e)}. ${at(e.at)}.`;
   const reviewed = (e) => `Reviewed by ${e.reviewed_by || "an administrator"}, ${at(e.reviewed_at)}.`
     + `${e.note ? ` Note: ${e.note}` : ""}`;
-  const problemText = err || (loadErr && `Could not load the list: ${loadErr}`);
+  const problemText = [err, loadErr && `Could not load the list: ${loadErr}`].filter(Boolean).join(" ");
   return (
     <div className="panel fade-in">
       <div className="panel-head"><h2 ref={heading} tabIndex={-1}>To review</h2></div>
