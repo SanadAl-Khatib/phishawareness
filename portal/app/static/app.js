@@ -64,6 +64,7 @@ const App = (() => {
                             pause=true, oneTimeCode=false}={}){
     const admin=path.startsWith('/api/portal/admin/');
     const asked=epoch;
+    const place=++sentPlace;          // its place among the requests sent (FX68's twin)
     const before=confirms;            // the right codes heard before this request went (FX16)
     const opt={ method, headers:{}, credentials:'same-origin' };
     if(method!=='GET'){ opt.headers['X-CSRF-Token']=csrf!=null ? csrf : cookie(admin?'portal_admin_csrf':'portal_csrf'); }
@@ -90,7 +91,7 @@ const App = (() => {
       // line while this tab shows the account the request was for
       if(r.status===401 && err.code===OUTSIDE_COUNTRY){
         err.message=outsideText(d);
-        if(asked===epoch && (admin ? state.admin : state.empUser)) outsideSaid(err.message);
+        if(asked===epoch && (admin ? state.admin : state.empUser)) outsideSaid(err.message, place);
         throw err;
       }
       // not an end: the request waits for the account's code for this network,
@@ -126,7 +127,7 @@ const App = (() => {
       }
       throw err;
     }
-    if(asked===epoch) outsideOver();       // a request went through: the network is let in (N192)
+    if(asked===epoch) wentThrough(place);  // a request went through: the network is let in (N192)
     return data;
   }
 
@@ -163,7 +164,20 @@ const App = (() => {
   const OUTSIDE_SENTENCE='This network is outside the countries your organisation trusts. An administrator must '
     +'approve it. Your administrators have been told.';
   const outsideText=(d)=>typeof d==='string' && d.trim() ? d : OUTSIDE_SENTENCE;
-  function outsideSaid(text){ const p=$('outside'); if(p && p.textContent!==text) p.textContent=text; }
+  // The line follows the newest request that answered (FX68's twin - the console's FX68 and RQ1): each request
+  // has its place in the order they were sent; a refusal of one sent before the latest that went through is old
+  // news (the network was let in by then), and one that went through takes the line away only when it was sent
+  // after the latest refused - answers may come back in another order.
+  let sentPlace=0, refusedPlace=0, passedPlace=0;
+  function outsideSaid(text, place){
+    if(place<=passedPlace) return;
+    refusedPlace=Math.max(refusedPlace, place);
+    const p=$('outside'); if(p && p.textContent!==text) p.textContent=text;
+  }
+  function wentThrough(place){
+    passedPlace=Math.max(passedPlace, place);
+    if(place>refusedPlace) outsideOver();
+  }
   function outsideOver(){ const p=$('outside'); if(p && p.textContent) p.textContent=''; }
 
   // --- the code again on a network the sign-in has not used (Phase 7a, N19) ----
@@ -230,7 +244,7 @@ const App = (() => {
     // taken once, before it goes (FX38): a read paused meanwhile becomes the
     // latest probe - it must not be handed this one's answer
     const probe=p.probe;
-    const asked=epoch;
+    const asked=epoch, place=++sentPlace;  // a request too: its place (FX68's twin)
     let r=null, data={};
     try{
       r=await fetch(probe.path, probe.opt);
@@ -241,7 +255,7 @@ const App = (() => {
     if(!r || pause!==p || asked!==epoch) return;
     if(r.ok){ probe.data=data; pauseOver(p); return; }
     // Block refused this network (Phase 7b, N192): no end - the question stays
-    if(r.status===401 && data && data.code===OUTSIDE_COUNTRY){ outsideSaid(outsideText(data.detail)); return; }
+    if(r.status===401 && data && data.code===OUTSIDE_COUNTRY){ outsideSaid(outsideText(data.detail), place); return; }
     if(r.status===401 && data && data.code && data.code!=='confirm_again'){
       ended(p.kind, {detail: typeof data.detail==='string' ? data.detail : '', code:data.code, where:data.where});
     }
