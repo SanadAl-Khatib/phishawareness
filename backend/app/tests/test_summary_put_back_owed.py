@@ -129,6 +129,10 @@ def test_a_put_back_the_busy_database_refused_is_made_by_the_next_run(org, clock
 
 def test_lines_no_administrator_got_whose_put_back_failed_are_said_by_the_next_run(org, clock, quick_busy,
                                                                                     heard, monkeypatch):
+    """Through the upkeep job: its summary stays due while the claim is owed (FX128), so "the next run" is
+    the job's own five minutes on."""
+    monkeypatch.setattr(upkeep.country_data, "upkeep_step", lambda now: False)      # not under test here
+    job = upkeep.Job(started=clock[0] - timedelta(minutes=2))                        # its summary is due
     holder = sqlite3.connect(quick_busy, timeout=0.3)
     real = mailer.send
 
@@ -138,13 +142,13 @@ def test_lines_no_administrator_got_whose_put_back_failed_are_said_by_the_next_r
         raise mailer.MailError("the mail server said no")
     monkeypatch.setattr(mailer, "send", refused)
     try:
-        assert upkeep.summarise(clock[0]) == 0
+        job.run_once(clock[0])                       # the summary went through: none sent
     finally:
         holder.rollback()
         holder.close()
     monkeypatch.setattr(mailer, "send", real)
     assert _records(org["tid"]) == 1                 # its put-back failed: owed
-    assert upkeep.summarise(clock[0] + timedelta(minutes=5)) == 2         # the next run: put back first ...
+    job.run_once(clock[0] + timedelta(minutes=5))    # the job's next run: put back first ...
     assert _lines_told(org["admin"]) == [templates.COUNTRIES_SUBJECT]     # ... and said
     assert heard.about_the_lines() == [("ERROR", OWED), ("WARNING", PAID)]
 

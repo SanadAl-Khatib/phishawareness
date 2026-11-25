@@ -476,6 +476,13 @@ def _owe(claims: list[str]) -> None:
             _owed[claim] = None
 
 
+def _owing() -> bool:
+    """Is a put-back owed? Then the summary stays due: the next run pays it
+    back first and says those lines (FX128, N638)."""
+    with _owed_lock:
+        return bool(_owed)
+
+
 def _pay_back(now: datetime) -> None:
     """The put-backs owed (_owe), made before this summary looks for any
     claim - so it says those organisations' lines as any others' (FX104,
@@ -658,8 +665,9 @@ class Job:
         _step("the country data", "the country data waits for the next run - the database was busy (%s)",
               country_data.upkeep_step, now)
         if now >= self._due(self.summarised, SUMMARY_EVERY):
+            # done when its step went through AND no put-back is owed - else due again at the next run
             if _step("the administrators' summary", "the administrators' summary waits for the next run - "
-                     "the database was busy (%s)", self._summarise, now) is not None:
+                     "the database was busy (%s)", self._summarise, now) is not None and not _owing():
                 self.summarised = now
 
     def _summarise(self, now: datetime) -> int:
