@@ -1814,14 +1814,15 @@ const Emp = (() => {
     return loadSecurity();
   }
   // The lists - read again after every action (one answer at a time: an older
-  // one is ignored). true: shown.
-  async function loadSecurity(){
+  // one is ignored). true: shown. `lead`: what an action said that went
+  // through - or ended meanwhile (its 404) - before this read (secAct, FX130).
+  async function loadSecurity(lead=''){
     const asked=++secAsked;
     let d;
     try{ d=await api('/api/portal/security'); }
     catch(e){
       if(e.handled || asked!==secAsked) return false;
-      return secFailed(e.status ? e.message : 'The portal did not answer.');
+      return secFailed(e.status ? e.message : 'The portal did not answer.', lead);
     }
     if(asked!==secAsked) return false;
     // every list a list, every row drawn - or "could not be loaded" (FX29)
@@ -1829,17 +1830,20 @@ const Emp = (() => {
       if(!App.allLists(d, SEC_LISTS)) throw new Error(App.UNREADABLE);
       sec=d; paintSecurity();
     }catch(e){
-      return secFailed(App.UNREADABLE);
+      return secFailed(App.UNREADABLE, lead);
     }
     return true;
   }
   const SEC_LISTS=['sessions','unfinished','devices','sign_ins','events','wrong_passwords'];
-  function secFailed(why){
+  // `lead`: an End or a Forget went through (or its 404 said it ended meanwhile) before this read: the card
+  // leads with it, and its one alert says it first, then the failed read - what was done is never lost behind
+  // the failure (FX130: FX110's rule, the Activity review's way - activityFailed)
+  function secFailed(why, lead=''){
     const text='Could not load your sign-ins: '+why;
     const box=$id('sec-lists');
-    if(box) box.innerHTML = `<p class="muted">${App.esc(text)}</p>
+    if(box) box.innerHTML = `${lead ? `<p>${App.esc(lead)}</p>` : ''}<p class="muted">${App.esc(text)}</p>
       <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.secReload">Try again</button>`;
-    App.say(text,'alert');
+    App.say(lead ? lead+' '+text : text,'alert');
     return false;
   }
   // "Try again" goes when pressed: the focus is handed to the heading first
@@ -1908,9 +1912,10 @@ const Emp = (() => {
       }
       // ended meanwhile: the lists again and the focus on the heading FIRST,
       // then the sentence - said before the focus moves, a screen reader
-      // drops it (FX25, review A6); lists that cannot be read again say that
+      // drops it (FX25, review A6); lists that cannot be read again: their
+      // failure card leads with the sentence and its one alert says both (FX130)
       if(e.status===404){
-        const shown=await loadSecurity();
+        const shown=await loadSecurity(said);
         if(run!==secRun) return;        // signed out during the reload (RF3)
         const t=$id('sec-title'); if(t) t.focus();
         if(!shown) return;
@@ -1921,11 +1926,12 @@ const Emp = (() => {
     if(run!==secRun) return;
     secBusy=false;
     if(dlg) dlg.close();
-    const shown=await loadSecurity();
+    const shown=await loadSecurity(done);
     if(run!==secRun) return;            // signed out during the reload (RF3)
     const t=$id('sec-title'); if(t) t.focus();
-    // lists that cannot be read again: that is what is said - the sentence of
-    // what was done would empty the alert line over it (RF2)
+    // lists that cannot be read again: their failure card leads with what was
+    // done and its one alert says both (FX130) - nothing is said over it, the
+    // sentence would empty the alert line (RF2)
     if(!shown) return;
     App.say(done);
   }
