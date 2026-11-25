@@ -42,8 +42,11 @@ the next step. A failed run is logged and the next one comes.
   (app/accounts/trusted_countries.py) - a change made in the console reaches
   the portal within one run. No database connection is held while it is asked.
   PhishAwareness away, refusing or answering something else: the copy read last
-  stays; a 404 (a PhishAwareness older than the setting): Off. Said at once,
-  then about once a day while it lasts.
+  stays (never read: Off). A 404 in PhishAwareness's own words (one older than
+  the setting, or no such organisation): the copy read last stays until that
+  has lasted SETTING_GONE_AFTER (a day), then Off - said with since when (S5,
+  N426); any other 404 is a failure like the others. Said at once, then about
+  once a day while it lasts.
 * The administrators' daily summary (Phase 7b, N200; summarise), once every
   SUMMARY_EVERY - the first FIRST_SUMMARY after the start: how many entries
   are new on the Activity page (each CLAIMED by an UPDATE of its
