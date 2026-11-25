@@ -311,8 +311,10 @@ def _countries(db: Session, user: m.User, *, app: m.SessionApp, judged: str | No
     inside by the files with no answer yet: `late` - the caller asks once it
     has committed, and the answer is dealt with when it comes (security.late_answer).
     Let in from outside by an allowance with no answer yet: `allowed_late` -
-    the caller asks too, and the answer judges the session's next request
-    (FX126, N637)."""
+    the caller asks too (FX126, N637); the answer judges a console session's
+    next request and the person's next sign-in from that network - not a
+    portal administrator's session, which the portal judges by its own data
+    (N193; SECURITY.md residual (12), FX137)."""
     setting, where = trusted_countries.where_now(db, user.tenant_id, judged)
     if not setting.on or where.where == standing.SKIPPED:
         return _Countries()
@@ -408,10 +410,13 @@ def _ask_late(countries: _Countries, user: m.User, session: m.AuthSession, devic
     running session - once the sign-in is committed. Refused, it is the
     sign-in's one count as not asked (FX121). One from outside that an
     allowance let in (`allowed_late`) asks too, with no callback - it joins
-    the question in flight or starts one: its answer is remembered and judges
-    the session's next request (security.require_inside_country), nothing is
-    written at the answer itself; no answer, it counts once as every late ask
-    does (FX126, N637)."""
+    the question in flight or starts one: its answer is remembered, and a
+    console session's next request is judged with it
+    (security.require_inside_country); a portal administrator's session is
+    the portal's to judge (N193) and does not follow it - it judges their
+    next sign-in from that network (SECURITY.md residual (12), FX137).
+    Nothing is written at the answer itself; no answer, it counts once as
+    every late ask does (FX126, N637)."""
     if countries.allowed_late is not None:
         lookup.ask(countries.allowed_late, account=user.id)
     if countries.late is None:

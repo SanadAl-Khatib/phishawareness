@@ -396,7 +396,8 @@ endpoints actively reject credential-shaped fields.
   (FX121, FX125). A sign-in from outside that an allowance let in by the file
   alone asks that question too: an answer that places the network outside
   the trusted countries, in a country the allowance does not hold, stops the
-  session's next request (FX126).
+  next request of a console session or a portal employee's session (FX126) -
+  not a portal administrator's (residual (12)).
   IPinfo's data is under CC BY-SA 4.0:
   its credit line - "IP address data is powered by IPinfo", linked to
   `https://ipinfo.io` - is shown wherever one of its answers is (the setting
@@ -830,6 +831,14 @@ endpoints actively reject credential-shaped fields.
   lookup service of its own checks by the file alone (N209, N370): there, a
   late "outside" that PhishAwareness's own service gives for an
   administrator's sign-in is emailed but not followed by the portal's refusal.
+  Whether the portal has a service of its own or not: when an allowance let
+  an administrator in from outside by the file alone, the question asked
+  after that sign-in (FX126) is PhishAwareness's; its answer is kept there
+  for a day and judges that person's next sign-in from that network, but not
+  that portal session - the portal judges the session by its own file and
+  its own service's answers, and a running session never asks about a
+  network the file puts outside; nobody is told of that answer either, as
+  that question has no callback (FX137).
   (13) The 90-day cleanup keeps an entry while an allowance on it is active
   (N336) - at most 30 days longer -, also one given at the moment the cleanup
   comes to that entry (FX30: the first to hold the entry goes on; an entry
@@ -867,10 +876,16 @@ endpoints actively reject credential-shaped fields.
   and kind, which counts as the administrator's activity there. (19) An entry
   a late answer wrote before the lists said how an entry came (W1) reads as a
   running session's use under Block and as a sign-in's own check under
-  Alert. (20) A reset or sign-up link opened in a portal tab that is signed
-  in takes the tab over (N629): while its page is up, the tab shows no "Still
-  there?" and no Sign out for the account it left, and that sign-in stays in
-  the browser until it signs out in a tab of its own or the server ends it.
+  Alert. (20) A reset or sign-up link opened in a portal tab takes the tab
+  over (N629) - from the account signed in there, and from a sign-in still on
+  its way, whose late yes is signed out quietly when it comes (FX131, N841,
+  N842). While the link's page is up, the tab shows no "Still there?" and no
+  Sign out for the account it left; and the page draws nothing of a late yes
+  whose quiet sign-out could not be made (a busy server, no answer). Either
+  stays signed in in the browser until it signs out in a tab of its own or
+  the server ends it - an employee's also until the link's "Save my
+  password", which signs out the employee signed in here (or says it could
+  not).
   (21) A process learns that the day's cap (`COUNTRY_LOOKUP_DAILY_MAX`) is
   met only when a question cannot take its place under it: then neither that
   question nor any other the process had taken that still waited for its

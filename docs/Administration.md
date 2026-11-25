@@ -294,8 +294,10 @@ the organisation's days):
 With the lookup service ticked, listed countries hold only for what both
 sources say: when the service places that network outside the trusted
 countries, in a country the allowance does not list, Block refuses the person
-there - at the sign-in, or from their next request when its answer comes after
-the sign-in.
+there - at the sign-in, or, in the console, from their next request when its
+answer comes after the sign-in. The portal's administrator pages do not follow
+such a later answer: it judges that person's next sign-in from that network
+within a day (SECURITY.md, residual (12)).
 A note goes with the entry, which is marked reviewed. The person is emailed;
 an allowance wider than the entry is emailed to the other administrators (and
 the super administrator - when the account is not on their own lists, the
