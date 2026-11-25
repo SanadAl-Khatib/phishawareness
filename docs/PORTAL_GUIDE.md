@@ -439,8 +439,9 @@ change reaches it within 5 minutes; PhishAwareness notes when the portal last
 read it, its setting page shows that time, and its daily summary says when the
 portal has not read it for an hour), its own country data
 (`portal/app/countries/`, `PORTAL_COUNTRY_DATA_DIR`) and its own lookup
-service (`PORTAL_COUNTRY_LOOKUP`, `PORTAL_COUNTRY_LOOKUP_KEY` - the tick counts
-only where the portal has one): an employee's sign-in never waits for
+service (`PORTAL_COUNTRY_LOOKUP`, `PORTAL_COUNTRY_LOOKUP_KEY`,
+`PORTAL_COUNTRY_LOOKUP_DAILY_MAX` - the tick counts only where the portal has
+one): an employee's sign-in never waits for
 PhishAwareness. When PhishAwareness answers, in its own words, that it has
 no such setting (HTTP 404 - one older than the portal, or no such
 organisation), the copy stays for a day, then the portal is Off; the Settings
@@ -449,22 +450,24 @@ other failure does.
 
 - **What an employee sees.** With **Alert**, a sign-in from outside the
   trusted countries goes on; the employee and the administrators are emailed
-  and it goes on the Activity page's "To review" list. With **Block**, it is
+  (each at most once a day per employee and country) and it goes on the
+  Activity page's "To review" list. With **Block**, it is
   stopped once the password and the code were right: the page goes back to
   the password form and says "This sign-in is from outside the countries your
   organisation trusts. An administrator must approve it. Your administrators
   have been told - sign in again once they have approved it." - it never names
   the trusted countries. The code is used (a set-up of two-step sign-in made
   there is undone; a recovery code used there is spent, and the employee is
-  told). *What to do:* ask an administrator - or sign in from a trusted
-  network. A running session used from outside under Block is not signed out:
-  each request is refused (401 `outside_country`) and the page says why in one
-  alert line until a request from a trusted network goes through (the page goes
-  by the order its requests were sent: a late answer to an earlier one changes
-  nothing); a page opened there says the sign-in could not be checked. A device
-  that signed in (or typed the code to go on) inside the trusted countries is
-  not asked for the code again on another network inside them until the
-  organisation's midnight.
+  told). The employee and the administrators are emailed (each at most once
+  an hour per employee and country). *What to do:* ask an administrator - or
+  sign in from a trusted network. A running session used from outside under
+  Block is not signed out: each request is refused (401 `outside_country`)
+  and the page says why in one alert line until a request from a trusted
+  network goes through (the page goes by the order its requests were sent: a
+  late answer to an earlier one changes nothing); a page opened there says the
+  sign-in could not be checked. A device that signed in (or typed the code to
+  go on) inside the trusted countries is not asked for the code again on
+  another network inside them until the organisation's midnight.
 - **The portal's administrators** are checked the same way - their sign-in
   by PhishAwareness (the page says its refusal as it came, and empties the
   password and the used code), their running session by the portal (their
@@ -478,8 +481,9 @@ other failure does.
   let it through - has **Allow until**: these countries only (preselected), chosen countries
   (1 to 30, by name or code) or all countries (your own code - checked by
   PhishAwareness, `at` "allow_any"), until the end of a day (a week on unless
-  changed; from today to 30 days on by the organisation's days - the list says
-  its time zone, so the date field offers only those days), with a note; the entry
+  changed; from today to 30 days on by the organisation's days - the review
+  list's answer carries its time zone, so the date field offers only those
+  days), with a note; the entry
   is marked reviewed and the employee is emailed (`POST
   /api/portal/admin/activity/review/{id}/allow`). Nobody allows their own
   sign-in. An allowance wider than the entry is told to the organisation's
@@ -518,6 +522,17 @@ other failure does.
   it through) - with where the network was ("Where: ...", the lookup service's
   answer when it differs, with IPinfo's credit line) and the countries that
   were outside.
+- **The Settings card "Sign-in countries"** (organisation administrators and
+  the super administrator; read-only - the setting is changed in the
+  console; `GET /api/portal/admin/sign-in-countries`) shows the copy this
+  portal holds: the mode, the trusted countries, the time zone, when it was
+  read (never read: the portal checks no sign-in by country), since when
+  PhishAwareness has had no such setting and until when the copy stays; the
+  viewer's address as THIS portal sees it (the lookup service's answer too
+  when the setting uses one here; a private network with the
+  `FORWARDED_ALLOW_IPS` hint); this portal's own switch when it is off or
+  has a value it does not know; and whether this portal has a lookup service
+  of its own, with IPinfo's credit line.
 - **Ops notes:** the portal fetches the registries' file itself (HTTPS to
   `ftp.ripe.net`, `PORTAL_COUNTRY_DOWNLOAD`; without internet `python -m
   app.countries import <file or folder>` - the backend's folder may be shared);
@@ -538,11 +553,14 @@ other failure does.
 | `exam_attempts` | Every exam submission (score, pass/fail, answers) |
 | `policies` / `policy_acks` | Published policies and per-user acknowledgements |
 | `ticket_config` / `ticket_log` | Outbound webhook config (singleton) and a log of every ticket attempt |
-| `settings` | Singleton: PA connection + escalation parameters (overrides `.env` defaults) |
+| `settings` | Singleton: PA connection + escalation parameters (overrides `.env` defaults); the copy of the organisation's sign-in countries setting, when it was read, and since when PhishAwareness has had none (Phase 7b) |
 | `portal_sessions` | Server-side sign-ins (employee or admin): keyed hash of the token, idle / absolute times, where from, why ended; an admin's PhishAwareness session token (encrypted) and which PhishAwareness it is at (`pa_base_url` - the token goes nowhere else); an employee's unfinished sign-in (its stage and wrong-code count) |
 | `portal_user_totp` | An employee's authenticator key (encrypted), the last code step used, a key waiting to replace it, wrong-code counts and pauses |
 | `portal_recovery_codes` | An employee's recovery codes - SHA-256 hashes only, each used once |
 | `portal_audit_log` | What happened to employees' accounts (two-step sign-in set up, changed, reset; recovery codes used; guessing traces) - no foreign keys, so it outlives the account; the Activity page |
+| `portal_sign_in_allowances` | "Allow until" on the Activity page (Phase 7b): whose, from which countries (none: all), until when, given and removed by whom, on which entry - deleted 90 days after it ended |
+| `portal_network_countries` | The lookup service's answers (Phase 7b): a network (a /24 or /48) and the country it gave - used for a day, deleted after 7 days |
+| `portal_country_lookup_days` | The lookup service's questions per UTC day (Phase 7b): how many were asked and how many could not be - deleted after 90 days |
 
 ---
 
