@@ -38,8 +38,10 @@ const BLOCK = setting({ mode: "block", countries: [FR, DE], time_zone: "Europe/P
                         updated_by: "boss@example.test" });
 const SAVED = "Saved. The other administrators are told by email. The portal follows the change within 5 minutes.";
 const UNCHANGED = "Nothing was changed - the setting was already this.";
+// the server's warning as it is since FX133 (W49-1): it no longer says "The setting was saved." after the page's
+// own "Saved." (backend api/manage/sign_in_countries.py NO_ANSWER)
 const NO_ANSWER = "The lookup service did not answer in time, so your own address was checked with the registry "
-  + "files only. The setting was saved.";
+  + "files only.";
 const NO_SERVICE = "This server has no lookup service set up, so this cannot be ticked - its operator sets "
   + "COUNTRY_LOOKUP and its key.";
 const TICK_HINT = "Only each network's first address is sent, at most once a day. When it does not answer in "
