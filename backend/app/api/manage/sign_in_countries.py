@@ -234,7 +234,7 @@ def _own_network_by_the_lookup(db: Session, new: tc.Setting, network: str | None
     if not standing.stand(True, new.countries, network, second_source=True, available=lookup.available()).ask:
         return None
     give_back(db)
-    answer = lookup.wait(network, LOOKUP_WAIT_S, account=saver)
+    answer = lookup.wait(network, LOOKUP_WAIT_S, account=saver, counted=True)   # a save is no sign-in: FX125
     if answer is None:
         return NO_ANSWER
     if standing.stand(True, new.countries, network, second_source=True, available=True,

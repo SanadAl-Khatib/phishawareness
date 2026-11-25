@@ -208,6 +208,7 @@ def test_the_portal_has_the_same_module_and_sample():
     for rel in ("countries/__init__.py", "countries/delegated.py", "countries/names.py",
                 "countries/refresh.py", "countries/__main__.py", "countries/lookup.py",
                 "countries/standing.py", "countries/fetch.py", "tests/test_country_lookup.py",
+                "tests/test_lookup_counts_by_the_asker.py",
                 "tests/test_country_standing.py", "tests/test_country_fetch.py", "tests/drip.py",
                 "tests/fixtures/delegated-sample.txt"):
         assert (portal / rel).read_bytes() == (here / rel).read_bytes(), rel
