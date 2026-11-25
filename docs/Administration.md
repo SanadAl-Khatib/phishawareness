@@ -166,10 +166,12 @@ for 15 seconds after a check that got no answer, a change does not ask again
 administrator). What the sign-in watch put on your list about the accounts
 you look after: sign-ins that stopped after the password, the high-risk
 events (marked **High risk**: a copied device cookie, a pause of the code
-checks, another browser, wrong codes from a new network, "This wasn't me")
-and heavy guessing (20 wrong passwords within an hour). Look into each entry
-- ask the person whether it was them - then **Mark reviewed**, with a note
-if you like (the other administrators see it; it is on the record). The
+checks, another browser, wrong codes from a new network, "This wasn't me";
+with trusted countries - below - a sign-in or a signed-in account from
+outside them) and heavy guessing (20 wrong passwords within an hour). Look
+into each entry - ask the person whether it was them - then **Mark
+reviewed**, with a note if you like (the other administrators see it; it is
+on the record). The
 **Reviewed** list keeps who reviewed what, when, and the note. An
 organisation administrator sees their organisation's accounts but their
 own; the super administrator sees the organisation administrators' own and
@@ -219,13 +221,16 @@ administrators and the super administrator; operators and viewers do not see
 it):
 - **Off** (the default): sign-ins are not checked by country.
 - **Alert:** a sign-in from outside the trusted countries goes on. The person
-  and the administrators are emailed, and it is listed on "To review".
+  and the administrators are emailed (each at most once a day per person and
+  country), and it is listed on "To review".
 - **Block:** a sign-in from outside the trusted countries is stopped - after
   the right password and code, so the code is used - and so is a request of a
-  running sign-in from outside them. The administrators are emailed; one of
-  them can allow it on "To review" (below). The person is told "This sign-in is
-  from outside the countries your organisation trusts. An administrator must
-  approve it. ..." - never which countries are trusted. A running console or
+  running sign-in from outside them. The person and the administrators are
+  emailed (each at most once an hour per person and country); an
+  administrator can allow it on "To review" (below). The person is told
+  "This sign-in is from outside the countries your organisation trusts. An
+  administrator must approve it. ..." - never which countries are trusted. A
+  running console or
   portal stays signed in: it says so until a request from a trusted network
   goes through (both go by the order their requests were sent: a late answer
   to an earlier one changes nothing).
@@ -245,7 +250,8 @@ page refuses, in words, what would lock you out or check nothing: Alert or
 Block when the server has no country data, when it sees no address for you,
 or when your own network is outside the countries you are saving - by the
 registry files, or, with the lookup ticked, by IPinfo Lite (that refusal says
-which country IPinfo places you in, and the page names that country). It shows
+which country IPinfo places you in, and the page names that country) - and
+the lookup ticked when this server has no lookup service. It shows
 "Your address now" (the country this server places you in - check it before
 choosing Block), the country data's date (red when there is none), the
 lookup service's last answer and yesterday's misses (while this server's
@@ -297,9 +303,11 @@ section 9c).
 **The second source: a lookup service (optional).** The registries' file
 alone is a complete check. An operator may add IPinfo Lite as a second
 opinion: a free IPinfo account, its token in `COUNTRY_LOOKUP_KEY` and
-`COUNTRY_LOOKUP=ipinfo` (the portal: its own `PORTAL_COUNTRY_LOOKUP` and
-`PORTAL_COUNTRY_LOOKUP_KEY`). Then an organisation may tick "Also check with
-IPinfo Lite".
+`COUNTRY_LOOKUP=ipinfo`, and at most `COUNTRY_LOOKUP_DAILY_MAX` questions a
+day (default 10,000; one account at most 50 new questions a day, counted in
+each process) - the portal: its own `PORTAL_COUNTRY_LOOKUP`,
+`PORTAL_COUNTRY_LOOKUP_KEY` and `PORTAL_COUNTRY_LOOKUP_DAILY_MAX`. Then an
+organisation may tick "Also check with IPinfo Lite".
 - *What is sent, to whom, when:* the first address of a new network (its /24
   or /48 - never the person's own address, a name or an account) goes to
   IPinfo (`https://api.ipinfo.io/lite/`, a US company; its terms:
@@ -308,21 +316,22 @@ IPinfo Lite".
   `https://ipinfo.io/privacy-policy`) - at most once a day per network, for an
   organisation that ticked it, when a sign-in or a request comes from a
   network the file places inside (under Block also at a right password from
-  outside). An answer is used for a day. IPinfo also sees this server's
-  address.
+  outside), and when you save the setting with the tick (about your own
+  network). An answer is used for a day and deleted after 7 days. IPinfo also
+  sees this server's address.
 - *What it does:* a sign-in is outside when either the file or IPinfo says so -
   IPinfo can add a stop, never remove one. Block waits for its answer 2
   seconds at most at a sign-in; when it does not answer, the file decides.
 - *Its credit line:* IPinfo's data is under CC BY-SA 4.0 and must be credited
   wherever an answer is shown - "IP address data is powered by IPinfo", linked
-  to `https://ipinfo.io`. The setting page, both review lists and the
-  console's Security panel show it; an email that names one of its answers
-  carries it as plain text ("Credit: ..." after the "From") - emails carry no
-  links.
+  to `https://ipinfo.io`. The setting page and the portal's Settings card,
+  both review lists and both Security pages show it; an email that names one
+  of its answers carries it as plain text ("Credit: ..." after the "From") -
+  emails carry no links.
 - *Before turning it on,* check your own data-protection duties: these
   addresses are personal data, processed in the United States. *To stop it:*
   untick it (one organisation), or unset `COUNTRY_LOOKUP` / its key (the whole
-  server).
+  server; a portal with its own service: `PORTAL_COUNTRY_LOOKUP` / its key).
 
 **Running it (ops notes).**
 - *The country data:* the upkeep job fetches the registries' combined file
@@ -332,8 +341,9 @@ IPinfo Lite".
   `PORTAL_COUNTRY_DATA_DIR` may be the same folder) - on persistent storage.
   The last good copy stays in use when a download fails or a file looks wrong;
   older than 7 days, the setting page says so. Without internet, set
-  `COUNTRY_DOWNLOAD=0` and drop the file in yourself: `python -m app.countries
-  import <file or folder>` (the combined file or the five registries' files).
+  `COUNTRY_DOWNLOAD=0` (the portal: `PORTAL_COUNTRY_DOWNLOAD=0`) and drop the
+  file in yourself: `python -m app.countries import <file or folder>` (the
+  combined file or the five registries' files).
 - *Outbound HTTPS* from both apps: `ftp.ripe.net`; with a lookup service also
   `api.ipinfo.io`.
 - *The switches:* `SIGN_IN_COUNTRIES=off` (backend) and
@@ -342,15 +352,17 @@ IPinfo Lite".
   Each switch is its own app's: to stop the checks at the portal too, set
   both. A switch takes on or off (or 1 / true / yes, 0 / false / no); any
   other value is taken as on - the start's log and the setting page say so.
-  `DEV_LOOPBACK_COUNTRY` (development only - refused in production) gives a
-  loopback address a country, to try it on one machine.
+  `DEV_LOOPBACK_COUNTRY` (the portal: `PORTAL_DEV_LOOPBACK_COUNTRY`;
+  development only - refused in production) gives a loopback address a
+  country, to try it on one machine.
 - *The client's address* decides the country: behind a reverse proxy, set
   `FORWARDED_ALLOW_IPS` to the proxy's address - **never `*`**: then any
   client can choose its own address with an X-Forwarded-For header (a private
   one counts as inside), and Block checks nothing.
 - *The daily summary* says when there is no country data while a check is on,
-  when the lookup service is ticked but this server has none set up (its key
-  unset), and how often the lookup service could not be asked yesterday. For an
+  when the lookup service is ticked but this server has none set up
+  (`COUNTRY_LOOKUP` or its key unset), and how often the lookup service could
+  not be asked yesterday. For an
   organisation with a portal token it also says when the portal has not read
   the setting for an hour - whatever this server's switch says, as the portal
   follows the setting as saved. The hour counts from this server's own start
