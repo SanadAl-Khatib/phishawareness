@@ -155,6 +155,7 @@ export default function SignInCountries({ tenantId }) {
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState(0);        // a new picker after each answer: its boxes are the saved ones
   const [said, say] = useSaid();
+  const heading = useRef(null);
   const problem = useRef(null);
   // a refused code is the code field's (review FX43, N460): emptied and focused for the next one - marked
   // after a wrong one; after a code the code to go on used up, once that question's dialog has gone
@@ -174,11 +175,14 @@ export default function SignInCountries({ tenantId }) {
     setPicker((n) => n + 1);
   }, []);
 
-  useEffect(() => {
+  // the setting read - again by "Try again" (review FX134): what was said of a failure goes first
+  const load = useCallback(() => {
     const current = latest();
+    setLoadErr("");
     getSignInCountries(tenantId).then((c) => current() && show(c))
       .catch((e) => current() && setLoadErr(e.message));
   }, [tenantId, latest, show]);
+  useEffect(() => { load(); }, [load]);
 
   async function save(e) {
     e.preventDefault();
@@ -220,13 +224,23 @@ export default function SignInCountries({ tenantId }) {
     say(changed ? [SAVED, c.portal_token && PORTAL_FOLLOWS, c.warning].filter(Boolean).join(" ") : UNCHANGED);
   }
 
+  // Not read yet - or its read failed, said as the console's other failed reads are (the review list's, the
+  // Security panel's - the browser check's W49-2, review FX134): in an alert region on the page while it loads (a
+  // role that came with its words was not always read out), its words said once, with "Try again" - it goes when
+  // pressed: the focus is handed to the heading first.
   if (!cfg) {
     return (
       <div className="panel">
-        <div className="panel-head"><h2>{TITLE}</h2></div>
+        <div className="panel-head"><h2 ref={heading} tabIndex={-1}>{TITLE}</h2></div>
+        <div role="alert" className={loadErr ? "banner banner-error" : undefined}>
+          {loadErr && `Couldn't load the sign-in countries: ${loadErr}`}
+        </div>
         <div className="panel-body">
-          {loadErr ? <p role="alert">Couldn&apos;t load the sign-in countries: {loadErr}</p>
-            : <p className="center-msg"><span className="spinner" />Loading...</p>}
+          {loadErr ? (
+            <button type="button" className="btn btn-xs" onClick={() => { heading.current?.focus(); load(); }}>
+              Try again
+            </button>
+          ) : <p className="center-msg"><span className="spinner" />Loading...</p>}
         </div>
       </div>
     );
@@ -241,7 +255,8 @@ export default function SignInCountries({ tenantId }) {
   const portal = portalLine(cfg);
   return (
     <div className="panel">
-      <div className="panel-head"><h2>{TITLE}</h2></div>
+      {/* the same heading as while it loads: after "Try again" the focus stays on it - focusable (FX134) */}
+      <div className="panel-head"><h2 tabIndex={-1}>{TITLE}</h2></div>
       <div className="panel-body">
         <p className="faint int-intro">
           Check which country each sign-in comes from - to the console, the portal&apos;s administrator pages and
