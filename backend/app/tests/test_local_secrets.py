@@ -19,6 +19,7 @@ import socket  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+import threading  # noqa: E402
 import time  # noqa: E402
 from dataclasses import replace  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -682,25 +683,69 @@ def test_a_reencryption_that_hangs_is_stopped_and_can_be_finished_later(install,
     assert "ENCRYPTION_OLD_KEYS" not in _env(install.backend.env_file)
 
 
-def test_secrets_moved_into_a_file_that_cannot_be_compacted_yet_let_the_apps_start(install, capsys):
+def _lines_as_they_come(lines):
+    """subprocess.run for the rotation children as it is - their own time limit kept - with each line of
+    their output noted with the moment it came (FX124); every other command as it is."""
+    real = subprocess.run
+
+    def run(args, *a, **kw):
+        if len(args) < 2 or not str(args[1]).endswith("rotate_encryption_key.py"):
+            return real(args, *a, **kw)
+        timeout, got = kw.pop("timeout", None), []
+
+        def read(stream):
+            for line in stream:
+                got.append(line)
+                lines.append((time.monotonic(), line))
+        with subprocess.Popen(args, *a, **kw) as child:
+            reader = threading.Thread(target=read, args=(child.stdout,), daemon=True)
+            reader.start()
+            try:
+                child.wait(timeout)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                raise
+            finally:
+                reader.join()
+        return subprocess.CompletedProcess(args, child.returncode, "".join(got))
+    return run
+
+
+def _waited(lines) -> float:
+    """From the rotation child's "re-encrypted" line to its "could not be compacted" line, as they came:
+    VACUUM, then the checkpoint's wait for the reader (FX124)."""
+    came = {mark: at for at, line in lines
+            for mark in ("re-encrypted", "could not be compacted") if mark in line}
+    assert len(came) == 2, [line for _, line in lines]
+    return came["could not be compacted"] - came["re-encrypted"]
+
+
+def test_secrets_moved_into_a_file_that_cannot_be_compacted_yet_let_the_apps_start(install, monkeypatch,
+                                                                                    capsys):
     """A database viewer with a query open keeps SQLite from emptying the -wal
     (the old pages stay in the file). The secrets ARE moved and checked: the
     apps may start (exit 0, not the launcher's stop), no copy is kept, the
     development key stays listed and the next run compacts (re-review RR2,
-    RR3). A real held read transaction in the real rotation script - no fake."""
+    RR3). A real held read transaction in the real rotation script - no fake.
+    Its time limit holds the wait for the viewer only (FX124)."""
     import contextlib
     import sqlite3 as driver
     eng = _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp")))
     eng.dispose()
     path = Path(os.environ["DATABASE_URL"].removeprefix("sqlite:///"))
+    lines = []
+    monkeypatch.setattr(subprocess, "run", _lines_as_they_come(lines))
     with contextlib.closing(driver.connect(path, isolation_level=None)) as viewer:
         viewer.execute("BEGIN")
         viewer.execute("SELECT count(*) FROM tenants").fetchone()
-        started = time.monotonic()
+        # A viewer seldom lets go within seconds: not the 30 s busy wait at every launch while it stays
+        # open (final review) - the script gives up after its own CHECKPOINT_WAIT_MS (5 s). Timed where
+        # that wait is - from the backend child's "re-encrypted" line to its "could not be compacted" line,
+        # as they come: VACUUM, then the checkpoint's wait. It starts no process, so a busy machine moves it
+        # by about a second (5.6 s quiet, 6.4 s beside 16 test workers); the whole run, which starts Python
+        # for icacls and both children, took 15 s of the 20 there (FX124).
         assert gen.main([]) == 0
-        # a viewer seldom lets go within seconds: not the 30 s busy wait at every launch
-        # while it stays open (final review)
-        assert time.monotonic() - started < 20
+        assert 1 < _waited(lines) < 20
         viewer.execute("ROLLBACK")
     said = capsys.readouterr().out
     b = _env(install.backend.env_file)
