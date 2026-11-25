@@ -999,13 +999,18 @@ const Emp = (() => {
     <button type="submit" class="primary" style="width:100%" aria-describedby="fe-hint">Email me a link</button></form>`;
 
   // The password (Phase 6c: the first of two steps - it signs nobody in).
+  // Its answer is taken only for the sign-in on screen when it was sent (the
+  // second steps' guard below): a link page opened meanwhile drops that run,
+  // and nothing of it lands on the link's form (FX131, N641).
   async function doLogin(){
     prefill=$id('le').value.trim();
     App.say('Signing in...');            // announced while it runs (RF24)
+    const r=run;
     let d;
     try{
       d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
-    }catch(e){ App.say(e.message,'alert'); return; }
+    }catch(e){ if(r===run) App.say(e.message,'alert'); return; }
+    if(r!==run) return;
     began(d, App.cookie(PENDING_CSRF));
   }
 
@@ -1071,9 +1076,15 @@ const Emp = (() => {
   // it is - signed in, with its Sign out - and that is said.
   const NOT_LEFT='The sign-in you left was finished after all, and it could not be undone: this browser is signed '
     +'in to it. Choose "Sign out" if that is not what you want.';
-  async function unwanted(d){
+  // `r`: the run it was sent for. One a link page left (r.link - FX131, N641)
+  // is never drawn: not over the link's form, nor under it while the link is
+  // still checked, its watch running there (FX100) - the browser stays signed
+  // in to it, as to an account a link page took the tab from (N629); the
+  // link's "Save my password" signs out whoever is signed in here.
+  async function unwanted(d, r){
     try{ await App.api('/api/portal/auth/logout',{method:'POST', quiet:true, as:d.user.id}); return; }
     catch(e){ if(e.status===409) return; }
+    if(r.link) return;
     await finishAuth(d, null, NOT_LEFT);
   }
 
@@ -1127,7 +1138,7 @@ const Emp = (() => {
     const f=$id('cs'), from=document.activeElement;
     App.say('Checking...');
     const {r, d, e}=await ask('/api/portal/auth/login/code',{code:f.value});
-    if(r!==run){ if(d) await unwanted(d); return; }
+    if(r!==run){ if(d) await unwanted(d, r); return; }
     if(e){ refused(e, f, from); return; }
     await finishAuth(d, d.recovery_codes_left);
   }
@@ -1227,7 +1238,7 @@ const Emp = (() => {
     const f=$id('su'), from=document.activeElement;
     App.say('Checking...');
     const {r, d, e}=await ask('/api/portal/auth/totp/confirm',{code:f.value});
-    if(r!==run){ if(d) await unwanted(d); return; }
+    if(r!==run){ if(d) await unwanted(d, r); return; }
     if(e){
       if(e.code==='no_secret'){            // another sign-in asked for a key: show the one waiting now
         f.value=''; App.fieldProblem(f, KEY_CHANGED, from); loadKey(); return;
@@ -1339,8 +1350,12 @@ const Emp = (() => {
   async function linkPage(){
     // the link page takes the tab over: an answer for the account its pages showed lands nowhere (FX65 -
     // FX37's guard; forget() would drop the link's own token and the address the sign-in form gets) - and
-    // the whole tab with it: that account's watch, its question, its dialogs, its header (FX100, N629)
+    // the whole tab with it: that account's watch, its question, its dialogs, its header (FX100, N629) - and
+    // a sign-in still on its way (FX131, N641): its run is dropped, marked as left for a link page - a late
+    // answer of any of its steps is one for a sign-in the page has left (unwanted: signed out quietly, never
+    // drawn), a refusal is not said
     pageRun+=1;
+    run.link=true; drop();
     App.linkTakesOver();
     App.state.mode='employee'; App.setChrome();
     App.say('Checking your link...');    // "Try again" too (re-review A5)
@@ -2277,23 +2292,38 @@ const Adm = (() => {
     App.focusHeading();
   }
 
+  // Its answer is taken only while the tab is still on this sign-in: a link
+  // page opened meanwhile takes the tab over (Adm.forget moves the counter -
+  // FX131, N641, the employee's run guard): a late yes is signed out quietly
+  // as that administrator (unwanted), a late refusal is not said.
   async function doLogin(){
     App.say('Signing in...');
+    const still=mine();
     try{
       // email, password and the second step (the authenticator's code or a
       // recovery code): which PhishAwareness verifies them is the portal's own
       // server-side setting, never something the browser picks
       const d=await App.api('/api/portal/admin/auth/login',{method:'POST',body:{
         email:$id('ae').value.trim(), password:$id('ap').value, code:$id('ac').value.trim()}});
+      if(!still()){ await unwanted(d); return; }
       App.say('');
       App.bind('admin', {...d.admin, signed_in_until:d.signed_in_until});
       if(await home()!==false){ App.focusHeading(); App.say('Signed in.'); }
     }catch(e){
+      if(!still()) return;
       // Block stopped it (Phase 7b, N190, N406): this sign-in has ended - its password
       // and the code go (the code is used: typed again it is refused); the address stays
       if(e.code==='needs_approval') for(const id of ['ap','ac']){ const f=$id(id); if(f) f.value=''; }
       App.say(e.message,'alert');
     }
+  }
+  // A sign-in the tab has left that the server finished after all (its answer came late): signed out at once,
+  // quietly, as THAT administrator - the employee's way (Emp.unwanted, review C1); a newer sign-in of this
+  // browser is never the one signed out (409). Never drawn: when it cannot be signed out, the browser stays
+  // signed in to it, as to an account a link page took the tab from (N629).
+  async function unwanted(d){
+    try{ await App.api('/api/portal/admin/auth/logout',{method:'POST', quiet:true, as:d.admin.id}); }
+    catch(e){ /* not signed out: it stays in the browser (N629) */ }
   }
 
   const TABS=[['overview','Overview'],['employees','Employees'],['policies','Policies'],
