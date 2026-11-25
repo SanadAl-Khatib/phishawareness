@@ -830,7 +830,8 @@ const App = (() => {
     if(!s){ if(mode==='employee'){ Emp.signIn(); } else { Adm.authScreen(); } return; }
     bind(mode, s);
     if(mode==='employee'){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); }
-    else { const still=Adm.mine(); Adm.home().then(()=>{ if(still()) focusHeading(); }); }
+    // (false: the overview's card took the focus itself - or another page was chosen meanwhile, FX132)
+    else { const still=Adm.mine(); Adm.home().then((shown)=>{ if(still() && shown!==false) focusHeading(); }); }
   }
 
   // No usable answer to "am I signed in?" (busy, no answer): neither the
@@ -2268,6 +2269,13 @@ const Adm = (() => {
   // meanwhile: what comes next (the focus too) is not this page's (RF3)
   const mine=()=>{ const run=pageRun; return ()=>run===pageRun; };
   const $id=(i)=>document.getElementById(i);
+  // shownPage: the administrator page shown - home() moves it on (FX132, N642 - the final review's O-1). A page's
+  // answer (its draw into #admbody, its failure card, its toast) is taken only while the page that asked is
+  // still the one shown - onPage() taken where a page's read begins, and where an action is pressed (its page
+  // is read and drawn again only there): an answer for a page left draws, says and focuses nothing. pageRun
+  // (a sign-out), actAsked (another list) and App's epoch stay as they are.
+  let shownPage=0;
+  const onPage=()=>{ const page=shownPage; return ()=>page===shownPage; };
 
   // A real form (Enter submits, labels name their fields, the same checks as
   // the employee screens - found in chat 11).
@@ -2337,6 +2345,7 @@ const Adm = (() => {
   // The pages are real buttons, the one shown marked (6c, P9 - they were
   // divs no keyboard could reach).
   function home(tab='overview'){
+    shownPage+=1;                        // another page: what the page before asked for lands nowhere (FX132)
     if(!canConfigure()&&ORG_ADMIN_TABS.includes(tab)) tab='overview';
     App.say('');      // old messages stay behind (as the employee's - re-review A7)
     App.view().innerHTML = `
@@ -2361,9 +2370,11 @@ const Adm = (() => {
   // false: not loaded - said in a card of its own with a heading (the
   // focus goes there, not to the page body; review C3)
   async function overview(){
+    const here=onPage();
     let o; try{ o=await api('/api/portal/admin/overview'); }
     catch(e){
       if(e.handled) return false;        // signed out (or another account): that screen says so
+      if(!here()) return false;          // another page is shown now (FX132): nothing of this one
       $id('admbody').innerHTML = `
         <div class="card">
           <h2>The overview could not be loaded</h2>
@@ -2373,6 +2384,7 @@ const Adm = (() => {
       App.focusHeading(); App.say(e.message,'alert');
       return false;
     }
+    if(!here()) return false;
     const bs=o.by_status||{};
     const body=$id('admbody');
     body.innerHTML = `
@@ -2414,12 +2426,15 @@ const Adm = (() => {
   // overview's heading once it is there (re-review RR-2)
   async function retry(){
     const still=mine();
-    await home('overview');
-    if(still()) App.focusHeading();                   // a failure: that card's heading
+    // false: its own card said why (and took the focus) - or another page was chosen meanwhile, whose own
+    // choice puts the focus (FX132)
+    const shown=await home('overview');
+    if(still() && shown!==false) App.focusHeading();
   }
 
   async function sync(){
     const btn=document.querySelector('[data-act="Adm.sync"]');
+    const here=onPage();
     if(btn) btn.disabled=true;
     App.toast('Syncing with PhishAwareness...');
     try{ const r=await api('/api/portal/admin/sync',{method:'POST'});
@@ -2428,14 +2443,17 @@ const Adm = (() => {
                   r.unreachable?`PhishAwareness could not be asked about ${r.unreachable}`:'']
         .filter(Boolean).join('; ');
       App.toast(`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.'),
-                also?8000:2600); overview();
+                also?8000:2600);
+      if(here()) overview();             // the overview again - where it was pressed only (FX132)
     }catch(e){ App.fail(e); }
     finally{ if(btn) btn.disabled=false; }
   }
 
 
   async function employees(){
-    let rows; try{ rows=await api('/api/portal/admin/employees'); }catch(e){ App.fail(e); return; }
+    const here=onPage();
+    let rows; try{ rows=await api('/api/portal/admin/employees'); }catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `<div class="card">
       <h2>Employees</h2>
@@ -2454,10 +2472,13 @@ const Adm = (() => {
   }
 
   // true: shown; false: not loaded (said); null: signed out, or another
-  // account - that screen is up (6c review C5: the reset needs to know)
+  // account - that screen is up (6c review C5: the reset needs to know) -
+  // or another page is shown now (FX132): nothing of this one
   async function employeeDetail(id){
+    const here=onPage();
     let u, mods; try{ [u,mods]=await Promise.all([api('/api/portal/admin/employees/'+id), api('/api/portal/admin/modules')]); }
-    catch(e){ App.fail(e); return e.handled ? null : false; }
+    catch(e){ if(!here()) return null; App.fail(e); return e.handled ? null : false; }
+    if(!here()) return null;
     shownEmp=u;
     const body=$id('admbody');
     body.innerHTML = `
@@ -2550,7 +2571,7 @@ const Adm = (() => {
     if(resetFrom && resetFrom.isConnected) resetFrom.focus();
   }
   async function doReset(){
-    const who=resetting, f=$id('rc'), from=document.activeElement;
+    const who=resetting, f=$id('rc'), from=document.activeElement, here=onPage();
     if(!who || resetBusy) return;
     // Cancel stays pressable: closeReset says to wait (an aria-disabled button's
     // click is swallowed unheard by the page's click listener - re-review RR1)
@@ -2577,6 +2598,9 @@ const Adm = (() => {
     const d=$id('reset-dlg');
     if(d && d.open) d.close();
     resetting=null;
+    // its page left meanwhile (the dialog closed anyway, another page chosen):
+    // nothing of it is read, drawn, said or focused there (FX132)
+    if(!here()) return;
     // the page read again (6c review C5): signed out meanwhile - that screen
     // says so, nothing is said over it; not read - the page says what is now
     // true itself, and the reset button goes (no second reset of the same)
@@ -2796,7 +2820,7 @@ const Adm = (() => {
   // list's heading) and what happened is said. Any other refusal is said in
   // the dialog, the focus goes to it and the note stays.
   async function doReview(){
-    const e=marking, note=$id('review-note').value.trim();
+    const e=marking, note=$id('review-note').value.trim(), here=onPage();
     if(!e || markBusy) return;
     markBusy=true;
     App.say('Marking...');                // the dialog's own status line
@@ -2827,7 +2851,7 @@ const Adm = (() => {
     // the lists again and what happened said, as after Allow until and Remove (FX110 - FX48's way): when they
     // cannot be read, their failure card leads with it and its one alert says both - nothing is said over it
     // (RF2), and a mark that went through never reads as one that failed
-    await listAgain(gone || MARKED, gone!==null);
+    await listAgain(gone || MARKED, gone!==null, here);
   }
 
   // A refusal said in a dialog: emptied, the text a moment later (announced), the focus on it - and shown,
@@ -2842,8 +2866,11 @@ const Adm = (() => {
   // After a change: the lists again (the entry's buttons with them - the focus goes to the list's
   // heading) and what happened said - not when signed out meanwhile (FX37), nor over the lists'
   // failure card, which has said why (RF2) - and leads with what happened: an allowance, or its
-  // removal, went through all the same (7b review R4, N465).
-  async function listAgain(said, alert){
+  // removal, went through all the same (7b review R4, N465). `here`: the page the change was pressed
+  // on - left meanwhile (its dialog closed anyway), or while the lists are read again: nothing is
+  // read, drawn, said or focused (FX132 - activity() drops a read for a page left).
+  async function listAgain(said, alert, here){
+    if(!here()) return;
     const was=pageRun;
     const shown=await activity(said);
     if(was!==pageRun || !shown) return;
@@ -3029,7 +3056,7 @@ const Adm = (() => {
     const note=$id('allow-note').value.trim();
     if(note) body.note=note;
     if(scope==='any') body.code=$id('allow-code').value.trim();
-    const from=document.activeElement;
+    const from=document.activeElement, here=onPage();
     allowBusy=true;
     App.say('Allowing...');                // the dialog's own status line
     let gone=null, answer=null;
@@ -3074,7 +3101,7 @@ const Adm = (() => {
     // may have been given (FX98 / FX99, N624). As after a success the dialog goes - one more Allow could give
     // a second one - and the lists are read again; the page says, as an alert, that it cannot tell
     const unread = gone===null && !(answer && answer.status==='allowed');
-    await listAgain(unread ? ALLOW_UNREAD : gone || ALLOWED_SAID, unread || gone!==null);
+    await listAgain(unread ? ALLOW_UNREAD : gone || ALLOWED_SAID, unread || gone!==null, here);
   }
 
   // --- Remove an active allowance, asked first (Phase 7b, N191, N214 - the console's N394; as Forget
@@ -3125,7 +3152,7 @@ const Adm = (() => {
     if(removeFrom && removeFrom.isConnected) removeFrom.focus();
   }
   async function doRemove(){
-    const a=removing;
+    const a=removing, here=onPage();
     if(!a || removeBusy) return;
     removeBusy=true;
     App.say('Removing...');
@@ -3149,7 +3176,7 @@ const Adm = (() => {
     const d=$id('remove-dlg');
     if(d && d.open) d.close();
     removing=null;
-    await listAgain(gone || REMOVED_SAID, gone!==null);
+    await listAgain(gone || REMOVED_SAID, gone!==null, here);
   }
 
   // The page's two lists. Only the answer to the latest call is shown (FX17,
@@ -3158,16 +3185,17 @@ const Adm = (() => {
   let actAsked=0;
   // `lead`: what a change that went through said, for the failure card (listAgain - FX48)
   async function activity(lead=''){
-    const asked=++actAsked;
+    const asked=++actAsked, here=onPage();
     let rows, review;
     try{ [rows, review]=await Promise.all([api('/api/portal/admin/activity'),
                                           api('/api/portal/admin/activity/review?state='+rvState)]); }
     catch(e){
       if(e.handled || asked!==actAsked) return false;   // signed out (or another account): that screen says so
+      if(!here()) return false;                         // another page is shown now (FX132): nothing of this one
       // no answer: the page's own words, not the browser's ("Failed to fetch" - FX86)
       return activityFailed(e.status ? e.message : 'The portal did not answer.', lead);
     }
-    if(asked!==actAsked) return false;
+    if(asked!==actAsked || !here()) return false;
     // both lists lists, every row drawn - or "could not be loaded" (FX29): an
     // answer of the wrong shape never reads as "nothing to review"
     let html;
@@ -3206,19 +3234,23 @@ const Adm = (() => {
       </div>`;
   }
   // "Try again": the button goes with the card - the focus to the new heading
-  async function retryActivity(){ const still=mine(); await home('activity'); if(still()) App.focusHeading(); }
+  // false: its failure card took the focus to its own heading - or another page was chosen meanwhile (FX132)
+  async function retryActivity(){ const still=mine(); if(await home('activity') && still()) App.focusHeading(); }
 
+  // An action's page is read and drawn again only where it was pressed (FX132): its toast says what was done.
   async function assign(id){
-    const key=$id('asgMod').value;
+    const key=$id('asgMod').value, here=onPage();
     try{ await api('/api/portal/admin/employees/'+id+'/assign',{method:'POST',body:{module_key:key,reason:'manual'}});
-      App.toast('Module assigned.'); employeeDetail(id);
+      App.toast('Module assigned.'); if(here()) employeeDetail(id);
     }catch(e){ App.fail(e); }
   }
 
 
   async function policies(){
+    const here=onPage();
     let pols, mods; try{ [pols,mods]=await Promise.all([api('/api/portal/admin/policies'),api('/api/portal/admin/modules')]); }
-    catch(e){ App.fail(e); return; }
+    catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page is shown now (FX132)
     const modOpts=mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)}</option>`).join('');
     const body=$id('admbody');
     body.innerHTML = `
@@ -3260,8 +3292,9 @@ const Adm = (() => {
       body_html:$id('pcBody').value, triggers_remediation:$id('pcRem').checked,
       remediation_module_key:$id('pcMod').value||null };
     if(!body.title){ App.toast('Title required.'); return; }
+    const here=onPage();
     try{ const r=await api('/api/portal/admin/policies',{method:'POST',body});
-      App.toast(`Published. Remediation assigned to ${r.assigned_remediation_to||0}.`); policies();
+      App.toast(`Published. Remediation assigned to ${r.assigned_remediation_to||0}.`); if(here()) policies();
     }catch(e){ App.fail(e); }
   }
 
@@ -3273,19 +3306,23 @@ const Adm = (() => {
     fd.append('version',$id('puVer').value.trim()||'1.0');
     fd.append('triggers_remediation',$id('puRem').checked?'true':'false');
     if($id('puMod').value) fd.append('remediation_module_key',$id('puMod').value);
+    const here=onPage();
     try{ const r=await api('/api/portal/admin/policies/upload',{method:'POST',form:fd});
-      App.toast(`Uploaded. Remediation assigned to ${r.assigned_remediation_to||0}.`); policies();
+      App.toast(`Uploaded. Remediation assigned to ${r.assigned_remediation_to||0}.`); if(here()) policies();
     }catch(e){ App.fail(e); }
   }
 
   async function deactivatePolicy(id){
-    try{ await api('/api/portal/admin/policies/'+id,{method:'DELETE'}); App.toast('Policy retired.'); policies(); }
+    const here=onPage();
+    try{ await api('/api/portal/admin/policies/'+id,{method:'DELETE'}); App.toast('Policy retired.'); if(here()) policies(); }
     catch(e){ App.fail(e); }
   }
 
 
   async function modules(){
-    let mods; try{ mods=await api('/api/portal/admin/modules'); }catch(e){ App.fail(e); return; }
+    const here=onPage();
+    let mods; try{ mods=await api('/api/portal/admin/modules'); }catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     const qExample='[{"text":"Question?","choices":["A","B","C"],"correct_index":1,"explanation":"why"}]';
     body.innerHTML = `
@@ -3329,19 +3366,23 @@ const Adm = (() => {
       resource_url:$id('mRes').value.trim()||null, video_embed_url:$id('mVid').value.trim()||null,
       description:$id('mDesc').value.trim(), lesson_html:$id('mLesson').value, questions };
     if(!body.key||!body.title){ App.toast('Key and title required.'); return; }
-    try{ await api('/api/portal/admin/modules',{method:'POST',body}); App.toast('Module created.'); modules(); }
+    const here=onPage();
+    try{ await api('/api/portal/admin/modules',{method:'POST',body}); App.toast('Module created.'); if(here()) modules(); }
     catch(e){ App.fail(e); }
   }
 
   async function deactivateModule(id){
-    try{ await api('/api/portal/admin/modules/'+id,{method:'DELETE'}); App.toast('Module retired.'); modules(); }
+    const here=onPage();
+    try{ await api('/api/portal/admin/modules/'+id,{method:'DELETE'}); App.toast('Module retired.'); if(here()) modules(); }
     catch(e){ App.fail(e); }
   }
 
 
   async function ticketing(){
+    const here=onPage();
     let cfg, logs; try{ [cfg,logs]=await Promise.all([api('/api/portal/admin/ticket-config'),api('/api/portal/admin/tickets')]); }
-    catch(e){ App.fail(e); return; }
+    catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
@@ -3373,18 +3414,23 @@ const Adm = (() => {
     const body={ enabled:$id('tEnabled').checked, webhook_url:$id('tUrl').value.trim(),
       auth_header_name:$id('tHName').value.trim(), system_label:$id('tLabel').value.trim()||'Jira' };
     const v=$id('tHVal').value; if(v) body.auth_header_value=v;
-    try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); App.toast('Ticketing saved.'); ticketing(); }
+    const here=onPage();
+    try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); App.toast('Ticketing saved.'); if(here()) ticketing(); }
     catch(e){ App.fail(e); }
   }
   async function testTicket(){
+    const here=onPage();
     try{ const r=await api('/api/portal/admin/ticket-config/test',{method:'POST'});
-      App.toast(r.ok?'Test ticket sent ✓':('Test failed: '+(r.reason||r.response||r.status_code||'error'))); ticketing();
+      App.toast(r.ok?'Test ticket sent ✓':('Test failed: '+(r.reason||r.response||r.status_code||'error')));
+      if(here()) ticketing();
     }catch(e){ App.fail(e); }
   }
 
 
   async function settings(){
-    let s; try{ s=await api('/api/portal/admin/settings'); }catch(e){ App.fail(e); return; }
+    const here=onPage();
+    let s; try{ s=await api('/api/portal/admin/settings'); }catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
@@ -3482,17 +3528,18 @@ const Adm = (() => {
       sicLookup(d, on && !d.install_off)].filter(Boolean);
   }
   async function signInCountries(){
-    const still=mine();
+    const still=mine(), here=onPage();
     let d;
     try{ d=await api('/api/portal/admin/sign-in-countries'); }
     catch(e){
       const box=$id('sic-body');
-      if(e.handled || !still() || !box) return;           // signed out, or another page now
+      // signed out, or another page now - also Settings chosen again: its own card reads it (FX132)
+      if(e.handled || !still() || !here() || !box) return;
       sicFailed(e.status ? e.message : 'The portal did not answer.');
       return;
     }
     const box=$id('sic-body');
-    if(!still() || !box) return;
+    if(!still() || !here() || !box) return;
     // an answer of the wrong shape is no setting (FX29's rule; 7b review R3, N464) - nor one that cannot be
     // drawn: said as a failed read, never as Off
     let html, missing='';
@@ -3538,7 +3585,9 @@ const Adm = (() => {
     // typed again after any answer it would be a replay, counted as wrong
     const field=$id('sCode'), code=field.value.trim(), from=document.activeElement; if(code) body.code=code;
     field.value=''; $id('sCode-error').textContent=''; field.removeAttribute('aria-invalid');
-    try{ await api('/api/portal/admin/settings',{method:'PUT', body, oneTimeCode:!!code}); App.toast('Settings saved.'); settings(); }
+    const here=onPage();
+    try{ await api('/api/portal/admin/settings',{method:'PUT', body, oneTimeCode:!!code}); App.toast('Settings saved.');
+      if(here()) settings(); }
     catch(e){
       if(e.handled) return;
       // a refused code is said as on every code form (re-review RR2, FX13): a
