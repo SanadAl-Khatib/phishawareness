@@ -3469,7 +3469,9 @@ const Adm = (() => {
   const SIC_MODES={
     off:'Off - no sign-in to the portal is checked by country.',
     alert:'Alert - a sign-in from outside the trusted countries goes on; the employee and the administrators are told.',
-    block:'Block - a sign-in from outside the trusted countries is stopped until an administrator allows it.',
+    // who is told, as under Alert: the employee too (sign_in_watch.outside_country - review FX135)
+    block:'Block - a sign-in from outside the trusted countries is stopped until an administrator allows it; '
+      +'the employee and the administrators are told.',
   };
   const SIC_WHERE='Set in PhishAwareness under Manage, then Settings - the portal follows a change within 5 minutes.';
   const SIC_NEVER='Not read from PhishAwareness yet - until it is, the portal checks no sign-in by country.';

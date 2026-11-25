@@ -82,7 +82,7 @@ describe("a failed read of the Settings card's sign-in countries (FX41, A6)", ()
     held.resolve({ body: BLOCK });
     await wait(200);
     expect(text(card().querySelector("p"))).toBe("Block - a sign-in from outside the trusted countries is stopped "
-      + "until an administrator allows it.");
+      + "until an administrator allows it; the employee and the administrators are told.");     // (FX135)
     expect(region("oops")).toBe("");
   });
 

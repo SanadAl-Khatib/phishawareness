@@ -29,9 +29,10 @@ const MODES = [
   { key: "alert", label: "Alert",
     desc: "A sign-in from outside these countries goes on. The person and the administrators are emailed, "
       + "and it is listed on \"To review\"." },
+  // who is emailed, as it is: the person too, as under Alert (sign_in_watch.outside_country - review FX135)
   { key: "block", label: "Block",
     desc: "A sign-in from outside these countries is stopped, and so is a session used from outside them. "
-      + "The administrators are emailed; one of them can allow it on \"To review\"." },
+      + "The person and the administrators are emailed; an administrator can allow it on \"To review\"." },
 ];
 const CHOOSE_ONE = "Choose at least one country.";
 const ZONE_FIRST = "Type your organisation's time zone - an IANA name, such as Europe/Paris.";
