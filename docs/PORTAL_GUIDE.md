@@ -487,10 +487,11 @@ other failure does.
   is marked reviewed and the employee is emailed (`POST
   /api/portal/admin/activity/review/{id}/allow`). Nobody allows their own
   sign-in. With this portal's lookup service ticked, listed countries hold
-  only for what both sources say: when the service places the network in a
-  country the allowance does not list, Block refuses the employee there - at
-  the sign-in, or from their next request when its answer comes after the
-  sign-in. An allowance wider than the entry is told to the organisation's
+  only for what both sources say: when the service places the network outside
+  the trusted countries, in a country the allowance does not list, Block
+  refuses the employee there - at the sign-in, or from their next request when
+  its answer comes after the sign-in. An allowance wider than the entry is
+  told to the organisation's
   other administrators through PhishAwareness FIRST - when it cannot be told,
   nothing is allowed, and the page says why: PhishAwareness did not answer,
   could not email them, or refused (then check the PhishAwareness connection

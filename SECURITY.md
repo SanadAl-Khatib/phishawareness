@@ -394,9 +394,9 @@ endpoints actively reject credential-shaped fields.
   there once, by the question asked after the file alone let it in - its
   password and code steps' own questions never count, refused or failed
   (FX121, FX125). A sign-in from outside that an allowance let in by the file
-  alone asks that question too: an answer that places the network in a
-  country the allowance does not hold stops the session's next request
-  (FX126).
+  alone asks that question too: an answer that places the network outside
+  the trusted countries, in a country the allowance does not hold, stops the
+  session's next request (FX126).
   IPinfo's data is under CC BY-SA 4.0:
   its credit line - "IP address data is powered by IPinfo", linked to
   `https://ipinfo.io` - is shown wherever one of its answers is (the setting

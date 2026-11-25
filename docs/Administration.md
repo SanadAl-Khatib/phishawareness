@@ -292,9 +292,10 @@ the organisation's days):
   your own code.
 
 With the lookup service ticked, listed countries hold only for what both
-sources say: when the service places that network in a country the allowance
-does not list, Block refuses the person there - at the sign-in, or from their
-next request when its answer comes after the sign-in.
+sources say: when the service places that network outside the trusted
+countries, in a country the allowance does not list, Block refuses the person
+there - at the sign-in, or from their next request when its answer comes after
+the sign-in.
 A note goes with the entry, which is marked reviewed. The person is emailed;
 an allowance wider than the entry is emailed to the other administrators (and
 the super administrator - when the account is not on their own lists, the
