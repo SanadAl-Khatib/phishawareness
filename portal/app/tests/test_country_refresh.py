@@ -23,6 +23,7 @@ from app.config import settings
 from app.countries import __main__ as command
 from app.countries import fetch, refresh
 from app.tests.drip import Drip, head
+from app.tests.side_files import names
 
 _PREFIX = "PORTAL_"                            # this app's settings' names in the environment
 _START_FIXTURES = ()                           # what this app's real start needs in the tests
@@ -111,7 +112,7 @@ def test_a_new_file_is_checked_saved_and_used(server):
     assert countries.country_of("2.1.2.0/24") == "FR"
     assert [url for url, _ in server.asked] == [refresh.SHA_URL, refresh.URL]      # the checksum first
     assert all(timeout == refresh.TIMEOUT_S for _, timeout in server.asked)
-    assert sorted(p.name for p in server.folder.iterdir()) == [refresh.TABLE]     # the download is deleted
+    assert names(server.folder) == [refresh.TABLE]     # the download is deleted
     assert refresh.data_date().isoformat() == "2026-11-10"
 
 
@@ -157,7 +158,7 @@ def test_a_bad_new_file_keeps_the_old_table_with_a_warning(server, why, publish,
     assert countries.current() is old
     [line] = [w for w in _warnings(server) if "country data:" in w]
     assert words in line and "the table in use stays" in line
-    assert sorted(p.name for p in server.folder.iterdir()) == [refresh.TABLE]
+    assert names(server.folder) == [refresh.TABLE]
     assert refresh._read(server.folder / refresh.TABLE)[1] == SHA                   # the saved one too
 
 
@@ -242,7 +243,7 @@ def test_a_file_past_the_size_cap_is_not_read(server, monkeypatch):
     server.publish(BODY)
     assert refresh.refresh(NOW) is False
     assert "the download failed (ValueError: larger than" in _warnings(server)[0]
-    assert countries.current() is None and list(server.folder.iterdir()) == []
+    assert countries.current() is None and names(server.folder) == []
 
 
 def test_a_download_past_its_deadline_is_given_up(server, monkeypatch):
@@ -290,7 +291,7 @@ def test_a_dripped_download_ends_at_the_deadline(server, monkeypatch):
     assert took < 2
     [line] = _warnings(server)
     assert "the download failed (TimeoutError" in line
-    assert countries.current() is None and list(server.folder.iterdir()) == []
+    assert countries.current() is None and names(server.folder) == []
 
 
 def test_a_checksum_file_that_is_not_one_is_a_failure(server):
@@ -578,7 +579,7 @@ def test_the_download_and_the_new_table_are_named_by_the_process(server, monkeyp
     assert refresh.refresh(NOW) is True
     assert written == [f"nro-delegated-stats.{pid}.part", f"countries.table.{pid}.new",
                        "nro-delegated-stats.4242.part", "countries.table.4242.new"]
-    assert sorted(p.name for p in server.folder.iterdir()) == [refresh.TABLE]
+    assert names(server.folder) == [refresh.TABLE]
 
 
 def test_the_daily_step_removes_leftovers_older_than_a_day(server, monkeypatch):
@@ -594,7 +595,7 @@ def test_the_daily_step_removes_leftovers_older_than_a_day(server, monkeypatch):
         stamp = (NOW - timedelta(hours=hours)).timestamp()
         os.utime(path, (stamp, stamp))
     refresh.daily(NOW)
-    assert sorted(p.name for p in server.folder.iterdir()) == [
+    assert names(server.folder) == [
         "countries.table.4343.new", "countries.table.bak", "notes.txt", "nro-delegated-stats.4343.part"]
 
 

@@ -22,7 +22,7 @@ from cryptography.fernet import Fernet
 from app import crypto
 from app.config import settings
 from app.db import ENGINE_OPTIONS, Base
-from app.tests.side_files import passing
+from app.tests.side_files import names, passing
 
 PORTAL =Path(__file__).resolve().parents[2]
 SCRIPT = PORTAL / "scripts" / "rotate_encryption_key.py"
@@ -330,7 +330,7 @@ def test_a_failed_copy_leaves_no_half_written_file(tmp_path, monkeypatch):
     broken.write_bytes(b"this is not a database " * 400)
     with pytest.raises(sqlite3.DatabaseError):
         _script(monkeypatch, None)._copy_sqlite(broken, tmp_path / "broken.db.pre-rotation-1.bak")
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["broken.db"]
+    assert names(tmp_path) == ["broken.db"]
 
 
 def test_a_copy_left_half_written_by_a_killed_run_is_named(tmp_path, keys, monkeypatch, capsys):

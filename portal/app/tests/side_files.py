@@ -14,6 +14,7 @@ name they give has small letters - a copy "<db>.pre-rotation-<stamp>.bak", its "
 "<copy>.tmp-journal", a key file's private folder ".<env file>.<hex>.tmp".
 """
 import re
+from pathlib import Path
 
 _PASSING = re.compile(r"[^a-z]*[A-Z][^a-z]*\.tmp")
 
@@ -21,3 +22,8 @@ _PASSING = re.compile(r"[^a-z]*[A-Z][^a-z]*\.tmp")
 def passing(name: str) -> bool:
     """The name of such a file: capitals and no small letter before its ".tmp"."""
     return _PASSING.fullmatch(name) is not None
+
+
+def names(folder: Path) -> list[str]:
+    """The names in `folder`, sorted - not such a file's (FX123)."""
+    return sorted(p.name for p in folder.iterdir() if not passing(p.name))

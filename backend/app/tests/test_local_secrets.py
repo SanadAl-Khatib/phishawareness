@@ -31,7 +31,7 @@ from dotenv import dotenv_values  # noqa: E402
 
 from app.db import models  # noqa: E402,F401  (registers every table)
 from app.db.base import Base  # noqa: E402
-from app.tests.side_files import passing  # noqa: E402
+from app.tests.side_files import names, passing  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 ROOT = BACKEND.parent
@@ -146,7 +146,7 @@ def test_a_fresh_install_gets_strong_keys_of_its_own(install, capsys):
     assert "ENCRYPTION_OLD_KEYS" not in b and "PORTAL_ENCRYPTION_OLD_KEYS" not in p
     said = capsys.readouterr()
     assert not any(k in said.out + said.err for k in keys)    # never printed
-    assert sorted(x.name for x in install.path.iterdir()) == ["backend.env", "portal.env"]  # no database made
+    assert names(install.path) == ["backend.env", "portal.env"]  # no database made
 
 
 def test_two_installs_never_share_a_key(install, tmp_path_factory, monkeypatch):
@@ -556,7 +556,7 @@ def test_a_private_folder_held_open_does_not_fail_a_written_file(install, monkey
     assert "could not write" not in capsys.readouterr().out
     for app in (install.backend, install.portal):
         Fernet(_env(app.env_file)[app.encryption_var].encode())
-    assert [p for p in install.path.iterdir() if p.name.endswith(".tmp")] != []
+    assert [n for n in names(install.path) if n.endswith(".tmp")] != []
     held[0] = False
     assert gen.main([]) == 0
     assert _copies(install.path) == []

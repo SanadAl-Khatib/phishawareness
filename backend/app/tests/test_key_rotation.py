@@ -25,7 +25,7 @@ from app import crypto  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models  # noqa: E402,F401  (registers every table)
 from app.db.base import Base, engine_options  # noqa: E402
-from app.tests.side_files import passing  # noqa: E402
+from app.tests.side_files import names, passing  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 SCRIPT = BACKEND / "scripts" / "rotate_encryption_key.py"
@@ -409,7 +409,7 @@ def test_a_failed_copy_leaves_no_half_written_file(tmp_path, monkeypatch):
     broken.write_bytes(b"this is not a database " * 400)
     with pytest.raises(sqlite3.DatabaseError):
         copy_sqlite(broken, tmp_path / "broken.db.pre-rotation-1.bak")
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["broken.db"]
+    assert names(tmp_path) == ["broken.db"]
 
 
 def test_a_copy_left_half_written_by_a_killed_run_is_named(tmp_path, keys, monkeypatch, capsys):
