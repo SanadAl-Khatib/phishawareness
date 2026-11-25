@@ -58,7 +58,7 @@ NO_ADDRESS = ("This server cannot see the address your request came from, so Ale
               "nobody. It may be behind a proxy it does not trust: check FORWARDED_ALLOW_IPS. "
               "Nothing was saved.")
 NO_ANSWER = ("The lookup service did not answer in time, so your own address was checked with the "
-             "registry files only. The setting was saved.")
+             "registry files only.")                 # the page says "Saved." itself (FX133)
 NO_COUNTRY_NAME = "no country"            # the lookup service names none for the network
 LOOKUP_WAIT_S = 2                         # a save waits this long at most for the lookup (N209)
 
