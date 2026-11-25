@@ -55,7 +55,10 @@ def _no_wrong_passwords_waiting():
     wrong_passwords.clear()
 
 
-@pytest.hookimpl(tryfirst=True)
+MAIL_DRAIN_S = 30          # the teardown's wait for the mail a test queued (FX115, FX129)
+
+
+@pytest.hookimpl(wrapper=True, trylast=True)
 def pytest_runtest_teardown(item, nextitem):
     """Every mail a test queued is written before any of its fixtures is torn
     down (the re-review's O-2, FX115) - while its outbox (dev_mail's, or one
@@ -64,9 +67,18 @@ def pytest_runtest_teardown(item, nextitem):
     outbox, or - once monkeypatch had undone dev_mail - into
     backend/mail_outbox. A hook, not an autouse fixture: a fixture that asks
     for monkeypatch moves monkeypatch's teardown after fresh_db's, whose
-    engine it then put back on a stale one."""
+    engine it then put back on a stale one. The teardown's innermost wrapper:
+    it waits before every fixture's teardown, and a test whose mail did not
+    drain in time FAILS once its fixtures are torn down - never silently (the
+    final review's FQS-3, FX129)."""
     from app.mail import mailer
-    mailer.wait_until_sent()
+    drained = mailer.wait_until_sent(MAIL_DRAIN_S)
+    result = yield
+    if not drained:
+        pytest.fail(f"the mail this test queued was not all written within {MAIL_DRAIN_S} s - the mailer did "
+                    "not drain in time, and what is left may land in a later test's outbox (FX115, FX129)",
+                    pytrace=False)
+    return result
 
 
 @pytest.fixture(scope="session")
