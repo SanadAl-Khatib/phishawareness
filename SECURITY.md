@@ -325,8 +325,10 @@ endpoints actively reject credential-shaped fields.
   administrators; the portal follows a change within 5 minutes. It refuses
   what would lock the organisation out or check nothing: Alert or Block with no
   country data on the server, with no address for the saving administrator, or
-  from a network outside the countries being saved (no lock-out of the one who
-  saves - 409s with their reasons); the tick without a lookup service. *Where an
+  from a network outside the countries being saved - by the registries' file
+  or, with the tick, by the lookup service (no lock-out of the organisation
+  administrator who saves - 409s with their reasons, the code not used); the
+  tick without a lookup service. *Where an
   address is:* the network (a /24, or a /48 for IPv6) is looked up in the
   internet registries' daily file - the NRO's combined "delegated-extended"
   file (`https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/`), fetched
@@ -344,9 +346,14 @@ endpoints actively reject credential-shaped fields.
   it on "To review". *Block* stops it once the password and the code were
   right (403 `needs_approval`): no session, the code is used - a two-step
   set-up made there is undone, a recovery code used there is spent and its
-  owner told -, the administrators are emailed and it waits on "To review". Its
-  sentence names no country: whoever typed the code learns nothing of the list
-  (N324). *Running sessions:* every request is checked as its sign-in was;
+  owner told -, the person and the administrators are emailed and it waits on
+  "To review". Its sentence names no country: whoever typed the code learns
+  nothing of the list (N324). The emails are bounded per person and country:
+  one to the person and one to the administrators a day under Alert, an hour
+  under Block; and a session puts at most 20 such entries on record an hour -
+  past that, its uses from outside are neither recorded nor mailed that hour
+  (the setting still applies to each; the log says so - N326). *Running
+  sessions:* every request is checked as its sign-in was;
   under Block a request from a network outside is refused - a 401
   `outside_country` that is NOT an end: the session stands, the next request
   from a trusted network simply works, and both apps' pages say why until one
@@ -371,8 +378,8 @@ endpoints actively reject credential-shaped fields.
   sign-in, Block waits at most 2 seconds for its answer; a later answer counts
   from the next request. A breaker (3 failures in a row: no question for 5
   minutes), a daily cap (`COUNTRY_LOOKUP_DAILY_MAX`, 10,000) and a daily cap per
-  account (50) bound it; without its answer the file decides alone, and the
-  daily summary says how often that was. A question they kept back is asked
+  account (50, counted in each process) bound it; without its answer the file
+  decides alone, and the daily summary says how often that was. A question they kept back is asked
   again by the session's next request once 5 minutes have passed or the day
   has changed - a sign-in's, about the network it signed in from (FX16) -
   with the day trust that sign-in or code to go on gave, which an answer
@@ -385,9 +392,10 @@ endpoints actively reject credential-shaped fields.
   IPinfo's data is under CC BY-SA 4.0:
   its credit line - "IP address data is powered by IPinfo", linked to
   `https://ipinfo.io` - is shown wherever one of its answers is (the setting
-  page, both review lists, the console's Security panel), and in these
-  documents; an email that names one of its answers carries the line as plain
-  text, on its own after the "From" - emails carry no links (FX35). *Allow
+  page and the portal's Settings card, both review lists, both Security
+  pages), and in these documents; an email that names one of its answers
+  carries the line as plain text, on its own after the "From" - emails carry
+  no links (FX35). *Allow
   until:* on a sign-in Block stopped, another administrator (never the person
   themself) may let that person in from outside until the end of a day at most
   30 days on (the organisation's days): from the countries that were outside
@@ -397,7 +405,10 @@ endpoints actively reject credential-shaped fields.
   emailed to the other administrators (and the super administrator - who, when
   the account is not theirs to review, is told who can remove it: the
   organisation's administrators, FX116) - all on the record. Remove (asked first) ends one at once; the entries an allowance
-  is active on have a list of their own ("Allowed"). *The portal* keeps its own
+  is active on have a list of their own ("Allowed"). The upkeep job deletes an
+  allowance 90 days after it ended (removed or run out), the lookup's
+  remembered answers after 7 days and its daily counts after 90 days - in
+  both apps. *The portal* keeps its own
   copy of the setting (read from PhishAwareness by its upkeep job;
   PhishAwareness notes the reads - its setting page says when the portal last
   read it, or that it has not since the setting's last change, and its daily
@@ -754,12 +765,15 @@ endpoints actively reject credential-shaped fields.
   which lets any client choose its own address with X-Forwarded-For (a
   private one counts as inside): Block and the network checks would then check
   nothing, and the setting page could not see it. A request with no usable
-  address is not checked (the log says so once); the setting page shows "Your
-  address now". (6) The super administrator is never checked (no
-  organisation) and there is one per install: if every administrator of an
+  address is not checked (the log says so at once, then about once a day); the
+  setting page shows "Your address now". (6) The super administrator is never
+  checked (no organisation) and there is one per install: if every administrator of an
   organisation is abroad under Block, the super administrator, Remove /
   "Allow until", `SIGN_IN_COUNTRIES=off` or `app.admin_recovery` is the way
-  back. A save cannot lock out the administrator who saves it. (7) An
+  back. A save cannot lock out the administrator who saves it. Block's
+  sentence says "Your administrators have been told" whoever was told: with
+  no other active organisation administrator and no active super
+  administrator, nobody was. (7) An
   administrator with their password and their phone can switch the check off,
   or allow one account from all countries for up to 30 days - the other
   administrators are told, and it is on the record. (8) The portal's service
@@ -773,13 +787,15 @@ endpoints actively reject credential-shaped fields.
   `https://ipinfo.io/terms-of-service`; its data-processing agreement, which
   every IPinfo account accepts: `https://ipinfo.io/data-processing-agreement`;
   its privacy policy: `https://ipinfo.io/privacy-policy`). The operator
-  checks their own data-protection duties before setting it up; unticking it,
-  or unsetting
-  `COUNTRY_LOOKUP` / its key, stops it at once - the registries' file alone is
-  a complete check. (10) A wrong or compromised provider can only add stops:
+  checks their own data-protection duties before setting it up; unticking it
+  stops it (the portal follows within 5 minutes), and so does unsetting
+  `COUNTRY_LOOKUP` / its key - for the portal's own questions, the portal's
+  `PORTAL_COUNTRY_LOOKUP` / its key; the registries' file alone is a complete
+  check. (10) A wrong or compromised provider can only add stops:
   false alerts and blocks until an administrator allows the person or unticks
   it (if it calls everyone outside under Block: the super administrator
-  unticks it, or the operator unsets the key or sets `SIGN_IN_COUNTRIES=off`).
+  unticks it, or the operator unsets the key or sets `SIGN_IN_COUNTRIES=off` -
+  at the portal its own key, or `PORTAL_SIGN_IN_COUNTRIES=off`).
   A provider that is down, slow or over its limit leaves the file to decide
   alone - and so does whoever uses up the daily cap; the daily summary says how
   often. A question that was sent but failed (the 5-second deadline, an error,
@@ -791,8 +807,12 @@ endpoints actively reject credential-shaped fields.
   file (it has replaced the owner's earlier session); a late "outside" stops
   it from its next request - a day-trusted device may make a few requests
   from such a network first. A late answer that meets a busy database is
-  tried twice more, 2 seconds apart (FX23); still busy, it is logged with the
-  session, and nobody is told of it. The service's name lookup (DNS) has no timeout of
+  tried twice more, 2 seconds apart (FX23) - holding one of the lookup's 4
+  workers up to about 19 seconds meanwhile; still busy, it is logged with the
+  session: then only a later request of that session from that network puts
+  it on record and tells (Block refuses that request), and a day trust given
+  with the question stays until the organisation's midnight. The service's
+  name lookup (DNS) has no timeout of
   its own: a slow resolver can hold one of its 4 workers past the 5-second
   deadline (the sign-in itself waits 2 seconds at most). (12) A portal with no
   lookup service of its own checks by the file alone (N209, N370): there, a
@@ -814,7 +834,30 @@ endpoints actively reject credential-shaped fields.
   organisation's lines come the next day - late, never lost. (15) Two
   administrators who allow each other's stopped sign-ins in the same second
   (Postgres): one of them is told the server is busy and tries again; nothing
-  is kept from the refused try (N635).
+  is kept from the refused try (N635). (16) The daily summary's hour after
+  which a portal "has not read" its setting counts from this server's start
+  too, so a summary within an hour of a start never says it - and the first
+  comes a minute after the start (N512). A summary that is not told (no
+  administrator could be emailed; for the portal's, PhishAwareness away) is
+  tried a day later with a new "yesterday": the lookup's misses of the day
+  it missed are never told (that day's count stays in the database for 90
+  days). (17) The setting page's lookup state - its last answer, yesterday's
+  misses - is the whole install's: one organisation's administrators see
+  when any organisation's sign-ins last asked it (the service, its key and
+  its caps are shared). (18) At the portal's administrator pages: an
+  administrator who is also a portal employee under another address can
+  allow their own employee account (the portal compares addresses); a
+  removed allowance still lets that administrator's own requests through
+  until the portal's next check of their session, within a minute - as a new
+  one counts from then; and "Am I still signed in?" and the code to go on
+  still tell PhishAwareness of a network outside, once per session, network
+  and kind, which counts as the administrator's activity there. (19) An entry
+  a late answer wrote before the lists said how an entry came (W1) reads as a
+  running session's use under Block and as a sign-in's own check under
+  Alert. (20) A reset or sign-up link opened in a portal tab that is signed
+  in takes the tab over (N629): while its page is up, the tab shows no "Still
+  there?" and no Sign out for the account it left, and that sign-in stays in
+  the browser until it signs out in a tab of its own or the server ends it.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
