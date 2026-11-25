@@ -313,6 +313,8 @@ class _Countries(NamedTuple):
     trust_until: datetime | None = None             # inside: its device is trusted until then (N188)
     refusal: StepRefused | None = None              # Block: refused - the sign-in has ended
     late: str | None = None                         # on by the files alone: ask about this network after
+    allowed_late: str | None = None                 # let in from outside by an allowance, by the files alone:
+                                                    # ask after too, with no callback (FX126)
 
 
 def _countries(db: Session, request: Request, user: m.PortalUser, row: m.PortalSession) -> _Countries:
@@ -327,8 +329,10 @@ def _countries(db: Session, request: Request, user: m.PortalUser, row: m.PortalS
     the Security page; Block without - REFUSED: the unfinished sign-in ends
     (outside_country), the code stays used, the employee and the
     administrators are told. With the lookup ticked, its remembered answer is
-    the second source (trusted_countries.where_now). Under the person's lock,
-    in the caller's transaction."""
+    the second source (trusted_countries.where_now); let in from outside by
+    an allowance with no answer yet: `allowed_late` - the caller asks after,
+    and the answer judges the session's next request (FX126, N637). Under the
+    person's lock, in the caller's transaction."""
     network = sessions.ip_prefix(client_ip(request))
     setting, where = trusted_countries.where_now(db, network)
     if not setting.on or where.where == standing.SKIPPED:
@@ -341,7 +345,9 @@ def _countries(db: Session, request: Request, user: m.PortalUser, row: m.PortalS
     if setting.mode == "alert":
         return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode))
     if trusted_countries.covered(db, user.id, where.outside, now):
-        return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode, allowed=True))
+        after = network if setting.second_source and where.second is None else None   # ticked: a service
+        return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode, allowed=True),
+                          allowed_late=after)
     sessions.revoke(db, row.id, sessions.OUTSIDE_COUNTRY, now=now)
     notices = sign_in_watch.outside_country(
         db, user, session_id=row.id, family=sessions.ua_family(request.headers.get("user-agent")),
@@ -415,7 +421,14 @@ def _ask_late(countries: _Countries, user: m.PortalUser, session: m.PortalSessio
               device: str | None) -> None:
     """A sign-in went on by the files alone (N207): its question goes on
     with a callback - security.late_answer - once the sign-in is committed.
-    Refused, it is the sign-in's one count as not asked (FX121)."""
+    Refused, it is the sign-in's one count as not asked (FX121). One from
+    outside that an allowance let in (`allowed_late`) asks too, with no
+    callback - it joins the question in flight or starts one: its answer is
+    remembered and judges the session's next request
+    (security.require_inside_country), nothing is written at the answer
+    itself; no answer, it counts once as every late ask does (FX126, N637)."""
+    if countries.allowed_late is not None:
+        lookup.ask(countries.allowed_late, account=user.id)
     if countries.late is None:
         return
     asked = lookup.ask(countries.late, partial(
