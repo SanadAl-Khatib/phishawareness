@@ -486,6 +486,10 @@ other failure does.
   days), with a note; the entry
   is marked reviewed and the employee is emailed (`POST
   /api/portal/admin/activity/review/{id}/allow`). Nobody allows their own
+  sign-in. With this portal's lookup service ticked, listed countries hold
+  only for what both sources say: when the service places the network in a
+  country the allowance does not list, Block refuses the employee there - at
+  the sign-in, or from their next request when its answer comes after the
   sign-in. An allowance wider than the entry is told to the organisation's
   other administrators through PhishAwareness FIRST - when it cannot be told,
   nothing is allowed, and the page says why: PhishAwareness did not answer,
@@ -510,7 +514,10 @@ other failure does.
 - **The daily summary** (9b) also says, while the check is on, when the portal
   has no country data, when the lookup service is ticked but the portal has
   none set up, and how often its lookup service could not be asked the day
-  before. The Settings card says the first too, as an alert: with Alert or
+  before - once for each sign-in it could not be asked about, and once a day
+  for each signed-in session's network, however many of that network's
+  questions went unanswered. The Settings card says the first too, as an
+  alert: with Alert or
   Block saved and no country data on this portal, the saved setting checks
   nothing here until data arrives. The two new kinds (`outside_country`, `blocked_country`) reach
   the administrators at once through PhishAwareness (N12).

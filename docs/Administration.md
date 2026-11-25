@@ -290,6 +290,11 @@ the organisation's days):
 - **Chosen countries** - 1 to 30, picked by name or code;
 - **All countries** - Block switched off for that person until then: it needs
   your own code.
+
+With the lookup service ticked, listed countries hold only for what both
+sources say: when the service places that network in a country the allowance
+does not list, Block refuses the person there - at the sign-in, or from their
+next request when its answer comes after the sign-in.
 A note goes with the entry, which is marked reviewed. The person is emailed;
 an allowance wider than the entry is emailed to the other administrators (and
 the super administrator - when the account is not on their own lists, the
@@ -362,7 +367,10 @@ organisation may tick "Also check with IPinfo Lite".
 - *The daily summary* says when there is no country data while a check is on,
   when the lookup service is ticked but this server has none set up
   (`COUNTRY_LOOKUP` or its key unset), and how often the lookup service could
-  not be asked yesterday. For an
+  not be asked yesterday - once for each sign-in it could not be asked about,
+  and once a day for each signed-in session's network, however many of that
+  network's questions went unanswered (a save of the setting never counts).
+  For an
   organisation with a portal token it also says when the portal has not read
   the setting for an hour - whatever this server's switch says, as the portal
   follows the setting as saved. The hour counts from this server's own start

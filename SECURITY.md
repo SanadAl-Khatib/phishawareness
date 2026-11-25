@@ -384,11 +384,19 @@ endpoints actively reject credential-shaped fields.
   has changed - a sign-in's, about the network it signed in from (FX16) -
   with the day trust that sign-in or code to go on gave, which an answer
   outside clears as a first answer would (FX82). One that either daily cap
-  kept back is asked again only once the UTC day has changed, and a session's
-  question about one network counts as not asked once a UTC day at most,
-  however often it is asked again (FX76). A sign-in counts there once, by the
-  question asked after the file alone let it in - its password and code
-  steps' own questions do not count (FX121).
+  kept back is asked again only once the UTC day has changed - but not one
+  the lookup had already taken: one a process took before it learned that
+  `COUNTRY_LOOKUP_DAILY_MAX` was met, or one a database error stopped before
+  it went out; their sessions do not ask about those networks again, and the
+  file alone judges them (FX127, residual (21)). A session's question about
+  one network counts as not asked once a UTC day at most, however often it is
+  asked again - refused, or sent and failed (FX76, FX125). A sign-in counts
+  there once, by the question asked after the file alone let it in - its
+  password and code steps' own questions never count, refused or failed
+  (FX121, FX125). A sign-in from outside that an allowance let in by the file
+  alone asks that question too: an answer that places the network in a
+  country the allowance does not hold stops the session's next request
+  (FX126).
   IPinfo's data is under CC BY-SA 4.0:
   its credit line - "IP address data is powered by IPinfo", linked to
   `https://ipinfo.io` - is shown wherever one of its answers is (the setting
@@ -800,8 +808,12 @@ endpoints actively reject credential-shaped fields.
   alone - and so does whoever uses up the daily cap; the daily summary says how
   often. A question that was sent but failed (the 5-second deadline, an error,
   the provider's limit) is not asked again for the sign-ins and sessions that
-  asked it - the file decided for them; only one the lookup kept back unsent
-  is asked again (FX16, FX122). A leaked token lets others use up its limit.
+  asked it - the file decided for them; only one the lookup refused before
+  taking it is asked again (FX16, FX122). One it had taken and then kept back
+  unsent is not: one a process took before it learned that
+  `COUNTRY_LOOKUP_DAILY_MAX` was met, or one a database error stopped before
+  it went out (FX127, residual (21)). A leaked token lets others use up its
+  limit.
   (11) Block's 2-second
   wait at a sign-in: an answer that comes later lets that sign-in in by the
   file (it has replaced the owner's earlier session); a late "outside" stops
@@ -829,7 +841,8 @@ endpoints actively reject credential-shaped fields.
   process whose summary ran in between has skipped that organisation: those
   lines come with the failing process's next run that goes through (5
   minutes later at the earliest). A put-back that fails too (the database
-  still busy) is kept and made first by that process's next summary (FX104);
+  still busy) is kept and made first by that process's next run - its summary
+  stays due while one is kept (FX104, FX128);
   a process that stops while one is kept leaves the claim, and that
   organisation's lines come the next day - late, never lost. (15) Two
   administrators who allow each other's stopped sign-ins in the same second
@@ -858,6 +871,15 @@ endpoints actively reject credential-shaped fields.
   in takes the tab over (N629): while its page is up, the tab shows no "Still
   there?" and no Sign out for the account it left, and that sign-in stays in
   the browser until it signs out in a tab of its own or the server ends it.
+  (21) A process learns that the day's cap (`COUNTRY_LOOKUP_DAILY_MAX`) is
+  met only when a question cannot take its place under it: then neither that
+  question nor any other the process had taken that still waited for its
+  place (in flight, 64 at most) is sent, nor is one a database error stops
+  before it goes out. The lookup had taken them, so their sessions do not ask
+  about those networks again - the file alone judges them while those
+  sessions last - and they count in the summary's number as any question
+  that brings no answer does (FX127, N639). One account's daily cap is not
+  among them: it refuses a question before the lookup takes it.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
