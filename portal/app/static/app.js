@@ -87,6 +87,9 @@ const App = (() => {
       // when a locked account's codes are not checked
       err.triesLeft=data&&Number.isInteger(data.tries_left) ? data.tries_left : null;
       err.until=data&&typeof data.until==='string' ? data.until : null;
+      // Block stopped a sign-in whose code was a recovery code: it is used up (Phase 7b, N645 - C1; at the top
+      // level of the 403 `needs_approval`, beside detail and code) - `true` itself, nothing else
+      err.recoveryUsed=!!data && data.recovery_used===true;
       // not an end either (Phase 7b, N192): Block refused this network - said in the
       // line while this tab shows the account the request was for
       if(r.status===401 && err.code===OUTSIDE_COUNTRY){
@@ -462,6 +465,15 @@ const App = (() => {
       return e.message+' Try again after '+(today ? clock(e.until) : when(e.until))+'.';
     }
     return e.message;
+  }
+  // Block stopped a sign-in once its password and code were right (Phase 7b, N190): the server's sentence -
+  // and, when the code typed was a RECOVERY code (N645 - C1: `recovery_used: true` on the 403 `needs_approval`),
+  // that it is used up, after one space in the same alert. Both sign-ins (Emp.signInOver, Adm.doLogin). A
+  // server sentence with no words: that one alone.
+  const RECOVERY_USED_UP='The recovery code you typed is used up and will not work again.';
+  function stoppedText(e){
+    if(e.code!=='needs_approval' || e.recoveryUsed!==true) return e.message;
+    return e.message.trim() ? e.message+' '+RECOVERY_USED_UP : RECOVERY_USED_UP;
   }
   // Is what was typed an authenticator app's code - six digits (any script's,
   // spaces aside), as the server tells the two kinds apart?
@@ -950,7 +962,7 @@ const App = (() => {
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
   return { UNREADABLE, allLists, state, api, only, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
-           clock, fieldProblem, refusedAt, refusalText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
+           clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,
            outsideOf, CREDIT_HTML, howOf };
@@ -1171,8 +1183,8 @@ const Emp = (() => {
   // Is the sign-in over? Why, in words - it ended (start_again), another
   // sign-in took this browser's place (not_this_sign_in), or Block stopped it
   // (Phase 7b, N190: needs_approval - the server's sentence, which names no
-  // country; the code is used) - or null.
-  const signInOver=(e)=>e.code==='start_again' || e.code==='needs_approval' ? e.message
+  // country; the code is used - a recovery code said so, C1) - or null.
+  const signInOver=(e)=>e.code==='start_again' ? e.message : e.code==='needs_approval' ? App.stoppedText(e)
     : e.code==='not_this_sign_in' ? OTHER_SIGN_IN : null;
   function startAgain(why){
     drop();
@@ -2335,7 +2347,7 @@ const Adm = (() => {
       // Block stopped it (Phase 7b, N190, N406): this sign-in has ended - its password
       // and the code go (the code is used: typed again it is refused); the address stays
       if(e.code==='needs_approval') for(const id of ['ap','ac']){ const f=$id(id); if(f) f.value=''; }
-      App.say(e.message,'alert');
+      App.say(App.stoppedText(e),'alert');           // a recovery code used up: said too (C1)
     }
   }
   // A sign-in the tab has left that the server finished after all (its answer came late): signed out at once,
