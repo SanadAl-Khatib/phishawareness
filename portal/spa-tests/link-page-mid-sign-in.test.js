@@ -157,13 +157,16 @@ describe("an employee's sign-in on its way when a link page opens (FX131)", () =
 
   test("the password step's late yes does not draw the code step over the link's form", async () => {
     const held = deferred();
-    await form("employee", { [LOGIN]: () => held.promise });
+    // (review R1-F1: the unfinished sign-in it made is given up at the server - left-sign-in-given-up.test.js)
+    await form("employee", { [LOGIN]: () => held.promise,
+                             "POST /api/portal/auth/login/cancel": { body: { status: "cancelled" } } });
     await submit({ le: EMAIL, lp: PASSWORD });                         // the password on its way
     await linkOpened();
     held.resolve(begins("code")());
     await wait(400);
     linkPageStands();
     expect($("cs")).toBeNull();
+    expect(server.sent("POST /api/portal/auth/login/cancel")).toHaveLength(1);
   });
 
   test("the password step's late refusal is not said over the link's form", async () => {

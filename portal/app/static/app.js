@@ -1054,8 +1054,16 @@ const Emp = (() => {
     try{
       d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
     }catch(e){ if(r===run) App.say(e.message,'alert'); return; }
-    if(r!==run) return;
+    if(r!==run){ giveUp(); return; }
     began(d, App.cookie(PENDING_CSRF));
+  }
+  // The yes of a password step whose sign-in the page has left (the start page, "Forgot password?", "Create
+  // account", a link page): the unfinished sign-in it made is given up at the server at once, quietly, as "Use
+  // another account" does - with the proof that answer set (review R1-F1): a reload or the next "I'm an employee"
+  // does not take it up again. Not heard: it ends by itself (its expires_at).
+  function giveUp(){
+    App.api('/api/portal/auth/login/cancel',{method:'POST', quiet:true, asTab:false, csrf:App.cookie(PENDING_CSRF)})
+      .catch(()=>{});
   }
 
   // --- the second step of a sign-in (Phase 6c; decision "2FA") -----------------

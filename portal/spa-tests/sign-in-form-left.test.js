@@ -11,6 +11,7 @@ const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
 const LOGIN = "POST /api/portal/auth/login";
 const STATE = "GET /api/portal/auth/login/state";
+const CANCEL = "POST /api/portal/auth/login/cancel";
 const EMAIL = "ann@example.test";
 const FORGOT = "Forgot your password?";
 const REGISTER = "Create your account";
@@ -59,7 +60,9 @@ const REFUSED = { status: 401, body: { detail: "Incorrect email or password." } 
 // the employee's sign-in form, its password step sent and held
 async function passwordStepHeld() {
   const held = deferred();
-  server = portalServer({ [EMP_SESSION]: [signedOut(), session()], [LOGIN]: () => held.promise });
+  // (review R1-F1: a late yes of a left step gives its unfinished sign-in up - left-sign-in-given-up.test.js)
+  server = portalServer({ [EMP_SESSION]: [signedOut(), session()], [LOGIN]: () => held.promise,
+                          [CANCEL]: { body: { status: "cancelled" } } });
   page = loadPortal();
   page.App.boot();
   page.App.enter("employee");
@@ -95,6 +98,7 @@ describe("the password step on its way, then a way off the sign-in form", () => 
     const held = await passwordStepHeld();
     await press(label);
     await stays(held, begins, title);
+    expect(server.sent(CANCEL)).toHaveLength(1);                      // given up at the server (R1-F1)
   });
 
   test.each(WAYS)("%s: its late refusal is not said there", async (_, label, title) => {
@@ -109,6 +113,7 @@ describe("the password step on its way, then a way off the sign-in form", () => 
       await press("Forgot password?");
       await press("Back to sign in");
       await stays(held, begins, SIGN_IN);
+      expect(server.sent(CANCEL)).toHaveLength(1);                    // given up at the server (R1-F1)
       expect($("le").value).toBe(EMAIL);                              // the address kept, as before
     });
 

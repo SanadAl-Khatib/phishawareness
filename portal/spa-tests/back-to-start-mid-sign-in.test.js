@@ -155,13 +155,16 @@ describe("the employee's password step on its way, then \"Back to the start page
 
   test("its late yes is not taken: no code step over the start page, nothing asked", async () => {
     const held = deferred();
-    await form("employee", { [LOGIN]: () => held.promise });
+    // (review R1-F1: the unfinished sign-in it made is given up at the server - left-sign-in-given-up.test.js)
+    await form("employee", { [LOGIN]: () => held.promise,
+                             "POST /api/portal/auth/login/cancel": { body: { status: "cancelled" } } });
     send(employee);
     await wait(200);
     await back();
     await stays(held, begins);
     expect(server.sent(LOGIN)).toHaveLength(1);
     expect(server.sent(STATE)).toHaveLength(0);
+    expect(server.sent("POST /api/portal/auth/login/cancel")).toHaveLength(1);
   });
 
   test("its late refusal is not said", async () => {
