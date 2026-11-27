@@ -1491,13 +1491,16 @@ const Emp = (() => {
 
 
   let cache={me:null,assignments:[],policies:[]};
+  // cacheOld: a change answered once its page was left (a policy acknowledged - F1 point 2b) made what the pages
+  // draw from out of date: the next page chosen reads the dashboard again before it is drawn
+  let cacheOld=false;
 
   async function dashboard(tab='training'){
     try{
       const [me,assignments,policies]=await Promise.all([
         api('/api/portal/me'), api('/api/portal/assignments'), api('/api/portal/policies')]);
       App.state.empUser=me; App.setChrome();
-      cache={me,assignments,policies};
+      cache={me,assignments,policies}; cacheOld=false;
     }catch(e){
       if(e.handled) return false;      // signed out (or another account): that screen says so
       // not a passing toast over the old screen: say it, and offer the way on
@@ -1559,7 +1562,7 @@ const Emp = (() => {
     const why=held();
     if(why){ App.say(why,'alert'); return; }
     const still=mine();
-    if(name==='history') await showHistory(); else render(name);
+    if(name==='history') await showHistory(); else if(cacheOld) await dashboard(name); else render(name);
     if(!still()) return;                 // signed out meanwhile: the focus is the next page's (RF3)
     const on=document.querySelector('#view .tabs [aria-current="page"]');
     if(on) on.focus();
@@ -1612,14 +1615,15 @@ const Emp = (() => {
   // answer at a time: an older one is ignored). `quiet`: something was just
   // said - an alert would cut it off; a failure is shown in #ts-count (A7).
   async function loadLeft(quiet){
-    const asked=++tsAsked;
+    const asked=++tsAsked, here=onPage();
     ts.left=null; ts.loadErr=''; paintCount();
     try{
       const d=await api('/api/portal/two-step');
       if(asked!==tsAsked) return;
       ts.left=d.recovery_codes_left;
     }catch(e){
-      if(e.handled || asked!==tsAsked) return;
+      // another page chosen meanwhile: its failure is not said there (F1 point 2b)
+      if(e.handled || asked!==tsAsked || !here()) return;
       ts.loadErr=e.status ? e.message : 'The portal did not answer.';
       if(!quiet) App.say('Could not check your recovery codes: '+ts.loadErr,'alert');
     }
@@ -1881,11 +1885,12 @@ const Emp = (() => {
   // one is ignored). true: shown. `lead`: what an action said that went
   // through - or ended meanwhile (its 404) - before this read (secAct, FX130).
   async function loadSecurity(lead=''){
-    const asked=++secAsked;
+    const asked=++secAsked, here=onPage();
     let d;
     try{ d=await api('/api/portal/security'); }
     catch(e){
-      if(e.handled || asked!==secAsked) return false;
+      // another page of the dashboard chosen meanwhile: nothing of it drawn or said (F1 point 2b)
+      if(e.handled || asked!==secAsked || !here()) return false;
       return secFailed(e.status ? e.message : 'The portal did not answer.', lead);
     }
     if(asked!==secAsked) return false;
@@ -1994,6 +1999,9 @@ const Emp = (() => {
     if(run!==secRun) return;
     secBusy=false;
     if(dlg) dlg.close();
+    // the Security page left meanwhile: what was done is said, as before - nothing is read or drawn for a page not
+    // shown (F1 point 2b)
+    if(!here()){ App.say(done); return; }
     const shown=await loadSecurity(done);
     if(run!==secRun) return;            // signed out during the reload (RF3)
     const t=$id('sec-title'); if(t) t.focus();
@@ -2175,10 +2183,16 @@ const Emp = (() => {
   let _timer=null;
   function stopTimer(){ if(_timer){ clearInterval(_timer); _timer=null; } }
 
+  // A lesson (Start, Continue, a last attempt's lesson again) is a choice of page: the later one wins - its answer
+  // draws only while it is still the page chosen (F1 point 2b, FX132's rule on the employee's side).
+  let lessonTitle='';                    // the lesson drawn - its result names it when the lesson was left
   async function openModule(aid){
     stopTimer();
+    shownPage+=1;
+    const here=onPage();
     let d;
-    try{ d=await api('/api/portal/assignments/'+aid); }catch(e){ App.fail(e); return; }
+    try{ d=await api('/api/portal/assignments/'+aid); }catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page chosen meanwhile: nothing drawn or started (F1 point 2b)
     const m=d.module;
     const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" allowfullscreen></iframe></div>` : '';
     const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener">↗ Open the official resource (opens in a new tab)</a></p>` : '';
@@ -2201,7 +2215,8 @@ const Emp = (() => {
         <button class="primary" data-n="${NONCE}" data-act="Emp.submitExam" data-args='["${aid}",${d.questions.length}]'>Submit answers</button>
         <div id="examresult"></div>
       </div>`;
-    runDwell(aid, d.module.min_seconds, d.watched_seconds);
+    lessonTitle=m.title;
+    runDwell(aid, d.module.min_seconds, d.watched_seconds, here);
   }
 
   function examHtml(qs){
@@ -2211,7 +2226,8 @@ const Emp = (() => {
     </div>`).join('');
   }
 
-  function runDwell(aid,min,watched){
+  // `here`: the lesson's page - a heartbeat's answer that comes once it was left draws and counts nothing (2b)
+  function runDwell(aid,min,watched,here){
     const bar=document.getElementById('dwellbar'), txt=document.getElementById('dwelltxt');
     const paint=(w)=>{ const pct=Math.min(100,Math.round(w/min*100)); bar.style.width=pct+'%';
       txt.textContent = w>=min ? 'Lesson complete ✓' : `${w}/${min}s`;
@@ -2227,9 +2243,11 @@ const Emp = (() => {
       if(!document.getElementById('dwellbar')){ stopTimer(); return; }
       try{
         const r=await api('/api/portal/assignments/'+aid+'/heartbeat',{method:'POST',body:{seconds}});
+        if(!here()) return;
         misses=0; paint(r.watched_seconds);
         if(r.unlocked) stopTimer();
       }catch(e){
+        if(!here()) return;
         if(++misses>=3){ stopTimer(); App.toast('Lesson timer paused - connection lost. Reopen the lesson to continue.'); }
       }
     };
@@ -2237,15 +2255,27 @@ const Emp = (() => {
     _timer=setInterval(()=>{ if(!document.hidden) beat(3); },3000);
   }
 
-  // a refusal that comes once the lesson was left names the change (F1 point 10b, N648)
-  const NOT_SUBMITTED='Not submitted: ';
+  // a refusal that comes once the lesson was left names the change (F1 point 10b, N648); so does a result that did
+  // not pass (2b)
+  const NOT_SUBMITTED='Not submitted: ', NOT_PASSED='Not passed: ';
   async function submitExam(aid,n){
     const answers=[];
     for(let i=0;i<n;i++){ const sel=document.querySelector(`input[name="q${i}"]:checked`); answers.push(sel?parseInt(sel.value):-1); }
     if(answers.includes(-1)){ App.toast('Please answer every question.'); return; }
-    const here=onPage();
+    const here=onPage(), title=lessonTitle;
     let r; try{ r=await api('/api/portal/assignments/'+aid+'/exam',{method:'POST',body:{answers}}); }
     catch(e){ App.failNamed(e, here, NOT_SUBMITTED); return; }
+    const next = r.passed ? 'Nice work - the answers are highlighted above.'
+      : r.restudy_required ? 'That was the last attempt for now - please study the lesson again before retrying.'
+      : `${r.attempts_left} attempt${r.attempts_left===1?'':'s'} left before you'll need to study the lesson again.`;
+    const score = `${r.correct}/${r.total} (${Math.round(r.score*100)}%, need ${Math.round(r.pass_threshold*100)}%).`;
+    // the lesson left meanwhile (another page chosen): nothing is marked or drawn there and nothing comes later -
+    // what the answers did is said, naming the lesson when they did not pass (F1 point 2b)
+    if(!here()){
+      if(r.passed) App.toast('Module completed!');
+      else App.toast(NOT_PASSED+title+' - '+score+' '+next, 8000);
+      return;
+    }
     // The answer review only comes back once the module is passed; a failed
     // attempt reports the score and how many tries remain.
     (r.results||[]).forEach((res,i)=>{
@@ -2257,15 +2287,13 @@ const Emp = (() => {
       });
       if(res.explanation){ const p=document.createElement('div'); p.className='small muted'; p.style.marginTop='6px'; p.textContent='i '+res.explanation; block.appendChild(p); }
     });
-    const next = r.passed ? 'Nice work - the answers are highlighted above.'
-      : r.restudy_required ? 'That was the last attempt for now - please study the lesson again before retrying.'
-      : `${r.attempts_left} attempt${r.attempts_left===1?'':'s'} left before you'll need to study the lesson again.`;
     const rd=document.getElementById('examresult');
     rd.innerHTML = `<div class="banner ${r.passed?'ok':'bad'}" style="margin-top:14px">
       ${r.passed?'✓ Passed':'✗ Not passed'} - ${r.correct}/${r.total} (${Math.round(r.score*100)}%, need ${Math.round(r.pass_threshold*100)}%).
       ${next}</div>`;
-    if(r.passed){ App.toast('Module completed!'); setTimeout(()=>dashboard('training'),1400); }
-    else if(r.restudy_required){ setTimeout(()=>openModule(aid),2500); }
+    // later, only while the lesson is still the page shown (2b)
+    if(r.passed){ App.toast('Module completed!'); setTimeout(()=>{ if(here()) dashboard('training'); },1400); }
+    else if(r.restudy_required){ setTimeout(()=>{ if(here()) openModule(aid); },2500); }
   }
 
 
@@ -2288,22 +2316,26 @@ const Emp = (() => {
   const NOT_ACKNOWLEDGED='Not acknowledged: ';
   async function ackPolicy(pid){
     const here=onPage();
-    try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); App.toast('Policy acknowledged.'); dashboard('policies'); }
+    // its page left meanwhile: said (true wherever), nothing read or drawn there - the next page chosen reads the
+    // dashboard again (F1 point 2b)
+    try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); App.toast('Policy acknowledged.');
+      if(here()) dashboard('policies'); else cacheOld=true; }
     catch(e){ App.failNamed(e, here, NOT_ACKNOWLEDGED); }
   }
 
   async function showHistory(){
     render('history');
-    const body=document.getElementById('empbody');
+    const here=onPage(), body=document.getElementById('empbody');
     body.innerHTML=`<div class="card muted">Loading...</div>`;
     try{
       const rows=await api('/api/portal/history');
+      if(!here()) return;                // another page chosen meanwhile: nothing drawn (F1 point 2b)
       body.innerHTML = rows.length? `<div class="card"><table><thead><tr><th>Module</th><th>Score</th><th>Result</th><th>When</th></tr></thead><tbody>
         ${rows.map(h=>`<tr><td>${App.esc(h.module)}</td><td>${Math.round(h.score*100)}%</td>
         <td>${h.passed?'<span class="badge Low">Pass</span>':'<span class="badge High">Fail</span>'}</td>
         <td class="small muted">${App.when(h.attempted_at)}</td></tr>`).join('')}
         </tbody></table></div>` : `<div class="card muted">No attempts yet.</div>`;
-    }catch(e){ App.fail(e); }
+    }catch(e){ if(here()) App.fail(e); }
   }
 
   // "Try again" on the error card: the tab it was asked for, and the focus on
