@@ -992,6 +992,10 @@ const Emp = (() => {
   const TITLES={login:'Sign in', register:'Create your account', forgot:'Forgot your password?'};
 
   function authScreen(tab='login'){
+    // leaving the sign-in form ("Forgot password?", "Create account") leaves a sign-in still on its way there - its
+    // run is dropped, as at the start page (F1 point 1b - FX131's rule, N641): the password step's late yes is not
+    // taken (it signs nobody in), a late refusal is not said. The sign-in form itself again leaves nothing.
+    if(tab!=='login') drop();
     // the address typed so far goes to the next screen (review RF24)
     const typed=document.querySelector('#le,#re,#fe');
     if(typed) prefill=typed.value.trim();
