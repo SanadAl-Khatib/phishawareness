@@ -2299,7 +2299,8 @@ const Adm = (() => {
   // meanwhile: what comes next (the focus too) is not this page's (RF3)
   const mine=()=>{ const run=pageRun; return ()=>run===pageRun; };
   const $id=(i)=>document.getElementById(i);
-  // shownPage: the administrator page shown - home() moves it on (FX132, N642 - the final review's O-1). A page's
+  // shownPage: the administrator page shown - home() moves it on (FX132, N642 - the final review's O-1), and so does
+  // a choice of view inside the Employees page: "View", "All employees" (F1 point 2, N651). A page's
   // answer (its draw into #admbody, its failure card, its toast) is taken only while the page that asked is
   // still the one shown - onPage() taken where a page's read begins, and where an action is pressed (its page
   // is read and drawn again only there): an answer for a page left draws, says and focuses nothing. pageRun
@@ -2481,6 +2482,7 @@ const Adm = (() => {
 
 
   async function employees(){
+    shownPage+=1;                        // a choice of view: the later one wins (F1 point 2, N651)
     const here=onPage();
     let rows; try{ rows=await api('/api/portal/admin/employees'); }catch(e){ if(here()) App.fail(e); return; }
     if(!here()) return;                  // another page is shown now (FX132)
@@ -2503,8 +2505,11 @@ const Adm = (() => {
 
   // true: shown; false: not loaded (said); null: signed out, or another
   // account - that screen is up (6c review C5: the reset needs to know) -
-  // or another page is shown now (FX132): nothing of this one
-  async function employeeDetail(id){
+  // or another page is shown now (FX132): nothing of this one. `again`: read
+  // again after a change pressed on it (Assign, a reset) - no choice of view:
+  // it moves no counter, so the change's own answer still finds its page
+  async function employeeDetail(id, again=false){
+    if(!again) shownPage+=1;             // a choice of view ("View"): the later one wins (F1 point 2, N651)
     const here=onPage();
     let u, mods; try{ [u,mods]=await Promise.all([api('/api/portal/admin/employees/'+id), api('/api/portal/admin/modules')]); }
     catch(e){ if(!here()) return null; App.fail(e); return e.handled ? null : false; }
@@ -2634,7 +2639,7 @@ const Adm = (() => {
     // the page read again (6c review C5): signed out meanwhile - that screen
     // says so, nothing is said over it; not read - the page says what is now
     // true itself, and the reset button goes (no second reset of the same)
-    const read=await employeeDetail(who.id);
+    const read=await employeeDetail(who.id, true);
     if(read===null) return;
     if(!read){
       who.two_step=false;
@@ -3271,7 +3276,7 @@ const Adm = (() => {
   async function assign(id){
     const key=$id('asgMod').value, here=onPage();
     try{ await api('/api/portal/admin/employees/'+id+'/assign',{method:'POST',body:{module_key:key,reason:'manual'}});
-      App.toast('Module assigned.'); if(here()) employeeDetail(id);
+      App.toast('Module assigned.'); if(here()) employeeDetail(id, true);
     }catch(e){ App.fail(e); }
   }
 
