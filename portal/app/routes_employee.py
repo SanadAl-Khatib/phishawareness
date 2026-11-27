@@ -503,6 +503,7 @@ def login_code(body: CodeIn, request: Request, response: Response,
             if countries.refusal is not None:        # Block: the code stays used (N190)
                 refusal = countries.refusal
                 if how == mfa.BY_RECOVERY_CODE:      # ... and a recovery code is told as spent (N284)
+                    refusal.more["recovery_used"] = True         # on the page too (C1, N645)
                     refusal.notices += (_recovery_code_spent(db, request, user, row),)
             else:
                 token, session = _promote(db, request, row)

@@ -508,6 +508,7 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
             if countries.refusal is not None:        # Block: the code stays used (N190)
                 refusal = countries.refusal
                 if how == mfa.BY_RECOVERY_CODE:      # ... and a recovery code is told as spent
+                    refusal.more["recovery_used"] = True         # on the page too (C1, N645)
                     refusal.notices += (_recovery_code_used(
                         db, user, "console", family=sessions.ua_family(request.headers.get("user-agent")),
                         network=sessions.ip_prefix(client_ip(request)), stopped=True),)
@@ -890,7 +891,9 @@ def _never_admitted(user: m.User, forwarded) -> str | None:
                                        "looked at. Or the password and the code were right but the "
                                        "sign-in came from outside the organisation's trusted "
                                        "countries under Block (`needs_approval`): no session, the "
-                                       "code is used, the administrators were told."}})
+                                       "code is used, the administrators were told; `recovery_used` "
+                                       "(true) when that code was a recovery code - it is used up "
+                                       "(absent otherwise)."}})
 def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
            code: str = Form("", max_length=64), db: Session = Depends(get_db)):
     """The portal's admin sign-in: the password AND the second step in one
@@ -956,6 +959,7 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
             if countries.refusal is not None:        # Block: no session; the code stays used (N190)
                 refusal, notices = countries.refusal, list(countries.refusal.notices)
                 if how == mfa.BY_RECOVERY_CODE:
+                    refusal.more["recovery_used"] = True         # the portal says it (C1, N645)
                     notices.append(_recovery_code_used(db, user, "portal_admin",
                                                        family=sessions.ua_family(ua), network=network,
                                                        stopped=True))

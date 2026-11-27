@@ -238,7 +238,9 @@ it):
   emailed (each at most once an hour per person and country); an
   administrator can allow it on "To review" (below). The person is told
   "This sign-in is from outside the countries your organisation trusts. An
-  administrator must approve it. ..." - never which countries are trusted. A
+  administrator must approve it. ..." - never which countries are trusted -
+  and, when the code they typed was a recovery code, "The recovery code you
+  typed is used up and will not work again." (an email tells them too). A
   running console or
   portal stays signed in: it says so until a request from a trusted network
   goes through (both go by the order their requests were sent: a late answer

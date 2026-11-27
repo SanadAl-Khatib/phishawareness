@@ -98,11 +98,15 @@ class PANeedsApproval(PAError):
     sign-in came from outside the organisation's trusted countries under
     Block (Phase 7b, N190): it started no session, the code is used, the
     administrators were told. `detail`: its sentence, passed on as it came
-    (it names no country - N324); None when it gave none (N405)."""
+    (it names no country - N324); None when it gave none (N405).
+    `recovery_used`: the code it used up was a recovery code - its answer
+    said so with the boolean true, nothing else counts (C1, N645); an older
+    PhishAwareness never says it."""
 
-    def __init__(self, detail: str | None):
+    def __init__(self, detail: str | None, *, recovery_used: bool = False):
         super().__init__("the sign-in needs an administrator's approval", status=403, detail=detail,
                          code="needs_approval")
+        self.recovery_used = recovery_used
 
 
 class PASessionEnded(PAError):
@@ -216,8 +220,10 @@ def login_verify(base_url: str, email: str, password: str, verify_tls=True, *,
             and r.json().get("why") in PANotForThePortal.REASONS:
         raise PANotForThePortal(r.json()["why"])
     if r.status_code == 403 and _says(r, "needs_approval"):
-        detail = r.json().get("detail")
-        raise PANeedsApproval(detail if isinstance(detail, str) and detail.strip() else None)
+        stopped = r.json()
+        detail = stopped.get("detail")
+        raise PANeedsApproval(detail if isinstance(detail, str) and detail.strip() else None,
+                              recovery_used=stopped.get("recovery_used") is True)
     if r.status_code in (400, 401, 403, 422):
         raise PAError("incorrect email, password or code")
     if r.status_code != 200:

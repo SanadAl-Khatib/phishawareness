@@ -954,6 +954,7 @@ class StepRefusedOut(BaseModel):
     tries_left: Optional[int] = None         # wrong_code: tries this sign-in (or new app's key) still has
     until: Optional[datetime] = None         # locked: when codes are checked again
     why: Optional[Literal["role", "other_organisation"]] = None    # not_for_the_portal: what rules it out
+    recovery_used: Optional[Literal[True]] = None    # needs_approval: that code was a recovery code - used up
 
 
 class TwoStepState(BaseModel):
@@ -1031,7 +1032,8 @@ STEP_REFUSALS = {
                          "the middle of (`not_this_sign_in`) - nothing was checked, counted or ended. "
                          "Or the code was right but the sign-in came from outside the organisation's "
                          "trusted countries under Block (`needs_approval`): it has ended, the code is "
-                         "used, the administrators were told."},
+                         "used, the administrators were told; `recovery_used` (true) when that code "
+                         "was a recovery code - it is used up (absent otherwise)."},
     409: {"model": StepRefusedOut,
           "description": "No secret is waiting for this sign-in (`no_secret`) - ask for it first; or "
                          "the sign-in is at the other step (`wrong_step`) - it goes on there."},

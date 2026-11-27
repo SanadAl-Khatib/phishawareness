@@ -357,7 +357,10 @@ endpoints actively reject credential-shaped fields.
   it on "To review". *Block* stops it once the password and the code were
   right (403 `needs_approval`): no session, the code is used - a two-step
   set-up made there is undone, a recovery code used there is spent and its
-  owner told -, the person and the administrators are emailed and it waits on
+  owner told, by email and on the page (the refusal's `recovery_used`: "The
+  recovery code you typed is used up and will not work again." - only the
+  right password and a right code reach that refusal, so it gives nothing
+  away) -, the person and the administrators are emailed and it waits on
   "To review". Its sentence names no country: whoever typed the code learns
   nothing of the list (N324). The emails are bounded per person and country:
   one to the person and one to the administrators a day under Alert, an hour

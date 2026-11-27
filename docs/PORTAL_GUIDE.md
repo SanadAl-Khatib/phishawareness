@@ -465,7 +465,9 @@ other failure does.
   have been told - sign in again once they have approved it." - it never names
   the trusted countries. The code is used (a set-up of two-step sign-in made
   there is undone; a recovery code used there is spent, and the employee is
-  told). The employee and the administrators are emailed (each at most once
+  told - by email, and on the page, which adds "The recovery code you typed
+  is used up and will not work again."). The employee and the administrators
+  are emailed (each at most once
   an hour per employee and country). *What to do:* ask an administrator - or
   sign in from a trusted network. A running session used from outside under
   Block is not signed out: each request is refused (401 `outside_country`)
@@ -476,8 +478,10 @@ other failure does.
   go on) inside the trusted countries is not asked for the code again on
   another network inside them until the organisation's midnight.
 - **The portal's administrators** are checked the same way - their sign-in
-  by PhishAwareness (the page says its refusal as it came, and empties the
-  password and the used code), their running session by the portal (their
+  by PhishAwareness (the page says its refusal as it came - and, when a
+  recovery code was used up there, "The recovery code you typed is used up
+  and will not work again." - and empties the password and the used code),
+  their running session by the portal (their
   allowances are PhishAwareness's). They get no day trust: their devices are
   PhishAwareness's.
 - **"Allow until" on the Activity page** (organisation administrators): an
