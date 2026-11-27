@@ -169,9 +169,12 @@ function handleUnauthorized(reason) {
 // `secondName`: the lookup service's country in a refusal that names it (the
 // setting's save, "own_network_outside_lookup" - N502), e.g. "France (FR)".
 // `fields`: the fields a 422 names (FastAPI's `loc`), e.g. ["time_zone"].
+// `recoveryUsed`: the sign-in Block stopped (`needs_approval`) was made with a
+// recovery code, now used up - only the boolean true in the body says so (the
+// user's Gate 2 answer C1, N645).
 export class ApiError extends Error {
   constructor(status, message, { problems = [], retryAfter = null, code = null, triesLeft = null,
-                                 until = null, secondName = null, fields = [] } = {}) {
+                                 until = null, secondName = null, fields = [], recoveryUsed = false } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
@@ -183,6 +186,7 @@ export class ApiError extends Error {
     this.until = until;
     this.secondName = secondName;
     this.fields = fields;
+    this.recoveryUsed = recoveryUsed;
   }
 }
 
@@ -206,7 +210,7 @@ function toError(res, body) {
   const retryAfter = /^\d+$/.test(header) ? Number(header) : null;
   const extra = { retryAfter, code: textOrNull(body?.code), until: textOrNull(body?.until),
                   triesLeft: Number.isInteger(body?.tries_left) ? body.tries_left : null,
-                  secondName: textOrNull(body?.second_name) };
+                  secondName: textOrNull(body?.second_name), recoveryUsed: body?.recovery_used === true };
   if (typeof detail === "string" && detail.trim()) return new ApiError(res.status, detail, extra);
   if (detail && Array.isArray(detail.password)) {
     return new ApiError(res.status, "This password cannot be used.",

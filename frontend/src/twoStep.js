@@ -76,11 +76,15 @@ export function keyWaitsUntil(until) {
 // began one since: the server answers `not_this_sign_in` and ends nothing -
 // review FX14). Block stopped it from a network outside the countries the
 // organisation trusts (Phase 7b, N190 - `needs_approval`): it has ended too, and
-// the server's sentence says what comes next. null: it can go on.
+// the server's sentence says what comes next - and, when the code typed was a
+// recovery code (the answer's `recovery_used`, the user's Gate 2 answer C1,
+// N645), after it that the code is used up. null: it can go on.
 const OTHER_SIGN_IN = "Another sign-in was started in this browser, so this one cannot go on - sign in again with your "
   + "password.";
+export const RECOVERY_USED_UP = "The recovery code you typed is used up and will not work again.";
 export function signInOver(e) {
-  if (e.code === "start_again" || e.code === "needs_approval") return e.message;
+  if (e.code === "needs_approval") return e.recoveryUsed ? `${e.message} ${RECOVERY_USED_UP}` : e.message;
+  if (e.code === "start_again") return e.message;
   return e.code === "not_this_sign_in" ? OTHER_SIGN_IN : null;
 }
 
