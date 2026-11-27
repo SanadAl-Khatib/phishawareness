@@ -38,6 +38,14 @@ from starting (the tests turn it off).
   saved table read when another writer changed it; once a day - an hour later
   after a failure - the registries' file checked and, when it changed,
   downloaded in a thread of its own.
+* The -wal emptied (Phase 7b's Gate 2, B1b - N653), at every run, its last
+  step (checkpoint): on SQLite in WAL mode `PRAGMA wal_checkpoint(TRUNCATE)` -
+  the pages of the deletes committed so far, zeros where the rows were (B1),
+  go into the database file and the -wal is cut to nothing. It waits at most
+  CHECKPOINT_WAIT_MS. A checkpoint another connection keeps from finishing (a
+  reader holding an old snapshot, a writer) says nothing - the next run tries
+  again; a -wal no run could empty for WAL_STUCK is said, as a WARNING, once a
+  WAL_STUCK. Postgres: nothing is asked.
 * Their emails are sent here, in this thread, once the claim is committed - an
   email counts as told only once it is sent (N127): one the mail server
   refuses (or none set up) puts its claim back - a delayed email is due again
@@ -84,6 +92,11 @@ CLEANUP_EVERY = timedelta(days=1)
 SUMMARY_EVERY = timedelta(days=1)
 FIRST_DAILY = timedelta(minutes=1)       # the first cleanup and summary: this long after the start
 FAILURE_LOG_EVERY = timedelta(days=1)    # a step's failure that comes back: logged at most this often
+# B1b (N653): the -wal's checkpoint waits at most this for the database. While it waits for a reader it holds
+# the write lock (measured), so it waits less than the app's shortest writer - a session's touch,
+# sessions.TOUCH_WAIT_MS (500 ms); a reader there now and then only moves the emptying to the next run.
+CHECKPOINT_WAIT_MS = 100
+WAL_STUCK = timedelta(days=1)            # a -wal no run could empty this long: said, then once this often
 
 
 def _now() -> datetime:
@@ -638,6 +651,33 @@ def _step(what: str, busy: str, run, now: datetime):
     return done
 
 
+# --- the -wal emptied (Phase 7b's Gate 2, B1b - N653) --------------------------------------
+def checkpoint(now: datetime) -> bool | None:
+    """`PRAGMA wal_checkpoint(TRUNCATE)` on the app's engine when it is SQLite
+    in WAL mode: the pages of every delete committed so far - zeros where the
+    rows were (secure_delete, B1) - go into the database file, and the -wal,
+    whose earlier frames still held those rows, is cut to nothing. True when it
+    finished; False when another connection kept it from finishing - a reader
+    holding an old snapshot, a writer: SQLite says so in its answer row and
+    raises nothing (measured) - having copied what it could; None when there
+    is no -wal: another database (Postgres - nothing is asked) or another
+    journal mode (an in-memory database). It waits at most CHECKPOINT_WAIT_MS
+    for the database, then the connection has its own wait again. `now`: as
+    every step's."""
+    engine = base.engine
+    if engine.dialect.name != "sqlite":
+        return None
+    with engine.connect() as conn:
+        if conn.exec_driver_sql("PRAGMA journal_mode").scalar() != "wal":
+            return None
+        restore = base.short_lock_wait(conn, CHECKPOINT_WAIT_MS)
+        try:
+            busy = conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").one()[0]
+        finally:
+            restore()
+    return busy == 0
+
+
 # --- one process's job -----------------------------------------------------------------
 @dataclass
 class Job:
@@ -645,6 +685,8 @@ class Job:
     started: datetime = field(default_factory=_now)
     cleaned: datetime | None = None
     summarised: datetime | None = None
+    wal_emptied: datetime | None = None      # B1b: when this job's checkpoint last emptied the -wal
+    wal_said: datetime | None = None         # ... when it last said that no run could, for WAL_STUCK
 
     def _due(self, last: datetime | None, every: timedelta) -> datetime:
         return self.started + FIRST_DAILY if last is None else last + every
@@ -669,6 +711,26 @@ class Job:
             if _step("the administrators' summary", "the administrators' summary waits for the next run - "
                      "the database was busy (%s)", self._summarise, now) is not None and not _owing():
                 self.summarised = now
+        # last: what this run deleted reaches the database file too (B1b, N653)
+        _step("the -wal's checkpoint", "the -wal waits for the next run - the database was busy (%s)",
+              self._checkpoint, now)
+
+    def _checkpoint(self, now: datetime) -> bool | None:
+        """checkpoint(now). A run it could not finish says nothing - the next
+        run tries again; a -wal no run could empty for WAL_STUCK is said, as a
+        WARNING, then once a WAL_STUCK while that lasts."""
+        done = checkpoint(now)
+        if done:
+            self.wal_emptied = now
+        elif done is False:
+            since = self.wal_emptied or self.started
+            if now - since >= WAL_STUCK and (self.wal_said is None or now - self.wal_said >= WAL_STUCK):
+                self.wal_said = now
+                log.warning("upkeep: the -wal could not be emptied since %s - another connection kept "
+                            "it from finishing at every run (a reader holding an old snapshot: a database "
+                            "viewer left open?); rows deleted since can stand in it until it is - the next "
+                            "run tries again", since.isoformat())
+        return done
 
     def _summarise(self, now: datetime) -> int:
         """summarise(now), knowing when this job started (N512)."""

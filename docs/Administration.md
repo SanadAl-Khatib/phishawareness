@@ -193,8 +193,12 @@ links - open the console).
   delayed emails, the wrong-password counts, the daily summary, and once a
   day the 90-day cleanup (sign-in events, devices, sessions that ended,
   used / revoked / expired account links - in batches of 500; never the audit
-  log, the two-step tables or accounts). `UPKEEP` turns it off (`0`, `false`,
-  `no`) - only for the tests: without it nothing above happens. Several
+  log, the two-step tables or accounts); last, on SQLite, the `-wal` emptied
+  (`PRAGMA wal_checkpoint(TRUNCATE)`, waiting at most 100 ms: a database
+  viewer holding an old snapshot only moves it to the next run, and a `-wal`
+  no run could empty for a day is a warning once a day). `UPKEEP` turns it
+  off (`0`, `false`, `no`) - only for the tests: without it nothing above
+  happens. Several
   processes may run it - each email is claimed once. A step that fails does
   not stop the others: a busy database (SQLite's SQLITE_BUSY / SQLITE_LOCKED,
   Postgres's SQLSTATE class 40 or 55P03) waits for the next run, a warning each
@@ -438,10 +442,13 @@ current schema. `render_as_batch` is enabled so ALTERs work on SQLite too.
 
 **Deleted data (SQLite).** Both apps overwrite a deleted row with zeros
 (`PRAGMA secure_delete = ON` on every connection), whatever SQLite's build.
-What can still stand - the backend's `-wal` file for a while, what was
-deleted before this version, copies of the files - is in SECURITY.md,
-section 5 ("Deleted data in the SQLite files"). Keep copies of the database
-files as safe as the database itself.
+The portal's files hold no deleted row once the delete is committed; the
+backend's upkeep job empties its `-wal` at every run (every 5 minutes), so
+its files hold none after the job's next run. What can still stand - the
+`-wal` while a database viewer holds an old snapshot or the upkeep job is
+off, what was deleted before this version, copies of the files - is in
+SECURITY.md, section 5 ("Deleted data in the SQLite files"). Keep copies of
+the database files as safe as the database itself.
 
 ## Continuous integration
 

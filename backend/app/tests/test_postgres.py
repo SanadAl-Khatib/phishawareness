@@ -1175,6 +1175,41 @@ def test_another_postgres_error_of_the_step_is_news_at_once(monkeypatch):
         assert "INSERT" not in line and "UPDATE" not in line and "tenants" not in line and exc_info is None
 
 
+# --- B1b (N653): the -wal's checkpoint is SQLite's - on Postgres nothing is asked ------------------------
+def test_the_upkeeps_wal_checkpoint_asks_nothing_of_postgres(monkeypatch):
+    """The job's last step on Postgres: no connection taken, no statement sent, nothing said - alone, and in a
+    run whose other steps are stubs."""
+    from sqlalchemy import event
+
+    from app.accounts import upkeep, wrong_passwords
+    from app.countries import refresh as country_data
+    from app.tests.test_upkeep_failure_names import _Heard
+    heard = _Heard()
+    monkeypatch.setattr(upkeep, "log", heard)
+    monkeypatch.setattr(upkeep, "_failures", {})
+    monkeypatch.setattr(wrong_passwords, "write", lambda now: 0)
+    monkeypatch.setattr(country_data, "upkeep_step", lambda now: False)
+    for name, done in (("deliver", 0), ("cleanup", {}), ("summarise", 0)):
+        monkeypatch.setattr(upkeep, name, lambda now, done=done: done)
+    sent, taken = [], []
+
+    def _sent(conn, cursor, statement, *args):
+        sent.append(statement)
+
+    def _taken(*args):
+        taken.append(1)
+    event.listen(base.engine, "before_cursor_execute", _sent)
+    event.listen(base.engine, "checkout", _taken)
+    try:
+        t0 = datetime(2026, 11, 28, 9, 0, tzinfo=timezone.utc)
+        assert upkeep.checkpoint(t0) is None
+        upkeep.Job(started=t0).run_once(t0)
+    finally:
+        event.remove(base.engine, "before_cursor_execute", _sent)
+        event.remove(base.engine, "checkout", _taken)
+    assert (sent, taken, heard.records) == ([], [], [])
+
+
 # --- FX33: a sign-in renewing a device the 90-day cleanup deletes at that moment ----------------------
 def _idle_device(user_id, now):
     """A console device idle for 91 days: (its id, its cookie)."""

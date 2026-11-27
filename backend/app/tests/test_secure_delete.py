@@ -5,10 +5,11 @@ Ubuntu's - FX56). These tests play a build that keeps them (`build_keeps`), so t
 that connects: the app's engine (fresh_db - the app on a migrated file: WAL, its pool), Alembic's own
 engine (the command line), the key rotation's engine, and the online-backup copy taken before a migration
 or a rotation (migrate.copy_sqlite).
-What then holds in the WAL mode the backend runs in - measured, and SECURITY.md's residual: the page the
-delete wrote reaches the main file at the next checkpoint, and until then the main file keeps a row that
-was in it; the -wal's frames written BEFORE the delete keep the row until they are written over after a
-checkpoint, or the -wal is emptied (a TRUNCATE checkpoint) or removed (its last connection closed)."""
+What then holds in the WAL mode the backend runs in - measured - until its upkeep job's next run empties
+the -wal (B1b, test_upkeep_empties_the_wal.py): the page the delete wrote reaches the main file at the next
+checkpoint, and until then the main file keeps a row that was in it; the -wal's frames written BEFORE the
+delete keep the row until they are written over after a checkpoint, or the -wal is emptied (a TRUNCATE
+checkpoint) or removed (its last connection closed)."""
 from __future__ import annotations
 
 import contextlib
@@ -146,9 +147,9 @@ def test_codes_the_app_deletes_leave_the_main_file_at_the_next_checkpoint(fresh_
 
 def test_codes_made_and_deleted_since_the_last_checkpoint_stay_in_the_wal_until_it_is_emptied(
         fresh_db, build_keeps):
-    """SECURITY.md's residual: the -wal's frames that WROTE them still hold them after the checkpoint -
-    until they are written over, or the -wal is emptied (a TRUNCATE checkpoint) or removed (its last
-    connection closed)."""
+    """Why the upkeep job empties the -wal (B1b): its frames that WROTE them still hold them after a
+    checkpoint - until they are written over, or the -wal is emptied (a TRUNCATE checkpoint) or removed (its
+    last connection closed)."""
     path = Path(fresh_db.url.database)
     fresh_db.dispose()
     _checkpoint(fresh_db, "TRUNCATE")
