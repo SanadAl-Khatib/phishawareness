@@ -6,7 +6,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import App from "../App.jsx";
-import { fakeServer } from "../test/server.js";
+import { fakeServer, signIn } from "../test/server.js";
 import DrawFailed from "./DrawFailed.jsx";
 
 // One safety net around the whole console (the user's Gate 2 answer E2; N649): an error while a page is drawn shows
@@ -19,6 +19,8 @@ const TITLE = "This page could not be shown";
 const SAID = "The console hit an error while drawing it. Reload to go on - anything typed and not yet saved has to be "
   + "typed again.";
 const SECRET = "ABCD-EFGH-JKLM-NPQR";
+const SCORES = { scored: 7, campaigns: 2, mean_hrs: 41, max_hrs: 80, mean_susceptibility: 0.3,
+                 employees_with_breached_submission: 1, band_distribution: {}, scope: null };
 
 // React and jsdom report a caught error on the console too: kept off the test output, and read. (React's
 // development build throws it once more inside a stand-in event, for the debugger; jsdom would print that as
@@ -111,12 +113,16 @@ describe("an error while a page is drawn shows the card, never a blank page (E2,
   test("the whole console: a page it cannot draw shows the card - nothing of the console is left half drawn",
     async () => {
       const errors = consoleErrors();
-      fakeServer({});
-      // a stored profile whose address is no text (storage is the console's outer world, as fetch is)
-      localStorage.setItem("phish_session", JSON.stringify({ role: "org_admin", tenant_id: "t1",
-                                                             email: { address: "ana@example.test" },
-                                                             department_scope: null }));
+      signIn({ email: "ana@example.test" });
+      // the overview's summary of another shape - its mean an object, which the overview draws as it comes: a page
+      // the console cannot draw. (A stored profile of another shape served here first; it now counts as none and
+      // draws the signed-out page - E2b, StoredValues.test.jsx.)
+      fakeServer({ "GET /api/v1/tenants/t1/dashboard/summary": { body: { ...SCORES, mean_hrs: { value: 41 } } },
+                   "GET /api/v1/tenants/t1/dashboard/departments": { body: [] },
+                   "GET /api/v1/tenants/t1/dashboard/campaigns": { body: [] },
+                   "GET /api/v1/tenants/t1/dashboard/trend": { body: [] } });
       render(<App />);
+      await screen.findByRole("heading", { level: 1, name: TITLE });
       const { heading } = card();
       expect(heading).toHaveFocus();
       expect(screen.queryByRole("banner")).toBeNull();
@@ -125,7 +131,7 @@ describe("an error while a page is drawn shows the card, never a blank page (E2,
       expect(screen.queryAllByRole("alert")).toEqual([]);                        // no region of the console is left
       expect(screen.queryAllByRole("status")).toEqual([]);
       expect(errors().some((line) => line.startsWith("The console could not draw this page:"))).toBe(true);
-      expect(errors().filter((line) => line.includes("ana@example.test"))).toEqual([]);   // the stored address: never
+      expect(errors().filter((line) => line.includes("ana@example.test"))).toEqual([]);   // the header held it: never
     });
 });
 

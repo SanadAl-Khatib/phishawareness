@@ -42,8 +42,15 @@ function Announce({ text, className }) {
   useEffect(() => { setSaid(text); }, [text]);
   return <span className={className} aria-live="polite">{said}</span>;
 }
+// The organisation the super administrator last opened: rememberOrg writes only
+// an id, never an empty one - an empty one is none, and removed (E2b, N900).
 function rememberedOrg() {
-  try { return localStorage.getItem(ORG_KEY); } catch { return null; }
+  try {
+    const id = localStorage.getItem(ORG_KEY);
+    if (id !== "") return id;
+    localStorage.removeItem(ORG_KEY);
+  } catch { /* storage unavailable: just not remembered */ }
+  return null;
 }
 function rememberOrg(id) {
   try {

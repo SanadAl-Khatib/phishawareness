@@ -22,12 +22,29 @@ function readCookie(name) {
   return m ? decodeURIComponent(m[1]) : null;
 }
 
+// The profile kept for the next page load: what a sign-in stores (setSession -
+// what signedIn() lets through, the backend's ProfileOut) and keepSessionDetails
+// keeps fresh. Its shape: an object whose email and role are text, its
+// organisation and department text or none, its 8-hour end a time or none (none
+// in a profile kept before that end was). Anything else in that place is not
+// this console's: it counts as NO profile and is removed - no page is drawn from
+// it, at this load or the next (the user's Gate 2 answer E2: the card's "Reload
+// to go on" holds - E2b, N900).
+function profileShaped(p) {
+  const none = (v) => v === undefined || v === null;
+  const time = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+  return typeof p?.email === "string" && typeof p.role === "string"
+    && [p.tenant_id, p.department_scope].every((v) => none(v) || typeof v === "string")
+    && (none(p.signed_in_until) || time(p.signed_in_until));
+}
 export function getSession() {
   try {
-    return JSON.parse(localStorage.getItem("phish_session") || "null");
-  } catch {
-    return null;
-  }
+    let profile = null;
+    try { profile = JSON.parse(localStorage.getItem("phish_session")); } catch { /* not JSON: no profile */ }
+    if (profileShaped(profile)) return profile;
+    localStorage.removeItem("phish_session");
+  } catch { /* the browser's storage cannot be used here: no profile */ }
+  return null;
 }
 
 // Moves on whenever the account at this browser changes (a sign-in stored,

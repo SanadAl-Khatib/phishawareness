@@ -539,7 +539,11 @@ endpoints actively reject credential-shaped fields.
   browser's console with its name, its message and the components it happened
   in - never the page's text, its props or its state. Only drawing is caught
   there: an error in an event handler or in a request's answer is handled
-  where it happens, as before.
+  where it happens, as before. What the console keeps in the browser's
+  storage and reads while drawing - the signed-in profile and the super
+  administrator's last organisation - is checked where it is read: a value of
+  another shape than the console writes counts as none and is removed, so no
+  reload meets it again (a profile of another shape: the signed-out page).
 
 
 ## 4. Hardening applied in this pass
