@@ -153,9 +153,11 @@ export const signedOut = (code = "signed_out", detail = "You are signed out. Sig
 // Load the page: a fresh body, the cookies given, then app.js as the browser
 // runs it (its own consts, the listeners it adds - removed again by
 // unloadPortal, so one test's page never answers the next one's clicks).
+// `sameTab`: a reload in the same tab - the tab's sessionStorage stays (N654's marker); a new load, a new tab or the
+// next test starts without it.
 let added = [];
-export function loadPortal({ cookies = { portal_csrf: "csrf-emp", portal_admin_csrf: "csrf-adm" } } = {}) {
-  unloadPortal();
+export function loadPortal({ cookies = { portal_csrf: "csrf-emp", portal_admin_csrf: "csrf-adm" }, sameTab = false } = {}) {
+  unloadPortal({ sameTab });
   dialogs();
   document.body.innerHTML = BODY;
   for (const [k, v] of Object.entries(cookies)) document.cookie = `${k}=${v}; path=/`;
@@ -179,11 +181,12 @@ export function loadPortal({ cookies = { portal_csrf: "csrf-emp", portal_admin_c
   }
   return page;
 }
-export function unloadPortal() {
+export function unloadPortal({ sameTab = false } = {}) {
   for (const [t, type, fn, opts] of added) t.removeEventListener(type, fn, opts);
   added = [];
   document.body.innerHTML = "";
   document.title = "";
+  if (!sameTab) sessionStorage.clear();
   document.cookie.split(";").forEach((c) => {
     const name = c.split("=")[0].trim();
     if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;

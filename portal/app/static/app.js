@@ -585,6 +585,7 @@ const App = (() => {
   // The tab now shows this account (a sign-in, or the server's answer at load).
   function bind(mode, s){
     endPause();                       // a question for the last sign-in's code is over
+    leftOver(mode);                   // this browser's session of this kind is this tab's now: one left is gone (N654)
     if(mode==='employee'){ state.empUser={...(state.empUser||{}), id:s.id, email:s.email}; }
     else{ state.admin={...(state.admin||{}), id:s.id, email:s.email, role:s.role, tenant_id:s.tenant_id}; }
     state.until=s.signed_in_until;
@@ -664,6 +665,72 @@ const App = (() => {
         <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}"]'>Continue as that account</button>
       </div>`;
     focusHeading(); say('This browser is now signed in to another account.','alert');
+  }
+
+  // --- a sign-in this tab left that went through, and whose sign-out did not work (N654 - review R1-Q1) -------
+  // A late yes of a sign-in the tab left (the start page, a link page) is signed out at once, quietly, as that
+  // account (Adm.unwanted, Emp.unwanted). When that sign-out is refused or unanswered, the browser keeps a session
+  // nobody chose - it is never used silently: the sign-out is tried again (10 s, then 1 minute, then 5 minutes
+  // later); while it stands, nothing of it is drawn and ONE alert line (#left-in) says so, set once, until it is
+  // signed out or opened; the next "I'm an administrator" / "I'm an employee" tries it first (enter), and so does
+  // the next load of the page in this tab (a marker in sessionStorage, read by leftAtLoad). What still stands:
+  // another tab of this browser knows nothing of it (sessionStorage is the tab's; the session's cookie is the
+  // browser's), and the server ends it by itself at its idle end.
+  const LEFT_IN={
+    admin:'A sign-in you left went through, and signing it out again did not work: this browser is signed in to '
+      +'it. Choose "I\'m an administrator" and sign out there.',
+    employee:'A sign-in you left went through, and signing it out again did not work: this browser is signed in '
+      +'to it. Choose "I\'m an employee" and sign out there.',
+  };
+  const LEFT_AGAIN_MS=[10000, 60000, 300000];
+  const LEFT_KEY='portal_left_signed_in';
+  const leftIn={};                       // kind -> {as: the account, tries: later tries made, timer}
+  function leftKept(){
+    const kept={}; for(const k of Object.keys(leftIn)) kept[k]=leftIn[k].as;
+    try{
+      if(Object.keys(kept).length) sessionStorage.setItem(LEFT_KEY, JSON.stringify(kept));
+      else sessionStorage.removeItem(LEFT_KEY);
+    }catch(e){ /* storage blocked: the next load cannot try it first - the line still says it */ }
+  }
+  function leftLine(){
+    const p=$('left-in'); if(!p) return;
+    const text=['admin','employee'].filter((k)=>leftIn[k]).map((k)=>LEFT_IN[k]).join(' ');
+    if(p.textContent!==text) p.textContent=text;
+  }
+  function leftSignedIn(kind, as){
+    if(leftIn[kind]) clearTimeout(leftIn[kind].timer);
+    leftIn[kind]={as, tries:0, timer:null};
+    leftKept(); leftLine(); leftLater(kind);
+  }
+  function leftLater(kind){
+    const l=leftIn[kind], ms=l ? LEFT_AGAIN_MS[l.tries] : undefined;
+    if(ms===undefined) return;
+    l.timer=setTimeout(async ()=>{
+      l.tries+=1;
+      if(!await signOutLeft(kind) && leftIn[kind]===l) leftLater(kind);
+    }, ms);
+  }
+  // true: no session of it stands any more - signed out, or this browser is another account's now (409)
+  async function signOutLeft(kind){
+    const l=leftIn[kind]; if(!l) return true;
+    try{ await api(kind==='admin'?'/api/portal/admin/auth/logout':'/api/portal/auth/logout',{method:'POST', quiet:true, as:l.as}); }
+    catch(e){ if(e.status!==409) return false; }
+    leftOver(kind); return true;
+  }
+  function leftOver(kind){
+    const l=leftIn[kind]; if(!l) return;
+    clearTimeout(l.timer); delete leftIn[kind];
+    leftKept(); leftLine();
+  }
+  function leftAtLoad(){
+    let kept=null;
+    try{ kept=JSON.parse(sessionStorage.getItem(LEFT_KEY)||'null'); }catch(e){ kept=null; }
+    if(!kept || typeof kept!=='object') return;
+    for(const kind of ['admin','employee']){
+      if(typeof kept[kind]==='string' && kept[kind]) leftIn[kind]={as:kept[kind], tries:0, timer:null};
+    }
+    leftKept(); leftLine();
+    for(const kind of Object.keys(leftIn)) signOutLeft(kind).then((done)=>{ if(!done) leftLater(kind); });
   }
 
   // A link page takes the tab over (#link=... - an activation, a confirmation, a reset; 7b re-review O1,
@@ -850,6 +917,10 @@ const App = (() => {
 
   // Signed in already? The server says (the cookie is not readable here).
   async function enter(mode){
+    // a sign-in this tab left whose sign-out did not work (N654): tried once more first - signed out: the sign-in
+    // form below, as if nothing was left; still not: that session's pages, as any signed-in session's (the line has
+    // told about it)
+    if(leftIn[mode]){ await signOutLeft(mode); leftOver(mode); }
     state.mode=mode; setChrome();
     let s=null;
     try{ s=await api(sessionPath(mode),{quiet:true}); }
@@ -886,6 +957,7 @@ const App = (() => {
 
   function boot(){
     for(const k of LEGACY){ try{ localStorage.removeItem(k); }catch(e){ /* storage blocked */ } }
+    leftAtLoad();                          // a sign-in this tab left before the load: its sign-out tried first (N654)
     // a reload in the middle of a sign-in takes it up where it was (Phase 6c)
     if(Emp.takeLink()){ Emp.linkPage(); } else if(Emp.unfinished()){ Emp.resume(); } else { landing(); }
   }
@@ -974,6 +1046,7 @@ const App = (() => {
   return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
+           leftSignedIn, leftOver,
            escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,
            outsideOf, CREDIT_HTML, howOf };
 })();
@@ -1136,7 +1209,7 @@ const Emp = (() => {
   async function unwanted(d, r){
     try{ await App.api('/api/portal/auth/logout',{method:'POST', quiet:true, as:d.user.id}); return; }
     catch(e){ if(e.status===409) return; }
-    if(r.link) return;
+    if(r.link){ App.leftSignedIn('employee', d.user.id); return; }    // never drawn - said, tried again (N654)
     await finishAuth(d, null, NOT_LEFT);
   }
 
@@ -1473,6 +1546,7 @@ const Emp = (() => {
       // that could not be done, the page says so (review CR-M1)
       let out=true;
       try{ await App.api('/api/portal/auth/logout',{method:'POST',quiet:true,asTab:false}); }catch(e){ out=false; }
+      if(out) App.leftOver('employee');  // whoever was signed in here is out - a sign-in this tab left too (N654)
       App.stopWatch(); App.state.empUser=null;
       App.setChrome();                 // the header no longer names them (RF19)
       authScreen('login');
@@ -2434,7 +2508,8 @@ const Adm = (() => {
   // signed in to it, as to an account a link page took the tab from (N629).
   async function unwanted(d){
     try{ await App.api('/api/portal/admin/auth/logout',{method:'POST', quiet:true, as:d.admin.id}); }
-    catch(e){ /* not signed out: it stays in the browser (N629) */ }
+    // not signed out (not another account's either - 409): never used silently - said, tried again (N654)
+    catch(e){ if(e.status!==409) App.leftSignedIn('admin', d.admin.id); }
   }
 
   const TABS=[['overview','Overview'],['employees','Employees'],['policies','Policies'],
