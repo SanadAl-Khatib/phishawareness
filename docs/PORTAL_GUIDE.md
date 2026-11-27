@@ -353,10 +353,13 @@ its own (`portal/app/accounts/{devices,sign_in_watch,networks,wrong_passwords}.p
   The page sends only a complete code - six digits (of any script), white
   space aside, as the server reads it; anything else is not sent and no try
   is counted: the field says "Type the 6 digits your authenticator app shows
-  now." The check uses the browser's own list of decimal digits: a browser
-  whose list is newer than the server's can send six digits of a script the
-  server does not know yet, and they are refused as a wrong code - as before
-  this check.
+  now." - an empty field, or one of spaces only, asks for the code as before
+  ("Enter the code from your authenticator app."). The check uses the
+  browser's own list of decimal digits: a browser whose list is newer than
+  the server's can send six digits of a script the server does not know yet,
+  and they are refused as a wrong code - as before this check. A browser whose
+  list is older than the server's holds back six digits of a script it does
+  not know: nothing is sent and no try is counted.
   End, Forget and "This wasn't me" wait for the code too (only the sign-out
   does not): an employee without the phone signs out and in again with a
   recovery code, or asks an administrator - resetting their two-step sign-in
