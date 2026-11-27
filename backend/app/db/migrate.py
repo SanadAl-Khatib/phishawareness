@@ -140,8 +140,12 @@ def copy_sqlite(path: Path, dest: Path) -> None:
         leftover.unlink(missing_ok=True)
     src = sqlite3.connect(path)
     try:
+        # every connection sets secure_delete (B1, N650) - though a copy deletes
+        # nothing: the backup copies the pages as they are, free space and all
+        src.execute("PRAGMA secure_delete=ON")
         dst = sqlite3.connect(tmp)
         try:
+            dst.execute("PRAGMA secure_delete=ON")
             src.backup(dst)
         finally:
             dst.close()

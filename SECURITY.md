@@ -534,6 +534,16 @@ endpoints actively reject credential-shaped fields.
   have survived indefinitely. The portal's startup schema patch now blanks
   both (blanking rather than `DROP COLUMN`: it works below SQLite 3.35 and
   does not rewrite the table).
+- **Deleted data in the SQLite files:** every SQLite connection of both
+  apps sets `PRAGMA secure_delete = ON` - the connect listeners of
+  `backend/app/db/base.py` and `portal/app/db.py` (every engine: the apps',
+  Alembic's, the key rotations') and the two connections of the copy taken
+  before a migration or a key rotation. The page a delete writes then holds
+  zeros where the row was, on every SQLite build (the one Python bundles on
+  Windows would keep its bytes). The portal (SQLite's rollback journal)
+  holds a deleted row in no file once the delete is committed; in the
+  backend's WAL mode it can stand a while longer - section 5, "Deleted data
+  in the SQLite files". Postgres is not changed.
 - **Validation:** Pydantic models enforce types, enums, and length caps
   throughout; a forbidden-key guard blocks credential-like fields.
 - **The console's safety net (the user's Gate 2 answer E2):** an error while
@@ -638,6 +648,27 @@ endpoints actively reject credential-shaped fields.
   skips) TLS against its own GoPhish server independently, so one tenant's
   self-signed cert can't force every other tenant sharing this deployment to
   also disable verification.
+- **Deleted data in the SQLite files - what still stands (B1).** Measured
+  with each app's own engine. (1) The backend runs in WAL mode: the page a
+  delete writes reaches the database file at the next checkpoint (SQLite
+  makes one when the `-wal` passes 1000 pages), and until then the file
+  keeps a row that was in it. (2) The `-wal`'s frames written before the
+  delete - the row's insert, say - keep its bytes after that checkpoint too,
+  until later writes go over them, or a TRUNCATE checkpoint empties the
+  `-wal` (the key rotation makes one), or its last connection closes and
+  removes it.
+  Neither app closes its connections when it stops: the `-wal` stays beside
+  the file. (3) The setting does not reach back: what was deleted before
+  this version keeps its bytes until SQLite reuses the space or a VACUUM
+  rewrites the file - the key rotation (`scripts/rotate_encryption_key.py`,
+  which `make_local_secrets.py` runs) VACUUMs the file and empties the `-wal`
+  each time it succeeds. (4) A
+  copy - a backup, or the `<file>.pre-<revision>-<time>.bak` a migration
+  keeps - holds what the file held when it was made, free space and all.
+  (5) The portal's `-journal`, deleted at each commit, and a removed `-wal`
+  leave their blocks in the disk's free space, where SQLite cannot reach.
+  Postgres keeps a deleted row in its data files and its write-ahead log
+  until their space is reused.
 - **Two-step sign-in - what remains.** (1) Until an account has set it up,
   its password alone can set it up - inherent in enrolling at the first
   sign-in; the Users table shows who has not yet, and invitation links expire.

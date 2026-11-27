@@ -20,6 +20,11 @@ def _sqlite_foreign_keys(dbapi_conn, _record):
     if isinstance(dbapi_conn, sqlite3.Connection):
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA foreign_keys=ON")
+        # secure_delete: a deleted row's bytes are overwritten with zeros, not
+        # left in the file's free space - whatever SQLite's build (the one
+        # Python bundles on Windows keeps them). A connection's setting, not
+        # the file's: every connection sets it (B1, N650)
+        cur.execute("PRAGMA secure_delete=ON")
         cur.close()
 
 

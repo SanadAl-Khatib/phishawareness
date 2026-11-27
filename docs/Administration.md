@@ -436,6 +436,13 @@ alembic upgrade head
 The initial migration under `backend/migrations/versions/` matches the
 current schema. `render_as_batch` is enabled so ALTERs work on SQLite too.
 
+**Deleted data (SQLite).** Both apps overwrite a deleted row with zeros
+(`PRAGMA secure_delete = ON` on every connection), whatever SQLite's build.
+What can still stand - the backend's `-wal` file for a while, what was
+deleted before this version, copies of the files - is in SECURITY.md,
+section 5 ("Deleted data in the SQLite files"). Keep copies of the database
+files as safe as the database itself.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on push/PR: it installs the backend, runs

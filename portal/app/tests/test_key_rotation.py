@@ -247,10 +247,13 @@ def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypa
     (a long API token) leaves its overflow pages on SQLite's free list when a
     shorter one replaces it - a copy of the .db would still give it up to the
     published key. A checked rotation compacts the file.
-    Whether freed pages keep their bytes is SQLite's secure_delete, and its
-    default comes with the build: Ubuntu's (GitHub's CI) zero-fills them, the
-    one Python bundles on Windows keeps them. `built_with` plays each default;
-    the connection that replaces the header keeps the bytes on both, so the
+    Whether freed pages keep their bytes is SQLite's secure_delete: every
+    connection of the app sets it ON since B1 (N650), but what was freed
+    before (a database from an older version) or by another program keeps
+    them - SQLite's own default comes with the build (Ubuntu's zero-fills, the
+    one Python bundles on Windows keeps them). `built_with` plays both on the
+    script's connections (its listener runs after the app's); the connection
+    that replaces the header keeps the bytes on both, so the
     remnant is there to be removed wherever the test runs (FX56)."""
     _, eng = _db(tmp_path)
     eng.dispose()                                    # every connection from here on is a new one

@@ -276,10 +276,13 @@ def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypa
     """Review SEC-F1: SQLite keeps replaced and deleted values in free pages
     and in the -wal until it rewrites the file - a copy of the .db would still
     give them up to the published key. A checked rotation compacts the file.
-    Whether a deleted value keeps its bytes is SQLite's secure_delete, and its
-    default comes with the build: Ubuntu's (GitHub's CI) zero-fills them, the
-    one Python bundles on Windows keeps them. `built_with` plays each default;
-    the connection that deletes keeps the bytes on both, and a checkpoint puts
+    Whether a deleted value keeps its bytes is SQLite's secure_delete: every
+    connection of the app sets it ON since B1 (N650), but what was deleted
+    before (a database from an older version) or by another program keeps
+    them - SQLite's own default comes with the build (Ubuntu's zero-fills, the
+    one Python bundles on Windows keeps them). `built_with` plays both on the
+    script's connections (its listener runs after the app's); the connection
+    that deletes keeps the bytes on both, and a checkpoint puts
     them in the file itself, so the deleted tenant's secrets are there for the
     VACUUM to remove wherever the test runs - not only in the -wal's older
     frames, which the TRUNCATE checkpoint alone empties (FX56)."""

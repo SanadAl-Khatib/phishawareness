@@ -581,6 +581,12 @@ other failure does.
 | `portal_network_countries` | The lookup service's answers (Phase 7b): a network (a /24 or /48) and the country it gave - used for a day, deleted after 7 days |
 | `portal_country_lookup_days` | The lookup service's questions per UTC day (Phase 7b): how many were asked and how many could not be - deleted after 90 days |
 
+The database runs in SQLite's rollback-journal mode, and every connection
+sets `PRAGMA secure_delete = ON`: once a delete is committed, neither
+`portal.db` nor its journal holds the deleted row. What can still hold it -
+what was deleted before this version, a copy of the file - is in
+SECURITY.md, section 5 ("Deleted data in the SQLite files").
+
 ---
 
 ## 11. Running and a demo walkthrough
