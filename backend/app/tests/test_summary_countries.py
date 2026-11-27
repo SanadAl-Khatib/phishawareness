@@ -5,8 +5,8 @@ N184, N208; design calls N347 onward).
   not off) hears in its administrators' daily summary when this server has
   NO country data at all - its sign-ins are not checked by country (N184).
 * One with the lookup ticked hears how often the lookup service could not be
-  asked YESTERDAY (UTC) - those sign-ins were checked with the files only
-  (N208).
+  asked YESTERDAY (UTC) - those sign-ins and signed-in sessions were checked
+  with the files only (N208).
 * The summary goes out for these lines even with nothing new to review -
   once a day for each organisation: its record of the day is the claim, so
   of two processes one sends them; an email none of its administrators got
@@ -32,8 +32,8 @@ from app.tests.accounts import make_user, sent_mail
 from app.tests.test_country_verify import SAMPLE
 
 tid, clock = watch.tid, watch.clock          # their fixtures: Northwind, a set clock (09:00 UTC)
-NOT_ASKED_3 = ("The lookup service could not be asked 3 times yesterday - those sign-ins were checked with "
-               "the registry files only.")
+NOT_ASKED_3 = ("The lookup service could not be asked 3 times yesterday - those sign-ins and signed-in "
+               "sessions were checked with the registry files only.")
 
 
 @pytest.fixture

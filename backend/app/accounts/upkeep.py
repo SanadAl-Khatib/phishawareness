@@ -276,7 +276,7 @@ _started: contextvars.ContextVar[datetime | None] = contextvars.ContextVar("upke
 
 def not_asked(times: int) -> str:
     return (f"The lookup service could not be asked {times} {'time' if times == 1 else 'times'} yesterday - "
-            "those sign-ins were checked with the registry files only.")
+            "those sign-ins and signed-in sessions were checked with the registry files only.")
 
 
 def _portal_late(read_at: datetime | None, saved: datetime, now: datetime) -> bool:

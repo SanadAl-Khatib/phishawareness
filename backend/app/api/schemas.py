@@ -455,8 +455,9 @@ class LookupStateOut(BaseModel):
     credit line its terms require wherever its answers are shown, with its
     link; whether this server has it set up (the provider and its key -
     never its key); when its last answer came (any process; None: none is
-    kept); and how many questions could not be asked yesterday (UTC) - those
-    sign-ins were checked with the registry files only."""
+    kept); and how many times it could not be asked yesterday (UTC) - those
+    sign-ins and signed-in sessions were checked with the registry files
+    only."""
     provider: str                             # "IPinfo Lite"
     credit: str                               # "IP address data is powered by IPinfo"
     credit_url: str                           # "https://ipinfo.io"

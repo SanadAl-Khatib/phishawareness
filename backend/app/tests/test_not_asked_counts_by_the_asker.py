@@ -1,7 +1,8 @@
 """FX125 (the final review's FS-1, N636): a sign-in the lookup service could not be asked about counts ONCE
 in the "could not be asked" number - the setting page's and the daily summary's ("could not be asked N times
-yesterday - those sign-ins were checked with the registry files only") - however its questions ended: refused
-unsent, or sent and failed. The password step's early question and Block's wait never count (they pass
+yesterday - those sign-ins and signed-in sessions were checked with the registry files only") - however its
+questions ended: refused unsent, or sent and failed. The password step's early question and Block's wait
+never count (they pass
 `counted`), the late ask always does - also when it joins a question already in flight; two sign-ins that join
 one question count two. A running session's (session, network) pair counts once a UTC day, its re-ask sent and
 failed included. The reviewer's proofs (pt_c47/rr3/final_server/proof/test_fs_fx121_sent_and_failed.py), each

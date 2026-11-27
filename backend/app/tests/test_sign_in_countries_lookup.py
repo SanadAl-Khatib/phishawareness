@@ -240,6 +240,7 @@ def test_the_lookups_state_has_its_openapi_words(org):
     schemas = app.openapi()["components"]["schemas"]
     assert schemas["SignInCountriesOut"]["properties"]["lookup"]["$ref"].endswith("/LookupStateOut")
     words = " ".join(schemas["LookupStateOut"]["description"].split())
-    for said in ("credit line", "wherever its answers are shown", "yesterday (UTC)", "registry files only",
-                 "never its key"):
+    for said in ("credit line", "wherever its answers are shown",
+                 "how many times it could not be asked yesterday (UTC) - those sign-ins and signed-in "
+                 "sessions were checked with the registry files only", "never its key"):
         assert said in words

@@ -1,7 +1,8 @@
 """FX121 (agent B's own find in FX76; the manager's call): a sign-in the lookup service could not be asked
 about counts ONCE in the "could not be asked" number - the setting page's and the daily summary's ("could not
-be asked N times yesterday - those sign-ins were checked with the registry files only") - not once for each
-step that asked: the password step's early question and Block's wait at the code step are not counted; the
+be asked N times yesterday - those sign-ins and signed-in sessions were checked with the registry files
+only") - not once for each step that asked: the password step's early question and Block's wait at the
+code step are not counted; the
 question asked once the files alone let the sign-in in (_ask_late) is, and its running session asking again
 counts no more that day (N620). A sign-in Block stopped by the files counts nothing: the lookup could only
 have stopped it too, and nothing was checked by the files alone.

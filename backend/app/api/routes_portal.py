@@ -448,7 +448,7 @@ def portal_not_asked(times: int) -> str:
     """At the bound the portal sends the bound: "at least" (P5, N429)."""
     count = f"at least {times}" if times >= NOT_ASKED_MAX else str(times)
     return (f"The portal's lookup service could not be asked {count} {'time' if times == 1 else 'times'} "
-            "yesterday - those sign-ins were checked with the registry files only.")
+            "yesterday - those sign-ins and signed-in sessions were checked with the registry files only.")
 
 
 class PortalSummaryIn(BaseModel):

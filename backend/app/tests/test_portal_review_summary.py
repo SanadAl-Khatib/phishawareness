@@ -130,8 +130,8 @@ def test_the_portals_lines_alone_have_their_own_subject_and_closing(admins, cloc
     assert _say(admins, no_country_data=True, not_asked=3).json()["status"] == "sent"
     [(subject, body)] = _mails(ONE)
     assert subject == templates.PORTAL_COUNTRIES_SUBJECT
-    missed = ("The portal's lookup service could not be asked 3 times yesterday - those sign-ins were "
-              "checked with the registry files only.")
+    missed = ("The portal's lookup service could not be asked 3 times yesterday - those sign-ins and "
+              "signed-in sessions were checked with the registry files only.")
     assert body.startswith(f"Organisation: Northwind\n\n{routes_portal.PORTAL_NO_COUNTRY_DATA}\n\n{missed}")
     assert "Activity page" not in body
     assert ("The trusted countries are set in PhishAwareness: open it yourself - type its address or use "
@@ -146,8 +146,8 @@ def test_at_the_bound_the_portals_misses_are_said_as_at_least(admins, clock, tim
     may stand for more."""
     assert _say(admins, not_asked=times).json()["status"] == "sent"
     [(_, body)] = _mails(ONE)
-    assert (f"The portal's lookup service could not be asked {said} yesterday - those sign-ins were checked "
-            "with the registry files only.") in body
+    assert (f"The portal's lookup service could not be asked {said} yesterday - those sign-ins and signed-in "
+            "sessions were checked with the registry files only.") in body
 
 
 def test_the_lines_follow_the_entries_and_one_time_is_said_so(admins, clock):
