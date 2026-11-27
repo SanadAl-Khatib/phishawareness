@@ -179,9 +179,10 @@ describe("after the code to go on, through the console", () => {
       .getByRole("button", { name: "Allow until" }));
     const dialog = screen.getByRole("dialog", { name: "Allow sign-ins from outside the trusted countries?" });
     await user.click(within(dialog).getByRole("radio", { name: "All countries" }));
-    await user.type(within(dialog).getByLabelText(CODE), "100");
+    // six digits, "000100" - the code to go on sends only a complete code (A1); the fake authenticator reads step 100
+    await user.type(within(dialog).getByLabelText(CODE), "000100");
     await user.click(within(dialog).getByRole("button", { name: "Allow" }));
-    await answerThePause(user, "100");
+    await answerThePause(user, "000100");
     await codeFieldAfter(within(dialog).getByLabelText(CODE), within(dialog).getByRole("alert"), CODE_FIRST,
                          { marked: false });
     expect(server.sent(ALLOW)).toHaveLength(1);
@@ -194,9 +195,9 @@ describe("after the code to go on, through the console", () => {
     await user.click(await screen.findByRole("button", { name: "Manage" }));
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const sec = (await screen.findByRole("heading", { name: "Sign-in countries" })).closest(".panel");
-    await user.type(await within(sec).findByLabelText(CODE), "100");
+    await user.type(await within(sec).findByLabelText(CODE), "000100");
     await user.click(within(sec).getByRole("button", { name: "Save sign-in countries" }));
-    await answerThePause(user, "100");
+    await answerThePause(user, "000100");
     await codeFieldAfter(within(sec).getByLabelText(CODE), within(sec).getByRole("alert"), CODE_FIRST,
                          { marked: false });
     expect(server.sent(SAVE)).toHaveLength(1);

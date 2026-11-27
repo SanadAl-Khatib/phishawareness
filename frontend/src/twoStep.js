@@ -8,6 +8,20 @@ const WRONG_RECOVERY_CODE = "That recovery code is not right - check it and type
 // where either kind is taken is a recovery code.
 export const looksLikeAppCode = (typed) => /^\p{Nd}{6}$/u.test(typed.replace(/\s/g, ""));
 
+// Is what was typed a COMPLETE code of the authenticator app - what the
+// servers' own check (totp.normalise, both apps) reads as one (the user's
+// Gate 2 answer A1; N643, N652)? At most 64 characters that, with every
+// white-space character dropped, are six decimal digits of any script.
+// White space is exactly what Python's str.split() drops - 29 code points:
+// U+0009 to U+000D, U+001C to U+001F, U+0020, U+0085, U+00A0, U+1680, U+2000
+// to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 (not U+FEFF, which
+// JavaScript's trim() drops). Written in escapes only: completeCode.test.js
+// reads that line. The digits are the browser's own list - a browser newer
+// than the servers can know six digits they do not (SECURITY.md).
+// eslint-disable-next-line no-control-regex -- U+001C to U+001F are white space to the servers
+const CODE_SPACE = /[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/g;
+export const isCompleteCode = (value) => value.length <= 64 && /^\p{Nd}{6}$/u.test(value.replace(CODE_SPACE, ""));
+
 // The sentence for a refused code (api.js ApiError with the backend's
 // StepRefusedOut): the server's own, plus what the page knows - how many
 // tries this sign-in still has, or from when (checkedAgain) a locked

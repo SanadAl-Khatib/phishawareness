@@ -165,7 +165,8 @@ test("'Still there?' waits while the code is asked for, and comes once the conso
 // takes each step once, never an earlier one after a later (mfa.py
 // _use_step) - so the step-up is not sent again and no wrong code is counted
 // on the account; the form says why, its field empty and focused for the next
-// code. (authenticator(): a code IS its time step.)
+// code. (authenticator(): a code IS its time step - written in six digits,
+// "000100": the code to go on sends only a complete code, A1.)
 const CODE_FIRST = "This network needed your code first, so nothing was changed - type the next code your app "
   + "shows.";
 const PAUSE = { status: 401, body: { detail: PAUSED_SAID, code: "confirm_again" } };
@@ -209,9 +210,9 @@ test("a step-up paused for this network's code is not sent again: no wrong code 
   await user.click(await screen.findByRole("button", { name: "Make new recovery codes" }));
   const form = screen.getByRole("form", { name: "Make new recovery codes" });
   const code = within(form).getByLabelText("Code from your authenticator app");
-  await user.type(code, "100");
+  await user.type(code, "000100");
   await user.click(within(form).getByRole("button", { name: "Make new codes" }));
-  await answerThePause(user, "100");               // the code still on screen: right for the network
+  await answerThePause(user, "000100");            // the code still on screen: right for the network
   await waitFor(() => expect(within(form).getByRole("alert")).toHaveTextContent(CODE_FIRST));
   expect(code).toHaveValue("");
   await waitFor(() => expect(code).toHaveFocus());
@@ -236,9 +237,9 @@ test("so is an administrator's reset of someone's two-step sign-in: the reset di
   await user.click(within(row).getByRole("button", { name: "Reset two-step sign-in" }));
   const dialog = screen.getByRole("dialog", { name: "Reset two-step sign-in for op@example.test?" });
   const code = within(dialog).getByLabelText("Code from your own authenticator app");
-  await user.type(code, "100");
+  await user.type(code, "000100");
   await user.click(within(dialog).getByRole("button", { name: "Reset two-step sign-in" }));
-  await answerThePause(user, "100");
+  await answerThePause(user, "000100");
   await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent(CODE_FIRST));
   expect(code).toHaveValue("");
   await waitFor(() => expect(code).toHaveFocus());

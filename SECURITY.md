@@ -243,7 +243,18 @@ endpoints actively reject credential-shaped fields.
   paused request then goes again (both apps' pages ask once for every request
   that waits) - except one that carries a two-step code (a step-up): the code
   that answered the pause has used that code's time, so the page does not send
-  it again and asks for the next code (N125). Only the sign-out is not paused:
+  it again and asks for the next code (N125). Both apps' pages send only a
+  complete code there (the user's Gate 2 answer A1): at most 64 characters
+  that, with every white-space character dropped (the 29 that Python's
+  `str.split()` drops, as `totp.normalise` does), are six decimal digits of
+  any script - what the servers can read as the authenticator's code; one
+  they cannot read counts as a wrong code. Anything else typed is not sent -
+  no try is counted - and the field says "Type the 6 digits your
+  authenticator app shows now."; a blank field is as before. The check uses
+  the browser's own list of decimal digits: a browser whose list is newer
+  than the server's can send six digits of a script the server does not know
+  yet, and they are refused as a wrong code - as before this check. Only the
+  sign-out is not paused:
   End, Forget and "This wasn't me" on the Security page wait for the code like
   every other request, both apps (the user's Gate 2 answer A2 - see residual
   (3)). Each network is confirmed on its own - the owner's code
