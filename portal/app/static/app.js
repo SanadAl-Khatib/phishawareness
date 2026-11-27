@@ -1821,6 +1821,10 @@ const Emp = (() => {
   };
   const SEC_ENDED='That sign-in has ended.';
   const SEC_FORGOTTEN='That device is forgotten. Its next sign-in counts as a new device.';
+  // a 404 with no words of its own (empty, only spaces): the page's own sentence of what is there now - never what
+  // was done, which did not happen here (F1 point 3 - N651, FX103's model)
+  const SEC_END_GONE='That sign-in is no longer waiting for a code.';
+  const SEC_FORGET_GONE='That device is no longer on your list.';
   const WASNT_POINTS=[
     'Every sign-in to your account ends - this one too.',
     'Your password stops working. A link to choose a new one goes to your email address - it works for 1 hour.',
@@ -1942,7 +1946,7 @@ const Emp = (() => {
   // lists again too. `dlg` (Forget's, Gate 2 C3): closed when it is done or
   // gone (404); any other refusal is said in it (dlg.refused - false when it
   // was closed anyway: then in the alert line).
-  async function secAct(path, done, dlg=null){
+  async function secAct(path, done, gone, dlg=null){
     if(secBusy) return;
     secBusy=true;
     const run=secRun;
@@ -1951,7 +1955,8 @@ const Emp = (() => {
       if(run!==secRun) return;          // signed out meanwhile: nothing of it is this sign-in's
       secBusy=false;
       if(e.handled) return;             // signed out (or another account): that screen says so
-      const said=e.status ? e.message : 'The portal did not answer - try again.';
+      const said=!e.status ? 'The portal did not answer - try again.'
+        : e.status===404 && !e.message.trim() ? gone : e.message;     // no words: what is there now (F1 point 3)
       if(dlg){
         if(e.status!==404 && dlg.refused(said)) return;
         dlg.close();
@@ -1981,9 +1986,9 @@ const Emp = (() => {
     if(!shown) return;
     App.say(done);
   }
-  const secEnd=(id)=>secAct('/api/portal/security/sessions/'+encodeURIComponent(id)+'/end', SEC_ENDED);
+  const secEnd=(id)=>secAct('/api/portal/security/sessions/'+encodeURIComponent(id)+'/end', SEC_ENDED, SEC_END_GONE);
   const secForget=(id)=>secAct('/api/portal/security/devices/'+encodeURIComponent(id)+'/forget', SEC_FORGOTTEN,
-                                forgetHooks);
+                                SEC_FORGET_GONE, forgetHooks);
 
   // Forget asks first (the user's Gate 2 answer C3 - N101 amended): a native
   // dialog, as "This wasn't me" - which device (the row's own words), what
