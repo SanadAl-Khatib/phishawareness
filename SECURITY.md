@@ -253,7 +253,9 @@ endpoints actively reject credential-shaped fields.
   authenticator app shows now."; a blank field is as before. The check uses
   the browser's own list of decimal digits: a browser whose list is newer
   than the server's can send six digits of a script the server does not know
-  yet, and they are refused as a wrong code - as before this check. Only the
+  yet, and they are refused as a wrong code - as before this check. A browser
+  whose list is older than the server's holds back six digits of a script it
+  does not know: nothing is sent and no try is counted. Only the
   sign-out is not paused:
   End, Forget and "This wasn't me" on the Security page wait for the code like
   every other request, both apps (the user's Gate 2 answer A2 - see residual
