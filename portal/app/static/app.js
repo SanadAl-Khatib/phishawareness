@@ -820,6 +820,11 @@ const App = (() => {
   }
 
   function landing(){
+    // the start page holds no sign-in: one still on its way is left there (Phase 7b, F1 point 1 - N651, FX131's
+    // rule N641) - the employee's run dropped, the administrator's counter moved: a late yes is signed out at once,
+    // quietly, as that administrator (Adm.unwanted) or not taken (the employee's password step signs nobody in),
+    // a late refusal is not said - nothing of it is drawn over this page (after Sign out, at load: none on its way)
+    Emp.drop(); Adm.forget();
     state.mode=null; setChrome(); say(''); title('');
     view().innerHTML = `
       <h2 class="center choose-heading">How would you like to continue?</h2>
@@ -2275,7 +2280,7 @@ const Emp = (() => {
   // the dashboard's heading once it loads (final review #2)
   async function retry(tab='training'){ if(await dashboard(tab)) App.focusHeading(); }
 
-  return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget,
+  return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget, drop,
            signIn, unfinished, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
            downloadCodes, codesSaved, tab, tsReload, tsOpen, tsCancel, tsRenew, tsStart, tsConfirm, tsSaved,
            secReload, secEnd, secForget, askForget, closeForget, doForget, askWasntMe, closeWasntMe, doWasntMe,
