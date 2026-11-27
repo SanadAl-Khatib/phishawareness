@@ -293,13 +293,15 @@ const App = (() => {
     document.body.appendChild(d);
     return d;
   }
+  // The field's pattern takes any character ("[\s\S]", not "." - which never matches U+2028 or U+2029): only an
+  // empty field or one of spaces only is "missing"; everything else reaches completeCode (A1 - N655, review R1-Q2).
   function askCode(kind, sentence){
     const d=codeDialog();
     d.innerHTML=`<h2 id="confirm-h">Type your code to go on</h2>
       <p id="confirm-p">${esc(sentence)}</p>
       <form data-n="${NONCE}" data-submit="App.confirmCode" novalidate>
         <label for="cc">Code from your authenticator app</label>
-        <input id="cc" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code from your authenticator app." aria-describedby="cc-hint cc-error">
+        <input id="cc" type="text" maxlength="64" required pattern="[\\s\\S]*[^ ][\\s\\S]*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code from your authenticator app." aria-describedby="cc-hint cc-error">
         <p class="small field-error" id="cc-error"></p>
         <p class="small muted" id="cc-hint">${kind==='admin'?'PhishAwareness checks it. ':''}${CODE_HINT}</p>
         <p class="small muted" id="confirm-status" role="status"></p>
