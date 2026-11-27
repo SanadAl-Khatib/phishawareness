@@ -2630,7 +2630,11 @@ const Adm = (() => {
       // replay, counted as a wrong one on the admin's own account (S2 / FX4)
       const spent = e.code==='wrong_code' || e.code==='not_resent' || e.status===503 || !e.status;
       if(spent) f.value='';
-      App.refusedAt(f, e, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
+      const text=e.status ? App.refusalText(e) : RESET_NO_ANSWER;
+      // its page left meanwhile (the dialog closed anyway, another page chosen): said in the page shown now,
+      // naming the change - nothing marked or focused there (F1 point 10, N648); its own page: as before
+      if(!here()){ App.say(NOT_RESET+text,'alert'); return; }
+      App.refusedAt(f, e, text, from);
       return;
     }
     if(resetting!==who) return;          // signed out meanwhile (C3)
@@ -2874,7 +2878,7 @@ const Adm = (() => {
         App.say('');
         const p=$id('review-err'), said=x.status ? x.message : 'The portal did not answer - try again.';
         // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
-        if(!$id('review-dlg').open){ App.say(said,'alert'); return; }
+        if(!$id('review-dlg').open){ App.say(named(here, NOT_MARKED, said),'alert'); return; }
         p.textContent='';
         setTimeout(()=>{ p.textContent=said; },100);
         p.focus();
@@ -2920,6 +2924,13 @@ const Adm = (() => {
   // What a 404 ("gone meanwhile") says: its own words - or, when it has none (empty, only spaces), the dialog's
   // own sentence of what is there now (FX103). Never nothing, and never the dialog's success: it did not happen.
   const goneWords=(x, own)=>x.message.trim() ? x.message : own;
+  // A refusal of a change whose page was left - its dialog closed anyway (FX20), another page chosen before the
+  // answer came: said in the page shown now, naming what was refused, "<what>: <the refusal's own sentence>" (F1
+  // point 10, N648). On its own page it is said as it comes - in the dialog, or in the page when the dialog was
+  // closed anyway. Never dropped.
+  const NOT_MARKED='Not marked as reviewed: ', NOT_ALLOWED='Not allowed: ', NOT_REMOVED='Not removed: ',
+        NOT_RESET='Not reset: ';
+  const named=(here, what, said)=>here() ? said : what+said;
 
   // --- "Allow until" on a sign-in Block stopped (Phase 7b, N191, N212, N213 - the console's N392,
   // N393): the employee may sign in from outside the trusted countries until the end of a day -
@@ -3118,7 +3129,7 @@ const Adm = (() => {
         if(code && spent) code.value='';
         const said = code && !x.status ? RESET_NO_ANSWER : App.refusalText(x);
         // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
-        if(!$id('allow-dlg').open){ App.say(said,'alert'); return; }
+        if(!$id('allow-dlg').open){ App.say(named(here, NOT_ALLOWED, said),'alert'); return; }
         // a refusal of your code is said at its field, as on the page's other code forms (6c's FX13,
         // refusedAt; 7b review A8, N460): a wrong one marks it, and the focus goes back into it for the
         // next code; the code to go on first, a lock, a spent one - in the alert, the field not marked
@@ -3204,7 +3215,7 @@ const Adm = (() => {
       if(x.status!==404){
         App.say('');
         const said=x.status ? x.message : 'The portal did not answer - try again.';
-        if(!$id('remove-dlg').open){ App.say(said,'alert'); return; }
+        if(!$id('remove-dlg').open){ App.say(named(here, NOT_REMOVED, said),'alert'); return; }
         sayIn('remove-err', said);
         return;
       }
