@@ -74,7 +74,8 @@ describe("an answer of the wrong shape is no setting (FX47, R3)", () => {
   test("an answer of the right shape is drawn as before", async () => {
     await settingsPage({ body: BLOCK });
     expect(text($("sic-body").querySelector("p"))).toBe("Block - a sign-in from outside the trusted countries is "
-      + "stopped until an administrator allows it; the employee and the administrators are told.");   // (FX135)
+      + "stopped until an administrator allows it, and so is a session used from outside them; the employee and "
+      + "the administrators are told.");   // (FX135; F1 point 4)
     expect(region("oops")).toBe("");
   });
 });

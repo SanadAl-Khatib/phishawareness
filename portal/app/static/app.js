@@ -3509,9 +3509,10 @@ const Adm = (() => {
   const SIC_MODES={
     off:'Off - no sign-in to the portal is checked by country.',
     alert:'Alert - a sign-in from outside the trusted countries goes on; the employee and the administrators are told.',
-    // who is told, as under Alert: the employee too (sign_in_watch.outside_country - review FX135)
-    block:'Block - a sign-in from outside the trusted countries is stopped until an administrator allows it; '
-      +'the employee and the administrators are told.',
+    // who is told, as under Alert: the employee too (sign_in_watch.outside_country - review FX135); and a session
+    // used from outside is stopped too - its requests are refused (N192), as the console's card says (F1 point 4, N647)
+    block:'Block - a sign-in from outside the trusted countries is stopped until an administrator allows it, and so '
+      +'is a session used from outside them; the employee and the administrators are told.',
   };
   const SIC_WHERE='Set in PhishAwareness under Manage, then Settings - the portal follows a change within 5 minutes.';
   const SIC_NEVER='Not read from PhishAwareness yet - until it is, the portal checks no sign-in by country.';
