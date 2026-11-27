@@ -154,6 +154,9 @@ const App = (() => {
 
   // A failed request's sentence - unless the signed-out screen already says it.
   function fail(e){ if(!e.handled) toast(e.message); }
+  // ... of a change: when its page was left before the answer came (`here()` false), it names the change - "Not
+  // synced: <the refusal's own sentence>" (F1 point 10b, N648's pattern); on its own page as before
+  function failNamed(e, here, what){ if(!e.handled) toast(here() ? e.message : what+e.message); }
 
   // --- a network outside the trusted countries (Phase 7b, N192) ----------------
   // Under Block the portal refuses a request of a running sign-in from such a
@@ -966,7 +969,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,
@@ -984,6 +987,10 @@ const Emp = (() => {
   // mine(): taken before an await - false after it when that sign-in has ended
   // meanwhile: what comes next (the focus too) is not this page's (RF3)
   const mine=()=>{ const run=pageRun; return ()=>run===pageRun; };
+  // shownPage: the dashboard page shown - render() moves it on (Adm's FX132 way): onPage() taken where a change is
+  // pressed tells whether its page is still the one shown when the answer comes (F1 point 10b)
+  let shownPage=0;
+  const onPage=()=>{ const page=shownPage; return ()=>page===shownPage; };
 
   // Phase 5c: sign-up is roster-only (an email, then a link by email - audit
   // H3), "Forgot password?" sends a link, and the account link page sets the
@@ -1522,6 +1529,7 @@ const Emp = (() => {
   const PAGES=[['training','My training'],['policies','Policies'],['history','History'],
                ['two-step','Two-step sign-in'],['security','Security']];
   function render(tab){
+    shownPage+=1;                        // another page of the dashboard (F1 point 10b)
     App.title(tab==='two-step' ? 'Two-step sign-in' : tab==='security' ? 'Security' : 'My training');
     App.say('');   // old messages stay behind (re-review A7)
     stopTimer();   // leaving a lesson: its dwell timer must not keep beating
@@ -1829,6 +1837,8 @@ const Emp = (() => {
   // was done, which did not happen here (F1 point 3 - N651, FX103's model)
   const SEC_END_GONE='That sign-in is no longer waiting for a code.';
   const SEC_FORGET_GONE='That device is no longer on your list.';
+  // a refusal - a 404 too - that comes once the Security page was left names the change (F1 point 10b, N648)
+  const NOT_ENDED='Not ended: ', NOT_FORGOTTEN='Not forgotten: ', NOT_REPORTED='Not reported: ';
   const WASNT_POINTS=[
     'Every sign-in to your account ends - this one too.',
     'Your password stops working. A link to choose a new one goes to your email address - it works for 1 hour.',
@@ -1950,10 +1960,10 @@ const Emp = (() => {
   // lists again too. `dlg` (Forget's, Gate 2 C3): closed when it is done or
   // gone (404); any other refusal is said in it (dlg.refused - false when it
   // was closed anyway: then in the alert line).
-  async function secAct(path, done, gone, dlg=null){
+  async function secAct(path, done, gone, what, dlg=null){
     if(secBusy) return;
     secBusy=true;
-    const run=secRun;
+    const run=secRun, here=onPage();
     try{ await api(path,{method:'POST'}); }
     catch(e){
       if(run!==secRun) return;          // signed out meanwhile: nothing of it is this sign-in's
@@ -1961,6 +1971,9 @@ const Emp = (() => {
       if(e.handled) return;             // signed out (or another account): that screen says so
       const said=!e.status ? 'The portal did not answer - try again.'
         : e.status===404 && !e.message.trim() ? gone : e.message;     // no words: what is there now (F1 point 3)
+      // the Security page left meanwhile (another page of the dashboard): named, once - nothing of the page is
+      // read or drawn for it (F1 point 10b, N648)
+      if(!here()){ if(dlg) dlg.close(); App.say(what+said,'alert'); return; }
       if(dlg){
         if(e.status!==404 && dlg.refused(said)) return;
         dlg.close();
@@ -1990,9 +2003,10 @@ const Emp = (() => {
     if(!shown) return;
     App.say(done);
   }
-  const secEnd=(id)=>secAct('/api/portal/security/sessions/'+encodeURIComponent(id)+'/end', SEC_ENDED, SEC_END_GONE);
+  const secEnd=(id)=>secAct('/api/portal/security/sessions/'+encodeURIComponent(id)+'/end', SEC_ENDED, SEC_END_GONE,
+                             NOT_ENDED);
   const secForget=(id)=>secAct('/api/portal/security/devices/'+encodeURIComponent(id)+'/forget', SEC_FORGOTTEN,
-                                SEC_FORGET_GONE, forgetHooks);
+                                SEC_FORGET_GONE, NOT_FORGOTTEN, forgetHooks);
 
   // Forget asks first (the user's Gate 2 answer C3 - N101 amended): a native
   // dialog, as "This wasn't me" - which device (the row's own words), what
@@ -2114,6 +2128,7 @@ const Emp = (() => {
   async function doWasntMe(){
     if(wasntBusy) return;
     wasntBusy=true;
+    const here=onPage();
     App.say('Reporting...');              // the dialog's own status line
     let done;
     try{ done=await api('/api/portal/security/wasnt-me',{method:'POST'}); }
@@ -2123,8 +2138,8 @@ const Emp = (() => {
       App.say('');
       const p=$id('wasnt-err'), said=e.status ? e.message : 'The portal did not answer - try again.';
       // closed anyway meanwhile (FX20): said in the page - in the closed dialog
-      // it would be neither shown nor heard
-      if(!p || !$id('wasnt-dlg').open){ App.say(said,'alert'); return; }
+      // it would be neither shown nor heard; named when the page was left too (F1 point 10b)
+      if(!p || !$id('wasnt-dlg').open){ App.say(here() ? said : NOT_REPORTED+said,'alert'); return; }
       p.textContent='';
       setTimeout(()=>{ p.textContent=said; },100);
       p.focus();
@@ -2222,12 +2237,15 @@ const Emp = (() => {
     _timer=setInterval(()=>{ if(!document.hidden) beat(3); },3000);
   }
 
+  // a refusal that comes once the lesson was left names the change (F1 point 10b, N648)
+  const NOT_SUBMITTED='Not submitted: ';
   async function submitExam(aid,n){
     const answers=[];
     for(let i=0;i<n;i++){ const sel=document.querySelector(`input[name="q${i}"]:checked`); answers.push(sel?parseInt(sel.value):-1); }
     if(answers.includes(-1)){ App.toast('Please answer every question.'); return; }
+    const here=onPage();
     let r; try{ r=await api('/api/portal/assignments/'+aid+'/exam',{method:'POST',body:{answers}}); }
-    catch(e){ App.fail(e); return; }
+    catch(e){ App.failNamed(e, here, NOT_SUBMITTED); return; }
     // The answer review only comes back once the module is passed; a failed
     // attempt reports the score and how many tries remain.
     (r.results||[]).forEach((res,i)=>{
@@ -2266,9 +2284,12 @@ const Emp = (() => {
     </div>`).join('');
   }
 
+  // a refusal that comes once the Policies page was left names the change (F1 point 10b, N648)
+  const NOT_ACKNOWLEDGED='Not acknowledged: ';
   async function ackPolicy(pid){
+    const here=onPage();
     try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); App.toast('Policy acknowledged.'); dashboard('policies'); }
-    catch(e){ App.fail(e); }
+    catch(e){ App.failNamed(e, here, NOT_ACKNOWLEDGED); }
   }
 
   async function showHistory(){
@@ -2485,7 +2506,7 @@ const Adm = (() => {
       App.toast(`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.'),
                 also?8000:2600);
       if(here()) overview();             // the overview again - where it was pressed only (FX132)
-    }catch(e){ App.fail(e); }
+    }catch(e){ App.failNamed(e, here, NOT_SYNCED); }      // its page left: named (F1 point 10b)
     finally{ if(btn) btn.disabled=false; }
   }
 
@@ -2934,6 +2955,11 @@ const Adm = (() => {
   // closed anyway. Never dropped.
   const NOT_MARKED='Not marked as reviewed: ', NOT_ALLOWED='Not allowed: ', NOT_REMOVED='Not removed: ',
         NOT_RESET='Not reset: ';
+  // ... and the pages' other changes (F1 point 10b): toasted, as before, through App.failNamed - Settings' code
+  // refusals in the alert line
+  const NOT_SYNCED='Not synced: ', NOT_ASSIGNED='Not assigned: ', NOT_PUBLISHED='Not published: ',
+        NOT_RETIRED='Not retired: ', NOT_CREATED='Not created: ', NOT_SAVED='Not saved: ',
+        TICKET_NOT_SENT='Test ticket not sent: ', NOT_TESTED='Connection not tested: ';
   const named=(here, what, said)=>here() ? said : what+said;
 
   // --- "Allow until" on a sign-in Block stopped (Phase 7b, N191, N212, N213 - the console's N392,
@@ -3297,7 +3323,7 @@ const Adm = (() => {
     const key=$id('asgMod').value, here=onPage();
     try{ await api('/api/portal/admin/employees/'+id+'/assign',{method:'POST',body:{module_key:key,reason:'manual'}});
       App.toast('Module assigned.'); if(here()) employeeDetail(id, true);
-    }catch(e){ App.fail(e); }
+    }catch(e){ App.failNamed(e, here, NOT_ASSIGNED); }
   }
 
 
@@ -3350,7 +3376,7 @@ const Adm = (() => {
     const here=onPage();
     try{ const r=await api('/api/portal/admin/policies',{method:'POST',body});
       App.toast(`Published. Remediation assigned to ${r.assigned_remediation_to||0}.`); if(here()) policies();
-    }catch(e){ App.fail(e); }
+    }catch(e){ App.failNamed(e, here, NOT_PUBLISHED); }
   }
 
   async function uploadPolicy(){
@@ -3364,13 +3390,13 @@ const Adm = (() => {
     const here=onPage();
     try{ const r=await api('/api/portal/admin/policies/upload',{method:'POST',form:fd});
       App.toast(`Uploaded. Remediation assigned to ${r.assigned_remediation_to||0}.`); if(here()) policies();
-    }catch(e){ App.fail(e); }
+    }catch(e){ App.failNamed(e, here, NOT_PUBLISHED); }
   }
 
   async function deactivatePolicy(id){
     const here=onPage();
     try{ await api('/api/portal/admin/policies/'+id,{method:'DELETE'}); App.toast('Policy retired.'); if(here()) policies(); }
-    catch(e){ App.fail(e); }
+    catch(e){ App.failNamed(e, here, NOT_RETIRED); }
   }
 
 
@@ -3423,13 +3449,13 @@ const Adm = (() => {
     if(!body.key||!body.title){ App.toast('Key and title required.'); return; }
     const here=onPage();
     try{ await api('/api/portal/admin/modules',{method:'POST',body}); App.toast('Module created.'); if(here()) modules(); }
-    catch(e){ App.fail(e); }
+    catch(e){ App.failNamed(e, here, NOT_CREATED); }
   }
 
   async function deactivateModule(id){
     const here=onPage();
     try{ await api('/api/portal/admin/modules/'+id,{method:'DELETE'}); App.toast('Module retired.'); if(here()) modules(); }
-    catch(e){ App.fail(e); }
+    catch(e){ App.failNamed(e, here, NOT_RETIRED); }
   }
 
 
@@ -3471,14 +3497,14 @@ const Adm = (() => {
     const v=$id('tHVal').value; if(v) body.auth_header_value=v;
     const here=onPage();
     try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); App.toast('Ticketing saved.'); if(here()) ticketing(); }
-    catch(e){ App.fail(e); }
+    catch(e){ App.failNamed(e, here, NOT_SAVED); }
   }
   async function testTicket(){
     const here=onPage();
     try{ const r=await api('/api/portal/admin/ticket-config/test',{method:'POST'});
       App.toast(r.ok?'Test ticket sent ✓':('Test failed: '+(r.reason||r.response||r.status_code||'error')));
       if(here()) ticketing();
-    }catch(e){ App.fail(e); }
+    }catch(e){ App.failNamed(e, here, TICKET_NOT_SENT); }
   }
 
 
@@ -3651,17 +3677,26 @@ const Adm = (() => {
       // a refused code is said as on every code form (re-review RR2, FX13): a
       // missing or wrong one at the field, a lock or no answer in the alert
       // line; anything else is not about the code - a notice, as before
-      if(e.code==='code_needed'){ App.fieldProblem(field, e.message, from); return; }
       const aboutCode = code && (e.code==='wrong_code' || e.code==='locked' || e.code==='not_resent'
                                  || e.status===503 || !e.status);
+      // its page left meanwhile: named, in the channel it has - the alert line for the code, a notice for the
+      // rest - nothing marked or focused there (F1 point 10b, N648)
+      if(!here()){
+        if(e.code==='code_needed') App.say(NOT_SAVED+e.message,'alert');
+        else if(aboutCode) App.say(NOT_SAVED+(e.status ? App.refusalText(e) : RESET_NO_ANSWER),'alert');
+        else App.failNamed(e, here, NOT_SAVED);
+        return;
+      }
+      if(e.code==='code_needed'){ App.fieldProblem(field, e.message, from); return; }
       if(!aboutCode){ App.fail(e); return; }
       App.refusedAt(field, e, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
     }
   }
   async function testSettings(){
+    const here=onPage();
     try{ const r=await api('/api/portal/admin/settings/test',{method:'POST'});
       App.toast(r.ok?`Connected ✓ (${r.employees} employees)`:('Failed: '+(r.error||'error')));
-    }catch(e){ App.fail(e); }
+    }catch(e){ App.failNamed(e, here, NOT_TESTED); }
   }
 
   return { authScreen, doLogin, home, tab, overview, retry, sync, employees, employeeDetail,
