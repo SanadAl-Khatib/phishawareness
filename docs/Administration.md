@@ -419,13 +419,20 @@ the choice - all point values remain in `app/scoring/constants.py`.
 
 ## Database migrations (Alembic)
 
-For fresh installs the app creates tables on startup, which is convenient
-but can't *alter* an existing database. Once real data lives in the DB, use
-Alembic instead:
+The backend brings its database to the newest migration at every start
+(`app/db/migrate.py`, SQLite and Postgres): an empty database is built, one
+Alembic already manages is upgraded, and one made by the old create-all
+startup (tables, no migration history) is converted once. On SQLite, when
+something will change, a copy of the file is taken first
+(`<file>.pre-<revision>.bak`, kept as `<file>.pre-<revision>-<time>.bak` after
+a good start; after a failed one the log says how to put it back); run one
+backend process per SQLite file. On Postgres a lock keeps two instances that
+start together from migrating at once. To run the migrations yourself
+instead:
 
 ```bash
 cd backend
-export USE_ALEMBIC=1            # stops the app from create-all on startup
+export USE_ALEMBIC=1            # the app then leaves the schema to you at startup
 export DATABASE_URL=...         # your real database
 alembic upgrade head           # apply migrations
 ```
@@ -437,8 +444,9 @@ alembic revision --autogenerate -m "describe the change"
 alembic upgrade head
 ```
 
-The initial migration under `backend/migrations/versions/` matches the
-current schema. `render_as_batch` is enabled so ALTERs work on SQLite too.
+The migrations under `backend/migrations/versions/` build the current
+schema (`alembic check` finds no difference from the models).
+`render_as_batch` is enabled so ALTERs work on SQLite too.
 
 **Deleted data (SQLite).** Both apps overwrite a deleted row with zeros
 (`PRAGMA secure_delete = ON` on every connection), whatever SQLite's build.
