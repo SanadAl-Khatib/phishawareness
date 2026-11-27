@@ -20,6 +20,12 @@ Once signed in as an **operator** or **org admin**, the console gains a
 
 Everything is tenant-scoped, role-gated, and written to the audit log.
 
+**If a page cannot be shown.** Should the console hit an error while drawing a
+page, it shows "This page could not be shown" with a **Reload** button instead
+of a blank page. Reloading goes on from there; anything typed and not yet
+saved has to be typed again. The error itself goes to the browser's console
+(its developer tools): what failed and where, never what the page held.
+
 CSV roster columns: `full_name,email,department,job_title` plus optional
 `manager_email,seniority_level` (seniority one of Staff/Manager/Director/
 Exec). Existing people are matched by email and updated; new emails are

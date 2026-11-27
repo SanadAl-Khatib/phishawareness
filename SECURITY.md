@@ -533,6 +533,13 @@ endpoints actively reject credential-shaped fields.
   does not rewrite the table).
 - **Validation:** Pydantic models enforce types, enums, and length caps
   throughout; a forbidden-key guard blocks credential-like fields.
+- **The console's safety net (the user's Gate 2 answer E2):** an error while
+  a page of the console is drawn shows a card - "This page could not be
+  shown", one sentence and Reload - never a blank page. The error goes to the
+  browser's console with its name, its message and the components it happened
+  in - never the page's text, its props or its state. Only drawing is caught
+  there: an error in an event handler or in a request's answer is handled
+  where it happens, as before.
 
 
 ## 4. Hardening applied in this pass

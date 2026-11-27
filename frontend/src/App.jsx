@@ -10,6 +10,7 @@ import { localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
 import ConfirmNetwork from "./components/ConfirmNetwork.jsx";
+import DrawFailed from "./components/DrawFailed.jsx";
 import Entrance from "./components/Entrance.jsx";
 import EmployeeDrawer from "./components/EmployeeDrawer.jsx";
 import Manage from "./components/Manage.jsx";
@@ -51,9 +52,15 @@ function rememberOrg(id) {
   } catch { /* storage unavailable: just not remembered */ }
 }
 
-// `initialLink`: the token of an emailed account link this page was opened
-// with (main.jsx takes it out of the address first - link.js).
+// The whole console, inside its one safety net (the user's Gate 2 answer E2,
+// N649): an error while a page is drawn shows DrawFailed's card, never a blank
+// page. `initialLink`: the token of an emailed account link this page was
+// opened with (main.jsx takes it out of the address first - link.js).
 export default function App({ initialLink = null }) {
+  return <DrawFailed><Console initialLink={initialLink} /></DrawFailed>;
+}
+
+function Console({ initialLink }) {
   const [session, setSess] = useState(getSession());
   const [link, setLink] = useState(initialLink);
   const [arrival, setArrival] = useState(null);   // {email, notice} after a link was used
