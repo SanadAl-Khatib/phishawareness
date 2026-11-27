@@ -112,8 +112,8 @@ describe("what the page says", () => {
       expect(tick).toHaveAccessibleDescription(TICK_HINT);
       expect(paragraph(sec, "Your address now: France (FR). The lookup service places it in Germany (DE).")).toBeTruthy();
       expect(paragraph(sec, `The lookup service (IPinfo Lite): Its last answer came ${localDateTime(last)}. Yesterday `
-        + "(UTC) it could not be asked 3 times - those sign-ins were checked with the registry files only."))
-        .toBeTruthy();
+        + "(UTC) it could not be asked 3 times - those sign-ins and signed-in sessions were checked with the registry "
+        + "files only.")).toBeTruthy();
       const credit = paragraph(sec, "IP address data is powered by IPinfo");
       expect(within(credit).getByRole("link", { name: "IPinfo" })).toHaveAttribute("href", "https://ipinfo.io");
       expect(paragraph(sec, `Last changed by boss@example.test, ${localDateTime("2026-11-18T08:00:00Z")}.`))

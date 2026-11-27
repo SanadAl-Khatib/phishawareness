@@ -120,13 +120,15 @@ function secondLine(c) {
 }
 // With this server's switch off (`off`) only that the service is set up, and when it last answered: no sign-in or
 // running session asks it then, so neither "not answered yet" nor yesterday's count would be true (review FX109 -
-// N627 completed, N728).
+// N627 completed, N728). The questions it could not be asked are sign-ins' and running sessions' alike: the
+// registry files decided for both (the user's Gate 2 answer F1, point 9 - N646).
 function lookupLines(lk, off) {
   const last = lk.last_answer ? `Its last answer came ${localDateTime(lk.last_answer)}.` : "It has not answered yet.";
   if (off) return `The lookup service (${lk.provider}) is set up on this server.${lk.last_answer ? ` ${last}` : ""}`;
   const n = lk.not_asked_yesterday;
   const missed = n ? `Yesterday (UTC) it could not be asked ${n} ${n === 1 ? "time" : "times"} - those sign-ins `
-    + "were checked with the registry files only." : "Yesterday (UTC) it could be asked every time.";
+    + "and signed-in sessions were checked with the registry files only."
+    : "Yesterday (UTC) it could be asked every time.";
   return `The lookup service (${lk.provider}): ${last} ${missed}`;
 }
 // Whether the portal has read the setting since its last change (N501, review FX18 - F5): said only when the

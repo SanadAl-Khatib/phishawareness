@@ -37,7 +37,7 @@ describe("the switch on: as before", () => {
      "The lookup service (IPinfo Lite): It has not answered yet. Yesterday (UTC) it could be asked every time."],
     ["it answered, 3 missed", { ...SERVICE, last_answer: LAST, not_asked_yesterday: 3 },
      `The lookup service (IPinfo Lite): Its last answer came ${localDateTime(LAST)}. Yesterday (UTC) it could not be `
-     + "asked 3 times - those sign-ins were checked with the registry files only."],
+     + "asked 3 times - those sign-ins and signed-in sessions were checked with the registry files only."],
   ])("%s", async (_, lookup, said) => {
     const { line } = await stateLine({ ...ALERT_JO, lookup });
     expect(line).toBe(said);
