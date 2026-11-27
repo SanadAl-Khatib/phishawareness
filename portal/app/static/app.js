@@ -304,20 +304,33 @@ const App = (() => {
     confirmFrom=document.activeElement;
     modal(d); $('cc').focus();
   }
+  // A COMPLETE code (Phase 7b, A1 - N643, N644, N652): what the server's own check (both apps' totp.normalise)
+  // reads as the authenticator's code - at most 64 characters that, with every white-space character dropped
+  // (exactly Python's 29, what str.split() drops - not U+FEFF, U+200B or U+180E), are 6 decimal digits of any
+  // script (the browser's own list of them). The class is written in escapes only: a page test reads this
+  // line's bytes (spa-tests/confirm-complete-code.test.js).
+  const completeCode=(value)=>value.length<=64 && /^\p{Nd}{6}$/u.test(value.replace(/[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/g, ''));
+  const NOT_A_CODE='Type the 6 digits your authenticator app shows now.';
   // Right: every paused request goes again. A wrong code is said at the
   // field and emptied (each code works once) - after no answer, or a busy
   // PhishAwareness, too: the code may have been used before the answer was
   // lost (as the reset's, S2 / FX4). The 5th wrong code from the network ends
-  // the sign-in: the signed-out screen says so (api - not quiet).
+  // the sign-in: the signed-out screen says so (api - not quiet). Not a
+  // complete code (A1): nothing is sent and no try is counted - it is said at
+  // the field, as a refused code is, and the entry stays; the field's mark
+  // goes at the next send (checkFields). The empty field: its own words, as
+  // before (checkFields).
   async function confirmCode(){
     const p=pause;
     if(!p || p.busy) return;
     const f=$('cc'), from=document.activeElement;
+    const code=f.value.trim();             // what is sent - as before
+    if(!completeCode(code)){ fieldProblem(f, NOT_A_CODE, from); return; }
     p.busy=true;
     say('Checking your code...');          // the dialog's own status line
     try{
       await api(p.kind==='admin'?'/api/portal/admin/auth/session/confirm':'/api/portal/auth/session/confirm',
-                {method:'POST', body:{code:f.value.trim()}, pause:false});
+                {method:'POST', body:{code}, pause:false});
     }catch(e){
       p.busy=false;
       if(pause!==p || e.handled) return;     // signed out meanwhile, or that screen says why

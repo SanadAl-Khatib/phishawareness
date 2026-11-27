@@ -517,7 +517,9 @@ describe("the reset paused for this network's code (N125)", () => {
     const asked = document.getElementById("confirm-dlg");
     expect(asked.open).toBe(true);
     const cc = document.getElementById("cc");
-    cc.value = "100";                                // the code still on screen: right for the network
+    // the code still on screen (step 100 - authenticator()): right for the network; six digits, as the
+    // question sends only a complete code (A1)
+    cc.value = "000100";
     cc.focus();
     cc.form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
     await wait(400);

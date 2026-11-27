@@ -279,7 +279,9 @@ describe("a save paused for this network's code (N125)", () => {
       saveConnection();
       await wait(200);
       expect(document.getElementById("confirm-dlg").open).toBe(true);
-      await answerThePause("100");                   // the code still on screen: right for the network
+      // the code still on screen (step 100 - authenticator()): right for the network; six digits, as the
+      // question sends only a complete code (A1)
+      await answerThePause("000100");
       expect(document.getElementById("confirm-dlg").open).toBe(false);
       expect(server.sent(PUT_SETTINGS)).toHaveLength(1);
       expect(app.misses).toBe(0);
@@ -293,7 +295,7 @@ describe("a save paused for this network's code (N125)", () => {
                          "POST /api/portal/admin/auth/session/confirm": { body: { status: "ok" } } });
     saveConnection();
     await wait(200);
-    await answerThePause("100");
+    await answerThePause("000100");                  // a complete code (A1)
     expect(server.sent(PUT_SETTINGS)).toHaveLength(2);
     expect(server.sent(PUT_SETTINGS)[1].json()).not.toHaveProperty("code");
   });
