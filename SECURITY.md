@@ -581,7 +581,8 @@ endpoints actively reject credential-shaped fields.
   `Permissions-Policy`, and a **Content-Security-Policy** (`default-src 'none'`
   on the JSON API; a locked, self+inline policy on the portal SPA with
   `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`). `Strict-Transport-
-  Security` is emitted in production. API responses are `Cache-Control: no-store`.
+  Security` is emitted in production. API answers are `Cache-Control: no-store`:
+  the backend's, and since Phase 8 the portal's (every answer under `/api/`).
   The portal page's own files (`/` and every `.html`, `.js`, `.css` file) are
   `Cache-Control: no-cache`: the browser asks again at each use (an unchanged
   file is a short 304), so a new page never runs with old scripts (Phase 8).

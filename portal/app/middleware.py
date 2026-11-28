@@ -57,7 +57,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         h.setdefault("Referrer-Policy", "no-referrer")
         h.setdefault("Permissions-Policy",
                      "geolocation=(), microphone=(), camera=()")
-        if _revalidate(request.url.path):
+        if request.url.path.startswith("/api/"):
+            # the portal's own API answers are never stored - not by the browser, not on the way: a
+            # person's training, sign-ins and lists stay off a shared computer's disk (Phase 8, item 1c)
+            h.setdefault("Cache-Control", "no-store")
+        elif _revalidate(request.url.path):
             h.setdefault("Cache-Control", "no-cache")
         if not request.url.path.startswith(_DOCS):
             h.setdefault("Content-Security-Policy", _csp())

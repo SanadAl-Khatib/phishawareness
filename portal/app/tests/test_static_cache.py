@@ -37,9 +37,10 @@ def test_the_rule_goes_by_the_kind_of_file():
         assert not middleware._revalidate(path), path
 
 
-def test_the_api_and_the_health_check_get_no_cache_header_from_it(client):
+def test_the_api_and_the_health_check_get_nothing_from_it(client):
     assert "cache-control" not in client.get("/health").headers
-    assert "cache-control" not in client.get("/api/portal/auth/session").headers
+    # the API's answers are never stored - item 1c's no-store, not the page's no-cache
+    assert client.get("/api/portal/auth/session").headers.get("cache-control") == "no-store"
 
 
 def test_the_security_policy_is_exactly_as_before(client):
