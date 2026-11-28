@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable
+from datetime import datetime
 from urllib.parse import urlsplit
 
 from app.config import settings
@@ -156,17 +157,21 @@ IF_YOU = "If this was you, there is nothing to do."
 
 
 def security_notice(to: str, *, headline: str,
-                    facts: Iterable[tuple[str, str]] = (), if_you: str = IF_YOU) -> Mail:
+                    facts: Iterable[tuple[str, str]] = (), if_you: str = IF_YOU,
+                    closing: str | None = None) -> Mail:
     """Something happened to the account (a sign-in, a password change...).
     `facts` are (label, value) lines such as ("Browser", "Chrome on Windows").
     `if_you`: what the owner does if it was them - by default nothing; a
-    sign-in that was stopped says what lets it through (Phase 7b, N190)."""
+    sign-in that was stopped says what lets it through (Phase 7b, N190).
+    `closing`: in place of both - what an administrator did to the account
+    is not the owner's own act (an "Allow until" and its Remove, FX34)."""
     head = _value(headline, 120)
-    body = (
-        f"{head}\n\n" + _lines(facts) +
+    said = _value(closing, 400) if closing is not None else (
         f"{_value(if_you, 400)} If it was not, open PhishAwareness "
         "yourself - type its address or use your own bookmark, not a link in an email - "
-        f"go to Security, and tell your administrator. {WHERE_SECURITY}\n\n"
+        f"go to Security, and tell your administrator. {WHERE_SECURITY}")
+    body = (
+        f"{head}\n\n" + _lines(facts) + f"{said}\n\n"
         "This notice has no links on purpose: PhishAwareness never puts links in security "
         "notices, so a message like this one that asks you to click something is not "
         "from us.\n\n" + FOOTER)
@@ -202,6 +207,23 @@ def review_summary(to: str, *, accounts: int, events: int, high: int, notes: Ite
                 body="\n\n".join(parts) + "\n\n" + FOOTER, kind="notice")
 
 
+def portal_not_read(organisation: str, read_at: datetime | None) -> str:
+    """One of review_summary's notes (Phase 7b review FX18, N501): the
+    organisation's portal has not read the sign-in countries setting for an
+    hour - when it last did, or that PhishAwareness has no record of a read.
+    The organisation is named: a super administrator may hear it for
+    several."""
+    portal = f"the portal of {_value(organisation, 200)}"
+    if read_at is None:
+        said = (f"PhishAwareness has no record that {portal} has read the sign-in countries setting. "
+                "Until it does")
+    else:
+        said = (f"T{portal[1:]} last read the sign-in countries setting from PhishAwareness at "
+                f"{read_at:%Y-%m-%d %H:%M} UTC, more than an hour ago. Until it reads it again")
+    return (f"{said}, the portal checks sign-ins with the last copy it has, or not by country at all if it "
+            "has none. Ask the operator of the portal's server to check the portal's log.")
+
+
 PORTAL_REVIEW_SUBJECT = "PhishAwareness: employee sign-in events wait on the portal's Activity page"
 PORTAL_COUNTRIES_SUBJECT = "PhishAwareness: the portal's sign-in countries check needs a look"   # Phase 7b
 
@@ -235,37 +257,49 @@ def portal_review_summary(to: str, *, organisation: str, entries: int, employees
                 body="\n\n".join(parts) + "\n\n" + FOOTER, kind="notice")
 
 
-def admin_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] = ()) -> Mail:
+ADMIN_ALERT_CLOSING = (           # where the reset is, never "there" (Gate 2, G2-F 3)
+    "The account's owner was told too. Open PhishAwareness yourself - type its address "
+    "or use your own bookmark, not a link in an email - and look at it under To review. "
+    "If you cannot reach the owner, you can send them a new reset link or reset their two-step "
+    "sign-in: in the console, open Manage, then Users - the buttons are on the account's row. "
+    "An organisation administrator's account is managed by the super administrator, who opens "
+    "its organisation first.")
+
+
+def admin_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] = (),
+                closing: str = ADMIN_ALERT_CLOSING) -> Mail:
     """An administrator is told of a high-risk event on an account of their
     organisation (Phase 7a: a copied device cookie, a lock of its code
-    checks). No link, like every security notice; `facts` name the account."""
+    checks). No link, like every security notice; `facts` name the account.
+    `closing`: what to do - by default, look and reset; an allowance wider
+    than its entry has its own (FX34: no sign-in of the owner's was taken)."""
     head = _value(headline, 120)
     body = (
-        f"{head}\n\n" + _lines(facts) +
-        "The account's owner was told too. Open PhishAwareness yourself - type its address "
-        "or use your own bookmark, not a link in an email - and look at it under To review. "
-        "If you cannot reach the owner, you can send them a new reset link or reset their two-step "
-        "sign-in: in the console, open Manage, then Users - the buttons are on the account's row. "
-        "An organisation administrator's account is managed by the super administrator, who opens "
-        "its organisation first.\n\n"   # where the reset is, never "there" (Gate 2, G2-F 3)
+        f"{head}\n\n" + _lines(facts) + f"{_value(closing, 600)}\n\n"
         "This alert has no links on purpose: PhishAwareness never puts links in security "
         "notices, so a message like this one that asks you to click something is not "
         "from us.\n\n" + FOOTER)
     return Mail(to=to, subject=f"PhishAwareness security alert: {head}", body=body, kind="notice")
 
 
-def employee_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] = ()) -> Mail:
+EMPLOYEE_ALERT_CLOSING = (        # where the reset is: not on Activity (G2-F 3)
+    "The organisation's portal reported it. Open the portal's admin pages yourself - type "
+    "their address or use your own bookmark, not a link in an email - and look at the "
+    "employee's sign-ins under Activity. If someone else may have their sign-in, you can "
+    "reset the employee's two-step sign-in: on the portal's admin pages, open Employees, then "
+    "the employee's View - the button is Reset two-step sign-in.")
+
+
+def employee_alert(to: str, *, headline: str, facts: Iterable[tuple[str, str]] = (),
+                   closing: str = EMPLOYEE_ALERT_CLOSING) -> Mail:
     """An administrator is told of a high-risk event on an employee's portal
     sign-in, as the organisation's portal reported it (Phase 7a, N12). No
-    link, like every security notice; `facts` name the employee."""
+    link, like every security notice; `facts` name the employee. `closing`:
+    what to do - by default, look and reset; a portal's allowance wider than
+    its entry has its own (FX34)."""
     head = _value(headline, 120)
     body = (
-        f"{head}\n\n" + _lines(facts) +
-        "The organisation's portal reported it. Open the portal's admin pages yourself - type "
-        "their address or use your own bookmark, not a link in an email - and look at the "
-        "employee's sign-ins under Activity. If someone else may have their sign-in, you can "
-        "reset the employee's two-step sign-in: on the portal's admin pages, open Employees, then "
-        "the employee's View - the button is Reset two-step sign-in.\n\n"   # not on Activity (G2-F 3)
+        f"{head}\n\n" + _lines(facts) + f"{_value(closing, 600)}\n\n"
         "This alert has no links on purpose: PhishAwareness never puts links in security "
         "notices, so a message like this one that asks you to click something is not "
         "from us.\n\n" + FOOTER)

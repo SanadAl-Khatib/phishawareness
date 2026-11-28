@@ -481,6 +481,7 @@ def test_the_postgres_conversion_bounds_every_lock_wait(monkeypatch):
     cases.session_networks_are_one_per_session_and_network_and_go_with_their_session,
     cases.the_new_device_downgrade_drops_only_what_it_added,
     cases.the_list_indexes_downgrade_drops_only_them,
+    cases.the_portal_reads_downgrade_drops_only_them,
 ], ids=lambda case: case.__name__)
 def test_the_accounts_migration_on_postgres(case):
     """The accounts migration's data steps and downgrade (Phase 5b-1), on a
@@ -556,6 +557,7 @@ def test_the_setup_code_is_issued_by_one_starting_server_at_a_time():
         assert c.execute(text("SELECT count(*) FROM setup_codes")).scalar() == 1
 
 
+@pytest.mark.usefixtures("dev_mail")                 # its sign-ins' notices: the test's own outbox (FX115)
 def test_two_sign_ins_at_once_leave_exactly_one_session_on_postgres(monkeypatch):
     """Phase 6a-1: READ COMMITTED does not show one sign-in the other's
     uncommitted session - the person's row FOR UPDATE makes the second wait,
@@ -979,6 +981,7 @@ def test_the_rotation_script_takes_no_copy_of_postgres_and_changes_nothing_on_fa
             c.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": tid})
 
 
+@pytest.mark.usefixtures("dev_mail")                 # the summary's emails: the test's own outbox (FX115)
 @pytest.mark.parametrize("case", claim_cases.CASES, ids=lambda case: case.__name__)
 def test_the_upkeeps_claims_on_postgres(case):
     """Review DB6 / PY4 (FX12): two processes claiming the same delayed emails
@@ -1172,6 +1175,41 @@ def test_another_postgres_error_of_the_step_is_news_at_once(monkeypatch):
         assert "INSERT" not in line and "UPDATE" not in line and "tenants" not in line and exc_info is None
 
 
+# --- B1b (N653): the -wal's checkpoint is SQLite's - on Postgres nothing is asked ------------------------
+def test_the_upkeeps_wal_checkpoint_asks_nothing_of_postgres(monkeypatch):
+    """The job's last step on Postgres: no connection taken, no statement sent, nothing said - alone, and in a
+    run whose other steps are stubs."""
+    from sqlalchemy import event
+
+    from app.accounts import upkeep, wrong_passwords
+    from app.countries import refresh as country_data
+    from app.tests.test_upkeep_failure_names import _Heard
+    heard = _Heard()
+    monkeypatch.setattr(upkeep, "log", heard)
+    monkeypatch.setattr(upkeep, "_failures", {})
+    monkeypatch.setattr(wrong_passwords, "write", lambda now: 0)
+    monkeypatch.setattr(country_data, "upkeep_step", lambda now: False)
+    for name, done in (("deliver", 0), ("cleanup", {}), ("summarise", 0)):
+        monkeypatch.setattr(upkeep, name, lambda now, done=done: done)
+    sent, taken = [], []
+
+    def _sent(conn, cursor, statement, *args):
+        sent.append(statement)
+
+    def _taken(*args):
+        taken.append(1)
+    event.listen(base.engine, "before_cursor_execute", _sent)
+    event.listen(base.engine, "checkout", _taken)
+    try:
+        t0 = datetime(2026, 11, 28, 9, 0, tzinfo=timezone.utc)
+        assert upkeep.checkpoint(t0) is None
+        upkeep.Job(started=t0).run_once(t0)
+    finally:
+        event.remove(base.engine, "before_cursor_execute", _sent)
+        event.remove(base.engine, "checkout", _taken)
+    assert (sent, taken, heard.records) == ([], [], [])
+
+
 # --- FX33: a sign-in renewing a device the 90-day cleanup deletes at that moment ----------------------
 def _idle_device(user_id, now):
     """A console device idle for 91 days: (its id, its cookie)."""
@@ -1310,7 +1348,7 @@ def test_a_cleanup_that_rolls_back_leaves_the_device_to_the_sign_in_on_postgres(
     assert _device(device_id).last_seen_at == now
 
 
-def test_an_allowance_shows_on_its_entry_and_is_removed_once_on_postgres(client):
+def test_an_allowance_shows_on_its_entry_and_is_removed_once_on_postgres(client, dev_mail):    # FX115
     """Phase 7b step 6 item 2 (N335-N337) on Postgres: the list's `allowed` state and each entry's active
     allowances, Remove's one-winner UPDATE, and the cleanup keeping an entry while an allowance on it
     is active - its condition read as a SELECT (the shared database's other rows are not deleted)."""
@@ -1348,6 +1386,93 @@ def test_an_allowance_shows_on_its_entry_and_is_removed_once_on_postgres(client)
     events = next(old for name, _, old in upkeep._old(now) if name == "events")
     assert old_enough() == [entry_id]                           # ... and no longer once it is removed
     assert client.get("/api/v1/review", params={"state": "allowed"}, headers=auth).json()["entries"] == []
+
+
+# --- FX30: "Allow until" given on an entry the 90-day cleanup deletes at that moment ------------------
+from app.tests import allow_until_cleanup_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", allow_until_cleanup_cases.POSTGRES_CASES, ids=lambda case: case.__name__)
+def test_allow_until_and_the_cleanup_at_once_on_postgres(case, dev_mail):
+    """The database review's DQ1 (FX30): never an active allowance on no entry, never a
+    500 - whichever of the two holds the entry first; and the cleanup holds a batch in the
+    order of its ids (allow_until_cleanup_cases)."""
+    case()
+
+
+# --- FX112: "Allow until" given on an entry while the person's account is deleted --------------------
+from app.tests import allow_until_deletion_cases  # noqa: E402
+
+
+@pytest.mark.parametrize("case", allow_until_deletion_cases.CASES, ids=lambda case: case.__name__)
+def test_allow_until_and_the_deletion_at_once_on_postgres(case, dev_mail):
+    """The re-review's RB2-3 (FX112, N633): the giver takes the person's row (FOR KEY SHARE) before
+    the entry - the order the deletion of the account takes them in - so the two never deadlock: the
+    deletion waits for the giver, or the giver for the deletion and answers 404
+    (allow_until_deletion_cases)."""
+    case()
+
+
+# --- N635: two administrators allow each other's stopped sign-ins at once (a residual, pinned) -----------
+def test_two_administrators_who_allow_each_other_at_once_on_postgres(dev_mail):
+    """The manager's N635 (found checking FX112, accepted as a residual): two administrators press "Allow
+    until" on EACH OTHER's stopped sign-in at the same moment. Each takes its own row first (lock_person - a
+    step-up counts there), then the other's (FX112): Postgres finds a deadlock and aborts one of the two. That
+    is inside short_wait: the one aborted is told the server is busy (503, Retry-After) and nothing of its try
+    is kept - never a 500; the other's allowance stands. A is paused right after its own row lock until B
+    waits for it. The real route on two connections."""
+    import threading
+
+    from sqlalchemy import event, select
+
+    from app.api import two_step
+    from app.mail import mailer
+    from app.tests.allow_until_cleanup_cases import _allow, _blocked_entry, _organisation, _waits
+    from app.tests.allow_until_deletion_cases import _answer, _said, _status
+    own_row = "SELECT USERS.ID FROM USERS WHERE USERS.ID ="          # lock_person: ... FOR UPDATE
+    now = datetime.now(timezone.utc)
+    tid = _organisation()
+    giver = {"a": make_user(tid, "org_admin"), "b": make_user(tid, "org_admin")}
+    entry = {who: _blocked_entry(giver[who]["id"], now, reviewed=False) for who in "ab"}
+    tried = {"a": "b", "b": "a"}                                     # A allows B's entry, B allows A's
+    browser = {who: TestClient(app) for who in "ab"}
+    auth = {who: {"Authorization": f"Bearer {login(browser[who], giver[who])}"} for who in "ab"}
+    seen: dict = {}
+
+    def give(who):
+        return _answer(lambda: _allow(browser[who], auth[who], entry[tried[who]], now))
+
+    def b_meanwhile(conn, cursor, statement, parameters, context, executemany):
+        said = _said(statement)
+        if "worker" in seen or not (said.startswith(own_row) and said.endswith("FOR UPDATE")):
+            return                                                   # ... A has just locked its own row
+        seen["worker"] = threading.Thread(target=lambda: seen.update(b=give("b")))
+        seen["worker"].start()
+        seen["waited"] = _waits(seen["worker"], threading.Event())
+    event.listen(base.engine, "after_cursor_execute", b_meanwhile)
+    try:
+        seen["a"] = give("a")
+    finally:
+        event.remove(base.engine, "after_cursor_execute", b_meanwhile)
+    assert "worker" in seen, repr(seen["a"])
+    seen["worker"].join(30)
+    mailer.wait_until_sent()
+    said = {who: _status(seen[who]) for who in "ab"}
+    assert sorted(said.values(), key=str) == [200, 503], f"(A, B) = {said}"      # never a 500
+    assert seen["waited"] is True, "B did not come while A held its own row"
+    busy = next(who for who in "ab" if said[who] == 503)
+    went = tried[busy]
+    assert (seen[busy].json()["detail"], seen[busy].headers.get("Retry-After")) == (two_step.BUSY, "5")
+    al, log = m.SignInAllowance, m.AuditLog
+    with base.SessionLocal() as db:                                  # of the refused try nothing is kept
+        kept = {who: db.execute(select(al.id).where(al.user_id == giver[tried[who]]["id"])).all()
+                for who in "ab"}
+        reviewed = {who: db.get(m.SignInEvent, entry[tried[who]]).reviewed_by for who in "ab"}
+        recorded = [actor for (actor,) in db.execute(select(log.actor).where(
+            log.tenant_id == tid, log.action == "sign_in_allowed")).all()]
+    assert (len(kept[went]), kept[busy]) == (1, []), kept
+    assert (reviewed[went], reviewed[busy]) == (giver[went]["email"], None), reviewed
+    assert recorded == [giver[went]["email"]], recorded
 
 
 def test_two_portal_summaries_at_once_send_one_on_postgres(monkeypatch, dev_mail):
@@ -1473,3 +1598,86 @@ def test_two_summaries_at_once_say_an_organisations_lines_once_on_postgres(monke
     with base.SessionLocal() as db:
         records = db.execute(select(a.id).where(a.tenant_id == tid, a.action == upkeep.COUNTRY_CLAIM)).all()
     assert len(records) == 1
+
+
+def test_the_summary_lets_an_organisation_go_before_it_claims_the_entries_on_postgres(monkeypatch, dev_mail):
+    """The database review's Q2 (FX11 + DQ2, N519): each organisation's lines are claimed in a short
+    transaction of its own - while the summary claims the entries, the organisation's row is free: another
+    writer takes its lock at once (before: the summary held every such lock until its one commit, and the
+    other waited past its 1 s limit)."""
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from app import countries
+    from app.accounts import upkeep
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name=f"DQ2 {uuid.uuid4().hex[:8]}")
+        db.add(tenant)
+        db.flush()
+        db.add(m.SignInCountries(tenant_id=tenant.id, mode=m.CountryMode.alert, countries=["FR"],
+                                 time_zone="Europe/Paris"))
+        db.commit()
+        tid = tenant.id
+    make_user(tid, "org_admin")
+    monkeypatch.setattr(countries, "_table", None)            # no country data: the organisation has a line
+    real, seen = upkeep._claim_for_summary, []
+
+    def claim(db, now):                                       # the entries' claim: is the organisation free?
+        other = base.SessionLocal()
+        try:
+            other.execute(text("SET LOCAL lock_timeout = '1000ms'"))
+            other.execute(text("SELECT id FROM tenants WHERE id = :t FOR NO KEY UPDATE"), {"t": tid})
+            seen.append("free")
+        except OperationalError as exc:
+            seen.append(type(exc.orig).__name__)
+        finally:
+            other.rollback()
+            other.close()
+        return real(db, now)
+    monkeypatch.setattr(upkeep, "_claim_for_summary", claim)
+    upkeep.summarise(datetime.now(timezone.utc))
+    assert seen == ["free"]
+
+
+def test_the_summarys_organisation_lock_lets_its_other_inserts_go_on_postgres(monkeypatch, dev_mail):
+    """FX60 (N520): the summary locks an organisation by its id alone - FOR NO KEY UPDATE, as lock_roster does
+    (review DB2), so an insert that checks a foreign key to it (an audit row here) goes in while the summary
+    holds it; the stronger FOR UPDATE would make it wait."""
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from app import countries
+    from app.accounts import upkeep
+    with base.SessionLocal() as db:
+        tenant = m.Tenant(name=f"FX60 {uuid.uuid4().hex[:8]}")
+        db.add(tenant)
+        db.flush()
+        db.add(m.SignInCountries(tenant_id=tenant.id, mode=m.CountryMode.alert, countries=["FR"],
+                                 time_zone="Europe/Paris"))
+        db.commit()
+        tid = tenant.id
+    make_user(tid, "org_admin")
+    monkeypatch.setattr(countries, "_table", None)            # no country data: the organisation has a line
+    real, seen = upkeep._organisation_admins, []
+
+    def inside(db, tenant_id):                                # inside the organisation's lock
+        if tenant_id == tid:
+            other = base.SessionLocal()
+            try:
+                other.execute(text("SET LOCAL lock_timeout = '1000ms'"))
+                other.add(m.AuditLog(tenant_id=tid, actor="fx60", action="fx60_probe"))
+                other.flush()
+                seen.append("went in")
+            except OperationalError as exc:
+                seen.append(type(exc.orig).__name__)
+            finally:
+                other.rollback()
+                other.close()
+        return real(db, tenant_id)
+    monkeypatch.setattr(upkeep, "_organisation_admins", inside)
+    upkeep.summarise(datetime.now(timezone.utc))
+    assert seen == ["went in"]

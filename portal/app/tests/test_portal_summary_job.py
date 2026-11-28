@@ -194,7 +194,8 @@ def test_a_claim_another_run_holds_meanwhile_stays_its_own(backend, people):
 
     def meanwhile():
         with dbm.SessionLocal() as db:
-            db.get(m.PortalSignInEvent, entry).summarised_at = other
+            row = db.get(m.PortalSignInEvent, entry)
+            row.summarised_at, row.summary_run = other, "another-run"   # another run's claim (FX88)
             db.commit()
     backend.during, backend.answer = meanwhile, httpx.ConnectError("no route")
     assert upkeep.summarise(T0) == 0
@@ -375,7 +376,9 @@ def test_no_misses_said_without_the_tick_a_service_or_a_miss(backend, people, ta
         monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")
         monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "test-lookup-token")
     _missed(T0.date() - timedelta(days=1), 0 if how == "none missed" else 3)
-    assert upkeep.summarise(T0) == 0 and backend.calls == []
+    assert upkeep.summarise(T0) == 0
+    # FX22 (N439): the tick with no service here is said on its own flag - no misses, as before
+    assert _told(backend) == ([{**NOTHING, "no_lookup_service": True}] if how == "no service here" else [])
 
 
 def test_the_lines_go_with_the_entries(backend, people, no_data):

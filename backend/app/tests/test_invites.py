@@ -269,14 +269,14 @@ def test_nothing_is_kept_when_sending_fails_in_an_unexpected_way(client, org, mo
     """Review SF-M2: only MailError was undone - any other failure (an outbox
     write error, a non-ASCII SMTP password) left the invited account behind,
     so a retry answered 409."""
-    _failing_save(monkeypatch, OSError("disk full"))
-    r = TestClient(app, raise_server_exceptions=False).post(
-        org.url, headers=org.admin, json={"email": "ann@northwind.test", "role": "operator"})
+    with monkeypatch.context() as failing:   # only the failure ends with it - not the test's outbox (FX115)
+        _failing_save(failing, OSError("disk full"))
+        r = TestClient(app, raise_server_exceptions=False).post(
+            org.url, headers=org.admin, json={"email": "ann@northwind.test", "role": "operator"})
     assert r.status_code == 500 and "could not be sent" in r.json()["detail"]
     assert "Nothing was created" in r.json()["detail"]
     assert _user("ann@northwind.test") is None
     assert _audit("invite_mail_failed") == [("boss@northwind.test", {"email": "ann@northwind.test"})]
-    monkeypatch.undo()
     assert _invite(client, org).status_code == 201
 
 

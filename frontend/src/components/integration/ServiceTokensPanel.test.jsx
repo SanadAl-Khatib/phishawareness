@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Integration from "../Integration.jsx";
 import ServiceTokensPanel from "./ServiceTokensPanel.jsx";
 import { deferred, fakeServer } from "../../test/server.js";
+import { localDate, localDateTime } from "../../time.js";
 
 // Service tokens for the organisation's scripts (Phase 6a-1, Gate 1 Q4): an
 // org admin sees them (never a token), makes one for named scopes - shown
@@ -52,10 +53,12 @@ describe("the list", () => {
     panel();
     const cells = within(await rowOf("Nightly import")).getAllByRole("cell").map((c) => c.textContent);
     expect(cells[0]).toBe("Send events, Recompute scores");
-    expect(cells[1]).toMatch(/2026/);
+    // its days and time as the viewer's language writes them (time.js; review FX96 - "2026" and "10:15 PM|22:15"
+    // held only where dates and times are written so: not under en-AU's "10:15 pm", fi-FI's "22.15", ar-JO's digits)
+    expect(cells[1]).toBe(`${localDate("2026-09-01T10:00:00Z")} by admin@example.test`);
     expect(cells[1]).toMatch(/admin@example\.test/);
-    expect(cells[2]).toMatch(/2027/);
-    expect(cells[3]).toMatch(/0?10:15\sPM|22:15/);
+    expect(cells[2]).toBe(localDate("2027-09-01T10:00:00Z"));
+    expect(cells[3]).toBe(localDateTime("2026-10-08T22:15:00Z"));
     expect(cells[4]).toBe("Active");
     expect(within(await rowOf("Last year's")).getAllByRole("cell")[3]).toHaveTextContent("Never");
   });

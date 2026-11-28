@@ -163,8 +163,8 @@ describe("the Allowed list and an entry's allowances (N394, N214)", () => {
     expect(button("Allowed").getAttribute("aria-pressed")).toBe("true");
     const said = [...document.querySelectorAll("#rv-list .allowances li")].map(text);
     expect(said).toEqual([
-      "Allowed from United States (US) and Canada (CA) until 26 November 2026 at 22:59 - by boss2@acme.test. Remove",
-      "Allowed from any country until 26 November 2026 at 22:59 - by boss2@acme.test. Remove"]);
+      "Allowed from United States (US) and Canada (CA) until the end of 26 November 2026 - by boss2@acme.test. Remove",
+      "Allowed from any country until the end of 26 November 2026 - by boss2@acme.test. Remove"]);
     const remove = document.querySelector("#rv-list .allowances button");
     expect(remove.getAttribute("aria-describedby")).toBe("allowance-a1");
     expect(text($("allowance-a1"))).toContain("Allowed from United States (US)");
@@ -242,7 +242,7 @@ describe("Allow until (N392, N212, N213)", () => {
     expect(boxes($("allow-listed"))).toEqual(["United States (US) [x]", "Canada (CA) [x]"]);
     expect(document.activeElement).toBe($("allow-find"));
     expect(boxes($("allow-matches"))).toEqual([]);                            // listed now, not a match
-    expect($("allow-count").textContent).toBe("2 chosen - at most 30.");
+    expect($("allow-count").textContent).toBe("Canada (CA) added - 2 chosen - at most 30.");      // FX38
     await submitAllow();
     expect(server.sent(ALLOW("e1"))[0].json()).toEqual({ scope: "chosen", countries: ["US", "CA"],
                                                          until: "2026-11-26" });
@@ -260,7 +260,9 @@ describe("Allow until (N392, N212, N213)", () => {
     find("a");
     expect(boxes($("allow-matches"))).toHaveLength(12);                      // never more
     find("zzz");
-    expect($("allow-matches").textContent.trim()).toBe("No other country matches that.");
+    await wait(200);                                                          // FX38: in its status line
+    expect($("allow-found").textContent).toBe("No other country matches that.");
+    expect($("allow-matches").textContent.trim()).toBe("");
     find("");
     expect($("allow-matches").textContent.trim()).toBe("");
   });
@@ -357,15 +359,16 @@ describe("Allow until (N392, N212, N213)", () => {
     expect(region("say")).toBe(ALLOWED);
   });
 
-  test("a wrong code: said in the dialog, the field emptied for the next one", async () => {
+  test("a wrong code: said at the field, the focus back in it, the field emptied for the next one", async () => {
     await activityPage({ [ALLOW("e1")]: { status: 403, body: { detail: WRONG, code: "wrong_code" } } });
     await tap("Allow until");
     choose("any");
     $("allow-code").value = "111111";
     await submitAllow();
     expect(allowDlg().open).toBe(true);
-    expect($("allow-err").textContent).toBe(WRONG);
-    expect(document.activeElement).toBe($("allow-err"));
+    expect($("allow-err").textContent).toBe(WRONG);                   // heard there (FX43: not seen twice)
+    expect($("allow-code-error").textContent).toBe(WRONG);            // FX43: at the field, as the page's code forms
+    expect(document.activeElement).toBe($("allow-code"));
     expect($("allow-code").value).toBe("");
   });
 
@@ -442,7 +445,7 @@ describe("Remove (N394)", () => {
     expect(d.getAttribute("aria-labelledby")).toBe("remove-h");
     expect(d.getAttribute("aria-describedby")).toBe("remove-p remove-points");
     expect(text($("remove-p"))).toBe("ann@example.test Allowed from United States (US) and Canada (CA) until "
-      + "26 November 2026 at 22:59 - by boss2@acme.test.");
+      + "the end of 26 November 2026 - by boss2@acme.test.");
     expect([...d.querySelectorAll("li")].map(text)).toEqual([
       "From the next sign-in or request it lets nothing through: from outside the trusted countries, Block stops "
         + "them again.", "They are told by email."]);

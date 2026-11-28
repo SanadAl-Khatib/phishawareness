@@ -101,6 +101,7 @@ def test_a_locked_admin_is_told_until_when(portal, tid):
     assert 500 < int(r.headers["Retry-After"]) <= 600
 
 
+@pytest.mark.usefixtures("dev_mail")                 # its sign-ins' notices: the test's own outbox (FX115)
 def test_only_a_live_portal_admin_session_may_ask(portal, tid):
     admin, h = _admin_session(portal, tid)
     assert portal.post(STEP_UP, json={"code": "123456", "at": "reset_two_step"}).status_code == 401
@@ -132,6 +133,7 @@ def test_the_portal_names_what_the_code_is_for(portal, tid):
     assert _ask(portal, h, "123456", employee="x" * 201).status_code == 422   # it goes on the record
 
 
+@pytest.mark.usefixtures("dev_mail")                 # the lock's emails: the test's own outbox (FX115)
 def test_the_code_that_locks_the_admin_is_on_the_record_with_the_admins_own_address(portal, tid):
     """Review S3 / PY2 (6c): the lock's record lost the address, the browser and
     the employee the step-up was about - it showed the portal SERVER's request

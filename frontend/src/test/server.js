@@ -132,12 +132,49 @@ export async function typeCode(user, code = "123456") {
   await user.click(screen.getByRole("button", { name: "Sign in" }));
 }
 
+// The password form's notice as a screen reader is told it (the browser look's
+// BD50-1, N904): the "Sign in" heading - the focus goes there as the form
+// appears - is described by the notice's whole text, and no live region holds
+// it (that would be a second telling). Returns the heading.
+export async function noticeTold(text) {
+  const heading = await screen.findByRole("heading", { name: "Sign in" });
+  await waitFor(() => expect(heading).toHaveAccessibleDescription(text));
+  const live = [...document.querySelectorAll("[role='status'], [role='alert'], [aria-live]")]
+    .filter((region) => region.textContent.includes(text));
+  expect(live.map((region) => region.outerHTML), "the notice is in no live region").toEqual([]);
+  return heading;
+}
+// What a signed-out screen has to tell when it appears (BD50-1's way - J2, N905): its heading - the focus goes
+// there (AuthCard) - is described by it (holds `text`, as toHaveTextContent did), and no live region holds it.
+export async function screenTold(text) {
+  const heading = await waitFor(() => {
+    const h = document.querySelector("h1[aria-describedby]");
+    expect(h, "a heading described by what the screen tells").not.toBeNull();
+    expect(h).toHaveAccessibleDescription(expect.stringContaining(text));
+    return h;
+  });
+  const live = [...document.querySelectorAll("[role='status'], [role='alert'], [aria-live]")]
+    .filter((region) => region.textContent.includes(text));
+  expect(live.map((region) => region.outerHTML), "what the screen tells is in no live region").toEqual([]);
+  return heading;
+}
+// ... and a password form with no notice: its heading is described by nothing, and no notice is shown.
+export function noNotice() {
+  const heading = screen.getByRole("heading", { name: "Sign in" });
+  expect(heading).not.toHaveAttribute("aria-describedby");
+  expect(heading.closest("main").querySelector(".banner")).toBeNull();
+}
+
 // A live region present from the start (role status / alert) that now says
-// `text` - or anything at all when no text is given.
+// `text` - or anything at all when no text is given. The console may hold
+// more than one region of a role - App's running-session line is an alert
+// region from the start (review FX45): the one that says it.
 export function announced(role, text) {
   return waitFor(() => {
-    const region = screen.getByRole(role);
-    if (text === undefined) expect(region).not.toBeEmptyDOMElement();
-    else expect(region).toHaveTextContent(text);
+    const regions = screen.getAllByRole(role);
+    const saying = regions.filter((region) => (text === undefined ? region.textContent !== ""
+      : region.textContent.replace(/\s+/g, " ").includes(text)));
+    expect(saying, `a ${role} region saying ${text === undefined ? "anything" : JSON.stringify(text)} - `
+      + `they say ${JSON.stringify(regions.map((region) => region.textContent))}`).not.toEqual([]);
   });
 }

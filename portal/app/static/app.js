@@ -64,6 +64,7 @@ const App = (() => {
                             pause=true, oneTimeCode=false}={}){
     const admin=path.startsWith('/api/portal/admin/');
     const asked=epoch;
+    const place=++sentPlace;          // its place among the requests sent (FX68's twin)
     const before=confirms;            // the right codes heard before this request went (FX16)
     const opt={ method, headers:{}, credentials:'same-origin' };
     if(method!=='GET'){ opt.headers['X-CSRF-Token']=csrf!=null ? csrf : cookie(admin?'portal_admin_csrf':'portal_csrf'); }
@@ -86,11 +87,14 @@ const App = (() => {
       // when a locked account's codes are not checked
       err.triesLeft=data&&Number.isInteger(data.tries_left) ? data.tries_left : null;
       err.until=data&&typeof data.until==='string' ? data.until : null;
+      // Block stopped a sign-in whose code was a recovery code: it is used up (Phase 7b, N645 - C1; at the top
+      // level of the 403 `needs_approval`, beside detail and code) - `true` itself, nothing else
+      err.recoveryUsed=!!data && data.recovery_used===true;
       // not an end either (Phase 7b, N192): Block refused this network - said in the
       // line while this tab shows the account the request was for
       if(r.status===401 && err.code===OUTSIDE_COUNTRY){
         err.message=outsideText(d);
-        if(asked===epoch && (admin ? state.admin : state.empUser)) outsideSaid(err.message);
+        if(asked===epoch && (admin ? state.admin : state.empUser)) outsideSaid(err.message, place);
         throw err;
       }
       // not an end: the request waits for the account's code for this network,
@@ -126,7 +130,7 @@ const App = (() => {
       }
       throw err;
     }
-    if(asked===epoch) outsideOver();       // a request went through: the network is let in (N192)
+    if(asked===epoch) wentThrough(place);  // a request went through: the network is let in (N192)
     return data;
   }
 
@@ -150,6 +154,9 @@ const App = (() => {
 
   // A failed request's sentence - unless the signed-out screen already says it.
   function fail(e){ if(!e.handled) toast(e.message); }
+  // ... of a change: when its page was left before the answer came (`here()` false), it names the change - "Not
+  // synced: <the refusal's own sentence>" (F1 point 10b, N648's pattern); on its own page as before
+  function failNamed(e, here, what){ if(!e.handled) toast(here() ? e.message : what+e.message); }
 
   // --- a network outside the trusted countries (Phase 7b, N192) ----------------
   // Under Block the portal refuses a request of a running sign-in from such a
@@ -163,7 +170,20 @@ const App = (() => {
   const OUTSIDE_SENTENCE='This network is outside the countries your organisation trusts. An administrator must '
     +'approve it. Your administrators have been told.';
   const outsideText=(d)=>typeof d==='string' && d.trim() ? d : OUTSIDE_SENTENCE;
-  function outsideSaid(text){ const p=$('outside'); if(p && p.textContent!==text) p.textContent=text; }
+  // The line follows the newest request that answered (FX68's twin - the console's FX68 and RQ1): each request
+  // has its place in the order they were sent; a refusal of one sent before the latest that went through is old
+  // news (the network was let in by then), and one that went through takes the line away only when it was sent
+  // after the latest refused - answers may come back in another order.
+  let sentPlace=0, refusedPlace=0, passedPlace=0;
+  function outsideSaid(text, place){
+    if(place<=passedPlace) return;
+    refusedPlace=Math.max(refusedPlace, place);
+    const p=$('outside'); if(p && p.textContent!==text) p.textContent=text;
+  }
+  function wentThrough(place){
+    passedPlace=Math.max(passedPlace, place);
+    if(place>refusedPlace) outsideOver();
+  }
   function outsideOver(){ const p=$('outside'); if(p && p.textContent) p.textContent=''; }
 
   // --- the code again on a network the sign-in has not used (Phase 7a, N19) ----
@@ -230,7 +250,7 @@ const App = (() => {
     // taken once, before it goes (FX38): a read paused meanwhile becomes the
     // latest probe - it must not be handed this one's answer
     const probe=p.probe;
-    const asked=epoch;
+    const asked=epoch, place=++sentPlace;  // a request too: its place (FX68's twin)
     let r=null, data={};
     try{
       r=await fetch(probe.path, probe.opt);
@@ -239,9 +259,10 @@ const App = (() => {
     }catch(e){ r=null; }                 // no answer: the question stays
     p.probing=false;
     if(!r || pause!==p || asked!==epoch) return;
-    if(r.ok){ probe.data=data; pauseOver(p); return; }
+    // went through: as any request that did (FX89 - the console's N586)
+    if(r.ok){ probe.data=data; wentThrough(place); pauseOver(p); return; }
     // Block refused this network (Phase 7b, N192): no end - the question stays
-    if(r.status===401 && data && data.code===OUTSIDE_COUNTRY){ outsideSaid(outsideText(data.detail)); return; }
+    if(r.status===401 && data && data.code===OUTSIDE_COUNTRY){ outsideSaid(outsideText(data.detail), place); return; }
     if(r.status===401 && data && data.code && data.code!=='confirm_again'){
       ended(p.kind, {detail: typeof data.detail==='string' ? data.detail : '', code:data.code, where:data.where});
     }
@@ -272,13 +293,15 @@ const App = (() => {
     document.body.appendChild(d);
     return d;
   }
+  // The field's pattern takes any character ("[\s\S]", not "." - which never matches U+2028 or U+2029): only an
+  // empty field or one of spaces only is "missing"; everything else reaches completeCode (A1 - N655, review R1-Q2).
   function askCode(kind, sentence){
     const d=codeDialog();
     d.innerHTML=`<h2 id="confirm-h">Type your code to go on</h2>
       <p id="confirm-p">${esc(sentence)}</p>
       <form data-n="${NONCE}" data-submit="App.confirmCode" novalidate>
         <label for="cc">Code from your authenticator app</label>
-        <input id="cc" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code from your authenticator app." aria-describedby="cc-hint cc-error">
+        <input id="cc" type="text" maxlength="64" required pattern="[\\s\\S]*[^ ][\\s\\S]*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code from your authenticator app." aria-describedby="cc-hint cc-error">
         <p class="small field-error" id="cc-error"></p>
         <p class="small muted" id="cc-hint">${kind==='admin'?'PhishAwareness checks it. ':''}${CODE_HINT}</p>
         <p class="small muted" id="confirm-status" role="status"></p>
@@ -289,20 +312,33 @@ const App = (() => {
     confirmFrom=document.activeElement;
     modal(d); $('cc').focus();
   }
+  // A COMPLETE code (Phase 7b, A1 - N643, N644, N652): what the server's own check (both apps' totp.normalise)
+  // reads as the authenticator's code - at most 64 characters that, with every white-space character dropped
+  // (exactly Python's 29, what str.split() drops - not U+FEFF, U+200B or U+180E), are 6 decimal digits of any
+  // script (the browser's own list of them). The class is written in escapes only: a page test reads this
+  // line's bytes (spa-tests/confirm-complete-code.test.js).
+  const completeCode=(value)=>value.length<=64 && /^\p{Nd}{6}$/u.test(value.replace(/[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/g, ''));
+  const NOT_A_CODE='Type the 6 digits your authenticator app shows now.';
   // Right: every paused request goes again. A wrong code is said at the
   // field and emptied (each code works once) - after no answer, or a busy
   // PhishAwareness, too: the code may have been used before the answer was
   // lost (as the reset's, S2 / FX4). The 5th wrong code from the network ends
-  // the sign-in: the signed-out screen says so (api - not quiet).
+  // the sign-in: the signed-out screen says so (api - not quiet). Not a
+  // complete code (A1): nothing is sent and no try is counted - it is said at
+  // the field, as a refused code is, and the entry stays; the field's mark
+  // goes at the next send (checkFields). The empty field: its own words, as
+  // before (checkFields).
   async function confirmCode(){
     const p=pause;
     if(!p || p.busy) return;
     const f=$('cc'), from=document.activeElement;
+    const code=f.value.trim();             // what is sent - as before
+    if(!completeCode(code)){ fieldProblem(f, NOT_A_CODE, from); return; }
     p.busy=true;
     say('Checking your code...');          // the dialog's own status line
     try{
       await api(p.kind==='admin'?'/api/portal/admin/auth/session/confirm':'/api/portal/auth/session/confirm',
-                {method:'POST', body:{code:f.value.trim()}, pause:false});
+                {method:'POST', body:{code}, pause:false});
     }catch(e){
       p.busy=false;
       if(pause!==p || e.handled) return;     // signed out meanwhile, or that screen says why
@@ -351,6 +387,8 @@ const App = (() => {
     // only spaces in a field that must hold something is "missing" too
     if(f.validity.valueMissing || (f.required && !f.value.trim())) return f.dataset.missing || 'Fill in this field.';
     if(f.validity.typeMismatch && f.type==='email') return 'Enter an address like name@company.com.';
+    // a day before the field's first or after its last (its min / max): its own words (Phase 7b, FX34's W6)
+    if(f.validity.rangeUnderflow || f.validity.rangeOverflow) return f.dataset.range || 'Check this field.';
     return 'Check this field.';
   }
   function checkFields(form){
@@ -432,6 +470,15 @@ const App = (() => {
       return e.message+' Try again after '+(today ? clock(e.until) : when(e.until))+'.';
     }
     return e.message;
+  }
+  // Block stopped a sign-in once its password and code were right (Phase 7b, N190): the server's sentence -
+  // and, when the code typed was a RECOVERY code (N645 - C1: `recovery_used: true` on the 403 `needs_approval`),
+  // that it is used up, after one space in the same alert. Both sign-ins (Emp.signInOver, Adm.doLogin). A
+  // server sentence with no words: that one alone.
+  const RECOVERY_USED_UP='The recovery code you typed is used up and will not work again.';
+  function stoppedText(e){
+    if(e.code!=='needs_approval' || e.recoveryUsed!==true) return e.message;
+    return e.message.trim() ? e.message+' '+RECOVERY_USED_UP : RECOVERY_USED_UP;
   }
   // Is what was typed an authenticator app's code - six digits (any script's,
   // spaces aside), as the server tells the two kinds apart?
@@ -538,6 +585,7 @@ const App = (() => {
   // The tab now shows this account (a sign-in, or the server's answer at load).
   function bind(mode, s){
     endPause();                       // a question for the last sign-in's code is over
+    leftOver(mode);                   // this browser's session of this kind is this tab's now: one left is gone (N654)
     if(mode==='employee'){ state.empUser={...(state.empUser||{}), id:s.id, email:s.email}; }
     else{ state.admin={...(state.admin||{}), id:s.id, email:s.email, role:s.role, tenant_id:s.tenant_id}; }
     state.until=s.signed_in_until;
@@ -547,8 +595,8 @@ const App = (() => {
   // Only the server's yes signs this browser out (it says yes with no session
   // too): otherwise the session and its cookie stay, and the next person at
   // this computer would be let in as this one - so the tab stays signed in
-  // and says so (review CR-M1). The session signed out is the one watched: a
-  // link page shows the employee screens while an admin may be signed in.
+  // and says so (review CR-M1). The session signed out is the one watched (a
+  // link page leaves the account it took the tab from - linkTakesOver).
   async function logout(){
     const mode=watch ? watch.mode : state.mode;
     say('Signing out...');
@@ -605,7 +653,11 @@ const App = (() => {
   // out (review C6) - asked as whoever it is now (the tab shows no one).
   function otherAccount(kind){
     stopWatch(); endPause(); closeDialogs();
-    state.empUser=null; state.admin=null; setChrome(); title('Another account');
+    state.empUser=null; state.admin=null;
+    // the tab has left those sign-ins: nothing they held stays, and an answer for them still on its way
+    // lands nowhere - not on the screens of the account it goes on as (FX12; FX37's guard)
+    Emp.forget(); Adm.forget();
+    setChrome(); title('Another account');
     view().innerHTML = `
       <div class="card" style="max-width:440px;margin:6vh auto">
         <h2>Signed in to another account</h2>
@@ -613,6 +665,142 @@ const App = (() => {
         <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}"]'>Continue as that account</button>
       </div>`;
     focusHeading(); say('This browser is now signed in to another account.','alert');
+  }
+
+  // --- a sign-in this tab left that went through, and whose sign-out did not work (N654 - review R1-Q1) -------
+  // A late yes of a sign-in the tab left (the start page, a link page) is signed out at once, quietly, as that
+  // account (Adm.unwanted, Emp.unwanted). When that sign-out is refused or unanswered, the browser keeps a session
+  // nobody chose - it is never used silently: the sign-out is tried again (10 s, then 1 minute, then 5 minutes
+  // later, and once more just past the session's idle end); while it stands, nothing of it is drawn and ONE alert
+  // line (#left-in) says so, set once, until it is signed out or opened; the next "I'm an administrator" / "I'm an
+  // employee" tries it first (enter), and so does the next load of the page in this tab (a marker in
+  // sessionStorage, read by leftAtLoad - said only when that try does not work). The record means that SESSION, not
+  // its account (review R2-F2): a try goes only while the browser's session of that kind is still it - after a
+  // newer sign-in (the server then ends the older session: sessions.issue) or a sign-out it is not this browser's
+  // any more, and a try would sign out THAT session. What still stands: another tab of this browser knows nothing
+  // of it (sessionStorage is the tab's; the session's cookie is the browser's), and the server ends it by itself at
+  // its idle end.
+  const LEFT_IN={
+    admin:'A sign-in you left went through, and signing it out again did not work: this browser is signed in to '
+      +'it. Choose "I\'m an administrator" and sign out there.',
+    employee:'A sign-in you left went through, and signing it out again did not work: this browser is signed in '
+      +'to it. Choose "I\'m an employee" and sign out there.',
+  };
+  // the last try: just past the idle end - 30 minutes after the session's last request (the portal's
+  // sessions.IDLE: a session ends at most a minute sooner, never later), counted from the try before it (R2-Q1)
+  const LEFT_IDLE_MS=30*60000;
+  const LEFT_AGAIN_MS=[10000, 60000, 300000, LEFT_IDLE_MS+60000];
+  const LEFT_KEY='portal_left_signed_in';
+  // kind -> {as: the account, session: what tells its session apart, tries: later tries made, timer,
+  //          said: the line says it}
+  const leftIn={};
+  // What tells the session apart without keeping its secret (R2-F2): a SHA-256 of its CSRF cookie's value as the
+  // late yes set it - in memory and in the marker, never the value. That value is the server's HMAC of the
+  // session's id (security.csrf_value): one per session, the same in each of its answers.
+  const leftSession=(kind)=>sha256(cookie(kind==='admin'?'portal_admin_csrf':'portal_csrf'));
+  const SESSION_TAG=/^[0-9a-f]{64}$/;
+  // SHA-256 (FIPS 180-4) of a text's UTF-8 bytes, in hex - only to tell sessions apart. Here, and not crypto.subtle:
+  // that one answers later, and only in a secure context. A page test checks it against node:crypto.
+  const SHA_K=[
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  function sha256(text){
+    const bytes=new TextEncoder().encode(text), size=((bytes.length+72)>>6)<<6;
+    const m=new Uint8Array(size), dv=new DataView(m.buffer), w=new Uint32Array(64);
+    m.set(bytes); m[bytes.length]=0x80;
+    dv.setUint32(size-8, Math.floor(bytes.length/0x20000000)); dv.setUint32(size-4, (bytes.length*8)>>>0);
+    const h=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const rot=(x, r)=>(x>>>r)|(x<<(32-r));
+    for(let o=0; o<size; o+=64){
+      for(let i=0; i<16; i+=1) w[i]=dv.getUint32(o+i*4);
+      for(let i=16; i<64; i+=1){
+        const x=w[i-15], y=w[i-2];
+        w[i]=(w[i-16]+(rot(x,7)^rot(x,18)^(x>>>3))+w[i-7]+(rot(y,17)^rot(y,19)^(y>>>10)))>>>0;
+      }
+      let [a,b,c,d,e,f,g,k]=h;
+      for(let i=0; i<64; i+=1){
+        const t1=(k+(rot(e,6)^rot(e,11)^rot(e,25))+((e&f)^(~e&g))+SHA_K[i]+w[i])>>>0;
+        const t2=((rot(a,2)^rot(a,13)^rot(a,22))+((a&b)^(a&c)^(b&c)))>>>0;
+        k=g; g=f; f=e; e=(d+t1)>>>0; d=c; c=b; b=a; a=(t1+t2)>>>0;
+      }
+      [a,b,c,d,e,f,g,k].forEach((x, i)=>{ h[i]=(h[i]+x)>>>0; });
+    }
+    return h.map((x)=>x.toString(16).padStart(8,'0')).join('');
+  }
+  function leftKept(){
+    const kept={}; for(const k of Object.keys(leftIn)) kept[k]={as:leftIn[k].as, session:leftIn[k].session};
+    try{
+      if(Object.keys(kept).length) sessionStorage.setItem(LEFT_KEY, JSON.stringify(kept));
+      else sessionStorage.removeItem(LEFT_KEY);
+    }catch(e){ /* storage blocked: the next load cannot try it first - the line still says it */ }
+  }
+  function leftLine(){
+    const p=$('left-in'); if(!p) return;
+    const text=['admin','employee'].filter((k)=>leftIn[k] && leftIn[k].said).map((k)=>LEFT_IN[k]).join(' ');
+    if(p.textContent!==text) p.textContent=text;
+  }
+  // `value`: that session's CSRF value, read when the late yes came (before its quiet sign-out was sent)
+  function leftSignedIn(kind, as, value){
+    if(!value) return;                     // no such cookie: this browser holds no session of it
+    if(leftIn[kind]) clearTimeout(leftIn[kind].timer);
+    leftIn[kind]={as, session:sha256(value), tries:0, timer:null, said:true};
+    leftKept(); leftLine(); leftLater(kind);
+  }
+  function leftLater(kind){
+    const l=leftIn[kind], ms=l ? LEFT_AGAIN_MS[l.tries] : undefined;
+    if(ms===undefined) return;
+    l.timer=setTimeout(async ()=>{
+      l.tries+=1;
+      if(!await signOutLeft(kind) && leftIn[kind]===l) leftLater(kind);
+    }, ms);
+  }
+  // true: no session of it stands in this browser any more - signed out; this browser is another account's now
+  // (409); or its session of that kind is not the one left (R2-F2) - then nothing is sent
+  async function signOutLeft(kind){
+    const l=leftIn[kind]; if(!l) return true;
+    if(leftSession(kind)!==l.session){ leftOver(kind); return true; }
+    try{ await api(kind==='admin'?'/api/portal/admin/auth/logout':'/api/portal/auth/logout',{method:'POST', quiet:true, as:l.as}); }
+    catch(e){ if(e.status!==409) return false; }
+    leftOver(kind); return true;
+  }
+  function leftOver(kind){
+    const l=leftIn[kind]; if(!l) return;
+    clearTimeout(l.timer); delete leftIn[kind];
+    leftKept(); leftLine();
+  }
+  function leftAtLoad(){
+    let kept=null;
+    try{ kept=JSON.parse(sessionStorage.getItem(LEFT_KEY)||'null'); }catch(e){ kept=null; }
+    if(!kept || typeof kept!=='object') return;
+    for(const kind of ['admin','employee']){
+      const k=kept[kind];
+      if(k && typeof k==='object' && typeof k.as==='string' && k.as && typeof k.session==='string'
+         && SESSION_TAG.test(k.session)) leftIn[kind]={as:k.as, session:k.session, tries:0, timer:null, said:false};
+    }
+    leftKept();                            // another shape (one written before R2-F2 too) is not kept
+    // tried first: the line says it only when that try does not work (review R2-F4)
+    for(const kind of Object.keys(leftIn)){
+      const l=leftIn[kind];
+      signOutLeft(kind).then((done)=>{ if(!done && leftIn[kind]===l){ l.said=true; leftLine(); leftLater(kind); } });
+    }
+  }
+
+  // A link page takes the tab over (#link=... - an activation, a confirmation, a reset; 7b re-review O1,
+  // FX100 - N629): the account the tab showed is left completely, its sign-in kept in the browser - its
+  // watch stops ("Still there?" with it), a question for its code, its dialogs and the outside line go, and
+  // an answer for it still on its way lands nowhere (the epoch moves; Adm's counter too - Emp's moves in
+  // linkPage, FX65): an end heard for it never replaces the link's form. The header names no one - the
+  // link's form is no page of that account (its "Save my password" signs out the employee session here).
+  function linkTakesOver(){
+    stopWatch(); endPause(); closeDialogs();
+    state.empUser=null; state.admin=null;
+    Adm.forget();
   }
 
   // --- "Still there?" (WCAG 2.2.1): two minutes before the idle end --------------
@@ -762,6 +950,11 @@ const App = (() => {
   }
 
   function landing(){
+    // the start page holds no sign-in: one still on its way is left there (Phase 7b, F1 point 1 - N651, FX131's
+    // rule N641) - the employee's run dropped, the administrator's counter moved: a late yes is signed out at once,
+    // quietly, as that administrator (Adm.unwanted) or not taken (the employee's password step signs nobody in),
+    // a late refusal is not said - nothing of it is drawn over this page (after Sign out, at load: none on its way)
+    Emp.drop(); Adm.forget();
     state.mode=null; setChrome(); say(''); title('');
     view().innerHTML = `
       <h2 class="center choose-heading">How would you like to continue?</h2>
@@ -782,6 +975,11 @@ const App = (() => {
 
   // Signed in already? The server says (the cookie is not readable here).
   async function enter(mode){
+    // a sign-in this tab left whose sign-out did not work (N654): tried once more first - signed out (or not this
+    // browser's any more): the sign-in form below, as if nothing was left; still not: that session's pages, as any
+    // signed-in session's (the line has told about it). Its record goes then, or when the check finds that session
+    // ended - when nothing could be checked, it stays: the line, the marker, the tries (review R2-F3)
+    if(leftIn[mode]) await signOutLeft(mode);
     state.mode=mode; setChrome();
     let s=null;
     try{ s=await api(sessionPath(mode),{quiet:true}); }
@@ -790,14 +988,15 @@ const App = (() => {
       // Block refuses this network (Phase 7b, N192): no end - it cannot be checked from here
       if(e.status===401 && e.code===OUTSIDE_COUNTRY){ notChecked(mode, e); return; }
       if(e.status===401 && e.code && e.code!=='signed_out'){
-        ended(mode,{detail:e.message, code:e.code, where:e.where}); return;
+        leftOver(mode); ended(mode,{detail:e.message, code:e.code, where:e.where}); return;
       }
       if(e.status!==401){ notChecked(mode, e); return; }
     }
-    if(!s){ if(mode==='employee'){ Emp.signIn(); } else { Adm.authScreen(); } return; }
-    bind(mode, s);
+    if(!s){ leftOver(mode); if(mode==='employee'){ Emp.signIn(); } else { Adm.authScreen(); } return; }
+    bind(mode, s);                         // its pages: the record goes (bind)
     if(mode==='employee'){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); }
-    else { const still=Adm.mine(); Adm.home().then(()=>{ if(still()) focusHeading(); }); }
+    // (false: the overview's card took the focus itself - or another page was chosen meanwhile, FX132)
+    else { const still=Adm.mine(); Adm.home().then((shown)=>{ if(still() && shown!==false) focusHeading(); }); }
   }
 
   // No usable answer to "am I signed in?" (busy, no answer): neither the
@@ -817,6 +1016,7 @@ const App = (() => {
 
   function boot(){
     for(const k of LEGACY){ try{ localStorage.removeItem(k); }catch(e){ /* storage blocked */ } }
+    leftAtLoad();                          // a sign-in this tab left before the load: its sign-out tried first (N654)
     // a reload in the middle of a sign-in takes it up where it was (Phase 6c)
     if(Emp.takeLink()){ Emp.linkPage(); } else if(Emp.unfinished()){ Emp.resume(); } else { landing(); }
   }
@@ -870,8 +1070,16 @@ const App = (() => {
     YE:"Yemen", YT:"Mayotte", ZA:"South Africa", ZM:"Zambia", ZW:"Zimbabwe"
   };
   const NO_COUNTRY='none', UNKNOWN_COUNTRY='unknown';
-  // A country as the page says it: "France (FR)" - a code the table does not hold, as itself.
-  const countryName=(code)=>COUNTRY_NAMES[code] ? COUNTRY_NAMES[code]+' ('+code+')' : String(code);
+  // A country as the page says it: "France (FR)" - the special codes as the server's name_of says them, the
+  // table's OWN names only (a code that is a name every object has is no country), else the code as itself
+  // (the re-review's O2, FX79 - the console's N589).
+  const SAID_NAMES={private:'a private network', [UNKNOWN_COUNTRY]:'an unknown country'};
+  const own=(o, k)=>Object.prototype.hasOwnProperty.call(o, k);
+  // A country entry's words by how it came (W1, the manager's N508): `table[kind][how]` - "session" or "late" -
+  // else '' (the kind's own words: "sign_in", none, any other kind)
+  const howOf=(table, r)=>!!r && own(table, r.kind) && own(table[r.kind], r.how) ? table[r.kind][r.how] : '';
+  const countryName=(code)=>own(SAID_NAMES, code) ? SAID_NAMES[code]
+    : own(COUNTRY_NAMES, code) ? COUNTRY_NAMES[code]+' ('+code+')' : String(code);
   // Names in a row: "A", "A and B", "A, B and C".
   const countryNames=(names)=>names.length<2 ? names.join('')
     : names.slice(0,-1).join(', ')+' and '+names[names.length-1];
@@ -894,11 +1102,12 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
-           clock, fieldProblem, refusedAt, refusalText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
-           downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, confirmCode, ended,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
+           clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
+           downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
+           leftSignedIn, leftOver,
            escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,
-           outsideOf, CREDIT_HTML };
+           outsideOf, CREDIT_HTML, howOf };
 })();
 
 
@@ -912,6 +1121,21 @@ const Emp = (() => {
   // mine(): taken before an await - false after it when that sign-in has ended
   // meanwhile: what comes next (the focus too) is not this page's (RF3)
   const mine=()=>{ const run=pageRun; return ()=>run===pageRun; };
+  // shownPage: the dashboard page chosen - moved on only when ANOTHER page is chosen (choose: a tab, a lesson, History,
+  // "Back to my training" - Adm's FX132 way); the same page pressed again, or drawn again by a change's own re-read,
+  // moves nothing (review R2-F5 - Adm's `again`). choose() tells whether the choice still holds: what it reads is
+  // drawn only while no later page was chosen (R2-F6). drawnPage / drawnName: the choice whose page is drawn now
+  // (render, a lesson's draw - drawn). onPage() taken where a change is pressed tells whether its page is still the
+  // one chosen when the answer comes (F1 point 10b) - pressed while another page's choice is still reading, its page
+  // is being left: false from the start, whenever the answer comes (review R3-F1).
+  let shownPage=0, pageName=null, drawnPage=0, drawnName=null;
+  const chosen=()=>{ const page=shownPage; return ()=>page===shownPage; };
+  const onPage=()=>drawnPage===shownPage ? chosen() : ()=>false;
+  function choose(name){ if(name!==pageName){ pageName=name; shownPage+=1; } return chosen(); }
+  function drawn(name){ drawnPage=shownPage; drawnName=name; }
+  // a change that holds the dashboard (the two-step section's): a page chosen meanwhile, still reading, is given up -
+  // the page drawn stays the page (R3-F1): what that change answers (new codes, a new app's key) is shown only there
+  function stay(){ if(drawnPage!==shownPage){ pageName=drawnName; shownPage+=1; drawn(drawnName); } }
 
   // Phase 5c: sign-up is roster-only (an email, then a link by email - audit
   // H3), "Forgot password?" sends a link, and the account link page sets the
@@ -920,6 +1144,10 @@ const Emp = (() => {
   const TITLES={login:'Sign in', register:'Create your account', forgot:'Forgot your password?'};
 
   function authScreen(tab='login'){
+    // leaving the sign-in form ("Forgot password?", "Create account") leaves a sign-in still on its way there - its
+    // run is dropped, as at the start page (F1 point 1b - FX131's rule, N641): the password step's late yes is not
+    // taken (it signs nobody in), a late refusal is not said. The sign-in form itself again leaves nothing.
+    if(tab!=='login') drop();
     // the address typed so far goes to the next screen (review RF24)
     const typed=document.querySelector('#le,#re,#fe');
     if(typed) prefill=typed.value.trim();
@@ -958,14 +1186,65 @@ const Emp = (() => {
     <button type="submit" class="primary" style="width:100%" aria-describedby="fe-hint">Email me a link</button></form>`;
 
   // The password (Phase 6c: the first of two steps - it signs nobody in).
+  // Its answer is taken only for the sign-in on screen when it was sent (the
+  // second steps' guard below): a link page opened meanwhile drops that run,
+  // and nothing of it lands on the link's form (FX131, N641).
   async function doLogin(){
     prefill=$id('le').value.trim();
     App.say('Signing in...');            // announced while it runs (RF24)
-    let d;
-    try{
-      d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
-    }catch(e){ App.say(e.message,'alert'); return; }
-    began(d, App.cookie(PENDING_CSRF));
+    const r=run, n=++logins, body={email:prefill, password:$id('lp').value};
+    loginsOut.add(n);
+    let d=null, e=null;
+    if(cancelsOut) await cancelsHeard();  // this tab's give-up on its way: its answer first (R2-F1) - 5 s at most
+    if(r===run){
+      try{ d=await App.api('/api/portal/auth/login',{method:'POST', body}); }
+      catch(x){ e=x; }
+    }
+    loginsOut.delete(n);
+    const p=d ? App.cookie(PENDING_CSRF) : '';
+    if(d){
+      newestBegun=Math.max(newestBegun, n);
+      if(r!==run){ leftProofs.add(p); giveUps.push({n, proof:p}); }    // a sign-in the page left
+    }
+    settle();
+    if(r!==run) return;
+    if(e){ App.say(e.message,'alert'); return; }
+    began(d, p);
+  }
+  // The password steps of this tab (review R2-F1), numbered as they are pressed: `loginsOut` those on their way,
+  // `newestBegun` the newest whose yes came (its answer set the browser's unfinished-sign-in cookies - a sign-in
+  // taken or left). A left one's give-up is answered with those cookies removed BY NAME, whatever sign-in they are
+  // by then - it would end a newer sign-in the person did not leave: it is sent only while no newer step is on its
+  // way and none has begun a sign-in since. Held while a newer one is on its way, it is sent once that one ends
+  // without beginning a sign-in (a refusal, no answer) - and never once one began (its yes replaced the left one's
+  // cookies). `leftProofs`: the left ones' - such cookies are no sign-in this tab takes up (unfinished). A password
+  // step pressed while a give-up is on its way goes once that answer is in (cancels) - or after 5 seconds at most
+  // (review R3-Q1: a request the browser holds open must not hold the sign-in; for that step the race R2-F1 closed
+  // is open again: a give-up answered after its yes removes its cookies).
+  let logins=0, newestBegun=0, giveUps=[], cancelsOut=0, cancels=Promise.resolve();
+  const loginsOut=new Set(), leftProofs=new Set();
+  const CANCEL_WAIT_MS=5000;
+  function cancelsHeard(){
+    let t=null;
+    const late=new Promise((ok)=>{ t=setTimeout(ok, CANCEL_WAIT_MS); });
+    return Promise.race([cancels, late]).finally(()=>clearTimeout(t));
+  }
+  function settle(){
+    giveUps=giveUps.filter((g)=>{
+      if(newestBegun>g.n) return false;                          // a newer sign-in began: nothing to give up
+      for(const k of loginsOut) if(k>g.n) return true;           // a newer step on its way: wait for it
+      giveUp(g.proof); return false;
+    });
+  }
+  // The yes of a password step whose sign-in the page has left (the start page, "Forgot password?", "Create
+  // account", a link page): the unfinished sign-in it made is given up at the server, quietly, as "Use another
+  // account" does - with the proof that answer set (review R1-F1): a reload or the next "I'm an employee" does not
+  // take it up again. Not heard: it ends by itself (its expires_at).
+  function giveUp(proof){
+    cancelsOut+=1;
+    const out=App.api('/api/portal/auth/login/cancel',{method:'POST', quiet:true, asTab:false, csrf:proof})
+      .catch(()=>{}).finally(()=>{ cancelsOut-=1; });
+    cancels=Promise.all([cancels, out]);
   }
 
   // --- the second step of a sign-in (Phase 6c; decision "2FA") -----------------
@@ -984,8 +1263,9 @@ const Emp = (() => {
     +'Delete the entry you just added in the app, scan the QR code shown now, and type the code the app then shows.';
   let step=null, proof=null, recovery=false, key=null, shown=null;
   // Is this browser in the middle of a sign-in? (Its CSRF cookie is readable
-  // and lives exactly as long as the sign-in may.)
-  const unfinished=()=>!!App.cookie(PENDING_CSRF);
+  // and lives exactly as long as the sign-in may.) Not one this tab left - its
+  // give-up may still wait (R2-F1): never taken up here.
+  const unfinished=()=>{ const c=App.cookie(PENDING_CSRF); return !!c && !leftProofs.has(c); };
   const second=(path, body=null)=>App.api(path,{method:'POST', body, quiet:true, asTab:false, csrf:proof||''});
   function signIn(){ if(unfinished()) resume(); else authScreen('login'); }
 
@@ -1030,9 +1310,16 @@ const Emp = (() => {
   // it is - signed in, with its Sign out - and that is said.
   const NOT_LEFT='The sign-in you left was finished after all, and it could not be undone: this browser is signed '
     +'in to it. Choose "Sign out" if that is not what you want.';
-  async function unwanted(d){
+  // `r`: the run it was sent for. One a link page left (r.link - FX131, N641)
+  // is never drawn: not over the link's form, nor under it while the link is
+  // still checked, its watch running there (FX100) - the browser stays signed
+  // in to it, as to an account a link page took the tab from (N629); the
+  // link's "Save my password" signs out whoever is signed in here.
+  async function unwanted(d, r){
+    const value=App.cookie('portal_csrf');                // its session's, as that answer set it (N654 - R2-F2)
     try{ await App.api('/api/portal/auth/logout',{method:'POST', quiet:true, as:d.user.id}); return; }
     catch(e){ if(e.status===409) return; }
+    if(r.link){ App.leftSignedIn('employee', d.user.id, value); return; }    // never drawn - said, tried again (N654)
     await finishAuth(d, null, NOT_LEFT);
   }
 
@@ -1086,7 +1373,7 @@ const Emp = (() => {
     const f=$id('cs'), from=document.activeElement;
     App.say('Checking...');
     const {r, d, e}=await ask('/api/portal/auth/login/code',{code:f.value});
-    if(r!==run){ if(d) await unwanted(d); return; }
+    if(r!==run){ if(d) await unwanted(d, r); return; }
     if(e){ refused(e, f, from); return; }
     await finishAuth(d, d.recovery_codes_left);
   }
@@ -1105,8 +1392,8 @@ const Emp = (() => {
   // Is the sign-in over? Why, in words - it ended (start_again), another
   // sign-in took this browser's place (not_this_sign_in), or Block stopped it
   // (Phase 7b, N190: needs_approval - the server's sentence, which names no
-  // country; the code is used) - or null.
-  const signInOver=(e)=>e.code==='start_again' || e.code==='needs_approval' ? e.message
+  // country; the code is used - a recovery code said so, C1) - or null.
+  const signInOver=(e)=>e.code==='start_again' ? e.message : e.code==='needs_approval' ? App.stoppedText(e)
     : e.code==='not_this_sign_in' ? OTHER_SIGN_IN : null;
   function startAgain(why){
     drop();
@@ -1186,7 +1473,7 @@ const Emp = (() => {
     const f=$id('su'), from=document.activeElement;
     App.say('Checking...');
     const {r, d, e}=await ask('/api/portal/auth/totp/confirm',{code:f.value});
-    if(r!==run){ if(d) await unwanted(d); return; }
+    if(r!==run){ if(d) await unwanted(d, r); return; }
     if(e){
       if(e.code==='no_secret'){            // another sign-in asked for a key: show the one waiting now
         f.value=''; App.fieldProblem(f, KEY_CHANGED, from); loadKey(); return;
@@ -1296,6 +1583,15 @@ const Emp = (() => {
     return true;
   }
   async function linkPage(){
+    // the link page takes the tab over: an answer for the account its pages showed lands nowhere (FX65 -
+    // FX37's guard; forget() would drop the link's own token and the address the sign-in form gets) - and
+    // the whole tab with it: that account's watch, its question, its dialogs, its header (FX100, N629) - and
+    // a sign-in still on its way (FX131, N641): its run is dropped, marked as left for a link page - a late
+    // answer of any of its steps is one for a sign-in the page has left (unwanted: signed out quietly, never
+    // drawn), a refusal is not said
+    pageRun+=1;
+    run.link=true; drop();
+    App.linkTakesOver();
     App.state.mode='employee'; App.setChrome();
     App.say('Checking your link...');    // "Try again" too (re-review A5)
     let info=null, failed=null;
@@ -1360,6 +1656,7 @@ const Emp = (() => {
       // that could not be done, the page says so (review CR-M1)
       let out=true;
       try{ await App.api('/api/portal/auth/logout',{method:'POST',quiet:true,asTab:false}); }catch(e){ out=false; }
+      if(out) App.leftOver('employee');  // whoever was signed in here is out - a sign-in this tab left too (N654)
       App.stopWatch(); App.state.empUser=null;
       App.setChrome();                 // the header no longer names them (RF19)
       authScreen('login');
@@ -1388,15 +1685,22 @@ const Emp = (() => {
 
 
   let cache={me:null,assignments:[],policies:[]};
+  // cacheOld(): a change answered once its page was left (a policy acknowledged, a lesson's answers - F1 point 2b)
+  // made what the pages draw from out of date: the next page chosen reads the dashboard again before it is drawn.
+  // Counted (R3-F1): a read that began before such an answer does not make the data current again.
+  let changedLeft=0, readAt=0;
+  const cacheOld=()=>readAt!==changedLeft;
 
   async function dashboard(tab='training'){
+    const here=choose(tab), at=changedLeft;       // its page is chosen now (R2-F6)
     try{
       const [me,assignments,policies]=await Promise.all([
         api('/api/portal/me'), api('/api/portal/assignments'), api('/api/portal/policies')]);
       App.state.empUser=me; App.setChrome();
-      cache={me,assignments,policies};
+      cache={me,assignments,policies}; readAt=at;
     }catch(e){
       if(e.handled) return false;      // signed out (or another account): that screen says so
+      if(!here()) return false;        // another page chosen meanwhile: nothing drawn over it (R2-F6)
       // not a passing toast over the old screen: say it, and offer the way on
       // (re-review A3 - "Signed in." was announced over a failed load)
       App.title('Training not loaded');
@@ -1409,6 +1713,7 @@ const Emp = (() => {
       App.focusHeading(); App.say(e.message,'alert');
       return false;
     }
+    if(!here()) return false;            // another page chosen meanwhile: the later choice wins (R2-F6)
     render(tab); return true;
   }
 
@@ -1426,6 +1731,7 @@ const Emp = (() => {
   const PAGES=[['training','My training'],['policies','Policies'],['history','History'],
                ['two-step','Two-step sign-in'],['security','Security']];
   function render(tab){
+    drawn(tab);                          // the page chosen is the page drawn (R3-F1)
     App.title(tab==='two-step' ? 'Two-step sign-in' : tab==='security' ? 'Security' : 'My training');
     App.say('');   // old messages stay behind (re-review A7)
     stopTimer();   // leaving a lesson: its dwell timer must not keep beating
@@ -1454,9 +1760,10 @@ const Emp = (() => {
   async function tab(name){
     const why=held();
     if(why){ App.say(why,'alert'); return; }
-    const still=mine();
-    if(name==='history') await showHistory(); else render(name);
-    if(!still()) return;                 // signed out meanwhile: the focus is the next page's (RF3)
+    const still=mine(), here=choose(name);
+    if(name==='history') await showHistory(); else if(cacheOld()) await dashboard(name); else render(name);
+    // signed out meanwhile: the focus is the next page's (RF3); another page chosen meanwhile: that one's (R2-F6)
+    if(!still() || !here()) return;
     const on=document.querySelector('#view .tabs [aria-current="page"]');
     if(on) on.focus();
   }
@@ -1508,14 +1815,15 @@ const Emp = (() => {
   // answer at a time: an older one is ignored). `quiet`: something was just
   // said - an alert would cut it off; a failure is shown in #ts-count (A7).
   async function loadLeft(quiet){
-    const asked=++tsAsked;
+    const asked=++tsAsked, here=onPage();
     ts.left=null; ts.loadErr=''; paintCount();
     try{
       const d=await api('/api/portal/two-step');
       if(asked!==tsAsked) return;
       ts.left=d.recovery_codes_left;
     }catch(e){
-      if(e.handled || asked!==tsAsked) return;
+      // another page chosen meanwhile: its failure is not said there (F1 point 2b)
+      if(e.handled || asked!==tsAsked || !here()) return;
       ts.loadErr=e.status ? e.message : 'The portal did not answer.';
       if(!quiet) App.say('Could not check your recovery codes: '+ts.loadErr,'alert');
     }
@@ -1530,7 +1838,8 @@ const Emp = (() => {
       +(ts.loadErr ? `<button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.tsReload">Try again</button>` : '');
   }
   // "Try again" goes when pressed: the focus is handed to the heading first
-  function tsReload(){ $id('ts-title').focus(); return loadLeft(); }
+  // ... and what was said of the failure goes: a read that works leaves none in the alert box (FX87, N602's rule)
+  function tsReload(){ $id('ts-title').focus(); App.say(''); return loadLeft(); }
 
   // A form that asks for one code before something is changed. `any`: a
   // recovery code is taken too (letter keys, nothing offered by the
@@ -1614,6 +1923,7 @@ const Emp = (() => {
   }
   // A change: the dashboard is held until its answer has been taken in.
   async function during(path, f){
+    stay();                              // its answer is shown only on this page (R3-F1)
     const from=document.activeElement, code=f.value;
     ts.working=true; App.say('Checking your code...');      // A4
     try{ const d=await api(path,{method:'POST', body:{code}, oneTimeCode:true}); App.say(''); return {d, from, code}; }
@@ -1699,7 +2009,19 @@ const Emp = (() => {
   // an unfinished sign-in the server says can still be completed (`waiting`, Gate 2 G2-F 2) has
   // not stopped - it stands under "Waiting for a code"; a row without the field reads as before
   const NOTICED_WAITING='Your password was typed - the sign-in is waiting for its code';
-  const noticed=(r)=>(r.kind==='unfinished' && r.waiting===true ? NOTICED_WAITING : NOTICED[r.kind] || NOTICED_ELSE);
+  // W1 (N508): a country event by how it came, in the owner's words (the Activity review's, with "the countries your
+  // organisation trusts")
+  const NOTICED_HOW={
+    outside_country:{session:'Your signed-in account was used from outside the countries your organisation trusts',
+      late:'Let in by the registry files, then placed outside the countries your organisation trusts by the lookup '
+        +'service'},
+    blocked_country:{session:'Your signed-in account was refused on a network outside the countries your organisation '
+        +'trusts',
+      late:'Let in by the registry files, then refused - the lookup service placed it outside the countries your '
+        +'organisation trusts'},
+  };
+  const noticed=(r)=>(r.kind==='unfinished' && r.waiting===true ? NOTICED_WAITING
+    : App.howOf(NOTICED_HOW, r) || NOTICED[r.kind] || NOTICED_ELSE);
   const ENDED={
     signed_out:'Signed out.',
     idle:'Ended after a while without activity.',
@@ -1716,6 +2038,12 @@ const Emp = (() => {
   };
   const SEC_ENDED='That sign-in has ended.';
   const SEC_FORGOTTEN='That device is forgotten. Its next sign-in counts as a new device.';
+  // a 404 with no words of its own (empty, only spaces): the page's own sentence of what is there now - never what
+  // was done, which did not happen here (F1 point 3 - N651, FX103's model)
+  const SEC_END_GONE='That sign-in is no longer waiting for a code.';
+  const SEC_FORGET_GONE='That device is no longer on your list.';
+  // a refusal - a 404 too - that comes once the Security page was left names the change (F1 point 10b, N648)
+  const NOT_ENDED='Not ended: ', NOT_FORGOTTEN='Not forgotten: ', NOT_REPORTED='Not reported: ';
   const WASNT_POINTS=[
     'Every sign-in to your account ends - this one too.',
     'Your password stops working. A link to choose a new one goes to your email address - it works for 1 hour.',
@@ -1755,14 +2083,16 @@ const Emp = (() => {
     return loadSecurity();
   }
   // The lists - read again after every action (one answer at a time: an older
-  // one is ignored). true: shown.
-  async function loadSecurity(){
-    const asked=++secAsked;
+  // one is ignored). true: shown. `lead`: what an action said that went
+  // through - or ended meanwhile (its 404) - before this read (secAct, FX130).
+  async function loadSecurity(lead=''){
+    const asked=++secAsked, here=onPage();
     let d;
     try{ d=await api('/api/portal/security'); }
     catch(e){
-      if(e.handled || asked!==secAsked) return false;
-      return secFailed(e.status ? e.message : 'The portal did not answer.');
+      // another page of the dashboard chosen meanwhile: nothing of it drawn or said (F1 point 2b)
+      if(e.handled || asked!==secAsked || !here()) return false;
+      return secFailed(e.status ? e.message : 'The portal did not answer.', lead);
     }
     if(asked!==secAsked) return false;
     // every list a list, every row drawn - or "could not be loaded" (FX29)
@@ -1770,21 +2100,25 @@ const Emp = (() => {
       if(!App.allLists(d, SEC_LISTS)) throw new Error(App.UNREADABLE);
       sec=d; paintSecurity();
     }catch(e){
-      return secFailed(App.UNREADABLE);
+      return secFailed(App.UNREADABLE, lead);
     }
     return true;
   }
   const SEC_LISTS=['sessions','unfinished','devices','sign_ins','events','wrong_passwords'];
-  function secFailed(why){
+  // `lead`: an End or a Forget went through (or its 404 said it ended meanwhile) before this read: the card
+  // leads with it, and its one alert says it first, then the failed read - what was done is never lost behind
+  // the failure (FX130: FX110's rule, the Activity review's way - activityFailed)
+  function secFailed(why, lead=''){
     const text='Could not load your sign-ins: '+why;
     const box=$id('sec-lists');
-    if(box) box.innerHTML = `<p class="muted">${App.esc(text)}</p>
+    if(box) box.innerHTML = `${lead ? `<p>${App.esc(lead)}</p>` : ''}<p class="muted">${App.esc(text)}</p>
       <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.secReload">Try again</button>`;
-    App.say(text,'alert');
+    App.say(lead ? lead+' '+text : text,'alert');
     return false;
   }
   // "Try again" goes when pressed: the focus is handed to the heading first
-  function secReload(){ $id('sec-title').focus(); return loadSecurity(); }
+  // ... and what was said of the failure goes: a read that works leaves none in the alert box (FX87, N602's rule)
+  function secReload(){ $id('sec-title').focus(); App.say(''); return loadSecurity(); }
   // `foot`: under the list (the credit line - N410)
   const secSection=(id, title, rows, empty, hint, item, foot='')=>`<section aria-labelledby="sec-h-${id}">
       <h4 id="sec-h-${id}">${title}</h4>${hint ? `<p class="small muted">${hint}</p>` : ''}
@@ -1832,25 +2166,30 @@ const Emp = (() => {
   // lists again too. `dlg` (Forget's, Gate 2 C3): closed when it is done or
   // gone (404); any other refusal is said in it (dlg.refused - false when it
   // was closed anyway: then in the alert line).
-  async function secAct(path, done, dlg=null){
+  async function secAct(path, done, gone, what, dlg=null){
     if(secBusy) return;
     secBusy=true;
-    const run=secRun;
+    const run=secRun, here=onPage();
     try{ await api(path,{method:'POST'}); }
     catch(e){
       if(run!==secRun) return;          // signed out meanwhile: nothing of it is this sign-in's
       secBusy=false;
       if(e.handled) return;             // signed out (or another account): that screen says so
-      const said=e.status ? e.message : 'The portal did not answer - try again.';
+      const said=!e.status ? 'The portal did not answer - try again.'
+        : e.status===404 && !e.message.trim() ? gone : e.message;     // no words: what is there now (F1 point 3)
+      // the Security page left meanwhile (another page of the dashboard): named, once - nothing of the page is
+      // read or drawn for it (F1 point 10b, N648)
+      if(!here()){ if(dlg) dlg.close(); App.say(what+said,'alert'); return; }
       if(dlg){
         if(e.status!==404 && dlg.refused(said)) return;
         dlg.close();
       }
       // ended meanwhile: the lists again and the focus on the heading FIRST,
       // then the sentence - said before the focus moves, a screen reader
-      // drops it (FX25, review A6); lists that cannot be read again say that
+      // drops it (FX25, review A6); lists that cannot be read again: their
+      // failure card leads with the sentence and its one alert says both (FX130)
       if(e.status===404){
-        const shown=await loadSecurity();
+        const shown=await loadSecurity(said);
         if(run!==secRun) return;        // signed out during the reload (RF3)
         const t=$id('sec-title'); if(t) t.focus();
         if(!shown) return;
@@ -1861,17 +2200,22 @@ const Emp = (() => {
     if(run!==secRun) return;
     secBusy=false;
     if(dlg) dlg.close();
-    const shown=await loadSecurity();
+    // the Security page left meanwhile: what was done is said, as before - nothing is read or drawn for a page not
+    // shown (F1 point 2b)
+    if(!here()){ App.say(done); return; }
+    const shown=await loadSecurity(done);
     if(run!==secRun) return;            // signed out during the reload (RF3)
     const t=$id('sec-title'); if(t) t.focus();
-    // lists that cannot be read again: that is what is said - the sentence of
-    // what was done would empty the alert line over it (RF2)
+    // lists that cannot be read again: their failure card leads with what was
+    // done and its one alert says both (FX130) - nothing is said over it, the
+    // sentence would empty the alert line (RF2)
     if(!shown) return;
     App.say(done);
   }
-  const secEnd=(id)=>secAct('/api/portal/security/sessions/'+encodeURIComponent(id)+'/end', SEC_ENDED);
+  const secEnd=(id)=>secAct('/api/portal/security/sessions/'+encodeURIComponent(id)+'/end', SEC_ENDED, SEC_END_GONE,
+                             NOT_ENDED);
   const secForget=(id)=>secAct('/api/portal/security/devices/'+encodeURIComponent(id)+'/forget', SEC_FORGOTTEN,
-                                forgetHooks);
+                                SEC_FORGET_GONE, NOT_FORGOTTEN, forgetHooks);
 
   // Forget asks first (the user's Gate 2 answer C3 - N101 amended): a native
   // dialog, as "This wasn't me" - which device (the row's own words), what
@@ -1993,6 +2337,7 @@ const Emp = (() => {
   async function doWasntMe(){
     if(wasntBusy) return;
     wasntBusy=true;
+    const here=onPage();
     App.say('Reporting...');              // the dialog's own status line
     let done;
     try{ done=await api('/api/portal/security/wasnt-me',{method:'POST'}); }
@@ -2002,8 +2347,8 @@ const Emp = (() => {
       App.say('');
       const p=$id('wasnt-err'), said=e.status ? e.message : 'The portal did not answer - try again.';
       // closed anyway meanwhile (FX20): said in the page - in the closed dialog
-      // it would be neither shown nor heard
-      if(!p || !$id('wasnt-dlg').open){ App.say(said,'alert'); return; }
+      // it would be neither shown nor heard; named when the page was left too (F1 point 10b)
+      if(!p || !$id('wasnt-dlg').open){ App.say(here() ? said : NOT_REPORTED+said,'alert'); return; }
       p.textContent='';
       setTimeout(()=>{ p.textContent=said; },100);
       p.focus();
@@ -2039,10 +2384,16 @@ const Emp = (() => {
   let _timer=null;
   function stopTimer(){ if(_timer){ clearInterval(_timer); _timer=null; } }
 
+  // A lesson (Start, Continue, a last attempt's lesson again) is a choice of page: the later one wins - its answer
+  // draws only while it is still the page chosen (F1 point 2b, FX132's rule on the employee's side).
+  let lessonTitle='';                    // the lesson drawn - its result names it when the lesson was left
   async function openModule(aid){
     stopTimer();
+    const here=choose('lesson:'+aid);
     let d;
-    try{ d=await api('/api/portal/assignments/'+aid); }catch(e){ App.fail(e); return; }
+    try{ d=await api('/api/portal/assignments/'+aid); }catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page chosen meanwhile: nothing drawn or started (F1 point 2b)
+    drawn('lesson:'+aid);
     const m=d.module;
     const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" allowfullscreen></iframe></div>` : '';
     const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener">↗ Open the official resource (opens in a new tab)</a></p>` : '';
@@ -2065,7 +2416,8 @@ const Emp = (() => {
         <button class="primary" data-n="${NONCE}" data-act="Emp.submitExam" data-args='["${aid}",${d.questions.length}]'>Submit answers</button>
         <div id="examresult"></div>
       </div>`;
-    runDwell(aid, d.module.min_seconds, d.watched_seconds);
+    lessonTitle=m.title;
+    runDwell(aid, d.module.min_seconds, d.watched_seconds, here);
   }
 
   function examHtml(qs){
@@ -2075,7 +2427,8 @@ const Emp = (() => {
     </div>`).join('');
   }
 
-  function runDwell(aid,min,watched){
+  // `here`: the lesson's page - a heartbeat's answer that comes once it was left draws and counts nothing (2b)
+  function runDwell(aid,min,watched,here){
     const bar=document.getElementById('dwellbar'), txt=document.getElementById('dwelltxt');
     const paint=(w)=>{ const pct=Math.min(100,Math.round(w/min*100)); bar.style.width=pct+'%';
       txt.textContent = w>=min ? 'Lesson complete ✓' : `${w}/${min}s`;
@@ -2091,9 +2444,11 @@ const Emp = (() => {
       if(!document.getElementById('dwellbar')){ stopTimer(); return; }
       try{
         const r=await api('/api/portal/assignments/'+aid+'/heartbeat',{method:'POST',body:{seconds}});
+        if(!here()) return;
         misses=0; paint(r.watched_seconds);
         if(r.unlocked) stopTimer();
       }catch(e){
+        if(!here()) return;
         if(++misses>=3){ stopTimer(); App.toast('Lesson timer paused - connection lost. Reopen the lesson to continue.'); }
       }
     };
@@ -2101,12 +2456,28 @@ const Emp = (() => {
     _timer=setInterval(()=>{ if(!document.hidden) beat(3); },3000);
   }
 
+  // a refusal that comes once the lesson was left names the change (F1 point 10b, N648); so does a result that did
+  // not pass (2b)
+  const NOT_SUBMITTED='Not submitted: ', NOT_PASSED='Not passed: ';
   async function submitExam(aid,n){
     const answers=[];
     for(let i=0;i<n;i++){ const sel=document.querySelector(`input[name="q${i}"]:checked`); answers.push(sel?parseInt(sel.value):-1); }
     if(answers.includes(-1)){ App.toast('Please answer every question.'); return; }
+    const here=onPage(), title=lessonTitle;
     let r; try{ r=await api('/api/portal/assignments/'+aid+'/exam',{method:'POST',body:{answers}}); }
-    catch(e){ App.fail(e); return; }
+    catch(e){ App.failNamed(e, here, NOT_SUBMITTED); return; }
+    const next = r.passed ? 'Nice work - the answers are highlighted above.'
+      : r.restudy_required ? 'That was the last attempt for now - please study the lesson again before retrying.'
+      : `${r.attempts_left} attempt${r.attempts_left===1?'':'s'} left before you'll need to study the lesson again.`;
+    const score = `${r.correct}/${r.total} (${Math.round(r.score*100)}%, need ${Math.round(r.pass_threshold*100)}%).`;
+    // the lesson left meanwhile (another page chosen): nothing is marked or drawn there and nothing comes later -
+    // what the answers did is said, naming the lesson when they did not pass (F1 point 2b)
+    if(!here()){
+      changedLeft+=1;                    // a pass completes the module, a miss uses an attempt: the next page reads again
+      if(r.passed) App.toast('Module completed!');
+      else App.toast(NOT_PASSED+title+' - '+score+' '+next, 8000);
+      return;
+    }
     // The answer review only comes back once the module is passed; a failed
     // attempt reports the score and how many tries remain.
     (r.results||[]).forEach((res,i)=>{
@@ -2118,15 +2489,13 @@ const Emp = (() => {
       });
       if(res.explanation){ const p=document.createElement('div'); p.className='small muted'; p.style.marginTop='6px'; p.textContent='i '+res.explanation; block.appendChild(p); }
     });
-    const next = r.passed ? 'Nice work - the answers are highlighted above.'
-      : r.restudy_required ? 'That was the last attempt for now - please study the lesson again before retrying.'
-      : `${r.attempts_left} attempt${r.attempts_left===1?'':'s'} left before you'll need to study the lesson again.`;
     const rd=document.getElementById('examresult');
     rd.innerHTML = `<div class="banner ${r.passed?'ok':'bad'}" style="margin-top:14px">
       ${r.passed?'✓ Passed':'✗ Not passed'} - ${r.correct}/${r.total} (${Math.round(r.score*100)}%, need ${Math.round(r.pass_threshold*100)}%).
       ${next}</div>`;
-    if(r.passed){ App.toast('Module completed!'); setTimeout(()=>dashboard('training'),1400); }
-    else if(r.restudy_required){ setTimeout(()=>openModule(aid),2500); }
+    // later, only while the lesson is still the page shown (2b)
+    if(r.passed){ App.toast('Module completed!'); setTimeout(()=>{ if(here()) dashboard('training'); },1400); }
+    else if(r.restudy_required){ setTimeout(()=>{ if(here()) openModule(aid); },2500); }
   }
 
 
@@ -2145,30 +2514,39 @@ const Emp = (() => {
     </div>`).join('');
   }
 
+  // a refusal that comes once the Policies page was left names the change (F1 point 10b, N648)
+  const NOT_ACKNOWLEDGED='Not acknowledged: ';
   async function ackPolicy(pid){
-    try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); App.toast('Policy acknowledged.'); dashboard('policies'); }
-    catch(e){ App.fail(e); }
+    const here=onPage();
+    // its page left meanwhile: said (true wherever), nothing read or drawn there - the next page chosen reads the
+    // dashboard again (F1 point 2b)
+    try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); App.toast('Policy acknowledged.');
+      if(here()) dashboard('policies'); else changedLeft+=1; }
+    catch(e){ App.failNamed(e, here, NOT_ACKNOWLEDGED); }
   }
 
+  let histAsked=0;                       // History read again: only the newest read is drawn or said
   async function showHistory(){
     render('history');
+    const here=chosen(), asked=++histAsked;      // (chosen in tab)
     const body=document.getElementById('empbody');
     body.innerHTML=`<div class="card muted">Loading...</div>`;
     try{
       const rows=await api('/api/portal/history');
+      if(!here() || asked!==histAsked) return;    // another page chosen meanwhile: nothing drawn (F1 point 2b)
       body.innerHTML = rows.length? `<div class="card"><table><thead><tr><th>Module</th><th>Score</th><th>Result</th><th>When</th></tr></thead><tbody>
         ${rows.map(h=>`<tr><td>${App.esc(h.module)}</td><td>${Math.round(h.score*100)}%</td>
         <td>${h.passed?'<span class="badge Low">Pass</span>':'<span class="badge High">Fail</span>'}</td>
         <td class="small muted">${App.when(h.attempted_at)}</td></tr>`).join('')}
         </tbody></table></div>` : `<div class="card muted">No attempts yet.</div>`;
-    }catch(e){ App.fail(e); }
+    }catch(e){ if(here() && asked===histAsked) App.fail(e); }
   }
 
   // "Try again" on the error card: the tab it was asked for, and the focus on
   // the dashboard's heading once it loads (final review #2)
   async function retry(tab='training'){ if(await dashboard(tab)) App.focusHeading(); }
 
-  return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget,
+  return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget, drop,
            signIn, unfinished, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
            downloadCodes, codesSaved, tab, tsReload, tsOpen, tsCancel, tsRenew, tsStart, tsConfirm, tsSaved,
            secReload, secEnd, secForget, askForget, closeForget, doForget, askWasntMe, closeWasntMe, doWasntMe,
@@ -2187,6 +2565,14 @@ const Adm = (() => {
   // meanwhile: what comes next (the focus too) is not this page's (RF3)
   const mine=()=>{ const run=pageRun; return ()=>run===pageRun; };
   const $id=(i)=>document.getElementById(i);
+  // shownPage: the administrator page shown - home() moves it on (FX132, N642 - the final review's O-1), and so does
+  // a choice of view inside the Employees page: "View", "All employees" (F1 point 2, N651). A page's
+  // answer (its draw into #admbody, its failure card, its toast) is taken only while the page that asked is
+  // still the one shown - onPage() taken where a page's read begins, and where an action is pressed (its page
+  // is read and drawn again only there): an answer for a page left draws, says and focuses nothing. pageRun
+  // (a sign-out), actAsked (another list) and App's epoch stay as they are.
+  let shownPage=0;
+  const onPage=()=>{ const page=shownPage; return ()=>page===shownPage; };
 
   // A real form (Enter submits, labels name their fields, the same checks as
   // the employee screens - found in chat 11).
@@ -2211,23 +2597,40 @@ const Adm = (() => {
     App.focusHeading();
   }
 
+  // Its answer is taken only while the tab is still on this sign-in: a link
+  // page opened meanwhile takes the tab over (Adm.forget moves the counter -
+  // FX131, N641, the employee's run guard): a late yes is signed out quietly
+  // as that administrator (unwanted), a late refusal is not said.
   async function doLogin(){
     App.say('Signing in...');
+    const still=mine();
     try{
       // email, password and the second step (the authenticator's code or a
       // recovery code): which PhishAwareness verifies them is the portal's own
       // server-side setting, never something the browser picks
       const d=await App.api('/api/portal/admin/auth/login',{method:'POST',body:{
         email:$id('ae').value.trim(), password:$id('ap').value, code:$id('ac').value.trim()}});
+      if(!still()){ await unwanted(d); return; }
       App.say('');
       App.bind('admin', {...d.admin, signed_in_until:d.signed_in_until});
       if(await home()!==false){ App.focusHeading(); App.say('Signed in.'); }
     }catch(e){
+      if(!still()) return;
       // Block stopped it (Phase 7b, N190, N406): this sign-in has ended - its password
       // and the code go (the code is used: typed again it is refused); the address stays
       if(e.code==='needs_approval') for(const id of ['ap','ac']){ const f=$id(id); if(f) f.value=''; }
-      App.say(e.message,'alert');
+      App.say(App.stoppedText(e),'alert');           // a recovery code used up: said too (C1)
     }
+  }
+  // A sign-in the tab has left that the server finished after all (its answer came late): signed out at once,
+  // quietly, as THAT administrator - the employee's way (Emp.unwanted, review C1); a newer sign-in of this
+  // browser is never the one signed out (409). Never drawn: when it cannot be signed out, the browser stays
+  // signed in to it, as to an account a link page took the tab from (N629).
+  async function unwanted(d){
+    const value=App.cookie('portal_admin_csrf');          // its session's, as that answer set it (N654 - R2-F2)
+    try{ await App.api('/api/portal/admin/auth/logout',{method:'POST', quiet:true, as:d.admin.id}); }
+    // not signed out (not another account's either - 409): never used silently - said, tried again (N654)
+    catch(e){ if(e.status!==409) App.leftSignedIn('admin', d.admin.id, value); }
   }
 
   const TABS=[['overview','Overview'],['employees','Employees'],['policies','Policies'],
@@ -2241,6 +2644,7 @@ const Adm = (() => {
   // The pages are real buttons, the one shown marked (6c, P9 - they were
   // divs no keyboard could reach).
   function home(tab='overview'){
+    shownPage+=1;                        // another page: what the page before asked for lands nowhere (FX132)
     if(!canConfigure()&&ORG_ADMIN_TABS.includes(tab)) tab='overview';
     App.say('');      // old messages stay behind (as the employee's - re-review A7)
     App.view().innerHTML = `
@@ -2265,9 +2669,11 @@ const Adm = (() => {
   // false: not loaded - said in a card of its own with a heading (the
   // focus goes there, not to the page body; review C3)
   async function overview(){
+    const here=onPage();
     let o; try{ o=await api('/api/portal/admin/overview'); }
     catch(e){
       if(e.handled) return false;        // signed out (or another account): that screen says so
+      if(!here()) return false;          // another page is shown now (FX132): nothing of this one
       $id('admbody').innerHTML = `
         <div class="card">
           <h2>The overview could not be loaded</h2>
@@ -2277,6 +2683,7 @@ const Adm = (() => {
       App.focusHeading(); App.say(e.message,'alert');
       return false;
     }
+    if(!here()) return false;
     const bs=o.by_status||{};
     const body=$id('admbody');
     body.innerHTML = `
@@ -2318,12 +2725,15 @@ const Adm = (() => {
   // overview's heading once it is there (re-review RR-2)
   async function retry(){
     const still=mine();
-    await home('overview');
-    if(still()) App.focusHeading();                   // a failure: that card's heading
+    // false: its own card said why (and took the focus) - or another page was chosen meanwhile, whose own
+    // choice puts the focus (FX132)
+    const shown=await home('overview');
+    if(still() && shown!==false) App.focusHeading();
   }
 
   async function sync(){
     const btn=document.querySelector('[data-act="Adm.sync"]');
+    const here=onPage();
     if(btn) btn.disabled=true;
     App.toast('Syncing with PhishAwareness...');
     try{ const r=await api('/api/portal/admin/sync',{method:'POST'});
@@ -2332,14 +2742,18 @@ const Adm = (() => {
                   r.unreachable?`PhishAwareness could not be asked about ${r.unreachable}`:'']
         .filter(Boolean).join('; ');
       App.toast(`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.'),
-                also?8000:2600); overview();
-    }catch(e){ App.fail(e); }
+                also?8000:2600);
+      if(here()) overview();             // the overview again - where it was pressed only (FX132)
+    }catch(e){ App.failNamed(e, here, NOT_SYNCED); }      // its page left: named (F1 point 10b)
     finally{ if(btn) btn.disabled=false; }
   }
 
 
   async function employees(){
-    let rows; try{ rows=await api('/api/portal/admin/employees'); }catch(e){ App.fail(e); return; }
+    shownPage+=1;                        // a choice of view: the later one wins (F1 point 2, N651)
+    const here=onPage();
+    let rows; try{ rows=await api('/api/portal/admin/employees'); }catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `<div class="card">
       <h2>Employees</h2>
@@ -2358,10 +2772,16 @@ const Adm = (() => {
   }
 
   // true: shown; false: not loaded (said); null: signed out, or another
-  // account - that screen is up (6c review C5: the reset needs to know)
-  async function employeeDetail(id){
+  // account - that screen is up (6c review C5: the reset needs to know) -
+  // or another page is shown now (FX132): nothing of this one. `again`: read
+  // again after a change pressed on it (Assign, a reset) - no choice of view:
+  // it moves no counter, so the change's own answer still finds its page
+  async function employeeDetail(id, again=false){
+    if(!again) shownPage+=1;             // a choice of view ("View"): the later one wins (F1 point 2, N651)
+    const here=onPage();
     let u, mods; try{ [u,mods]=await Promise.all([api('/api/portal/admin/employees/'+id), api('/api/portal/admin/modules')]); }
-    catch(e){ App.fail(e); return e.handled ? null : false; }
+    catch(e){ if(!here()) return null; App.fail(e); return e.handled ? null : false; }
+    if(!here()) return null;
     shownEmp=u;
     const body=$id('admbody');
     body.innerHTML = `
@@ -2454,7 +2874,7 @@ const Adm = (() => {
     if(resetFrom && resetFrom.isConnected) resetFrom.focus();
   }
   async function doReset(){
-    const who=resetting, f=$id('rc'), from=document.activeElement;
+    const who=resetting, f=$id('rc'), from=document.activeElement, here=onPage();
     if(!who || resetBusy) return;
     // Cancel stays pressable: closeReset says to wait (an aria-disabled button's
     // click is swallowed unheard by the page's click listener - re-review RR1)
@@ -2473,7 +2893,11 @@ const Adm = (() => {
       // replay, counted as a wrong one on the admin's own account (S2 / FX4)
       const spent = e.code==='wrong_code' || e.code==='not_resent' || e.status===503 || !e.status;
       if(spent) f.value='';
-      App.refusedAt(f, e, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
+      const text=e.status ? App.refusalText(e) : RESET_NO_ANSWER;
+      // its page left meanwhile (the dialog closed anyway, another page chosen): said in the page shown now,
+      // naming the change - nothing marked or focused there (F1 point 10, N648); its own page: as before
+      if(!here()){ App.say(NOT_RESET+text,'alert'); return; }
+      App.refusedAt(f, e, text, from);
       return;
     }
     if(resetting!==who) return;          // signed out meanwhile (C3)
@@ -2481,10 +2905,13 @@ const Adm = (() => {
     const d=$id('reset-dlg');
     if(d && d.open) d.close();
     resetting=null;
+    // its page left meanwhile (the dialog closed anyway, another page chosen):
+    // nothing of it is read, drawn, said or focused there (FX132)
+    if(!here()) return;
     // the page read again (6c review C5): signed out meanwhile - that screen
     // says so, nothing is said over it; not read - the page says what is now
     // true itself, and the reset button goes (no second reset of the same)
-    const read=await employeeDetail(who.id);
+    const read=await employeeDetail(who.id, true);
     if(read===null) return;
     if(!read){
       who.two_step=false;
@@ -2511,15 +2938,27 @@ const Adm = (() => {
     wasnt_me:"Said a sign-in wasn't them - every sign-in ended and the password stopped working",
     network_code_refused:'A wrong code to go on from a new network',
     sign_in_reviewed:'Marked an entry of the review list reviewed',
+    // Phase 7b's own records (the re-review's O1, FX78): where from, to the end of which day - in happened()
+    sign_in_allowed:'Allowed sign-ins from outside the trusted countries',
+    sign_in_allowance_removed:'Withdrew an allowance to sign in from outside the trusted countries',
   };
   function happened(r){
     const d=(r.detail && typeof r.detail==='object') ? r.detail : {};
     if(r.action==='recovery_code_used'){
-      return (d.at==='replace' ? 'Used a recovery code to begin changing the authenticator app'
-                               : 'Signed in with a recovery code')
+      // spent on a sign-in Block stopped (FX17's record {left, stopped: true}): no sign-in happened (RF1)
+      return (d.stopped===true ? 'A recovery code was used up on a sign-in that was stopped'
+              : d.at==='replace' ? 'Used a recovery code to begin changing the authenticator app'
+              : 'Signed in with a recovery code')
         +(Number.isInteger(d.left) ? ' - '+d.left+' left' : '');
     }
     let text=HAPPENED[r.action]||String(r.action);
+    // an allowance's record: where from and the day it lasts to the end of (the record's own day - FX78)
+    if((r.action==='sign_in_allowed' || r.action==='sign_in_allowance_removed') && typeof d.until==='string'
+       && /^\d{4}-\d{2}-\d{2}$/.test(d.until)){
+      const where=d.scope==='any' ? 'any country'
+        : countryNames((Array.isArray(d.countries) ? d.countries : []).map(countryName));
+      text+=' -'+(where ? ' from '+where : '')+' until the end of '+dayWords(d.until);
+    }
     if(r.action==='reset_two_step' && Number.isInteger(d.sessions_ended)){
       text+=' - '+d.sessions_ended+' sign-in'+(d.sessions_ended===1?'':'s')+' ended';
     }
@@ -2534,10 +2973,30 @@ const Adm = (() => {
     ? r.actor_email : 'the employee';
   // --- where a network was (Phase 7b): App's helpers - the employee's Security page says it too (N410) ------
   const {COUNTRY_NAMES, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf, outsideOf, CREDIT_HTML}=App;
-  // An active allowance in words (N394): until when in the viewer's time - the organisation's day ends then.
+  // The organisation's own days (Phase 7b - FX34's W4 and W6, N469): "Allow until" counts them as the server does
+  // (trusted_countries.today / end_of), by the organisation's time zone the review list says - UTC when it names
+  // none, or one this browser does not know (the server's own rule). The viewer's zone counts for nothing.
+  let rvZone='UTC';
+  function zoneOf(name){
+    if(typeof name!=='string' || !name) return 'UTC';
+    try{ new Intl.DateTimeFormat('en-GB', {timeZone:name}); return name; }catch(e){ return 'UTC'; }
+  }
+  // the organisation's date at the instant `ms`, as a date field holds it ("2026-11-28")
+  function orgDay(ms){
+    const parts=new Intl.DateTimeFormat('en-GB', {timeZone:rvZone, year:'numeric', month:'2-digit', day:'2-digit'})
+      .formatToParts(new Date(ms));
+    const part=(type)=>parts.find((p)=>p.type===type).value;
+    return part('year')+'-'+part('month')+'-'+part('day');
+  }
+  // a day `n` days on, and a day in words ("28 November 2026") - calendar days, whatever the zone
+  const daysOn=(day, n)=>new Date(Date.parse(day+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+  const dayWords=(day)=>new Date(day+'T12:00:00Z').toLocaleDateString('en-GB',
+    {day:'numeric', month:'long', year:'numeric', timeZone:'UTC'});
+  // An active allowance in words (N394): it lasts to the end of a day of the organisation's - that day is named,
+  // as the dialog and the emails name it (W4: the next midnight in the viewer's time read as another day).
   const allowedOf=(a)=>'Allowed from '+(a.scope==='any' ? 'any country'
-    : countryNames((a.countries||[]).map(countryName)))+' until '+App.when(a.until)+' - by '
-    +(a.granted_by || 'an administrator')+'.';
+    : countryNames((a.countries||[]).map(countryName)))+' until the end of '+dayWords(orgDay(Date.parse(a.until)-1))
+    +' - by '+(a.granted_by || 'an administrator')+'.';
 
   // --- what waits for review (Phase 7a, N20 - the console's "To review" list):
   // what the sign-in watch put on the administrators' list about employees'
@@ -2568,9 +3027,20 @@ const Adm = (() => {
   const REVIEW_NONE={open:'Nothing waits for your review.', reviewed:'Nothing was reviewed in the last 90 days.',
                      allowed:'No allowance is active now.'};
   const MARKED='Marked as reviewed. It is on the Reviewed list now.';
+  // a 404 with no words of its own: the page's (FX103 - never MARKED, which did not happen)
+  const REVIEW_GONE='This entry no longer waits for your review.';
   const REVIEW_WAIT='Wait a moment - it is being marked.';
   let rvState='open', rvEntries=[], marking=null, markBusy=false, markFrom=null;
-  const aboutOf=(e)=>(ABOUT[e.kind] || ABOUT_ELSE)+(e.count>1 ? ' ('+e.count+' times)' : '');
+  // W1 (N508): a country entry says how it came - a running session's request, or the lookup service's late answer
+  // after the registry files had let it through; a sign-in's own check keeps ABOUT's words (the emails' words; the
+  // console's alike - agent C2's)
+  const ABOUT_HOW={
+    outside_country:{session:'A signed-in account was used from outside the trusted countries',
+      late:'Let in by the registry files, then placed outside the trusted countries by the lookup service'},
+    blocked_country:{session:'A signed-in account was refused on a network outside the trusted countries',
+      late:'Let in by the registry files, then refused - the lookup service placed it outside the trusted countries'},
+  };
+  const aboutOf=(e)=>(App.howOf(ABOUT_HOW, e) || ABOUT[e.kind] || ABOUT_ELSE)+(e.count>1 ? ' ('+e.count+' times)' : '');
   const fromOf=(e)=>(e.browser || 'Unknown browser')+', '+(e.network ? 'network '+e.network : 'unknown network');
   // An entry's active allowances (Phase 7b, N394), each with Remove - described by its own words.
   const allowancesHtml=(e)=>(e.allowances||[]).length ? `<ul class="allowances" role="list">${e.allowances.map((a)=>
@@ -2657,7 +3127,7 @@ const Adm = (() => {
   // list's heading) and what happened is said. Any other refusal is said in
   // the dialog, the focus goes to it and the note stays.
   async function doReview(){
-    const e=marking, note=$id('review-note').value.trim();
+    const e=marking, note=$id('review-note').value.trim(), here=onPage();
     if(!e || markBusy) return;
     markBusy=true;
     App.say('Marking...');                // the dialog's own status line
@@ -2671,13 +3141,13 @@ const Adm = (() => {
         App.say('');
         const p=$id('review-err'), said=x.status ? x.message : 'The portal did not answer - try again.';
         // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
-        if(!$id('review-dlg').open){ App.say(said,'alert'); return; }
+        if(!$id('review-dlg').open){ App.say(named(here, NOT_MARKED, said),'alert'); return; }
         p.textContent='';
         setTimeout(()=>{ p.textContent=said; },100);
         p.focus();
         return;
       }
-      gone=x.message;
+      gone=goneWords(x, REVIEW_GONE);
     }
     markBusy=false;
     if(marking!==e) return;
@@ -2685,56 +3155,75 @@ const Adm = (() => {
     const d=$id('review-dlg');
     if(d && d.open) d.close();
     marking=null;
-    const was=pageRun;
-    const shown=await activity();
-    if(was!==pageRun) return;            // signed out meanwhile: nothing is said on the next page (FX37)
-    // the lists not drawn: their failure card has said why and has the focus -
-    // nothing is said over it (RF2)
-    if(!shown) return;
-    const h=$id('rv-h'); if(h) h.focus();
-    App.say(gone || MARKED, gone ? 'alert' : 'status');
+    // the lists again and what happened said, as after Allow until and Remove (FX110 - FX48's way): when they
+    // cannot be read, their failure card leads with it and its one alert says both - nothing is said over it
+    // (RF2), and a mark that went through never reads as one that failed
+    await listAgain(gone || MARKED, gone!==null, here);
   }
 
-  // A refusal said in a dialog: emptied, the text a moment later (announced), the focus on it.
+  // A refusal said in a dialog: emptied, the text a moment later (announced), the focus on it - and shown,
+  // whatever a wrong code heard there before left (refusedAt's "not seen twice" - FX43).
   function sayIn(id, text){
     const p=$id(id);
+    p.classList.remove('sr-only');
     p.textContent='';
     setTimeout(()=>{ p.textContent=text; },100);
     p.focus();
   }
   // After a change: the lists again (the entry's buttons with them - the focus goes to the list's
   // heading) and what happened said - not when signed out meanwhile (FX37), nor over the lists'
-  // failure card, which has said why (RF2).
-  async function listAgain(said, alert){
+  // failure card, which has said why (RF2) - and leads with what happened: an allowance, or its
+  // removal, went through all the same (7b review R4, N465). `here`: the page the change was pressed
+  // on - left meanwhile (its dialog closed anyway), or while the lists are read again: nothing is
+  // read, drawn, said or focused (FX132 - activity() drops a read for a page left).
+  async function listAgain(said, alert, here){
+    if(!here()) return;
     const was=pageRun;
-    const shown=await activity();
+    const shown=await activity(said);
     if(was!==pageRun || !shown) return;
     const h=$id('rv-h'); if(h) h.focus();
     App.say(said, alert ? 'alert' : 'status');
   }
+  // What a 404 ("gone meanwhile") says: its own words - or, when it has none (empty, only spaces), the dialog's
+  // own sentence of what is there now (FX103). Never nothing, and never the dialog's success: it did not happen.
+  const goneWords=(x, own)=>x.message.trim() ? x.message : own;
+  // A refusal of a change whose page was left - its dialog closed anyway (FX20), another page chosen before the
+  // answer came: said in the page shown now, naming what was refused, "<what>: <the refusal's own sentence>" (F1
+  // point 10, N648). On its own page it is said as it comes - in the dialog, or in the page when the dialog was
+  // closed anyway. Never dropped.
+  const NOT_MARKED='Not marked as reviewed: ', NOT_ALLOWED='Not allowed: ', NOT_REMOVED='Not removed: ',
+        NOT_RESET='Not reset: ';
+  // ... and the pages' other changes (F1 point 10b): toasted, as before, through App.failNamed - Settings' code
+  // refusals in the alert line
+  const NOT_SYNCED='Not synced: ', NOT_ASSIGNED='Not assigned: ', NOT_PUBLISHED='Not published: ',
+        NOT_RETIRED='Not retired: ', NOT_CREATED='Not created: ', NOT_SAVED='Not saved: ',
+        TICKET_NOT_SENT='Test ticket not sent: ', NOT_TESTED='Connection not tested: ';
+  const named=(here, what, said)=>here() ? said : what+said;
 
   // --- "Allow until" on a sign-in Block stopped (Phase 7b, N191, N212, N213 - the console's N392,
   // N393): the employee may sign in from outside the trusted countries until the end of a day -
   // from the countries that were outside then ("these", preselected: one step), chosen ones (a
   // picker, 1 to 30, the stopped ones ticked already) or all countries - which is Block switched
-  // off for them, so it needs YOUR code (PhishAwareness checks it). The day: 7 on unless changed, at
-  // most 30, by the organisation's own days - the server checks and says so (the field goes by the
-  // viewer's days and has no min / max: the page's own check could only say "Check this field.").
+  // off for them, so it needs YOUR code (PhishAwareness checks it). The day: a week on unless changed,
+  // from today to 30 days on - the organisation's own days (FX34's W6, N469: its time zone, from the
+  // review list): the field offers only those, and a day typed outside them is said at the field in
+  // the server's own words before anything is sent; the server checks again.
   // The entry is marked reviewed with it, with the note. Every refusal is said in the dialog, the
   // focus on it; a wrong code empties the field; gone meanwhile (404): the list again, said there.
   const ALLOW_TITLE='Allow sign-ins from outside the trusted countries?';
-  const ALLOW_DAYS=7, PICK_MAX=30, PICK_SHOWN=12;
+  const ALLOW_DAYS=7, ALLOW_FURTHEST=30, PICK_MAX=30, PICK_SHOWN=12;
+  // a day out of range, in the server's words (routes_admin.BAD_DATE)
+  const BAD_DATE="Pick a date from today to 30 days from now, by your organisation's own days.";
   const CHOOSE_ONE='Choose at least one country.';
   const ALLOWED_SAID='Allowed. While it lasts, the entry is on the Allowed list - with Remove.';
+  // a 404 with no words of its own: the page's (FX103 - never ALLOWED_SAID, which did not happen)
+  const ALLOW_GONE='This entry is no longer there to allow.';
+  // a yes this page cannot read (7b re-review FX98 / FX99, N624 - the console's ALLOW_UNREAD, N621)
+  const ALLOW_UNREAD="The server's answer could not be read, so this page cannot tell whether the allowance was "
+    +'given. Look at the Allowed list to see it.';
   const ALLOW_WAIT='Wait a moment - it is being allowed.';
   const BY_NAME=Object.keys(COUNTRY_NAMES).sort((a,b)=>COUNTRY_NAMES[a].localeCompare(COUNTRY_NAMES[b]));
   let allowing=null, allowBusy=false, allowFrom=null, picked=[], listed=[];
-  // the day `n` days from the viewer's today, as a date field holds it
-  function dayIn(n){
-    const d=new Date();
-    d.setDate(d.getDate()+n);
-    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-  }
   function allowDialog(){
     let d=$id('allow-dlg');
     if(d) return d;
@@ -2752,6 +3241,11 @@ const Adm = (() => {
       else if(t.name==='allow-country') pick(t.value, t.checked);
     });
     d.addEventListener('input',(ev)=>{ if(ev.target.id==='allow-find') findCountries(); });
+    // Enter in the search finds - it never sends the form (7b review A5 / R1, N457): by HTML's implicit
+    // submission it gave "Allow until" at once, with what was ticked so far. An IME's Enter is the IME's.
+    d.addEventListener('keydown',(ev)=>{
+      if(ev.key==='Enter' && ev.target.id==='allow-find' && !ev.isComposing) ev.preventDefault();
+    });
     document.body.appendChild(d);
     return d;
   }
@@ -2764,6 +3258,7 @@ const Adm = (() => {
     picked=outside.map((p)=>p.code).filter((code)=>code!==UNKNOWN_COUNTRY);
     listed=[...picked];
     const these=countryNames(outside.map((p)=>p.name)) || 'the countries it came from';
+    const today=orgDay(Date.now());          // the organisation's (W6, N469)
     const choice=(value, label, on)=>`<label class="check"><input type="radio" name="allow-scope" value="${value}"`
       +`${on ? ' checked' : ''}> ${App.esc(label)}</label>`;
     const d=allowDialog();
@@ -2775,7 +3270,7 @@ const Adm = (() => {
         </fieldset>
         <div id="allow-more"></div>
         <label for="allow-date">Until the end of</label>
-        <input id="allow-date" type="date" required data-missing="Pick the last day it allows." value="${dayIn(ALLOW_DAYS)}" aria-describedby="allow-date-hint allow-date-error">
+        <input id="allow-date" type="date" required min="${today}" max="${daysOn(today, ALLOW_FURTHEST)}" value="${daysOn(today, ALLOW_DAYS)}" data-missing="Pick the last day it allows." data-range="${App.esc(BAD_DATE)}" aria-describedby="allow-date-hint allow-date-error">
         <p class="small field-error" id="allow-date-error"></p>
         <p class="small muted" id="allow-date-hint">At most 30 days from today, by your organisation's own days.</p>
         <label for="allow-note">Note (optional)</label>
@@ -2796,9 +3291,10 @@ const Adm = (() => {
     if(!more) return;
     if(value==='chosen'){
       more.innerHTML = `<fieldset class="field"><legend>The countries to allow (1 to 30)</legend>
-          <ul class="plain-list" id="allow-listed">${listed.map(box).join('')}</ul>
+          <ul class="plain-list" id="allow-listed" role="list">${listed.map(box).join('')}</ul>
           <label for="allow-find">Find a country by name or code</label>
           <input id="allow-find" type="search" maxlength="60" autocomplete="off" aria-describedby="allow-count">
+          <p class="small muted" id="allow-found" aria-live="polite" aria-atomic="true"></p>
           <div id="allow-matches"></div>
           <p class="small muted" id="allow-count" aria-live="polite">${picked.length} chosen - at most ${PICK_MAX}.</p>
         </fieldset>`;
@@ -2822,27 +3318,44 @@ const Adm = (() => {
   };
   function pick(code, on){
     picked = on ? [...picked.filter((c)=>c!==code), code] : picked.filter((c)=>c!==code);
+    const count=picked.length+' chosen - at most '+PICK_MAX+'.';
     if(on && !listed.includes(code)){
       listed.push(code);
       $id('allow-listed').innerHTML=listed.map(box).join('');
-      findCountries();
+      findCountries(false);
       $id('allow-find').focus();
-    } else {
-      for(const b of $id('allow-dlg').querySelectorAll('input[name="allow-country"]')){
-        b.disabled = !b.checked && picked.length>=PICK_MAX;
-      }
+      // the focus has left the ticked box: the count line names what was added (7b review A3, N455)
+      $id('allow-count').textContent=countryName(code)+' added - '+count;
+      return;
     }
-    $id('allow-count').textContent=picked.length+' chosen - at most '+PICK_MAX+'.';
+    for(const b of $id('allow-dlg').querySelectorAll('input[name="allow-country"]')){
+      b.disabled = !b.checked && picked.length>=PICK_MAX;
+    }
+    $id('allow-count').textContent=count;
   }
-  function findCountries(){
-    const f=$id('allow-find'), out=$id('allow-matches');
-    if(!f || !out) return;
+  // What the search found is said in its polite status line (7b review A3, N455): emptied, then said a moment
+  // later - as say(): the same words again are heard again; a newer search cancels a waiting one. `said:
+  // false` - after a tick, whose own words are in the count line: the line is only emptied. The line is
+  // aria-live, not role="status" (FX94 - the console's N571): the dialog keeps ONE status line, #allow-status,
+  // the one App.say() writes while the dialog is open ("Allowing...", the Escape sentence).
+  const NONE_MATCHES='No other country matches that.';
+  let foundLater=null;
+  function findCountries(said=true){
+    const f=$id('allow-find'), out=$id('allow-matches'), line=$id('allow-found');
+    if(!f || !out || !line) return;
+    clearTimeout(foundLater);
+    line.textContent='';
     const typed=f.value.trim().toLowerCase();
     if(!typed){ out.innerHTML=''; return; }
-    const found=BY_NAME.filter((code)=>!listed.includes(code)
-      && (code.toLowerCase()===typed || COUNTRY_NAMES[code].toLowerCase().includes(typed))).slice(0, PICK_SHOWN);
-    out.innerHTML = found.length ? `<ul class="plain-list">${found.map(box).join('')}</ul>`
-      : '<p class="small muted">No other country matches that.</p>';
+    const all=BY_NAME.filter((code)=>!listed.includes(code)
+      && (code.toLowerCase()===typed || COUNTRY_NAMES[code].toLowerCase().includes(typed)));
+    const shown=all.slice(0, PICK_SHOWN);
+    // role="list": an unbulleted list keeps its list role in Safari too (7b review A7, N459 - 7a's A5)
+    out.innerHTML = shown.length ? `<ul class="plain-list" role="list">${shown.map(box).join('')}</ul>` : '';
+    const text = !all.length ? NONE_MATCHES
+      : all.length>PICK_SHOWN ? PICK_SHOWN+' shown - type more of the name to see the others.'
+      : all.length===1 ? '1 country matches.' : all.length+' countries match.';
+    if(said) foundLater=setTimeout(()=>{ line.textContent=text; },100);
   }
   function closeAllow(){
     if(allowBusy){ App.say(ALLOW_WAIT); return; }
@@ -2862,26 +3375,40 @@ const Adm = (() => {
     const note=$id('allow-note').value.trim();
     if(note) body.note=note;
     if(scope==='any') body.code=$id('allow-code').value.trim();
+    const from=document.activeElement, here=onPage();
     allowBusy=true;
     App.say('Allowing...');                // the dialog's own status line
-    let gone=null;
+    let gone=null, answer=null;
     // all countries: a step-up's code - never sent again after the code to go on (N125)
-    try{ await api('/api/portal/admin/activity/review/'+encodeURIComponent(e.id)+'/allow',
-                   {method:'POST', body, oneTimeCode: scope==='any'}); }
+    try{ answer=await api('/api/portal/admin/activity/review/'+encodeURIComponent(e.id)+'/allow',
+                          {method:'POST', body, oneTimeCode: scope==='any'}); }
     catch(x){
       allowBusy=false;
       if(allowing!==e || x.handled) return;   // signed out meanwhile: that screen
       if(x.status!==404){
         App.say('');
         const code=$id('allow-code');
-        if(code && (x.code==='wrong_code' || x.code==='not_resent')) code.value='';     // each code works once
-        const said=App.refusalText(x);
+        // each code works once: emptied after a wrong one - and after a 503, a full day of wider allowances
+        // (`day_full` - RF2), PhishAwareness refusing to be told (`not_told` - FX97, N623) or no answer too:
+        // they may come after PhishAwareness used it, and the same code again would be a replay, counted as a
+        // wrong one on your account (the reset's S2 / FX4 rule; 7b review R2, N463) - the words ask for a new one
+        const spent = x.code==='wrong_code' || x.code==='not_resent' || x.code==='day_full' || x.code==='not_told'
+          || x.status===503 || !x.status;
+        if(code && spent) code.value='';
+        const said = code && !x.status ? RESET_NO_ANSWER : App.refusalText(x);
         // closed anyway meanwhile (FX20): said in the page, not in the closed dialog
-        if(!$id('allow-dlg').open){ App.say(said,'alert'); return; }
+        if(!$id('allow-dlg').open){ App.say(named(here, NOT_ALLOWED, said),'alert'); return; }
+        // a refusal of your code is said at its field, as on the page's other code forms (6c's FX13,
+        // refusedAt; 7b review A8, N460): a wrong one marks it, and the focus goes back into it for the
+        // next code; the code to go on first, a lock, a spent one - in the alert, the field not marked
+        if(code && (spent || x.code==='locked')){
+          App.refusedAt(code, x, said, from);
+          return;
+        }
         sayIn('allow-err', said);
         return;
       }
-      gone=x.message;
+      gone=goneWords(x, ALLOW_GONE);
     }
     allowBusy=false;
     if(allowing!==e) return;
@@ -2889,7 +3416,11 @@ const Adm = (() => {
     const d=$id('allow-dlg');
     if(d && d.open) d.close();
     allowing=null;
-    await listAgain(gone || ALLOWED_SAID, gone!==null);
+    // a 2xx this page cannot read - no JSON (a proxy's own page), or not the answer's shape: the allowance
+    // may have been given (FX98 / FX99, N624). As after a success the dialog goes - one more Allow could give
+    // a second one - and the lists are read again; the page says, as an alert, that it cannot tell
+    const unread = gone===null && !(answer && answer.status==='allowed');
+    await listAgain(unread ? ALLOW_UNREAD : gone || ALLOWED_SAID, unread || gone!==null, here);
   }
 
   // --- Remove an active allowance, asked first (Phase 7b, N191, N214 - the console's N394; as Forget
@@ -2899,6 +3430,8 @@ const Adm = (() => {
   const REMOVE_POINTS=['From the next sign-in or request it lets nothing through: from outside the trusted '
     +'countries, Block stops them again.', 'They are told by email.'];
   const REMOVED_SAID='Removed. From the next sign-in or request it lets nothing through; the person is told.';
+  // a 404 with no words of its own: the page's (FX103 - never REMOVED_SAID, which did not happen)
+  const REMOVE_GONE='This allowance is no longer active.';
   const REMOVE_WAIT='Wait a moment - it is being removed.';
   let removing=null, removeBusy=false, removeFrom=null;
   function removeDialog(){
@@ -2938,7 +3471,7 @@ const Adm = (() => {
     if(removeFrom && removeFrom.isConnected) removeFrom.focus();
   }
   async function doRemove(){
-    const a=removing;
+    const a=removing, here=onPage();
     if(!a || removeBusy) return;
     removeBusy=true;
     App.say('Removing...');
@@ -2950,11 +3483,11 @@ const Adm = (() => {
       if(x.status!==404){
         App.say('');
         const said=x.status ? x.message : 'The portal did not answer - try again.';
-        if(!$id('remove-dlg').open){ App.say(said,'alert'); return; }
+        if(!$id('remove-dlg').open){ App.say(named(here, NOT_REMOVED, said),'alert'); return; }
         sayIn('remove-err', said);
         return;
       }
-      gone=x.message;
+      gone=goneWords(x, REMOVE_GONE);
     }
     removeBusy=false;
     if(removing!==a) return;
@@ -2962,42 +3495,49 @@ const Adm = (() => {
     const d=$id('remove-dlg');
     if(d && d.open) d.close();
     removing=null;
-    await listAgain(gone || REMOVED_SAID, gone!==null);
+    await listAgain(gone || REMOVED_SAID, gone!==null, here);
   }
 
   // The page's two lists. Only the answer to the latest call is shown (FX17,
   // review R3): both review lists may be asked at once, and the one asked
   // for last is the one pressed. true: shown.
   let actAsked=0;
-  async function activity(){
-    const asked=++actAsked;
+  // `lead`: what a change that went through said, for the failure card (listAgain - FX48)
+  async function activity(lead=''){
+    const asked=++actAsked, here=onPage();
     let rows, review;
     try{ [rows, review]=await Promise.all([api('/api/portal/admin/activity'),
                                           api('/api/portal/admin/activity/review?state='+rvState)]); }
     catch(e){
       if(e.handled || asked!==actAsked) return false;   // signed out (or another account): that screen says so
-      return activityFailed(e.message);
+      if(!here()) return false;                         // another page is shown now (FX132): nothing of this one
+      // no answer: the page's own words, not the browser's ("Failed to fetch" - FX86)
+      return activityFailed(e.status ? e.message : 'The portal did not answer.', lead);
     }
-    if(asked!==actAsked) return false;
+    if(asked!==actAsked || !here()) return false;
     // both lists lists, every row drawn - or "could not be loaded" (FX29): an
     // answer of the wrong shape never reads as "nothing to review"
     let html;
     try{
       if(!Array.isArray(rows) || !App.allLists(review, ['entries'])) throw new Error(App.UNREADABLE);
+      rvZone=zoneOf(review.time_zone);       // before an allowance's day is put in words (W4, N469)
       html=activityHtml(rows, review.entries);
-    }catch(e){ return activityFailed(App.UNREADABLE); }
+    }catch(e){ return activityFailed(App.UNREADABLE, lead); }
     rvEntries=review.entries;
     $id('admbody').innerHTML=html;
     return true;
   }
-  function activityFailed(text){
+  // `lead`: a change went through before this read (FX48): the card leads with it, and its one alert says
+  // it first, then the failed read
+  const ACTIVITY_FAILED='The activity could not be loaded';
+  function activityFailed(text, lead=''){
     $id('admbody').innerHTML = `
       <div class="card">
-        <h2>The activity could not be loaded</h2>
-        <p>${App.esc(text)}</p>
+        <h2>${ACTIVITY_FAILED}</h2>
+        ${lead ? `<p>${App.esc(lead)}</p>` : ''}<p>${App.esc(text)}</p>
         <button class="primary" data-n="${NONCE}" data-act="Adm.retryActivity">Try again</button>
       </div>`;
-    App.focusHeading(); App.say(text,'alert');
+    App.focusHeading(); App.say(lead ? lead+' '+ACTIVITY_FAILED+': '+text : text,'alert');
     return false;
   }
   function activityHtml(rows, entries){
@@ -3013,19 +3553,23 @@ const Adm = (() => {
       </div>`;
   }
   // "Try again": the button goes with the card - the focus to the new heading
-  async function retryActivity(){ const still=mine(); await home('activity'); if(still()) App.focusHeading(); }
+  // false: its failure card took the focus to its own heading - or another page was chosen meanwhile (FX132)
+  async function retryActivity(){ const still=mine(); if(await home('activity') && still()) App.focusHeading(); }
 
+  // An action's page is read and drawn again only where it was pressed (FX132): its toast says what was done.
   async function assign(id){
-    const key=$id('asgMod').value;
+    const key=$id('asgMod').value, here=onPage();
     try{ await api('/api/portal/admin/employees/'+id+'/assign',{method:'POST',body:{module_key:key,reason:'manual'}});
-      App.toast('Module assigned.'); employeeDetail(id);
-    }catch(e){ App.fail(e); }
+      App.toast('Module assigned.'); if(here()) employeeDetail(id, true);
+    }catch(e){ App.failNamed(e, here, NOT_ASSIGNED); }
   }
 
 
   async function policies(){
+    const here=onPage();
     let pols, mods; try{ [pols,mods]=await Promise.all([api('/api/portal/admin/policies'),api('/api/portal/admin/modules')]); }
-    catch(e){ App.fail(e); return; }
+    catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page is shown now (FX132)
     const modOpts=mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)}</option>`).join('');
     const body=$id('admbody');
     body.innerHTML = `
@@ -3067,9 +3611,10 @@ const Adm = (() => {
       body_html:$id('pcBody').value, triggers_remediation:$id('pcRem').checked,
       remediation_module_key:$id('pcMod').value||null };
     if(!body.title){ App.toast('Title required.'); return; }
+    const here=onPage();
     try{ const r=await api('/api/portal/admin/policies',{method:'POST',body});
-      App.toast(`Published. Remediation assigned to ${r.assigned_remediation_to||0}.`); policies();
-    }catch(e){ App.fail(e); }
+      App.toast(`Published. Remediation assigned to ${r.assigned_remediation_to||0}.`); if(here()) policies();
+    }catch(e){ App.failNamed(e, here, NOT_PUBLISHED); }
   }
 
   async function uploadPolicy(){
@@ -3080,19 +3625,23 @@ const Adm = (() => {
     fd.append('version',$id('puVer').value.trim()||'1.0');
     fd.append('triggers_remediation',$id('puRem').checked?'true':'false');
     if($id('puMod').value) fd.append('remediation_module_key',$id('puMod').value);
+    const here=onPage();
     try{ const r=await api('/api/portal/admin/policies/upload',{method:'POST',form:fd});
-      App.toast(`Uploaded. Remediation assigned to ${r.assigned_remediation_to||0}.`); policies();
-    }catch(e){ App.fail(e); }
+      App.toast(`Uploaded. Remediation assigned to ${r.assigned_remediation_to||0}.`); if(here()) policies();
+    }catch(e){ App.failNamed(e, here, NOT_PUBLISHED); }
   }
 
   async function deactivatePolicy(id){
-    try{ await api('/api/portal/admin/policies/'+id,{method:'DELETE'}); App.toast('Policy retired.'); policies(); }
-    catch(e){ App.fail(e); }
+    const here=onPage();
+    try{ await api('/api/portal/admin/policies/'+id,{method:'DELETE'}); App.toast('Policy retired.'); if(here()) policies(); }
+    catch(e){ App.failNamed(e, here, NOT_RETIRED); }
   }
 
 
   async function modules(){
-    let mods; try{ mods=await api('/api/portal/admin/modules'); }catch(e){ App.fail(e); return; }
+    const here=onPage();
+    let mods; try{ mods=await api('/api/portal/admin/modules'); }catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     const qExample='[{"text":"Question?","choices":["A","B","C"],"correct_index":1,"explanation":"why"}]';
     body.innerHTML = `
@@ -3136,19 +3685,23 @@ const Adm = (() => {
       resource_url:$id('mRes').value.trim()||null, video_embed_url:$id('mVid').value.trim()||null,
       description:$id('mDesc').value.trim(), lesson_html:$id('mLesson').value, questions };
     if(!body.key||!body.title){ App.toast('Key and title required.'); return; }
-    try{ await api('/api/portal/admin/modules',{method:'POST',body}); App.toast('Module created.'); modules(); }
-    catch(e){ App.fail(e); }
+    const here=onPage();
+    try{ await api('/api/portal/admin/modules',{method:'POST',body}); App.toast('Module created.'); if(here()) modules(); }
+    catch(e){ App.failNamed(e, here, NOT_CREATED); }
   }
 
   async function deactivateModule(id){
-    try{ await api('/api/portal/admin/modules/'+id,{method:'DELETE'}); App.toast('Module retired.'); modules(); }
-    catch(e){ App.fail(e); }
+    const here=onPage();
+    try{ await api('/api/portal/admin/modules/'+id,{method:'DELETE'}); App.toast('Module retired.'); if(here()) modules(); }
+    catch(e){ App.failNamed(e, here, NOT_RETIRED); }
   }
 
 
   async function ticketing(){
+    const here=onPage();
     let cfg, logs; try{ [cfg,logs]=await Promise.all([api('/api/portal/admin/ticket-config'),api('/api/portal/admin/tickets')]); }
-    catch(e){ App.fail(e); return; }
+    catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
@@ -3180,18 +3733,23 @@ const Adm = (() => {
     const body={ enabled:$id('tEnabled').checked, webhook_url:$id('tUrl').value.trim(),
       auth_header_name:$id('tHName').value.trim(), system_label:$id('tLabel').value.trim()||'Jira' };
     const v=$id('tHVal').value; if(v) body.auth_header_value=v;
-    try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); App.toast('Ticketing saved.'); ticketing(); }
-    catch(e){ App.fail(e); }
+    const here=onPage();
+    try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); App.toast('Ticketing saved.'); if(here()) ticketing(); }
+    catch(e){ App.failNamed(e, here, NOT_SAVED); }
   }
   async function testTicket(){
+    const here=onPage();
     try{ const r=await api('/api/portal/admin/ticket-config/test',{method:'POST'});
-      App.toast(r.ok?'Test ticket sent ✓':('Test failed: '+(r.reason||r.response||r.status_code||'error'))); ticketing();
-    }catch(e){ App.fail(e); }
+      App.toast(r.ok?'Test ticket sent ✓':('Test failed: '+(r.reason||r.response||r.status_code||'error')));
+      if(here()) ticketing();
+    }catch(e){ App.failNamed(e, here, TICKET_NOT_SENT); }
   }
 
 
   async function settings(){
-    let s; try{ s=await api('/api/portal/admin/settings'); }catch(e){ App.fail(e); return; }
+    const here=onPage();
+    let s; try{ s=await api('/api/portal/admin/settings'); }catch(e){ if(here()) App.fail(e); return; }
+    if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
@@ -3219,7 +3777,7 @@ const Adm = (() => {
         <button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save policy</button>
       </div>
       <div class="card" id="sic">
-        <h2>Sign-in countries</h2>
+        <h2 id="sic-h" tabindex="-1">Sign-in countries</h2>
         <div id="sic-body"><p class="muted">Loading...</p></div>
       </div>`;
     return signInCountries();
@@ -3230,7 +3788,10 @@ const Adm = (() => {
   const SIC_MODES={
     off:'Off - no sign-in to the portal is checked by country.',
     alert:'Alert - a sign-in from outside the trusted countries goes on; the employee and the administrators are told.',
-    block:'Block - a sign-in from outside the trusted countries is stopped until an administrator allows it.',
+    // who is told, as under Alert: the employee too (sign_in_watch.outside_country - review FX135); and a session
+    // used from outside is stopped too - its requests are refused (N192), as the console's card says (F1 point 4, N647)
+    block:'Block - a sign-in from outside the trusted countries is stopped until an administrator allows it, and so '
+      +'is a session used from outside them; the employee and the administrators are told.',
   };
   const SIC_WHERE='Set in PhishAwareness under Manage, then Settings - the portal follows a change within 5 minutes.';
   const SIC_NEVER='Not read from PhishAwareness yet - until it is, the portal checks no sign-in by country.';
@@ -3244,10 +3805,24 @@ const Adm = (() => {
   function sicAddress(d, second){
     const a=d.your_address || {};
     return ['Your address now, as this portal sees it: '+(a.name || 'not known')+'.',
-      !second ? '' : a.second===null || a.second===undefined ? 'The lookup service has no answer for it yet.'
-        : a.second==='none' ? 'The lookup service names no country for it.'
-        : 'The lookup service places it in '+(a.second_name || a.second)+'.',
+      !second ? '' : sicSecond(d, a),
       a.country==='private' ? SIC_PRIVATE : ''];
+  }
+  // after PhishAwareness's own 404: until when the portal goes on with its copy, and that its check turns Off then
+  // (FX77, Q2) - while the copy still checks something, and only before that time (the next upkeep run drops it)
+  function sicGoneUntil(d){
+    if(!d.gone_since || !d.gone_until || d.mode==='off' || !(Date.parse(d.gone_until)>Date.now())) return '';
+    return 'The portal goes on with the copy it read last until '+App.when(d.gone_until)+' - then its check turns Off.';
+  }
+  // the lookup's line for that address (FX74, RF3 - the console's N588): a remembered answer as it is; with none,
+  // "yet" only where the service will be asked (an address with a country, inside the trusted countries or under
+  // Block - standing.stand's ask); a private network is never asked - said so; any other never asked: no line
+  function sicSecond(d, a){
+    if(a.second==='none') return 'The lookup service names no country for it.';
+    if(a.second!==null && a.second!==undefined) return 'The lookup service places it in '+(a.second_name || a.second)+'.';
+    if(a.country==='private') return 'The lookup service is never asked about a private network.';
+    const inside=(d.countries || []).some((c)=>c && c.code===a.country);
+    return a.country && (inside || d.mode==='block') ? 'The lookup service has no answer for it yet.' : '';
   }
   // whether this portal can ask the lookup service itself (N209, N351) - and, the setting on, whether it does
   function sicLookup(d, on){
@@ -3266,28 +3841,63 @@ const Adm = (() => {
       on && d.time_zone ? 'Time zone: '+d.time_zone+'.' : '',
       d.read_at ? 'Read from PhishAwareness '+App.when(d.read_at)+'.' : SIC_NEVER,
       d.gone_since ? 'PhishAwareness has no such setting (HTTP 404) since '+App.when(d.gone_since)+'.' : '',
+      sicGoneUntil(d),
       SIC_WHERE,
-      ...sicAddress(d, on && d.second_source===true && !!(d.lookup || {}).service),
+      // its lookup line by sicLookup's own rule: on, this install's switch on, ticked, a service (FX75, RF4)
+      ...sicAddress(d, on && !d.install_off && d.second_source===true && !!(d.lookup || {}).service),
       d.install_off ? SIC_INSTALL_OFF : '',
       d.install_switch_unknown ? SIC_INSTALL_UNKNOWN : '',
       sicLookup(d, on && !d.install_off)].filter(Boolean);
   }
   async function signInCountries(){
-    const still=mine();
+    const still=mine(), here=onPage();
     let d;
     try{ d=await api('/api/portal/admin/sign-in-countries'); }
     catch(e){
       const box=$id('sic-body');
-      if(e.handled || !still() || !box) return;           // signed out, or another page now
-      const why=e.status ? e.message : 'The portal did not answer.';
-      box.innerHTML=`<p class="muted">${App.esc('Could not load the sign-in countries: '+why)}</p>`;
+      // signed out, or another page now - also Settings chosen again: its own card reads it (FX132)
+      if(e.handled || !still() || !here() || !box) return;
+      sicFailed(e.status ? e.message : 'The portal did not answer.');
       return;
     }
     const box=$id('sic-body');
-    if(!still() || !box) return;
-    // IPinfo's credit line goes with the lookup service's state (N210 - the console's settings section)
-    box.innerHTML=sicLines(d).map((l)=>`<p>${App.esc(l)}</p>`).join('')+((d.lookup || {}).service ? CREDIT_HTML : '');
+    if(!still() || !here() || !box) return;
+    // an answer of the wrong shape is no setting (FX29's rule; 7b review R3, N464) - nor one that cannot be
+    // drawn: said as a failed read, never as Off
+    let html, missing='';
+    try{
+      if(!sicShaped(d)) throw new Error(App.UNREADABLE);
+      missing=sicNoData(d);
+      // IPinfo's credit line goes with the lookup service's state (N210 - the console's settings section)
+      html=(missing ? `<p class="banner bad">${App.esc(missing)}</p>` : '')
+        +sicLines(d).map((l)=>`<p>${App.esc(l)}</p>`).join('')+((d.lookup || {}).service ? CREDIT_HTML : '');
+    }catch(e){ sicFailed(App.UNREADABLE); return; }
+    box.innerHTML=html;
+    if(missing) App.say(missing,'alert');
   }
+  // No country data on this portal while Alert or Block is saved and its switch is on (FX64, the manager's N506 -
+  // N184): the check is skipped, so the saved setting checks nothing here until data arrives - first in the card, in
+  // the alert style, said as an alert (the console's twin says it of its own server's data)
+  function sicNoData(d){
+    const label={alert:'Alert', block:'Block'}[d.mode];
+    if(!label || d.install_off || d.has_data!==false) return '';
+    return 'This portal has no country data yet, so the saved '+label+' checks nothing on this portal until it has '
+      +"some: sign-ins to the portal go on as with Off. Its operator checks the download of the registries' file.";
+  }
+  // the setting as this card reads it: an object with one of the three modes (its own key - not one every object
+  // has) and a list of countries
+  const sicShaped=(d)=>!!d && typeof d==='object' && Object.prototype.hasOwnProperty.call(SIC_MODES, d.mode)
+    && Array.isArray(d.countries);
+  // A failed read is said as the page's other failed reads (7b review A6, N458): in the alert line - the card
+  // loads after the page has taken the focus -, in the card not muted (it is no fact of the setting), with Try again.
+  function sicFailed(why){
+    const text='Could not load the sign-in countries: '+why;
+    $id('sic-body').innerHTML=`<p>${App.esc(text)}</p>
+      <button type="button" class="ghost" data-n="${NONCE}" data-act="Adm.sicReload">Try again</button>`;
+    App.say(text,'alert');
+  }
+  // "Try again" goes when pressed: the focus to the card's heading first, and what was said of the failure goes
+  function sicReload(){ const h=$id('sic-h'); if(h) h.focus(); App.say(''); return signInCountries(); }
 
   async function saveSettings(){
     const body={ pa_base_url:$id('sUrl').value.trim(), pa_tenant_id:$id('sTid').value.trim(),
@@ -3297,23 +3907,34 @@ const Adm = (() => {
     // typed again after any answer it would be a replay, counted as wrong
     const field=$id('sCode'), code=field.value.trim(), from=document.activeElement; if(code) body.code=code;
     field.value=''; $id('sCode-error').textContent=''; field.removeAttribute('aria-invalid');
-    try{ await api('/api/portal/admin/settings',{method:'PUT', body, oneTimeCode:!!code}); App.toast('Settings saved.'); settings(); }
+    const here=onPage();
+    try{ await api('/api/portal/admin/settings',{method:'PUT', body, oneTimeCode:!!code}); App.toast('Settings saved.');
+      if(here()) settings(); }
     catch(e){
       if(e.handled) return;
       // a refused code is said as on every code form (re-review RR2, FX13): a
       // missing or wrong one at the field, a lock or no answer in the alert
       // line; anything else is not about the code - a notice, as before
-      if(e.code==='code_needed'){ App.fieldProblem(field, e.message, from); return; }
       const aboutCode = code && (e.code==='wrong_code' || e.code==='locked' || e.code==='not_resent'
                                  || e.status===503 || !e.status);
+      // its page left meanwhile: named, in the channel it has - the alert line for the code, a notice for the
+      // rest - nothing marked or focused there (F1 point 10b, N648)
+      if(!here()){
+        if(e.code==='code_needed') App.say(NOT_SAVED+e.message,'alert');
+        else if(aboutCode) App.say(NOT_SAVED+(e.status ? App.refusalText(e) : RESET_NO_ANSWER),'alert');
+        else App.failNamed(e, here, NOT_SAVED);
+        return;
+      }
+      if(e.code==='code_needed'){ App.fieldProblem(field, e.message, from); return; }
       if(!aboutCode){ App.fail(e); return; }
       App.refusedAt(field, e, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
     }
   }
   async function testSettings(){
+    const here=onPage();
     try{ const r=await api('/api/portal/admin/settings/test',{method:'POST'});
       App.toast(r.ok?`Connected ✓ (${r.employees} employees)`:('Failed: '+(r.error||'error')));
-    }catch(e){ App.fail(e); }
+    }catch(e){ App.failNamed(e, here, NOT_TESTED); }
   }
 
   return { authScreen, doLogin, home, tab, overview, retry, sync, employees, employeeDetail,
@@ -3322,7 +3943,7 @@ const Adm = (() => {
            askAllow, closeAllow, doAllow, askRemove, closeRemove, doRemove,
            assign, policies, createPolicy, uploadPolicy, deactivatePolicy,
            modules, createModule, deactivateModule, ticketing, saveTicketConfig,
-           testTicket, settings, saveSettings, testSettings };
+           testTicket, settings, sicReload, saveSettings, testSettings };
 })();
 
 document.addEventListener('DOMContentLoaded', App.boot);

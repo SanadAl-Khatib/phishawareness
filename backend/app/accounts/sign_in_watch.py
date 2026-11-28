@@ -53,7 +53,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts import devices, sessions, trusted_countries
 from app.countries import country_of, name_of
-from app.countries.lookup import NO_COUNTRY
+from app.countries.lookup import CREDIT, NO_COUNTRY
 from app.countries.standing import Standing
 from app.db import base
 from app.db import models as m
@@ -95,7 +95,7 @@ BLOCKED_ADMIN = "A sign-in was stopped: it came from outside the countries its o
 BLOCKED_IF_YOU = ("If this was you, an administrator of your organisation must allow sign-ins from there "
                   "first - your administrators have been told. Sign in again once they have allowed it.")
 BLOCKED_ADMIN_FACT = ("What to do", "if the owner really is there, you can allow it: in the console, open "
-                      "To review - the choice is on this sign-in's entry")
+                      "To review - the choice is on this sign-in's entry.")
 NEW_DEVICE_FACT = ("New device", "yes - this browser had not signed in to your account before")
 # a RUNNING session's (Phase 7b step 5, N304): the words of a session, not of a sign-in
 RUNNING_OUTSIDE = "Your signed-in account was used from outside the countries your organisation trusts"
@@ -388,7 +388,7 @@ def past_the_cap(db: Session, user_id: str, session_id: str) -> bool:
 
 def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | None, family: str | None,
                     network: str | None, outside: Outside, fold: _Fold | None = None,
-                    running: bool = False) -> list[mailer.Mail]:
+                    running: bool = False, late: bool = False) -> list[mailer.Mail]:
     """THE writer of a sign-in's - or a running session's - use of a network
     outside the trusted countries (N189, N190, N207): at most one event per
     session and network, whoever writes it first (the person's lock, taken
@@ -402,7 +402,8 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
     own as before. `running`: it is about a session that is signed in (a
     request of it, or the lookup's late answer under Block - N304): the
     session's words, `"running": true` in the detail, and no `unfinished`
-    event is touched."""
+    event is touched. `late`: the lookup service's late answer writes it -
+    `"late": true` in the detail, so the lists can say so (W1, N508)."""
     sessions.lock_person(db, user.id)
     folded = [] if fold is None else [_notice(fold.row, user.email, fold.headline, fold.facts)]
     where, kind = outside.standing, outside.kind
@@ -423,6 +424,8 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
         detail["second"] = where.second
     if running:
         detail["running"] = True
+    if late:
+        detail["late"] = True
     if outside.let_in:
         detail["allowed"] = True
         _event(db, user.id, app, kind, session_id=session_id, family=family, network=network, now=now,
@@ -437,7 +440,7 @@ def outside_country(db: Session, user, *, app: m.SessionApp, session_id: str | N
     row = _event(db, user.id, app, kind, session_id=session_id, family=family, network=network, now=now,
                  detail=detail, mailed=mail, listed=True)
     facts = [("Signing in to" if stopped and not running else "Signed in to", _APP_WORDS[app]),
-             ("From", from_words(where.files, where.second)),
+             *from_facts(where.files, where.second),
              ("Trusted countries", trusted_words(tuple(outside.trusted))),
              ("Browser", family or "unknown"), ("Network", network or "unknown")]
     headline, admin_headline = _OUTSIDE_WORDS[(running, stopped)]
@@ -508,12 +511,36 @@ def where_from(row: m.SignInEvent) -> dict | None:
     return None if files is None else {"files": _place(files), "lookup": None, "outside": []}
 
 
+def how(row: m.SignInEvent) -> str | None:
+    """How an entry of the outside kinds came about, for the lists' words
+    (W1, N508): "late" - the lookup service's answer, after the files let
+    the sign-in or the request through; "session" - a running session's
+    request; "sign_in" - a sign-in's own check. None for any other kind."""
+    if row.kind not in COUNTRY_KINDS:
+        return None
+    detail = row.detail or {}
+    return "late" if detail.get("late") else "session" if detail.get("running") else "sign_in"
+
+
+def _second_said(files: str, second: str | None) -> bool:
+    """Is the lookup service's answer said besides the files' (N205): it gave one, and it differs."""
+    return second is not None and second != NO_COUNTRY and second != files
+
+
 def from_words(files: str, second: str | None) -> str:
     """Where a network is, in words: both answers when they differ (N205) -
     a sign-in's here, an employee's as the portal reports it (N12, N341)."""
-    if second is None or second == NO_COUNTRY or second == files:
+    if not _second_said(files, second):
         return name_of(files)
     return f"registered in {name_of(files)}; the lookup service places it in {name_of(second)}"
+
+
+def from_facts(files: str, second: str | None) -> list[tuple[str, str]]:
+    """An email's "From" - and, when it names the lookup service's answer,
+    IPinfo's credit on the line after it (FX35): its data is under CC BY-SA
+    4.0; the screens link the credit, an email carries no link - plain text."""
+    credit = [("Credit", CREDIT)] if _second_said(files, second) else []
+    return [("From", from_words(files, second)), *credit]
 
 
 TRUSTED_WORDS_MAX = 190      # an email's fact holds 200 characters (templates._lines)
@@ -672,17 +699,19 @@ def still_news(db: Session, row: m.SignInEvent) -> bool:
     """Is a delayed event that came due still worth telling? Not when the
     code was typed on that network after all (N19), nor when the sign-in was
     completed, told at once already (tries used up), or ended by the owner -
-    nor when a completed sign-in of that app followed: it was the owner."""
+    nor when a completed sign-in of that app followed: it was the owner. The
+    session is read only when the event has one (FX58: by a NULL id
+    SQLAlchemy warns, and may raise in a later release)."""
     s, n = m.AuthSession, m.SessionNetwork
     if row.kind == K.network_paused:
         confirmed = db.execute(select(n.id).where(n.session_id == row.session_id,
                                                   n.ip_prefix == row.ip_prefix,
                                                   n.confirmed_at.is_not(None))).first()
-        session = db.get(s, row.session_id)
+        session = db.get(s, row.session_id) if row.session_id is not None else None
         return confirmed is None and not (session is not None and session.revoked_reason in
                                           (sessions.NETWORK_CODE_FAILED, sessions.REPORTED))
     if row.kind == K.unfinished:
-        sign_in = db.get(s, row.session_id)
+        sign_in = db.get(s, row.session_id) if row.session_id is not None else None
         if sign_in is None or sign_in.revoked_reason in _TOLD_OR_DONE:
             return False
     later = db.execute(_completed(row.user_id, "").where(s.app == row.app, s.created_at > row.created_at)

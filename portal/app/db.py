@@ -20,6 +20,13 @@ def _sqlite_foreign_keys(dbapi_conn, _record):
     if isinstance(dbapi_conn, sqlite3.Connection):
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA foreign_keys=ON")
+        # secure_delete: a delete overwrites the row where it lies - its cell,
+        # its index entries, the pages it frees - with zeros, whatever SQLite's
+        # build (the one Python bundles on Windows leaves them). Not an earlier
+        # copy that a page rebuild left in a page's unused space (SECURITY.md
+        # section 5 says what still stands). A connection's setting, not the
+        # file's: every connection sets it (B1, N650)
+        cur.execute("PRAGMA secure_delete=ON")
         cur.close()
 
 
@@ -250,6 +257,9 @@ def _patch_schema() -> None:
         # are in the next summary)
         if ecols and "summarised_at" not in ecols:
             conn.exec_driver_sql("ALTER TABLE portal_sign_in_events ADD COLUMN summarised_at DATETIME")
+        # Phase 7b (FX88, N622): ... and by which summary run - a table made before it has none
+        if ecols and "summary_run" not in ecols:
+            conn.exec_driver_sql("ALTER TABLE portal_sign_in_events ADD COLUMN summary_run VARCHAR(36)")
 
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(settings)")}
         if "pa_service_token" not in cols:

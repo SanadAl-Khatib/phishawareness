@@ -274,7 +274,7 @@ def test_the_admins_own_network_is_asked_about_here_once(fake_pa, table, service
     browser = _signed_in(fake_pa)
     c._set("block", second=True)
     asked = []
-    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None:
+    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None, counted=False:
                         asked.append((network, then, account)))
     for _ in range(3):
         assert browser.get(OVERVIEW).status_code == 200                           # nothing waits
@@ -295,7 +295,8 @@ def test_the_portal_tells_phishawareness_with_the_sessions_own_token(monkeypatch
 
     def post(url, **kw):
         sent.append((url, kw["json"], kw["headers"]))
-        return httpx.Response(sent[0] and len(sent) == 1 and 200 or 401, json={"code": "idle"},
+        return httpx.Response(sent[0] and len(sent) == 1 and 200 or 401,     # a 200 is its own answer (FX114)
+                              json={"status": "ok"} if len(sent) == 1 else {"code": "idle"},
                               request=httpx.Request("POST", url))
     monkeypatch.setattr(httpx, "post", post)
     pa.portal_outside("https://pa.test/", "pas_token", True, network=US_NET, browser="Firefox on Windows",

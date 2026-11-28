@@ -7,7 +7,9 @@ import React, { useEffect, useRef } from "react";
 // 2.4.3, review FX8).
 // `heading`: a ref the screen keeps to the heading, to send the focus there
 // itself - before a control that has it removes itself (review FX4).
-export default function AuthCard({ title, sub, children, heading: given }) {
+// `describedBy`: the id of what the screen has to tell first (the password
+// form's notice) - said with the heading, where the focus goes (BD50-1, N904).
+export default function AuthCard({ title, sub, children, heading: given, describedBy }) {
   const own = useRef(null);
   const heading = given || own;
   useEffect(() => { heading.current?.focus(); }, [title, heading]);
@@ -22,7 +24,7 @@ export default function AuthCard({ title, sub, children, heading: given }) {
               <div className="subtitle">Risk scoring &amp; analytics</div>
             </div>
           </div>
-          <h1 className="login-title" ref={heading} tabIndex={-1}>{title}</h1>
+          <h1 className="login-title" ref={heading} tabIndex={-1} aria-describedby={describedBy}>{title}</h1>
           {sub && <div className="login-sub">{sub}</div>}
           {children}
         </div>

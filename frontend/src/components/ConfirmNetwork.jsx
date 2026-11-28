@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
 import { confirmNetwork } from "../api.js";
-import { focusIsStill } from "../hooks.js";
-import { refusalText } from "../twoStep.js";
+import { focusIsStill, useSaid } from "../hooks.js";
+import { isCompleteCode, refusalText } from "../twoStep.js";
 import Dialog from "./Dialog.jsx";
 
 // The code to go on (Phase 7a, N19): this sign-in is being used from a
@@ -9,13 +9,22 @@ import Dialog from "./Dialog.jsx";
 // paused()) until the owner's code for that network comes. Right: what was
 // held goes on and this dialog closes (`onConfirmed`). A wrong code or a lock
 // is said in the server's words; the 5th wrong code from the network ends the
-// sign-in (api.js signs the console out, saying why). There is nothing to
+// sign-in (api.js signs the console out, saying why). Only a complete code is
+// sent (the user's Gate 2 answer A1; N644): the server counts a code it cannot
+// read as a wrong one, so anything else typed is not sent - the entry stays,
+// the field is marked and has the focus, and its line says INCOMPLETE (said
+// again at each such send: its region is emptied first - useSaid); the mark
+// and the line go at the next send. There is nothing to
 // cancel to - every request waits for the code - so Escape does nothing here;
 // `onSignOut` is the other way out (and a recovery code works at the next
 // sign-in). `sentence`: the server's.
+export const INCOMPLETE = "Type the 6 digits your authenticator app shows now.";
+
 export default function ConfirmNetwork({ sentence, onConfirmed, onSignOut }) {
   const [code, setCode] = useState("");
   const [err, setErr] = useState("");
+  const [incomplete, setIncomplete] = useState(false);   // the last send was no complete code: the field is marked
+  const [line, sayLine] = useSaid();
   const [busy, setBusy] = useState(false);
   const field = useRef(null);
 
@@ -24,6 +33,14 @@ export default function ConfirmNetwork({ sentence, onConfirmed, onSignOut }) {
     if (busy || !code.trim()) return;
     const from = document.activeElement;
     setErr("");
+    setIncomplete(false);
+    if (!isCompleteCode(code)) {           // nothing is sent: no try is counted
+      setIncomplete(true);
+      sayLine(INCOMPLETE);
+      field.current?.focus();
+      return;
+    }
+    sayLine("");
     setBusy(true);
     try {
       await confirmNetwork(code);
@@ -59,6 +76,7 @@ export default function ConfirmNetwork({ sentence, onConfirmed, onSignOut }) {
             autoComplete="one-time-code"
             value={code}
             onChange={(e) => setCode(e.target.value)}
+            aria-invalid={incomplete || undefined}
             aria-describedby="confirm-network-hint confirm-network-err"
           />
           <div id="confirm-network-hint" className="field-hint">
@@ -67,7 +85,9 @@ export default function ConfirmNetwork({ sentence, onConfirmed, onSignOut }) {
           </div>
         </div>
         {/* a live region present from the start: a refusal that appears in it is announced */}
-        <div role="alert" id="confirm-network-err" className={err ? "banner banner-error flush" : undefined}>{err}</div>
+        <div role="alert" id="confirm-network-err" className={err || line ? "banner banner-error flush" : undefined}>
+          {err || line}
+        </div>
         <div className="form-actions">
           <button className="btn btn-primary" disabled={!code.trim()} aria-disabled={busy || undefined}>
             {busy ? "Checking..." : "Go on"}

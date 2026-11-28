@@ -119,6 +119,7 @@ def test_an_empty_or_oversized_password_never_opens_an_account_whose_password_is
         assert (r.status_code, r.json()) == (401, REFUSED)
 
 
+@pytest.mark.usefixtures("own_outbox")               # its confirmation email: the test's own outbox (FX115)
 def test_an_account_made_before_5c_is_matched_as_its_creator_typed_it(client, fake_pa):
     """Its password was never put in the normal form (NFKC): a full-width
     spelling is its own password - the plain one is not."""

@@ -313,6 +313,8 @@ class _Countries(NamedTuple):
     trust_until: datetime | None = None             # inside: its device is trusted until then (N188)
     refusal: StepRefused | None = None              # Block: refused - the sign-in has ended
     late: str | None = None                         # on by the files alone: ask about this network after
+    allowed_late: str | None = None                 # let in from outside by an allowance, by the files alone:
+                                                    # ask after too, with no callback (FX126)
 
 
 def _countries(db: Session, request: Request, user: m.PortalUser, row: m.PortalSession) -> _Countries:
@@ -327,8 +329,10 @@ def _countries(db: Session, request: Request, user: m.PortalUser, row: m.PortalS
     the Security page; Block without - REFUSED: the unfinished sign-in ends
     (outside_country), the code stays used, the employee and the
     administrators are told. With the lookup ticked, its remembered answer is
-    the second source (trusted_countries.where_now). Under the person's lock,
-    in the caller's transaction."""
+    the second source (trusted_countries.where_now); let in from outside by
+    an allowance with no answer yet: `allowed_late` - the caller asks after,
+    and the answer judges the session's next request (FX126, N637). Under the
+    person's lock, in the caller's transaction."""
     network = sessions.ip_prefix(client_ip(request))
     setting, where = trusted_countries.where_now(db, network)
     if not setting.on or where.where == standing.SKIPPED:
@@ -341,7 +345,9 @@ def _countries(db: Session, request: Request, user: m.PortalUser, row: m.PortalS
     if setting.mode == "alert":
         return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode))
     if trusted_countries.covered(db, user.id, where.outside, now):
-        return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode, allowed=True))
+        after = network if setting.second_source and where.second is None else None   # ticked: a service
+        return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode, allowed=True),
+                          allowed_late=after)
     sessions.revoke(db, row.id, sessions.OUTSIDE_COUNTRY, now=now)
     notices = sign_in_watch.outside_country(
         db, user, session_id=row.id, family=sessions.ua_family(request.headers.get("user-agent")),
@@ -374,10 +380,12 @@ def _ask_early(db: Session, user: m.PortalUser, network: str | None) -> None:
     """The password was right and the unfinished sign-in is committed: the
     question goes out in the background, for Alert and for Block - its answer
     is normally there before the code is typed (N207). Counted on the
-    employee (S4). Nothing in the password step's answer changes."""
+    employee (S4). Nothing in the password step's answer changes. A refusal
+    here is not counted as not asked: a sign-in counts once, by its late ask
+    (_ask_late - FX121)."""
     ask, _ = _to_ask(db, network)
     if ask:
-        lookup.ask(network, account=user.id)
+        lookup.ask(network, account=user.id, counted=True)
 
 
 def _wait_for_the_lookup(db: Session, user: m.PortalUser, network: str | None) -> None:
@@ -387,12 +395,13 @@ def _wait_for_the_lookup(db: Session, user: m.PortalUser, network: str | None) -
     No answer in time: the files decide; the question goes on. Nor is a
     database connection held while it waits (give_back - the database
     review's D3, N444): the caller reads again, under the lock, what it
-    decides on."""
+    decides on. A refusal here is not counted as not asked: the sign-in's
+    late ask counts it (FX121)."""
     ask, setting = _to_ask(db, network)
     if ask and setting.mode == "block" and lookup.remembered(network, db=db) is None:
         account = user.id
         give_back(db)
-        lookup.wait(network, LOOKUP_WAIT_S, account=account)
+        lookup.wait(network, LOOKUP_WAIT_S, account=account, counted=True)
 
 
 def _wait_at_the_second_step(db: Session, request: Request, stage: str) -> None:
@@ -411,14 +420,24 @@ def _wait_at_the_second_step(db: Session, request: Request, stage: str) -> None:
 def _ask_late(countries: _Countries, user: m.PortalUser, session: m.PortalSession,
               device: str | None) -> None:
     """A sign-in went on by the files alone (N207): its question goes on
-    with a callback - security.late_answer - once the sign-in is committed."""
+    with a callback - security.late_answer - once the sign-in is committed.
+    Refused, it is the sign-in's one count as not asked (FX121). One from
+    outside that an allowance let in (`allowed_late`) asks too, with no
+    callback - it joins the question in flight or starts one: its answer is
+    remembered and judges the session's next request
+    (security.require_inside_country), nothing is written at the answer
+    itself; no answer, it counts once as every late ask does (FX126, N637)."""
+    if countries.allowed_late is not None:
+        lookup.ask(countries.allowed_late, account=user.id)
     if countries.late is None:
         return
-    if not lookup.ask(countries.late, partial(
+    asked = lookup.ask(countries.late, partial(
             security.late_answer, user_id=user.id, session_id=session.id, judged=countries.late,
             network=session.ip_prefix, family=session.ua_family, device=device, trusted=countries.trust_until,
-            sign_in=True), account=user.id):
-        security.refused_unsent(session.id, countries.late, lookup._now())   # its running session asks: FX16
+            sign_in=True), account=user.id)
+    if not asked:                          # its text says why (FX76)
+        security.refused_unsent(session.id, countries.late, lookup._now(), why=asked, device=device,
+                                trusted=countries.trust_until, sign_in=True)   # its session asks: FX16, FX82
 
 
 def _recovery_code_spent(db: Session, request: Request, user: m.PortalUser, row: m.PortalSession):
@@ -484,6 +503,7 @@ def login_code(body: CodeIn, request: Request, response: Response,
             if countries.refusal is not None:        # Block: the code stays used (N190)
                 refusal = countries.refusal
                 if how == mfa.BY_RECOVERY_CODE:      # ... and a recovery code is told as spent (N284)
+                    refusal.more["recovery_used"] = True         # on the page too (C1, N645)
                     refusal.notices += (_recovery_code_spent(db, request, user, row),)
             else:
                 token, session = _promote(db, request, row)

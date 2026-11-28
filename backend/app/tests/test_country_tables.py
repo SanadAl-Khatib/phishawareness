@@ -37,7 +37,8 @@ def test_the_migration_makes_the_tables_and_the_column(person):
     assert {"sign_in_countries", "sign_in_allowances", "network_countries"} <= set(insp.get_table_names())
     assert "trusted_until" in {c["name"] for c in insp.get_columns("devices")}
     assert {c["name"] for c in insp.get_columns("sign_in_countries")} == {
-        "tenant_id", "mode", "countries", "time_zone", "second_source", "updated_at", "updated_by"}
+        "tenant_id", "mode", "countries", "time_zone", "second_source", "updated_at", "updated_by",
+        "portal_read_at"}                                   # the portal's last read (FX18, b6c7d8e9f0a1)
     assert {c["name"] for c in insp.get_columns("sign_in_allowances")} == {
         "id", "user_id", "scope", "countries", "until", "granted_by", "created_at", "removed_at",
         "removed_by", "event_id"}

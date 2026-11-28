@@ -67,6 +67,7 @@ from app.security import (
     verify_csrf,
 )
 from app.timeutil import as_utc
+from app.upkeep import SETTING_GONE_AFTER
 
 router = APIRouter(prefix="/api/portal/admin", tags=["admin"])
 log = logging.getLogger(__name__)
@@ -185,8 +186,10 @@ def admin_login(body: AdminLoginIn, request: Request, response: Response,
         raise HTTPException(403, _REFUSED[refused.why]) from None
     except pa.PANeedsApproval as stopped:
         # Block (Phase 7b, N405): all three were right - said as PhishAwareness said it (no
-        # country in it, N324), never as a wrong one; it started no session there to end
-        raise StepRefused(403, stopped.detail or NEEDS_APPROVAL, "needs_approval") from None
+        # country in it, N324), never as a wrong one; it started no session there to end. A
+        # recovery code it used up is said too - the key only then (C1, N645)
+        raise StepRefused(403, stopped.detail or NEEDS_APPROVAL, "needs_approval",
+                          **({"recovery_used": True} if stopped.recovery_used else {})) from None
     except pa.PAError:
         raise HTTPException(401, REFUSED) from None
     backend_token = info["session_token"]
@@ -612,7 +615,10 @@ def activity_review(state: Literal["open", "reviewed", "allowed"] = "open", admi
     kinds (PhishAwareness tells the administrators of those at once).
     `state=allowed` (Phase 7b, N214): the entries an allowance is active on,
     reviewed or not, whatever their age - Remove stays in reach. Each entry
-    carries its active allowances and where its network was (`country`)."""
+    carries its active allowances and where its network was (`country`).
+    `time_zone`: the organisation's, as this portal holds it (None: it names
+    none - UTC, as `trusted_countries` counts then) - the page counts "Allow
+    until"'s days by it, as `activity_allow` does (FX34's W4 and W6, N469)."""
     e, u, a = m.PortalSignInEvent, m.PortalUser, m.PortalSignInAllowance
     now = sessions._now()
     # `allowed`: by the active allowances (a few rows), not by the 90 days
@@ -627,8 +633,9 @@ def activity_review(state: Literal["open", "reviewed", "allowed"] = "open", admi
         {"id": row.id, "account": email, "kind": row.kind, "high": row.kind in sign_in_watch.HIGH_RISK,
          "browser": row.ua_family, "network": row.ip_prefix, "at": _at(row.created_at), "count": row.count,
          "reviewed_at": _at(row.reviewed_at), "reviewed_by": row.reviewed_by, "note": row.review_note,
-         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, [])}
-        for row, email in rows]}
+         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, []),
+         "how": sign_in_watch.how(row)}                                    # W1 (N508)
+        for row, email in rows], "time_zone": trusted_countries.stored(db).time_zone}
 
 
 @router.post("/activity/review/{entry_id}/reviewed")
@@ -659,11 +666,18 @@ def activity_reviewed(entry_id: str, body: ReviewIn, admin=Depends(current_org_a
 
 # --- "Allow until" on a blocked entry, and Remove (Phase 7b, N191, N212-N214; N372 onward) ----------
 ALLOW_DAYS = 30                               # the furthest date, from the organisation's today
+TOLD_EVERY = timedelta(hours=1)               # PhishAwareness's WIDER_EVERY: a repeat within is `throttled`
+TOLD_MARGIN = timedelta(minutes=5)            # ... counted there from its own record, made later (N631)
 AT_ANY = "allow_any"                          # PhishAwareness's step-up for "all countries" (N343)
 OWN_ENTRY = "Nobody approves their own sign-in - another administrator must."
 BAD_DATE = "Pick a date from today to 30 days from now, by your organisation's own days."
 ALLOWED = "You may sign in from outside the countries your organisation trusts"
 WITHDRAWN = "Your permission to sign in from outside the countries your organisation trusts was withdrawn"
+# an administrator's act, not the employee's own (FX34, W3): no "If this was you" - the backend's words
+ALLOWED_CLOSING = ("An administrator gave you this permission: there is nothing to do. If you did not ask "
+                   "for it, tell an administrator of your organisation - they can remove it.")
+WITHDRAWN_CLOSING = ("An administrator withdrew it: there is nothing to do. If you still need to sign in "
+                     "from there, ask an administrator of your organisation.")
 NO_ALLOWANCE = "No such allowance is active."
 # wider than the entry: PhishAwareness tells the other administrators FIRST (N374) - not told, nothing is
 # kept; with "all countries" PhishAwareness may have used the code already (the reset's rule, FX4)
@@ -671,9 +685,32 @@ ALLOW_UNAVAILABLE = ("PhishAwareness did not answer, so nothing was allowed - it
                      "administrators of a wider choice. Try again in a moment.")
 ALLOW_UNAVAILABLE_CODE = ("PhishAwareness did not answer, so nothing was allowed. Try again in a moment with "
                           "a new code - the one you typed may have been used.")
+# ... it answered, and said why it could not tell them (FX34): none could be emailed (its 503 `not_sent`), or
+# it refused (its 403, 404 or 422). With "All countries" its step-up came first: the code has been used.
+ALLOW_NOT_SENT = ("PhishAwareness could not email your other administrators just now, so nothing was "
+                  "allowed - they must hear of a wider choice. Try again later.")
+ALLOW_NOT_SENT_CODE = ("PhishAwareness could not email your other administrators just now, so nothing was "
+                       "allowed. Try again later with a new code - the one you typed has been used.")
+ALLOW_REFUSED = ("PhishAwareness refused to tell your other administrators of this wider choice, so nothing "
+                 "was allowed. Check the PhishAwareness connection under Settings, then sign in again. You "
+                 "can still allow \"These countries only\".")
+ALLOW_REFUSED_CODE = ("PhishAwareness refused to tell your other administrators of this wider choice, so "
+                      "nothing was allowed - the code you typed has been used. Check the PhishAwareness "
+                      "connection under Settings, then sign in again. You can still allow \"These countries "
+                      "only\".")
 ALLOW_DAY_FULL = ("Nothing was allowed: in the last 24 hours your other administrators were told of as many "
                   "wider allowances as PhishAwareness tells in a day. You can still allow \"These countries "
                   "only\", or try again later.")
+# ... with "all countries": PhishAwareness checked - and used - the code before (FX46 with RF2); the refusal's
+# code lets the page tell it from the rate limiter's 429, which says no code either
+ALLOW_DAY_FULL_CODE = ("Nothing was allowed: in the last 24 hours your other administrators were told of as "
+                       "many wider allowances as PhishAwareness tells in a day. You can still allow \"These "
+                       "countries only\", or try again later with a new code - the one you typed has been "
+                       "used.")
+DAY_FULL = "day_full"
+# PhishAwareness refused to be told (ALLOW_REFUSED*): the refusal's code - with "all countries" it comes after
+# the code was used, and the page empties the field for it as for DAY_FULL (FX97 - re-review RF2-9, N623)
+NOT_TOLD = "not_told"
 ALLOW_BUSY = "The server is busy, so nothing was allowed. Try again in a moment."
 ALLOW_BUSY_CODE = ("The server is busy, so nothing was allowed. Try again in a moment with a new code - the "
                    "one you typed has been used.")
@@ -715,22 +752,44 @@ def _day(day: date) -> str:
     return f"{day.day} {day.strftime('%B %Y')}"
 
 
+def _taken_away(db: Session, user_id: str, giver: str, codes, until: datetime, now: datetime) -> bool:
+    """Is this widening told as given AGAIN (FX80 - the re-review's RS1, N509; FX111 - RB2-2, N631)?
+    PhishAwareness never hears of a removal (N338), and answers a repeat of the same widening - this
+    administrator's, for this employee, with these countries (none: "all countries" - they say the
+    scope), to the same LAST DAY - within its hour `throttled`: nobody told. So the portal errs towards
+    telling (once more costs one email within the day's cap; once less is RS1 again): yes when none of
+    this administrator's allowances for this employee with these countries and this end is active - that
+    is a plain repeat - and one of them, to any end (a change of the organisation's time zone moves the
+    end of the same last day), given within TOLD_EVERY and TOLD_MARGIN was taken away."""
+    a = m.PortalSignInAllowance
+    given = db.execute(select(a.countries, a.until, a.removed_at, a.created_at).where(
+        a.user_id == user_id, a.granted_by == giver)).all()
+    same = [(as_utc(end), removed, as_utc(at)) for countries, end, removed, at in given
+            if sorted(countries or ()) == sorted(codes or ())]
+    if any(removed is None and end == as_utc(until) for end, removed, _ in same):
+        return False                                       # still active: a plain repeat
+    return any(removed is not None and at > now - TOLD_EVERY - TOLD_MARGIN for _, removed, at in same)
+
+
 def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str, codes, until: date,
-                stopped_from: list[str], unavailable: str) -> None:
+                stopped_from: list[str], with_code: bool, again: bool = False) -> None:
     """N213 through PhishAwareness (N374): an allowance wider than its entry
     is told to the organisation's other administrators - PhishAwareness
     knows them, the portal does not (N83) - with this admin's own session,
     asked of the PhishAwareness this session came from, BEFORE anything is
     kept here. The session ended there -> it ends here (401); its day of
-    wider allowances full -> 429 ALLOW_DAY_FULL, nothing kept (FX1, N422 -
-    a widening told of exactly this within the hour is kept); not told ->
-    503 `unavailable`, nothing kept."""
+    wider allowances full -> 429 `day_full` (code DAY_FULL), nothing kept
+    (FX1, N422 - a widening told of exactly this within the hour is kept);
+    not told, nothing kept, by its cause (FX34): none of them could be
+    emailed -> 503 ALLOW_NOT_SENT; PhishAwareness refused -> 403 `not_told`
+    ALLOW_REFUSED; no answer -> 503 ALLOW_UNAVAILABLE - each `with_code`'s
+    own (ALLOW_DAY_FULL_CODE too) when "All countries" checked a code first."""
     base, token = row.pa_base_url, row.backend_token
     conn = pa.resolve_conn(db)
     db.rollback()             # the connection goes back to the pool while PhishAwareness answers (S4)
     try:
         pa.portal_allowed(base, token, conn.verify_tls, organisation=conn.tenant_id, employee=employee,
-                          scope=scope, countries=codes, until=until, stopped_from=stopped_from)
+                          scope=scope, countries=codes, until=until, stopped_from=stopped_from, again=again)
     except pa.PASessionEnded as ended:
         raise admin_session_ended(db, row, ended.code, ended.where) from None
     except pa.PAError as exc:
@@ -738,10 +797,20 @@ def _tell_wider(db: Session, row: m.PortalSession, *, employee: str, scope: str,
             log.warning("allow until: PhishAwareness told the organisation's administrators of as many wider "
                         "allowances in the last 24 hours as it tells in a day - this one was not told, "
                         "nothing was kept")
-            raise HTTPException(429, ALLOW_DAY_FULL) from None
+            raise StepRefused(429, ALLOW_DAY_FULL_CODE if with_code else ALLOW_DAY_FULL, DAY_FULL) from None
+        if exc.code == pa.NOT_SENT:
+            log.warning("allow until: PhishAwareness could not email the organisation's administrators of an "
+                        "allowance wider than its entry - nothing was kept")
+            raise HTTPException(503, ALLOW_NOT_SENT_CODE if with_code else ALLOW_NOT_SENT,
+                                headers={"Retry-After": "30"}) from None
+        if not isinstance(exc, pa.PAUnavailable):
+            log.warning("allow until: PhishAwareness refused to tell of an allowance wider than its entry "
+                        "(%s) - nothing was kept", pa.describe(exc))
+            raise StepRefused(403, ALLOW_REFUSED_CODE if with_code else ALLOW_REFUSED, NOT_TOLD) from None
         log.warning("allow until: PhishAwareness was not told of an allowance wider than its entry (%s) - "
                     "nothing was kept", pa.describe(exc))
-        raise HTTPException(503, unavailable, headers={"Retry-After": "30"}) from None
+        raise HTTPException(503, ALLOW_UNAVAILABLE_CODE if with_code else ALLOW_UNAVAILABLE,
+                            headers={"Retry-After": "30"}) from None
 
 
 @router.post("/activity/review/{entry_id}/allow")
@@ -755,9 +824,11 @@ def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depend
     tells the organisation's other administrators first (N374). Then one
     transaction: the allowance, the entry marked reviewed (if it was not: a
     review given stays), the record; then the employee is emailed. Only a
-    listed blocked entry (404 otherwise); nobody approves themselves - the
-    employee's address is yours (403). Organisation administrators, their
-    role as PhishAwareness says it now (acting_org_admin)."""
+    listed blocked entry (404 otherwise - also when the 90-day cleanup
+    deletes it meanwhile: the entry is held before anything is kept, FX30);
+    nobody approves themselves - the employee's address is yours (403).
+    Organisation administrators, their role as PhishAwareness says it now
+    (acting_org_admin)."""
     row, who = acting
     giver = who.get("email") or ""
     e, u = m.PortalSignInEvent, m.PortalUser
@@ -788,13 +859,19 @@ def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depend
     if with_code:
         _own_code(db, row, body.code, at=AT_ANY, employee=email, unavailable=ALLOW_UNAVAILABLE_CODE)
     if wider:
+        again = _taken_away(db, user_id, giver, codes, until, now)
         _tell_wider(db, row, employee=email, scope=scope, codes=codes, until=body.until, stopped_from=outside,
-                    unavailable=ALLOW_UNAVAILABLE_CODE if with_code else ALLOW_UNAVAILABLE)
+                    with_code=with_code, again=again)
     allowance_id = str(uuid.uuid4())
     try:
         with short_wait(db):
+            # the entry, held (FX30): a no-op UPDATE as this transaction's first write takes the write lock
+            # (another database: the row) - the 90-day cleanup may have deleted the entry since it was read,
+            # which a read from this session's memory would not see: gone, nothing is kept
+            held = db.execute(update(e).where(e.id == entry_id).values(id=e.id)
+                              .execution_options(synchronize_session=False)).rowcount == 1
             employee = db.get(m.PortalUser, user_id)            # read again: PhishAwareness took a while
-            if employee is None or db.get(m.PortalSignInEvent, entry_id) is None:
+            if employee is None or not held:
                 raise HTTPException(404, NOT_TO_REVIEW)
             db.add(m.PortalSignInAllowance(id=allowance_id, user_id=user_id, scope=scope, countries=codes,
                                            until=until, granted_by=giver, created_at=now, event_id=entry_id))
@@ -812,7 +889,8 @@ def activity_allow(entry_id: str, body: AllowIn, request: Request, acting=Depend
     db.commit()
     where = "any country" if codes is None else trusted_countries.names(codes)
     two_step.notify(templates.security_notice(email, headline=ALLOWED, facts=[
-        ("Allowed", f"from {where} until the end of {_day(body.until)}"), ("Allowed by", giver)]))
+        ("Allowed", f"from {where} until the end of {_day(body.until)}"), ("Allowed by", giver)],
+        closing=ALLOWED_CLOSING))
     return {"status": "allowed", "allowance": {"id": allowance_id, "scope": scope, "countries": codes,
                                                "until": _at(until), "granted_by": giver}}
 
@@ -843,7 +921,8 @@ def activity_remove_allowance(allowance_id: str, request: Request, admin=Depends
         where = ("any country" if allowance.scope == m.ALLOW_ANY
                  else trusted_countries.names(allowance.countries or ()))
         mail = templates.security_notice(employee.email, headline=WITHDRAWN, facts=[
-            ("Was allowed", f"from {where} until the end of {_day(day)}"), ("Withdrawn by", remover)])
+            ("Was allowed", f"from {where} until the end of {_day(day)}"), ("Withdrawn by", remover)],
+            closing=WITHDRAWN_CLOSING)
     db.commit()
     two_step.notify(mail)
     return {"status": "removed"}
@@ -1195,7 +1274,9 @@ def sign_in_countries_copy(request: Request, admin=Depends(current_org_admin), d
     PORTAL_SIGN_IN_COUNTRIES has the checks off (N196), or a value it does not
     know - taken as on (F6, N436); and whether this
     portal has a lookup service of its own (N209, N351 - never its key), with
-    the provider and the credit line its terms require. And the viewer's
+    the provider and the credit line its terms require. Whether this portal has
+    country data of its own (`has_data`, as its daily summary's line knows it -
+    FX64, N506, N184: without it the check is skipped). And the viewer's
     address as THIS portal sees it (the late security review's S4, N425 -
     N187's "your address now"): its country by this portal's files and, with
     the tick and a lookup service here, the service's remembered answer -
@@ -1206,7 +1287,10 @@ def sign_in_countries_copy(request: Request, admin=Depends(current_org_admin), d
     setting = trusted_countries.stored(db)
     network = sessions.ip_prefix(client_ip(request))
     where = country_of(network)
-    second = lookup.remembered(network, db=db) if setting.second_source and lookup.available() else None
+    # the lookup's answer only while the check runs here with it - on, this install's switch on, ticked and a
+    # service (FX75, RF4 - N495's rule, as the card's lookup line): else nothing is asked, nothing is said
+    checks = trusted_countries.effective(db)
+    second = lookup.remembered(network, db=db) if checks.on and checks.second_source else None
     return {
         "mode": setting.mode,
         "countries": [{"code": code, "name": name_of(code)} for code in setting.countries],
@@ -1214,9 +1298,13 @@ def sign_in_countries_copy(request: Request, admin=Depends(current_org_admin), d
         "second_source": setting.second_source,
         "read_at": _at(row.sign_in_countries_at) if row is not None else None,
         "gone_since": _at(row.sign_in_countries_gone_at) if row is not None else None,
+        # ... and until when the copy stays then: the upkeep turns it Off after SETTING_GONE_AFTER (FX77, Q2)
+        "gone_until": (_at(row.sign_in_countries_gone_at + SETTING_GONE_AFTER)
+                       if row is not None and row.sign_in_countries_gone_at is not None else None),
         "your_address": {"country": where, "name": name_of(where) if where else None, "second": second,
                          "second_name": name_of(second) if second and second != lookup.NO_COUNTRY else None},
         "install_off": not refresh.enabled(),
+        "has_data": refresh.has_data(),
         "install_switch_unknown": refresh.switch_unknown() is not None,
         "lookup": {"provider": lookup.NAME, "credit": lookup.CREDIT, "credit_url": lookup.CREDIT_URL,
                    "service": lookup.available()},

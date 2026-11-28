@@ -47,7 +47,7 @@ import threading
 import time
 import urllib.error
 from array import array
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from app import countries
@@ -122,16 +122,28 @@ def has_data() -> bool:
     return countries.current() is not None
 
 
+def _day_of(table: Table | None) -> date | None:
+    return datetime.strptime(table.date, "%Y%m%d").date() if table is not None else None
+
+
 def data_date() -> date | None:
     """The date of the file the table in use was read from, None without one."""
-    table = countries.current()
-    return datetime.strptime(table.date, "%Y%m%d").date() if table is not None else None
+    return _day_of(countries.current())
 
 
 def is_old(now: datetime) -> bool:
     """Is the table in use older than OLD (no table: not old - it is missing)?"""
     day = data_date()
     return day is not None and now.date() - day > OLD
+
+
+def data_state(now: datetime) -> tuple[bool, date | None, bool]:
+    """(has_data, its date, is_old) from ONE read of the table in use (FX62):
+    a table installed between two reads - a first download finishing - never
+    answers has_data with no date."""
+    table = countries.current()
+    day = _day_of(table)
+    return table is not None, day, day is not None and now.date() - day > OLD
 
 
 _state_said: tuple[str, datetime] | None = None     # N440: the data's state said last - (which, when)
@@ -179,6 +191,31 @@ def _failed(kind: str, now: datetime, what: str) -> None:
 def _worked() -> None:
     with _log_lock:
         _failures.clear()
+
+
+def _news(kind: str, now: datetime) -> tuple[bool, int]:
+    """For an error line that would come back at every run (FX81, the
+    re-review's RS4, RS7): (say it now, how many were left out since its
+    last line) - at once, then about once a FAILURE_LOG_EVERY per `kind`, as
+    _failed says its own."""
+    with _log_lock:
+        seen = _failures.get(kind)
+        if seen is not None and now - seen[0] < FAILURE_LOG_EVERY:
+            seen[1] += 1
+            return False, 0
+        _failures[kind] = [now, 0]
+        return True, seen[1] if seen is not None else 0
+
+
+def _over(prefix: str) -> None:
+    """What `prefix` names worked: its next failure is news at once."""
+    with _log_lock:
+        for kind in [kind for kind in _failures if kind.startswith(prefix)]:
+            del _failures[kind]
+
+
+def _more(left_out: int) -> str:
+    return f" - {left_out} more such failures since the last such line" if left_out else ""
 
 
 def clear() -> None:
@@ -292,11 +329,18 @@ def load(now: datetime | None = None) -> bool:
     try:
         table, sha = _read(path)
     except (OSError, ValueError, KeyError, TypeError, EOFError) as exc:
-        log.error("country data: the saved table %s could not be read (%s) - it is not used", path,
-                  type(exc).__name__)
-        if not isinstance(exc, OSError):       # held by another program, say: it may be read next time
-            _bad_table = (stamp, type(exc).__name__, now)
+        name = type(exc).__name__
+        if isinstance(exc, OSError):           # held by another program, say: it may be read next time -
+            # said at once, then about once a day (FX81)
+            say, left_out = _news(f"open:{name}", now or datetime.now(timezone.utc))
+            if say:
+                log.error("country data: the saved table %s could not be read (%s) - it is not used%s", path,
+                          name, _more(left_out))
+            return has_data()
+        log.error("country data: the saved table %s could not be read (%s) - it is not used", path, name)
+        _bad_table = (stamp, name, now)
         return has_data()
+    _over("open:")
     countries.install(table)
     _installed_sha, _loaded_stamp = sha, stamp
     return True
@@ -559,9 +603,12 @@ def upkeep_step(now: datetime) -> bool:
         with _log_lock:
             _began = None
         _running.release()
-        log.error("country data: the daily step could not be started (%s) - the next upkeep run tries again",
-                  type(exc).__name__)
+        say, left_out = _news("start", now)    # it comes back at every run: once a day (FX81)
+        if say:
+            log.error("country data: the daily step could not be started (%s) - the next upkeep run tries "
+                      "again%s", type(exc).__name__, _more(left_out))
         return False
+    _over("start")
     return True
 
 

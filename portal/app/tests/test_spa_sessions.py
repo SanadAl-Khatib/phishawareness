@@ -161,8 +161,10 @@ def test_after_an_admin_sign_in_the_focus_lands_on_the_new_screen():
     assert "if(await home()!==false){ App.focusHeading(); App.say('Signed in.'); }" in login
     home = _fn("home", ADMIN_JS)
     assert "App.title(" in home and "return ({overview," in home
-    # ... unless that sign-in has ended meanwhile: the focus is then the next page's (RF3)
-    assert "const still=Adm.mine(); Adm.home().then(()=>{ if(still()) focusHeading(); });" in _fn("enter")
+    # ... unless that sign-in has ended meanwhile: the focus is then the next page's (RF3) - or another
+    # page was chosen meanwhile (FX132: the overview answers false; spa-tests/admin-page-late.test.js)
+    assert ("const still=Adm.mine(); Adm.home().then((shown)=>{ if(still() && shown!==false) "
+            "focusHeading(); });") in _fn("enter")
 
 
 def test_signing_in_binds_the_tab_and_starts_the_watch():

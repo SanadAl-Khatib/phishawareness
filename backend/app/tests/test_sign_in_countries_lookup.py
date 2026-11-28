@@ -3,7 +3,7 @@ step 4 item 6: N187, N209; design calls N299 onward). PUT
 /manage/sign-in-countries with the tick on, Alert or Block, an organisation
 administrator, and the files putting the saver's network inside: the lookup is
 waited for (at most LOOKUP_WAIT_S) BEFORE the save's transaction. Outside by the
-service: 409 own_network_outside, nothing saved, the code not used. No answer:
+service: 409 own_network_outside_lookup (FX33), nothing saved, the code not used. No answer:
 saved by the files, with a warning. GET's "your address now" gives the
 remembered answer too - it never waits. A fake provider replaces the opener;
 nothing is sent outside."""
@@ -61,6 +61,12 @@ def _waits(monkeypatch):
 # --- the save ---------------------------------------------------------------------------------------
 @pytest.mark.parametrize("setting", [ALERT, BLOCK])
 def test_the_services_inside_answer_saves(org, table, provider, monkeypatch, setting):
+    """FX61 (agent A's FA2 - a flake under load): the save's wait ends on its question's own answer, so this
+    test gives it a limit far past any answer (30 s) instead of the fixture's 0.5 s, which a loaded machine's
+    worker could miss. The service answers 0.6 s late here - past that 0.5 s - and its answer is taken."""
+    monkeypatch.setattr(route, "LOOKUP_WAIT_S", 30)
+    answer = provider.open                               # the service answers 0.6 s late
+    monkeypatch.setattr(provider, "open", lambda req, timeout=None: time.sleep(0.6) or answer(req, timeout))
     calls, _ = _waits(monkeypatch)
     r = Browser(org["boss"], FR).put(org["tid"], **setting, **TICKED)
     assert r.status_code == 200, r.text
@@ -72,7 +78,7 @@ def test_the_services_inside_answer_saves(org, table, provider, monkeypatch, set
 def test_the_services_outside_answer_refuses_and_keeps_the_code(org, table, provider, setting):
     provider.country = "US"
     boss = Browser(org["boss"], FR)
-    code = _refused_and_code_kept(boss, org["tid"], "own_network_outside", **setting, **TICKED)
+    code = _refused_and_code_kept(boss, org["tid"], "own_network_outside_lookup", **setting, **TICKED)
     assert boss.put(org["tid"], code=code, **setting).status_code == 200       # the code still works
 
 
@@ -234,6 +240,7 @@ def test_the_lookups_state_has_its_openapi_words(org):
     schemas = app.openapi()["components"]["schemas"]
     assert schemas["SignInCountriesOut"]["properties"]["lookup"]["$ref"].endswith("/LookupStateOut")
     words = " ".join(schemas["LookupStateOut"]["description"].split())
-    for said in ("credit line", "wherever its answers are shown", "yesterday (UTC)", "registry files only",
-                 "never its key"):
+    for said in ("credit line", "wherever its answers are shown",
+                 "how many times it could not be asked yesterday (UTC) - those sign-ins and signed-in "
+                 "sessions were checked with the registry files only", "never its key"):
         assert said in words

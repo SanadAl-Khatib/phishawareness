@@ -98,8 +98,9 @@ def test_an_empty_address_alone_is_still_no_action(org):
 
 def test_a_notice_that_may_not_have_gone_out_is_warned_about(org, capsys, monkeypatch):
     root = make_user(None, "super_admin")
-    monkeypatch.setattr(mailer, "wait_until_sent", lambda *a, **k: False)
-    assert admin_recovery.main(["--reset-two-step"]) == 0          # the reset itself happened
+    with monkeypatch.context() as unsent:          # the script's wait only - not the teardown's (FX129)
+        unsent.setattr(mailer, "wait_until_sent", lambda *a, **k: False)
+        assert admin_recovery.main(["--reset-two-step"]) == 0          # the reset itself happened
     captured = capsys.readouterr()
     assert "was reset" in captured.out
     assert root["email"] in captured.err and "may not have gone out" in captured.err

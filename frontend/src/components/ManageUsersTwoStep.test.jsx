@@ -6,7 +6,7 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import ManageUsers from "./ManageUsers.jsx";
 import { checkedAgain } from "../twoStep.js";
 import { announced, deferred, fakeServer, inMinutes, signIn } from "../test/server.js";
@@ -140,6 +140,11 @@ describe("resetting someone's two-step sign-in", () => {
   });
 
   test("a locked administrator is told until when - local time - their codes are not checked", async () => {
+    // the Date at midday, running on (review FX96): the page and this expectation each ask whether the end is
+    // today - a midnight between the two reads made them two different days
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 10, 23, 12, 0, 0));
+    onTestFinished(() => vi.useRealTimers());
     const until = inMinutes(14);
     const { user, dialog, field } = await resetting({ [RESET]: {
       status: 429, headers: { "Retry-After": "840" }, body: { detail: LOCKED, code: "locked", until } } });

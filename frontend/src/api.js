@@ -22,12 +22,29 @@ function readCookie(name) {
   return m ? decodeURIComponent(m[1]) : null;
 }
 
+// The profile kept for the next page load: what a sign-in stores (setSession -
+// what signedIn() lets through, the backend's ProfileOut) and keepSessionDetails
+// keeps fresh. Its shape: an object whose email and role are text, its
+// organisation and department text or none, its 8-hour end a time or none (none
+// in a profile kept before that end was). Anything else in that place is not
+// this console's: it counts as NO profile and is removed - no page is drawn from
+// it, at this load or the next (the user's Gate 2 answer E2: the card's "Reload
+// to go on" holds - E2b, N900).
+function profileShaped(p) {
+  const none = (v) => v === undefined || v === null;
+  const time = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+  return typeof p?.email === "string" && typeof p.role === "string"
+    && [p.tenant_id, p.department_scope].every((v) => none(v) || typeof v === "string")
+    && (none(p.signed_in_until) || time(p.signed_in_until));
+}
 export function getSession() {
   try {
-    return JSON.parse(localStorage.getItem("phish_session") || "null");
-  } catch {
-    return null;
-  }
+    let profile = null;
+    try { profile = JSON.parse(localStorage.getItem("phish_session")); } catch { /* not JSON: no profile */ }
+    if (profileShaped(profile)) return profile;
+    localStorage.removeItem("phish_session");
+  } catch { /* the browser's storage cannot be used here: no profile */ }
+  return null;
 }
 
 // Moves on whenever the account at this browser changes (a sign-in stored,
@@ -41,6 +58,15 @@ let pause = null;
 // Block refused this account's last request on this network (Phase 7b, N192 -
 // see outsideSaid()): what the console says until a request goes through.
 let outside = false;
+// The requests sent so far, counted, and the place of the latest one refused
+// as outside (review FX50, RQ1, N467): only a request sent after that one says
+// the network is let in again - one sent before it may have left before the
+// network moved, however late its answer comes (see call()). And the mirror
+// (review FX68): the place of the latest one that went through - a refusal of
+// a request sent before it is old news, the network was let in by then.
+let requestsSent = 0;
+let refusedPlace = 0;
+let passedPlace = 0;
 function nextAccount() {
   generation += 1;
   const over = pause;
@@ -126,7 +152,8 @@ export const ENDED_CODES = ["signed_out", "idle", "expired", "signed_in_elsewher
                             "password_changed", "access_changed", "removed",
                             // Phase 7a (N18, N19)
                             "different_browser", "reported", "ended_by_owner", "network_code_failed"];
-const textOrNull = (v) => (typeof v === "string" && v ? v : null);
+// a server's text, or null - one of only white space is no text (review FX117, as FX108's `detail`)
+const textOrNull = (v) => (typeof v === "string" && v.trim() ? v : null);
 function endedReason(body) {
   if (!body || !ENDED_CODES.includes(body.code)) return { code: "signed_out", detail: "", where: null };
   const w = body.where && typeof body.where === "object" ? body.where : null;
@@ -156,9 +183,15 @@ function handleUnauthorized(reason) {
 // A refusal that says what it is carries its `code` - for a code of two-step
 // sign-in (the backend's StepRefusedOut): "wrong_code" with `triesLeft` at a
 // sign-in, "locked" with `until` (ISO), "start_again", "no_secret".
+// `secondName`: the lookup service's country in a refusal that names it (the
+// setting's save, "own_network_outside_lookup" - N502), e.g. "France (FR)".
+// `fields`: the fields a 422 names (FastAPI's `loc`), e.g. ["time_zone"].
+// `recoveryUsed`: the sign-in Block stopped (`needs_approval`) was made with a
+// recovery code, now used up - only the boolean true in the body says so (the
+// user's Gate 2 answer C1, N645).
 export class ApiError extends Error {
   constructor(status, message, { problems = [], retryAfter = null, code = null, triesLeft = null,
-                                 until = null } = {}) {
+                                 until = null, secondName = null, fields = [], recoveryUsed = false } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
@@ -168,6 +201,9 @@ export class ApiError extends Error {
     this.code = code;
     this.triesLeft = triesLeft;
     this.until = until;
+    this.secondName = secondName;
+    this.fields = fields;
+    this.recoveryUsed = recoveryUsed;
   }
 }
 
@@ -183,14 +219,16 @@ async function bodyOf(res) {
 
 // Refusal bodies (backend schemas.py): {"detail": "<sentence>"} (ErrorOut);
 // {"detail": {"password": [...]}} (PasswordProblems); FastAPI's own 422 is a
-// list of {loc, msg} - it never echoes what was sent.
+// list of {loc, msg} - it never echoes what was sent. A sentence of only
+// white space is no words (review FX108): the not-proper sentence, as for "".
 function toError(res, body) {
   const detail = body?.detail ?? null;
   const header = (res.headers.get("Retry-After") || "").trim();     // seconds; a date is ignored
   const retryAfter = /^\d+$/.test(header) ? Number(header) : null;
   const extra = { retryAfter, code: textOrNull(body?.code), until: textOrNull(body?.until),
-                  triesLeft: Number.isInteger(body?.tries_left) ? body.tries_left : null };
-  if (typeof detail === "string" && detail) return new ApiError(res.status, detail, extra);
+                  triesLeft: Number.isInteger(body?.tries_left) ? body.tries_left : null,
+                  secondName: textOrNull(body?.second_name), recoveryUsed: body?.recovery_used === true };
+  if (typeof detail === "string" && detail.trim()) return new ApiError(res.status, detail, extra);
   if (detail && Array.isArray(detail.password)) {
     return new ApiError(res.status, "This password cannot be used.",
                         { ...extra, problems: detail.password.map(String) });
@@ -202,7 +240,8 @@ function toError(res, body) {
       const said = what.charAt(0).toLowerCase() + what.slice(1);
       return field ? `${field}: ${said}` : said;
     });
-    return new ApiError(res.status, `${parts.join("; ")}.`, extra);
+    return new ApiError(res.status, `${parts.join("; ")}.`,
+      { ...extra, fields: detail.map((d) => (Array.isArray(d?.loc) ? String(d.loc[d.loc.length - 1]) : "")) });
   }
   return new ApiError(res.status,
     `The server did not answer properly (${res.status}) - try again in a moment.`, extra);
@@ -249,9 +288,10 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
   if (account !== "mine") throw notThisTabs(account);
   const asked = generation;
   const before = confirms;              // the confirms heard before this request went (FX16)
+  const place = ++requestsSent;         // ... and its place among the requests sent (RQ1)
   const res = await send(path, opts);
   if (res.ok) {
-    if (!noSession && generation === asked) outsideOver();    // this network is let in again
+    if (!noSession) wentThrough(place);
     return res;
   }
   const body = await bodyOf(res);
@@ -259,7 +299,7 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
   // next request from a trusted network simply works
   if (res.status === 401 && !noSession && body?.code === OUTSIDE_COUNTRY) {
     const sentence = textOrNull(body.detail) || OUTSIDE_SENTENCE;
-    if (generation === asked) outsideSaid(sentence);
+    if (generation === asked && place > passedPlace) outsideSaid(sentence, place);      // FX68: not old news
     throw new ApiError(401, sentence, { code: OUTSIDE_COUNTRY });
   }
   // not an end: the request waits for the owner's code, then goes again (N19)
@@ -304,17 +344,29 @@ const CONFIRM_SENTENCE = "This sign-in is being used from a network it has not u
 // which is NOT an end either: nothing is signed out, the request fails with
 // the server's sentence, and the next request from a trusted network simply
 // works. The App hears "phish-outside-country" (`detail.sentence`) and says it
-// until a request of this account goes through ("phish-outside-over") - or
-// the account leaves this tab. The code to go on is refused so too, before any
-// code is looked at: its question stays.
+// until a request of this account sent after the refused one goes through
+// ("phish-outside-over" - RQ1) - or the account leaves this tab; a refusal of a
+// request sent before the latest one that went through says nothing (FX68).
+// The code to go on is refused so too, before any code is looked at: its
+// question stays.
 export const OUTSIDE_COUNTRY = "outside_country";
 const OUTSIDE_SENTENCE = "This network is outside the countries your organisation trusts. An administrator must "
   + "approve it. Your administrators have been told.";
-function outsideSaid(sentence) {
+function outsideSaid(sentence, place) {
   outside = true;
+  refusedPlace = Math.max(refusedPlace, place);     // refusals may come back in another order
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("phish-outside-country", { detail: { sentence } }));
   }
+}
+// A session request of this account went through - its place is kept (FX68) - and
+// so the network is let in again if it was sent after the latest one refused
+// (RQ1, N467). Never by an account this tab has left: every request of the next
+// one was sent after all of its own, so the next one's line has a later refusal
+// than any of them (R7).
+function wentThrough(place) {
+  passedPlace = Math.max(passedPlace, place);       // answers may come back in another order
+  if (place > refusedPlace) outsideOver();
 }
 function outsideOver() {
   if (!outside) return;
@@ -381,6 +433,7 @@ async function shownAgain() {
   // latest probe - it must not be handed this one's answer
   const probe = p.probe;
   const asked = generation;
+  const place = ++requestsSent;         // a request sent too (RQ1)
   let res;
   try {
     res = await send(probe.path, probe.opts);
@@ -391,13 +444,14 @@ async function shownAgain() {
   if (!res || pause !== p || generation !== asked) return;
   if (res.ok) {
     probe.res = res;
+    wentThrough(place);                 // a request that went through, as any other (FX68)
     pauseOver(p);
     window.dispatchEvent(new CustomEvent("phish-confirm-over", { detail: { id: p.id } }));
     return;
   }
   const body = await bodyOf(res);
   if (res.status === 401 && body?.code === OUTSIDE_COUNTRY) {      // no end: the question stays (N192)
-    if (generation === asked) outsideSaid(textOrNull(body.detail) || OUTSIDE_SENTENCE);
+    if (generation === asked && place > passedPlace) outsideSaid(textOrNull(body.detail) || OUTSIDE_SENTENCE, place);
     return;
   }
   if (res.status === 401 && body?.code !== CONFIRM_AGAIN && generation === asked) {
@@ -571,9 +625,13 @@ export async function replaceCancel() {
 // here asks for a code of its own (N11): it only takes access away. On a
 // network the sign-in has not used it is paused like every request (Gate 2 A2).
 const SECURITY_LISTS = ["sessions", "unfinished", "devices", "sign_ins", "events", "wrong_passwords"];
+// Each row of the six lists is an object, and each event's country of the shape the lists draw (`outsideShaped`,
+// below): anything else would throw while the page is drawn - no proper answer, never a blank console (review
+// FX106, N725).
 export async function getSecurity() {
   const body = await req("/api/v1/security");
-  if (!body || !SECURITY_LISTS.every((list) => Array.isArray(body[list]))) throw notProper(200);
+  if (!body || !SECURITY_LISTS.every((list) => Array.isArray(body[list]) && body[list].every(anObject))
+      || !body.events.every((row) => outsideShaped(row.country))) throw notProper(200);
   return body;
 }
 // Another sign-in of the account ends - a running one or one waiting for its
@@ -611,9 +669,26 @@ export async function wasntMe() {
 // --- the administrators' "To review" list (Phase 7a, N20; backend
 // routes_review.py) - organisation administrators and the super administrator
 // (anyone else: a 403). `state`: "open" (what waits) or "reviewed".
+// Each entry is an object, and its active allowances are none (null, or not there) or a list - each with its
+// `until` a time (the list names its last day by it) and its `countries` none or a list (review FX90 - the
+// re-review's RF2-1, FX47's rule): anything else would throw while the list is drawn, and the console would go
+// blank - it is no proper answer, a failed read. Its account is text - it is drawn as it is (review FX106, N725).
+// (`aTime`, `anObject`: the setting's checks, below.)
+const noneOr = (v, shaped) => v === undefined || v === null || shaped(v);
+const allowancesShaped = (list) => noneOr(list, (l) => Array.isArray(l)
+  && l.every((a) => aTime(a?.until) && noneOr(a.countries, Array.isArray)));
+// An event's country as the lists draw it (review FX106, N725): its `outside` none (null, or not there) or a list
+// of countries, each an object whose code is text - the lists map it, measure it and read each member, and "Allow
+// until" draws each code in its picker. (No country, or no `files` / `lookup`: drawn as nothing - they never throw.)
+const outsideShaped = (country) => noneOr(country?.outside, (list) => Array.isArray(list)
+  && list.every((p) => anObject(p) && typeof p.code === "string"));
 export async function getReview(state = "open") {
   const body = await req(`/api/v1/review?state=${state}`);
-  if (!Array.isArray(body?.entries)) throw notProper(200);
+  // each entry's organisation's time zone (N507, FX66): a name, or none (null - UTC's days); not there: none
+  const zoned = (e) => e?.time_zone === undefined || e.time_zone === null || typeof e.time_zone === "string";
+  const shaped = (e) => anObject(e) && typeof e.account === "string" && zoned(e) && outsideShaped(e.country)
+    && allowancesShaped(e.allowances);
+  if (!Array.isArray(body?.entries) || !body.entries.every(shaped)) throw notProper(200);
   return body.entries;
 }
 // An entry is reviewed, with what the administrator found if they wrote it
@@ -626,11 +701,23 @@ export const markReviewed = (id, note) => req(`/api/v1/review/${id}/reviewed`, p
 // "chosen" (`countries`, 1 to 30 codes) or "any" - with `code`, YOUR
 // authenticator's (a step-up: never sent again after a pause, N125). The entry
 // is marked reviewed with the note. Refused: 403 (your own entry, or
-// "wrong_code"), 429 "locked", 422 (the date), 404 (not there any more).
-export function allowUntil(id, { scope, countries, until, note, code }) {
+// "wrong_code"), 429 "locked", 422 (the date), 404 (not there any more). A yes
+// that cannot be read (another shape, or no JSON): the allowance may have been
+// given - ALLOW_UNREAD says so, as SAVE_UNREAD does (review FX85, N621).
+const ALLOW_UNREAD = "The server's answer could not be read, so this page cannot tell whether the allowance was "
+  + "given. Look at the Allowed list to see it.";
+export async function allowUntil(id, { scope, countries, until, note, code }) {
   const body = { scope, until, ...(scope === "chosen" ? { countries } : {}), ...(note ? { note } : {}),
                  ...(scope === "any" ? { code } : {}) };
-  return req(`/api/v1/review/${id}/allow`, { ...post(body), oneTimeCode: scope === "any" });
+  let answer;
+  try {
+    answer = await req(`/api/v1/review/${id}/allow`, { ...post(body), oneTimeCode: scope === "any" });
+  } catch (ex) {
+    if (ex.status >= 200 && ex.status < 300) throw new ApiError(ex.status, ALLOW_UNREAD);    // no JSON
+    throw ex;
+  }
+  if (answer?.status !== "allowed") throw new ApiError(200, ALLOW_UNREAD);
+  return answer;
 }
 // An active allowance is removed (N191, N214): from the next sign-in or
 // request it lets nothing through; its owner is told. 404: not active any more.
@@ -756,16 +843,41 @@ export const recompute = (tid) =>
 
 // --- dashboard reads ---
 const d = (tid) => `/api/v1/tenants/${tid}/dashboard`;
-export const getSummary = (tid) => req(`${d(tid)}/summary`);
-export const getDepartments = (tid) => req(`${d(tid)}/departments`);
-export const getCampaigns = (tid) => req(`${d(tid)}/campaigns`);
+// The overview's answers - and the trend, the Trends page's too - are checked for what those pages draw from (the
+// user's Gate 2 answer K2, N907; as FX47, FX90, FX106 for the newer screens): an answer of another shape is a
+// failed read (the page's own "Couldn't load ...: The server did not answer properly (200) - ..."), never a page
+// that cannot be drawn. Every answer the backend gives passes (routes_dashboard.py: an organisation with no data
+// yet has zeros and empty lists; a department viewer's names its department in `scope`).
+const aNumber = (v) => typeof v === "number";
+const aText = (v) => typeof v === "string";
+const aRecord = (v) => anObject(v) && !Array.isArray(v);
+const numbers = (o, keys) => keys.every((k) => aNumber(o[k]));
+const BANDS = ["Low", "Moderate", "High", "Critical"];
+const summaryShaped = (s) => aRecord(s)
+  && numbers(s, ["scored", "campaigns", "mean_hrs", "max_hrs", "mean_susceptibility",
+                 "employees_with_breached_submission"])
+  && noneOr(s.band_distribution, (b) => aRecord(b) && BANDS.every((k) => noneOr(b[k], aNumber)))
+  && noneOr(s.scope, (sc) => aRecord(sc) && noneOr(sc.department, aText));
+const departmentsShaped = (list) => Array.isArray(list) && list.every((x) => aRecord(x)
+  && aText(x.department) && aText(x.band) && numbers(x, ["employees", "worst_hrs", "mean_hrs"]));
+const campaignsShaped = (list) => Array.isArray(list) && list.every((c) => aRecord(c)
+  && ["campaign_id", "name", "vector"].every((k) => aText(c[k]))
+  && numbers(c, ["tier", "targets", "mean_depth", "opened", "clicked", "submitted", "reported"]));
+const trendShaped = (t) => aRecord(t) && Array.isArray(t.points)
+  && t.points.every((p) => aRecord(p) && aText(p.date) && numbers(p, ["mean_hrs", "high_or_critical"]));
+const asShaped = (body, check) => {
+  if (!check(body)) throw notProper(200);
+  return body;
+};
+export const getSummary = async (tid) => asShaped(await req(`${d(tid)}/summary`), summaryShaped);
+export const getDepartments = async (tid) => asShaped(await req(`${d(tid)}/departments`), departmentsShaped);
+export const getCampaigns = async (tid) => asShaped(await req(`${d(tid)}/campaigns`), campaignsShaped);
 export const getEmployees = (tid, params = {}) => {
   const q = new URLSearchParams(params).toString();
   return req(`${d(tid)}/employees${q ? "?" + q : ""}`);
 };
 export const getEmployee = (tid, eid) => req(`${d(tid)}/employees/${eid}`);
-export const getOrgTrend = (tid, weeks = 8) =>
-  req(`${d(tid)}/trend?weeks=${weeks}`);
+export const getOrgTrend = async (tid, weeks = 8) => asShaped(await req(`${d(tid)}/trend?weeks=${weeks}`), trendShaped);
 export const getEmployeeTrend = (tid, eid, weeks = 8) =>
   req(`${d(tid)}/employees/${eid}/trend?weeks=${weeks}`);
 
@@ -852,19 +964,64 @@ export const updateSettings = (tid, body) =>
   req(`${mg(tid)}/settings`, { method: "PATCH", body: JSON.stringify(body) });
 
 // --- management: the sign-in countries (Phase 7b, N185-N187, N209; administrators) ---
-// The setting as saved, the caller's address now, the country data's state and the lookup's
-// (backend SignInCountriesOut).
-export const getSignInCountries = (tid) => req(`${mg(tid)}/sign-in-countries`);
+// The answer has the shape the page draws (review FX47 - FX29's rule): every field it reads, of its
+// type - else it is not the setting (a proxy's page, an older or broken server) and is never drawn as
+// one: a page that would go blank, or a setting that is not.
+const textOrNone = (v) => v === null || typeof v === "string";
+const aTime = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+// a day as the server writes one (YYYY-MM-DD) - a real one
+const aDay = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && aTime(`${v}T00:00:00Z`)
+  && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
+const anObject = (v) => v !== null && typeof v === "object";
+function settingShaped(b) {
+  if (!anObject(b) || !anObject(b.your_address) || !anObject(b.data) || !anObject(b.lookup)) return false;
+  const { your_address: a, data: d, lookup: lk } = b;
+  return ["off", "alert", "block"].includes(b.mode)
+    && Array.isArray(b.countries) && b.countries.every((c) => filled(c?.code) && filled(c?.name))
+    && textOrNone(b.time_zone) && typeof b.second_source === "boolean"
+    && (b.updated_at === null || aTime(b.updated_at)) && textOrNone(b.updated_by)
+    && [a.country, a.name, a.second, a.second_name].every(textOrNone)
+    && typeof d.has_data === "boolean" && typeof d.is_old === "boolean" && (!d.has_data || aDay(d.date))
+    && typeof b.install_off === "boolean" && typeof b.install_switch_unknown === "boolean" && textOrNone(b.warning)
+    && typeof b.portal_token === "boolean" && (b.portal_read_at === null || aTime(b.portal_read_at))
+    && filled(lk.provider) && filled(lk.credit) && typeof lk.credit_url === "string" && typeof lk.service === "boolean"
+    && (lk.last_answer === null || aTime(lk.last_answer))
+    && Number.isInteger(lk.not_asked_yesterday) && lk.not_asked_yesterday >= 0;
+}
+// The setting as saved, the caller's address now, the country data's state and the lookup's, and the
+// portal's reads of it - `portal_token` (the organisation has one) and `portal_read_at` (when its portal
+// last read the setting; null: never noted - N501) (backend SignInCountriesOut). Of another shape: a
+// failed read.
+export async function getSignInCountries(tid) {
+  const body = await req(`${mg(tid)}/sign-in-countries`);
+  if (!settingShaped(body)) throw notProper(200);
+  return body;
+}
 // The whole setting, and `code`: YOUR authenticator's (a step-up - never sent again after a pause,
 // N125). Off takes no countries and no time zone. Refused with nothing saved and the code not used:
-// 409 with its `code` (no_country_data, no_lookup_service, no_address, own_network_outside); a wrong
-// code (403 wrong_code) or a lock (429 locked) count as at any step-up.
-export const saveSignInCountries = (tid, { mode, countries, time_zone, second_source, code }) => {
+// 409 with its `code` (no_country_data, no_lookup_service, no_address, own_network_outside - by the
+// registry files -, own_network_outside_lookup - by the lookup service, with its country: `secondName`,
+// N502); a wrong code (403 wrong_code) or a lock (429 locked) count as at any step-up. Its answer
+// says whether this save changed the setting - `changed` (N503, review FX49: only then were the other
+// administrators told). An answer of another shape, or a yes with no JSON at all (a proxy's page - review FX92,
+// as `allowUntil`): the save may have gone through - SAVE_UNREAD says so.
+const SAVE_UNREAD = "The server's answer to the save could not be read, so this page cannot tell whether the "
+  + "setting was saved. Load the page again to see it.";
+export async function saveSignInCountries(tid, { mode, countries, time_zone, second_source, code }) {
   const on = mode !== "off";
   const body = { mode, countries: on ? countries : [], time_zone: on ? time_zone : null,
                  second_source: on && second_source, code };
-  return req(`${mg(tid)}/sign-in-countries`, { method: "PUT", body: JSON.stringify(body), oneTimeCode: true });
-};
+  let answer;
+  try {
+    answer = await req(`${mg(tid)}/sign-in-countries`,
+                       { method: "PUT", body: JSON.stringify(body), oneTimeCode: true });
+  } catch (ex) {
+    if (ex.status >= 200 && ex.status < 300) throw new ApiError(ex.status, SAVE_UNREAD);    // no JSON
+    throw ex;
+  }
+  if (!settingShaped(answer) || typeof answer.changed !== "boolean") throw new ApiError(200, SAVE_UNREAD);
+  return answer;
+}
 
 // --- management: GoPhish sync (single-console, read-only pull) ---
 export const getGoPhishStatus = (tid) => req(`${mg(tid)}/integration/gophish/status`);

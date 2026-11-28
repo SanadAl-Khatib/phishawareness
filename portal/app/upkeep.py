@@ -42,8 +42,11 @@ the next step. A failed run is logged and the next one comes.
   (app/accounts/trusted_countries.py) - a change made in the console reaches
   the portal within one run. No database connection is held while it is asked.
   PhishAwareness away, refusing or answering something else: the copy read last
-  stays; a 404 (a PhishAwareness older than the setting): Off. Said at once,
-  then about once a day while it lasts.
+  stays (never read: Off). A 404 in PhishAwareness's own words (one older than
+  the setting, or no such organisation): the copy read last stays until that
+  has lasted SETTING_GONE_AFTER (a day), then Off - said with since when (S5,
+  N426); any other 404 is a failure like the others. Said at once, then about
+  once a day while it lasts.
 * The administrators' daily summary (Phase 7b, N200; summarise), once every
   SUMMARY_EVERY - the first FIRST_SUMMARY after the start: how many entries
   are new on the Activity page (each CLAIMED by an UPDATE of its
@@ -75,6 +78,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -385,6 +389,7 @@ def read_sign_in_countries(now: datetime | None = None) -> bool:
         if exc.status == 404 and exc.detail in SETTING_GONE:
             with SessionLocal() as db:
                 since, dropped = trusted_countries.gone(db, now, SETTING_GONE_AFTER)
+                on = trusted_countries.stored(db).on         # what stays (RS3, FX84): never read is Off
             if dropped:
                 _failed("sign_in_countries:off", now, "sign-in countries: PhishAwareness has had no such "
                         "setting for this portal's organisation since %s UTC (HTTP 404 - it may be older "
@@ -393,7 +398,8 @@ def read_sign_in_countries(now: datetime | None = None) -> bool:
             else:
                 _failed("sign_in_countries:gone", now, "sign-in countries: PhishAwareness has no such "
                         "setting for this portal's organisation (HTTP 404 - it may be older than this "
-                        "portal) - the setting read last stays until that has lasted a day")
+                        "portal) - %s", "the setting read last stays until that has lasted a day" if on
+                        else "Off: no sign-in is checked by country")
             return False
         with SessionLocal() as db:
             stays = ("the setting read last stays" if trusted_countries.stored(db).on
@@ -413,19 +419,21 @@ def read_sign_in_countries(now: datetime | None = None) -> bool:
 
 
 # --- the administrators' daily summary (Phase 7b, N200; Q4 = A) -------------------------------------
-def _summary_lines(db, now: datetime) -> tuple[bool, int]:
+def _summary_lines(db, now: datetime) -> tuple[bool, int, bool]:
     """The portal's own lines while the organisation's check is on - by the
     portal's copy of the setting and this install's switch (effective: N196,
     N351): (no country data here - N184; how often this portal's lookup
     service could not be asked yesterday, with the tick and a service here -
-    N208, N209) - at most NOT_ASKED_MAX, PhishAwareness's bound (more would
-    refuse the whole summary: P5, N429; it says "at least" there). Off:
-    nothing to say."""
+    N208, N209 - at most NOT_ASKED_MAX, PhishAwareness's bound: more would
+    refuse the whole summary, P5, N429, it says "at least" there; the tick
+    while this portal has no lookup service - by the setting as saved, as
+    effective() drops the tick here: FX22, N439). Off: nothing to say."""
     setting = trusted_countries.effective(db)
     if not setting.on:
-        return False, 0
+        return False, 0, False
     missed = country_lookup.state(now=now, db=db).not_asked_yesterday if setting.second_source else 0
-    return not country_data.has_data(), min(missed, NOT_ASKED_MAX)
+    no_service = trusted_countries.stored(db).second_source and not country_lookup.available()
+    return not country_data.has_data(), min(missed, NOT_ASKED_MAX), no_service
 
 
 def _new_entries(db, now: datetime) -> list:
@@ -441,20 +449,34 @@ def _new_entries(db, now: datetime) -> list:
         .order_by(e.listed_at, e.id).limit(SUMMARY_MAX)).all()
 
 
-def _claim_for_summary(db, rows: list, now: datetime) -> list:
+def _claim_for_summary(db, rows: list, now: datetime, run: str) -> list:
     """The rows this run tells - claimed CLEANUP_BATCH at a time: each batch
-    ONE set-based UPDATE of summarised_at, committed at once (the database
-    review's D5, N446 - a sign-in waits for one batch at most, never for the
-    whole backlog in one write); this run's are the ones it marked `now`, so
-    one another process took first is not among them."""
+    ONE set-based UPDATE of summarised_at and summary_run, committed at once
+    (the database review's D5, N446 - a sign-in waits for one batch at most,
+    never for the whole backlog in one write). This run's are the ones that
+    carry its own value `run` (FX55, FX88 - N622: fresh per run, so one
+    another process took first is not among them, even when that process's
+    run marked the same `now`; plain UPDATE and SELECT - any SQLite the
+    portal runs on).
+    A batch that fails (a busy database, a full disk) puts this run's earlier
+    batches back - its own only - so the next summary counts them (FX83, the
+    re-review's RS6): its session lets go first; a put-back that fails too
+    is logged (_unclaim); the error goes on to the step's own line."""
     e = m.PortalSignInEvent
     mine: set = set()
-    for start in range(0, len(rows), CLEANUP_BATCH):
-        ids = [row.id for row in rows[start:start + CLEANUP_BATCH]]
-        db.execute(update(e).where(e.id.in_(ids), e.summarised_at.is_(None)).values(summarised_at=now)
-                   .execution_options(synchronize_session=False))
-        mine.update(db.execute(select(e.id).where(e.id.in_(ids), e.summarised_at == now)).scalars())
-        db.commit()
+    try:
+        for start in range(0, len(rows), CLEANUP_BATCH):
+            ids = [row.id for row in rows[start:start + CLEANUP_BATCH]]
+            db.execute(update(e).where(e.id.in_(ids), e.summarised_at.is_(None))
+                       .values(summarised_at=now, summary_run=run)
+                       .execution_options(synchronize_session=False))
+            mine.update(db.execute(select(e.id).where(e.id.in_(ids), e.summary_run == run)).scalars())
+            db.commit()
+    except Exception:          # deliberate: whatever stopped the claiming, what it claimed is not lost
+        db.rollback()
+        if mine:
+            _unclaim(sorted(mine), run)
+        raise
     return [row for row in rows if row.id in mine]
 
 
@@ -478,9 +500,9 @@ def summarise(now: datetime) -> int:
             conn = pa.resolve_conn(db)
         except CryptoError:
             conn = None
-        no_data, missed = _summary_lines(db, now)
+        no_data, missed, no_service = _summary_lines(db, now)
         rows = _new_entries(db, now)
-        if not (rows or no_data or missed):
+        if not (rows or no_data or missed or no_service):
             return 0
         if conn is None or not (conn.token and conn.tenant_id):
             _failed("summary:no_token", now, "administrators' summary: not given to PhishAwareness - the "
@@ -488,20 +510,21 @@ def summarise(now: datetime) -> int:
                     if conn is not None else UNREADABLE)
             return 0
         # the claims committed first, a batch at a time: nothing is held while PhishAwareness is asked
-        claimed = _claim_for_summary(db, rows, now)
-    if not (claimed or no_data or missed):  # another process took them meanwhile - and says them
+        run = uuid.uuid4().hex             # this run's own value: its claims carry it (FX88, N622)
+        claimed = _claim_for_summary(db, rows, now, run)
+    if not (claimed or no_data or missed or no_service):    # another process took them meanwhile
         return 0
     status = None
     try:
         status = pa.review_summary(conn, entries=len(claimed),
                                    high=sum(row.kind in sign_in_watch.HIGH_RISK for row in claimed),
                                    employees=len({row.user_id for row in claimed}),
-                                   no_country_data=no_data, not_asked=missed)
+                                   no_country_data=no_data, not_asked=missed, no_lookup_service=no_service)
     except pa.PAError as exc:
         _summary_failed(exc, len(claimed), now)
     finally:
         if status != "sent" and claimed:     # not told - whatever stopped it: in the next summary
-            _unclaim([row.id for row in claimed], now)
+            _unclaim([row.id for row in claimed], run)
     if status is None:
         return 0
     _worked("summary")
@@ -526,16 +549,18 @@ def _summary_failed(exc: pa.PAError, entries: int, now: datetime) -> None:
             "told (%s) - %s", pa.describe(exc), then)
 
 
-def _unclaim(ids: list[str], now: datetime) -> None:
+def _unclaim(ids: list[str], run: str) -> None:
     """The summary did not tell these entries: their claims go back - only
-    while they are still this run's - in a short write of its own, so the
-    next summary counts them (N127). Should that fail, the log says so."""
+    while they carry this run's value (FX88, N622), the value going with the
+    claim - in a short write of its own, so the next summary counts them
+    (N127). Should that fail, the log says so."""
     e = m.PortalSignInEvent
     try:
         with SessionLocal() as db:
             for start in range(0, len(ids), CLEANUP_BATCH):     # a few hundred bound values at a time
-                db.execute(update(e).where(e.id.in_(ids[start:start + CLEANUP_BATCH]), e.summarised_at == now)
-                           .values(summarised_at=None).execution_options(synchronize_session=False))
+                db.execute(update(e).where(e.id.in_(ids[start:start + CLEANUP_BATCH]), e.summary_run == run)
+                           .values(summarised_at=None, summary_run=None)
+                           .execution_options(synchronize_session=False))
             db.commit()
     except SQLAlchemyError as exc:
         log.error("administrators' summary: %d new Activity entries were not told, and could not be put back "

@@ -748,6 +748,8 @@ class SignInCountries(Base):
                                                 server_default=sa_false())
     updated_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False, default=_now)
     updated_by: Mapped[str | None] = mapped_column(String(200))     # actor, like AuditLog.actor
+    # when the organisation's portal last read it (FX18, N501): its proved GET notes it - NULL, never noted
+    portal_read_at: Mapped[datetime | None] = mapped_column(TZDateTime())
 
 
 SIGN_IN_ALLOWANCE_ACTIVE = "removed_at IS NULL"
@@ -764,6 +766,8 @@ class SignInAllowance(Base):
         Index("ix_sign_in_allowances_active", "user_id", "until",                # a person's active ones
               sqlite_where=text(SIGN_IN_ALLOWANCE_ACTIVE), postgresql_where=text(SIGN_IN_ALLOWANCE_ACTIVE)),
         Index("ix_sign_in_allowances_event_id", "event_id"),                    # the entry's own, SET NULL
+        # the foreign key's own (FX27, N510): lock_person's key update and the cascade search by it
+        Index("ix_sign_in_allowances_user_id", "user_id"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     user_id: Mapped[str] = mapped_column(

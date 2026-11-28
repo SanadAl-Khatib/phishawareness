@@ -373,6 +373,13 @@ button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .sec-what strong { display: block; font-weight: 550; }
 .sec-what > span { display: block; font-size: 12px; }
 .sec-what .tag { margin-left: 4px; vertical-align: 1px; }
+/* an entry's active allowances on "To review" (Phase 7b): a line of their own under the entry and its buttons */
+/* - outside .sec-what, whose words describe those buttons (review FX44); at 320 px each Remove wraps under it */
+.sec-item > .allowances { flex: 1 1 100%; min-width: 0; list-style: none; margin: 0; padding: 0;
+  overflow-wrap: anywhere; }
+.sec-item > .allowances li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 12px; padding: 4px 0; }
+.sec-item > .allowances li > span { flex: 1 1 200px; min-width: 0; }
 .tag.high-risk { color: var(--critical-text); border-color: color-mix(in srgb, var(--critical) 45%, transparent); }
 .field textarea { width: 100%; resize: vertical; }
 .center-msg { text-align: center; color: var(--text-dim); padding: 60px 0; }
@@ -560,6 +567,11 @@ fieldset.field legend { padding: 0; margin-bottom: 6px; font-size: 11.5px; color
 .credit { font-size: 11.5px; margin: 8px 0 0; }
 .countries-facts { font-size: 13px; color: var(--text-dim); line-height: 1.5; margin-bottom: 14px; overflow-wrap: anywhere; }
 .countries-facts p { margin: 0 0 6px; }
+/* the Off / Alert / Block cards (review FX31): a group of choices, not a field - `.field label` and `.field input`
+   leave them alone, so they look as the Scoring model's cards; the legend reads as the form's other ones */
+fieldset.countries-modes { border: 0; padding: 0; margin: 0 0 13px; min-width: 0; }
+fieldset.countries-modes legend { padding: 0; margin-bottom: 6px; font-size: 11.5px; color: var(--text-faint);
+  text-transform: uppercase; letter-spacing: 0.06em; }
 
 
 /* GoPhish sync panel */

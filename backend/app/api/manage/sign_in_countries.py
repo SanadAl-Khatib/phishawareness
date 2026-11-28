@@ -14,7 +14,9 @@ Block when the saver's own request came with no client address
 for any saver); an organisation administrator whose own network is outside
 the new list
 (`own_network_outside` - N187; not for the super administrator, who is not
-covered). Every change is on the record with its old and new values, and the
+covered) - or, with the lookup ticked, whose own network the lookup service
+places outside it (`own_network_outside_lookup`, with its answer - FX33,
+N502). Every change is on the record with its old and new values, and the
 organisation's other active administrators and the super administrator are
 emailed who changed it, from what to what (N186) - after the commit.
 """
@@ -49,11 +51,14 @@ NO_LOOKUP_SERVICE = ("This server has no lookup service set up, so it cannot als
 OWN_NETWORK_OUTSIDE = ("Your own address now is outside the countries you chose: this setting would "
                        "stop you too. Add your country, or save it from inside one of them. "
                        "Nothing was saved.")
+OWN_NETWORK_OUTSIDE_LOOKUP = ("The lookup service ({service}) places your own address now in {country}, "
+                              "outside the countries you chose: this setting would stop you too. Add "
+                              "{country}, or save it from inside one of them. Nothing was saved.")   # FX33
 NO_ADDRESS = ("This server cannot see the address your request came from, so Alert and Block would check "
               "nobody. It may be behind a proxy it does not trust: check FORWARDED_ALLOW_IPS. "
               "Nothing was saved.")
 NO_ANSWER = ("The lookup service did not answer in time, so your own address was checked with the "
-             "registry files only. The setting was saved.")
+             "registry files only.")                 # the page says "Saved." itself (FX133)
 NO_COUNTRY_NAME = "no country"            # the lookup service names none for the network
 LOOKUP_WAIT_S = 2                         # a save waits this long at most for the lookup (N209)
 
@@ -65,7 +70,10 @@ _REFUSALS = {
           "description": "Nothing was saved, and the code was not used: no country data "
                          "(`no_country_data`), no lookup service on this server (`no_lookup_service`), "
                          "no client address seen on your request (`no_address`: this server would check "
-                         "nobody), or your own network is outside the new list (`own_network_outside`)."},
+                         "nobody), or your own network is outside the new list (`own_network_outside`) - or, "
+                         "with the lookup ticked, the lookup service places it outside "
+                         "(`own_network_outside_lookup`, with its answer: `second`, a code, and "
+                         "`second_name`)."},
     429: {"model": s.ErrorOrStepRefused,
           "description": "Too many attempts from this address (`detail` only) - or too many wrong "
                          "codes for YOUR account (`locked`, with `until`)."},
@@ -89,14 +97,18 @@ def _second_name(answer: str | None) -> str | None:
     return NO_COUNTRY_NAME if answer == lookup.NO_COUNTRY else countries.name_of(answer)
 
 
-def _out(db: Session, tenant_id: str, setting: tc.Setting, network: str | None,
-         warning: str | None = None) -> s.SignInCountriesOut:
+def _out(db: Session, tenant: m.Tenant, setting: tc.Setting, network: str | None,
+         warning: str | None = None, changed: bool = False) -> s.SignInCountriesOut:
     """The page's answer. With the tick on, "your address now" gives the
     lookup's answer too - the remembered one only: it never waits (N209).
-    The lookup's state is read from the tables every process writes (N208)."""
+    The lookup's state is read from the tables every process writes (N208).
+    Whether the organisation has a portal token, and when its portal last
+    read the setting (FX18, N501). `changed`: true only for a save that
+    wrote the setting - and told the other administrators (FX49, N503)."""
+    tenant_id = tenant.id
     where = countries.country_of(network)
     second = lookup.remembered(network, db=db) if setting.second_source else None
-    day = refresh.data_date()
+    has_data, day, is_old = refresh.data_state(_now())      # one read of the table (FX62)
     state = lookup.state(now=_now(), db=db)
     service = state.provider is not None
     return s.SignInCountriesOut(
@@ -106,14 +118,14 @@ def _out(db: Session, tenant_id: str, setting: tc.Setting, network: str | None,
         updated_at=setting.updated_at, updated_by=setting.updated_by,
         your_address=s.YourAddressOut(country=where, name=countries.name_of(where) if where else None,
                                       second=second, second_name=_second_name(second)),
-        data=s.CountryDataOut(has_data=refresh.has_data(), date=day.isoformat() if day else None,
-                              is_old=refresh.is_old(_now())),
+        data=s.CountryDataOut(has_data=has_data, date=day.isoformat() if day else None, is_old=is_old),
         install_off=not refresh.enabled(),
         install_switch_unknown=refresh.switch_unknown() is not None,
-        lookup_service=service, warning=warning,
+        lookup_service=service, warning=warning, changed=changed,
         lookup=s.LookupStateOut(provider=lookup.NAME, credit=state.credit, credit_url=state.credit_url,
                                 service=service, last_answer=state.last_answer,
-                                not_asked_yesterday=state.not_asked_yesterday))
+                                not_asked_yesterday=state.not_asked_yesterday),
+        portal_token=bool(tenant.portal_service_token), portal_read_at=setting.portal_read_at)
 
 
 def _told(db: Session, tenant_id: str, saver_id: str) -> list[str]:
@@ -140,12 +152,12 @@ def get_sign_in_countries(tenant_id: str, request: Request, db: Session = Depend
     last answer, yesterday's questions it could not be asked). The page asks
     the lookup nothing. Administrators only."""
     enforce_tenant(user, tenant_id)
-    _tenant(db, tenant_id)
-    return _out(db, tenant_id, tc.stored(db, tenant_id), sessions.ip_prefix(client_ip(request)))
+    tenant = _tenant(db, tenant_id)
+    return _out(db, tenant, tc.stored(db, tenant_id), sessions.ip_prefix(client_ip(request)))
 
 
-def _refused(detail: str, code: str) -> StepRefused:
-    return StepRefused(409, detail, code)
+def _refused(detail: str, code: str, **more) -> StepRefused:
+    return StepRefused(409, detail, code, **more)
 
 
 @router.put("/sign-in-countries", response_model=s.SignInCountriesOut, responses=_REFUSALS)
@@ -154,7 +166,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     """Save the whole setting. `code`: the code YOUR authenticator shows now
     (a wrong one counts on your account). Nothing is saved when it is
     refused (see the module's text); a save that changes nothing writes
-    nothing and tells nobody."""
+    nothing and tells nobody - its answer says `changed: false` (FX49)."""
     enforce_tenant(user, tenant_id)
     tenant = _tenant(db, tenant_id)
     network = sessions.ip_prefix(client_ip(request))
@@ -175,7 +187,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     warning = None
     if new.on and new.second_source and not user.is_super_admin:
         warning = _own_network_by_the_lookup(db, new, network, user.id)
-    mails = []
+    mails, changed = [], False
     with two_step.short_wait(db):                          # a busy database: 503, nothing done
         sessions.lock_person(db, user.id)                  # the saver's row first (sessions' order),
         # then the org's - FOR NO KEY UPDATE, as lock_roster (review DB2): an insert that checks a foreign key
@@ -185,6 +197,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
         if refusal is None:
             old = tc.stored(db, tenant_id)
             if old != new:
+                changed = True
                 row = db.get(m.SignInCountries, tenant_id)
                 if row is None:
                     row = m.SignInCountries(tenant_id=tenant_id)
@@ -204,7 +217,7 @@ def set_sign_in_countries(tenant_id: str, body: s.SignInCountriesIn, request: Re
     if refusal is not None:
         raise two_step.refuse(refusal)
     two_step.notify(*mails)
-    return _out(db, tenant_id, tc.stored(db, tenant_id), network, warning)
+    return _out(db, tenant, tc.stored(db, tenant_id), network, warning, changed)
 
 
 def _own_network_by_the_lookup(db: Session, new: tc.Setting, network: str | None, saver: str) -> str | None:
@@ -213,16 +226,20 @@ def _own_network_by_the_lookup(db: Session, new: tc.Setting, network: str | None
     most LOOKUP_WAIT_S, BEFORE the save's transaction (no write lock held,
     N207) and with no database connection held (give_back - the database
     review's D3, N444; the save reads again under its locks). Outside by the
-    service: refused (409 own_network_outside), nothing saved, the code not
-    used. No answer in time: saved by the files' answer, with NO_ANSWER for
-    the page. Its "no country": no opinion - saved."""
+    service: refused (409 own_network_outside_lookup - FX33, N502: its own
+    code, the service's answer and a sentence that names both, as the page
+    shows the files' answer), nothing saved, the code not used. No answer in
+    time: saved by the files' answer, with NO_ANSWER for the page. Its "no
+    country": no opinion - saved."""
     if not standing.stand(True, new.countries, network, second_source=True, available=lookup.available()).ask:
         return None
     give_back(db)
-    answer = lookup.wait(network, LOOKUP_WAIT_S, account=saver)
+    answer = lookup.wait(network, LOOKUP_WAIT_S, account=saver, counted=True)   # a save is no sign-in: FX125
     if answer is None:
         return NO_ANSWER
     if standing.stand(True, new.countries, network, second_source=True, available=True,
                       answer=answer).where == standing.OUTSIDE:
-        raise _refused(OWN_NETWORK_OUTSIDE, "own_network_outside")
+        name = _second_name(answer)
+        raise _refused(OWN_NETWORK_OUTSIDE_LOOKUP.format(service=lookup.NAME, country=name),
+                       "own_network_outside_lookup", second=answer, second_name=name)
     return None

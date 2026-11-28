@@ -243,7 +243,20 @@ endpoints actively reject credential-shaped fields.
   paused request then goes again (both apps' pages ask once for every request
   that waits) - except one that carries a two-step code (a step-up): the code
   that answered the pause has used that code's time, so the page does not send
-  it again and asks for the next code (N125). Only the sign-out is not paused:
+  it again and asks for the next code (N125). Both apps' pages send only a
+  complete code there (the user's Gate 2 answer A1): at most 64 characters
+  that, with every white-space character dropped (the 29 that Python's
+  `str.split()` drops, as `totp.normalise` does), are six decimal digits of
+  any script - what the servers can read as the authenticator's code; one
+  they cannot read counts as a wrong code. Anything else typed is not sent -
+  no try is counted - and the field says "Type the 6 digits your
+  authenticator app shows now."; a blank field is as before. The check uses
+  the browser's own list of decimal digits: a browser whose list is newer
+  than the server's can send six digits of a script the server does not know
+  yet, and they are refused as a wrong code - as before this check. A browser
+  whose list is older than the server's holds back six digits of a script it
+  does not know: nothing is sent and no try is counted. Only the
+  sign-out is not paused:
   End, Forget and "This wasn't me" on the Security page wait for the code like
   every other request, both apps (the user's Gate 2 answer A2 - see residual
   (3)). Each network is confirmed on its own - the owner's code
@@ -307,10 +320,15 @@ endpoints actively reject credential-shaped fields.
   portal's outbox, writes the wrong-password counts and the daily summary, and
   once a day deletes, in batches of 500, the sign-in records older than 90
   days (events, devices, sessions that ended, used / revoked / expired account
-  links) - never the audit logs, the two-step tables or accounts. Every email
+  links) - never the audit logs, the two-step tables or accounts; the
+  backend's, on SQLite, also empties the `-wal` at every run, last (B1b -
+  "Deleted data in the SQLite files", sections 3 and 5). Every email
   and outbox row is claimed by an UPDATE first, so two processes send it once.
   Each step of a run stands on its own: a busy database is logged (by name, never
-  the error's text) and the next run tries again; any other database error is
+  the error's text) and the next run tries again - except at the `-wal`'s
+  emptying, where another connection keeping it from finishing is SQLite's
+  answer, not an error: that run says nothing, and a `-wal` no run could empty
+  for a day is a warning once a day; any other database error is
   logged by name about once a day, any other failure with its traceback, and
   the run goes on to the next step.
 - **Trusted countries (Phase 7b):** an organisation can say from which
@@ -325,8 +343,10 @@ endpoints actively reject credential-shaped fields.
   administrators; the portal follows a change within 5 minutes. It refuses
   what would lock the organisation out or check nothing: Alert or Block with no
   country data on the server, with no address for the saving administrator, or
-  from a network outside the countries being saved (no lock-out of the one who
-  saves - 409s with their reasons); the tick without a lookup service. *Where an
+  from a network outside the countries being saved - by the registries' file
+  or, with the tick, by the lookup service (no lock-out of the organisation
+  administrator who saves - 409s with their reasons, the code not used); the
+  tick without a lookup service. *Where an
   address is:* the network (a /24, or a /48 for IPv6) is looked up in the
   internet registries' daily file - the NRO's combined "delegated-extended"
   file (`https://ftp.ripe.net/pub/stats/ripencc/nro-stats/latest/`), fetched
@@ -344,13 +364,24 @@ endpoints actively reject credential-shaped fields.
   it on "To review". *Block* stops it once the password and the code were
   right (403 `needs_approval`): no session, the code is used - a two-step
   set-up made there is undone, a recovery code used there is spent and its
-  owner told -, the administrators are emailed and it waits on "To review". Its
-  sentence names no country: whoever typed the code learns nothing of the list
-  (N324). *Running sessions:* every request is checked as its sign-in was;
+  owner told, by email and on the page (the refusal's `recovery_used`: "The
+  recovery code you typed is used up and will not work again." - only the
+  right password and a right code reach that refusal, so it gives nothing
+  away) -, the person and the administrators are emailed and it waits on
+  "To review". Its sentence names no country: whoever typed the code learns
+  nothing of the list (N324). The emails are bounded per person and country:
+  one to the person and one to the administrators a day under Alert, an hour
+  under Block; and a session puts at most 20 such entries on record an hour -
+  past that, its uses from outside are neither recorded nor mailed that hour
+  (the setting still applies to each; the log says so - N326). *Running
+  sessions:* every request is checked as its sign-in was;
   under Block a request from a network outside is refused - a 401
   `outside_country` that is NOT an end: the session stands, the next request
   from a trusted network simply works, and both apps' pages say why until one
-  does. *The day trust* (Alert and Block): a device that completed a
+  does (both go by the order their requests were sent: a late answer to an
+  earlier request neither ends the line nor brings it back - N467, FX68, N611,
+  FX89).
+  *The day trust* (Alert and Block): a device that completed a
   sign-in, or typed the code to go on (Phase 7a's N19), on a network inside
   is trusted until the
   organisation's midnight on every other network inside - the code to go on is
@@ -368,25 +399,50 @@ endpoints actively reject credential-shaped fields.
   sign-in, Block waits at most 2 seconds for its answer; a later answer counts
   from the next request. A breaker (3 failures in a row: no question for 5
   minutes), a daily cap (`COUNTRY_LOOKUP_DAILY_MAX`, 10,000) and a daily cap per
-  account (50) bound it; without its answer the file decides alone, and the
-  daily summary says how often that was. A question they kept back is asked
+  account (50, counted in each process) bound it; without its answer the file
+  decides alone, and the daily summary says how often that was. A question they kept back is asked
   again by the session's next request once 5 minutes have passed or the day
-  has changed - a sign-in's, about the network it signed in from (FX16).
+  has changed - a sign-in's, about the network it signed in from (FX16) -
+  with the day trust that sign-in or code to go on gave, which an answer
+  outside clears as a first answer would (FX82). One that either daily cap
+  kept back is asked again only once the UTC day has changed - but not one
+  the lookup had already taken: one a process took before it learned that
+  `COUNTRY_LOOKUP_DAILY_MAX` was met, or one a database error stopped before
+  it went out; their sessions do not ask about those networks again, and the
+  file alone judges them (FX127, residual (21)). A session's question about
+  one network counts as not asked once a UTC day at most, however often it is
+  asked again - refused, or sent and failed (FX76, FX125). A sign-in counts
+  there once, by the question asked after the file alone let it in - its
+  password and code steps' own questions never count, refused or failed
+  (FX121, FX125). A sign-in from outside that an allowance let in by the file
+  alone asks that question too: an answer that places the network outside
+  the trusted countries, in a country the allowance does not hold, stops the
+  next request of a console session or a portal employee's session (FX126) -
+  not a portal administrator's (residual (12)).
   IPinfo's data is under CC BY-SA 4.0:
   its credit line - "IP address data is powered by IPinfo", linked to
   `https://ipinfo.io` - is shown wherever one of its answers is (the setting
-  page, both review lists, the console's Security panel), and in these
-  documents. *Allow
+  page and the portal's Settings card, both review lists, both Security
+  pages), and in these documents; an email that names one of its answers
+  carries the line as plain text, on its own after the "From" - emails carry
+  no links (FX35). *Allow
   until:* on a sign-in Block stopped, another administrator (never the person
   themself) may let that person in from outside until the end of a day at most
   30 days on (the organisation's days): from the countries that were outside
   then, from chosen countries (1 to 30), or from all countries - which needs
   that administrator's own code; the entry is marked reviewed with an optional
   note, the person is emailed, and an allowance wider than the entry is
-  emailed to the other administrators (and the super administrator) - all on
-  the record. Remove (asked first) ends one at once; the entries an allowance
-  is active on have a list of their own ("Allowed"). *The portal* keeps its own
-  copy of the setting (read from PhishAwareness by its upkeep job), its own
+  emailed to the other administrators (and the super administrator - who, when
+  the account is not theirs to review, is told who can remove it: the
+  organisation's administrators, FX116) - all on the record. Remove (asked first) ends one at once; the entries an allowance
+  is active on have a list of their own ("Allowed"). The upkeep job deletes an
+  allowance 90 days after it ended (removed or run out), the lookup's
+  remembered answers after 7 days and its daily counts after 90 days - in
+  both apps. *The portal* keeps its own
+  copy of the setting (read from PhishAwareness by its upkeep job;
+  PhishAwareness notes the reads - its setting page says when the portal last
+  read it, or that it has not since the setting's last change, and its daily
+  summary says when it has not for an hour), its own
   country data and its own lookup service, and checks its employees' sign-ins
   and requests itself - an employee never waits for PhishAwareness; its
   administrators' sessions are checked too (their allowances are
@@ -394,7 +450,8 @@ endpoints actively reject credential-shaped fields.
   PhishAwareness (N12's two new kinds), and so does its daily summary. A
   wider allowance given on the portal is told through PhishAwareness first,
   bounded as N12 is: at most 20 an organisation in 24 hours, the same one
-  once an hour, and only from a session the organisation's portal signed in
+  once an hour (unless it was removed meanwhile: then it is told again -
+  FX80, FX111), and only from a session the organisation's portal signed in
   (its forwarding proved at `/verify`) - nothing is kept that was not told.
   *Switches:* `SIGN_IN_COUNTRIES=off` (backend) and `PORTAL_SIGN_IN_COUNTRIES=off`
   (portal) make every organisation Off on that install - the emergency switch
@@ -484,8 +541,36 @@ endpoints actively reject credential-shaped fields.
   have survived indefinitely. The portal's startup schema patch now blanks
   both (blanking rather than `DROP COLUMN`: it works below SQLite 3.35 and
   does not rewrite the table).
+- **Deleted data in the SQLite files:** every SQLite connection of both
+  apps sets `PRAGMA secure_delete = ON` - the connect listeners of
+  `backend/app/db/base.py` and `portal/app/db.py` (every engine: the apps',
+  Alembic's, the key rotations') and the two connections of the copy taken
+  before a migration or a key rotation. A delete then overwrites the row
+  where it lies - its table cell, its index entries, the pages it frees -
+  with zeros, on every SQLite build (the one Python bundles on Windows would
+  keep its bytes). In the portal (SQLite's rollback journal) those zeros are
+  in the database file once the delete is committed. The backend runs in WAL
+  mode: its upkeep job empties the `-wal` at every run (every 5 minutes;
+  `PRAGMA wal_checkpoint(TRUNCATE)`, its last step - it waits at most 100 ms
+  for the database, then holds the write lock while it copies the `-wal`
+  into the file), so the zeros reach the database file, and the `-wal`'s
+  earlier frames are gone, at the job's next run. What a delete does not
+  overwrite - an earlier copy of the row that SQLite's own page rebuilds
+  left in an unused part of a page - and what else stays are in section 5,
+  "Deleted data in the SQLite files". Postgres is not changed.
 - **Validation:** Pydantic models enforce types, enums, and length caps
   throughout; a forbidden-key guard blocks credential-like fields.
+- **The console's safety net (the user's Gate 2 answer E2):** an error while
+  a page of the console is drawn shows a card - "This page could not be
+  shown", one sentence and Reload - never a blank page. The error goes to the
+  browser's console with its name, its message and the components it happened
+  in - never the page's text, its props or its state. Only drawing is caught
+  there: an error in an event handler or in a request's answer is handled
+  where it happens, as before. What the console keeps in the browser's
+  storage and reads while drawing - the signed-in profile and the super
+  administrator's last organisation - is checked where it is read: a value of
+  another shape than the console writes counts as none and is removed, so no
+  reload meets it again (a profile of another shape: the signed-out page).
 
 
 ## 4. Hardening applied in this pass
@@ -577,6 +662,48 @@ endpoints actively reject credential-shaped fields.
   skips) TLS against its own GoPhish server independently, so one tenant's
   self-signed cert can't force every other tenant sharing this deployment to
   also disable verification.
+- **Deleted data in the SQLite files - what still stands (B1).** Measured
+  with each app's own engine. (1) The backend runs in WAL mode: until its
+  upkeep job's next run (every 5 minutes) empties the `-wal`, the database
+  file keeps a row that was in it, and the `-wal`'s frames written before
+  the delete - the row's insert, say - keep its bytes. (2) That run cannot
+  finish while another connection holds an old snapshot (a database viewer
+  left open) or the write lock: it waits at most 100 ms for them and the
+  next run tries again; a `-wal` no run could empty for a day is said in the
+  log, a warning once a day. When it does run, it also holds the write lock
+  while it copies the `-wal` into the file - measured (R2): 15-16 ms at about
+  1,000 frames (4 MB), 156-188 ms at about 8,000 (34 MB); a writer whose own
+  wait runs out first (a session's touch waits 500 ms) is skipped and tries
+  again later. Nor does it run with the job switched off (`UPKEEP`).
+  A stop between a delete and the next run leaves the `-wal` beside the file
+  - neither app closes its connections when it stops - until the first run
+  after the next start, which comes at once. (3) The setting does not reach back: what was deleted before
+  this version keeps its bytes until SQLite reuses the space or a VACUUM
+  rewrites the file - the key rotation (`scripts/rotate_encryption_key.py`,
+  which `make_local_secrets.py` runs) VACUUMs the file and empties the `-wal`
+  each time it succeeds. (4) A
+  copy - a backup, or the `<file>.pre-<revision>-<time>.bak` a migration
+  keeps - holds what the file held when it was made, free space and all.
+  (5) The portal's `-journal`, deleted at each commit, and the backend's
+  `-wal`, cut to nothing at each emptying, leave their blocks in the disk's
+  free space, where SQLite cannot reach. (6) A delete overwrites the row
+  where it lies, not an earlier copy of it that SQLite's own page rebuilds
+  (a page split or merge, as rows around it are added, changed or removed)
+  left in an unused part of a page still in use: that copy stands in the
+  database file - in both apps, the backend's after its checkpoint too -
+  until SQLite writes over that space or a VACUUM rewrites the file.
+  Measured (R2), not a bound: 2 of 300 employees an administrator had edited
+  and then removed still had their names in the backend's file after the
+  job's run; 23 of 1,500 rows deleted from a busy table in the portal's
+  file; 0 of 2,610 recovery codes used, replaced or reset, and 0 of 721
+  sessions the 90-day cleanup deleted.
+  The key rotation makes a VACUUM each time it succeeds; to make one, stop
+  the app and run `python scripts/rotate_encryption_key.py --backup` from
+  `backend/` (the portal: from `portal/`) - with the key unchanged it
+  re-encrypts the secrets under the same key, then rewrites the file and
+  empties the `-wal` (exit 0; 75: not compacted - run it again).
+  Postgres keeps a deleted row in its data files and its write-ahead log
+  until their space is reused.
 - **Two-step sign-in - what remains.** (1) Until an account has set it up,
   its password alone can set it up - inherent in enrolling at the first
   sign-in; the Users table shows who has not yet, and invitation links expire.
@@ -738,12 +865,15 @@ endpoints actively reject credential-shaped fields.
   which lets any client choose its own address with X-Forwarded-For (a
   private one counts as inside): Block and the network checks would then check
   nothing, and the setting page could not see it. A request with no usable
-  address is not checked (the log says so once); the setting page shows "Your
-  address now". (6) The super administrator is never checked (no
-  organisation) and there is one per install: if every administrator of an
+  address is not checked (the log says so at once, then about once a day); the
+  setting page shows "Your address now". (6) The super administrator is never
+  checked (no organisation) and there is one per install: if every administrator of an
   organisation is abroad under Block, the super administrator, Remove /
   "Allow until", `SIGN_IN_COUNTRIES=off` or `app.admin_recovery` is the way
-  back. A save cannot lock out the administrator who saves it. (7) An
+  back. A save cannot lock out the administrator who saves it. Block's
+  sentence says "Your administrators have been told" whoever was told: with
+  no other active organisation administrator and no active super
+  administrator, nobody was. (7) An
   administrator with their password and their phone can switch the check off,
   or allow one account from all countries for up to 30 days - the other
   administrators are told, and it is on the record. (8) The portal's service
@@ -757,30 +887,105 @@ endpoints actively reject credential-shaped fields.
   `https://ipinfo.io/terms-of-service`; its data-processing agreement, which
   every IPinfo account accepts: `https://ipinfo.io/data-processing-agreement`;
   its privacy policy: `https://ipinfo.io/privacy-policy`). The operator
-  checks their own data-protection duties before setting it up; unticking it,
-  or unsetting
-  `COUNTRY_LOOKUP` / its key, stops it at once - the registries' file alone is
-  a complete check. (10) A wrong or compromised provider can only add stops:
+  checks their own data-protection duties before setting it up; unticking it
+  stops it (the portal follows within 5 minutes), and so does unsetting
+  `COUNTRY_LOOKUP` / its key - for the portal's own questions, the portal's
+  `PORTAL_COUNTRY_LOOKUP` / its key; the registries' file alone is a complete
+  check. (10) A wrong or compromised provider can only add stops:
   false alerts and blocks until an administrator allows the person or unticks
   it (if it calls everyone outside under Block: the super administrator
-  unticks it, or the operator unsets the key or sets `SIGN_IN_COUNTRIES=off`).
+  unticks it, or the operator unsets the key or sets `SIGN_IN_COUNTRIES=off` -
+  at the portal its own key, or `PORTAL_SIGN_IN_COUNTRIES=off`).
   A provider that is down, slow or over its limit leaves the file to decide
   alone - and so does whoever uses up the daily cap; the daily summary says how
-  often. A leaked token lets others use up its limit. (11) Block's 2-second
+  often. A question that was sent but failed (the 5-second deadline, an error,
+  the provider's limit) is not asked again for the sign-ins and sessions that
+  asked it - the file decided for them; only one the lookup refused before
+  taking it is asked again (FX16, FX122). One it had taken and then kept back
+  unsent is not: one a process took before it learned that
+  `COUNTRY_LOOKUP_DAILY_MAX` was met, or one a database error stopped before
+  it went out (FX127, residual (21)). A leaked token lets others use up its
+  limit.
+  (11) Block's 2-second
   wait at a sign-in: an answer that comes later lets that sign-in in by the
   file (it has replaced the owner's earlier session); a late "outside" stops
   it from its next request - a day-trusted device may make a few requests
   from such a network first. A late answer that meets a busy database is
-  tried twice more, 2 seconds apart (FX23); still busy, it is logged with the
-  session, and nobody is told of it. The service's name lookup (DNS) has no timeout of
+  tried twice more, 2 seconds apart (FX23) - holding one of the lookup's 4
+  workers up to about 19 seconds meanwhile; still busy, it is logged with the
+  session: then only a later request of that session from that network puts
+  it on record and tells (Block refuses that request), and a day trust given
+  with the question stays until the organisation's midnight. The service's
+  name lookup (DNS) has no timeout of
   its own: a slow resolver can hold one of its 4 workers past the 5-second
   deadline (the sign-in itself waits 2 seconds at most). (12) A portal with no
   lookup service of its own checks by the file alone (N209, N370): there, a
   late "outside" that PhishAwareness's own service gives for an
   administrator's sign-in is emailed but not followed by the portal's refusal.
+  Whether the portal has a service of its own or not: when an allowance let
+  an administrator in from outside by the file alone, the question asked
+  after that sign-in (FX126) is PhishAwareness's; its answer is kept there
+  for a day and judges that person's next sign-in from that network, but not
+  that portal session - the portal judges the session by its own file and
+  its own service's answers, and a running session never asks about a
+  network the file puts outside; nobody is told of that answer either, as
+  that question has no callback (FX137).
   (13) The 90-day cleanup keeps an entry while an allowance on it is active
-  (N336) - at most 30 days longer. An allowance's end is the organisation's
-  midnight; the review lists show it in the viewer's own time.
+  (N336) - at most 30 days longer -, also one given at the moment the cleanup
+  comes to that entry (FX30: the first to hold the entry goes on; an entry
+  the cleanup deleted first is not found, and nothing is allowed). An
+  allowance's end is the organisation's midnight; the review lists say it as
+  the organisation's day. (14) The daily summary commits its claim on an
+  organisation's trusted-countries lines before it claims the entries
+  (N519). When that run then fails, it puts its claims back - but another
+  process whose summary ran in between has skipped that organisation: those
+  lines come with the failing process's next run that goes through (5
+  minutes later at the earliest). A put-back that fails too (the database
+  still busy) is kept and made first by that process's next run - its summary
+  stays due while one is kept (FX104, FX128);
+  a process that stops while one is kept leaves the claim, and that
+  organisation's lines come the next day - late, never lost. (15) Two
+  administrators who allow each other's stopped sign-ins in the same second
+  (Postgres): one of them is told the server is busy and tries again; nothing
+  is kept from the refused try (N635). (16) The daily summary's hour after
+  which a portal "has not read" its setting counts from this server's start
+  too, so a summary within an hour of a start never says it - and the first
+  comes a minute after the start (N512). A summary that is not told (no
+  administrator could be emailed; for the portal's, PhishAwareness away) is
+  tried a day later with a new "yesterday": the lookup's misses of the day
+  it missed are never told (that day's count stays in the database for 90
+  days). (17) The setting page's lookup state - its last answer, yesterday's
+  misses - is the whole install's: one organisation's administrators see
+  when any organisation's sign-ins last asked it (the service, its key and
+  its caps are shared). (18) At the portal's administrator pages: an
+  administrator who is also a portal employee under another address can
+  allow their own employee account (the portal compares addresses); a
+  removed allowance still lets that administrator's own requests through
+  until the portal's next check of their session, within a minute - as a new
+  one counts from then; and "Am I still signed in?" and the code to go on
+  still tell PhishAwareness of a network outside, once per session, network
+  and kind, which counts as the administrator's activity there. (19) An entry
+  a late answer wrote before the lists said how an entry came (W1) reads as a
+  running session's use under Block and as a sign-in's own check under
+  Alert. (20) A reset or sign-up link opened in a portal tab takes the tab
+  over (N629) - from the account signed in there, and from a sign-in still on
+  its way, whose late yes is signed out quietly when it comes (FX131, N841,
+  N842). While the link's page is up, the tab shows no "Still there?" and no
+  Sign out for the account it left; and the page draws nothing of a late yes
+  whose quiet sign-out could not be made (a busy server, no answer). Either
+  stays signed in in the browser until it signs out in a tab of its own or
+  the server ends it - an employee's also until the link's "Save my
+  password", which signs out the employee signed in here (or says it could
+  not).
+  (21) A process learns that the day's cap (`COUNTRY_LOOKUP_DAILY_MAX`) is
+  met only when a question cannot take its place under it: then neither that
+  question nor any other the process had taken that still waited for its
+  place (in flight, 64 at most) is sent, nor is one a database error stops
+  before it goes out. The lookup had taken them, so their sessions do not ask
+  about those networks again - the file alone judges them while those
+  sessions last - and they count in the summary's number as any question
+  that brings no answer does (FX127, N639). One account's daily cap is not
+  among them: it refuses a question before the lookup takes it.
 - **Sessions are server-side and revocable in both apps** (sign-out, a newer
   sign-in, a password / role / account change, a new `SECRET_KEY` /
   `PORTAL_SECRET_KEY`; in the portal also a completed reset link, leaving the
@@ -809,7 +1014,8 @@ endpoints actively reject credential-shaped fields.
 - [ ] Keep the **upkeep jobs** on (`UPKEEP`, `PORTAL_UPKEEP` - on unless 0 /
       false / no; off only in the tests): without them no delayed email, no
       portal alert reaches the administrators, no wrong password is written,
-      no daily summary is sent and nothing older than 90 days is deleted.
+      no daily summary is sent, nothing older than 90 days is deleted and the
+      backend's `-wal` is not emptied (a deleted row's bytes can stand in it).
 - [ ] Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy's
       address for both apps, so the sign-in watch sees the client's network -
       never `*` (any client could then choose its address: the network and

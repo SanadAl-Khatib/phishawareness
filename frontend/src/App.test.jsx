@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import { getSession } from "./api.js";
-import { deferred, fakeServer, signIn, signInSteps, typeCode } from "./test/server.js";
+import { deferred, fakeServer, noticeTold, screenTold, signIn, signInSteps } from "./test/server.js";
 
 const dashboard = (tid, answer) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET /api/v1/tenants/${tid}/dashboard/${p}`, answer]));
@@ -16,8 +16,8 @@ describe("a department viewer", () => {
                                 "GET /api/v1/setup/status": { body: { needed: false } } });
     render(<App />);
     expect(screen.getByRole("heading", { name: "No department yet" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "This account has no department yet - ask your administrator to set one, then sign in again.");
+    await screenTold("This account has no department yet - ask your administrator to set one, then sign in "
+      + "again.");
     expect(server.requests).toHaveLength(0);
     await userEvent.setup().click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
@@ -64,6 +64,20 @@ describe("as main.jsx renders it - inside React.StrictMode (review FX14)", () =>
   });
 });
 
+// The next two tests sign out and in again, typing the address, the password and the code (review FX119). With
+// user-event's default delay it hands the event loop back after EVERY key - about 90 times in the first test: 2-4 s
+// alone, 8-12 s beside three full console runs, past Vitest's 5 s. And a test that runs out of time is not stopped:
+// the first one's typing went on into the field the NEXT test was typing in ("pvh@reaxsaem phleer.etest" - its
+// "phrase here" inside the next test's "v@example.test"), so the next test found no code field. So these two type
+// with no delay - each string in one go, which no other test can come between - and keep their queries to their own
+// page (`within` its container): a late step finds nothing there.
+const typing = () => userEvent.setup({ delay: null });
+const typeCodeIn = async (page, user, code = "123456") => {
+  await user.type(await page.findByLabelText("Code from your authenticator app"), code);
+  await user.click(page.getByRole("button", { name: "Sign in" }));
+};
+
+// the whole app: two sign-outs, two sign-ins typed (password, code), the organisations read twice - 1.0 s alone, up to 6.3 s beside three whole suites (FX120b)
 test("the next account starts fresh: no organisations, sample note or tab from the last one", async () => {
   const LIST = [{ id: "o1", name: "Contoso", created_at: null, users: 1, invited: 0, employees: 3 }];
   const profile = (role, tenant_id) => ({ role, tenant_id, email: `${role}@example.test`,
@@ -77,29 +91,29 @@ test("the next account starts fresh: no organisations, sample note or tab from t
     "GET /api/v1/setup/status": { body: { needed: false } },
     ...signInSteps(profile("org_admin", "t1"), profile("super_admin", null)),
     ...dashboard("t1", { status: 500, body: { detail: "not in this test" } }) });
-  render(<App />);
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Load sample data" }));
-  await screen.findByText("Sample data is only available on a development server.");
+  const page = within(render(<App />).container);
+  const user = typing();
+  await user.click(await page.findByRole("button", { name: "Load sample data" }));
+  await page.findByText("Sample data is only available on a development server.");
   const signInAs = async () => {
-    await user.click(screen.getByRole("button", { name: "Sign out" }));
-    await user.type(await screen.findByLabelText("Email"), "x@example.test");
-    await user.type(screen.getByLabelText("Password"), "a long passphrase here");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-    await typeCode(user);
+    await user.click(page.getByRole("button", { name: "Sign out" }));
+    await user.type(await page.findByLabelText("Email"), "x@example.test");
+    await user.type(page.getByLabelText("Password"), "a long passphrase here");
+    await user.click(page.getByRole("button", { name: "Sign in" }));
+    await typeCodeIn(page, user);
   };
   await signInAs();                                                      // an org admin
-  await waitFor(() => expect(within(screen.getByRole("navigation")).getAllByRole("button")
+  await waitFor(() => expect(within(page.getByRole("navigation")).getAllByRole("button")
     .map((b) => b.textContent)).toEqual(["Overview", "People", "Trends", "Manage", "To review"]));
   await signInAs();                                                      // a super admin again
   await waitFor(() => expect(server.sent("GET /api/v1/organisations")).toHaveLength(2));
-  expect(screen.queryByRole("rowheader", { name: "Contoso" })).toBeNull();   // not the last list
+  expect(page.queryByRole("rowheader", { name: "Contoso" })).toBeNull();     // not the last list
   again.resolve({ body: LIST });
-  expect(await screen.findByRole("rowheader", { name: "Contoso" })).toBeInTheDocument();
-  expect(await screen.findByRole("button", { name: "Load sample data" })).toBeInTheDocument();
-  expect(screen.queryByText("Sample data is only available on a development server.")).toBeNull();
+  expect(await page.findByRole("rowheader", { name: "Contoso" })).toBeInTheDocument();
+  expect(await page.findByRole("button", { name: "Load sample data" })).toBeInTheDocument();
+  expect(page.queryByText("Sample data is only available on a development server.")).toBeNull();
   expect(server.sent("GET /api/v1/organisations")).toHaveLength(2);     // loaded afresh
-});
+}, 20_000);
 
 test("the next account opens on Overview, whatever tab the last one was on", async () => {
   signIn({ role: "org_admin", tenant_id: "t1" });
@@ -110,16 +124,16 @@ test("the next account opens on Overview, whatever tab the last one was on", asy
     "GET /api/v1/setup/status": { body: { needed: false } },
     ...signInSteps({ role: "dept_viewer", tenant_id: "t1", email: "v@example.test",
                      department_scope: "Finance" }) });
-  render(<App />);
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Manage" }));
-  await user.click(screen.getByRole("button", { name: "Sign out" }));
-  await user.type(await screen.findByLabelText("Email"), "v@example.test");
-  await user.type(screen.getByLabelText("Password"), "a long passphrase here");
-  await user.click(screen.getByRole("button", { name: "Sign in" }));
-  await typeCode(user);
+  const page = within(render(<App />).container);
+  const user = typing();
+  await user.click(await page.findByRole("button", { name: "Manage" }));
+  await user.click(page.getByRole("button", { name: "Sign out" }));
+  await user.type(await page.findByLabelText("Email"), "v@example.test");
+  await user.type(page.getByLabelText("Password"), "a long passphrase here");
+  await user.click(page.getByRole("button", { name: "Sign in" }));
+  await typeCodeIn(page, user);
   await waitFor(() => expect(server.sent("GET /api/v1/tenants/t1/dashboard/summary")).toHaveLength(2));
-  expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active");
+  expect(page.getByRole("button", { name: "Overview" })).toHaveClass("active");
 });
 
 describe("signing out (review FX3)", () => {
@@ -214,9 +228,8 @@ describe("a page whose account left, and sign-outs that did not finish (review F
     const { user } = consoleFor({ [LOGOUT]: { status: 500, body: { detail: "boom" } } });
     await user.click(await screen.findByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "You are signed out here, but the server did not confirm it - the sign-in ends by itself "
-      + "after 30 minutes without use.");
+    await noticeTold("You are signed out here, but the server did not confirm it - the sign-in ends by "
+      + "itself after 30 minutes without use.");
     expect(screen.getByLabelText("Email")).toHaveValue("ana@example.test");
     expect(getSession()).toBeNull();
   });

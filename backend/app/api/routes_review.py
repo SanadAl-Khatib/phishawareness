@@ -56,10 +56,26 @@ AT_ANY = "allow_any"                          # the step-up's `at` for "all coun
 OWN_ENTRY = "Nobody approves their own sign-in - another administrator must."
 BAD_DATE = "Pick a date from today to 30 days from now, by your organisation's own days."
 ALLOWED = "You may sign in from outside the countries your organisation trusts"
+# an administrator's act, not the person's own (FX34, W3): no "If this was you"
+ALLOWED_CLOSING = ("An administrator gave you this permission: there is nothing to do. If you did not ask "
+                   "for it, tell an administrator of your organisation - they can remove it.")
 WIDER_ADMIN = "An account may sign in from more countries than it was stopped from"
+# what to do, and where: once allowed, the entry is on the Allowed list (FX34, W5) - no reset text
+WIDER_FACT = ("What to do", "if it should not be, remove it: in the console, open To review, then "
+                            "Allowed - it is on the account's stopped sign-in.")
+# ... for a reader whose own lists do not show the account - a super administrator, when the account's
+# organisation has its own administrators (_theirs): who can act (FX116, N632)
+WIDER_FACT_ASK = ("What to do", "if it should not be, ask the administrators of the account's organisation "
+                                "to remove it - they find it in the console under To review, then Allowed. "
+                                "Your own lists do not show it.")
+WIDER_CLOSING = ("The account's owner was told too. If you do not know why it was given, ask the "
+                 "administrator who gave it. Open PhishAwareness yourself - type its address or use your "
+                 "own bookmark, not a link in an email.")
 # Remove (N191, N214)
 NO_ALLOWANCE = "No such allowance is active for an account you review."
 WITHDRAWN = "Your permission to sign in from outside the countries your organisation trusts was withdrawn"
+WITHDRAWN_CLOSING = ("An administrator withdrew it: there is nothing to do. If you still need to sign in "
+                     "from there, ask an administrator of your organisation.")
 _ALLOW_REFUSALS = {
     **s.refusals(401, 404, 503),
     403: {"model": s.ErrorOrStepRefused,
@@ -70,15 +86,23 @@ _ALLOW_REFUSALS = {
 }
 
 
+def _supers_review():
+    """The accounts whose entries a super administrator reviews - every
+    super administrator alike: the organisation administrators', and every
+    account of an organisation with no other active organisation
+    administrator; never a super administrator's own."""
+    u, other = m.User, aliased(m.User)
+    administered = exists(select(other.id).where(
+        other.tenant_id == u.tenant_id, other.role == m.UserRole.org_admin,
+        other.status == m.UserStatus.active, other.id != u.id))
+    return and_(u.role != m.UserRole.super_admin, or_(u.role == m.UserRole.org_admin, ~administered))
+
+
 def _theirs(user: CurrentUser):
     """The accounts whose entries `user` reviews."""
     u = m.User
     if user.role == m.UserRole.super_admin.value:
-        other = aliased(m.User)
-        administered = exists(select(other.id).where(
-            other.tenant_id == u.tenant_id, other.role == m.UserRole.org_admin,
-            other.status == m.UserStatus.active, other.id != u.id))
-        return and_(u.role != m.UserRole.super_admin, or_(u.role == m.UserRole.org_admin, ~administered))
+        return _supers_review()
     return and_(u.tenant_id == user.tenant_id, u.id != user.id)
 
 
@@ -109,15 +133,18 @@ def review_list(state: Literal["open", "reviewed", "allowed"] = "open", user: Cu
                 db: Session = Depends(get_db)):
     """The entries that wait for review - or those reviewed, or those an
     allowance is active on (N214) - newest first, each with its active
-    allowances."""
-    e, u, t, a = m.SignInEvent, m.User, m.Tenant, m.SignInAllowance
+    allowances and its organisation's time zone as its setting holds it
+    (FX66, N507: null - none, its days are UTC's; per entry, as a super
+    administrator's list spans organisations)."""
+    e, u, t, a, sc = m.SignInEvent, m.User, m.Tenant, m.SignInAllowance, m.SignInCountries
     now = sessions._now()
     # `allowed`: by the active allowances (a few rows), not by the 90 days - Remove stays in reach
     which = ((e.id.in_(select(a.event_id).where(_active(now))),)
              if state == "allowed" else
              (e.created_at >= now - sign_in_watch.LOOK_BACK,
               e.reviewed_at.is_(None) if state == "open" else e.reviewed_at.is_not(None)))
-    q = (select(e, u.email, u.role, t.name).join(u, u.id == e.user_id).outerjoin(t, t.id == u.tenant_id)
+    q = (select(e, u.email, u.role, t.name, sc.time_zone).join(u, u.id == e.user_id)
+         .outerjoin(t, t.id == u.tenant_id).outerjoin(sc, sc.tenant_id == u.tenant_id)
          .where(e.listed_at.is_not(None), _theirs(user), *which)
          .order_by(e.created_at.desc()).limit(LIST_MAX))
     rows = db.execute(q).all()
@@ -127,8 +154,9 @@ def review_list(state: Literal["open", "reviewed", "allowed"] = "open", user: Cu
          "kind": row.kind.value, "high": row.kind in sign_in_watch.HIGH_RISK, "app": row.app.value,
          "browser": row.ua_family, "network": row.ip_prefix, "at": row.created_at, "count": row.count,
          "reviewed_at": row.reviewed_at, "reviewed_by": row.reviewed_by, "note": row.review_note,
-         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, [])}
-        for row, email, role, organisation in rows]}
+         "country": sign_in_watch.where_from(row), "allowances": given.get(row.id, []), "time_zone": zone,
+         "how": sign_in_watch.how(row)}                                    # W1 (N508)
+        for row, email, role, organisation, zone in rows]}
 
 
 @router.post("/{entry_id}/reviewed", response_model=s.ReviewDone, responses=s.refusals(401, 403, 404, 503))
@@ -157,11 +185,14 @@ def _day(day: date) -> str:
     return f"{day.day} {day.strftime('%B %Y')}"
 
 
-def _others(db: Session, tenant_id: str | None, giver_id: str, person_id: str) -> list[str]:
+def _others(db: Session, tenant_id: str | None, giver_id: str, person_id: str) -> list[tuple[str, bool]]:
     """N213: the organisation's other active administrators and the super
     administrator - never the one who gave it, and never the person it is for
     (an organisation administrator's own entry, allowed by the super
-    administrator: they have the owner's notice - N333)."""
+    administrator: they have the owner's notice - N333). Each with whether
+    their own lists show the person's entries (FX116, N632): an organisation
+    administrator's always do; a super administrator's when the person is
+    theirs to review (_supers_review)."""
     u = m.User
     admins = [] if tenant_id is None else db.execute(select(u.email).where(
         u.tenant_id == tenant_id, u.role == m.UserRole.org_admin, u.status == m.UserStatus.active,
@@ -169,7 +200,8 @@ def _others(db: Session, tenant_id: str | None, giver_id: str, person_id: str) -
     supers = db.execute(select(u.email).where(
         u.role == m.UserRole.super_admin, u.status == m.UserStatus.active, u.id != giver_id)
         .order_by(u.email)).scalars().all()
-    return [*admins, *supers]
+    theirs = db.execute(select(u.id).where(u.id == person_id, _supers_review())).first() is not None
+    return [*((to, True) for to in admins), *((to, theirs) for to in supers)]
 
 
 @router.post("/{entry_id}/allow", response_model=s.AllowDone, responses=_ALLOW_REFUSALS)
@@ -182,7 +214,10 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
     marked reviewed (if it was not: a review given stays), the record; then
     the owner is emailed, and - when it is wider than the entry - the other
     administrators too. Only a blocked entry of an account you review (404
-    otherwise); nobody approves themselves (403)."""
+    otherwise - also when the 90-day cleanup deletes it meanwhile, or the
+    account is deleted with it: the person's row and then the entry are held
+    before anything is kept, FX30, FX112); nobody approves themselves
+    (403)."""
     e, u = m.SignInEvent, m.User
     owner = db.execute(select(e.user_id).where(e.id == entry_id, e.listed_at.is_not(None))).scalar()
     if owner is not None and owner == user.id:
@@ -210,6 +245,15 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
     allowance_id, refusal, mails = str(uuid.uuid4()), None, []
     with two_step.short_wait(db):
         sessions.lock_person(db, user.id)                  # the giver's row: a step-up counts there
+        # the person's row, held before their entry (FX112, N633) - the order a deletion of their account
+        # takes them in (the row, then its entries): the deletion waits for this transaction, or this one
+        # for the deletion, and then finds the entry gone with the account (the hold below: 404). FOR KEY
+        # SHARE - what the allowance's foreign key takes at the commit anyway - keeps nothing else waiting
+        db.execute(select(u.id).where(u.id == person.id).with_for_update(read=True, key_share=True)).all()
+        # the entry, held (FX30): the 90-day cleanup may have deleted it since it was read - then nothing
+        # is kept; while it is held, the cleanup waits for this transaction and then sees the allowance
+        if db.execute(select(e.id).where(e.id == entry.id).with_for_update(key_share=True)).scalar() is None:
+            raise HTTPException(404, NOT_FOUND)
         if scope == m.AllowanceScope.any:
             refusal, _ = two_step.step_up(db, user, body.code or "", AT_ANY, account=person.email)
         if refusal is None:
@@ -224,13 +268,16 @@ def allow_until(entry_id: str, body: s.AllowIn, user: CurrentUser = Depends(_ADM
             where = "any country" if codes is None else trusted_countries.names(codes)
             day = _day(body.until)
             mails = [templates.security_notice(person.email, headline=ALLOWED, facts=[
-                ("Allowed", f"from {where} until the end of {day}"), ("Allowed by", user.email)])]
+                ("Allowed", f"from {where} until the end of {day}"), ("Allowed by", user.email)],
+                closing=ALLOWED_CLOSING)]
             if wider:
                 said = f"{user.email} allowed {person.email} to sign in from {where} until the end of {day}"
+                # what to do, as true for each reader (FX116, N632): only the lists that show it remove it
                 mails += [templates.admin_alert(to, headline=WIDER_ADMIN, facts=[
                     ("Account", person.email), ("What", said),
-                    ("Stopped from", trusted_countries.names(outside))])
-                    for to in _others(db, person.tenant_id, user.id, person.id)]
+                    ("Stopped from", trusted_countries.names(outside)),
+                    WIDER_FACT if sees else WIDER_FACT_ASK], closing=WIDER_CLOSING)
+                    for to, sees in _others(db, person.tenant_id, user.id, person.id)]
     db.commit()                                            # a counted miss stays counted
     if refusal is not None:
         raise two_step.refuse(refusal)
@@ -272,7 +319,8 @@ def remove_allowance(allowance_id: str, user: CurrentUser = Depends(_ADMINS), db
                                   "given_by": allowance.granted_by}))
         where = "any country" if any_country else trusted_countries.names(allowance.countries)
         mail = templates.security_notice(person.email, headline=WITHDRAWN, facts=[
-            ("Was allowed", f"from {where} until the end of {_day(day)}"), ("Withdrawn by", user.email)])
+            ("Was allowed", f"from {where} until the end of {_day(day)}"), ("Withdrawn by", user.email)],
+            closing=WITHDRAWN_CLOSING)
     db.commit()
     two_step.notify(mail)
     return {"status": "removed"}

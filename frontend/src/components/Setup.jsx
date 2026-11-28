@@ -31,8 +31,9 @@ export default function Setup({ onSignIn }) {
   if (started) {
     const hours = started.expires_hours === 1 ? "1 hour" : `${started.expires_hours} hours`;
     return (
-      <AuthCard title="Check your email">
-        <div className="banner banner-ok flush" role="status">
+      // said with the heading, where the focus goes, which it describes - once; no live region (BD50-1's way, J2)
+      <AuthCard title="Check your email" describedBy="setup-sent-text">
+        <div id="setup-sent-text" className="banner banner-ok flush">
           We sent a link to {started.sent_to}. Open it to choose the super administrator's
           password - it works for {hours}.
         </div>

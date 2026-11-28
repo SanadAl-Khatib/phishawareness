@@ -286,6 +286,8 @@ class _Countries(NamedTuple):
     trust_until: datetime | None = None             # inside: its device is trusted until then (N188)
     refusal: StepRefused | None = None              # Block: refused - the sign-in has ended
     late: str | None = None                         # on by the files alone: ask about this network after
+    allowed_late: str | None = None                 # let in from outside by an allowance, by the files alone:
+                                                    # ask after too, with no callback (FX126)
 
 
 def _countries(db: Session, user: m.User, *, app: m.SessionApp, judged: str | None, network: str | None,
@@ -307,7 +309,12 @@ def _countries(db: Session, user: m.User, *, app: m.SessionApp, judged: str | No
     With the lookup ticked (N201, N205), its remembered answer is the second
     source - never waited for here (the caller waited before the lock, N207);
     inside by the files with no answer yet: `late` - the caller asks once it
-    has committed, and the answer is dealt with when it comes (security.late_answer)."""
+    has committed, and the answer is dealt with when it comes (security.late_answer).
+    Let in from outside by an allowance with no answer yet: `allowed_late` -
+    the caller asks too (FX126, N637); the answer judges a console session's
+    next request and the person's next sign-in from that network - not a
+    portal administrator's session, which the portal judges by its own data
+    (N193; SECURITY.md residual (12), FX137)."""
     setting, where = trusted_countries.where_now(db, user.tenant_id, judged)
     if not setting.on or where.where == standing.SKIPPED:
         return _Countries()
@@ -319,7 +326,9 @@ def _countries(db: Session, user: m.User, *, app: m.SessionApp, judged: str | No
     if setting.mode == m.CountryMode.alert.value:
         return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode))
     if trusted_countries.covered(db, user.id, where.outside, now):
-        return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode, allowed=True))
+        after = judged if setting.second_source and lookup.available() and where.second is None else None
+        return _Countries(sign_in_watch.Outside(where, setting.countries, setting.mode, allowed=True),
+                          allowed_late=after)
     if sign_in is not None:
         sessions.revoke(db, sign_in.id, sessions.OUTSIDE_COUNTRY)
     notices = sign_in_watch.outside_country(
@@ -359,10 +368,11 @@ def _ask_early(db: Session, user: m.User, network: str | None) -> None:
     """The password was right and the unfinished sign-in is committed: the
     question goes out in the background, for Alert and for Block - its answer
     is normally there before the code is typed (N207). Nothing in the
-    password step's answer changes."""
+    password step's answer changes. A refusal here is not counted as not
+    asked: a sign-in counts once, by its late ask (_ask_late - FX121)."""
     ask, _ = _to_ask(db, user, network)
     if ask:
-        lookup.ask(network, account=user.id)
+        lookup.ask(network, account=user.id, counted=True)
 
 
 def _wait_for_the_lookup(db: Session, user: m.User, network: str | None) -> None:
@@ -373,12 +383,13 @@ def _wait_for_the_lookup(db: Session, user: m.User, network: str | None) -> None
     wrong one: N190). No answer in time: the files decide, the question goes
     on in the background. Nor is a database connection held while it waits
     (give_back - the database review's D3, N444): the caller reads again,
-    under the lock, what it decides on."""
+    under the lock, what it decides on. A refusal here is not counted as not
+    asked: the sign-in's late ask counts it (FX121)."""
     ask, setting = _to_ask(db, user, network)
     if ask and setting.mode == m.CountryMode.block.value and lookup.remembered(network, db=db) is None:
         account = user.id
         give_back(db)
-        lookup.wait(network, LOOKUP_WAIT_S, account=account)
+        lookup.wait(network, LOOKUP_WAIT_S, account=account, counted=True)
 
 
 def _wait_at_the_second_step(db: Session, request: Request, stage: m.SessionStage) -> None:
@@ -396,14 +407,27 @@ def _wait_at_the_second_step(db: Session, request: Request, stage: m.SessionStag
 def _ask_late(countries: _Countries, user: m.User, session: m.AuthSession, device: str | None) -> None:
     """A sign-in went on by the files alone (N207): its question goes on with
     a callback - security.late_answer, the one late answer of a sign-in and a
-    running session - once the sign-in is committed."""
+    running session - once the sign-in is committed. Refused, it is the
+    sign-in's one count as not asked (FX121). One from outside that an
+    allowance let in (`allowed_late`) asks too, with no callback - it joins
+    the question in flight or starts one: its answer is remembered, and a
+    console session's next request is judged with it
+    (security.require_inside_country); a portal administrator's session is
+    the portal's to judge (N193) and does not follow it - it judges their
+    next sign-in from that network (SECURITY.md residual (12), FX137).
+    Nothing is written at the answer itself; no answer, it counts once as
+    every late ask does (FX126, N637)."""
+    if countries.allowed_late is not None:
+        lookup.ask(countries.allowed_late, account=user.id)
     if countries.late is None:
         return
-    if not lookup.ask(countries.late, partial(
+    asked = lookup.ask(countries.late, partial(
             security.late_answer, user_id=user.id, app=m.SessionApp(session.app), session_id=session.id,
             judged=countries.late, network=session.ip_prefix, family=session.ua_family, device=device,
-            trusted=countries.trust_until, sign_in=True), account=user.id):
-        security.refused_unsent(session.id, countries.late, lookup._now())   # its running session asks: FX16
+            trusted=countries.trust_until, sign_in=True), account=user.id)
+    if not asked:                          # its text says why (FX76)
+        security.refused_unsent(session.id, countries.late, lookup._now(), why=asked, device=device,
+                                trusted=countries.trust_until, sign_in=True)   # its session asks: FX16, FX82
 
 
 def _signed_in(db: Session, user: m.User, session: m.AuthSession, app: str,
@@ -484,6 +508,7 @@ def login_code(body: s.CodeIn, request: Request, response: Response,
             if countries.refusal is not None:        # Block: the code stays used (N190)
                 refusal = countries.refusal
                 if how == mfa.BY_RECOVERY_CODE:      # ... and a recovery code is told as spent
+                    refusal.more["recovery_used"] = True         # on the page too (C1, N645)
                     refusal.notices += (_recovery_code_used(
                         db, user, "console", family=sessions.ua_family(request.headers.get("user-agent")),
                         network=sessions.ip_prefix(client_ip(request)), stopped=True),)
@@ -866,7 +891,9 @@ def _never_admitted(user: m.User, forwarded) -> str | None:
                                        "looked at. Or the password and the code were right but the "
                                        "sign-in came from outside the organisation's trusted "
                                        "countries under Block (`needs_approval`): no session, the "
-                                       "code is used, the administrators were told."}})
+                                       "code is used, the administrators were told; `recovery_used` "
+                                       "(true) when that code was a recovery code - it is used up "
+                                       "(absent otherwise)."}})
 def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
            code: str = Form("", max_length=64), db: Session = Depends(get_db)):
     """The portal's admin sign-in: the password AND the second step in one
@@ -932,6 +959,7 @@ def verify(request: Request, form: OAuth2PasswordRequestForm = Depends(),
             if countries.refusal is not None:        # Block: no session; the code stays used (N190)
                 refusal, notices = countries.refusal, list(countries.refusal.notices)
                 if how == mfa.BY_RECOVERY_CODE:
+                    refusal.more["recovery_used"] = True         # the portal says it (C1, N645)
                     notices.append(_recovery_code_used(db, user, "portal_admin",
                                                        family=sessions.ua_family(ua), network=network,
                                                        stopped=True))
@@ -1055,7 +1083,10 @@ def portal_outside(body: s.PortalOutsideIn, user: CurrentUser = Depends(get_port
 # only PhishAwareness knows the organisation's administrators (N83)
 PORTAL_WIDER = "An employee may sign in to the portal from more countries than they were stopped from"
 PORTAL_WIDER_FACT = ("What to do", "if it should not be, remove it: on the portal's admin pages, open "
-                                    "Activity - it is on the employee's stopped sign-in")
+                                    "Activity, then Allowed - it is on the employee's stopped sign-in.")
+PORTAL_WIDER_CLOSING = ("If you do not know why it was given, ask the administrator who gave it. Open the "
+                        "portal's admin pages yourself - type their address or use your own bookmark, not a "
+                        "link in an email.")              # no reset text: no sign-in was taken (FX34, W5)
 NOT_THIS_ORGANISATION = "This account cannot give allowances for that organisation."
 BAD_LAST_DAY = "until: a day from today to 30 days on"
 _GIVERS = (m.UserRole.org_admin.value, m.UserRole.super_admin.value)
@@ -1064,6 +1095,7 @@ WIDER_ACTION = "portal_sign_in_allowed"
 WIDER_EVERY = timedelta(hours=1)     # the same widening (giver, employee, countries, until) once an hour
 WIDER_A_DAY = 20                     # per organisation, a rolling day: a stolen session floods no admins
 DAY_FULL = "day_full"
+NOT_SENT_CODE = "not_sent"          # the 503 when none could be emailed: the portal says that cause (FX34)
 WIDER_DAY_FULL = (f"The organisation's administrators were told of {WIDER_A_DAY} wider allowances in the "
                   "last 24 hours, the most in a day. This one was not told, so it must not be kept.")
 
@@ -1112,8 +1144,8 @@ def _told_within_the_hour(told: list, giver: str, body: s.PortalAllowedIn, now: 
         f"`day_full`: the organisation's administrators were told of {WIDER_A_DAY} wider allowances in the "
         "last 24 hours - this one is not told and not on the record, so the portal must not keep it.")},
     503: {"model": s.ErrorOut, "description": (
-        "None of the administrators could be emailed (nothing on the record), or the database is busy: "
-        "not told - the portal keeps nothing.")}})
+        "`not_sent`: none of the administrators could be emailed (nothing on the record); or, with no code, "
+        "the database is busy: not told - the portal keeps nothing.")}})
 def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_portal_admin),
                    db: Session = Depends(get_db)):
     """The portal tells of an "Allow until" its administrator - THIS
@@ -1129,7 +1161,7 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
     operator may not (403); a session no portal proved may not (403). On
     the record (`portal_sign_in_allowed`); the emails before the answer,
     once the record is committed (N127): none could be sent - off the record
-    again, 503, and the portal keeps nothing. Bounded as N12 is (FX1, N422):
+    again, 503 `not_sent`, and the portal keeps nothing. Bounded as N12 is (FX1, N422):
     the same widening told within the hour is `throttled` - not told again,
     the portal keeps it; past WIDER_A_DAY in the organisation's last 24
     hours, 429 `day_full` - not told, the portal keeps nothing (N374: no
@@ -1150,7 +1182,8 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
     facts = [("Employee", body.employee), ("Organisation", tenant.name), ("Allowed by", user.email),
              ("Allowed from", where), ("Until", f"the end of {day}"),
              ("Stopped from", trusted_countries.names(body.stopped_from)), PORTAL_WIDER_FACT]
-    mails = [templates.employee_alert(x, headline=PORTAL_WIDER, facts=facts) for x in to]
+    mails = [templates.employee_alert(x, headline=PORTAL_WIDER, facts=facts, closing=PORTAL_WIDER_CLOSING)
+             for x in to]
     now = sessions._now()
     record = m.AuditLog(id=str(uuid.uuid4()), tenant_id=tenant.id, actor=user.email, action=WIDER_ACTION,
                         created_at=now, detail={
@@ -1160,7 +1193,8 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
     with _short_wait(db):
         lock_roster(db, tenant.id)           # one decision per organisation at a time, as N12's
         told = _widened(db, tenant.id, now)
-        bound = ("throttled" if _told_within_the_hour(told, user.email, body, now)
+        # a widening taken away at the portal since it was told is a new one (FX80, N509): never throttled
+        bound = ("throttled" if not body.again and _told_within_the_hour(told, user.email, body, now)
                  else DAY_FULL if len(told) >= WIDER_A_DAY else None)
         if bound is None:
             db.add(record)
@@ -1177,7 +1211,7 @@ def portal_allowed(body: s.PortalAllowedIn, user: CurrentUser = Depends(get_port
         _off_the_record(db, record.id, tenant.id, body.scope, what="portal wider allowance alert",
                         then="the same widening within the hour is answered throttled, and the portal "
                              "would keep it")
-        raise HTTPException(503, NOT_SENT)
+        return JSONResponse(status_code=503, content={"detail": NOT_SENT, "code": NOT_SENT_CODE})
     return {"status": "ok"}
 
 

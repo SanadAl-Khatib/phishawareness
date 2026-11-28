@@ -310,7 +310,7 @@ describe("Load sample data (development servers only - Gate 1 Q3)", () => {
     await user.click(screen.getByRole("button", { name: "Load sample data" }));
     await announced("status", "Sample data is only available on a development server.");
     expect(screen.queryByRole("button", { name: "Load sample data" })).toBeNull();
-    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+    screen.getAllByRole("alert").forEach((region) => expect(region).toBeEmptyDOMElement());     // nothing alerted
   });
 
   test("sample data loaded but not scored says both", async () => {

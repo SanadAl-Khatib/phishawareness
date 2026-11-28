@@ -236,6 +236,7 @@ def make_employee_on(engine) -> str:
         return user.id
 
 
+@pytest.mark.usefixtures("own_outbox")               # its sign-ins' notices: the test's own outbox (FX115)
 def test_a_copied_cookie_reaches_phishawareness_end_to_end(backend, ann):
     def sign_in(ua, cookie=None):
         browser = TestClient(app, client=("198.51.100.7", 1), headers={"user-agent": ua})

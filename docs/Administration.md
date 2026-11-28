@@ -20,6 +20,12 @@ Once signed in as an **operator** or **org admin**, the console gains a
 
 Everything is tenant-scoped, role-gated, and written to the audit log.
 
+**If a page cannot be shown.** Should the console hit an error while drawing a
+page, it shows "This page could not be shown" with a **Reload** button instead
+of a blank page. Reloading goes on from there; anything typed and not yet
+saved has to be typed again. The error itself goes to the browser's console
+(its developer tools): what failed and where, never what the page held.
+
 CSV roster columns: `full_name,email,department,job_title` plus optional
 `manager_email,seniority_level` (seniority one of Staff/Manager/Director/
 Exec). Existing people are matched by email and updated; new emails are
@@ -122,7 +128,11 @@ paused: the console asks for the code of the authenticator app ("Type your
 code to go on") and then goes on where it was - except a change that asked
 for your code (new recovery codes, another app, a reset of someone's two-step
 sign-in): the code for the network has used that code's time, so the change
-is not sent and waits for the next code. One code serves every tab of
+is not sent and waits for the next code. Only a whole code is sent: six
+digits (spaces between them are fine) - anything else typed there is not
+sent, so it costs no try, and the field says "Type the 6 digits your
+authenticator app shows now." A blank field (empty, or white space only)
+sends nothing and says nothing, as before. One code serves every tab of
 the console in that browser: a tab still asking goes on by itself once
 you come back to it. Moving to a new network
 (another office, mobile data, a VPN) asks again each time. Without the
@@ -166,10 +176,12 @@ for 15 seconds after a check that got no answer, a change does not ask again
 administrator). What the sign-in watch put on your list about the accounts
 you look after: sign-ins that stopped after the password, the high-risk
 events (marked **High risk**: a copied device cookie, a pause of the code
-checks, another browser, wrong codes from a new network, "This wasn't me")
-and heavy guessing (20 wrong passwords within an hour). Look into each entry
-- ask the person whether it was them - then **Mark reviewed**, with a note
-if you like (the other administrators see it; it is on the record). The
+checks, another browser, wrong codes from a new network, "This wasn't me";
+with trusted countries - below - a sign-in or a signed-in account from
+outside them) and heavy guessing (20 wrong passwords within an hour). Look
+into each entry - ask the person whether it was them - then **Mark
+reviewed**, with a note if you like (the other administrators see it; it is
+on the record). The
 **Reviewed** list keeps who reviewed what, when, and the note. An
 organisation administrator sees their organisation's accounts but their
 own; the super administrator sees the organisation administrators' own and
@@ -182,8 +194,14 @@ links - open the console).
   delayed emails, the wrong-password counts, the daily summary, and once a
   day the 90-day cleanup (sign-in events, devices, sessions that ended,
   used / revoked / expired account links - in batches of 500; never the audit
-  log, the two-step tables or accounts). `UPKEEP` turns it off (`0`, `false`,
-  `no`) - only for the tests: without it nothing above happens. Several
+  log, the two-step tables or accounts); last, on SQLite, the `-wal` emptied
+  (`PRAGMA wal_checkpoint(TRUNCATE)`: it waits at most 100 ms for the
+  database, then holds the write lock while it copies the `-wal` into the
+  file - measured 15-16 ms at about 4 MB, 156-188 ms at about 34 MB; a
+  database viewer holding an old snapshot only moves it to the next run, and
+  a `-wal` no run could empty for a day is a warning once a day). `UPKEEP` turns it
+  off (`0`, `false`, `no`) - only for the tests: without it nothing above
+  happens. Several
   processes may run it - each email is claimed once. A step that fails does
   not stop the others: a busy database (SQLite's SQLITE_BUSY / SQLITE_LOCKED,
   Postgres's SQLSTATE class 40 or 55P03) waits for the next run, a warning each
@@ -219,39 +237,56 @@ administrators and the super administrator; operators and viewers do not see
 it):
 - **Off** (the default): sign-ins are not checked by country.
 - **Alert:** a sign-in from outside the trusted countries goes on. The person
-  and the administrators are emailed, and it is listed on "To review".
+  and the administrators are emailed (each at most once a day per person and
+  country), and it is listed on "To review".
 - **Block:** a sign-in from outside the trusted countries is stopped - after
   the right password and code, so the code is used - and so is a request of a
-  running sign-in from outside them. The administrators are emailed; one of
-  them can allow it on "To review" (below). The person is told "This sign-in is
-  from outside the countries your organisation trusts. An administrator must
-  approve it. ..." - never which countries are trusted. A running console or
+  running sign-in from outside them. The person and the administrators are
+  emailed (each at most once an hour per person and country); an
+  administrator can allow it on "To review" (below). The person is told
+  "This sign-in is from outside the countries your organisation trusts. An
+  administrator must approve it. ..." - never which countries are trusted -
+  and, when the code they typed was a recovery code, "The recovery code you
+  typed is used up and will not work again." (an email tells them too). A
+  running console or
   portal stays signed in: it says so until a request from a trusted network
-  goes through.
+  goes through (both go by the order their requests were sent: a late answer
+  to an earlier one changes nothing).
 - **The trusted countries:** 1 to 30, picked by name or code.
-- **Your organisation's time zone** (an IANA name, such as Europe/Paris): the
-  organisation's days end at midnight there - for a device trusted for the
-  day, and for "Allow until".
+- **Your organisation's time zone** (an IANA name, such as Europe/Paris -
+  picked from the page's list, whatever its case): the organisation's days end
+  at midnight there - for a device trusted for the day, and for "Allow until".
 - **Also check with IPinfo Lite** (the second source, below): only when this
   server has a lookup service set up.
 
 Saving needs **your own code** from your authenticator app (a session left
 open cannot change it); the change is on the audit log, the other
-administrators are emailed, and the portal follows it within 5 minutes. The
+administrators are emailed, and the portal follows it within 5 minutes. A save
+that changes nothing - another administrator may have saved the same
+meanwhile - tells nobody, and the page says "Nothing was changed". The
 page refuses, in words, what would lock you out or check nothing: Alert or
 Block when the server has no country data, when it sees no address for you,
-or when your own network is outside the countries you are saving. It shows
+or when your own network is outside the countries you are saving - by the
+registry files, or, with the lookup ticked, by IPinfo Lite (that refusal says
+which country IPinfo places you in, and the page names that country) - and
+the lookup ticked when this server has no lookup service. It shows
 "Your address now" (the country this server places you in - check it before
-choosing Block), the country data's date (red when there is none), and the
-lookup service's last answer and yesterday's misses. The super administrator
-is never checked (no organisation).
+choosing Block), the country data's date (red when there is none), the
+lookup service's last answer and yesterday's misses (while this server's
+switch is off: only that the service is set up, and its last answer - no
+sign-in asks it then), and - when the
+organisation has a portal token - when the portal last read the setting, or
+that it has not read it since the last change (the portal reads it every 5
+minutes; if it does not, its own log says why). The super administrator is
+never checked (no organisation).
 
 **Where an address is.** The network of the address (its /24, or /48 for
 IPv6) is looked up in the internet registries' daily file: the country the
 block was **registered** to - not where it is used (clouds, VPNs, roaming
 phones). A private network counts as inside; an address the file does not
 place counts as outside. With no country data the check is skipped - never a
-lock-out - and the setting page and the daily summary say so.
+lock-out - and the setting page (a saved Alert or Block checks nothing until
+data comes) and the daily summary say so.
 
 **A device trusted for the day** (Alert and Block). A device that completes a
 sign-in - or types the code to go on - on a network inside the trusted
@@ -260,8 +295,11 @@ the organisation's midnight (Phase 7a's code to go on still asks for a new
 network outside them, and everywhere with Off). The portal's administrators
 get no day trust: their devices are PhishAwareness's.
 
-**"Allow until"** (on "To review", on an entry "Stopped: a sign-in from
-outside the trusted countries" - in any list). Another administrator - never
+**"Allow until"** (on "To review", on an entry Block stopped - in any list:
+"Stopped: a sign-in from outside the trusted countries", "A signed-in account
+was refused on a network outside the trusted countries" for a running session,
+or "Let in by the registry files, then refused - ..." when the lookup service's
+answer came after the files had let it through). Another administrator - never
 the person - allows that person to sign in from outside the trusted countries
 until the end of a day (a week on unless you change it; at most 30 days, by
 the organisation's days):
@@ -270,9 +308,19 @@ the organisation's days):
 - **Chosen countries** - 1 to 30, picked by name or code;
 - **All countries** - Block switched off for that person until then: it needs
   your own code.
+
+With the lookup service ticked, listed countries hold only for what both
+sources say: when the service places that network outside the trusted
+countries, in a country the allowance does not list, Block refuses the person
+there - at the sign-in, or, in the console, from their next request when its
+answer comes after the sign-in. The portal's administrator pages do not follow
+such a later answer: it judges that person's next sign-in from that network
+within a day (SECURITY.md, residual (12)).
 A note goes with the entry, which is marked reviewed. The person is emailed;
 an allowance wider than the entry is emailed to the other administrators (and
-the super administrator); all of it is on the record. The entry shows its
+the super administrator - when the account is not on their own lists, the
+email says who can remove it: the organisation's administrators); all of it is
+on the record. The entry shows its
 active allowances with **Remove** (it asks first; the person is told), and
 the **Allowed** list holds every entry an allowance is active on. The
 portal's Activity page does the same for its employees (the portal's guide,
@@ -281,9 +329,11 @@ section 9c).
 **The second source: a lookup service (optional).** The registries' file
 alone is a complete check. An operator may add IPinfo Lite as a second
 opinion: a free IPinfo account, its token in `COUNTRY_LOOKUP_KEY` and
-`COUNTRY_LOOKUP=ipinfo` (the portal: its own `PORTAL_COUNTRY_LOOKUP` and
-`PORTAL_COUNTRY_LOOKUP_KEY`). Then an organisation may tick "Also check with
-IPinfo Lite".
+`COUNTRY_LOOKUP=ipinfo`, and at most `COUNTRY_LOOKUP_DAILY_MAX` questions a
+day (default 10,000; one account at most 50 new questions a day, counted in
+each process) - the portal: its own `PORTAL_COUNTRY_LOOKUP`,
+`PORTAL_COUNTRY_LOOKUP_KEY` and `PORTAL_COUNTRY_LOOKUP_DAILY_MAX`. Then an
+organisation may tick "Also check with IPinfo Lite".
 - *What is sent, to whom, when:* the first address of a new network (its /24
   or /48 - never the person's own address, a name or an account) goes to
   IPinfo (`https://api.ipinfo.io/lite/`, a US company; its terms:
@@ -292,19 +342,22 @@ IPinfo Lite".
   `https://ipinfo.io/privacy-policy`) - at most once a day per network, for an
   organisation that ticked it, when a sign-in or a request comes from a
   network the file places inside (under Block also at a right password from
-  outside). An answer is used for a day. IPinfo also sees this server's
-  address.
+  outside), and when you save the setting with the tick (about your own
+  network). An answer is used for a day and deleted after 7 days. IPinfo also
+  sees this server's address.
 - *What it does:* a sign-in is outside when either the file or IPinfo says so -
   IPinfo can add a stop, never remove one. Block waits for its answer 2
   seconds at most at a sign-in; when it does not answer, the file decides.
 - *Its credit line:* IPinfo's data is under CC BY-SA 4.0 and must be credited
   wherever an answer is shown - "IP address data is powered by IPinfo", linked
-  to `https://ipinfo.io`. The setting page, both review lists and the
-  console's Security panel show it.
+  to `https://ipinfo.io`. The setting page and the portal's Settings card,
+  both review lists and both Security pages show it; an email that names one
+  of its answers carries it as plain text ("Credit: ..." after the "From") -
+  emails carry no links.
 - *Before turning it on,* check your own data-protection duties: these
   addresses are personal data, processed in the United States. *To stop it:*
   untick it (one organisation), or unset `COUNTRY_LOOKUP` / its key (the whole
-  server).
+  server; a portal with its own service: `PORTAL_COUNTRY_LOOKUP` / its key).
 
 **Running it (ops notes).**
 - *The country data:* the upkeep job fetches the registries' combined file
@@ -314,8 +367,9 @@ IPinfo Lite".
   `PORTAL_COUNTRY_DATA_DIR` may be the same folder) - on persistent storage.
   The last good copy stays in use when a download fails or a file looks wrong;
   older than 7 days, the setting page says so. Without internet, set
-  `COUNTRY_DOWNLOAD=0` and drop the file in yourself: `python -m app.countries
-  import <file or folder>` (the combined file or the five registries' files).
+  `COUNTRY_DOWNLOAD=0` (the portal: `PORTAL_COUNTRY_DOWNLOAD=0`) and drop the
+  file in yourself: `python -m app.countries import <file or folder>` (the
+  combined file or the five registries' files).
 - *Outbound HTTPS* from both apps: `ftp.ripe.net`; with a lookup service also
   `api.ipinfo.io`.
 - *The switches:* `SIGN_IN_COUNTRIES=off` (backend) and
@@ -324,14 +378,25 @@ IPinfo Lite".
   Each switch is its own app's: to stop the checks at the portal too, set
   both. A switch takes on or off (or 1 / true / yes, 0 / false / no); any
   other value is taken as on - the start's log and the setting page say so.
-  `DEV_LOOPBACK_COUNTRY` (development only - refused in production) gives a
-  loopback address a country, to try it on one machine.
+  `DEV_LOOPBACK_COUNTRY` (the portal: `PORTAL_DEV_LOOPBACK_COUNTRY`;
+  development only - refused in production) gives a loopback address a
+  country, to try it on one machine.
 - *The client's address* decides the country: behind a reverse proxy, set
   `FORWARDED_ALLOW_IPS` to the proxy's address - **never `*`**: then any
   client can choose its own address with an X-Forwarded-For header (a private
   one counts as inside), and Block checks nothing.
 - *The daily summary* says when there is no country data while a check is on,
-  and how often the lookup service could not be asked yesterday.
+  when the lookup service is ticked but this server has none set up
+  (`COUNTRY_LOOKUP` or its key unset), and how often the lookup service could
+  not be asked yesterday - once for each sign-in it could not be asked about,
+  and once a day for each signed-in session's network, however many of that
+  network's questions went unanswered (a save of the setting never counts).
+  For an
+  organisation with a portal token it also says when the portal has not read
+  the setting for an hour - whatever this server's switch says, as the portal
+  follows the setting as saved. The hour counts from this server's own start
+  too: a portal cannot read while PhishAwareness is down, so the first summary
+  after a start (a minute after it) never says it.
 
 ## CSV export
 
@@ -357,13 +422,20 @@ the choice - all point values remain in `app/scoring/constants.py`.
 
 ## Database migrations (Alembic)
 
-For fresh installs the app creates tables on startup, which is convenient
-but can't *alter* an existing database. Once real data lives in the DB, use
-Alembic instead:
+The backend brings its database to the newest migration at every start
+(`app/db/migrate.py`, SQLite and Postgres): an empty database is built, one
+Alembic already manages is upgraded, and one made by the old create-all
+startup (tables, no migration history) is converted once. On SQLite, when
+something will change, a copy of the file is taken first
+(`<file>.pre-<revision>.bak`, kept as `<file>.pre-<revision>-<time>.bak` after
+a good start; after a failed one the log says how to put it back); run one
+backend process per SQLite file. On Postgres a lock keeps two instances that
+start together from migrating at once. To run the migrations yourself
+instead:
 
 ```bash
 cd backend
-export USE_ALEMBIC=1            # stops the app from create-all on startup
+export USE_ALEMBIC=1            # the app then leaves the schema to you at startup
 export DATABASE_URL=...         # your real database
 alembic upgrade head           # apply migrations
 ```
@@ -375,8 +447,24 @@ alembic revision --autogenerate -m "describe the change"
 alembic upgrade head
 ```
 
-The initial migration under `backend/migrations/versions/` matches the
-current schema. `render_as_batch` is enabled so ALTERs work on SQLite too.
+The migrations under `backend/migrations/versions/` build the current
+schema (`alembic check` finds no difference from the models).
+`render_as_batch` is enabled so ALTERs work on SQLite too.
+
+**Deleted data (SQLite).** In both apps a delete overwrites the row where it
+lies - its table cell, its index entries, the pages it frees - with zeros
+(`PRAGMA secure_delete = ON` on every connection), whatever SQLite's build.
+In the portal those zeros are in its file once the delete is committed; in
+the backend they reach the file, and its `-wal` is emptied, at the upkeep
+job's next run (every 5 minutes). What can still stand is in SECURITY.md,
+section 5 ("Deleted data in the SQLite files"): an earlier copy of a row
+that SQLite's own page rebuilds left in an unused part of a page - a few of
+the deleted rows of a busy table - until SQLite writes over that space or a
+VACUUM rewrites the file (the key rotation script makes one, run with the
+app stopped - the steps are there); the `-wal` while a database viewer holds an old
+snapshot or the upkeep job is off; what was deleted before this version;
+copies of the files. Keep copies of the database files as safe as the
+database itself.
 
 ## Continuous integration
 

@@ -10,6 +10,7 @@ import { localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
 import ConfirmNetwork from "./components/ConfirmNetwork.jsx";
+import DrawFailed from "./components/DrawFailed.jsx";
 import Entrance from "./components/Entrance.jsx";
 import EmployeeDrawer from "./components/EmployeeDrawer.jsx";
 import Manage from "./components/Manage.jsx";
@@ -36,13 +37,34 @@ const SIGN_OUT_UNCONFIRMED = "You are signed out here, but the server did not co
 // with its text is not announced (a page opened inside the last quarter of
 // an hour). It sits outside the shell, which is inert while "Still there?"
 // shows (review FX13).
+// A text it has when it is first drawn is put in only after the region has been
+// in the page a moment (a timer: a region and its text put in in one task - as
+// a screen's first draw does in a real browser - is not announced as a rule:
+// BD50-1; the user's Gate 2 answer J2, N906); a later change is said at once,
+// as before.
+const FIRST_SAY_MS = 100;
 function Announce({ text, className }) {
   const [said, setSaid] = useState("");
-  useEffect(() => { setSaid(text); }, [text]);
+  const up = useRef(false);           // the region has been in the page a moment
+  useEffect(() => {
+    if (up.current) {
+      setSaid(text);
+      return undefined;
+    }
+    const timer = setTimeout(() => { up.current = true; setSaid(text); }, FIRST_SAY_MS);
+    return () => clearTimeout(timer);
+  }, [text]);
   return <span className={className} aria-live="polite">{said}</span>;
 }
+// The organisation the super administrator last opened: rememberOrg writes only
+// an id, never an empty one - an empty one is none, and removed (E2b, N900).
 function rememberedOrg() {
-  try { return localStorage.getItem(ORG_KEY); } catch { return null; }
+  try {
+    const id = localStorage.getItem(ORG_KEY);
+    if (id !== "") return id;
+    localStorage.removeItem(ORG_KEY);
+  } catch { /* storage unavailable: just not remembered */ }
+  return null;
 }
 function rememberOrg(id) {
   try {
@@ -51,9 +73,15 @@ function rememberOrg(id) {
   } catch { /* storage unavailable: just not remembered */ }
 }
 
-// `initialLink`: the token of an emailed account link this page was opened
-// with (main.jsx takes it out of the address first - link.js).
+// The whole console, inside its one safety net (the user's Gate 2 answer E2,
+// N649): an error while a page is drawn shows DrawFailed's card, never a blank
+// page. `initialLink`: the token of an emailed account link this page was
+// opened with (main.jsx takes it out of the address first - link.js).
 export default function App({ initialLink = null }) {
+  return <DrawFailed><Console initialLink={initialLink} /></DrawFailed>;
+}
+
+function Console({ initialLink }) {
   const [session, setSess] = useState(getSession());
   const [link, setLink] = useState(initialLink);
   const [arrival, setArrival] = useState(null);   // {email, notice} after a link was used
@@ -329,8 +357,9 @@ export default function App({ initialLink = null }) {
   // department (fail closed, 5b-1) - say why instead of a screen of refusals.
   if (session.role === "dept_viewer" && !session.department_scope) {
     return (
-      <AuthCard title="No department yet">
-        <div className="banner banner-info flush" role="status">
+      // said with the heading, where the focus goes, which it describes - once; no live region (BD50-1's way, J2)
+      <AuthCard title="No department yet" describedBy="no-department-text">
+        <div id="no-department-text" className="banner banner-info flush">
           This account has no department yet - ask your administrator to set one, then sign in again.
         </div>
         {notice && <div className="banner banner-error flush" role="alert">{notice}</div>}
@@ -487,12 +516,17 @@ export default function App({ initialLink = null }) {
               <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
             </div>
           )}
-          {/* not an end: it goes once a request from a trusted network goes through */}
-          {outside && <div className="banner banner-error" role="alert">{outside}</div>}
-          {/* a plain live region (a view's own status region stays the only one),
-              filled just after it is on screen; its buttons are not part of what is announced */}
+          {/* not an end: it goes once a request from a trusted network goes through. An alert region on the
+              page from the start, so what appears in it is announced (review FX45, N462) - empty, unseen */}
+          <div className={outside ? "banner banner-error" : undefined} role="alert">{outside}</div>
+          {/* a plain live region (a view's own status region stays the only one), filled once it is in the page
+              (Announce - it comes with the console's first draw after the sign-in: nothing has the focus then);
+              the sentence is SEEN at once - that copy is hidden from screen readers, which are told it once by the
+              region (J2, N906); its buttons are not part of what is announced */}
           <div className={codesLeft !== null ? "banner banner-info" : undefined}>
-            <Announce text={codesLeft !== null
+            <span aria-hidden="true">{codesLeft !== null
+              ? `You signed in with a recovery code. ${codesLeftText(codesLeft)}` : ""}</span>
+            <Announce className="sr-only" text={codesLeft !== null
               ? `You signed in with a recovery code. ${codesLeftText(codesLeft)}` : ""} />
             {codesLeft !== null && (
               <>

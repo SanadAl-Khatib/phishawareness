@@ -187,7 +187,7 @@ class FakePA:
         self.outside.append((token, network, browser, country, second))
 
     def portal_allowed(self, base, token, verify=True, *, organisation, employee, scope, countries, until,
-                       stopped_from):
+                       stopped_from, again=False):
         if self.allowed_refusal is not None:
             raise self.allowed_refusal
         if token in self.ended or token not in self.sessions:
@@ -263,6 +263,42 @@ def _no_wrong_passwords_waiting():
     Phase 7a Q5) are not this test's."""
     from app.accounts import wrong_passwords
     wrong_passwords.clear()
+
+
+MAIL_DRAIN_S = 30          # the teardown's wait for the mail a test queued (FX115, FX129)
+
+
+@pytest.hookimpl(wrapper=True, trylast=True)
+def pytest_runtest_teardown(item, nextitem):
+    """Every mail a test queued is written before any of its fixtures is torn
+    down (the re-review's O-2, FX115) - while its outbox (its module's mail
+    fixture, own_outbox, or one the test itself set) and its database are
+    still its own: the background sender wrote a test's late mail into the
+    next test's outbox, or - once monkeypatch had undone the test's own -
+    into portal/mail_outbox. A hook, not an autouse fixture: a fixture that
+    asks for monkeypatch moves monkeypatch's teardown against the fixtures
+    that swap the database by hand. The teardown's innermost wrapper: it
+    waits before every fixture's teardown, and a test whose mail did not
+    drain in time FAILS once its fixtures are torn down - never silently (the
+    final review's FQS-3, FX129)."""
+    from app.mail import mailer
+    drained = mailer.wait_until_sent(MAIL_DRAIN_S)
+    result = yield
+    if not drained:
+        pytest.fail(f"the mail this test queued was not all written within {MAIL_DRAIN_S} s - the mailer did "
+                    "not drain in time, and what is left may land in a later test's outbox (FX115, FX129)",
+                    pytrace=False)
+    return result
+
+
+@pytest.fixture
+def own_outbox(monkeypatch, tmp_path):
+    """The test's own dev outbox, nothing else changed (FX115): a test whose
+    sign-ins send notices, in a module with no mail fixture of its own,
+    wrote them into portal/mail_outbox."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "MAIL_OUTBOX_DIR", str(tmp_path / "outbox"))
+    return tmp_path / "outbox"
 
 
 @pytest.fixture(autouse=True)

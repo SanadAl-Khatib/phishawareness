@@ -12,7 +12,7 @@ import App from "../App.jsx";
 import SecurityPanel from "./SecurityPanel.jsx";
 import { getSecurity, setSession, wasntMe } from "../api.js";
 import { localDateTime } from "../time.js";
-import { deferred, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
+import { deferred, fakeServer, screenTold, signIn, signInSteps, typeCode } from "../test/server.js";
 
 const PAGE = "GET /api/v1/security";
 const END = (id) => `POST /api/v1/security/sessions/${id}/end`;
@@ -574,7 +574,7 @@ describe("in the console", () => {
     const dialog = screen.getByRole("dialog", { name: "Report a sign-in that wasn't you?" });
     await user.click(within(dialog).getByRole("button", { name: "Yes, it wasn't me" }));
     expect(await screen.findByRole("heading", { name: "You said a sign-in wasn't you" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(REPORTED_HERE));
+    await screenTold(REPORTED_HERE);
     expect(screen.getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
     expect(localStorage.getItem("phish_session")).toBeNull();
     expect(server.sent(WASNT_ME)).toHaveLength(1);
@@ -597,14 +597,14 @@ describe("in the console", () => {
 
   test("the link sent: the screen says to check the email - nothing more to press (FX27)", async () => {
     await reported({ body: { status: "reported", link: "sent" } });
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(REPORTED_HERE));
+    await screenTold(REPORTED_HERE);
     expect(screen.queryByRole("button", { name: "Forgot password?" })).toBeNull();
   });
 
   test("the link not sent: the report stands, and the screen says how to get a link - one press away (FX27)",
     async () => {
       const { user } = await reported({ body: { status: "reported", link: "not_sent" } });
-      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(REPORTED_NOT_SENT));
+      await screenTold(REPORTED_NOT_SENT);
       expect(localStorage.getItem("phish_session")).toBeNull();          // signed out all the same
       await user.click(screen.getByRole("button", { name: "Forgot password?" }));
       expect(await screen.findByRole("heading", { name: /password/i })).toBeInTheDocument();
@@ -674,7 +674,7 @@ describe("in the console", () => {
       expect(server.sent(WASNT_ME)).toHaveLength(1);
       await goOn(user, box);
       expect(await screen.findByRole("heading", { name: "You said a sign-in wasn't you" })).toBeInTheDocument();
-      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(REPORTED_HERE));
+      await screenTold(REPORTED_HERE);
       expect(server.sent(CONFIRM)).toHaveLength(1);
       expect(server.sent(WASNT_ME)).toHaveLength(2);
       expect(localStorage.getItem("phish_session")).toBeNull();
@@ -701,6 +701,7 @@ describe("in the console", () => {
       expect(server.sent(PAGE)).toHaveLength(1);
     });
 
+  // the whole app: End paused for the code, a sign-out from its question, a sign-in typed, the Security page and End again - 0.5 s alone, up to 3.1 s beside three whole suites (FX120b)
   test("signed out while End waits for the code: nothing of it is left for the next sign-in (Gate 2 A2)",
     async () => {
       const profile = { role: "operator", tenant_id: "t1", email: "op@example.test", department_scope: null };
@@ -726,5 +727,5 @@ describe("in the console", () => {
       await waitFor(() => expect(said()).toHaveTextContent(ENDED_OK));
       expect(server.sent(END("s-portal"))).toHaveLength(2);
       expect(server.sent(CONFIRM)).toHaveLength(0);
-    });
+    }, 20_000);
 });

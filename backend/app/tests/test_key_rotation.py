@@ -25,6 +25,7 @@ from app import crypto  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import models  # noqa: E402,F401  (registers every table)
 from app.db.base import Base, engine_options  # noqa: E402
+from app.tests.side_files import names, passing  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 SCRIPT = BACKEND / "scripts" / "rotate_encryption_key.py"
@@ -69,8 +70,10 @@ def _raw(eng, col, tid="t1"):
 
 def _copies_left(folder):
     """Copies or half-written copies (the live database keeps its own -wal and
-    -shm files while it is open)."""
-    return sorted(p.name for p in folder.iterdir() if ".bak" in p.name or ".tmp" in p.name)
+    -shm files while it is open) - not the empty file a busy machine's scanner
+    shows for a moment after a deletion (side_files, FX118)."""
+    return sorted(p.name for p in folder.iterdir()
+                  if (".bak" in p.name or ".tmp" in p.name) and not passing(p.name))
 
 
 def _script(monkeypatch, eng):
@@ -273,10 +276,13 @@ def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypa
     """Review SEC-F1: SQLite keeps replaced and deleted values in free pages
     and in the -wal until it rewrites the file - a copy of the .db would still
     give them up to the published key. A checked rotation compacts the file.
-    Whether a deleted value keeps its bytes is SQLite's secure_delete, and its
-    default comes with the build: Ubuntu's (GitHub's CI) zero-fills them, the
-    one Python bundles on Windows keeps them. `built_with` plays each default;
-    the connection that deletes keeps the bytes on both, and a checkpoint puts
+    Whether a deleted value keeps its bytes is SQLite's secure_delete: every
+    connection of the app sets it ON since B1 (N650), but what was deleted
+    before (a database from an older version) or by another program keeps
+    them - SQLite's own default comes with the build (Ubuntu's zero-fills, the
+    one Python bundles on Windows keeps them). `built_with` plays both on the
+    script's connections (its listener runs after the app's); the connection
+    that deletes keeps the bytes on both, and a checkpoint puts
     them in the file itself, so the deleted tenant's secrets are there for the
     VACUUM to remove wherever the test runs - not only in the -wal's older
     frames, which the TRUNCATE checkpoint alone empties (FX56)."""
@@ -406,7 +412,7 @@ def test_a_failed_copy_leaves_no_half_written_file(tmp_path, monkeypatch):
     broken.write_bytes(b"this is not a database " * 400)
     with pytest.raises(sqlite3.DatabaseError):
         copy_sqlite(broken, tmp_path / "broken.db.pre-rotation-1.bak")
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["broken.db"]
+    assert names(tmp_path) == ["broken.db"]
 
 
 def test_a_copy_left_half_written_by_a_killed_run_is_named(tmp_path, keys, monkeypatch, capsys):

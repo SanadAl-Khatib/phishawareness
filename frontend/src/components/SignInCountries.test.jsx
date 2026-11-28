@@ -31,14 +31,17 @@ const setting = (extra = {}) => ({
   tenant_id: "t1", mode: "off", countries: [], time_zone: null, second_source: false, updated_at: null,
   updated_by: null, your_address: { country: "FR", name: "France (FR)", second: null, second_name: null },
   data: { has_data: true, date: "2026-11-10", is_old: false }, install_off: false, lookup_service: false,
-  install_switch_unknown: false, warning: null, lookup: LOOKUP, ...extra });
+  install_switch_unknown: false, warning: null, lookup: LOOKUP, portal_token: true, portal_read_at: null,
+  changed: false, ...extra });
 const BLOCK = setting({ mode: "block", countries: [FR, DE], time_zone: "Europe/Paris", second_source: true,
                         lookup_service: true, lookup: SERVICE, updated_at: "2026-11-18T08:00:00Z",
                         updated_by: "boss@example.test" });
 const SAVED = "Saved. The other administrators are told by email. The portal follows the change within 5 minutes.";
 const UNCHANGED = "Nothing was changed - the setting was already this.";
+// the server's warning as it is since FX133 (W49-1): it no longer says "The setting was saved." after the page's
+// own "Saved." (backend api/manage/sign_in_countries.py NO_ANSWER)
 const NO_ANSWER = "The lookup service did not answer in time, so your own address was checked with the registry "
-  + "files only. The setting was saved.";
+  + "files only.";
 const NO_SERVICE = "This server has no lookup service set up, so this cannot be ticked - its operator sets "
   + "COUNTRY_LOOKUP and its key.";
 const TICK_HINT = "Only each network's first address is sent, at most once a day. When it does not answer in "
@@ -109,8 +112,8 @@ describe("what the page says", () => {
       expect(tick).toHaveAccessibleDescription(TICK_HINT);
       expect(paragraph(sec, "Your address now: France (FR). The lookup service places it in Germany (DE).")).toBeTruthy();
       expect(paragraph(sec, `The lookup service (IPinfo Lite): Its last answer came ${localDateTime(last)}. Yesterday `
-        + "(UTC) it could not be asked 3 times - those sign-ins were checked with the registry files only."))
-        .toBeTruthy();
+        + "(UTC) it could not be asked 3 times - those sign-ins and signed-in sessions were checked with the registry "
+        + "files only.")).toBeTruthy();
       const credit = paragraph(sec, "IP address data is powered by IPinfo");
       expect(within(credit).getByRole("link", { name: "IPinfo" })).toHaveAttribute("href", "https://ipinfo.io");
       expect(paragraph(sec, `Last changed by boss@example.test, ${localDateTime("2026-11-18T08:00:00Z")}.`))
@@ -256,7 +259,7 @@ describe("a save", () => {
   test("Alert with a country found by name, a time zone and the code: sent whole, then said - the code emptied",
     async () => {
       const answer = setting({ mode: "alert", countries: [FR], time_zone: "Europe/Paris",
-                               updated_at: "2026-11-19T10:00:00Z", updated_by: "admin@example.test" });
+                               updated_at: "2026-11-19T10:00:00Z", updated_by: "admin@example.test", changed: true });
       const { server, user } = page({ [SAVE]: { body: answer } });
       const sec = await section();
       await user.click(within(sec).getByRole("radio", { name: /^Alert/ }));
@@ -276,7 +279,7 @@ describe("a save", () => {
     });
 
   test("a save that changed nothing says so", async () => {
-    const { user } = page({ [PAGE]: { body: BLOCK }, [SAVE]: { body: BLOCK } });
+    const { user } = page({ [PAGE]: { body: BLOCK }, [SAVE]: { body: { ...BLOCK, changed: false } } });
     const sec = await section();
     await typeCode(user, sec);
     await save(user, sec);
@@ -284,7 +287,7 @@ describe("a save", () => {
   });
 
   test("the save's warning is said after it saves", async () => {
-    const answer = { ...BLOCK, updated_at: "2026-11-19T10:00:00Z", warning: NO_ANSWER };
+    const answer = { ...BLOCK, updated_at: "2026-11-19T10:00:00Z", warning: NO_ANSWER, changed: true };
     const { server, user } = page({ [PAGE]: { body: BLOCK }, [SAVE]: { body: answer } });
     const sec = await section();
     await typeCode(user, sec);
@@ -296,7 +299,7 @@ describe("a save", () => {
 
   test("Off sends no countries, no time zone and no tick", async () => {
     const { server, user } = page({ [PAGE]: { body: BLOCK },
-                                    [SAVE]: { body: setting({ updated_at: "2026-11-19T10:00:00Z" }) } });
+                                    [SAVE]: { body: setting({ updated_at: "2026-11-19T10:00:00Z", changed: true }) } });
     const sec = await section();
     await user.click(within(sec).getByRole("radio", { name: /^Off/ }));
     await typeCode(user, sec);
@@ -307,7 +310,7 @@ describe("a save", () => {
   });
 
   test("a country unticked, and the tick ticked, are sent so - then the page is the saved setting", async () => {
-    const answer = { ...BLOCK, countries: [FR], updated_at: "2026-11-19T10:00:00Z" };
+    const answer = { ...BLOCK, countries: [FR], updated_at: "2026-11-19T10:00:00Z", changed: true };
     const { server, user } = page({ [PAGE]: { body: { ...BLOCK, second_source: false } }, [SAVE]: { body: answer } });
     const sec = await section();
     await user.click(within(sec).getByRole("checkbox", { name: "Germany (DE)" }));
@@ -352,7 +355,7 @@ describe("a save", () => {
     await save(user, sec);
     const alert = within(sec).getByRole("alert");
     await waitFor(() => expect(alert).toHaveTextContent(wrong));
-    expect(alert).toHaveFocus();
+    expect(within(sec).getByLabelText(CODE)).toHaveFocus();       // the field's, for the next code (FX43)
     expect(within(sec).getByLabelText(CODE)).toHaveValue("");
     await typeCode(user, sec, "654321");
     await save(user, sec);

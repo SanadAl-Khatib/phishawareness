@@ -211,7 +211,10 @@ def test_an_administrator_reads_the_setting_and_their_address_now(org, table, cl
         # the lookup's state (N208, N389): the one provider named even when this server has none
         "lookup": {"provider": "IPinfo Lite", "credit": "IP address data is powered by IPinfo",
                    "credit_url": "https://ipinfo.io", "service": False, "last_answer": None,
-                   "not_asked_yesterday": 0}}
+                   "not_asked_yesterday": 0},
+        # FX18 (N501): no portal token, so no portal reads the setting - and none was noted
+        "portal_token": False, "portal_read_at": None,
+        "changed": False}                                       # FX49 (N503): a read never says changed
 
 
 @pytest.mark.parametrize("ip, country, name", [

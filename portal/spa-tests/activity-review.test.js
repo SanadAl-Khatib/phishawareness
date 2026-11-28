@@ -244,24 +244,25 @@ describe("marking an entry reviewed", () => {
     expect(document.activeElement).toBe(document.getElementById("rv-h"));
   });
 
-  // RF2: what was done is said only when the page it speaks of was drawn -
-  // said over the failure, it emptied the alert line.
+  // RF2: what was done is never said over the failure (it emptied the alert line) - since FX110 the failure
+  // card leads with it and its one alert says both (FX48's way; until then the failure alone was said).
   test.each([
-    ["marked", { body: { status: "reviewed" } }],
-    ["reviewed meanwhile", { status: 404, body: { detail: GONE } }],
-  ])("%s, but the lists cannot be read again: the failure is what is said (RF2)", async (_, answer) => {
-    await activityPage({ [REVIEW]: [entries(ANN, BOB), { status: 503, body: { detail: "The server is busy." } }],
-                         [MARK("e1")]: answer });
-    await tap("Mark reviewed");
-    await sendNote("");
-    await wait(200);
-    expect(dlg().open).toBe(false);
-    expect(region("oops")).toBe("The server is busy.");
-    expect(region("say")).toBe("");
-    const card = document.querySelector("#admbody h2");
-    expect(card.textContent).toBe("The activity could not be loaded");
-    expect(document.activeElement).toBe(card);
-  });
+    ["marked", { body: { status: "reviewed" } }, MARKED],
+    ["reviewed meanwhile", { status: 404, body: { detail: GONE } }, GONE],
+  ])("%s, but the lists cannot be read again: the card says what happened, then the failure (RF2, FX110)",
+    async (_, answer, said) => {
+      await activityPage({ [REVIEW]: [entries(ANN, BOB), { status: 503, body: { detail: "The server is busy." } }],
+                           [MARK("e1")]: answer });
+      await tap("Mark reviewed");
+      await sendNote("");
+      await wait(200);
+      expect(dlg().open).toBe(false);
+      expect(region("oops")).toBe(`${said} The activity could not be loaded: The server is busy.`);   // was: the failure
+      expect(region("say")).toBe("");
+      const card = document.querySelector("#admbody h2");
+      expect(card.textContent).toBe("The activity could not be loaded");
+      expect(document.activeElement).toBe(card);
+    });
 
   test("another refusal stays in the dialog, the focus goes to it, and the note stays", async () => {
     await activityPage({ [MARK("e1")]: { status: 503, body: { detail: "The portal is busy - try again in a moment." } } });

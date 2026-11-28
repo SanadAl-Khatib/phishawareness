@@ -4,6 +4,7 @@ import { focusIsStill, useLatest } from "../hooks.js";
 import {
   appOf, browserOf, countryName, countryNames, lookupSaid, networkOf, outsideOf, timesOf, whereOf,
 } from "../signIns.js";
+import { lastDayOf } from "../orgDays.js";
 import { localDateTime } from "../time.js";
 import AllowUntil from "./AllowUntil.jsx";
 import IpinfoCredit from "./IpinfoCredit.jsx";
@@ -47,6 +48,17 @@ const ABOUT = {
   blocked_country: "Stopped: a sign-in from outside the trusted countries",
 };
 const ABOUT_ELSE = "Something about the account's sign-ins was noticed";       // a kind of a later version
+// How a country entry came about (the browser check's W1, N508 - the emails' words): a running session's request
+// from outside ("session": it did not sign in there), or the lookup service's answer after the registry files had
+// let it through ("late": its sign-in was not stopped); "sign_in", or none: ABOUT's words.
+const ABOUT_HOW = {
+  outside_country: {
+    session: "A signed-in account was used from outside the trusted countries",
+    late: "Let in by the registry files, then placed outside the trusted countries by the lookup service" },
+  blocked_country: {
+    session: "A signed-in account was refused on a network outside the trusted countries",
+    late: "Let in by the registry files, then refused - the lookup service placed it outside the trusted countries" },
+};
 const ROLES = { org_admin: "Organisation admin", operator: "Operator", dept_viewer: "Department viewer" };
 const LISTS = { open: "Waiting for review", reviewed: "Reviewed", allowed: "Allowed" };
 const EMPTY = { open: "Nothing waits for your review.", reviewed: "Nothing was reviewed in the last 90 days.",
@@ -55,9 +67,12 @@ const MARKED = "Marked as reviewed. It is on the Reviewed list now.";
 const ALLOWED = "Allowed. While it lasts, the entry is on the Allowed list - with Remove.";
 const REMOVED = "Removed. From the next sign-in or request it lets nothing through; the person is told.";
 const at = localDateTime;
-const what = (e) => `${ABOUT[e.kind] || ABOUT_ELSE}${timesOf(e)}`;
-const allowedOf = (a) => `Allowed from ${a.scope === "any" ? "any country" : countryNames((a.countries || [])
-  .map(countryName))} until ${at(a.until)} - by ${a.granted_by}.`;
+const what = (e) => `${ABOUT_HOW[e.kind]?.[e.how] || ABOUT[e.kind] || ABOUT_ELSE}${timesOf(e)}`;
+// An allowance's end in the words of the dialog and the emails (review FX34 W4, N504): "until the end of 28
+// November 2026" - the last day of it, by its entry's organisation's time zone, which the list says (review FX66,
+// N507: UTC when it names none, or one this browser does not know).
+const allowedOf = (a, zone) => `Allowed from ${a.scope === "any" ? "any country" : countryNames((a.countries || [])
+  .map(countryName))} until the end of ${lastDayOf(a.until, zone)} - by ${a.granted_by}.`;
 
 export default function ReviewList({ role }) {
   const superAdmin = role === "super_admin";
@@ -75,12 +90,21 @@ export default function ReviewList({ role }) {
   const problem = useRef(null);
   const markFrom = useRef(null);                    // the entry's button that opened a dialog
 
-  const load = useCallback((which) => {
+  // `later`: the caller says a failed read itself, next to its own sentence and in the same render (the alert line
+  // takes its words once - review FX110, N726); it gets the failure's words back ("" when the read worked).
+  const load = useCallback((which, later = false) => {
     const current = latest();
     setLoadErr("");
     return getReview(which)
-      .then((list) => current() && setEntries(list))
-      .catch((e) => current() && setLoadErr(e.message));
+      .then((list) => {
+        if (current()) setEntries(list);
+        return "";
+      })
+      .catch((e) => {
+        if (!current()) return "";
+        if (!later) setLoadErr(e.message);
+        return e.message;
+      });
   }, [latest]);
   useEffect(() => { load(state); }, [load, state]);
 
@@ -104,7 +128,13 @@ export default function ReviewList({ role }) {
     setMarking(null);
     setAllowing(null);
     setRemoving(null);
-    await load(state);
+    const failed = await load(state, true);
+    // a failed read takes the list away - the list as it was is never drawn as if it were current - and is said
+    // with the sentence, in the same render (review FX110, N726)
+    if (failed) {
+      setEntries(null);
+      setLoadErr(failed);
+    }
     if (reviewedNow) setSaid(sentence);
     else setErr(sentence);
     if (focusIsStill(markFrom.current)) (reviewedNow ? message : problem).current?.focus();
@@ -114,7 +144,7 @@ export default function ReviewList({ role }) {
     + `${appOf(e)}, ${browserOf(e)}, ${networkOf(e)}. ${at(e.at)}.`;
   const reviewed = (e) => `Reviewed by ${e.reviewed_by || "an administrator"}, ${at(e.reviewed_at)}.`
     + `${e.note ? ` Note: ${e.note}` : ""}`;
-  const problemText = err || (loadErr && `Could not load the list: ${loadErr}`);
+  const problemText = [err, loadErr && `Could not load the list: ${loadErr}`].filter(Boolean).join(" ");
   return (
     <div className="panel fade-in">
       <div className="panel-head"><h2 ref={heading} tabIndex={-1}>To review</h2></div>
@@ -163,19 +193,6 @@ export default function ReviewList({ role }) {
                       {whereOf(e.country) && <>{" "}<span className="dim">{whereOf(e.country)}</span></>}
                       {outsideOf(e.country) && <>{" "}<span className="dim">{outsideOf(e.country)}</span></>}
                       {e.reviewed_at && <>{" "}<span className="dim">{reviewed(e)}</span></>}
-                      {(e.allowances || []).length > 0 && (
-                        <ul className="allowances" role="list">
-                          {e.allowances.map((a) => (
-                            <li key={a.id}>
-                              <span id={`allowance-${a.id}`}>{allowedOf(a)}</span>{" "}
-                              <button type="button" className="btn btn-xs" aria-describedby={`allowance-${a.id}`}
-                                      onClick={() => ask(() => setRemoving({ entry: e, allowance: a }))}>
-                                Remove
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
                     </div>
                     {state === "open" && (
                       <button type="button" className="btn btn-xs" aria-describedby={`review-${e.id}`}
@@ -188,6 +205,20 @@ export default function ReviewList({ role }) {
                               onClick={() => ask(() => setAllowing(e))}>
                         Allow until
                       </button>
+                    )}
+                    {/* after the entry's words, which describe its buttons: not in them (review FX44, N461) */}
+                    {(e.allowances || []).length > 0 && (
+                      <ul className="allowances" role="list">
+                        {e.allowances.map((a) => (
+                          <li key={a.id}>
+                            <span id={`allowance-${a.id}`}>{allowedOf(a, e.time_zone)}</span>{" "}
+                            <button type="button" className="btn btn-xs" aria-describedby={`allowance-${a.id}`}
+                                    onClick={() => ask(() => setRemoving({ entry: e, allowance: a }))}>
+                              Remove
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </li>
                 ))}
@@ -208,11 +239,12 @@ export default function ReviewList({ role }) {
         <AllowUntil key={allowing.id} entry={allowing}
                     summary={`${what(allowing)} - ${allowing.account}, ${at(allowing.at)}.`}
                     onDone={() => after(true, ALLOWED)} onGone={(sentence) => after(false, sentence)}
+                    onUnread={(sentence) => after(false, sentence)}
                     onCancel={() => setAllowing(null)} />
       )}
       {removing && (
         <RemoveAllowance key={removing.allowance.id} allowance={removing.allowance} account={removing.entry.account}
-                         said={allowedOf(removing.allowance)}
+                         said={allowedOf(removing.allowance, removing.entry.time_zone)}
                          onDone={() => after(true, REMOVED)} onGone={(sentence) => after(false, sentence)}
                          onCancel={() => setRemoving(null)} />
       )}

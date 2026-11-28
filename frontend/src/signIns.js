@@ -13,8 +13,12 @@ export const networkOf = (row) => (row.network ? `network ${row.network}` : "unk
 export const timesOf = (row) => (row.count > 1 ? ` (${row.count} times)` : "");
 
 // --- where a network is (Phase 7b, N195, N205, N339) ---
-// A country as the screens say it: "France (FR)" - a code the table does not hold, as itself.
-export const countryName = (code) => (NAMES[code] ? `${NAMES[code]} (${code})` : code);
+// A country as the screens say it, as the server's name_of does (backend countries/names.py): "France (FR)", "a
+// private network", "an unknown country" (review FX79: an allowance on an unknown-country entry keeps
+// ["unknown"]) - a code the table does not hold, as itself; a property name of plain objects reads nothing inherited.
+const SAID = new Map([["private", "a private network"], ["unknown", "an unknown country"]]);
+export const countryName = (code) => SAID.get(code)
+  ?? (Object.prototype.hasOwnProperty.call(NAMES, code) ? `${NAMES[code]} (${code})` : code);
 // Names in a row: "France (FR)", "France (FR) and Germany (DE)", "France (FR), Germany (DE) and Italy (IT)".
 export function countryNames(names) {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;

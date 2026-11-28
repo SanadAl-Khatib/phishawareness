@@ -60,7 +60,8 @@ describe("the portal's copy of the setting (N411)", () => {
     await settingsPage();
     expect(text($("sic").querySelector("h2"))).toBe("Sign-in countries");
     expect(lines()).toEqual([
-      "Block - a sign-in from outside the trusted countries is stopped until an administrator allows it.",
+      "Block - a sign-in from outside the trusted countries is stopped until an administrator allows it, and so "
+        + "is a session used from outside them; the employee and the administrators are told.",   // (FX135; F1 point 4)
       "Trusted countries: France (FR) and Germany (DE).",
       "Time zone: Europe/Paris.",
       "Read from PhishAwareness 19 November 2026 at 08:55.",
@@ -83,7 +84,8 @@ describe("the portal's copy of the setting (N411)", () => {
   test("PhishAwareness's own 404 is said with since when, apart from the mode (S5, N426)", async () => {
     await settingsPage({ body: { ...BLOCK, gone_since: "2026-11-19T08:58:00+00:00" } });
     expect(lines().slice(0, 6)).toEqual([
-      "Block - a sign-in from outside the trusted countries is stopped until an administrator allows it.",
+      "Block - a sign-in from outside the trusted countries is stopped until an administrator allows it, and so "
+        + "is a session used from outside them; the employee and the administrators are told.",   // (FX135; F1 point 4)
       "Trusted countries: France (FR) and Germany (DE).",
       "Time zone: Europe/Paris.",
       "Read from PhishAwareness 19 November 2026 at 08:55.",

@@ -261,30 +261,34 @@ describe("End and Forget", () => {
     expect(region("oops")).toBe(GONE);
   });
 
-  test("... and when the lists cannot be read again, that is what is said (FX25)", async () => {
-    const GONE = "No such sign-in or device of yours is still there.";
-    await securityPage({ [PAGE]: [{ body: FULL }, { status: 503, body: { detail: "The server is busy." } }],
-                         [END("s2")]: { status: 404, body: { detail: GONE } } });
-    await tap("End");
-    expect(document.activeElement).toBe(document.getElementById("sec-title"));
-    expect(region("oops")).toBe("Could not load your sign-ins: The server is busy.");
-  });
+  test("... and when the lists cannot be read again, both are said: the 404's words, then the failure (FX25, FX130)",
+    async () => {
+      const GONE = "No such sign-in or device of yours is still there.";
+      await securityPage({ [PAGE]: [{ body: FULL }, { status: 503, body: { detail: "The server is busy." } }],
+                           [END("s2")]: { status: 404, body: { detail: GONE } } });
+      await tap("End");
+      expect(document.activeElement).toBe(document.getElementById("sec-title"));
+      expect(region("oops")).toBe(`${GONE} Could not load your sign-ins: The server is busy.`);
+    });
 
-  // RF2: the success sentence is said only when the lists it speaks of were
-  // drawn - said over the failure, it emptied the alert line.
+  // RF2: the success sentence is never said over the failure - it would empty the alert line; since FX130 (the
+  // Activity review's way, FX110) the failure's one alert leads with it instead: what was done is never lost.
+  const ENDED = "That sign-in has ended.";
+  const FORGOTTEN = "That device is forgotten. Its next sign-in counts as a new device.";
   test.each([
-    ["End", END("s2"), { status: "ended" }],
-    ["Forget", FORGET("d1"), { status: "forgotten" }],
-  ])("%s done, but the lists cannot be read again: the failure is what is said (RF2)", async (label, key, body) => {
-    await securityPage({ [PAGE]: [{ body: FULL }, { status: 503, body: { detail: "The server is busy." } }],
-                         [key]: { body } });
-    await press(label);
-    await wait(200);
-    expect(server.sent(key)).toHaveLength(1);
-    expect(region("oops")).toBe("Could not load your sign-ins: The server is busy.");
-    expect(region("say")).toBe("");
-    expect(document.activeElement).toBe(document.getElementById("sec-title"));
-  });
+    ["End", END("s2"), { status: "ended" }, ENDED],
+    ["Forget", FORGET("d1"), { status: "forgotten" }, FORGOTTEN],
+  ])("%s done, but the lists cannot be read again: what was done and the failure are said (FX130 - was RF2)",
+    async (label, key, body, done) => {
+      await securityPage({ [PAGE]: [{ body: FULL }, { status: 503, body: { detail: "The server is busy." } }],
+                           [key]: { body } });
+      await press(label);
+      await wait(200);
+      expect(server.sent(key)).toHaveLength(1);
+      expect(region("oops")).toBe(`${done} Could not load your sign-ins: The server is busy.`);
+      expect(region("say")).toBe("");
+      expect(document.activeElement).toBe(document.getElementById("sec-title"));
+    });
 
   test("another refusal is said in the alert line, the lists stay (FX25)", async () => {
     await securityPage({ [END("s2")]: { status: 503, body: { detail: "The server is busy." } } });

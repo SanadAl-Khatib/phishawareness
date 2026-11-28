@@ -245,7 +245,8 @@ def test_phishawareness_with_its_day_of_wider_allowances_full_keeps_nothing_and_
     fake_pa.allowed_refusal = pa.PAError("full", status=429, code=pa.DAY_FULL)
     body = {"countries": ["US", "JP"]} if scope == "chosen" else {"code": "123456"}
     r = _allow(boss, entry, scope=scope, **body)
-    assert (r.status_code, r.json()["detail"]) == (429, routes_admin.ALLOW_DAY_FULL)
+    said = routes_admin.ALLOW_DAY_FULL_CODE if scope == "any" else routes_admin.ALLOW_DAY_FULL   # FX46, RF2
+    assert (r.status_code, r.json()["detail"]) == (429, said)
     assert _allowances() == [] and _entry(entry) == (None, None) and _records("sign_in_allowed") == []
     assert _notices(routes_admin.ALLOWED) == []
 
@@ -413,7 +414,8 @@ def test_phishawareness_is_told_with_the_admins_own_session(monkeypatch):
     words = {"organisation": "T1", "employee": ANN, "scope": "listed", "countries": ["US", "JP"],
              "until": date(2026, 11, 19), "stopped_from": ["US"]}
     pa.portal_allowed("https://pa.test/", "pas_token", True, **words)
-    assert sent == [("https://pa.test/api/v1/auth/portal-session/allowed", {**words, "until": "2026-11-19"},
+    assert sent == [("https://pa.test/api/v1/auth/portal-session/allowed",
+                     {**words, "until": "2026-11-19", "again": False},                   # FX80
                      {"Authorization": "Bearer pas_token"})]
     with pytest.raises(pa.PASessionEnded) as ended:
         pa.portal_allowed("https://pa.test", "pas_token", True, **words)

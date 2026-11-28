@@ -1,7 +1,7 @@
 // The recovery codes of two-step sign-in, shown once (Phase 6b): listed,
 // copied or saved as a text file - and the person says when they have them.
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import RecoveryCodes, { REVOKE_AFTER_MS } from "./RecoveryCodes.jsx";
@@ -67,8 +67,12 @@ test("Download saves them as a text file that says whose they are and when they 
   });
   const button = screen.getByRole("button", { name: "Download as a text file" });
   vi.useFakeTimers();
+  let madeOn;
   try {
     fireEvent.click(button);
+    // the day the file was made, read on the clock it was made by (review FX96: read again after the real clock is
+    // back, a midnight between the two reads gave another day)
+    madeOn = localDate(new Date().toISOString());
     expect(clicked).toEqual([{ name: "phishawareness-recovery-codes.txt", href: "blob:recovery-codes",
                                inPage: true }]);
     // the file's address lives on a while: a browser may fetch it after the click (review FX9)
@@ -85,7 +89,7 @@ test("Download saves them as a text file that says whose they are and when they 
   expect(made[0].type).toBe("text/plain");
   expect(await made[0].text()).toBe([
     "PhishAwareness recovery codes for op@example.test",
-    `Made on ${localDate(new Date().toISOString())}. Earlier codes of this account no longer work.`,
+    `Made on ${madeOn}. Earlier codes of this account no longer work.`,
     "",
     ...CODES,
     "",
@@ -116,7 +120,14 @@ test("a second Copy is announced again: the region is emptied first (review FX12
   const { user } = shown();
   await user.click(screen.getByRole("button", { name: "Copy" }));
   await announced("status", "Copied.");
+  // every text the region takes from here on (review FX120): it is empty only until the 100 ms timer says it again
+  // - looked for after the click, that moment was gone under load, and the empty region was never seen
+  const region = screen.getByRole("status");
+  const texts = [];
+  const observer = new MutationObserver(() => texts.push(region.textContent));
+  observer.observe(region, { childList: true, characterData: true, subtree: true });
   await user.click(screen.getByRole("button", { name: "Copy" }));
-  await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement());
   await announced("status", "Copied.");
+  observer.disconnect();
+  expect(texts).toEqual(["", "Copied."]);
 });

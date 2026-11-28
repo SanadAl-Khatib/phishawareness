@@ -1,8 +1,8 @@
 // Signing out of the portal (review CR-M1): only the server's yes signs the
 // browser out - its session and the httpOnly cookie stay otherwise, and the
 // next person at a shared computer would be let in as this one. The session
-// signed out is the one this tab watches (a link page may show the employee
-// screens while an administrator is signed in).
+// signed out is the one this tab watches (a link page leaves the account it
+// took the tab from: its watch stops - FX100).
 import {
   MIN, NETWORK, button, dialog, employeePages, loadPortal, portalServer, region, session,
   unloadPortal, wait,
@@ -91,7 +91,10 @@ test("a busy server's own sentence is said, still signed in", async () => {
   expect(who()).toBe("ann@example.test");
 });
 
-test("a link page opened while an administrator is signed in: Sign out ends the ADMIN session", async () => {
+// (until FX100 the admin's watch went on under the link page, and its "Still there?" - whose Sign out ended the
+// ADMIN session - came over the link's form; now the link page takes the tab over: N629)
+test("a link page opened while an administrator is signed in: the admin's watch stops - no 'Still there?' over "
+     + "the link's form, and nothing is signed out", async () => {
   await admin({ idleMin: 3, routes: {
     "POST /api/portal/account/link/inspect": { body: { purpose: "reset", email: "ann@example.test" } },
     [ADM_OUT]: { body: { status: "signed_out" } } } });
@@ -99,10 +102,10 @@ test("a link page opened while an administrator is signed in: Sign out ends the 
   window.dispatchEvent(new Event("hashchange"));
   await wait(200);
   expect(document.querySelector("h2").textContent).toBe("Choose a new password");
-  await wait(MIN + 1000);                                   // the admin's "Still there?"
-  button("Sign out", dialog()).click();
-  await wait(200);
-  expect(server.sent(ADM_OUT)).toHaveLength(1);
+  await wait(MIN + 1000);                                   // was: the admin's "Still there?"
+  expect(!!dialog() && dialog().open).toBe(false);
+  expect(document.querySelector("h2").textContent).toBe("Choose a new password");
+  expect(server.sent(ADM_OUT)).toHaveLength(0);
   expect(server.sent(EMP_OUT)).toHaveLength(0);
 });
 

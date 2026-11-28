@@ -22,8 +22,9 @@ from cryptography.fernet import Fernet
 from app import crypto
 from app.config import settings
 from app.db import ENGINE_OPTIONS, Base
+from app.tests.side_files import names, passing
 
-PORTAL = Path(__file__).resolve().parents[2]
+PORTAL =Path(__file__).resolve().parents[2]
 SCRIPT = PORTAL / "scripts" / "rotate_encryption_key.py"
 OLD, NEW = Fernet.generate_key().decode(), Fernet.generate_key().decode()
 
@@ -69,8 +70,10 @@ def _raw(eng, table="settings", col="pa_service_token"):
 
 def _copies_left(folder):
     """Copies or half-written copies (the live database may keep its own
-    journal files while it is open)."""
-    return sorted(p.name for p in folder.iterdir() if ".bak" in p.name or ".tmp" in p.name)
+    journal files while it is open) - not the empty file a busy machine's
+    scanner shows for a moment after a deletion (side_files, FX118)."""
+    return sorted(p.name for p in folder.iterdir()
+                  if (".bak" in p.name or ".tmp" in p.name) and not passing(p.name))
 
 
 def _script(monkeypatch, eng):
@@ -244,10 +247,13 @@ def test_no_old_ciphertext_is_left_in_the_database_file(tmp_path, keys, monkeypa
     (a long API token) leaves its overflow pages on SQLite's free list when a
     shorter one replaces it - a copy of the .db would still give it up to the
     published key. A checked rotation compacts the file.
-    Whether freed pages keep their bytes is SQLite's secure_delete, and its
-    default comes with the build: Ubuntu's (GitHub's CI) zero-fills them, the
-    one Python bundles on Windows keeps them. `built_with` plays each default;
-    the connection that replaces the header keeps the bytes on both, so the
+    Whether freed pages keep their bytes is SQLite's secure_delete: every
+    connection of the app sets it ON since B1 (N650), but what was freed
+    before (a database from an older version) or by another program keeps
+    them - SQLite's own default comes with the build (Ubuntu's zero-fills, the
+    one Python bundles on Windows keeps them). `built_with` plays both on the
+    script's connections (its listener runs after the app's); the connection
+    that replaces the header keeps the bytes on both, so the
     remnant is there to be removed wherever the test runs (FX56)."""
     _, eng = _db(tmp_path)
     eng.dispose()                                    # every connection from here on is a new one
@@ -327,7 +333,7 @@ def test_a_failed_copy_leaves_no_half_written_file(tmp_path, monkeypatch):
     broken.write_bytes(b"this is not a database " * 400)
     with pytest.raises(sqlite3.DatabaseError):
         _script(monkeypatch, None)._copy_sqlite(broken, tmp_path / "broken.db.pre-rotation-1.bak")
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["broken.db"]
+    assert names(tmp_path) == ["broken.db"]
 
 
 def test_a_copy_left_half_written_by_a_killed_run_is_named(tmp_path, keys, monkeypatch, capsys):

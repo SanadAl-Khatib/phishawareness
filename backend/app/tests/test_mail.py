@@ -790,6 +790,14 @@ def test_background_configuration_errors_are_logged(monkeypatch, mail_env):
     assert len(logged) == 1 and "SMTP_HOST" in logged[0] and "n***@corp.test" in logged[0]
 
 
+def _nothing_left():
+    """The test's own queue, which nothing takes messages out of: emptied before the test ends, so the
+    teardown's wait for the mail a test queued (FX115) finds none waiting - and does not fail it (FX129)."""
+    while not mailer._queue.empty():
+        mailer._queue.get_nowait()
+        mailer._queue.task_done()
+
+
 def test_a_full_queue_drops_the_message_and_says_so(monkeypatch, mail_env):
     import queue
     logged = []
@@ -799,6 +807,7 @@ def test_a_full_queue_drops_the_message_and_says_so(monkeypatch, mail_env):
     assert mailer.enqueue(_invite(to="first@corp.test")) is True
     assert mailer.enqueue(_invite(to="second@corp.test")) is False
     assert len(logged) == 1 and "s***@corp.test" in logged[0]
+    _nothing_left()
 
 
 def test_the_ehlo_name_is_looked_up_once(monkeypatch, mail_env, smtp_server):
@@ -871,6 +880,7 @@ def test_a_message_that_cannot_be_queued_tells_its_sender(monkeypatch, mail_env)
     assert mailer.enqueue(_invite(to="first@corp.test")) is True
     assert mailer.enqueue(_watched(heard, to="second@corp.test")) is False
     assert heard == ["not an address", "second@corp.test"]
+    _nothing_left()
 
 
 def test_a_sender_that_cannot_hear_it_is_logged_and_the_next_message_still_goes(monkeypatch, mail_env,

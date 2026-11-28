@@ -168,19 +168,24 @@ IF_YOU = "If this was you, there is nothing to do."
 
 
 def security_notice(to: str, *, headline: str,
-                    facts: Iterable[tuple[str, str]] = (), if_you: str = IF_YOU) -> Mail:
+                    facts: Iterable[tuple[str, str]] = (), if_you: str = IF_YOU,
+                    closing: str | None = None) -> Mail:
     """Something happened to the account (a repeated sign-up, a password
     change...). `facts` are (label, value) lines such as ("When", "...").
     `if_you`: what the employee does if it was them - by default nothing; a
     sign-in Block stopped says what lets it through instead (Phase 7b, N278's
-    twin)."""
+    twin). `closing`: in place of both - what an administrator did to the
+    account is not the employee's own act (an "Allow until" and its Remove,
+    FX34)."""
     head = _value(headline, 120)
     lines = [f"{_value(label, 40)}: {_value(value, 200)}" for label, value in facts]
-    body = (
-        f"{head}\n\n" + "".join(f"{line}\n" for line in lines) + ("\n" if lines else "") +
+    said = _value(closing, 400) if closing is not None else (
         f"{_value(if_you, 400)} If it was not, open the Awareness Portal "
         "yourself - type its address or use your own bookmark, not a link in an email - "
-        "go to its Security page, and tell your administrator.\n\n"
+        "go to its Security page, and tell your administrator.")
+    body = (
+        f"{head}\n\n" + "".join(f"{line}\n" for line in lines) + ("\n" if lines else "") +
+        f"{said}\n\n"
         "This notice has no links on purpose: the portal never puts links in security "
         "notices, so a message like this one that asks you to click something is not "
         "from us.\n\n" + FOOTER)

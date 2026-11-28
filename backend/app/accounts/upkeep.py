@@ -31,12 +31,22 @@ from starting (the tests turn it off).
   on the "To review" list gets ONE email of how many (N20) - every entry, claimed
   by an UPDATE, in one summary only. With it - or alone - the lines about the
   sign-in countries check of each organisation whose setting is on (Phase 7b:
-  no country data, the lookup's misses of yesterday), once a day for each
+  no country data, the lookup's misses of yesterday, a portal that has not
+  read the setting for an hour - FX18), once a day for each
   organisation: its record of the day is the claim (N344-N346).
 * The country data (Phase 7b, app/countries/refresh.py), at every run: the
   saved table read when another writer changed it; once a day - an hour later
   after a failure - the registries' file checked and, when it changed,
   downloaded in a thread of its own.
+* The -wal emptied (Phase 7b's Gate 2, B1b - N653), at every run, its last
+  step (checkpoint): on SQLite in WAL mode `PRAGMA wal_checkpoint(TRUNCATE)` -
+  the pages of the deletes committed so far, zeros where the rows were (B1),
+  go into the database file and the -wal is cut to nothing. It waits at most
+  CHECKPOINT_WAIT_MS for the database, then holds the write lock while it
+  copies the -wal into the file. A checkpoint another connection keeps from finishing (a
+  reader holding an old snapshot, a writer) says nothing - the next run tries
+  again; a -wal no run could empty for WAL_STUCK is said, as a WARNING, once a
+  WAL_STUCK. Postgres: nothing is asked.
 * Their emails are sent here, in this thread, once the claim is committed - an
   email counts as told only once it is sent (N127): one the mail server
   refuses (or none set up) puts its claim back - a delayed email is due again
@@ -54,6 +64,7 @@ from starting (the tests turn it off).
 """
 from __future__ import annotations
 
+import contextvars
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -70,7 +81,6 @@ from app.db import base
 from app.db import models as m
 from app.logging_config import get_logger
 from app.mail import mailer, templates
-from app.tenancy import lock_roster
 from app.timeutil import as_utc
 
 log = get_logger(__name__)
@@ -83,6 +93,15 @@ CLEANUP_EVERY = timedelta(days=1)
 SUMMARY_EVERY = timedelta(days=1)
 FIRST_DAILY = timedelta(minutes=1)       # the first cleanup and summary: this long after the start
 FAILURE_LOG_EVERY = timedelta(days=1)    # a step's failure that comes back: logged at most this often
+# B1b (N653): the -wal's checkpoint waits at most this for the database. While it waits for a reader it holds
+# the write lock (measured), so it waits less than the app's shortest writer - a session's touch,
+# sessions.TOUCH_WAIT_MS (500 ms); a reader there now and then only moves the emptying to the next run. This
+# bounds the WAIT only: it also holds the write lock while it copies the -wal's frames into the file - R2
+# measured 15-16 ms at about 1,000 frames (4 MB, SQLite's own checkpoint threshold) and 156-188 ms at about
+# 8,000 (34 MB, a burst written while a reader held a snapshot); a writer whose own wait runs out first is
+# skipped and tries again later (a touch) - nothing fails.
+CHECKPOINT_WAIT_MS = 100
+WAL_STUCK = timedelta(days=1)            # a -wal no run could empty this long: said, then once this often
 
 
 def _now() -> datetime:
@@ -121,10 +140,19 @@ def _key(model):
 def _delete_batch(model, ids: list[str], old) -> int:
     """One batch, in its own transaction - a session's networks with it. The
     DELETE repeats the age condition `old` (review DB3): a row renewed since it
-    was picked - a device that signed in meanwhile - stays. How many went."""
+    was picked - a device that signed in meanwhile - stays. Events are held
+    first, in the order of their ids (FX30): their condition reads the active
+    allowances - another table, which a DELETE that waited for a row does not
+    read again (Postgres re-checks only the row) - so the DELETE, a statement
+    of its own after the hold, sees an allowance whose giver held the entry
+    meanwhile; two cleanups at once hold a batch in one order. SQLite: the
+    DELETE reads the allowances under the write lock anyway. How many went."""
     with base.SessionLocal() as db:
         if model is m.AuthSession:      # a session that ended cannot become recent again
             db.execute(delete(m.SessionNetwork).where(m.SessionNetwork.session_id.in_(ids)))
+        if model is m.SignInEvent:
+            db.execute(select(_key(model)).where(_key(model).in_(ids)).order_by(_key(model))
+                       .with_for_update()).all()
         gone = db.execute(delete(model).where(_key(model).in_(ids), old)).rowcount
         db.commit()
     return gone
@@ -253,41 +281,87 @@ def _claim_for_summary(db, now: datetime) -> list[str]:
 NO_COUNTRY_DATA = ("This PhishAwareness server has no country data. Sign-ins are not checked by country "
                    "until it has some: Alert and Block do nothing now. Ask the server's operator to check "
                    "the download of the registries' file.")
+NO_LOOKUP_SERVICE = ("The lookup service is ticked in the sign-in countries setting, but this PhishAwareness "
+                     "server has none set up: sign-ins are checked with the registry files only. Ask the "
+                     "server's operator to set it up again (COUNTRY_LOOKUP and its key), or untick it.")
 COUNTRY_CLAIM = "country_summary"        # an organisation's record that its lines went (the claim of the day)
 COUNTRY_EVERY = SUMMARY_EVERY - timedelta(hours=1)    # ... once a day, whichever process's summary says them
+PORTAL_READ_LATE = timedelta(hours=1)    # a portal that has not read its setting this long (FX18, N501)
+# The upkeep job's start in this process, while it runs its summary (Job._summarise) - the portal's line
+# counts the hour from it too (N512). None for a call outside the job (the tests' own).
+_started: contextvars.ContextVar[datetime | None] = contextvars.ContextVar("upkeep_started", default=None)
 
 
 def not_asked(times: int) -> str:
     return (f"The lookup service could not be asked {times} {'time' if times == 1 else 'times'} yesterday - "
-            "those sign-ins were checked with the registry files only.")
+            "those sign-ins and signed-in sessions were checked with the registry files only.")
+
+
+def _portal_late(read_at: datetime | None, saved: datetime, now: datetime) -> bool:
+    """Has the organisation's portal not read its setting for PORTAL_READ_LATE
+    (FX18, N501, N512)? Counted from its last noted read - none noted: from
+    the setting's save - and, in the upkeep job, from the job's own start: a
+    portal cannot read while PhishAwareness is down, and right after an
+    upgrade nothing is noted yet."""
+    since = as_utc(read_at if read_at is not None else saved)
+    started = _started.get()
+    if started is not None:
+        since = max(since, started)
+    return now - since >= PORTAL_READ_LATE
 
 
 def _country_lines(db, now: datetime) -> dict[str, list[str]]:
     """The lines each organisation whose setting is on hears today, by its
     id (in that order): no country data at all on this server (N184); with
-    the lookup ticked, how often it could not be asked yesterday (N208)."""
-    if not country_data.enabled():
-        return {}
-    c = m.SignInCountries
-    data, missed, lines = country_data.has_data(), None, {}
-    for tenant_id, second_source in db.execute(select(c.tenant_id, c.second_source)
-                                               .where(c.mode != m.CountryMode.off).order_by(c.tenant_id)):
+    the lookup ticked, that this server has no lookup service (FX22, N439)
+    and how often it could not be asked yesterday (N208) - these while this
+    server's switch leaves its checks on; and, whatever
+    that switch says, that its portal has not read the setting lately (FX18,
+    N501): the portal follows the setting as saved, with its own switch
+    (N340). An organisation has a portal token when the column holds one -
+    never decrypted here: one this server cannot read counts, and stops no
+    other organisation's lines."""
+    here = country_data.enabled()
+    c, t = m.SignInCountries, m.Tenant
+    data, missed, lines = not here or country_data.has_data(), None, {}
+    token = and_(t.portal_service_token.is_not(None), t.portal_service_token != "")
+    for tenant_id, second_source, name, has_token, read_at, saved in db.execute(
+            select(c.tenant_id, c.second_source, t.name, token, c.portal_read_at, c.updated_at)
+            .join(t, t.id == c.tenant_id).where(c.mode != m.CountryMode.off).order_by(c.tenant_id)):
         said = [] if data else [NO_COUNTRY_DATA]
-        if second_source:
+        if here and second_source:
+            if not country_lookup.available():   # ticked, no service here: nothing is asked or counted (FX22)
+                said.append(NO_LOOKUP_SERVICE)
             if missed is None:
                 missed = country_lookup.state(now=now, db=db).not_asked_yesterday
             if missed:
                 said.append(not_asked(missed))
+        if has_token and _portal_late(read_at, saved, now):
+            said.append(templates.portal_not_read(name, read_at))
         if said:
             lines[tenant_id] = said
     return lines
+
+
+def _lock_organisation(db, tenant_id: str) -> None:
+    """The organisation's lock, as tenancy.lock_roster takes it - Postgres:
+    its row FOR NO KEY UPDATE (the inserts that check a foreign key to it go
+    on); SQLite: a no-op UPDATE of its name (the database's write lock) - but
+    without loading the row (FX60): its secret columns are not decrypted, so
+    one this server cannot read (another ENCRYPTION_KEY) stops no
+    organisation's summary."""
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(update(m.Tenant).where(m.Tenant.id == tenant_id).values(name=m.Tenant.name)
+                   .execution_options(synchronize_session=False))
+    else:
+        db.execute(select(m.Tenant.id).where(m.Tenant.id == tenant_id).with_for_update(key_share=True))
 
 
 def _claim_lines(db, tenant_id: str, lines: list[str], now: datetime) -> str | None:
     """The organisation's lines, claimed for the day: under its lock, its
     record of them - unless one was written within COUNTRY_EVERY (another
     process said them). The record's id; None: not this process's to say."""
-    lock_roster(db, tenant_id)
+    _lock_organisation(db, tenant_id)
     a = m.AuditLog
     if db.execute(select(a.id).where(a.tenant_id == tenant_id, a.action == COUNTRY_CLAIM,
                                      a.created_at > now - COUNTRY_EVERY).limit(1)).first() is not None:
@@ -318,63 +392,137 @@ def summarise(now: datetime) -> int:
     entry any of its administrators got stays summarised - one refused
     administrator does not make the others get it again; an entry NONE of
     them got goes back, into the next summary - and so do an organisation's
-    lines. How many emails went."""
+    lines. Each organisation's lines are claimed in a short transaction of
+    its own, its lock let go at its commit (the database review's Q2, N519),
+    then the entries; a run that fails after some claims puts them back - the
+    next run says those lines. A put-back that failed is owed: put back
+    first, before any claim is looked for (_pay_back - FX104, N630). How
+    many emails went."""
+    _pay_back(now)
     e = m.SignInEvent
-    with base.SessionLocal() as db:
-        seen: dict[str, dict] = {}
+    seen: dict[str, dict] = {}
 
-        def theirs(admin: str) -> dict:
-            return seen.setdefault(admin, {"accounts": set(), "events": set(), "high": 0, "notes": [],
-                                           "claims": set()})
-        # the organisations' locks first, by id - then the entries' claims: one order for every process
-        for tenant_id, lines in _country_lines(db, now).items():
-            claim = _claim_lines(db, tenant_id, lines, now)
-            for admin in _organisation_admins(db, tenant_id) if claim is not None else ():
+    def theirs(admin: str) -> dict:
+        return seen.setdefault(admin, {"accounts": set(), "events": set(), "high": 0, "notes": [],
+                                       "claims": set()})
+    claims: list[str] = []
+    try:
+        with base.SessionLocal() as db:
+            lines_of = _country_lines(db, now)
+        # the organisations' locks first, by id, each held for its own claim only - then the entries' claims:
+        # one order for every process
+        for tenant_id, lines in lines_of.items():
+            with base.SessionLocal() as db:
+                claim = _claim_lines(db, tenant_id, lines, now)
+                admins = _organisation_admins(db, tenant_id) if claim is not None else []
+                db.commit()                  # its record - and its lock goes with it (DQ2)
+            if claim is not None:
+                claims.append(claim)
+            for admin in admins:
                 told = theirs(admin)
                 told["claims"].add(claim)
                 told["notes"] += [line for line in lines if line not in told["notes"]]
-        for row in db.execute(select(e).where(e.id.in_(_claim_for_summary(db, now)))).scalars():
-            account = db.get(m.User, row.user_id)
-            for admin in sign_in_watch.admins_to_tell(db, account) if account is not None else ():
-                told = theirs(admin)
-                told["accounts"].add(account.id)
-                told["events"].add(row.id)
-                told["high"] += row.kind in sign_in_watch.HIGH_RISK
-        mails = [(templates.review_summary(to, accounts=len(t["accounts"]), events=len(t["events"]),
-                                           high=t["high"], notes=t["notes"]), t["events"], t["claims"])
-                 for to, t in sorted(seen.items())]
-        db.commit()                      # the claims first: nothing is held while the mail server is asked
+        with base.SessionLocal() as db:
+            for row in db.execute(select(e).where(e.id.in_(_claim_for_summary(db, now)))).scalars():
+                account = db.get(m.User, row.user_id)
+                for admin in sign_in_watch.admins_to_tell(db, account) if account is not None else ():
+                    told = theirs(admin)
+                    told["accounts"].add(account.id)
+                    told["events"].add(row.id)
+                    told["high"] += row.kind in sign_in_watch.HIGH_RISK
+            db.commit()                      # the claims first: nothing held while the mail server is asked
+    except Exception:                        # deliberate: whatever stopped the run, its lines are not lost
+        if claims:
+            _unclaim(claims, now, "were not told: the summary stopped before its emails")
+        raise
+    mails = [(templates.review_summary(to, accounts=len(t["accounts"]), events=len(t["events"]),
+                                       high=t["high"], notes=t["notes"]), t["events"], t["claims"])
+             for to, t in sorted(seen.items())]
     sent, got, missed, kept, lost = 0, set(), set(), set(), set()
-    for mail, events, claims in mails:
+    for mail, events, claims_of in mails:
         if _sent(mail):
             sent += 1
             got |= events
-            kept |= claims
+            kept |= claims_of
         else:
             missed |= events
-            lost |= claims
+            lost |= claims_of
     if missed - got:
         _put_back(sorted(missed - got), "they go in the next summary", summarised_at=None)
     if lost - kept:
-        _unclaim(sorted(lost - kept))
+        _unclaim(sorted(lost - kept), now)
     return sent
 
 
-def _unclaim(claims: list[str]) -> None:
-    """The country lines of these organisations reached none of their
-    administrators: their records go, in a short write of its own, so the
-    next summary says them (N346). Should that fail, the log says so."""
+# A claim on an organisation's lines whose put-back failed - the database busy or failing as the run was - is
+# OWED, in this process: the next summary puts it back first, so it says those lines then, not a day later
+# (FX104, the re-review's RS2-1, N630). A process that stops meanwhile leaves the claim: its day goes by.
+OWED_MAX = BATCH                         # claims owed at most - past it the oldest is let go (its day passes)
+PUT_BACK = "the sign-in countries put-back"     # its failures' key: said at once, then about once a day
+_owed: dict[str, None] = {}              # the claims owed, oldest first
+_owed_lock = threading.Lock()
+
+
+def _unclaim(claims: list[str], now: datetime, why: str = "reached no administrator") -> None:
+    """The country lines of these organisations were not told (`why`): their
+    records go, in a short write of its own, so the next summary says them
+    (N346). Should that fail, they are owed (_owe): the next summary puts
+    them back first (_pay_back); the failure is said at once, then about
+    once a day while it lasts (_failed)."""
     try:
         with base.SessionLocal() as db:
             db.execute(delete(m.AuditLog).where(m.AuditLog.id.in_(claims)))
             db.commit()
     except SQLAlchemyError as exc:
-        log.error("upkeep: the sign-in countries lines of %d organisation(s) reached no administrator, "
-                  "and could not be put back (%s) - they are said again tomorrow", len(claims),
-                  type(exc).__name__)
+        _owe(claims)
+        _failed(_putting_back(len(claims)), now, _database(exc)[1], key=PUT_BACK)
         return
-    log.warning("upkeep: the sign-in countries lines of %d organisation(s) reached no administrator - the "
-                "next summary says them", len(claims))
+    log.warning("upkeep: the sign-in countries lines of %d organisation(s) %s - the next summary says them",
+                len(claims), why)
+
+
+def _putting_back(organisations: int) -> str:
+    return f"putting back the sign-in countries lines of {organisations} organisation(s) that were not told"
+
+
+def _owe(claims: list[str]) -> None:
+    """These claims' put-back failed: kept, oldest first, at most OWED_MAX."""
+    with _owed_lock:
+        for claim in claims:
+            while len(_owed) >= OWED_MAX:
+                del _owed[next(iter(_owed))]
+            _owed[claim] = None
+
+
+def _owing() -> bool:
+    """Is a put-back owed? Then the summary stays due: the next run pays it
+    back first and says those lines (FX128, N638)."""
+    with _owed_lock:
+        return bool(_owed)
+
+
+def _pay_back(now: datetime) -> None:
+    """The put-backs owed (_owe), made before this summary looks for any
+    claim - so it says those organisations' lines as any others' (FX104,
+    N630). Failing again: still owed, said about once a day (_failed); gone
+    through: said, and its next failure is news at once."""
+    with _owed_lock:
+        owed = list(_owed)
+    if not owed:
+        return
+    try:
+        with base.SessionLocal() as db:
+            db.execute(delete(m.AuditLog).where(m.AuditLog.id.in_(owed)))
+            db.commit()
+    except SQLAlchemyError as exc:
+        _failed(_putting_back(len(owed)), now, _database(exc)[1], key=PUT_BACK)
+        return
+    with _owed_lock:
+        for claim in owed:
+            _owed.pop(claim, None)
+    _worked(PUT_BACK)
+    log.warning("upkeep: the sign-in countries lines of %d organisation(s) that were not told are put back - "
+                "this summary says them", len(owed))
 
 
 def _sent(mail) -> bool:
@@ -508,6 +656,34 @@ def _step(what: str, busy: str, run, now: datetime):
     return done
 
 
+# --- the -wal emptied (Phase 7b's Gate 2, B1b - N653) --------------------------------------
+def checkpoint(now: datetime) -> bool | None:
+    """`PRAGMA wal_checkpoint(TRUNCATE)` on the app's engine when it is SQLite
+    in WAL mode: the pages of every delete committed so far - zeros where the
+    rows were (secure_delete, B1) - go into the database file, and the -wal,
+    whose earlier frames still held those rows, is cut to nothing. True when it
+    finished; False when another connection kept it from finishing - a reader
+    holding an old snapshot, a writer: SQLite says so in its answer row and
+    raises nothing (measured) - having copied what it could; None when there
+    is no -wal: another database (Postgres - nothing is asked) or another
+    journal mode (an in-memory database). It waits at most CHECKPOINT_WAIT_MS
+    for the database (then the connection has its own wait again) and holds
+    the write lock while it copies the -wal into the file - that copy is not
+    bounded by the wait. `now`: as every step's."""
+    engine = base.engine
+    if engine.dialect.name != "sqlite":
+        return None
+    with engine.connect() as conn:
+        if conn.exec_driver_sql("PRAGMA journal_mode").scalar() != "wal":
+            return None
+        restore = base.short_lock_wait(conn, CHECKPOINT_WAIT_MS)
+        try:
+            busy = conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").one()[0]
+        finally:
+            restore()
+    return busy == 0
+
+
 # --- one process's job -----------------------------------------------------------------
 @dataclass
 class Job:
@@ -515,6 +691,8 @@ class Job:
     started: datetime = field(default_factory=_now)
     cleaned: datetime | None = None
     summarised: datetime | None = None
+    wal_emptied: datetime | None = None      # B1b: when this job's checkpoint last emptied the -wal
+    wal_said: datetime | None = None         # ... when it last said that no run could, for WAL_STUCK
 
     def _due(self, last: datetime | None, every: timedelta) -> datetime:
         return self.started + FIRST_DAILY if last is None else last + every
@@ -535,9 +713,38 @@ class Job:
         _step("the country data", "the country data waits for the next run - the database was busy (%s)",
               country_data.upkeep_step, now)
         if now >= self._due(self.summarised, SUMMARY_EVERY):
+            # done when its step went through AND no put-back is owed - else due again at the next run
             if _step("the administrators' summary", "the administrators' summary waits for the next run - "
-                     "the database was busy (%s)", summarise, now) is not None:
+                     "the database was busy (%s)", self._summarise, now) is not None and not _owing():
                 self.summarised = now
+        # last: what this run deleted reaches the database file too (B1b, N653)
+        _step("the -wal's checkpoint", "the -wal waits for the next run - the database was busy (%s)",
+              self._checkpoint, now)
+
+    def _checkpoint(self, now: datetime) -> bool | None:
+        """checkpoint(now). A run it could not finish says nothing - the next
+        run tries again; a -wal no run could empty for WAL_STUCK is said, as a
+        WARNING, then once a WAL_STUCK while that lasts."""
+        done = checkpoint(now)
+        if done:
+            self.wal_emptied = now
+        elif done is False:
+            since = self.wal_emptied or self.started
+            if now - since >= WAL_STUCK and (self.wal_said is None or now - self.wal_said >= WAL_STUCK):
+                self.wal_said = now
+                log.warning("upkeep: the -wal could not be emptied since %s - another connection kept "
+                            "it from finishing at every run (a reader holding an old snapshot: a database "
+                            "viewer left open?); rows deleted since can stand in it until it is - the next "
+                            "run tries again", since.isoformat())
+        return done
+
+    def _summarise(self, now: datetime) -> int:
+        """summarise(now), knowing when this job started (N512)."""
+        began = _started.set(self.started)
+        try:
+            return summarise(now)
+        finally:
+            _started.reset(began)
 
 
 # --- the thread ----------------------------------------------------------------------------

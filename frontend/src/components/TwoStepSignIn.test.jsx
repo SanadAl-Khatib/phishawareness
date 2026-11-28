@@ -5,11 +5,11 @@
 import React from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import Entrance from "./Entrance.jsx";
 import { localTime } from "../time.js";
 import { checkedAgain } from "../twoStep.js";
-import { CODE, LOGIN, announced, deferred, fakeServer, inMinutes, typeCode } from "../test/server.js";
+import { CODE, LOGIN, announced, deferred, fakeServer, inMinutes, noNotice, noticeTold, typeCode } from "../test/server.js";
 
 const STATUS = "GET /api/v1/setup/status";
 const STATE = "GET /api/v1/auth/login/state";
@@ -63,19 +63,20 @@ const describedBy = (field) => field.getAttribute("aria-describedby").split(" ")
   .map((id) => document.getElementById(id).textContent).filter(Boolean).join(" ");
 
 describe("a sign-in that another one replaced in this browser", () => {
+  // the sign-in screens: the password typed, the code step, a code typed, the password again - 0.6 s alone, up to 3.4 s beside three whole suites (FX120b)
   test("at the code step: back to the password, told why - the other sign-in is left alone", async () => {
     const { server, onSession, user } = await atSecondStep("code", { [CODE]: replaced });
     await typeCode(user, "123456");
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    await announced("status", OTHER_SIGN_IN);
+    await noticeTold(OTHER_SIGN_IN);
     expect(screen.getByLabelText("Email")).toHaveValue("op@example.test");
     expect(server.requests.map((r) => r.path)).not.toContain("/api/v1/auth/login/cancel");
     expect(onSession).not.toHaveBeenCalled();
-  });
+  }, 20_000);
 
   test("at the set-up, asking for the key: the same", async () => {
     await atSecondStepThatEnds({ [START]: replaced });
-    await announced("status", OTHER_SIGN_IN);
+    await noticeTold(OTHER_SIGN_IN);
   });
 
   test("at the set-up, confirming the key: the same", async () => {
@@ -83,7 +84,7 @@ describe("a sign-in that another one replaced in this browser", () => {
     await user.type(await screen.findByLabelText("Code the app shows"), "123456");
     await user.click(screen.getByRole("button", { name: "Finish setting up" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    await announced("status", OTHER_SIGN_IN);
+    await noticeTold(OTHER_SIGN_IN);
   });
 });
 
@@ -151,14 +152,19 @@ describe("the code step", () => {
     const { onSession, user } = await atSecondStep("code", { [CODE]: startAgain(TOO_MANY) });
     await typeCode(user, "000000");
     expect(await screen.findByRole("heading", { name: "Sign in" })).toHaveFocus();
-    await announced("status", TOO_MANY);
-    expect(screen.getByRole("status")).toHaveClass("banner-info");
+    await noticeTold(TOO_MANY);
+    expect(screen.getByText(TOO_MANY)).toHaveClass("banner-info");
     expect(screen.getByLabelText("Email")).toHaveValue("op@example.test");
     expect(screen.getByLabelText("Password")).toHaveValue("");
     expect(onSession).not.toHaveBeenCalled();
   });
 
   test("a locked account says until when - local time - its codes are not checked", async () => {
+    // the Date at midday, running on (review FX96): the page and this expectation each ask whether the end is
+    // today - a midnight between the two reads made them two different days
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 10, 23, 12, 0, 0));
+    onTestFinished(() => vi.useRealTimers());
     const until = inMinutes(14);
     const { user } = await atSecondStep("code", { [CODE]: {
       status: 429, headers: { "Retry-After": "840" }, body: { detail: LOCKED, code: "locked", until } } });
@@ -277,7 +283,7 @@ describe("the code step", () => {
     held.resolve({ body: { status: "cancelled" } });                   // its answer clears the sign-in's cookies
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toHaveValue("");
-    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    noNotice();
     expect(server.sent(CANCEL)).toHaveLength(1);
     expect(server.sent(CANCEL)[0].headers["X-CSRF-Token"]).toBe("the-sign-in-s");
     expect(server.sent(CODE)).toHaveLength(0);
@@ -319,15 +325,15 @@ describe("a page opened in the middle of a sign-in", () => {
     midSignIn();
     arrive({ [STATE]: startAgain(ENDED) });
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    await announced("status", ENDED);
-    expect(screen.getByRole("status")).toHaveClass("banner-info");
+    await noticeTold(ENDED);
+    expect(screen.getByText(ENDED)).toHaveClass("banner-info");
   });
 
   test("a server that cannot say: just the password form", async () => {
     midSignIn();
     arrive({ [STATE]: { status: 500, body: { detail: "boom" } } });
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    noNotice();
   });
 
   test("a browser that is not in the middle of one does not ask", async () => {
@@ -349,8 +355,8 @@ describe("a page opened in the middle of a sign-in", () => {
                                               notice: "Your password is set - sign in with it." } });
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toHaveValue("new@example.test");
-    await announced("status", "Your password is set - sign in with it.");
-    expect(screen.getByRole("status")).toHaveClass("banner-ok");
+    await noticeTold("Your password is set - sign in with it.");
+    expect(screen.getByText("Your password is set - sign in with it.")).toHaveClass("banner-ok");
     expect(server.sent(STATE)).toHaveLength(0);
     expect(server.sent(STATUS)).toHaveLength(0);
   });
@@ -363,7 +369,7 @@ describe("a page opened in the middle of a sign-in", () => {
     await user.click(await screen.findByRole("button", { name: "Use another account" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toHaveValue("");
-    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    noNotice();
   });
 
   test("an answer to an earlier question changes nothing (StrictMode asks twice, as main.jsx renders)", async () => {
@@ -462,7 +468,7 @@ describe("setting two-step sign-in up", () => {
       await user.click(screen.getByRole("button", { name: "I have saved them" }));
       expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
       expect(onSession).not.toHaveBeenCalled();
-      await said("status", OTHER);
+      await noticeTold(OTHER);
       expect(screen.getByLabelText("Email")).toHaveValue(PROFILE.email);
       expect(JSON.parse(localStorage.getItem("phish_session"))).toEqual(theirs);   // left alone
     });
@@ -479,7 +485,7 @@ describe("setting two-step sign-in up", () => {
       const { onSession, user } = await atTheCodes(sessionOf("bob@example.test"), { storedBefore: "bob@example.test" });
       await user.click(screen.getByRole("button", { name: "I have saved them" }));
       expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-      await said("status", OTHER);
+      await noticeTold(OTHER);
       expect(onSession).not.toHaveBeenCalled();
     });
 
@@ -497,7 +503,7 @@ describe("setting two-step sign-in up", () => {
     try {
       await user.click(screen.getByRole("button", { name: "I have saved them" }));
       expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-      await said("status", "Two-step sign-in is set up, but this sign-in has ended - sign in again with your "
+      await noticeTold("Two-step sign-in is set up, but this sign-in has ended - sign in again with your "
                            + "password and a code.");
       expect(onSession).not.toHaveBeenCalled();
       expect(signedOut).not.toHaveBeenCalled();           // a plain question: it signs nothing out
@@ -588,7 +594,7 @@ describe("setting two-step sign-in up", () => {
 
   test("a sign-in that ended before the key was shown goes back to the password, told why", async () => {
     await atSecondStepThatEnds({ [START]: startAgain(ENDED) });
-    await announced("status", ENDED);
+    await noticeTold(ENDED);
     expect(screen.getByLabelText("Email")).toHaveValue("op@example.test");
   });
 
@@ -597,7 +603,7 @@ describe("setting two-step sign-in up", () => {
     await user.type(await screen.findByLabelText("Code the app shows"), "000000");
     await user.click(screen.getByRole("button", { name: "Finish setting up" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    await announced("status", TOO_MANY);
+    await noticeTold(TOO_MANY);
   });
 
   test("while the code is checked, more clicks, Enter or a script submit send nothing more", async () => {

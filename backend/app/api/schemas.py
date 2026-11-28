@@ -455,8 +455,9 @@ class LookupStateOut(BaseModel):
     credit line its terms require wherever its answers are shown, with its
     link; whether this server has it set up (the provider and its key -
     never its key); when its last answer came (any process; None: none is
-    kept); and how many questions could not be asked yesterday (UTC) - those
-    sign-ins were checked with the registry files only."""
+    kept); and how many times it could not be asked yesterday (UTC) - those
+    sign-ins and signed-in sessions were checked with the registry files
+    only."""
     provider: str                             # "IPinfo Lite"
     credit: str                               # "IP address data is powered by IPinfo"
     credit_url: str                           # "https://ipinfo.io"
@@ -481,7 +482,10 @@ class SignInCountriesOut(BaseModel):
     install_switch_unknown: bool              # a value the switch does not know: taken as on (F6, N436)
     lookup_service: bool                      # COUNTRY_LOOKUP is set on this server (N209's tick box)
     warning: Optional[str] = None             # a save: the lookup did not answer in time (N209)
+    changed: bool                             # this save wrote it, and told the others (FX49, N503)
     lookup: LookupStateOut                    # the lookup service's state (N208)
+    portal_token: bool                        # it has a portal token: a portal can read it (FX18, N501)
+    portal_read_at: Optional[datetime] = None  # when its portal last read it (FX18) - None: never noted
 
 
 class SignInCountriesIn(BaseModel):
@@ -527,9 +531,14 @@ class SignInCountriesIn(BaseModel):
 
 
 class SignInCountriesRefusedOut(BaseModel):
-    """409: nothing was saved, and the code was not used."""
+    """409: nothing was saved, and the code was not used. A refusal by the
+    lookup service's answer (`own_network_outside_lookup`, FX33) carries that
+    answer as "your address now" has it: `second`, a code, and `second_name`."""
     detail: str
-    code: Literal["no_country_data", "own_network_outside", "no_lookup_service", "no_address"]
+    code: Literal["no_country_data", "own_network_outside", "own_network_outside_lookup", "no_lookup_service",
+                  "no_address"]
+    second: Optional[str] = None              # own_network_outside_lookup only: the service's answer, a code
+    second_name: Optional[str] = None         # ... and its name, "France (FR)"
 
 
 class ScoringSettingsUpdate(BaseModel):
@@ -880,13 +889,16 @@ class PortalAllowedIn(BaseModel):
     `scope` and its `countries` (1 to 30 codes, listed only - of the names
     table, or of `stopped_from`); `until` - the organisation's last day of it;
     `stopped_from` - the countries the sign-in was stopped from (one or two:
-    codes, of the names table or not, or "unknown" - N424)."""
+    codes, of the names table or not, or "unknown" - N424); `again` - this
+    same widening was given within the hour and taken away at the portal
+    since (FX80, N509): told again, never `throttled`."""
     organisation: str = Field(min_length=1, max_length=36)
     employee: str = Field(max_length=200)
     scope: Literal["listed", "any"]
     countries: Optional[list[str]] = Field(default=None, max_length=30)
     until: date
     stopped_from: list[str] = Field(min_length=1, max_length=2)
+    again: bool = False
 
     @model_validator(mode="after")
     def _closed(self) -> "PortalAllowedIn":
@@ -943,6 +955,7 @@ class StepRefusedOut(BaseModel):
     tries_left: Optional[int] = None         # wrong_code: tries this sign-in (or new app's key) still has
     until: Optional[datetime] = None         # locked: when codes are checked again
     why: Optional[Literal["role", "other_organisation"]] = None    # not_for_the_portal: what rules it out
+    recovery_used: Optional[Literal[True]] = None    # needs_approval: that code was a recovery code - used up
 
 
 class TwoStepState(BaseModel):
@@ -1020,7 +1033,8 @@ STEP_REFUSALS = {
                          "the middle of (`not_this_sign_in`) - nothing was checked, counted or ended. "
                          "Or the code was right but the sign-in came from outside the organisation's "
                          "trusted countries under Block (`needs_approval`): it has ended, the code is "
-                         "used, the administrators were told."},
+                         "used, the administrators were told; `recovery_used` (true) when that code "
+                         "was a recovery code - it is used up (absent otherwise)."},
     409: {"model": StepRefusedOut,
           "description": "No secret is waiting for this sign-in (`no_secret`) - ask for it first; or "
                          "the sign-in is at the other step (`wrong_step`) - it goes on there."},
@@ -1108,6 +1122,9 @@ class SecurityEvent(BaseModel):
     waiting: bool = False
     # where its network is (Phase 7b) - None: no network, or no country data
     country: Optional[EventCountry] = None
+    # how an outside kind's event came about (W1, N508): a sign-in, a running session's request, or the
+    # lookup service's late answer - None for every other kind
+    how: Optional[Literal["sign_in", "session", "late"]] = None
 
 
 class SecurityWrongPasswords(BaseModel):
@@ -1157,7 +1174,9 @@ class ReviewEntry(BaseModel):
     looks after - `high`: one of the high-risk kinds. `country`: where its
     network is (Phase 7b; None - no network, or no country data).
     `allowances`: the active ones given on this entry ("Allow until", Phase
-    7b - each with its Remove: POST /api/v1/review/allowances/{id}/remove)."""
+    7b - each with its Remove: POST /api/v1/review/allowances/{id}/remove).
+    `time_zone`: the entry's organisation's, as its sign-in countries
+    setting holds it - null when it names none (its days are UTC's) - FX66."""
     id: str
     account: str
     role: str
@@ -1174,6 +1193,8 @@ class ReviewEntry(BaseModel):
     note: Optional[str] = None
     country: Optional[EventCountry] = None
     allowances: list[AllowanceOut] = []
+    time_zone: Optional[str] = None
+    how: Optional[Literal["sign_in", "session", "late"]] = None        # W1 (N508): as SecurityEvent's
 
 
 class ReviewList(BaseModel):

@@ -26,6 +26,7 @@ from array import array
 from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import datetime
 
 REGISTRIES = ("afrinic", "apnic", "arin", "lacnic", "ripencc")   # each must be in a whole file
 HELD = ("allocated", "assigned")          # a holder has it; available / reserved: no country
@@ -98,6 +99,18 @@ def _arrays(blocks: list[tuple[int, int, int]], what: str, typecode: str) -> tup
     return first, last, code
 
 
+def is_day(text: str) -> bool:
+    """YYYYMMDD and a day of the calendar (FX62): the file's date is read as
+    one wherever it is used - one that is not would fail every reader."""
+    if not _DATE.match(text):
+        return False
+    try:
+        datetime.strptime(text, "%Y%m%d")
+    except ValueError:
+        return False
+    return True
+
+
 def parse(lines: Iterable[str | bytes]) -> Table:
     """The table of the lines of one delegated-extended file - or of several
     one after the other. ParseError when a line is wrong, when one of the five
@@ -120,6 +133,8 @@ def parse(lines: Iterable[str | bytes]) -> Table:
         if _VERSION.match(p[0]):                         # version|registry|serial|records|start|end|offset
             if len(p) < 6 or not _DATE.match(p[5]):
                 raise ParseError(f"line {number}: a version line without its date")
+            if not is_day(p[5]):                      # FX62: 20261399 is eight digits, and no day
+                raise ParseError(f"line {number}: a version line whose date is not a day")
             dates.append(p[5])
             continue
         if len(p) >= 6 and p[5] == "summary":

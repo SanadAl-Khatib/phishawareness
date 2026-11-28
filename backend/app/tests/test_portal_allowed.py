@@ -32,8 +32,8 @@ ALERT = "PhishAwareness security alert: "
 ANN = "ann@acme.test"
 UNTIL = datetime.now(timezone.utc).date() + timedelta(days=7)
 DAY = f"{UNTIL.day} {UNTIL.strftime('%B %Y')}"
-WHAT_TO_DO = ("What to do: if it should not be, remove it: on the portal's admin pages, open Activity - it "
-              "is on the employee's stopped sign-in\n")
+WHAT_TO_DO = ("What to do: if it should not be, remove it: on the portal's admin pages, open Activity, then "
+              "Allowed - it is on the employee's stopped sign-in.\n")
 
 
 @pytest.fixture
@@ -308,7 +308,7 @@ def test_it_is_in_the_openapi_description():
     spec = app.openapi()
     assert "/api/v1/auth/portal-session/allowed" in spec["paths"]
     assert set(spec["components"]["schemas"]["PortalAllowedIn"]["properties"]) == {
-        "organisation", "employee", "scope", "countries", "until", "stopped_from"}
+        "organisation", "employee", "scope", "countries", "until", "stopped_from", "again"}     # FX80
     answers = spec["paths"]["/api/v1/auth/portal-session/allowed"]["post"]["responses"]
     assert "day_full" in answers["429"]["description"] and "portal" in answers["403"]["description"]
     assert spec["components"]["schemas"]["PortalAllowedOut"]["properties"]["status"]["enum"] == [

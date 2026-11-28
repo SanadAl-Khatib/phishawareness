@@ -44,13 +44,25 @@ const NOTICED = {
   blocked_country: "Stopped: a sign-in from outside the countries your organisation trusts",
 };
 const NOTICED_ELSE = "Something about your sign-ins was noticed";        // a kind of a later version
+// How a country event came about (W1, N508 - the emails' words): "session" - a running session's request from
+// outside; "late" - the lookup service's answer after the registry files had let it through; else NOTICED's.
+const NOTICED_HOW = {
+  outside_country: {
+    session: "Your signed-in account was used from outside the countries your organisation trusts",
+    late: "Let in by the registry files, then placed outside the countries your organisation trusts by the lookup "
+      + "service" },
+  blocked_country: {
+    session: "Your signed-in account was refused on a network outside the countries your organisation trusts",
+    late: "Let in by the registry files, then refused - the lookup service placed it outside the countries your "
+      + "organisation trusts" },
+};
 // an event's network, said where it was (Phase 7b): "" when nothing is known
 const whereAll = (row) => [whereOf(row.country), outsideOf(row.country)].filter(Boolean).map((s) => ` ${s}`).join("");
 // an unfinished sign-in the server says can still be completed (`waiting`, Gate 2 G2-F 2) has not
 // stopped - it stands under "Waiting for a code"; a row without the field reads as before
 const NOTICED_WAITING = "Your password was typed - the sign-in is waiting for its code";
 const noticed = (row) => (row.kind === "unfinished" && row.waiting === true ? NOTICED_WAITING
-  : NOTICED[row.kind] || NOTICED_ELSE);
+  : NOTICED_HOW[row.kind]?.[row.how] || NOTICED[row.kind] || NOTICED_ELSE);
 // why a completed sign-in no longer works (backend sessions.why_ended)
 const ENDED = {
   signed_out: "Signed out.",
@@ -107,19 +119,39 @@ export default function SecurityPanel({ role }) {
   const message = useRef(null);
   const problem = useRef(null);
 
-  const load = useCallback(() => {
+  // A read that fails takes the lists away - the lists as they were are never drawn as if they were current - and
+  // is said, with Try again (review FX110, N727). `later`: the caller says the failure itself, next to its own
+  // sentence and in the same render (the alert line takes its words once) - it gets the failure's words back.
+  const load = useCallback((later = false) => {
     const current = latest();
     setLoadErr("");
     return getSecurity()
-      .then((lists) => current() && setPage(lists))
-      .catch((e) => current() && setLoadErr(e.message));
+      .then((lists) => {
+        if (current()) setPage(lists);
+        return "";
+      })
+      .catch((e) => {
+        if (!current()) return "";
+        if (!later) {
+          setPage(null);
+          setLoadErr(e.message);
+        }
+        return e.message;
+      });
   }, [latest]);
+  // a failed read said by its caller, next to its own sentence (`later` above)
+  const failedRead = (failed) => {
+    if (!failed) return;
+    setPage(null);
+    setLoadErr(failed);
+  };
   useEffect(() => { load(); }, [load]);
 
   // A row's action: the lists again once it is done - its row is gone, so the
   // focus goes to what was said (unless the person has moved it meanwhile). A
   // refusal is said and the focus goes to it; one that ended meanwhile (404)
-  // brings the lists again too. (A 401 has signed the console out - api.js.)
+  // brings the lists again too - first, so that the alert line takes the refusal
+  // and a failed read together, once (FX110). (A 401 has signed the console out - api.js.)
   async function act(key, work, done) {
     if (rowBusy) return;
     const from = document.activeElement;
@@ -129,8 +161,8 @@ export default function SecurityPanel({ role }) {
     try {
       await work();
     } catch (ex) {
+      if (ex.status === 404) failedRead(await load(true));
       setErr(ex.message);
-      if (ex.status === 404) await load();
       setRowBusy("");
       if (focusIsStill(from)) problem.current?.focus();
       return;
@@ -162,8 +194,9 @@ export default function SecurityPanel({ role }) {
     const from = forgetFrom.current;
     setForgetting(null);
     setSaid("");
-    setErr(sentence);
-    await load();
+    setErr("");
+    failedRead(await load(true));
+    setErr(sentence);                 // after the lists: with a failed read, said together, once (FX110)
     if (focusIsStill(from)) problem.current?.focus();
   }
   const button = (key, label, busyLabel, onClick, describedBy) => (
@@ -173,7 +206,7 @@ export default function SecurityPanel({ role }) {
     </button>
   );
 
-  const problemText = err || (loadErr && `Could not load your sign-ins: ${loadErr}`);
+  const problemText = [err, loadErr && `Could not load your sign-ins: ${loadErr}`].filter(Boolean).join(" ");
   return (
     <div className="panel fade-in sec-panel">
       <div className="panel-head"><h2 ref={heading} tabIndex={-1}>Security</h2></div>

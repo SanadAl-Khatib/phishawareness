@@ -10,12 +10,11 @@
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import CountryPicker from "./CountryPicker.jsx";
 import ReviewList from "./ReviewList.jsx";
 import { allowUntil, confirmNetwork, pendingQuestion, setSession } from "../api.js";
 import { NAMES } from "../countryNames.js";
-import { localDateTime } from "../time.js";
 import { checkedAgain } from "../twoStep.js";
 import { fakeServer, signIn } from "../test/server.js";
 
@@ -51,12 +50,19 @@ const NO_ALLOWANCE = "No such allowance is active for an account you review.";
 const TITLE = "Allow sign-ins from outside the trusted countries?";
 const CODE_FIELD = "Your code from your authenticator app";
 
-// the date `n` days from today, as a date field holds it (the viewer's own days)
-function day(n) {
-  const d = new Date();
-  d.setDate(d.getDate() + n);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
+// the date `n` days from today, as a date field holds it - by the organisation's days: these entries name no time
+// zone, so UTC's (review FX66, N507 - not the viewer's)
+const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+// The Date is set to midday UTC and runs on from there, as AllowedUntilDay.test.jsx sets it (review FX96, RF2-8
+// (a)): the dialog takes its today when it opens and `day` reads the clock when an assertion runs - on the real
+// clock, 00:00 UTC (03:00 in Amman) passing between the two made them a day apart. A sentence built before the
+// tests run (a test.each table) is built for that moment too.
+const NOW = new Date("2026-11-18T12:00:00Z");
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => { vi.useRealTimers(); });
 
 function list(routes = {}) {
   signIn({ email: "admin@example.test", role: "org_admin" });
@@ -189,7 +195,7 @@ describe("Allow until", () => {
     ["your own entry (403)", { status: 403, body: { detail: OWN } }, OWN],
     ["the date (422)", { status: 422, body: { detail: BAD_DATE } }, BAD_DATE],
     ["a lock on your codes (429)", { status: 429, body: { detail: LOCKED_SAID, code: "locked", until: LOCK_UNTIL } },
-     `${LOCKED_SAID} Try again after ${checkedAgain(LOCK_UNTIL)}.`],
+     `${LOCKED_SAID} Try again after ${checkedAgain(LOCK_UNTIL, NOW)}.`],
   ])("every refusal is said in the dialog: %s", async (_, refusal, said) => {
     const { user } = list({ [ALLOW("e1")]: refusal });
     const dialog = await openAllow(user);
@@ -267,7 +273,7 @@ describe("an active allowance", () => {
                                     [REMOVE("a1")]: { body: { status: "removed" } } });
     const row = await rowOf("ana@example.test");
     expect(row).toHaveTextContent(
-      `Allowed from United States (US) and Canada (CA) until ${localDateTime(UNTIL)} - by boss@example.test.`);
+      `Allowed from United States (US) and Canada (CA) until the end of 25 November 2026 - by boss@example.test.`);
     await user.click(within(row).getByRole("button", { name: "Remove" }));
     const dialog = screen.getByRole("dialog", { name: "Remove this allowance?" });
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
@@ -284,7 +290,7 @@ describe("an active allowance", () => {
     const { server, user } = list({ [LIST]: [answer(entry("e1", { allowances: [ANY] })), answer(BLOCKED)],
                                     [REMOVE("a2")]: { status: 404, body: { detail: NO_ALLOWANCE } } });
     const row = await rowOf("ana@example.test");
-    expect(row).toHaveTextContent(`Allowed from any country until ${localDateTime(UNTIL)} - by boss@example.test.`);
+    expect(row).toHaveTextContent(`Allowed from any country until the end of 25 November 2026 - by boss@example.test.`);
     await user.click(within(row).getByRole("button", { name: "Remove" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Yes, remove it" }));
     await waitFor(() => expect(alertRegion()).toHaveTextContent(NO_ALLOWANCE));

@@ -19,6 +19,7 @@ import socket  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+import threading  # noqa: E402
 import time  # noqa: E402
 from dataclasses import replace  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -31,6 +32,7 @@ from dotenv import dotenv_values  # noqa: E402
 
 from app.db import models  # noqa: E402,F401  (registers every table)
 from app.db.base import Base  # noqa: E402
+from app.tests.side_files import names, passing  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[2]
 ROOT = BACKEND.parent
@@ -126,7 +128,10 @@ def _one(eng, sql):
 
 
 def _copies(folder):
-    return sorted(p.name for p in folder.iterdir() if ".bak" in p.name or ".tmp" in p.name)
+    """Copies, half-written copies and private folders - not the empty file a busy
+    machine's scanner shows for a moment after a deletion (side_files, FX118)."""
+    return sorted(p.name for p in folder.iterdir()
+                  if (".bak" in p.name or ".tmp" in p.name) and not passing(p.name))
 
 
 # --- making the keys ---------------------------------------------------------
@@ -142,7 +147,7 @@ def test_a_fresh_install_gets_strong_keys_of_its_own(install, capsys):
     assert "ENCRYPTION_OLD_KEYS" not in b and "PORTAL_ENCRYPTION_OLD_KEYS" not in p
     said = capsys.readouterr()
     assert not any(k in said.out + said.err for k in keys)    # never printed
-    assert sorted(x.name for x in install.path.iterdir()) == ["backend.env", "portal.env"]  # no database made
+    assert names(install.path) == ["backend.env", "portal.env"]  # no database made
 
 
 def test_two_installs_never_share_a_key(install, tmp_path_factory, monkeypatch):
@@ -552,7 +557,7 @@ def test_a_private_folder_held_open_does_not_fail_a_written_file(install, monkey
     assert "could not write" not in capsys.readouterr().out
     for app in (install.backend, install.portal):
         Fernet(_env(app.env_file)[app.encryption_var].encode())
-    assert [p for p in install.path.iterdir() if p.name.endswith(".tmp")] != []
+    assert [n for n in names(install.path) if n.endswith(".tmp")] != []
     held[0] = False
     assert gen.main([]) == 0
     assert _copies(install.path) == []
@@ -649,45 +654,98 @@ def test_an_old_key_list_holding_the_development_key_spelt_otherwise_is_finished
 
 
 def test_a_reencryption_that_hangs_is_stopped_and_can_be_finished_later(install, monkeypatch, capsys):
-    """A database another program holds exclusively makes SQLite's backup wait
-    for ever, and the output is captured - the launcher window would just sit
-    there (review PY-L1). The run gives up after ROTATE_TIMEOUT_S: the app
-    keeps working (the old key stays listed) and the next run finishes it."""
+    """A database another program holds makes the rotation wait, and the output
+    is captured - the launcher window would just sit there (review PY-L1). A
+    file with a rollback journal (the portal's) keeps SQLite's backup waiting
+    for ever; this one is in WAL, so the copy is made and the re-encryption
+    waits for the write lock. The run gives up after ROTATE_TIMEOUT_S: the app
+    keeps working (the old key stays listed) and the next run finishes it.
+    The test's 3 s limit holds only while the database is held (FX118): a
+    rotation child needs one to two seconds just to start (Python and its
+    imports) and more than three on a busy machine - the run that must finish
+    keeps the script's own limit."""
     import contextlib
     import sqlite3 as driver
     _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp"))).dispose()
     path = Path(os.environ["DATABASE_URL"].removeprefix("sqlite:///"))
-    monkeypatch.setattr(gen, "ROTATE_TIMEOUT_S", 3)
-    with contextlib.closing(driver.connect(path, isolation_level=None)) as holder:
+    own_limit = gen.ROTATE_TIMEOUT_S
+    holding = contextlib.closing(driver.connect(path, isolation_level=None))
+    with monkeypatch.context() as held, holding as holder:
+        held.setattr(gen, "ROTATE_TIMEOUT_S", 3)
         holder.execute("BEGIN EXCLUSIVE")
         assert gen.main([]) == 1
         holder.execute("ROLLBACK")
     said = capsys.readouterr().out
-    assert "did not finish" in said
+    assert "backend: moving the stored secrets did not finish within 3 s" in said
     assert _env(install.backend.env_file)["ENCRYPTION_OLD_KEYS"] == BACKEND_DEV
+    assert gen.ROTATE_TIMEOUT_S == own_limit                     # the run that must finish
     assert gen.main([]) == 0                                     # nothing holds it now
     assert "ENCRYPTION_OLD_KEYS" not in _env(install.backend.env_file)
 
 
-def test_secrets_moved_into_a_file_that_cannot_be_compacted_yet_let_the_apps_start(install, capsys):
+def _lines_as_they_come(lines):
+    """subprocess.run for the rotation children as it is - their own time limit kept - with each line of
+    their output noted with the moment it came (FX124); every other command as it is."""
+    real = subprocess.run
+
+    def run(args, *a, **kw):
+        if len(args) < 2 or not str(args[1]).endswith("rotate_encryption_key.py"):
+            return real(args, *a, **kw)
+        timeout, got = kw.pop("timeout", None), []
+
+        def read(stream):
+            for line in stream:
+                got.append(line)
+                lines.append((time.monotonic(), line))
+        with subprocess.Popen(args, *a, **kw) as child:
+            reader = threading.Thread(target=read, args=(child.stdout,), daemon=True)
+            reader.start()
+            try:
+                child.wait(timeout)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                raise
+            finally:
+                reader.join()
+        return subprocess.CompletedProcess(args, child.returncode, "".join(got))
+    return run
+
+
+def _waited(lines) -> float:
+    """From the rotation child's "re-encrypted" line to its "could not be compacted" line, as they came:
+    VACUUM, then the checkpoint's wait for the reader (FX124)."""
+    came = {mark: at for at, line in lines
+            for mark in ("re-encrypted", "could not be compacted") if mark in line}
+    assert len(came) == 2, [line for _, line in lines]
+    return came["could not be compacted"] - came["re-encrypted"]
+
+
+def test_secrets_moved_into_a_file_that_cannot_be_compacted_yet_let_the_apps_start(install, monkeypatch,
+                                                                                    capsys):
     """A database viewer with a query open keeps SQLite from emptying the -wal
     (the old pages stay in the file). The secrets ARE moved and checked: the
     apps may start (exit 0, not the launcher's stop), no copy is kept, the
     development key stays listed and the next run compacts (re-review RR2,
-    RR3). A real held read transaction in the real rotation script - no fake."""
+    RR3). A real held read transaction in the real rotation script - no fake.
+    Its time limit holds the wait for the viewer only (FX124)."""
     import contextlib
     import sqlite3 as driver
     eng = _backend_db(("t1", "gophish_api_key", _under(BACKEND_DEV, "gp")))
     eng.dispose()
     path = Path(os.environ["DATABASE_URL"].removeprefix("sqlite:///"))
+    lines = []
+    monkeypatch.setattr(subprocess, "run", _lines_as_they_come(lines))
     with contextlib.closing(driver.connect(path, isolation_level=None)) as viewer:
         viewer.execute("BEGIN")
         viewer.execute("SELECT count(*) FROM tenants").fetchone()
-        started = time.monotonic()
+        # A viewer seldom lets go within seconds: not the 30 s busy wait at every launch while it stays
+        # open (final review) - the script gives up after its own CHECKPOINT_WAIT_MS (5 s). Timed where
+        # that wait is - from the backend child's "re-encrypted" line to its "could not be compacted" line,
+        # as they come: VACUUM, then the checkpoint's wait. It starts no process, so a busy machine moves it
+        # by about a second (5.6 s quiet, 6.4 s beside 16 test workers); the whole run, which starts Python
+        # for icacls and both children, took 15 s of the 20 there (FX124).
         assert gen.main([]) == 0
-        # a viewer seldom lets go within seconds: not the 30 s busy wait at every launch
-        # while it stays open (final review)
-        assert time.monotonic() - started < 20
+        assert 1 < _waited(lines) < 20
         viewer.execute("ROLLBACK")
     said = capsys.readouterr().out
     b = _env(install.backend.env_file)

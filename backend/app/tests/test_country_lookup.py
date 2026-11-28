@@ -741,14 +741,17 @@ def test_the_state_without_a_service_names_no_provider(service, monkeypatch):
 
 def test_ask_says_whether_a_question_went_out(service, monkeypatch):
     """FX16 (the silent-failure review's F3, N433): True when a question is in flight or its answer known
-    now; False when none went out - refused unsent, or no service: the caller may ask again later."""
+    now; false when none went out - refused unsent, or no service: the caller may ask again later (a
+    NotAsked whose text says why - FX76)."""
     got = []
     assert lookup.ask("81.2.1.9", got.append) is True                 # sent
     _drain()
     assert lookup.ask("81.2.1.77", got.append) is True                # its answer, known now
     monkeypatch.setattr(lookup, "_open_until", NOW + lookup.BREAKER_FOR)
-    assert lookup.ask("81.2.2.9", got.append) is False                # the breaker: nothing sent
+    said = lookup.ask("81.2.2.9", got.append)                          # the breaker: nothing sent ...
+    assert not said and said == "breaker"                              # ... and why (FX76)
     monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "")
-    assert lookup.ask("81.2.3.9") is False                            # no service
+    said = lookup.ask("81.2.3.9")                                      # no service
+    assert not said and said == "no_service"
     _drain()
     assert len(service.fake.requests) == 1 and got == ["DE", "DE", None]

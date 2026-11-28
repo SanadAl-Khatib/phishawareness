@@ -46,19 +46,24 @@ them. A line says what went wrong - never the network, never the token.
 
 The days' counts: one row per day (UTC) in this app's table - how many
 questions were sent (`asked`) and how many could not be asked (`not_asked`),
-each an UPDATE that adds one, right across processes and restarts. A
+each an UPDATE that adds to it, right across processes and restarts. A
 question takes its place under COUNTRY_LOOKUP_DAILY_MAX there before it is
-sent. The upkeep job deletes the rows after 90 days.
+sent. The upkeep job deletes the rows after 90 days. `not_asked` counts by
+the ASKER, not by the question (FX125, N636): a question that brings no
+answer - refused unsent, or sent and failed - counts once for each of its
+askers that did not say it is counted elsewhere (`counted`: FX76, FX121) -
+the one that started it and each one that joined it.
 
 What callers have:
 - available(): a known provider AND a token on this server;
 - remembered(network): the fresh answer, if there is one (None otherwise);
-- ask(network, then=None, account=None): in the background - at most one
-  question in flight per network; `then(answer)` is called once, in a
-  worker's thread (never the caller's, which may hold a lock), with the
+- ask(network, then=None, account=None, counted=False): in the background -
+  at most one question in flight per network; `then(answer)` is called once,
+  in a worker's thread (never the caller's, which may hold a lock), with the
   answer or None; `account`: whose question it is - a new question counts on
-  it (joining one in flight, or a remembered answer, costs nothing);
-- wait(network, seconds, account=None): ask, and wait at most that long -
+  it (joining one in flight, or a remembered answer, costs nothing); when
+  none goes out, its false answer says why (NotAsked);
+- wait(network, seconds, account=None, counted=False): ask, and wait at most that long -
   None at once when nothing may be asked, the breaker is open, today's cap
   or the account's is reached or every worker is busy (the question still
   goes, in the background);
@@ -102,6 +107,7 @@ MAX_WAITING = 64                       # questions in flight at most (sent or qu
 MEMORY = 10_000                        # networks in the in-process copy at most
 ACCOUNT_DAILY_MAX = 50                 # new questions one account may cause a day, in this process (S4)
 ACCOUNTS = 10_000                      # accounts counted at most (the one counted longest ago goes first)
+DAILY_REFUSALS = ("cap", "account")    # refusals that hold to the next UTC day: asked again only then (FX76)
 NO_COUNTRY = "none"                    # the provider's own "no country"
 _CODE = re.compile(r"[A-Z]{2}\Z")
 _POOL = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="country-lookup")
@@ -430,15 +436,15 @@ def _reserve(day: date) -> bool:
     return False
 
 
-def _not_asked(day: date) -> None:
-    """One question that could not be asked, on `day`."""
+def _not_asked(day: date, n: int = 1) -> None:
+    """`n` askers whose question could not be asked, on `day` (N636)."""
     _, days = tables()
-    add = (update(days).where(days.day == day).values(not_asked=days.not_asked + 1)
+    add = (update(days).where(days.day == day).values(not_asked=days.not_asked + n)
            .execution_options(synchronize_session=False))
     try:
         with session() as s:
             if s.execute(add).rowcount == 0:
-                s.add(days(day=day, asked=0, not_asked=1))
+                s.add(days(day=day, asked=0, not_asked=n))
             try:
                 s.commit()
             except IntegrityError:                      # another process began the day meanwhile
@@ -452,11 +458,12 @@ def _not_asked(day: date) -> None:
 # --- one question, in a worker -------------------------------------------------------------------------
 class _Question:
     """A question in flight: its waiters wait on `done`; `then` are called
-    once it is."""
-    __slots__ = ("answer", "done", "then")
+    once it is; `counting`: how many of its askers count it as not asked
+    when it brings no answer (N636)."""
+    __slots__ = ("answer", "done", "then", "counting")
 
-    def __init__(self):
-        self.answer, self.done, self.then = None, threading.Event(), []
+    def __init__(self, counting: int = 0):
+        self.answer, self.done, self.then, self.counting = None, threading.Event(), [], counting
 
 
 _in_flight: dict[str, _Question] = {}
@@ -480,6 +487,8 @@ def _spend(account: str, day: date) -> bool:
 
 
 def _question(net: str) -> str | None:
+    """The answer about `net` - a code or NO_COUNTRY - or None: no answer,
+    which its askers count (_leave)."""
     global _capped_on
     now = _now()
     try:
@@ -490,11 +499,9 @@ def _question(net: str) -> str | None:
             with _lock:
                 _capped_on = now.date()
             _failed("cap", now)
-            _not_asked(now.date())
             return None
     except SQLAlchemyError as exc:
         _failed("database", now, type(exc).__name__)
-        _not_asked(now.date())
         return None
     first = str(ipaddress.ip_network(net).network_address)
     try:
@@ -502,7 +509,6 @@ def _question(net: str) -> str | None:
     except _UNREACHABLE as exc:
         _failed(_kind(exc), now, _why(exc), net)
         _broke(now)
-        _not_asked(now.date())
         return None
     _held()
     _worked()
@@ -518,22 +524,44 @@ def _call(then, answer) -> None:
         log.exception("country lookup: a caller's callback failed")
 
 
+def _leave(net: str, q: _Question, day: date, answer) -> None:
+    """The question leaves the questions in flight. No answer: counted as
+    not asked by its askers (N636) - in two steps: the askers so far, before
+    it leaves, so whatever waits for it or is called back finds the count
+    written; then, where it leaves, any asker that joined while that was
+    written - each either counted with it or starting anew, never lost.
+    Nothing is written for an answer, or when every asker counts elsewhere."""
+    counted = 0
+    try:
+        if answer is None:
+            with _lock:
+                counted = q.counting
+            if counted:
+                _not_asked(day, counted)
+    finally:
+        with _lock:
+            _in_flight.pop(net, None)
+            late = q.counting - counted if answer is None else 0
+    if late:
+        _not_asked(day, late)
+
+
 def _run(net: str, q: _Question) -> None:
-    answer = None
+    answer, day = None, _now().date()
     try:
         answer = _question(net)
     except Exception as exc:  # deliberate: a bug must not vanish in the worker - said, without the network
-        now = _now()          # and, as every other failure, not asked and one for the breaker (FX20, N437)
+        now = _now()          # and, as every other failure, no answer and one for the breaker (FX20, N437)
         _failed("bug", now, _why(exc), net)
         _broke(now)
-        _not_asked(now.date())
     finally:
         q.answer = answer
-        with _lock:
-            _in_flight.pop(net, None)
-        q.done.set()
-        for then in q.then:
-            _call(then, answer)
+        try:
+            _leave(net, q, day, answer)
+        finally:
+            q.done.set()
+            for then in q.then:
+                _call(then, answer)
 
 
 def _refusal(now: datetime) -> str | None:
@@ -547,62 +575,86 @@ def _refusal(now: datetime) -> str | None:
     return None
 
 
-def _start(net: str | None, then, account: str | None = None) -> tuple[_Question | None, str | None]:
-    """(the question in flight, None) - or (None, the answer at once: a
-    remembered one, or None when nothing is asked). A NEW question counts on
-    `account` (S4)."""
+def _start(net: str | None, then, account: str | None = None,
+           counted: bool = False) -> tuple[_Question | None, str | None, str | None]:
+    """(the question in flight, None, None) - or (None, the answer at once -
+    a remembered one -, None), or (None, None, why none went out: "nothing"
+    to ask, "no_service", or the refusal - "breaker", "cap", "busy",
+    "account"). A NEW question counts on `account` (S4). Unless `counted`
+    (FX76, FX121), this asker counts as not asked once if no answer comes: a
+    refusal at once; a question it starts or joins when it brings none
+    (_leave - N636)."""
     if net is None or _special(net):
-        return None, None
+        return None, None, "nothing"
     now = _now()
     if not available():
         _failed("no_service", now)
-        return None, None
+        return None, None, "no_service"
     hit = _in_memory(net, now)
     if hit is not None:
-        return None, hit
+        return None, hit, None
     with _lock:
         q = _in_flight.get(net)
         if q is not None:
             if then is not None:
                 q.then.append(then)
-            return q, None
+            if not counted:
+                q.counting += 1
+            return q, None, None
         refusal = _refusal(now)
         if refusal is None and account is not None and not _spend(account, now.date()):
             refusal = "account"
         if refusal is None:
-            q = _in_flight[net] = _Question()
+            q = _in_flight[net] = _Question(0 if counted else 1)
             if then is not None:
                 q.then.append(then)
     if refusal is not None:
         _failed(refusal, now)
-        _POOL.submit(_not_asked, now.date())
-        return None, None
+        if not counted:
+            _POOL.submit(_not_asked, now.date())
+        return None, None, refusal
     _POOL.submit(_run, net, q)
-    return q, None
+    return q, None, None
 
 
-def ask(network, then=None, *, account: str | None = None) -> bool:
+class NotAsked(str):
+    """ask's answer when no question went out: false - so `if not ask(...)`
+    reads as it always did - and its text says why (FX76)."""
+
+    def __bool__(self) -> bool:
+        return False
+
+
+def ask(network, then=None, *, account: str | None = None, counted: bool = False) -> bool | NotAsked:
     """Ask in the background (see the module's text). `then(answer)`, when
     given, is called once in a worker's thread: a code, NO_COUNTRY, or None.
     `account`: whose question it is (S4). True when a question is in flight
-    or its answer known now; False when none went out - refused (the
-    breaker, the cap, too many waiting, the account's quota), no service,
-    nothing to ask: the caller may ask again later (the silent-failure
-    review's F3, N433)."""
-    q, answer = _start(network_of(network), then, account)
+    or its answer known now; a NotAsked - false - when none went out:
+    refused (the breaker, the cap, too many waiting, the account's quota), no
+    service, nothing to ask: the caller may ask again later (the
+    silent-failure review's F3, N433). Its text says why: "nothing",
+    "no_service", "breaker" or "busy" (either may pass in BREAKER_FOR), "cap"
+    or "account" (DAILY_REFUSALS: neither frees before the next UTC day -
+    FX76, N620). `counted`: no answer to this asker is counted here -
+    neither a refusal now nor the question it starts or joins bringing none
+    (N636): it is counted elsewhere, or is no sign-in's - the caller's
+    (session, network) pair was refused earlier this UTC day (N620), a
+    sign-in's password or code step asks, whose late ask counts (FX121), or
+    the setting page's save asks (FX125)."""
+    q, answer, why = _start(network_of(network), then, account, counted)
     if q is None and then is not None:
         _POOL.submit(_call, then, answer)
-    return q is not None or answer is not None
+    return True if q is not None or answer is not None else NotAsked(why)
 
 
-def wait(network, seconds: float, *, account: str | None = None) -> str | None:
+def wait(network, seconds: float, *, account: str | None = None, counted: bool = False) -> str | None:
     """Ask and wait at most `seconds`: a code, NO_COUNTRY, or None (no answer
     in time - the question goes on in the background). `account`: whose
-    question it is (S4)."""
+    question it is (S4); `counted`: as ask's."""
     net = network_of(network)
     with _lock:
         queued = net is not None and net not in _in_flight and len(_in_flight) >= WORKERS
-    q, answer = _start(net, None, account)
+    q, answer, _ = _start(net, None, account, counted)
     if q is None:
         return answer
     if queued:                                          # behind every worker: nobody waits (N207)

@@ -8,6 +8,20 @@ const WRONG_RECOVERY_CODE = "That recovery code is not right - check it and type
 // where either kind is taken is a recovery code.
 export const looksLikeAppCode = (typed) => /^\p{Nd}{6}$/u.test(typed.replace(/\s/g, ""));
 
+// Is what was typed a COMPLETE code of the authenticator app - what the
+// servers' own check (totp.normalise, both apps) reads as one (the user's
+// Gate 2 answer A1; N643, N652)? At most 64 characters that, with every
+// white-space character dropped, are six decimal digits of any script.
+// White space is exactly what Python's str.split() drops - 29 code points:
+// U+0009 to U+000D, U+001C to U+001F, U+0020, U+0085, U+00A0, U+1680, U+2000
+// to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 (not U+FEFF, which
+// JavaScript's trim() drops). Written in escapes only: completeCode.test.js
+// reads that line. The digits are the browser's own list - a browser newer
+// than the servers can know six digits they do not (SECURITY.md).
+// eslint-disable-next-line no-control-regex -- U+001C to U+001F are white space to the servers
+const CODE_SPACE = /[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/g;
+export const isCompleteCode = (value) => value.length <= 64 && /^\p{Nd}{6}$/u.test(value.replace(CODE_SPACE, ""));
+
 // The sentence for a refused code (api.js ApiError with the backend's
 // StepRefusedOut): the server's own, plus what the page knows - how many
 // tries this sign-in still has, or from when (checkedAgain) a locked
@@ -62,11 +76,15 @@ export function keyWaitsUntil(until) {
 // began one since: the server answers `not_this_sign_in` and ends nothing -
 // review FX14). Block stopped it from a network outside the countries the
 // organisation trusts (Phase 7b, N190 - `needs_approval`): it has ended too, and
-// the server's sentence says what comes next. null: it can go on.
+// the server's sentence says what comes next - and, when the code typed was a
+// recovery code (the answer's `recovery_used`, the user's Gate 2 answer C1,
+// N645), after it that the code is used up. null: it can go on.
 const OTHER_SIGN_IN = "Another sign-in was started in this browser, so this one cannot go on - sign in again with your "
   + "password.";
+export const RECOVERY_USED_UP = "The recovery code you typed is used up and will not work again.";
 export function signInOver(e) {
-  if (e.code === "start_again" || e.code === "needs_approval") return e.message;
+  if (e.code === "needs_approval") return e.recoveryUsed ? `${e.message} ${RECOVERY_USED_UP}` : e.message;
+  if (e.code === "start_again") return e.message;
   return e.code === "not_this_sign_in" ? OTHER_SIGN_IN : null;
 }
 

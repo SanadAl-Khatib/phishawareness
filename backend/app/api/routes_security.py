@@ -105,7 +105,8 @@ def security_page(user: CurrentUser = Depends(get_current_user), db: Session = D
         "events": [{"kind": row.kind.value, "app": row.app.value, "browser": row.ua_family,
                     "network": row.ip_prefix, "at": row.created_at, "count": row.count,
                     "waiting": row.kind == m.SignInEventKind.unfinished and row.session_id in waiting,
-                    "country": sign_in_watch.where_from(row)}                 # Phase 7b: where it was
+                    "country": sign_in_watch.where_from(row),                 # Phase 7b: where it was
+                    "how": sign_in_watch.how(row)}                            # W1 (N508): how it came about
                    for row in events],
         "wrong_passwords": [{"app": row.app.value, "browser": row.ua_family, "network": row.ip_prefix,
                              "at": row.created_at, "count": row.count} for row in wrong],

@@ -72,7 +72,7 @@ from app import models as m
 from app import sessions
 from app.accounts import devices, trusted_countries
 from app.countries import country_of, name_of
-from app.countries.lookup import NO_COUNTRY
+from app.countries.lookup import CREDIT, NO_COUNTRY
 from app.countries.standing import Standing
 from app.db import SessionLocal
 from app.mail import mailer, templates
@@ -409,7 +409,7 @@ def past_the_cap(db: Session, user_id: str, session_id: str) -> bool:
 
 def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family: str | None,
                     network: str | None, outside: Outside, fold: _Fold | None = None,
-                    running: bool = False) -> list[mailer.Mail]:
+                    running: bool = False, late: bool = False) -> list[mailer.Mail]:
     """THE writer of an employee's use of a network outside the trusted
     countries (N189, N190, N207): at most one event per session, network and
     kind, whoever writes it first (the person's lock, taken here, makes two
@@ -425,7 +425,8 @@ def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family:
     goes, else on its own as before. `running`: it is about a session that is
     signed in (the lookup's late answer under Block - N304): the session's
     words, `"running": true` in the detail, and no `unfinished` event is
-    touched."""
+    touched. `late`: the lookup service's late answer writes it - `"late":
+    true` in the detail, so the lists can say so (W1, N508)."""
     sessions.lock_subject(db, sessions.EMPLOYEE, user.id)
     folded = [] if fold is None else [_notice(fold.row, user.email, fold.headline, fold.facts)]
     where, kind = outside.standing, outside.kind
@@ -442,6 +443,8 @@ def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family:
         detail["second"] = where.second
     if running:
         detail["running"] = True
+    if late:
+        detail["late"] = True
     if outside.let_in:
         detail["allowed"] = True
         _event(db, user.id, kind, session_id=session_id, family=family, network=network, now=now,
@@ -456,7 +459,7 @@ def outside_country(db: Session, user: m.PortalUser, *, session_id: str, family:
                  detail=detail, mailed=mail, listed=True, admins=admins)
     if not mail:
         return folded
-    facts = [("From", from_words(where.files, where.second)),
+    facts = [*from_facts(where.files, where.second),
              ("Trusted countries", trusted_words(tuple(outside.trusted))), *_where(family, network)]
     lines, told = ([], (row.id,)) if fold is None else (fold.lines, (row.id, fold.row.id))
     if_you = templates.IF_YOU if not stopped else RUNNING_BLOCKED_IF_YOU if running else BLOCKED_IF_YOU
@@ -484,11 +487,35 @@ def where_from(row: m.PortalSignInEvent) -> dict | None:
     return None if files is None else {"files": _place(files), "lookup": None, "outside": []}
 
 
+def how(row: m.PortalSignInEvent) -> str | None:
+    """How an entry of the outside kinds came about, for the lists' words
+    (W1, N508): "late" - the lookup service's answer, after the files let
+    the sign-in or the request through; "session" - a running session's
+    request; "sign_in" - a sign-in's own check. None for any other kind."""
+    if row.kind not in COUNTRY_KINDS:
+        return None
+    detail = row.detail or {}
+    return "late" if detail.get("late") else "session" if detail.get("running") else "sign_in"
+
+
+def _second_said(files: str, second: str | None) -> bool:
+    """Is the lookup service's answer said besides the files' (N205): it gave one, and it differs."""
+    return second is not None and second != NO_COUNTRY and second != files
+
+
 def from_words(files: str, second: str | None) -> str:
     """Where a network is, in words: both answers when they differ (N205)."""
-    if second is None or second == NO_COUNTRY or second == files:
+    if not _second_said(files, second):
         return name_of(files)
     return f"registered in {name_of(files)}; the lookup service places it in {name_of(second)}"
+
+
+def from_facts(files: str, second: str | None) -> list[tuple[str, str]]:
+    """An email's "From" - and, when it names the lookup service's answer,
+    IPinfo's credit on the line after it (FX35): its data is under CC BY-SA
+    4.0; the screens link the credit, an email carries no link - plain text."""
+    credit = [("Credit", CREDIT)] if _second_said(files, second) else []
+    return [("From", from_words(files, second)), *credit]
 
 
 TRUSTED_WORDS_MAX = 190      # an email's fact holds 200 characters (templates._value)
@@ -635,17 +662,18 @@ def still_news(db: Session, row: m.PortalSignInEvent) -> bool:
     it - wrong codes there, "This wasn't me" (told already) -, nor when the
     sign-in was completed, told at once already (tries used up), ended by the
     employee or reported - nor when a completed sign-in of theirs followed:
-    it was them."""
+    it was them. The session is read only when the event has one (FX58: by a
+    NULL id SQLAlchemy warns, and may raise in a later release)."""
     s, n = m.PortalSession, m.PortalSessionNetwork
     if row.kind == NETWORK_PAUSED_KIND:
         confirmed = db.execute(select(n.id).where(n.session_id == row.session_id,
                                                   n.ip_prefix == row.ip_prefix,
                                                   n.confirmed_at.is_not(None))).first()
-        session = db.get(s, row.session_id)
+        session = db.get(s, row.session_id) if row.session_id is not None else None
         return confirmed is None and not (session is not None and session.revoked_reason in
                                           (sessions.NETWORK_CODE_FAILED, sessions.REPORTED))
     if row.kind == UNFINISHED_KIND:
-        sign_in = db.get(s, row.session_id)
+        sign_in = db.get(s, row.session_id) if row.session_id is not None else None
         if sign_in is None or sign_in.revoked_reason in _TOLD_OR_DONE:
             return False
     later = db.execute(_completed(row.user_id, "").where(s.created_at > row.created_at).limit(1)).first()

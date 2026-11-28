@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { localDateTime } from "../time.js";
 import AuthCard from "./AuthCard.jsx";
 
@@ -50,13 +50,12 @@ export default function SignedOut({ reason, onSignIn, onForgot }) {
   const other = code === "signed_in_elsewhere";
   const text = other ? `${elsewhere(reason.where)} If that wasn't you, reset your password.`
                      : reason.detail || said;
-  // filled after the screen is up: a live region announces what APPEARS in it
-  const [shownText, setShownText] = useState("");
-  useEffect(() => { setShownText(text); }, [text]);
-
+  // why: said with the heading, where the focus goes (AuthCard), which it describes - once. No live region: one put
+  // in with its text is not announced as a rule, and one that were would say it a second time (BD50-1's way - the
+  // user's Gate 2 answer J2, N905)
   return (
-    <AuthCard title={title}>
-      <div role="status" className={shownText ? "banner banner-info flush" : undefined}>{shownText}</div>
+    <AuthCard title={title} describedBy="signed-out-text">
+      <div id="signed-out-text" className="banner banner-info flush">{text}</div>
       <button type="button" className="primary-btn" onClick={onSignIn}>Sign in again</button>
       {other && (
         <button type="button" className="link-btn" onClick={onForgot}>Reset your password</button>

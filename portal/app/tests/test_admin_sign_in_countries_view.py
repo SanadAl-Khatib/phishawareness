@@ -46,7 +46,9 @@ def _view(fake_pa, role="org_admin") -> dict:
 
 def test_never_read_it_is_off_and_says_so(fake_pa, people):
     assert _view(fake_pa) == {"mode": "off", "countries": [], "time_zone": None, "second_source": False,
-                              "read_at": None, "gone_since": None, "install_off": False,
+                              "read_at": None, "gone_since": None, "gone_until": None,   # FX77
+                              "install_off": False,
+                              "has_data": True,                        # FX64: this portal's own data
                               "install_switch_unknown": False, "lookup": LOOKUP,
                               "your_address": {"country": "FR", "name": "France (FR)", "second": None,
                                                "second_name": None}}

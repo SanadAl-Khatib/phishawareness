@@ -5,8 +5,8 @@ N184, N208; design calls N347 onward).
   not off) hears in its administrators' daily summary when this server has
   NO country data at all - its sign-ins are not checked by country (N184).
 * One with the lookup ticked hears how often the lookup service could not be
-  asked YESTERDAY (UTC) - those sign-ins were checked with the files only
-  (N208).
+  asked YESTERDAY (UTC) - those sign-ins and signed-in sessions were checked
+  with the files only (N208).
 * The summary goes out for these lines even with nothing new to review -
   once a day for each organisation: its record of the day is the claim, so
   of two processes one sends them; an email none of its administrators got
@@ -32,8 +32,8 @@ from app.tests.accounts import make_user, sent_mail
 from app.tests.test_country_verify import SAMPLE
 
 tid, clock = watch.tid, watch.clock          # their fixtures: Northwind, a set clock (09:00 UTC)
-NOT_ASKED_3 = ("The lookup service could not be asked 3 times yesterday - those sign-ins were checked with "
-               "the registry files only.")
+NOT_ASKED_3 = ("The lookup service could not be asked 3 times yesterday - those sign-ins and signed-in "
+               "sessions were checked with the registry files only.")
 
 
 @pytest.fixture
@@ -59,6 +59,12 @@ def _setting(tenant_id, **values):
         for name, value in values.items():
             setattr(row, name, value)
         s.commit()
+
+
+def _service(monkeypatch):
+    """This server has a lookup service (FX22: a tick without one is a line of its own)."""
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP", "ipinfo")
+    monkeypatch.setattr(settings, "COUNTRY_LOOKUP_KEY", "test-lookup-token")
 
 
 def _not_asked_yesterday(now, n):
@@ -184,14 +190,16 @@ def test_one_miss_is_one_time(org, clock):
 
 
 @pytest.mark.parametrize("ticked, missed", [(False, 3), (True, 0)])
-def test_no_line_without_the_tick_or_without_a_miss(org, clock, ticked, missed):
+def test_no_line_without_the_tick_or_without_a_miss(org, clock, monkeypatch, ticked, missed):
+    _service(monkeypatch)                     # a tick with no service is said (FX22) - here there is one
     _with_data()
     _setting(org["tid"], second_source=ticked)
     _not_asked_yesterday(clock[0], missed)
     assert upkeep.summarise(clock[0]) == 0
 
 
-def test_todays_misses_wait_for_tomorrows_summary(org, clock):
+def test_todays_misses_wait_for_tomorrows_summary(org, clock, monkeypatch):
+    _service(monkeypatch)
     _with_data()
     _setting(org["tid"], second_source=True)
     with base.SessionLocal() as s:

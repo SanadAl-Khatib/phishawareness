@@ -46,7 +46,7 @@ _said, _from, _csrf, _running = s._said, s._from, s._csrf, s._running
 def _asks(monkeypatch) -> list:
     """Each lookup.ask: (network, has a callback, account) - nothing is really asked; each "went out"."""
     calls = []
-    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None:
+    monkeypatch.setattr(lookup, "ask", lambda network, then=None, *, account=None, counted=False:
                         calls.append((network, then is not None, account)) or True)
     return calls
 
@@ -118,7 +118,7 @@ def test_a_late_outside_answer_under_block_reaches_the_running_session(people, p
     lk._until(lambda: late)
     assert late == ["US"]
     assert _running() == [("blocked_country", DE_NET, {"country": "DE", "second": "US", "outside": ["US"],
-                                                       "running": True, "admins": True})]
+                                                       "running": True, "late": True, "admins": True})]
     assert c._headlines() == [s.RUNNING_BLOCKED]
     assert _said(away.get(SESSION)) == OUTSIDE_401             # the remembered answer: refused from now on
     assert len(_running()) == 1                                 # still one event
