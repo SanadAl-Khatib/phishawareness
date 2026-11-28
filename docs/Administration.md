@@ -420,6 +420,37 @@ The susceptibility index always uses the weighted mean. Change the mode in
 `.env` (or the environment) and run **Recompute**. Nothing else hard-codes
 the choice - all point values remain in `app/scoring/constants.py`.
 
+## Serving the console (the web host)
+
+The console (`frontend/`, built by `npm run build` into `frontend/dist/`) is served by a web host that is not part of
+this repository. Whatever serves it MUST send these headers (Phase 8, the security review's RS6; pinned by
+`frontend/src/hosting.test.js`):
+
+- **The content security policy**, on every page and file of the console:
+
+  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
+
+  Checked against what the built console loads: its scripts are files of its own site (the bundle under `/assets/`
+  and `/theme-boot.js`; `index.html` has no inline script, no inline handler and no inline style sheet); its one style
+  sheet; its fonts from `/fonts/`; its favicon `/favicon.svg` and inline SVG drawings. React's `style` props are set
+  through the CSS object model, which `style-src 'self'` allows. Two notes:
+  - `connect-src 'self'` holds while the API is served from the console's own origin (the default:
+    `VITE_API_BASE` empty). If the API is on another origin, add exactly that origin to `connect-src` - nothing
+    wider.
+  - `img-src 'self' data:`: the console loads no `data:` image today; `img-src 'self'` would also do.
+  - `frame-ancestors` works only as a header (never in a `<meta>` tag).
+- **Caching:** `Cache-Control: no-cache` for `/`, `/index.html` and `/theme-boot.js` - they name the current build,
+  and a browser must ask again after an upgrade. The files under `/assets/` carry a hash in their names and may be
+  kept long (`Cache-Control: max-age=31536000, immutable`). `/fonts/` and `/favicon.svg` keep their names when their
+  content changes: a short cache only (for example a day).
+- **Types:** `X-Content-Type-Options: nosniff`, with each file's correct type - `text/html`, `text/javascript`,
+  `text/css`, `font/woff2`, `image/svg+xml`.
+- **The backend's own headers** (`backend/app/api/security_headers.py`), on the console's files too:
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+  `Permissions-Policy: geolocation=(), microphone=(), camera=(), interest-cohort=()`,
+  `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, and in production
+  `Strict-Transport-Security: max-age=63072000; includeSubDomains`.
+
 ## Database migrations (Alembic)
 
 The backend brings its database to the newest migration at every start
