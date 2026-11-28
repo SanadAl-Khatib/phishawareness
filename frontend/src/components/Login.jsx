@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { login } from "../api.js";
 import { useLatest } from "../hooks.js";
 import AuthCard from "./AuthCard.jsx";
@@ -8,15 +8,18 @@ import AuthCard from "./AuthCard.jsx";
 // setting two-step sign-in up (Phase 6b). Accounts come from first-run setup
 // and invitations only - there are no demo logins any more (audit L8,
 // decision F). `notice`: what to say above the form - good news ("ok") or
-// plain information ("info", e.g. why a sign-in has to start again).
+// plain information ("info", e.g. why a sign-in has to start again). It is
+// told with the heading: the focus goes there as the form appears (AuthCard),
+// and the heading is described by the notice - a screen reader says the
+// heading, then the notice, once. It is no live region: one put into the page
+// with its text is not announced as a rule, and one that were would say it a
+// second time (the browser look's BD50-1, N904). The form is always drawn
+// anew with its notice, so each one is told.
 export default function Login({ onStep, initialEmail = "", notice = "", noticeKind = "ok", onForgot }) {
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  // filled just after the screen is up: a live region announces what APPEARS in it
-  const [said, setSaid] = useState("");
-  useEffect(() => { setSaid(notice); }, [notice]);
 
   // an answer that comes once this screen has gone ("Forgot password?" was
   // chosen meanwhile) changes nothing (review FX11)
@@ -39,8 +42,9 @@ export default function Login({ onStep, initialEmail = "", notice = "", noticeKi
   }
 
   return (
-    <AuthCard title="Sign in" sub="Operator console for phishing-simulation risk analytics.">
-      <div role="status" className={said ? `banner banner-${noticeKind} flush` : undefined}>{said}</div>
+    <AuthCard title="Sign in" sub="Operator console for phishing-simulation risk analytics."
+              describedBy={notice ? "signin-notice" : undefined}>
+      <div id="signin-notice" className={notice ? `banner banner-${noticeKind} flush` : undefined}>{notice}</div>
       <form onSubmit={submit}>
         <div className="field">
           <label htmlFor="signin-email">Email</label>

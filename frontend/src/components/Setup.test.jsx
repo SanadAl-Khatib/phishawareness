@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import Entrance from "./Entrance.jsx";
-import { deferred, fakeServer } from "../test/server.js";
+import { deferred, fakeServer, noticeTold } from "../test/server.js";
 
 const STATUS = "GET /api/v1/setup/status";
 const SETUP = "POST /api/v1/setup";
@@ -112,7 +112,7 @@ describe("the setup screen", () => {
     const { user } = arrive({ [SETUP]: { status: 404, body: { detail: "Not Found" } } });
     await submitSetup(user);
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Setup is already complete - sign in.");
+    await noticeTold("Setup is already complete - sign in.");
   });
 
   test("a typo in the address can be corrected - the code stays", async () => {

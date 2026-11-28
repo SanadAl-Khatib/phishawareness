@@ -14,7 +14,7 @@ import App from "./App.jsx";
 import { ApiError, confirmNetwork, getSession, getSummary, pendingQuestion, setSession,
          whoseSessionNow } from "./api.js";
 import Entrance from "./components/Entrance.jsx";
-import { CODE, LOGIN, announced, fakeServer, inMinutes, signIn, typeCode } from "./test/server.js";
+import { CODE, LOGIN, fakeServer, inMinutes, noticeTold, signIn, typeCode } from "./test/server.js";
 
 const SUMMARY = "GET /api/v1/tenants/t1/dashboard/summary";
 const SESSION = "GET /api/v1/auth/session";
@@ -176,7 +176,7 @@ describe("a sign-in Block stopped (403 needs_approval) has ended", () => {
     const { onSession, user } = await atSecondStep("code", { [CODE]: NEEDS });
     await typeCode(user, "123456");
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    await announced("status", NEEDS_SAID);
+    await noticeTold(NEEDS_SAID);
     expect(screen.getByLabelText("Email")).toHaveValue("op@example.test");
     expect(onSession).not.toHaveBeenCalled();
   });
@@ -186,7 +186,7 @@ describe("a sign-in Block stopped (403 needs_approval) has ended", () => {
     await user.type(await screen.findByLabelText("Code the app shows"), "123456");
     await user.click(screen.getByRole("button", { name: "Finish setting up" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    await announced("status", NEEDS_SAID);
+    await noticeTold(NEEDS_SAID);
     expect(onSession).not.toHaveBeenCalled();
   });
 });

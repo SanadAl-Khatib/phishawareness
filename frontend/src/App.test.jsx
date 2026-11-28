@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import { getSession } from "./api.js";
-import { deferred, fakeServer, signIn, signInSteps } from "./test/server.js";
+import { deferred, fakeServer, noticeTold, signIn, signInSteps } from "./test/server.js";
 
 const dashboard = (tid, answer) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET /api/v1/tenants/${tid}/dashboard/${p}`, answer]));
@@ -228,9 +228,8 @@ describe("a page whose account left, and sign-outs that did not finish (review F
     const { user } = consoleFor({ [LOGOUT]: { status: 500, body: { detail: "boom" } } });
     await user.click(await screen.findByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "You are signed out here, but the server did not confirm it - the sign-in ends by itself "
-      + "after 30 minutes without use.");
+    await noticeTold("You are signed out here, but the server did not confirm it - the sign-in ends by "
+      + "itself after 30 minutes without use.");
     expect(screen.getByLabelText("Email")).toHaveValue("ana@example.test");
     expect(getSession()).toBeNull();
   });

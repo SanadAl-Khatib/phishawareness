@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
 import { getSession } from "../api.js";
-import { deferred, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
+import { deferred, fakeServer, noticeTold, signIn, signInSteps, typeCode } from "../test/server.js";
 
 const TOKEN = "Abc_def-0123456789abcdefghijklmnopqrstuvwxy";
 const INSPECT = "POST /api/v1/account/link/inspect";
@@ -56,7 +56,7 @@ describe("the account link page", () => {
     await choose(user, GOOD);
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toHaveValue(INVITE.email);
-    expect(screen.getByRole("status")).toHaveTextContent("Your password is set - sign in with it.");
+    await noticeTold("Your password is set - sign in with it.");
     expect(server.sent(COMPLETE)[0].json()).toEqual({ token: TOKEN, password: GOOD });
     expect(server.sent(STATUS)).toHaveLength(0);         // straight to sign-in
     expect(screen.getByRole("heading", { name: "Sign in" })).toHaveFocus();   // FX8
@@ -230,7 +230,7 @@ describe("another link pasted while a link page is open (review FX1)", () => {
     render(<App initialLink={TOKEN} />);
     const user = userEvent.setup();
     await choose(user, GOOD);
-    expect(await screen.findByRole("status")).toHaveTextContent("Your password is set");
+    await noticeTold("Your password is set - sign in with it.");
     act(() => { window.location.hash = `#link=${TOKEN_B}`; });
     await screen.findByRole("heading", { name: "Choose a new password" });
     await user.click(screen.getByRole("button", { name: "Cancel" }));
