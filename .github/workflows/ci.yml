@@ -153,7 +153,7 @@ jobs:
         run: npm run lint
       - name: Component tests (Vitest)
         run: npm test
-      - name: Portal page tests (Vitest, jsdom - the portal's app.js)
+      - name: Portal page tests (Vitest, jsdom - the portal page's scripts)
         run: npm run test:portal
       - name: Build
         run: npm run build
