@@ -647,6 +647,15 @@ const App = (() => {
     if(on) on.focus();
   }
 
+  // The head of the two sign-in cards (Phase 8, item 9): the product's mark (N702) and name above the card's own
+  // heading - its words escaped, whoever calls it (Omar's version put its argument into the page as it came).
+  function authHead(title){
+    return `<div class="card-brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" `
+      +`stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">`
+      +`<path d="M12 3 21.5 20h-19Z"/><circle cx="12.8" cy="9.3" r="0.9"/><path d="M12.8 10.2v5a2.4 2.4 0 0 1-4.8 0v-1.3l1.2 1"/>`
+      +`</svg></span><span class="name">Awareness &amp; Remediation Portal</span></div><h2>${esc(title)}</h2>`;
+  }
+
   // The rail's icons (Phase 8, item 7 - N705): drawn for this page, from this fixed map only; unseen by screen
   // readers - the words beside them are the buttons' names.
   const ICON_PATHS={
@@ -726,7 +735,7 @@ const App = (() => {
     const forgot = kind==='employee' && (body.code==='signed_in_elsewhere' || body.forgot===true)
       ? ` <button class="ghost" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button>` : '';
     view().innerHTML = `
-      <div class="card" style="max-width:440px;margin:6vh auto">
+      <div class="card auth-card">
         <h2>You are signed out</h2>
         <p>${esc(body.detail)}</p>${where}
         <button class="primary" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${kind}"]'>Sign in again</button>${forgot}
@@ -752,7 +761,7 @@ const App = (() => {
     Emp.forget(); Adm.forget();
     setChrome(); title('Another account');
     view().innerHTML = `
-      <div class="card" style="max-width:440px;margin:6vh auto">
+      <div class="card auth-card">
         <h2>Signed in to another account</h2>
         <p>This browser is now signed in to another account - nothing was done here. You can continue as that account, and sign out from its screens.</p>
         <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}"]'>Continue as that account</button>
@@ -1050,6 +1059,7 @@ const App = (() => {
     Emp.drop(); Adm.forget();
     state.mode=null; setChrome(); say(''); title('');
     view().innerHTML = `
+      <div class="card start-card">
       <h2 class="center choose-heading">How would you like to continue?</h2>
       <div class="choose">
         <button type="button" class="card" aria-labelledby="choose-emp-t" aria-describedby="choose-emp-d" data-n="${NONCE}" data-act="App.enter" data-args='["employee"]'>
@@ -1060,6 +1070,7 @@ const App = (() => {
           <span class="choose-title" id="choose-adm-t">I'm an administrator</span>
           <span class="muted" id="choose-adm-d">Manage training, policies, results and escalations.</span>
         </button>
+      </div>
       </div>`;
     // the focus never falls to the page body: after Sign out, "Back to the
     // start page" or at load it is on this heading (re-review A2)
@@ -1098,7 +1109,7 @@ const App = (() => {
     const text=e.status ? e.message : 'The portal did not answer.';
     title('Sign-in not checked');
     view().innerHTML = `
-      <div class="card" style="max-width:440px;margin:6vh auto">
+      <div class="card auth-card">
         <h2>Your sign-in could not be checked</h2>
         <p>${esc(text)}</p>
         <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${mode}"]'>Try again</button>
@@ -1195,7 +1206,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bindShell, bindDrawer, focusPage, rail, icon, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bindShell, bindDrawer, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,

@@ -23,8 +23,8 @@ const Adm = (() => {
   function authScreen(){
     App.say(''); App.title('Administrator sign in');
     App.view().innerHTML = `
-      <div class="card" style="max-width:460px;margin:6vh auto">
-        <h2>Administrator sign in</h2>
+      <div class="card auth-card wide">
+        ${App.authHead('Administrator sign in')}
         <p class="muted small">Use your <b>PhishAwareness</b> operator or administrator account - the portal checks it with PhishAwareness.</p>
         <form data-n="${NONCE}" data-submit="Adm.doLogin" novalidate>
         <label for="ae">Email</label><input id="ae" type="email" autocomplete="username" required data-missing="Enter your email." aria-describedby="ae-error" placeholder="operator@company.com">

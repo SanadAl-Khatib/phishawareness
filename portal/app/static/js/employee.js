@@ -46,8 +46,8 @@ const Emp = (() => {
           <button type="button" class="tab ${tab==='register'?'active':''}" aria-pressed="${tab==='register'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["register"]'>Create account</button>
         </div>`;
     App.view().innerHTML = `
-      <div class="card" style="max-width:440px;margin:6vh auto">
-        <h2>${TITLES[tab]}</h2>${tabs}
+      <div class="card auth-card">
+        ${App.authHead(TITLES[tab])}${tabs}
         ${tab==='login'?loginForm():tab==='register'?registerForm():forgotForm()}
         <p class="small center" style="margin-top:14px"><button type="button" class="linkish" data-n="${NONCE}" data-act="${tab==='forgot'?'Emp.authScreen':'App.landing'}">${tab==='forgot'?'Back to sign in':'Back to the start page'}</button></p>
       </div>`;
@@ -232,7 +232,7 @@ const Emp = (() => {
          <input id="cs" type="text" maxlength="64" required pattern=".*[^ ].*" autocomplete="one-time-code" inputmode="numeric" data-missing="Enter the code from your authenticator app." aria-describedby="cs-error cs-deadline">
          <p class="small field-error" id="cs-error"></p>`;
     App.view().innerHTML = `
-      <div class="card" style="max-width:440px;margin:6vh auto">
+      <div class="card auth-card">
         <h2>Enter your code</h2>
         <p id="cs-intro" class="addr">Signing in as ${App.esc(step.email)}. ${recovery
           ? 'Type one of your recovery codes instead of the code from your authenticator app.'
@@ -310,7 +310,7 @@ const Emp = (() => {
   function setUp(){
     App.title('Set up two-step sign-in');
     App.view().innerHTML = `
-      <div class="card" style="max-width:520px;margin:6vh auto">
+      <div class="card auth-card wide">
         <h2>Set up two-step sign-in</h2>
         <p class="addr">Signing in as ${App.esc(step.email)}. Every account signs in with its password and a code from an authenticator app - this account has none yet. ${App.esc(finishBy())}</p>
         <div id="su-body"><p class="muted">Loading...</p></div>
@@ -376,7 +376,7 @@ const Emp = (() => {
     shown=d.recovery_codes;
     App.title('Save your recovery codes');
     App.view().innerHTML = `
-      <div class="card" style="max-width:520px;margin:6vh auto">
+      <div class="card auth-card wide">
         <h2>Save your recovery codes</h2>
         <p class="addr">Two-step sign-in is set up for ${App.esc(d.user.email)}.</p>
         ${App.codesHtml(shown,'Emp')}
@@ -410,7 +410,7 @@ const Emp = (() => {
       const text=e.status ? e.message : 'The portal did not answer.';
       App.title('Sign-in not checked');
       App.view().innerHTML = `
-        <div class="card" style="max-width:440px;margin:6vh auto">
+        <div class="card auth-card">
           <h2>Your sign-in could not be checked</h2>
           <p>${App.esc(text)}</p>
           <button class="primary" data-n="${NONCE}" data-act="Emp.resume">Try again</button>
@@ -491,7 +491,7 @@ const Emp = (() => {
       const dead=failed.status===400;
       App.title(dead?'Link cannot be used':'Link not checked');
       App.view().innerHTML = `
-        <div class="card" style="max-width:440px;margin:6vh auto">
+        <div class="card auth-card">
           <h2>${dead?'This link cannot be used':'The link could not be checked'}</h2>
           <p>${App.esc(failed.message)}</p>
           ${dead?'':`<button class="primary" data-n="${NONCE}" data-act="Emp.linkPage">Try again</button> `}
@@ -500,7 +500,7 @@ const Emp = (() => {
       App.focusHeading(); App.say(failed.message,'alert'); return;
     }
     App.view().innerHTML = `
-      <div class="card" style="max-width:440px;margin:6vh auto">
+      <div class="card auth-card">
         <h2>${App.esc(LINK_TITLES[info.purpose]||'Choose a password')}</h2>
         <form data-n="${NONCE}" data-submit="Emp.doLink" novalidate>
         <label for="np-user">Account</label>
@@ -592,7 +592,7 @@ const Emp = (() => {
       // (re-review A3 - "Signed in." was announced over a failed load)
       App.title('Training not loaded');
       App.view().innerHTML = `
-        <div class="card" style="max-width:440px;margin:6vh auto">
+        <div class="card auth-card">
           <h2>Your training could not be loaded</h2>
           <p>${App.esc(e.message)}</p>
           <button class="primary" data-n="${NONCE}" data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>

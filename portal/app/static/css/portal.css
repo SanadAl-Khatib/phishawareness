@@ -260,14 +260,22 @@ tr:hover td{background:var(--card2)}
   padding:12px 18px;border-radius:10px;box-shadow:var(--shadow);z-index:50;max-width:340px}
 .videowrap{position:relative;padding-top:56%;border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);margin:10px 0}
 .videowrap iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
-.choose{display:flex;gap:20px;justify-content:center;margin-top:8vh;flex-wrap:wrap}
-.choose .card{width:300px;text-align:center;cursor:pointer}
+/* the screens drawn as a card on their own (Phase 8, item 9): one class, .wide for the longer ones; the two
+   sign-in cards open with the product's mark and name; the start page is one card of two choice rows */
+.auth-card{width:min(430px,100%);margin:6vh auto 16px;padding:26px 24px}
+.auth-card.wide{width:min(560px,100%)}
+.card-brand{display:flex;align-items:center;gap:10px;margin:0 0 18px;padding:0 0 14px;
+  border-bottom:1px solid var(--line-soft)}
+.card-brand .name{font-family:var(--display);font-size:15px;font-weight:600;line-height:1.2}
+.start-card{width:min(520px,100%);margin:6vh auto 16px;padding:28px 26px}
+.choose{display:flex;flex-direction:column;gap:10px}
+.choose .card{width:100%;margin:0;padding:14px 16px;text-align:left;cursor:pointer;background:var(--bg);box-shadow:none}
 .choose .card:hover{border-color:var(--accent)}
 /* the start page's choices and the sign-in tabs are real buttons (re-review A1) */
-button.card{display:flex;flex-direction:column;align-items:center;gap:8px;font:inherit}
-.choose-title{font-size:1.2rem;font-weight:600}
-.choose-heading{margin-top:8vh}
-.choose-heading + .choose{margin-top:18px}
+button.card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;font:inherit}
+.choose-title{font-family:var(--display);font-size:1.05rem;font-weight:600}
+.choose-heading{margin:0 0 6px}
+.choose-heading + .choose{margin-top:16px}
 button.tab{background:none;border:0;border-bottom:2px solid transparent;border-radius:0}
 @media(max-width:640px){.formgrid{grid-template-columns:1fr}}
 /* Phase 5c: messages, busy buttons, link-looking buttons */
