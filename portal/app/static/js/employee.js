@@ -1419,11 +1419,11 @@ const Emp = (() => {
     try{
       const rows=await api('/api/portal/history');
       if(!here() || asked!==histAsked) return;    // another page chosen meanwhile: nothing drawn (F1 point 2b)
-      body.innerHTML = rows.length? `<div class="card"><table><thead><tr><th>Module</th><th>Score</th><th>Result</th><th>When</th></tr></thead><tbody>
+      body.innerHTML = rows.length? `<div class="card"><div class="table-scroll" role="region" aria-label="Training history" tabindex="0"><table><thead><tr><th>Module</th><th>Score</th><th>Result</th><th>When</th></tr></thead><tbody>
         ${rows.map(h=>`<tr><td>${App.esc(h.module)}</td><td>${Math.round(h.score*100)}%</td>
         <td>${h.passed?'<span class="badge Low">Pass</span>':'<span class="badge High">Fail</span>'}</td>
         <td class="small muted">${App.when(h.attempted_at)}</td></tr>`).join('')}
-        </tbody></table></div>` : `<div class="card muted">No attempts yet.</div>`;
+        </tbody></table></div></div>` : `<div class="card muted">No attempts yet.</div>`;
     }catch(e){ if(here() && asked===histAsked) App.fail(e); }
   }
 

@@ -146,16 +146,16 @@ const Adm = (() => {
       <div class="card">
         ${(o.pending_escalations||[]).length?`<p class="small"><b>Waiting to be retried</b> (PhishAwareness or the ticket failed - see Recent tickets):
           ${o.pending_escalations.map(p=>App.esc(p.email)).join(', ')}</p>`:''}
-        <h3>Flagged for in-person awareness</h3>
-        ${(o.flagged||[]).length? `<table><thead><tr><th>Name</th><th>Email</th><th>Band</th><th>Since</th></tr></thead><tbody>
+        <h3 id="flagged-h">Flagged for in-person awareness</h3>
+        ${(o.flagged||[]).length? `<div class="table-scroll" role="region" aria-labelledby="flagged-h" tabindex="0"><table><thead><tr><th>Name</th><th>Email</th><th>Band</th><th>Since</th></tr></thead><tbody>
           ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${App.bandClass(f.band)}">${App.esc(f.band)}</span></td><td class="small muted">${f.elevated_since?App.day(f.elevated_since):'-'}</td></tr>`).join('')}
-          </tbody></table>` : `<p class="muted">None - no one is stuck elevated. </p>`}
+          </tbody></table></div>` : `<p class="muted">None - no one is stuck elevated. </p>`}
       </div>
       <div class="card">
-        <h3>Recent tickets raised</h3>
-        ${(o.recent_tickets||[]).length? `<table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>When</th></tr></thead><tbody>
+        <h3 id="tickets-h">Recent tickets raised</h3>
+        ${(o.recent_tickets||[]).length? `<div class="table-scroll" role="region" aria-labelledby="tickets-h" tabindex="0"><table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>When</th></tr></thead><tbody>
           ${o.recent_tickets.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td><td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td><td class="small muted">${t.created_at?App.when(t.created_at):''}</td></tr>`).join('')}
-          </tbody></table>` : `<p class="muted">No tickets raised yet.</p>`}
+          </tbody></table></div>` : `<p class="muted">No tickets raised yet.</p>`}
         <p class="small muted">Last sync: ${o.last_sync_at?App.when(o.last_sync_at):'never'}</p>
       </div>
       <p class="small muted">${OWN_SIGN_INS}</p>`;
@@ -200,8 +200,8 @@ const Adm = (() => {
     if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `<div class="card">
-      <h2>Employees</h2>
-      ${rows.length? `<table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th>Two-step sign-in</th><th></th></tr></thead><tbody>
+      <h2 id="employees-h">Employees</h2>
+      ${rows.length? `<div class="table-scroll" role="region" aria-labelledby="employees-h" tabindex="0"><table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th>Two-step sign-in</th><th></th></tr></thead><tbody>
         ${rows.map(u=>`<tr>
           <td><b>${App.esc(u.full_name)}</b><div class="small muted">${App.esc(u.email)} - ${App.esc(u.department)}</div></td>
           <td><span class="badge status ${App.statusClass(u.status)}">${App.esc(u.status)}</span></td>
@@ -211,7 +211,7 @@ const Adm = (() => {
           <td>${u.two_step?'Set up':'Not set up'}</td>
           <td><button class="ghost" data-n="${NONCE}" data-act="Adm.employeeDetail" data-args='["${u.id}"]'>View</button></td>
         </tr>`).join('')}
-        </tbody></table>` : `<p class="muted">No employees have signed up yet.</p>`}
+        </tbody></table></div>` : `<p class="muted">No employees have signed up yet.</p>`}
     </div>`;
   }
 
@@ -248,10 +248,10 @@ const Adm = (() => {
         <button class="primary" data-n="${NONCE}" data-act="Adm.assign" data-args='["${id}"]'>Assign</button></div>
       </div>
       <div class="card">
-        <h3>Training record</h3>
-        ${(u.assignments||[]).length? `<table><thead><tr><th>Module</th><th>Reason</th><th>Status</th><th>Best</th></tr></thead><tbody>
+        <h3 id="record-h">Training record</h3>
+        ${(u.assignments||[]).length? `<div class="table-scroll" role="region" aria-labelledby="record-h" tabindex="0"><table><thead><tr><th>Module</th><th>Reason</th><th>Status</th><th>Best</th></tr></thead><tbody>
           ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${App.esc(a.reason)}</td><td>${App.esc(a.status)}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
-          </tbody></table>` : `<p class="muted">No assignments.</p>`}
+          </tbody></table></div>` : `<p class="muted">No assignments.</p>`}
       </div>`;
     return true;
   }
@@ -1018,13 +1018,13 @@ const Adm = (() => {
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
-        <h2>Policies</h2>
-        ${pols.length? `<table><thead><tr><th>Title</th><th>Ver</th><th>Ack'd</th><th>Remediation</th><th>Active</th><th></th></tr></thead><tbody>
+        <h2 id="policies-h">Policies</h2>
+        ${pols.length? `<div class="table-scroll" role="region" aria-labelledby="policies-h" tabindex="0"><table><thead><tr><th>Title</th><th>Ver</th><th>Ack'd</th><th>Remediation</th><th>Active</th><th></th></tr></thead><tbody>
           ${pols.map(p=>`<tr><td>${App.esc(p.title)}${p.file_name?` <span class="pill">file</span>`:''}</td><td>${App.esc(p.version)}</td>
             <td>${p.acks}/${p.of_users}</td><td>${p.triggers_remediation?'yes':'no'}</td>
             <td>${p.active?'yes':'<span class="muted">no</span>'}</td>
             <td>${p.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivatePolicy" data-args='["${p.id}"]'>Retire</button>`:''}</td></tr>`).join('')}
-          </tbody></table>` : `<p class="muted">No policies yet.</p>`}
+          </tbody></table></div>` : `<p class="muted">No policies yet.</p>`}
       </div>
       ${canConfigure()?`<div class="row">
         <div class="card grow">
@@ -1090,13 +1090,13 @@ const Adm = (() => {
     const qExample='[{"text":"Question?","choices":["A","B","C"],"correct_index":1,"explanation":"why"}]';
     body.innerHTML = `
       <div class="card">
-        <h2>Training modules</h2>
-        <table><thead><tr><th>Title</th><th>Kind</th><th>Level</th><th>Q's</th><th>Min&nbsp;s</th><th>Active</th><th></th></tr></thead><tbody>
+        <h2 id="modules-h">Training modules</h2>
+        <div class="table-scroll" role="region" aria-labelledby="modules-h" tabindex="0"><table><thead><tr><th>Title</th><th>Kind</th><th>Level</th><th>Q's</th><th>Min&nbsp;s</th><th>Active</th><th></th></tr></thead><tbody>
           ${mods.map(m=>`<tr><td><b>${App.esc(m.title)}</b><div class="small muted">${App.esc(m.key)}</div></td>
             <td>${App.esc(m.kind)}</td><td>${m.level}</td><td>${m.questions}</td><td>${m.min_seconds}</td>
             <td>${m.active?'yes':'<span class="muted">no</span>'}</td>
             <td>${m.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivateModule" data-args='["${m.id}"]'>Retire</button>`:''}</td></tr>`).join('')}
-        </tbody></table>
+        </tbody></table></div>
       </div>
       ${canConfigure()?`<div class="card">
         <h3>Create a module</h3>
@@ -1163,13 +1163,13 @@ const Adm = (() => {
         <button data-n="${NONCE}" data-act="Adm.testTicket">Send test ticket</button></div>
       </div>
       <div class="card">
-        <h3>Ticket log</h3>
-        ${logs.length? `<table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>Response</th><th>When</th></tr></thead><tbody>
+        <h3 id="ticketlog-h">Ticket log</h3>
+        ${logs.length? `<div class="table-scroll" role="region" aria-labelledby="ticketlog-h" tabindex="0"><table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>Response</th><th>When</th></tr></thead><tbody>
           ${logs.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td>
             <td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td>
             <td class="small muted">${App.esc((t.response_snippet||'').slice(0,60))}</td>
             <td class="small muted">${t.created_at?App.when(t.created_at):''}</td></tr>`).join('')}
-          </tbody></table>` : `<p class="muted">No tickets sent yet.</p>`}
+          </tbody></table></div>` : `<p class="muted">No tickets sent yet.</p>`}
       </div>`;
   }
 
