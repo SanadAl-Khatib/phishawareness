@@ -1,0 +1,37 @@
+// Phase 8, FB1: the first browser look's layout defects, pinned where jsdom has no layout - the rules are read, as
+// reflow.test.js reads them (each defect's id from `browser_p8_after1.md`).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
+import { describe, expect, test } from "vitest";
+
+const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8").replace(/\/\*[\s\S]*?\*\//g, "");
+// the text of every `@media <query> { ... }` block, joined
+function media(query) {
+  const open = `@media ${query} {`;
+  const parts = [];
+  for (let at = css.indexOf(open); at !== -1; at = css.indexOf(open, at + 1)) {
+    let depth = 0;
+    let i = at + open.length - 1;
+    for (; i < css.length; i += 1) {
+      if (css[i] === "{") depth += 1;
+      else if (css[i] === "}" && (depth -= 1) === 0) break;
+    }
+    parts.push(css.slice(at + open.length, i));
+  }
+  return parts.join("\n");
+}
+// the declarations of `selector` in `text` (a rule of several selectors counts for each)
+const declsOf = (text, selector) => [...text.matchAll(/([^{}@]+)\{([^{}]*)\}/g)]
+  .filter(([, s]) => s.split(",").map((x) => x.trim()).includes(selector)).map(([, , d]) => d).join("\n");
+const PHONE = "(max-width: 760px)";
+
+describe("B1-3: a super administrator's top bar fits 320 px", () => {
+  test("on a phone the actions take their own row and may shrink - so may the organisation picker", () => {
+    const phone = media(PHONE);
+    expect(declsOf(phone, ".topbar .actions")).toMatch(/flex:\s*1 1 100%/);
+    expect(declsOf(phone, ".topbar .actions")).toMatch(/min-width:\s*0/);
+    expect(declsOf(phone, ".org-pick")).toMatch(/min-width:\s*0/);
+    expect(declsOf(phone, ".org-pick .select")).toMatch(/min-width:\s*0/);
+  });
+});

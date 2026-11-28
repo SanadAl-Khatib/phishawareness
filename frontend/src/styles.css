@@ -350,7 +350,10 @@ a { color: var(--brand); }
   .shell.nav-folded .tab { justify-content: flex-start; padding: 9px 10px; }
   .shell.nav-folded .account .ghost-btn, .shell.nav-folded .theme-switch { justify-content: flex-start;
     text-align: left; padding: 8px 12px; }
-  .org-pick { flex: 1 1 100%; }
+  /* FB1 B1-3: the actions take their own row and may shrink below their content - so may the picker's row - or
+     a super administrator's top bar is 17 px too wide at 320 px */
+  .topbar .actions { flex: 1 1 100%; min-width: 0; }
+  .org-pick { flex: 1 1 100%; min-width: 0; }
   .org-pick .select { flex: 1; min-width: 0; }
 }
 
