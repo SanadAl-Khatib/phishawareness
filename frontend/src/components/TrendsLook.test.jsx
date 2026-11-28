@@ -9,9 +9,11 @@ import process from "node:process";
 import React from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import App from "../App.jsx";
 import { expectAccessible } from "../test/axe.js";
-import { deferred, fakeServer } from "../test/server.js";
+import { deferred, fakeServer, sections, signIn } from "../test/server.js";
+import { shortDay as dayOf } from "../time.js";
 import Trends from "./Trends.jsx";
 
 const TREND = "GET /api/v1/tenants/t1/dashboard/trend";
@@ -23,11 +25,10 @@ const series = (means, latest = {}) => means.map((mean_hrs, i) => ({
   date: `2026-02-${String(i + 1).padStart(2, "0")}`, mean_hrs, high_or_critical: 2, n: 30,
   ...(i === means.length - 1 ? latest : {}),
 }));
-const dayOf = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-function trends(answer = { body: { points } }) {
+function trends(answer = { body: { points } }, { scope = null } = {}) {
   const server = fakeServer({ [TREND]: answer });
-  const { container } = render(<main><Trends tenantId="t1" refreshKey={0} /></main>);
+  const { container } = render(<main><Trends tenantId="t1" refreshKey={0} scope={scope} /></main>);
   return { server, container, user: userEvent.setup() };
 }
 const drawn = () => screen.findByText("Mean HRS now");
@@ -157,6 +158,45 @@ describe("the Trends page", () => {
     await drawn();
     await user.click(screen.getByRole("button", { name: "Show all 12 weeks" }));
     await expectAccessible(container);
+  });
+
+  // S13b (the manager's reading): no expectation here hangs on this PC's language or zone - each date is computed
+  // with the page's own shortDay; here the page and the tests are run in another language and another zone
+  test("in another language and another zone the dates are the reader's own - and these tests still hold", async () => {
+    const Real = Intl.DateTimeFormat;
+    const zone = process.env.TZ;
+    vi.stubGlobal("Intl", { ...Intl, DateTimeFormat: function German(locales, options) {
+      return new Real(locales ?? "de-DE", options);
+    } });
+    process.env.TZ = "Pacific/Kiritimati";                                     // UTC+14
+    try {
+      expect(dayOf("2026-01-01")).toBe(new Real("de-DE", { month: "short", day: "numeric", timeZone: "UTC" })
+        .format(Date.UTC(2026, 0, 1)));
+      trends();
+      expect(await screen.findByText(`Since ${dayOf("2026-01-01")}`)).toBeInTheDocument();
+      expect(screen.getByRole("img").getAttribute("aria-label")).toContain(` since ${dayOf("2026-01-01")}, `);
+    } finally {
+      vi.unstubAllGlobals();
+      process.env.TZ = zone;
+    }
+  });
+
+  test("a department viewer's trend is named for the department (S13b - it said organisation)", async () => {
+    trends({ body: { points } }, { scope: "Finance" });
+    expect(await screen.findByRole("heading", { name: "Risk trend - Finance" })).toBeInTheDocument();
+    expect(screen.getByRole("img").getAttribute("aria-label")).toMatch(/^Finance mean HRS 44\.5 out of 100, /);
+  });
+
+  test("the console gives the Trends page a department viewer's department", async () => {
+    signIn({ role: "dept_viewer", tenant_id: "t1", email: "viewer@example.test", department_scope: "Finance" });
+    fakeServer({ ...Object.fromEntries(["summary", "departments", "campaigns"].map(
+      (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }])),
+      [TREND]: { body: { points } } });
+    render(<App />);
+    const user = userEvent.setup();
+    await screen.findByRole("banner");
+    await user.click(within(sections()).getByRole("button", { name: "Trends" }));
+    expect(await screen.findByRole("heading", { name: "Risk trend - Finance" })).toBeInTheDocument();
   });
 
   test("its file names no colour of its own - every colour is a token", () => {

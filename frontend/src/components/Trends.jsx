@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from "react";
 import { getOrgTrend } from "../api.js";
+import { shortDay } from "../time.js";
 import { BandChip, bandOf } from "./shared.jsx";
 
 // Org-level HRS trend. The backend re-scores the tenant at several past dates (decay makes older failures weigh
@@ -13,11 +14,6 @@ const RANGES = [8, 12, 26];
 const LATEST = 8;                                          // the period table's rows until "Show all"
 const WORDS = { worse: "Higher risk", better: "Lower risk", steady: "Holding steady" };
 
-// "Jan 5" in the reader's own language; a date that cannot be read is shown as it came
-function shortDate(iso) {
-  const day = new Date(`${iso}T00:00:00`);
-  return Number.isNaN(day.getTime()) ? iso : day.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
 const people = (k) => `${k} ${k === 1 ? "person" : "people"}`;
 const signed = (v) => `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}`;      // a real minus sign
 
@@ -39,7 +35,8 @@ function scaleOf(values) {
   return { bottom, top, ticks };
 }
 
-export default function Trends({ tenantId, refreshKey }) {
+// `scope`: a department viewer's department - the trend is that department's, and the page says so (S13b)
+export default function Trends({ tenantId, refreshKey, scope = null }) {
   const [weeks, setWeeks] = useState(RANGES[0]);
   const [points, setPoints] = useState(null);
   const [err, setErr] = useState("");
@@ -65,7 +62,7 @@ export default function Trends({ tenantId, refreshKey }) {
     <div className="panel trend-board fade-in">
       <div className="panel-head trend-head">
         <div>
-          <h2>Risk trend - organisation</h2>
+          <h2>Risk trend - {scope || "organisation"}</h2>
           <p className="trend-sub">Mean Human Risk Score over time. Lower is better.</p>
         </div>
         <div className="trend-range" role="group" aria-label="Trend range">
@@ -80,13 +77,13 @@ export default function Trends({ tenantId, refreshKey }) {
           : points.length < 2 ? <div className="center-msg">Not enough history to plot a trend yet.</div>
           // nobody scored: the backend's mean of 0 is no reading (N750)
           : !latest.n ? <div className="center-msg">No one is scored here yet.</div>
-          : <Drawn points={points} showAll={showAll} onShowAll={() => setShowAll((all) => !all)} />}
+          : <Drawn points={points} scope={scope} showAll={showAll} onShowAll={() => setShowAll((all) => !all)} />}
       </div>
     </div>
   );
 }
 
-function Drawn({ points, showAll, onShowAll }) {
+function Drawn({ points, scope, showAll, onShowAll }) {
   const headId = useId();
   const n = points.length;
   const means = points.map((p) => Math.min(100, Math.max(0, p.mean_hrs)));
@@ -95,8 +92,8 @@ function Drawn({ points, showAll, onShowAll }) {
   const atRisk = counts[n - 1];
   const change = Math.round((now - means[0]) * 10) / 10;
   const direction = change > 0 ? "worse" : change < 0 ? "better" : "steady";
-  const since = shortDate(points[0].date);
-  const told = `Organisation mean HRS ${now.toFixed(1)} out of 100, `
+  const since = shortDay(points[0].date);
+  const told = `${scope || "Organisation"} mean HRS ${now.toFixed(1)} out of 100, `
     + `${change ? `${change > 0 ? "up" : "down"} ${Math.abs(change).toFixed(1)} points` : "unchanged"} since ${since}, `
     + `with ${people(atRisk)} at High or Critical. Every period's values are in the table below.`;
 
@@ -172,7 +169,7 @@ function Drawn({ points, showAll, onShowAll }) {
         <div className="tr-xaxis" aria-hidden="true">
           {points.map((p, i) => (n - 1 - i) % every === 0 && (
             <span key={i} className={`tr-xlabel${(n - 1 - i) % (2 * every) ? " thin" : ""}`}
-                  style={{ left: `${x(i)}%` }}>{shortDate(p.date)}</span>
+                  style={{ left: `${x(i)}%` }}>{shortDay(p.date)}</span>
           ))}
         </div>
         <p className="tr-note">

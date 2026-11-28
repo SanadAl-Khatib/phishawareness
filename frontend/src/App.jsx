@@ -730,7 +730,10 @@ function Console({ initialLink }) {
           )}
           {view === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} />}
           {view === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
-          {view === "trends" && <Trends key={tid} tenantId={tid} refreshKey={refreshKey} />}
+          {view === "trends" && (
+            <Trends key={tid} tenantId={tid} refreshKey={refreshKey}
+                    scope={session.role === "dept_viewer" ? session.department_scope : null} />
+          )}
           {view === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
         </div>
         </main>

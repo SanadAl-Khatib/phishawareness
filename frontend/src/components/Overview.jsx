@@ -113,6 +113,8 @@ export default function Overview({ tenantId, refreshKey }) {
   if (!summary) return <div className="center-msg"><span className="spinner" />Loading overview...</div>;
 
   const total = summary.scored || 0;
+  // a department viewer's trend is the department's - its panel says so (S13b; it said "Org")
+  const trendTitle = summary.scope?.department ? `${summary.scope.department} HRS trend` : "Org HRS trend";
   return (
     <div className="grid" style={{ gap: 16 }}>
       <div className="grid cols-4">
@@ -135,14 +137,14 @@ export default function Overview({ tenantId, refreshKey }) {
 
           {trendErr && (
             <div className="panel fade-in">
-              <div className="panel-head"><h2>Org HRS trend</h2></div>
+              <div className="panel-head"><h2>{trendTitle}</h2></div>
               <div className="panel-body"><div className="faint">Couldn't load trend: {trendErr}</div></div>
             </div>
           )}
           {!trendErr && trend && trend.length >= 2 && (
             <div className="panel fade-in">
               <div className="panel-head">
-                <h2>Org HRS trend</h2>
+                <h2>{trendTitle}</h2>
                 <span className="eyebrow">mean - last {trend.length} weeks</span>
               </div>
               <div className="panel-body">

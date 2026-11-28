@@ -59,6 +59,16 @@ describe("a campaign's funnel", () => {
 });
 
 describe("the trend's panel", () => {
+  test("a department viewer's is named for the department (S13b - it said Org)", async () => {
+    signIn({ role: "dept_viewer", tenant_id: "t1", department_scope: "Finance" });
+    fakeServer({ [`GET ${D}/summary`]: { body: { ...SUMMARY, scope: { department: "Finance" } } },
+                 [`GET ${D}/departments`]: { body: [DEPT] }, [`GET ${D}/campaigns`]: { body: [] },
+                 [`GET ${D}/trend`]: { body: { points: [POINT(1, 40), POINT(2, 42)] } } });
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Finance HRS trend" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Org HRS trend" })).toBeNull();
+  });
+
   test("a trend that cannot be read: the panel stays and says so, in the Trends page's words", async () => {
     await overview({ trend: { status: 500, body: { detail: "The server is busy - try again in a moment." } } });
     expect(await screen.findByRole("heading", { name: "Org HRS trend" })).toBeInTheDocument();
