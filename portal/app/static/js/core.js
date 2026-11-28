@@ -593,7 +593,31 @@ const App = (() => {
     const shown=(theme)=>sw.setAttribute('aria-checked', String(theme!=='light'));
     shown(prefs.theme()); prefs.onTheme(shown);
     sw.addEventListener('click', ()=>prefs.choose(prefs.theme()==='light' ? 'dark' : 'light'));
+    // the fold (item 7, N708): its name stays "Collapse sidebar"; pressed while the rail is folded
+    const fold=$('railToggle');
+    const pressed=(on)=>fold.setAttribute('aria-pressed', String(on));
+    pressed(prefs.folded()); prefs.onFold(pressed);
+    fold.addEventListener('click', ()=>prefs.chooseFold(!prefs.folded()));
   }
+
+  // The rail's icons (Phase 8, item 7 - N705): drawn for this page, from this fixed map only; unseen by screen
+  // readers - the words beside them are the buttons' names.
+  const ICON_PATHS={
+    training:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/>',
+    policies:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
+    history:'<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+    'two-step':'<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M10 12l1.5 1.5L14 11"/>',
+    security:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    overview:'<path d="M5 20V11M10 20V5M15 20v-7M20 20v-4"/>',
+    employees:'<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.2c2.9.4 5 2.8 5 5.8"/>',
+    modules:'<path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/>',
+    ticketing:'<path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/>',
+    settings:'<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
+    activity:'<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="5" cy="6" r="1"/><circle cx="5" cy="12" r="1"/><circle cx="5" cy="18" r="1"/>',
+  };
+  const icon=(key)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" '
+    +'stroke-linejoin="round" aria-hidden="true" focusable="false">'
+    +(Object.prototype.hasOwnProperty.call(ICON_PATHS, key) ? ICON_PATHS[key] : '<circle cx="12" cy="12" r="3"/>')+'</svg>';
 
   // The rail's pages (Phase 8, item 5b): drawn by the page that has them - the employee's dashboard, the
   // administrator's pages - as the same real buttons the page's own tab bar had; gone whenever no one is signed
@@ -1124,7 +1148,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bindShell, rail, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bindShell, rail, icon, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,

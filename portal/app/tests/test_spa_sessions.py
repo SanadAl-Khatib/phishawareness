@@ -33,7 +33,8 @@ def test_no_token_is_kept_in_the_browser():
         if name != "js/theme.js":
             assert "localStorage.setItem" not in (STATIC / name).read_text(encoding="utf-8"), name
     theme = (STATIC / "js" / "theme.js").read_text(encoding="utf-8")
-    assert re.findall(r"'(portal_[a-z_]+)'", theme) == ["portal_theme"]
+    # item 7: the rail's fold too
+    assert re.findall(r"'(portal_[a-z_]+)'", theme) == ["portal_theme", "portal_nav_collapsed"]
     assert "access_token" not in APP_JS and "'Bearer '+" not in APP_JS
     assert "opt.headers['Authorization']" not in APP_JS
     assert "empToken" not in APP_JS and "adminToken" not in APP_JS

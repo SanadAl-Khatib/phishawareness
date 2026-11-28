@@ -5,7 +5,8 @@
    removed. Nothing of an account is ever kept. */
 (() => {
   const THEME = 'portal_theme';
-  const SHAPES = { [THEME]: ['dark', 'light'] };
+  const NAV = 'portal_nav_collapsed';          // the rail's fold (item 7): '1' folded, '0' open
+  const SHAPES = { [THEME]: ['dark', 'light'], [NAV]: ['0', '1'] };
   // the browser's own bar takes the page's colour - the palettes' --bg (styles.css)
   const PAGE = { dark: '#080d12', light: '#f1f3f4' };
   const root = document.documentElement;
@@ -50,6 +51,31 @@
     if (system.addEventListener) system.addEventListener('change', follow);
     else if (system.addListener) system.addListener(follow);
   }
+  // The rail's fold (Phase 8, item 7 - N708): the person's choice, kept here - else folded on a screen 1080 px
+  // wide or narrower, following the width while nothing is chosen. data-fold on <html> before the first paint.
+  let narrow = null;
+  try { narrow = window.matchMedia('(max-width: 1080px)'); } catch (e) { narrow = null; }
+  let foldHere = null;
+  const foldChosen = () => foldHere || get(NAV);
+  const folded = () => { const kept = foldChosen(); return kept ? kept === '1' : !!(narrow && narrow.matches); };
+  const foldHeard = [];
+  function applyFold() {
+    const now = folded();
+    root.setAttribute('data-fold', now ? '1' : '0');
+    for (const fn of foldHeard) fn(now);
+  }
+  function chooseFold(on) {
+    const value = on ? '1' : '0';
+    foldHere = set(NAV, value) ? null : value;
+    applyFold();
+  }
+  applyFold();
+  if (narrow) {
+    const follow = () => { if (!foldChosen()) applyFold(); };
+    if (narrow.addEventListener) narrow.addEventListener('change', follow);
+    else if (narrow.addListener) narrow.addListener(follow);
+  }
   window.PortalPrefs = { theme: () => root.getAttribute('data-theme'), chosen, choose, get, set,
-                         onTheme: (fn) => { heard.push(fn); } };
+                         onTheme: (fn) => { heard.push(fn); },
+                         folded, chooseFold, onFold: (fn) => { foldHeard.push(fn); } };
 })();

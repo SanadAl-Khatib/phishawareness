@@ -162,21 +162,26 @@ export function employeePages(me = {}) {
 export const signedOut = (code = "signed_out", detail = "You are signed out. Sign in to continue.",
                           where = undefined) => ({ status: 401, body: { detail, code, ...(where ? { where } : {}) } });
 
-// The system's light / dark setting (jsdom has none): matchMedia's answer for "(prefers-color-scheme: light)".
-// `system.change(light)` - the person changes it while the page is open (Phase 8, item 4).
+// The browser's media settings (jsdom has none): matchMedia's answers for the system's light / dark setting
+// (Phase 8, item 4) and for a screen 1080 px wide or narrower (item 7). `system.change(light)`,
+// `screen.change(narrow)` - the person changes them while the page is open.
 export let system = null;
-function systemSetting(light) {
+export let screen = null;
+function setting(media, matches) {
   const heard = [];
-  const media = "(prefers-color-scheme: light)";
-  const setting = {
-    matches: light, media,
+  const it = {
+    matches, media,
     addEventListener(type, fn) { if (type === "change") heard.push(fn); },
     removeEventListener(type, fn) { const at = heard.indexOf(fn); if (at >= 0) heard.splice(at, 1); },
-    change(now) { setting.matches = now; for (const fn of [...heard]) fn({ matches: now, media }); },
+    change(now) { it.matches = now; for (const fn of [...heard]) fn({ matches: now, media }); },
   };
-  window.matchMedia = (query) => (query === media ? setting
+  return it;
+}
+function mediaSettings(light, narrow) {
+  system = setting("(prefers-color-scheme: light)", light);
+  screen = setting("(max-width: 1080px)", narrow);
+  window.matchMedia = (query) => (query === system.media ? system : query === screen.media ? screen
     : { matches: false, media: query, addEventListener() {}, removeEventListener() {} });
-  return setting;
 }
 
 // Load the page: its <head> first (the theme: the system's setting `prefersLight`, or the choice this browser
@@ -186,10 +191,10 @@ function systemSetting(light) {
 // localStorage (the theme chosen); a new load, a new tab or the next test starts without them.
 let added = [];
 export function loadPortal({ cookies = { portal_csrf: "csrf-emp", portal_admin_csrf: "csrf-adm" }, sameTab = false,
-                             prefersLight = false } = {}) {
+                             prefersLight = false, narrow = false } = {}) {
   unloadPortal({ sameTab });
   dialogs();
-  system = systemSetting(prefersLight);
+  mediaSettings(prefersLight, narrow);
   document.head.innerHTML = HEAD_TAGS;
   new Function(HEAD_JS)();
   document.body.innerHTML = BODY;
@@ -223,11 +228,14 @@ export function unloadPortal({ sameTab = false } = {}) {
   if (!sameTab) {
     sessionStorage.clear();
     localStorage.removeItem("portal_theme");
+    localStorage.removeItem("portal_nav_collapsed");
   }
   document.documentElement.removeAttribute("data-theme");
+  document.documentElement.removeAttribute("data-fold");
   delete window.PortalPrefs;
   delete window.matchMedia;
   system = null;
+  screen = null;
   document.cookie.split(";").forEach((c) => {
     const name = c.split("=")[0].trim();
     if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;

@@ -109,7 +109,8 @@ describe("where it runs, and what it keeps", () => {
 
   test("only js/theme.js touches localStorage, and only its own key - nothing of an account", () => {
     expect(SOURCE).not.toMatch(/localStorage\.(setItem|getItem)/);       // the page's other code: nothing
-    expect([...THEME_JS.matchAll(/'(portal_[a-z_]+)'/g)].map((m) => m[1])).toEqual(["portal_theme"]);
+    // the theme's key, and since item 7 the rail's fold (portal_nav_collapsed) - never anything of an account
+    expect([...THEME_JS.matchAll(/'(portal_[a-z_]+)'/g)].map((m) => m[1])).toEqual(["portal_theme", "portal_nav_collapsed"]);
     expect(THEME_JS).toContain("PAGE = { dark: '#080d12', light: '#f1f3f4' }");
     expect(PALETTES.dark["--bg"]).toBe("#080d12");
     expect(PALETTES.light["--bg"]).toBe("#f1f3f4");

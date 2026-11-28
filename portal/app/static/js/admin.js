@@ -94,7 +94,7 @@ const Adm = (() => {
     App.view().innerHTML = `
       <div id="admbody"><div class="card muted">Loading...</div></div>`;
     // the administrator's pages: in the rail (Phase 8, item 5b)
-    App.rail(TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Adm.tab" data-args='["${k}"]'>${l}</button>`).join(''));
+    App.rail(TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Adm.tab" data-args='["${k}"]'>${App.icon(k)}<span class="label">${l}</span></button>`).join(''));
     App.title((TABS.find(([k])=>k===tab)||[tab,'Overview'])[1]);
     return ({overview,employees,policies,modules,ticketing,settings,activity}[tab])();
   }
