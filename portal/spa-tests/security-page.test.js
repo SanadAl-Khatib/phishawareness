@@ -85,7 +85,7 @@ describe("the page", () => {
     expect(tabs.map((b) => b.textContent.trim()))
       .toEqual(["My training", "Policies", "History", "Two-step sign-in", "Security"]);
     expect(tabs[4].getAttribute("aria-current")).toBe("page");
-    expect(document.activeElement).toBe(tabs[4]);
+    expect(document.activeElement).toBe(document.querySelector("#view h1"));   // the new page's h1 (N706)
     expect(document.querySelector("#view h1").textContent).toBe("Security");
     expect(document.title).toBe("Security - Awareness & Remediation Portal");
   });
@@ -439,7 +439,7 @@ describe("an action on its way at the sign-out (FX13)", () => {
     await wait(200);
     expect(server.sent(PAGE)).toHaveLength(asked);            // the lists are not read again for it
     expect(region("say")).toBe("");
-    expect(document.activeElement).toBe(button("Security"));
+    expect(document.activeElement).toBe(document.getElementById("sec-title"));
     await press("Forget");                                        // and the new sign-in's own action still goes
     expect(server.sent(FORGET("d1"))).toHaveLength(1);
   });
@@ -543,7 +543,7 @@ describe("on a network this sign-in has not used (Gate 2 A2)", () => {
       await tap("Security");
       expect(region("say")).toBe("");
       expect(region("oops")).toBe("");
-      expect(document.activeElement).toBe(button("Security"));
+      expect(document.activeElement).toBe(document.getElementById("sec-title"));
       expect(server.sent(key)).toHaveLength(1);                 // the paused one never went again
       await press(label);                                         // not busy: it goes at once
       expect(server.sent(key)).toHaveLength(2);
@@ -789,7 +789,7 @@ describe("Forget asks first (Gate 2 C3)", () => {
     await wait(200);
     expect(server.sent(PAGE)).toHaveLength(asked);
     expect(region("say")).toBe("");
-    expect(document.activeElement).toBe(button("Security"));
+    expect(document.activeElement).toBe(document.getElementById("sec-title"));
     await tap("Forget");
     expect(dlg().open).toBe(true);
     expect(document.getElementById("forget-yes").textContent).toBe("Yes, forget it");

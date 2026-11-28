@@ -640,13 +640,9 @@ const App = (() => {
     }
     drawer(false);
   }
-  // After a page change: the focus on the marked page in the rail - on a phone (the drawer closed), on the page's
-  // heading instead (item 8)
-  function focusPage(){
-    if(onPhone()){ focusHeading(); return; }
-    const on=document.querySelector('#sideNav [aria-current="page"]');
-    if(on) on.focus();
-  }
+  // After a page change: the focus on the new page's h1 - its name - on a wide screen as on a phone, where the
+  // drawer has closed (N706; item 8); the rail marks the page shown (aria-current)
+  function focusPage(){ focusHeading(); }
 
   // The head of the two sign-in cards (Phase 8, item 9): the product's mark (N702) and name above the card's own
   // heading - its words escaped, whoever calls it (Omar's version put its argument into the page as it came).

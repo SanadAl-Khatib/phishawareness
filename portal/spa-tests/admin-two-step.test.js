@@ -81,7 +81,7 @@ describe("the administrator's pages", () => {
     expect(tabs.map((b) => b.getAttribute("aria-current"))).toEqual(["page", null, null, null, null, null, null]);
     expect(tabs.every((b) => b.type === "button")).toBe(true);
     await tap("Employees");
-    expect(document.activeElement).toBe(button("Employees", document.getElementById("sideNav")));
+    expect(document.activeElement).toBe(document.querySelector("#view h1"));   // the new page's h1 (N706)
     expect(button("Employees", document.getElementById("sideNav")).getAttribute("aria-current")).toBe("page");
   });
 

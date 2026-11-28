@@ -623,7 +623,7 @@ const Emp = (() => {
   const PAGE_IDS={'two-step':' id="ts-title" tabindex="-1"', security:' id="sec-title" tabindex="-1"'};
   function render(tab){
     drawn(tab);                          // the page chosen is the page drawn (R3-F1)
-    App.title(tab==='two-step' ? 'Two-step sign-in' : tab==='security' ? 'Security' : 'My training');
+    App.title(ownName(tab));             // each page its own title (N706)
     App.say('');   // old messages stay behind (re-review A7)
     stopTimer();   // leaving a lesson: its dwell timer must not keep beating
     ts=idleTs();
@@ -646,7 +646,7 @@ const Emp = (() => {
   }
   // A page of the dashboard - unless the two-step page holds it: then it
   // says why and stays. The button pressed went with the old page: the focus
-  // goes to the one now marked.
+  // goes to the new page's h1 (N706).
   async function tab(name){
     const why=held();
     if(why){ App.say(why,'alert'); return; }
@@ -654,7 +654,7 @@ const Emp = (() => {
     if(name==='history') await showHistory(); else if(cacheOld()) await dashboard(name); else render(name);
     // signed out meanwhile: the focus is the next page's (RF3); another page chosen meanwhile: that one's (R2-F6)
     if(!still() || !here()) return;
-    App.focusPage();                     // the marked page in the rail - on a phone, the page's heading (item 8)
+    App.focusPage();                     // the new page's h1 (N706)
   }
 
   // --- the employee's own two-step sign-in (6c step 4's API; 6c Gate 1 Q1) -----

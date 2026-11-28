@@ -223,8 +223,7 @@ def test_the_link_page_names_the_account_for_password_managers():
 
 @pytest.mark.parametrize("where,title", [
     ("landing", "title('');"), ("authScreen", "App.title(TITLES[tab]);"),
-    ("render", "App.title(tab==='two-step' ? 'Two-step sign-in' : "
-               "tab==='security' ? 'Security' : 'My training');"),
+    ("render", "App.title(ownName(tab));"),     # each page its own name (Phase 8, item 6b - N706)
 ])
 def test_every_screen_has_its_own_title(where, title):
     """RF24 (a11y L-4): the tab title never changed, so a screen reader user

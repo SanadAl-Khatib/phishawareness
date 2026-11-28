@@ -61,7 +61,7 @@ describe("the rail's pages", () => {
     expect(names()).toEqual(["Overview", "Employees", "Policies", "Modules"]);
   });
 
-  test("a page chosen in the rail is drawn and marked, and the focus is on its button", async () => {
+  test("a page chosen in the rail is drawn and marked, and the focus is on the new page's h1 (N706)", async () => {
     await employee();
     const history = pages().find((b) => b.textContent.trim() === "History");
     history.focus();
@@ -70,7 +70,7 @@ describe("the rail's pages", () => {
     expect($("empbody").textContent.trim()).toBe("No attempts yet.");
     const marked = $("sideNav").querySelector('[aria-current="page"]');
     expect(marked.textContent.trim()).toBe("History");
-    expect(document.activeElement).toBe(marked);
+    expect(document.activeElement).toBe($("view").querySelector("h1"));
   });
 
   test("signed out - Sign out, the start page, the sign-in form - the rail lists no page", async () => {

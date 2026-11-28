@@ -87,8 +87,8 @@ describe("the page", () => {
       .toEqual(["My training", "Policies", "History", "Two-step sign-in", "Security"]);       // Security: Phase 7a
     expect(tabs.map((b) => b.getAttribute("aria-current"))).toEqual([null, null, null, "page", null]);
     expect(tabs.every((b) => b.type === "button")).toBe(true);
-    // the button pressed went with the old page: the focus is on the one now marked
-    expect(document.activeElement).toBe(tabs[3]);
+    // the button pressed went with the old page: the focus is on the new page's h1 (N706)
+    expect(document.activeElement).toBe(document.querySelector("#view h1"));
   });
 
   test("says what two-step sign-in is and how many recovery codes are left", async () => {

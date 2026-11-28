@@ -98,15 +98,15 @@ const Adm = (() => {
     App.title((TABS.find(([k])=>k===tab)||[tab,'Overview'])[1]);
     return ({overview,employees,policies,modules,ticketing,settings,activity}[tab])();
   }
-  // A page chosen: the button pressed went with the old page - the focus
-  // goes to the one now marked, unless the page put it somewhere (a card
-  // that says it could not load focuses its heading).
+  // A page chosen: the button pressed went with the old page (the rail is
+  // drawn again) - the focus goes to the new page's h1 (N706), unless the
+  // page put it somewhere (a card that says it could not load focuses its heading).
   async function tab(k){
     const still=mine();
     await home(k);
     if(!still()) return;                 // signed out meanwhile: the focus is the next page's (RF3)
     const now=document.activeElement;
-    if(!now || now===document.body) App.focusPage();   // the marked page - on a phone, the page's heading (item 8)
+    if(!now || now===document.body) App.focusPage();   // the new page's h1 (N706)
   }
 
 

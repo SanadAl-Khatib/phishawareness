@@ -97,7 +97,9 @@ h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1.02rem}
 
 /* the shell (Phase 8, item 5a): a rail at the side - the product, its pages, the account at its foot - and the
    main part, a reading column of 1080 px at most. Below 760 px the rail sits above the page and wraps (the
-   drawer is item 8). Tab's first stop is the skip link, shown when it has the focus. */
+   drawer is item 8). The skip link comes first in the tab order and shows when it has the focus - but each
+   screen puts the focus on its own h1 when it is drawn (item 6), so on a first load Tab goes on into the
+   screen and Shift+Tab goes back through the rail (on a phone, the menu button) to the skip link. */
 .shell{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
 .rail{position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:22px;
   padding:20px 14px 16px;background:var(--bg2);border-right:1px solid var(--line)}
@@ -302,6 +304,9 @@ input[readonly]{background:transparent;border-style:dashed}
 [aria-disabled="true"]{opacity:.6;cursor:progress}
 button.linkish{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline}
 h1:focus,h2:focus{outline:2px solid var(--accent);outline-offset:4px}
+/* a heading the page focuses is as wide as its words, so the ring hugs them - not as wide as its card (N706) */
+h1,h2[tabindex]{width:fit-content;max-width:100%}
+h1.center{margin-left:auto;margin-right:auto}
 /* Phase 6c: two-step sign-in */
 /* the QR code: a size of its own (an svg with only a viewBox fills its
    box), dark on the light ground its own rect paints */
