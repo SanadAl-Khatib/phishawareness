@@ -76,6 +76,7 @@ export default function Dialog({ title, labelledBy, describedBy, onCancel, side 
   useEffect(() => {
     function onKey(e) {
       if (box.current.closest("[inert]")) return;       // "Still there?" is above this dialog: the keys are its own
+      if (e.defaultPrevented) return;                   // a key something else already answered is not this dialog's (RR9)
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();        // it is this dialog's answer - nothing behind it closes

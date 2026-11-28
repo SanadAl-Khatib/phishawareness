@@ -218,9 +218,12 @@ describe("two minutes before the idle end", () => {
     expect(server.sent(KEEP)).toHaveLength(1);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getByRole("dialog")).toBeInTheDocument();              // still open
-    const answered = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
-    answered.preventDefault();                                           // something else's Escape
-    await act(async () => { window.dispatchEvent(answered); });
+    // something else's Escape - already answered - sent where a key goes, the focused element: the drawer, a dialog
+    // listening on the document, leaves it (FR1, RR9 - changed on purpose: sent to window, which the dialog's
+    // listener never hears, this check could not fail)
+    const answered = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+    answered.preventDefault();
+    await act(async () => { document.activeElement.dispatchEvent(answered); });
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     // its own Escape closes it - a key goes where the focus is (P1: no longer heard on window alone)
     fireEvent.keyDown(document.activeElement, { key: "Escape" });
