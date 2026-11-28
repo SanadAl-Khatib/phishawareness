@@ -12,7 +12,7 @@ import App from "../App.jsx";
 import SecurityPanel from "./SecurityPanel.jsx";
 import { getSecurity, setSession, wasntMe } from "../api.js";
 import { localDateTime } from "../time.js";
-import { deferred, fakeServer, screenTold, signIn, signInSteps, typeCode } from "../test/server.js";
+import { accountBlock, deferred, fakeServer, screenTold, signIn, signInSteps, typeCode } from "../test/server.js";
 
 const PAGE = "GET /api/v1/security";
 const END = (id) => `POST /api/v1/security/sessions/${id}/end`;
@@ -547,7 +547,7 @@ describe("in the console", () => {
     render(<App />);
     return { server, user: userEvent.setup() };
   }
-  const account = () => within(screen.getByRole("banner")).getByRole("button", { name: "Account" });
+  const account = () => within(accountBlock()).getByRole("button", { name: "Account" });
 
   test("the Account view shows the Security panel after two-step sign-in", async () => {
     const { server, user } = consoleFor();
@@ -690,7 +690,7 @@ describe("in the console", () => {
       await user.click(within(screen.getByRole("dialog", { name: "Forget this device?" }))
         .getByRole("button", { name: "Yes, forget it" }));
       await waitFor(() => expect(server.sent(FORGET("d1"))).toHaveLength(1));
-      await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "Sign out" }));
+      await user.click(within(accountBlock()).getByRole("button", { name: "Sign out" }));
       const email = await screen.findByLabelText("Email");
       email.focus();
       held.resolve({ body: { status: "forgotten" } });

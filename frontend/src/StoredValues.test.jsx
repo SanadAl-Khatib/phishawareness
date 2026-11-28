@@ -5,7 +5,7 @@ import { describe, expect, onTestFinished, test, vi } from "vitest";
 import App from "./App.jsx";
 import { getSession, getSummary } from "./api.js";
 import DrawFailed from "./components/DrawFailed.jsx";
-import { fakeServer, signIn, signInSteps, typeCode } from "./test/server.js";
+import { accountBlock, fakeServer, signIn, signInSteps, typeCode } from "./test/server.js";
 
 // What the console reads from the browser's storage while it draws (the user's Gate 2 answer E2; the manager's
 // E2b - N900): the card's "Reload to go on" must be true, so no stored value may break a page on every reload. Each
@@ -84,8 +84,8 @@ describe("the stored profile (phish_session): another shape counts as none and i
     localStorage.setItem("phish_session", json(profile));
     fakeServer({ ...dashboard("t1"), "GET /api/v1/organisations": { body: [] } });
     render(<App />);
-    const header = await screen.findByRole("banner");
-    expect(within(header).getByText("ana@example.test")).toBeInTheDocument();
+    await screen.findByRole("banner");
+    expect(within(accountBlock()).getByText("ana@example.test")).toBeInTheDocument();
     expect(getSession()).toEqual(profile);
   });
 
@@ -118,8 +118,8 @@ describe("the stored profile (phish_session): another shape counts as none and i
     await user.type(screen.getByLabelText("Password"), "a long passphrase here");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await typeCode(user);
-    const header = await screen.findByRole("banner");
-    expect(within(header).getByText("ana@example.test")).toBeInTheDocument();
+    await screen.findByRole("banner");
+    expect(within(accountBlock()).getByText("ana@example.test")).toBeInTheDocument();
     expect(getSession()).toEqual(profile);                                 // its own profile: stored and read back
   });
 

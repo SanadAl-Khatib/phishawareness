@@ -3,7 +3,7 @@ import React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "../App.jsx";
-import { CODE, LOGIN, deferred, fakeServer, signIn } from "../test/server.js";
+import { CODE, LOGIN, accountBlock, deferred, fakeServer, signIn } from "../test/server.js";
 import { localTime } from "../time.js";
 
 // "Still there?" (Phase 6a-1, WCAG 2.2.1): while signed in the console asks
@@ -263,13 +263,13 @@ describe("two minutes before the idle end", () => {
     await wait(0);
     s.email = "bob@example.test";                          // someone else signs in at this browser
     await signInAs("bob@example.test");
-    expect(within(screen.getByRole("banner")).getByText("bob@example.test")).toBeInTheDocument();
+    expect(within(accountBlock()).getByText("bob@example.test")).toBeInTheDocument();
     held.resolve({ body: { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null,
                            signed_in_until: iso(T0 + 8 * 60 * MIN), idle_until: iso(T0 + 58 * MIN),
                            now: iso(Date.now()) } });       // Ana's late answer
     await wait(0);
     expect(screen.queryByRole("heading", { name: "Signed in to another account" })).toBeNull();
-    expect(within(screen.getByRole("banner")).getByText("bob@example.test")).toBeInTheDocument();
+    expect(within(accountBlock()).getByText("bob@example.test")).toBeInTheDocument();
   });
 
   test("an answer that left before 'Stay' cannot bring the question back", async () => {
@@ -546,10 +546,10 @@ describe("the account's details as the server has them now (review FX10)", () =>
     signIn({ email: "ana@example.test", role: "dept_viewer", department_scope: "Finance" });
     const { s } = session({ role: "dept_viewer", department: "Finance" });
     await open();
-    expect(within(screen.getByRole("banner")).getByText(/dept viewer - Finance/)).toBeInTheDocument();
+    expect(within(accountBlock()).getByText(/dept viewer - Finance/)).toBeInTheDocument();
     s.department = "HR";
     await wait(MIN);
-    expect(within(screen.getByRole("banner")).getByText(/dept viewer - HR/)).toBeInTheDocument();
+    expect(within(accountBlock()).getByText(/dept viewer - HR/)).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem("phish_session")).department_scope).toBe("HR");
     const stored = vi.spyOn(Storage.prototype, "setItem");
     await wait(2 * MIN);                                   // the same details again: nothing to change

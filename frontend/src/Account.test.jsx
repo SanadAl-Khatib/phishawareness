@@ -6,7 +6,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
-import { CODE, fakeServer, inMinutes, signIn, signInSteps } from "./test/server.js";
+import { CODE, accountBlock, fakeServer, inMinutes, signIn, signInSteps } from "./test/server.js";
 
 const TWO_STEP = "GET /api/v1/auth/two-step";
 const dashboard = (tid) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
@@ -21,7 +21,7 @@ function consoleFor(profile, routes = {}) {
   render(<App />);
   return { server, user: userEvent.setup() };
 }
-const account = () => within(screen.getByRole("banner")).getByRole("button", { name: "Account" });
+const account = () => within(accountBlock()).getByRole("button", { name: "Account" });
 
 describe("the Account view", () => {
   // the whole app: the Account view and its two-step panel read, then back to Overview - 0.7 s alone, up to 3.2 s beside three whole suites (FX120b)

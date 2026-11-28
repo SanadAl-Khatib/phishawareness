@@ -9,7 +9,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
-import { deferred, fakeServer, signIn, signInSteps, typeCode } from "./test/server.js";
+import { accountBlock, deferred, fakeServer, sections, signIn, signInSteps, typeCode } from "./test/server.js";
 
 const TWO_STEP = "GET /api/v1/auth/two-step";
 const RENEW = "POST /api/v1/auth/two-step/recovery-codes";
@@ -27,8 +27,8 @@ const SAVE_FIRST = "Save your new recovery codes first - they are shown only thi
 const WAIT = "Your two-step sign-in is being changed - wait for the answer.";
 const TITLE = "Save your new recovery codes";
 
-const account = () => within(screen.getByRole("banner")).getByRole("button", { name: "Account" });
-const tab = (name) => within(screen.getByRole("banner")).getByRole("button", { name });
+const account = () => within(accountBlock()).getByRole("button", { name: "Account" });
+const tab = (name) => within(sections()).getByRole("button", { name });
 
 // The console with the Account view open and "Make new recovery codes" sent.
 async function codesAskedFor() {
@@ -107,7 +107,7 @@ describe("while new recovery codes are on screen", () => {
       [LOGOUT]: { body: { status: "logged_out" } }, "GET /api/v1/setup/status": { body: { needed: false } },
       ...signInSteps(OPERATOR) });
     await screen.findByRole("heading", { name: TITLE });
-    await user.click(tab("Sign out"));
+    await user.click(within(accountBlock()).getByRole("button", { name: "Sign out" }));
     await user.type(await screen.findByLabelText("Email"), OPERATOR.email);
     expect(server.sent(LOGOUT)).toHaveLength(1);
     await user.type(screen.getByLabelText("Password"), "a long passphrase here");

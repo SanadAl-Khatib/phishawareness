@@ -65,6 +65,7 @@ a { color: var(--brand); }
   .topbar { flex-wrap: wrap; gap: 10px 14px; padding: 12px 16px; }
   .brandmark .subtitle { display: none; }
   .who .email { display: none; }
+  .account { flex-wrap: wrap; gap: 10px 14px; }
   .main { padding: 16px; }
   .tabs { margin-left: 0; order: 3; width: 100%; }
   .spacer { display: none; }
@@ -111,6 +112,8 @@ a { color: var(--brand); }
 .spacer { flex: 1; }
 .org-pick { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-faint); }
 .org-pick .select { min-width: 180px; }
+/* the group "Your account" (Phase 8, S1): its three parts sit as they did in the top bar */
+.account { display: flex; align-items: center; gap: 20px; }
 .who { text-align: right; line-height: 1.25; }
 .who .email { font-size: 13px; }
 .who .role { font-size: 11px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.06em; }

@@ -94,6 +94,11 @@ export function signIn(profile) {
   }));
 }
 
+// Where a signed-in console keeps the person's own things (email, role, Account, Sign out) and the views'
+// tabs - found by their names wherever the layout puts them (Phase 8, S1), never on the whole screen.
+export const accountBlock = () => screen.getByRole("group", { name: "Your account" });
+export const sections = () => screen.getByRole("navigation", { name: "Sections" });
+
 // The two steps of a sign-in that goes through (Phase 6b): the password is
 // answered "the code comes next" (nobody is signed in yet), each code with
 // the next of `profiles` (the last one repeats).

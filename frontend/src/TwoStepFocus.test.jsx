@@ -11,7 +11,7 @@ import { describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import Entrance from "./components/Entrance.jsx";
 import TwoStepPanel from "./components/TwoStepPanel.jsx";
-import { CODE, LOGIN, deferred, fakeServer, inMinutes, signIn, signInSteps } from "./test/server.js";
+import { CODE, LOGIN, accountBlock, deferred, fakeServer, inMinutes, signIn, signInSteps } from "./test/server.js";
 
 const STATE = "GET /api/v1/auth/two-step";
 const START = "POST /api/v1/auth/totp/start";
@@ -52,7 +52,7 @@ describe("the note after a sign-in with a recovery code", () => {
   const NEXT = { role: "operator", tenant_id: "t1", email: "next@example.test", department_scope: null };
   const dashboard = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
     (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));
-  const account = () => within(screen.getByRole("banner")).getByRole("button", { name: "Account" });
+  const account = () => within(accountBlock()).getByRole("button", { name: "Account" });
 
   async function signedInWithARecoveryCode(routes = {}) {
     fakeServer({ ...dashboard, [STATE]: left(2), "GET /api/v1/setup/status": { body: { needed: false } },

@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import App from "../App.jsx";
-import { authenticator, deferred, fakeServer, screenTold, signIn, signInSteps, typeCode } from "../test/server.js";
+import { accountBlock, authenticator, deferred, fakeServer, screenTold, signIn, signInSteps, typeCode } from "../test/server.js";
 import { localTime } from "../time.js";
 
 // The console's code-to-continue step (Phase 7a, N19): a request from a
@@ -206,7 +206,7 @@ test("a step-up paused for this network's code is not sent again: no wrong code 
     "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 7 } },
     [RENEW]: [PAUSE, (r) => (a.take(r.json().code) ? { body: { recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] } } : REFUSED)],
   }));
-  await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "Account" }));
+  await user.click(within(accountBlock()).getByRole("button", { name: "Account" }));
   await user.click(await screen.findByRole("button", { name: "Make new recovery codes" }));
   const form = screen.getByRole("form", { name: "Make new recovery codes" });
   const code = within(form).getByLabelText("Code from your authenticator app");
@@ -300,7 +300,7 @@ describe("the question's loose ends (FX16)", () => {
       render(<App />);
       const user = userEvent.setup();
       await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
-      await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "Sign out" }));
+      await user.click(within(accountBlock()).getByRole("button", { name: "Sign out" }));
       expect(await screen.findByText("Signing out...")).toBeInTheDocument();
       held.resolve(PAUSE);                           // heard while the console is not on show
       await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));

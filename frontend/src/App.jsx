@@ -447,7 +447,7 @@ function Console({ initialLink }) {
               <div className="subtitle">Risk scoring &amp; analytics</div>
             </div>
           </div>
-          <nav className="tabs">
+          <nav className="tabs" aria-label="Sections">
             {tid && (
               <>
                 {tabButton("overview", "Overview")}
@@ -490,23 +490,27 @@ function Console({ initialLink }) {
               {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute"}
             </button>
           )}
-          <div className="who">
-            <div className="email">{session.email}</div>
-            <div className="role">
-              {(session.role || "").replace("_", " ")}
-              {session.department_scope ? ` - ${session.department_scope}` : ""}
-            </div>
-            {until && (
-              <div className={`until${endsSoon ? " soon" : ""}`}>
-                Signed in until {localTime(until)}{endsSoon ? ` (${minutesShown} min left)` : ""}
+          {/* what is the person's own, under one name - tests and screen readers find it there wherever the
+              layout puts it (Phase 8, S1) */}
+          <div className="account" role="group" aria-label="Your account">
+            <div className="who">
+              <div className="email">{session.email}</div>
+              <div className="role">
+                {(session.role || "").replace("_", " ")}
+                {session.department_scope ? ` - ${session.department_scope}` : ""}
               </div>
-            )}
+              {until && (
+                <div className={`until${endsSoon ? " soon" : ""}`}>
+                  Signed in until {localTime(until)}{endsSoon ? ` (${minutesShown} min left)` : ""}
+                </div>
+              )}
+            </div>
+            <button className={`ghost-btn${view === "account" ? " active" : ""}`} ref={accountButton}
+                    aria-current={view === "account" ? "page" : undefined} onClick={() => setTab("account")}>
+              Account
+            </button>
+            <button className="ghost-btn" onClick={signOut}>Sign out</button>
           </div>
-          <button className={`ghost-btn${view === "account" ? " active" : ""}`} ref={accountButton}
-                  aria-current={view === "account" ? "page" : undefined} onClick={() => setTab("account")}>
-            Account
-          </button>
-          <button className="ghost-btn" onClick={signOut}>Sign out</button>
         </header>
 
         <main className="main">
