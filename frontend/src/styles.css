@@ -260,10 +260,31 @@ a { color: var(--brand); }
   padding: 8px 0; }
 .shell.nav-folded .account .icon { margin-right: 0; }
 
-/* until the phone drawer (S9): at 760 px or narrower the sidebar sits above the workspace */
+/* the phone drawer (S9): at 760 px or narrower the sidebar waits off-screen behind "Menu" - out of sight and out of
+   the Tab order until it opens; it is always the expanded rail; 44 px targets; the organisation picker takes its
+   own row and may shrink, so 320 px never scrolls sideways */
+.menu-btn { display: none; }
 @media (max-width: 760px) {
-  .shell { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { position: static; height: auto; }
+  .shell, .shell.nav-folded { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 50; width: min(288px, 86vw); height: 100vh;
+    transform: translateX(-102%); visibility: hidden; box-shadow: var(--shadow-lg); }
+  .sidebar.open { transform: none; visibility: visible; }
+  .scrim { position: fixed; inset: 0; z-index: 45; background: var(--scrim); }
+  .rail-toggle { display: none; }
+  .menu-btn { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; flex: none;
+    background: var(--ink-800); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--text); }
+  .menu-btn .icon { margin: 0; }
+  .page-head { flex: 1 1 0; }
+  .tab { min-height: 44px; }
+  .account .ghost-btn, .theme-switch { min-height: 44px; }
+  .shell.nav-folded .label, .shell.nav-folded .brand-copy, .shell.nav-folded .who, .shell.nav-folded .switch-label {
+    position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal; }
+  .shell.nav-folded .brandmark, .shell.nav-folded .account-user { justify-content: flex-start; }
+  .shell.nav-folded .tab { justify-content: flex-start; padding: 9px 10px; }
+  .shell.nav-folded .account .ghost-btn, .shell.nav-folded .theme-switch { justify-content: flex-start;
+    text-align: left; padding: 8px 12px; }
+  .org-pick { flex: 1 1 100%; }
+  .org-pick .select { flex: 1; min-width: 0; }
 }
 
 .main { padding: 24px 28px 56px; max-width: 1560px; width: 100%; margin: 0 auto; }

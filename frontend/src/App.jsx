@@ -52,6 +52,8 @@ const PAGES = {
 // 1080 px wide or narrower starts folded and the rail follows the width.
 const NAV_KEY = "phish_nav_collapsed";
 const NARROW = "(max-width: 1080px)";
+const PHONE = "(max-width: 760px)";        // the sidebar becomes a drawer behind "Menu" (S9)
+const TAB_STOPS = 'button:not([disabled]), a[href], select:not([disabled]), input:not([disabled]), [tabindex="0"]';
 function navChoice() {
   try {
     const value = localStorage.getItem(NAV_KEY);
@@ -60,8 +62,8 @@ function navChoice() {
   } catch { /* storage unavailable: nothing chosen */ }
   return null;
 }
-function narrowQuery() {
-  try { return window.matchMedia(NARROW); } catch { return null; }
+function mediaQuery(query) {
+  try { return window.matchMedia(query); } catch { return null; }
 }
 
 // The skip link: the focus goes to the page's content; the address is left as it is (N709) - a route there
@@ -157,13 +159,56 @@ function Console({ initialLink }) {
   const [confirming, setConfirming] = useState(null);
   // the rail: folded by the person's choice, else by the window's width (S8)
   const [navChosen, setNavChosen] = useState(navChoice);
-  const [narrow, setNarrow] = useState(() => !!narrowQuery()?.matches);
+  const [narrow, setNarrow] = useState(() => !!mediaQuery(NARROW)?.matches);
   useEffect(() => {
-    const query = narrowQuery();
+    const query = mediaQuery(NARROW);
     const follow = (e) => setNarrow(!!e.matches);
     query?.addEventListener?.("change", follow);
     return () => query?.removeEventListener?.("change", follow);
   }, []);
+  // the phone drawer (S9): open only on a phone's width - a wider window closes it
+  const [navOpen, setNavOpen] = useState(false);
+  const [phone, setPhone] = useState(() => !!mediaQuery(PHONE)?.matches);
+  useEffect(() => {
+    const query = mediaQuery(PHONE);
+    const follow = (e) => {
+      setPhone(!!e.matches);
+      if (!e.matches) setNavOpen(false);
+    };
+    query?.addEventListener?.("change", follow);
+    return () => query?.removeEventListener?.("change", follow);
+  }, []);
+  const drawerOpen = navOpen && phone;
+  const sidebar = useRef(null);
+  const menuButton = useRef(null);
+  const drawerWasOpen = useRef(false);
+  const movedOn = useRef(false);      // closed by a move to a view: the focus goes to its name, not to Menu
+  useEffect(() => {
+    if (drawerOpen) {
+      drawerWasOpen.current = true;
+      (sidebar.current?.querySelector('.tab[aria-current="page"]') || sidebar.current?.querySelector(".tab"))?.focus();
+    } else if (drawerWasOpen.current) {
+      drawerWasOpen.current = false;
+      if (!movedOn.current) menuButton.current?.focus();
+      movedOn.current = false;
+    }
+  }, [drawerOpen]);
+  // inside the open drawer: Escape closes it, Tab and Shift+Tab go round inside it
+  function drawerKeys(e) {
+    if (!drawerOpen) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setNavOpen(false);
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const stops = [...sidebar.current.querySelectorAll(TAB_STOPS)];
+    const [first, last] = [stops[0], stops[stops.length - 1]];
+    if (e.shiftKey ? document.activeElement === first : document.activeElement === last) {
+      e.preventDefault();
+      (e.shiftKey ? last : first)?.focus();
+    }
+  }
   const folded = navChosen ?? narrow;
   function toggleNav() {
     setNavChosen(!folded);
@@ -493,6 +538,10 @@ function Console({ initialLink }) {
   const go = (id) => unlessHeld(() => {
     setTab(id);
     focusNext.current = () => pageTitle.current;
+    if (drawerOpen) {
+      movedOn.current = true;
+      setNavOpen(false);
+    }
   });
   const tabButton = (id, label) => (
     <button className={`tab ${view === id ? "active" : ""}`} aria-current={view === id ? "page" : undefined}
@@ -507,9 +556,10 @@ function Console({ initialLink }) {
           is asked for: its "Stay" would wait for that code too, behind it. */}
       <div className={`shell${folded ? " nav-folded" : ""}`} inert={stillThere ? "" : undefined}>
         {/* first in the page: it moves the focus to the content and leaves the address alone (N709) */}
-        <a className="skip-link" href="#main-content" onClick={skipToContent}>Skip to content</a>
+        <a className="skip-link" href="#main-content" onClick={skipToContent} inert={drawerOpen ? "" : undefined}>
+          Skip to content</a>
         {/* the banner: the product, the navigation and the person's own things (axe: all content in landmarks) */}
-        <header className="sidebar">
+        <header className={`sidebar${drawerOpen ? " open" : ""}`} id="app-nav" ref={sidebar} onKeyDown={drawerKeys}>
           <div className="brandmark">
             <Mark />
             <div className="brand-copy">
@@ -549,7 +599,14 @@ function Console({ initialLink }) {
             </div>
             <button className={`ghost-btn${view === "account" ? " active" : ""}`} ref={accountButton}
                     aria-current={view === "account" ? "page" : undefined}
-                    onClick={() => { setTab("account"); focusNext.current = () => pageTitle.current; }}>
+                    onClick={() => {
+                      setTab("account");
+                      focusNext.current = () => pageTitle.current;
+                      if (drawerOpen) {
+                        movedOn.current = true;
+                        setNavOpen(false);
+                      }
+                    }}>
               <Icon name="account" /><span className="label">Account</span>
             </button>
             <ThemeSwitch />
@@ -560,8 +617,14 @@ function Console({ initialLink }) {
         </header>
 
         {/* the content, from the view's name on: the skip link and a returning focus land here */}
-        <main className="workspace" id="main-content" tabIndex={-1}>
+        {/* a click outside the open drawer closes it; Escape does the same from the keyboard */}
+        {drawerOpen && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
+        <main className="workspace" id="main-content" tabIndex={-1} inert={drawerOpen ? "" : undefined}>
         <div className="topbar">
+          <button type="button" className="menu-btn" aria-label="Menu" aria-expanded={drawerOpen}
+                  aria-controls="app-nav" ref={menuButton} onClick={() => setNavOpen(true)}>
+            <Icon name="menu" />
+          </button>
           <PageTitle text={titleOf(pageName)} />
           <div className="page-head">
             {/* the view's name: it takes the focus when the person moves to the view, never on the first draw */}

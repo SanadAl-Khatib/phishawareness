@@ -1,0 +1,155 @@
+// Phase 8, S9: at 760 px or narrower the sidebar is a drawer behind the top bar's "Menu" (aria-expanded,
+// aria-controls). Open, it takes the focus (the current section), the content behind it is inert and Tab stays in
+// it; Escape, a click outside it, a move to a view and a wider window close it, and the focus goes back to Menu -
+// or, after a move, to the view's name (N706). The drawer is always the expanded rail; 320 px never scrolls sideways
+// (the organisation picker's own row - the 29 px of GATE2_PHASE7B 12.3).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
+import React from "react";
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
+import App from "./App.jsx";
+import { accountBlock, fakeServer, sections, signIn } from "./test/server.js";
+
+const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
+const READS = {
+  ...Object.fromEntries(["summary", "departments", "campaigns", "trend", "employees"].map(
+    (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, NOT_HERE])),
+};
+// a phone's window: the drawer's query (and the rail's) match until the test widens it
+function phone() {
+  const state = { phone: true };
+  const heard = new Set();
+  vi.stubGlobal("matchMedia", (q) => ({
+    media: q,
+    get matches() { return /max-width: (760|1080)px/.test(q) && state.phone; },
+    addEventListener: (t, f) => heard.add(f), removeEventListener: (t, f) => heard.delete(f),
+  }));
+  const to = (next) => { state.phone = next; act(() => heard.forEach((f) => f({ matches: next }))); };
+  return { widen: () => to(false), narrow: () => to(true) };
+}
+async function console_() {
+  signIn({ role: "org_admin", tenant_id: "t1", email: "ana@example.test" });
+  fakeServer(READS);
+  render(<App />);
+  await screen.findByRole("banner");
+  return userEvent.setup();
+}
+const menu = () => screen.getByRole("button", { name: "Menu" });
+const drawer = () => screen.getByRole("banner");
+
+describe("the drawer", () => {
+  test("Menu: its name, collapsed, controlling the sidebar", async () => {
+    phone();
+    await console_();
+    expect(menu()).toHaveAttribute("aria-expanded", "false");
+    expect(menu()).toHaveAttribute("aria-controls", drawer().id);
+    expect(drawer().id).toBeTruthy();
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+  });
+
+  test("open: the focus goes to the current section and the content behind is inert", async () => {
+    phone();
+    const user = await console_();
+    await user.click(menu());
+    expect(menu()).toHaveAttribute("aria-expanded", "true");
+    expect(within(sections()).getByRole("button", { name: "Overview" })).toHaveFocus();
+    expect(screen.getByRole("main", { hidden: true })).toHaveAttribute("inert");
+    expect(drawer()).toHaveClass("open");
+  });
+
+  test("Tab and Shift+Tab stay in the drawer", async () => {
+    phone();
+    const user = await console_();
+    await user.click(menu());
+    within(accountBlock()).getByRole("button", { name: "Sign out" }).focus();
+    await user.tab();
+    expect(drawer()).toContainElement(document.activeElement);
+    await user.tab({ shift: true });
+    expect(within(accountBlock()).getByRole("button", { name: "Sign out" })).toHaveFocus();
+  });
+
+  test("Escape closes it: the focus goes back to Menu and the content is reachable again", async () => {
+    phone();
+    const user = await console_();
+    await user.click(menu());
+    await user.keyboard("{Escape}");
+    expect(menu()).toHaveAttribute("aria-expanded", "false");
+    expect(menu()).toHaveFocus();
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+    expect(drawer()).not.toHaveClass("open");
+  });
+
+  test("a move to a view closes it and the focus goes to the view's name", async () => {
+    phone();
+    const user = await console_();
+    await user.click(menu());
+    const bounced = vi.spyOn(menu(), "focus");     // never via Menu: a screen reader would say it first
+    await user.click(within(sections()).getByRole("button", { name: "People" }));
+    expect(menu()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("heading", { level: 1, name: "People" })).toHaveFocus();
+    expect(bounced).not.toHaveBeenCalled();
+  });
+
+  test("a click outside it closes it", async () => {
+    phone();
+    const user = await console_();
+    await user.click(menu());
+    await user.click(document.querySelector(".scrim"));
+    expect(menu()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("a window that grows past 760 px closes it", async () => {
+    const window_ = phone();
+    const user = await console_();
+    await user.click(menu());
+    window_.widen();
+    expect(menu()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+    window_.narrow();                                  // and it does not open again by itself
+    expect(menu()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("on a wide window Menu opens nothing that makes the content inert", async () => {
+    const user = await console_();                     // no matchMedia answer: a wide window
+    await user.click(menu());
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+  });
+});
+
+describe("its styles at 760 px or narrower (read from styles.css)", () => {
+  const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8");     // run from frontend/
+  const phoneBlock = () => {
+    const m = [...css.matchAll(/@media \(max-width: 760px\) \{([\s\S]*?)\n\}/g)].map((x) => x[1]).join("\n");
+    expect(m).not.toBe("");
+    return m;
+  };
+  const rulesIn = (block, selector) => [...block.matchAll(/(^|\n)\s*([^{}\n/][^{}]*)\{([^}]*)\}/g)]
+    .filter((m) => m[2].split(",").map((s) => s.trim()).includes(selector)).map((m) => m[3]).join("\n");
+
+  test("Menu shows only there", () => {
+    expect([...css.matchAll(/(^|\n)\.menu-btn\s*\{([^}]*)\}/g)].map((m) => m[2]).join("\n")).toMatch(/display:\s*none/);
+    expect(rulesIn(phoneBlock(), ".menu-btn")).toMatch(/display:\s*inline-grid/);
+  });
+
+  test("a closed drawer is out of sight and out of the Tab order; an open one is in sight", () => {
+    expect(rulesIn(phoneBlock(), ".sidebar")).toMatch(/visibility:\s*hidden/);
+    expect(rulesIn(phoneBlock(), ".sidebar.open")).toMatch(/visibility:\s*visible/);
+  });
+
+  test("the drawer is always the expanded rail: a folded choice's clipped words are shown again", () => {
+    expect(rulesIn(phoneBlock(), ".shell.nav-folded .label")).toMatch(/position:\s*static/);
+    expect(rulesIn(phoneBlock(), ".shell.nav-folded .label")).toMatch(/clip:\s*auto/);
+  });
+
+  test("44 px targets in the drawer", () => {
+    for (const sel of [".tab", ".menu-btn"]) expect(rulesIn(phoneBlock(), sel), sel).toMatch(/(min-)?height:\s*44px/);
+  });
+
+  test("320 px: the organisation picker takes its own row and may shrink (12.3's 29 px)", () => {
+    expect(rulesIn(phoneBlock(), ".org-pick .select")).toMatch(/min-width:\s*0/);
+    expect(rulesIn(phoneBlock(), ".org-pick")).toMatch(/flex:\s*1 1 100%/);
+  });
+});
