@@ -37,6 +37,16 @@ def _csp() -> str:
 
 _DOCS = ("/docs", "/redoc", "/openapi.json")
 
+# The page's own text files carry no version in their address: a browser that keeps them by its own guess can
+# pair a new index.html with old scripts. `no-cache` makes it ask first at every use - an unchanged file is a
+# short 304 by its ETag. Fonts and images are left to the browser (Phase 8, item 1 - by the file's kind, so a
+# new script is never missed).
+_REVALIDATE = (".html", ".js", ".css", ".webmanifest")
+
+
+def _revalidate(path: str) -> bool:
+    return path == "/" or path.endswith(_REVALIDATE)
+
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
@@ -47,6 +57,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         h.setdefault("Referrer-Policy", "no-referrer")
         h.setdefault("Permissions-Policy",
                      "geolocation=(), microphone=(), camera=()")
+        if _revalidate(request.url.path):
+            h.setdefault("Cache-Control", "no-cache")
         if not request.url.path.startswith(_DOCS):
             h.setdefault("Content-Security-Policy", _csp())
         if settings.is_production():

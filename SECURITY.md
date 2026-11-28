@@ -582,6 +582,9 @@ endpoints actively reject credential-shaped fields.
   on the JSON API; a locked, self+inline policy on the portal SPA with
   `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`). `Strict-Transport-
   Security` is emitted in production. API responses are `Cache-Control: no-store`.
+  The portal page's own files (`/` and every `.html`, `.js`, `.css` file) are
+  `Cache-Control: no-cache`: the browser asks again at each use (an unchanged
+  file is a short 304), so a new page never runs with old scripts (Phase 8).
 - **Interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are disabled in
   production** on both services.
 
