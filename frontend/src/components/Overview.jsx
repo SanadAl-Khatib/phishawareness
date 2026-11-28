@@ -44,7 +44,7 @@ function Heatmap({ depts }) {
             <div className="dept">{d.department}</div>
             <BandChip band={d.band} />
           </div>
-          <div className="meta">{d.employees} people</div>
+          <div className="meta">{d.employees} {d.employees === 1 ? "person" : "people"}</div>
           <div className="heat-foot">
             <div className="score">{d.mean_hrs}</div>
             <div className={`worst${d.worst_hrs >= 50 ? " hot" : ""}`}>Worst: {d.worst_hrs}</div>

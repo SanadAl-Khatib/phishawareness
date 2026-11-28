@@ -40,6 +40,15 @@ describe("a department's cell", () => {
   });
 });
 
+test("a department of one person says so (FB1 B1-7: it said \"1 people\")", async () => {
+  signIn({ role: "org_admin", tenant_id: "t1" });
+  fakeServer({ [`GET ${D}/summary`]: { body: SUMMARY }, [`GET ${D}/departments`]: { body: [{ ...DEPT, employees: 1 }] },
+               [`GET ${D}/campaigns`]: { body: [] }, [`GET ${D}/trend`]: { body: { points: [] } } });
+  render(<App />);
+  const cell = (await screen.findByText("Finance")).closest(".heat-cell");
+  expect(within(cell).getByText("1 person")).toBeInTheDocument();
+});
+
 describe("a campaign's funnel", () => {
   test("each step a count and a share of the people targeted", async () => {
     await overview();
