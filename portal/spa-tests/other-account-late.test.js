@@ -5,7 +5,7 @@
 // way were taken. ann's dashboard, late, made the tab hers again over bob's: her address in the header, her
 // dashboard drawn, the next request sent as her (X-Portal-As); a late failure of hers said "Your training could
 // not be loaded" over his. The administrators' pages the same.
-import { MIN, deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { MIN, deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -34,7 +34,7 @@ const $ = (id) => document.getElementById(id);
 const heading = () => $("view").querySelector("h2").textContent;
 async function continueAsThatAccount() {
   expect(heading()).toBe("Signed in to another account");
-  [...$("view").querySelectorAll("button")].find((b) => b.textContent === "Continue as that account").click();
+  buttonsIn($("view")).find((b) => b.textContent === "Continue as that account").click();
   await wait(200);
 }
 

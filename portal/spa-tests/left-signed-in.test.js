@@ -7,7 +7,7 @@
 // employee" tries the sign-out first - done: the sign-in form, as if nothing was left; not done: that session's pages,
 // as for any signed-in session (the line has told); (d) so does the next load of the page in this tab (a marker in
 // sessionStorage).
-import { deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait,
+import { deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait, buttonsIn
 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
@@ -52,7 +52,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const h2 = () => $("view").querySelector("h2").textContent;
-const button = (label) => [...$("view").querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 const line = () => $("left-in").textContent;
 const marker = () => sessionStorage.getItem(KEY);
 // every text the alert line takes from now on

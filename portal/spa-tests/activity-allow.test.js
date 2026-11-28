@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
-import { CSS, SOURCE, deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait } from "./harness.js";
+import { CSS, SOURCE, deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -55,7 +55,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-const button = (label, root = $("view")) => [...root.querySelectorAll("button")]
+const button = (label, root = $("view")) => buttonsIn(root)
   .find((b) => b.textContent.trim() === label);
 async function tap(label, root) {
   const b = button(label, root);

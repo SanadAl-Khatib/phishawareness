@@ -7,7 +7,7 @@
 // another page; a heartbeat answered late counted as a lost connection; End that went through read the Security lists
 // for a page not shown. Now each takes its page where it asks, and draws, marks, says (a failure) or starts later only
 // while that page is shown; what a change did is still said (the policy acknowledged, the lesson's result).
-import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -73,10 +73,10 @@ const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 // the dashboard page marked current - null when no dashboard is drawn (a lesson is)
 const current = () => {
-  const on = document.querySelector("#view .tabs [aria-current=page]");
+  const on = document.querySelector("#sideNav [aria-current=page]");
   return on ? on.textContent.trim() : null;
 };
-const button = (label, root = $("view")) => [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+const button = (label, root = $("view")) => buttonsIn(root).find((x) => x.textContent.trim() === label);
 async function tap(label, root) {
   const b = button(label, root);
   if (!b) throw new Error(`no button "${label}"`);

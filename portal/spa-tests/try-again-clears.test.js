@@ -2,7 +2,7 @@
 // Security page and on the two-step page takes back what was said of the failed read when pressed - a read that then
 // works leaves no stale "Could not load ..." in the page's alert box (it stayed there, red, over the lists that had
 // loaded); one that fails again says it again.
-import { employeePages, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const BUSY = { status: 503, body: { detail: "The server is busy - try again in a moment." } };
@@ -24,7 +24,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 async function press(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

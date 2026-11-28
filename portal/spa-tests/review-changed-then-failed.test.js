@@ -4,7 +4,7 @@
 // card"): what happened was never said, so a mark that went through read as one that failed. Now Mark reviewed ends
 // as Allow until and Remove do (FX48's way, listAgain): the card replaces the list - no stale list stays -, leads with
 // what happened, and its one alert says both, the focus on its heading. A re-read that works is as before.
-import { NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -49,7 +49,7 @@ async function markReviewed(answer, again) {
   page.App.enter("admin");
   await wait(200);
   for (const label of ["Activity", "Mark reviewed"]) {
-    const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+    const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
     b.focus();
     b.click();
     await wait(200);

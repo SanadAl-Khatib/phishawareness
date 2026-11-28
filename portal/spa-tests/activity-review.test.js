@@ -3,7 +3,7 @@
 // portal): on the Activity page, the entries that wait for review - and the
 // reviewed ones, with who, when and the note. Marking one reviewed takes an
 // optional note. Organisation administrators only (the Activity page's rule).
-import { deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait } from "./harness.js";
+import { deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-10-28T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -42,7 +42,7 @@ afterEach(() => {
   process.env.TZ = TZ;
 });
 
-const button = (text, root = document.getElementById("view")) => [...root.querySelectorAll("button")]
+const button = (text, root = document.getElementById("view")) => buttonsIn(root)
   .find((b) => b.textContent.trim() === text);
 async function tap(text, root) {
   const b = button(text, root);

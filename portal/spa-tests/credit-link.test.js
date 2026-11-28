@@ -3,7 +3,7 @@
 // hue alone (1.2:1) - without colour vision it did not read as a link, though the licence requires the link (N210).
 // Wherever the credit line shows: the Activity review, the Settings card, the employee's Security page.
 import { PALETTES, cascade, colour, ratio } from "./cascade.js";
-import { employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { employeePages, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -31,7 +31,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 async function tap(label) {
-  const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

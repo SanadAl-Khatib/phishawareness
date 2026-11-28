@@ -4,7 +4,7 @@
 // gave a second allowance (a second email; with All countries, a second code). Now the failure card leads with the
 // change, and its one alert says the change first, then the failed read. "Mark reviewed" does the same since FX110
 // (until then RF2's rule: its failure card alone said why); a list that fails with no change before it is as before.
-import { NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -46,7 +46,7 @@ afterEach(() => {
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

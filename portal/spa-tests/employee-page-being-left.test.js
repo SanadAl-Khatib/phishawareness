@@ -7,7 +7,7 @@
 // current again), nothing marked or drawn, nothing thrown. The same press of the employee's other changes: "I have read
 // and agree" no longer draws Policies over the page chosen; End is said without reading the lists for a page not
 // shown; a two-step change keeps its page - the page chosen meanwhile is given up, so its new codes are shown.
-import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -67,8 +67,8 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-const current = () => document.querySelector("#view .tabs [aria-current=page]")?.textContent.trim() ?? null;
-const buttons = (label) => [...$("view").querySelectorAll("button")].filter((x) => x.textContent.trim() === label);
+const current = () => document.querySelector("#sideNav [aria-current=page]")?.textContent.trim() ?? null;
+const buttons = (label) => buttonsIn($("view")).filter((x) => x.textContent.trim() === label);
 async function tap(label) {
   const b = buttons(label)[0];
   if (!b) throw new Error(`no button "${label}"`);

@@ -2,7 +2,7 @@
 // two lists - the countries listed so far and a search's matches - keep their list semantics. They are `ul.plain-list`
 // (no bullets), and WebKit drops the list role of an unbulleted list: VoiceOver gave no "list, 3 items". As the
 // page's other lists (sec-list, allowances, the recovery codes): role="list".
-import { CSS, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { CSS, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -40,7 +40,7 @@ test("the countries listed and a search's matches are lists to a screen reader (
   page.App.enter("admin");
   await wait(200);
   for (const label of ["Activity", "Allow until"]) {
-    const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+    const b = buttonsIn($("view")).find((x) => x.textContent.trim() === label);
     b.focus();
     b.click();
     await wait(200);

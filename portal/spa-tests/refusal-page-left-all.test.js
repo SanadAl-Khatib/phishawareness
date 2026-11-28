@@ -8,7 +8,7 @@
 // "Not forgotten: ", "Not reported: " (the Security page), "Not acknowledged: " (a policy), "Not submitted: " (a
 // lesson's answers). In the channel it had (a toast, or the alert line); on its own page as before; once; never
 // dropped. A success that lands on a page left says what it said before.
-import { NETWORK, deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
+import { NETWORK, deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn
 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
@@ -65,8 +65,8 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-const current = () => document.querySelector("#view .tabs [aria-current=page]").textContent.trim();
-const button = (label, root = $("view")) => [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+const current = () => document.querySelector("#sideNav [aria-current=page]").textContent.trim();
+const button = (label, root = $("view")) => buttonsIn(root).find((x) => x.textContent.trim() === label);
 async function tap(label, root) {
   const b = button(label, root);
   if (!b) throw new Error(`no button "${label}"`);

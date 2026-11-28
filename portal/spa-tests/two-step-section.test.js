@@ -52,7 +52,7 @@ const refused = (status, code, detail, more = {}) => ({ status, body: { detail, 
 const left = (n) => ({ body: { recovery_codes_left: n } });
 const h3 = () => document.querySelector("#empbody h3");          // the page's own heading
 const h4 = () => document.querySelector("#empbody h4");          // a form's, or the new codes'
-const button = (text) => [...document.querySelectorAll("#view button")].find((b) => b.textContent.trim() === text);
+const button = (text) => [...document.querySelectorAll("#view button, #sideNav button")].find((b) => b.textContent.trim() === text);
 const tap = async (text) => {
   const b = button(text);
   if (!b) throw new Error(`no button "${text}"`);
@@ -82,7 +82,7 @@ async function section(routes = {}) {
 describe("the page", () => {
   test("the dashboard's pages are buttons - the one shown is marked", async () => {
     await section();
-    const tabs = [...document.querySelectorAll("#view .tabs button")];
+    const tabs = [...document.querySelectorAll("#sideNav button")];
     expect(tabs.map((b) => b.textContent.trim()))
       .toEqual(["My training", "Policies", "History", "Two-step sign-in", "Security"]);       // Security: Phase 7a
     expect(tabs.map((b) => b.getAttribute("aria-current"))).toEqual([null, null, null, "page", null]);

@@ -4,7 +4,7 @@
 // setting, or a failure - the new sign-in's card says only its own. Two layers hold it: the administrator pages'
 // FX37 guard (App.only - an answer is dropped once the page's sign-in counter has moved) and the card's own
 // mine() check after it.
-import { deferred, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { deferred, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -42,7 +42,7 @@ const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 const lines = () => [...$("sic-body").querySelectorAll("p")].map(text);
 async function openSettings() {
-  const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === "Settings");
+  const b = buttonsIn($("view")).find((x) => x.textContent.trim() === "Settings");
   b.focus();
   b.click();
   await wait(200);

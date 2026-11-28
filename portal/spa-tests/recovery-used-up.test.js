@@ -67,7 +67,7 @@ async function codeStep(answer, { recovery = true } = {}) {
   await wait(200);
   await submit({ le: EMAIL, lp: "correct horse battery staple" });
   if (recovery) {
-    [...document.querySelectorAll("#view button")].find((b) => b.textContent === "Use a recovery code").click();
+    [...document.querySelectorAll("#view button, #sideNav button")].find((b) => b.textContent === "Use a recovery code").click();
     await wait(200);
     expect(document.getElementById("cs-hint")).not.toBeNull();       // the recovery code's field
   }

@@ -4,7 +4,7 @@
 // ..." for any 2xx. Now, as after a success, the dialog closes and the lists are read again (the focus on the list's
 // heading), and the page says ONCE, as an alert, that it cannot tell whether the allowance was given - the Allowed list
 // shows it. Nothing is sent again.
-import { NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { NETWORK, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -42,7 +42,7 @@ afterEach(() => {
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

@@ -5,7 +5,7 @@
 // Now an answer that is not an object with one of the three modes and a list of countries - or one that cannot be
 // drawn - is said as a failed read (FX41's alert): "Could not load the sign-in countries: The portal sent an answer
 // this page cannot read."
-import { loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -46,7 +46,7 @@ async function settingsPage(answer) {
   page.App.boot();
   page.App.enter("admin");
   await wait(200);
-  const b = [...$("view").querySelectorAll("button")].find((x) => x.textContent.trim() === "Settings");
+  const b = buttonsIn($("view")).find((x) => x.textContent.trim() === "Settings");
   b.focus();
   b.click();
   await wait(200);

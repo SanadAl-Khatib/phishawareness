@@ -4,7 +4,7 @@
 // it up again at "Enter your code - Signing in as ...", for whoever sat there. Now the late yes gives that sign-in up at
 // the server at once, quietly, as "Use another account" does (POST /api/portal/auth/login/cancel with that sign-in's
 // proof): nothing is drawn, and the next "I'm an employee" or a reload shows the sign-in form.
-import { deferred, employeePages, loadPortal, portalServer, signedOut, unloadPortal, wait } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, signedOut, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -32,7 +32,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const h2 = () => $("view").querySelector("h2").textContent;
-const button = (label) => [...$("view").querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 const pending = () => document.cookie.split("; ").some((c) => c.startsWith("portal_pending_csrf="));
 // the server's own cookies: the late yes sets the unfinished sign-in's pair, the cancel clears it
 const begins = () => { document.cookie = "portal_pending_csrf=proof-1; path=/"; return { body: STEP }; };

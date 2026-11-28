@@ -237,7 +237,7 @@ describe("a late answer does not move the focus on the next sign-in's page (RF3)
                       unfinished: [{ id: "s2", browser: null, network: null, started_at: AT }],
                       devices: [], sign_ins: [], events: [], wrong_passwords: [] };
   const syncButton = () => document.querySelector('#admbody [data-act="Adm.sync"]');
-  const button = (text) => [...document.querySelectorAll("#view button")].find((b) => b.textContent.includes(text));
+  const button = (text) => [...document.querySelectorAll("#view button, #sideNav button")].find((b) => b.textContent.includes(text));
   async function employee(routes) {
     server = portalServer({ ...employeePages(), [EMP_SESSION]: session(), [EMP_OUT]: { body: { status: "ok" } },
                             ...routes });
@@ -317,7 +317,7 @@ describe("a late answer does not move the focus on the next sign-in's page (RF3)
     await wait(0);
     expect(server.sent(HISTORY)).toHaveLength(1);
     await employeeOutAndIn();
-    const other = [...document.querySelectorAll("#view .tabs button")].find((b) => !b.hasAttribute("aria-current"));
+    const other = [...document.querySelectorAll("#sideNav button")].find((b) => !b.hasAttribute("aria-current"));
     await staysOn(other, () => held.resolve({ body: [] }));
   });
 

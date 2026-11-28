@@ -60,7 +60,7 @@ function submit(values = {}) {
   return wait(200);
 }
 const h2 = () => document.querySelector("#view h2");
-const button = (text) => [...document.querySelectorAll("#view button")].find((b) => b.textContent.trim() === text);
+const button = (text) => [...document.querySelectorAll("#view button, #sideNav button")].find((b) => b.textContent.trim() === text);
 const tap = (text) => { button(text).click(); return wait(200); };
 const field = (id) => document.getElementById(id);
 

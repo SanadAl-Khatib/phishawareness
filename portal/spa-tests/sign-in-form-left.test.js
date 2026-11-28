@@ -5,7 +5,7 @@
 // said there. Now leaving the sign-in form drops that sign-in's run, as the start page does (point 1): the password
 // step's late yes is not taken (it signs nobody in), a late refusal is not said - nothing of it is drawn over the page
 // the person went to. Pressing "Sign in" on the sign-in form itself leaves nothing: the late yes goes on (as before).
-import { deferred, loadPortal, portalServer, session, signedOut, unloadPortal, wait } from "./harness.js";
+import { deferred, loadPortal, portalServer, session, signedOut, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -33,7 +33,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const h2 = () => $("view").querySelector("h2").textContent;
-const button = (label) => [...$("view").querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 async function press(label) {
   const b = button(label);
   if (!b) throw new Error(`no button "${label}"`);

@@ -92,8 +92,9 @@ const Adm = (() => {
     if(!canConfigure()&&ORG_ADMIN_TABS.includes(tab)) tab='overview';
     App.say('');      // old messages stay behind (as the employee's - re-review A7)
     App.view().innerHTML = `
-      <div class="tabs" role="group" aria-label="Administrator pages">${TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Adm.tab" data-args='["${k}"]'>${l}</button>`).join('')}</div>
       <div id="admbody"><div class="card muted">Loading...</div></div>`;
+    // the administrator's pages: in the rail (Phase 8, item 5b)
+    App.rail(TABS.filter(([k])=>canConfigure()||!ORG_ADMIN_TABS.includes(k)).map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Adm.tab" data-args='["${k}"]'>${l}</button>`).join(''));
     App.title((TABS.find(([k])=>k===tab)||[tab,'Overview'])[1]);
     return ({overview,employees,policies,modules,ticketing,settings,activity}[tab])();
   }
@@ -105,7 +106,7 @@ const Adm = (() => {
     await home(k);
     if(!still()) return;                 // signed out meanwhile: the focus is the next page's (RF3)
     const now=document.activeElement;
-    const on=document.querySelector('#view .tabs [aria-current="page"]');
+    const on=document.querySelector('#sideNav [aria-current="page"]');
     if(on && (!now || now===document.body)) on.focus();
   }
 

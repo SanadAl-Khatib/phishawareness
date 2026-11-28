@@ -632,10 +632,9 @@ const Emp = (() => {
         <div class="stat grow"><div class="l">Current risk (PhishAwareness)</div><div class="n" style="font-size:1.2rem"><span class="badge ${App.bandClass(me.risk.band)}">${App.esc(me.risk.band)}</span> <span class="muted small">HRS ${App.esc(me.risk.hrs)}</span></div></div>
         <div class="stat grow"><div class="l">Outstanding</div><div class="n">${me.outstanding_count}</div></div>
       </div>
-      <div class="tabs" role="group" aria-label="Your pages">
-        ${PAGES.map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Emp.tab" data-args='["${k}"]'>${l}${k==='policies'&&me.unacked_policies?` <span class="pill">${me.unacked_policies}</span>`:''}</button>`).join('')}
-      </div>
       <div id="empbody"></div>`;
+    // the dashboard's pages: in the rail (Phase 8, item 5b)
+    App.rail(PAGES.map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Emp.tab" data-args='["${k}"]'>${l}${k==='policies'&&me.unacked_policies?` <span class="pill">${me.unacked_policies}</span>`:''}</button>`).join(''));
     if(tab==='training') renderTraining();
     else if(tab==='policies') renderPolicies();
     else if(tab==='two-step') renderTwoStep();
@@ -651,7 +650,7 @@ const Emp = (() => {
     if(name==='history') await showHistory(); else if(cacheOld()) await dashboard(name); else render(name);
     // signed out meanwhile: the focus is the next page's (RF3); another page chosen meanwhile: that one's (R2-F6)
     if(!still() || !here()) return;
-    const on=document.querySelector('#view .tabs [aria-current="page"]');
+    const on=document.querySelector('#sideNav [aria-current="page"]');
     if(on) on.focus();
   }
 

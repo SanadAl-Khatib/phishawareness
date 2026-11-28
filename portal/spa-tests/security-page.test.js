@@ -6,7 +6,7 @@
 // used they wait for the code like every request (the user's Gate 2 answer A2).
 // The server's words go in as text only.
 import {
-  NETWORK, deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait,
+  NETWORK, deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn
 } from "./harness.js";
 
 const T0 = Date.parse("2026-10-28T09:00:00Z");
@@ -51,7 +51,7 @@ afterEach(() => {
   process.env.TZ = TZ;
 });
 
-const button = (text, root = document.getElementById("view")) => [...root.querySelectorAll("button")]
+const button = (text, root = document.getElementById("view")) => buttonsIn(root)
   .find((b) => b.textContent.trim() === text);
 async function tap(text, root) {
   const b = button(text, root);
@@ -81,7 +81,7 @@ async function securityPage(routes = {}) {
 describe("the page", () => {
   test("is a page of the dashboard - the one shown is marked", async () => {
     await securityPage();
-    const tabs = [...document.querySelectorAll("#view .tabs button")];
+    const tabs = [...document.querySelectorAll("#sideNav button")];
     expect(tabs.map((b) => b.textContent.trim()))
       .toEqual(["My training", "Policies", "History", "Two-step sign-in", "Security"]);
     expect(tabs[4].getAttribute("aria-current")).toBe("page");

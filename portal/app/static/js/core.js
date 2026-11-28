@@ -575,6 +575,7 @@ const App = (() => {
     $('modeLabel').textContent = state.mode==='employee' ? 'Employee'
       : state.mode==='admin' ? 'Administrator' : '';
     const signedIn = (state.mode==='employee'&&state.empUser)||(state.mode==='admin'&&state.admin);
+    if(!signedIn) rail('');                // no one signed in: no account's pages in the rail (item 5b)
     $('logoutBtn').classList.toggle('hidden', !signedIn);
     $('who').textContent = state.mode==='employee'&&state.empUser ? state.empUser.email
       : state.mode==='admin'&&state.admin ? state.admin.email : '';
@@ -592,6 +593,15 @@ const App = (() => {
     const shown=(theme)=>sw.setAttribute('aria-checked', String(theme!=='light'));
     shown(prefs.theme()); prefs.onTheme(shown);
     sw.addEventListener('click', ()=>prefs.choose(prefs.theme()==='light' ? 'dark' : 'light'));
+  }
+
+  // The rail's pages (Phase 8, item 5b): drawn by the page that has them - the employee's dashboard, the
+  // administrator's pages - as the same real buttons the page's own tab bar had; gone whenever no one is signed
+  // in (setChrome). '' empties and hides the navigation.
+  function rail(buttons){
+    const nav=$('sideNav');
+    nav.innerHTML=buttons;
+    nav.hidden=!buttons;
   }
 
   // The tab now shows this account (a sign-in, or the server's answer at load).
@@ -1114,7 +1124,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bindShell, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bindShell, rail, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,

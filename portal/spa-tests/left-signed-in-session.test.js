@@ -9,7 +9,7 @@
 // (d) After the ladder's last try the line could outlive the session: one last try just past its idle end (30 minutes
 // after its last request - the portal's sessions.IDLE - a minute late).
 import { createHash } from "node:crypto";
-import { deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait,
+import { deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait, buttonsIn
 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
@@ -53,7 +53,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const h2 = () => $("view").querySelector("h2").textContent;
-const button = (label) => [...$("view").querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 const line = () => $("left-in").textContent;
 const marker = () => sessionStorage.getItem(KEY);
 const sha = (value) => createHash("sha256").update(value, "utf8").digest("hex");

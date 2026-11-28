@@ -7,7 +7,7 @@
 // the one chosen meanwhile. Now home() moves one counter, and every draw takes its answer only while the page that
 // asked is still the one shown - a page's own read from its start, an action's from when it was pressed: a late
 // answer draws, says and focuses nothing (an action's own toast stays: it says what was done).
-import { deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait } from "./harness.js";
+import { deferred, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -77,10 +77,10 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-const tabs = () => document.querySelector("#view .tabs");
+const tabs = () => document.getElementById("sideNav");
 const current = () => tabs().querySelector("[aria-current=page]").textContent;
 const heading = () => text($("admbody").querySelector("h2"));
-const button = (label, root = $("view")) => [...root.querySelectorAll("button")]
+const button = (label, root = $("view")) => buttonsIn(root)
   .find((x) => x.textContent.trim() === label);
 async function tap(label, root) {
   const b = button(label, root);

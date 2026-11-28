@@ -107,6 +107,15 @@ h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1.02rem}
 .brand-copy{display:flex;flex-direction:column;min-width:0}
 .brand .name{font-family:var(--display);font-size:15px;font-weight:600;line-height:1.2}
 .brand .mode{font-size:12px;line-height:1.35;color:var(--muted)}
+/* the account's pages (item 5b): a column of real buttons, the one shown marked */
+.side-nav{display:flex;flex-direction:column;gap:2px}
+.side-nav[hidden]{display:none}
+.side-nav .tab{width:100%;text-align:left;padding:9px 10px;border:0;border-radius:9px;background:transparent;
+  color:var(--muted);font-weight:500}
+.side-nav .tab:hover{background:var(--card2);color:var(--text)}
+.side-nav .tab.active{background:var(--accent-wash);color:var(--text);font-weight:600;
+  box-shadow:inset 3px 0 0 var(--accent)}
+.side-nav .tab .pill{float:right}
 .account{margin-top:auto;display:flex;flex-direction:column;gap:10px;padding:14px 4px 0;
   border-top:1px solid var(--line)}
 .account .who{margin:0;font-size:13px;line-height:1.4;color:var(--muted)}

@@ -40,7 +40,7 @@ test("an allowance given and one withdrawn, in words (FX78, O1)", async () => {
   page.App.boot();
   page.App.enter("admin");
   await wait(200);
-  const b = [...document.querySelectorAll("#view button")].find((x) => x.textContent.trim() === "Activity");
+  const b = [...document.querySelectorAll("#view button, #sideNav button")].find((x) => x.textContent.trim() === "Activity");
   b.focus();
   b.click();
   await wait(200);

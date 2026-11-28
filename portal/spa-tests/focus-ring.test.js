@@ -8,7 +8,7 @@
 // The cascade is the browser's: of the rules of styles.css that apply to the focused element (by keyboard, nothing
 // hovered), the most specific selector wins, then the later rule - computed here for the real page's own fields
 // (jsdom draws nothing).
-import { CSS, employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { CSS, employeePages, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 import { PALETTES, colour } from "./cascade.js";
 
 // The style sheet's rules in order - an @media block's are for other widths and left out.
@@ -122,7 +122,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

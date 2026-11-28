@@ -75,14 +75,14 @@ async function detail(admin, routes) {
 describe("the administrator's pages", () => {
   test("are buttons - the one shown is marked; an organisation administrator also has Activity", async () => {
     await signedIn();
-    const tabs = [...document.querySelectorAll("#view .tabs button")];
+    const tabs = [...document.querySelectorAll("#sideNav button")];
     expect(tabs.map((b) => b.textContent.trim())).toEqual(
       ["Overview", "Employees", "Policies", "Modules", "Ticketing", "Settings", "Activity"]);
     expect(tabs.map((b) => b.getAttribute("aria-current"))).toEqual(["page", null, null, null, null, null, null]);
     expect(tabs.every((b) => b.type === "button")).toBe(true);
     await tap("Employees");
-    expect(document.activeElement).toBe(button("Employees", document.querySelector("#view .tabs")));
-    expect(button("Employees", document.querySelector("#view .tabs")).getAttribute("aria-current")).toBe("page");
+    expect(document.activeElement).toBe(button("Employees", document.getElementById("sideNav")));
+    expect(button("Employees", document.getElementById("sideNav")).getAttribute("aria-current")).toBe("page");
   });
 
   test("an old message does not follow the administrator to the next page (as the employee's - re-review A7)", async () => {
@@ -98,7 +98,7 @@ describe("the administrator's pages", () => {
 
   test("an operator has no Activity page", async () => {
     await signedIn(OPERATOR);
-    const tabs = [...document.querySelectorAll("#view .tabs button")].map((b) => b.textContent.trim());
+    const tabs = [...document.querySelectorAll("#sideNav button")].map((b) => b.textContent.trim());
     expect(tabs).toEqual(["Overview", "Employees", "Policies", "Modules"]);
   });
 });

@@ -3,7 +3,7 @@
 // and its button stayed held. Now it waits 5 seconds at most, then the step goes: once, with the password typed at the
 // press (for that step the race R2-F1 closed is open again - a give-up answered after its yes removes its cookies).
 // An answer in time: the step goes at that answer, as before.
-import { deferred, employeePages, loadPortal, portalServer, signedOut, unloadPortal, wait } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, signedOut, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -29,7 +29,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const h2 = () => $("view").querySelector("h2").textContent;
-const button = (label) => [...$("view").querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 const yes = (proof) => { document.cookie = `portal_pending_csrf=${proof}; path=/`; return { body: STEP }; };
 function submit(values) {
   for (const [id, v] of Object.entries(values)) $(id).value = v;

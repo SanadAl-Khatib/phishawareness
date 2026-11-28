@@ -47,7 +47,7 @@ test.each([
   page.App.enter("admin");
   await wait(200);
   for (const label of ["Activity", "Allowed"]) {
-    const b = [...document.querySelectorAll("#view button")].find((x) => x.textContent.trim() === label);
+    const b = [...document.querySelectorAll("#view button, #sideNav button")].find((x) => x.textContent.trim() === label);
     b.focus();
     b.click();
     await wait(200);

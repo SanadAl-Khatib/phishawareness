@@ -50,7 +50,7 @@ async function securityPage(events) {
   page.App.boot();
   page.App.enter("employee");
   await wait(200);
-  const b = [...document.querySelectorAll("#view button")].find((x) => x.textContent.trim() === "Security");
+  const b = [...document.querySelectorAll("#view button, #sideNav button")].find((x) => x.textContent.trim() === "Security");
   b.focus();
   b.click();
   await wait(200);

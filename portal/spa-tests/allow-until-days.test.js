@@ -8,7 +8,7 @@
 //   next midnight in the viewer's time ("until 29 November 2026 at 00:00" read as another day).
 // The viewer's own time zone counts for nothing in either; none named, or one the browser does not know: UTC, as
 // the server (trusted_countries._zone).
-import { loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -46,7 +46,7 @@ afterEach(() => {
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();

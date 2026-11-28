@@ -7,7 +7,7 @@
 // it ends without beginning one (a refusal, no answer) - with the left one's own proof; never sent once one began (its
 // yes replaced the left one's cookies). A password step pressed while the tab's give-up is on its way goes once that
 // answer is in. The fake server keeps the cookies as the real one does (they are the browser's: document.cookie).
-import { NETWORK, deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait,
+import { NETWORK, deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait, buttonsIn
 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
@@ -40,7 +40,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const h2 = () => $("view").querySelector("h2").textContent;
-const button = (label) => [...$("view").querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 const pending = () => (document.cookie.match(/(?:^|; )portal_pending_csrf=([^;]*)/) || [])[1] || null;
 const dropPending = () => { document.cookie = "portal_pending_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/"; };
 // a password step's yes: its answer sets the unfinished sign-in's cookie pair (here the readable half)

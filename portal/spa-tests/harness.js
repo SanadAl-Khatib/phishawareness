@@ -248,3 +248,10 @@ export function click(el) {
 }
 export const button = (text, root = document) => [...root.querySelectorAll("button")]
   .find((b) => b.textContent.trim() === text);
+// A finder's buttons (Phase 8, item 5b): those of `root` - and when it is the page (#view), the rail's pages too,
+// after the page's own. The pages left the page for the rail's navigation; no page's name also names a button of
+// the page (rail-pages.test.js pins it), so a finder by name still finds one button.
+export function buttonsIn(root = document) {
+  const own = [...root.querySelectorAll("button")];
+  return root.id === "view" ? [...own, ...document.getElementById("sideNav").querySelectorAll("button")] : own;
+}

@@ -6,7 +6,7 @@
 // so a late answer is one for a sign-in the page has left: the administrator's yes is signed out at once, quietly,
 // as that administrator (Adm.unwanted - FX131's N842); the employee's password step signs nobody in, and its yes is
 // not taken (FX131's guard); a refusal is not said. Nothing is drawn over the start page.
-import { deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait,
+import { deferred, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait, buttonsIn
 } from "./harness.js";
 
 const T0 = Date.parse("2026-11-27T09:00:00Z");
@@ -41,7 +41,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const h2 = () => $("view").querySelector("h2").textContent;
-const button = (label) => [...$("view").querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 // the form's fields filled and sent - its answer may be held: not waited for
 function send(values) {
   for (const [id, value] of Object.entries(values)) $(id).value = value;

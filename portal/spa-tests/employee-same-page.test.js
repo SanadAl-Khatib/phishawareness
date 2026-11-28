@@ -9,7 +9,7 @@
 // pressed (its reads on their way), History pressed and drawn, the reads landed - Policies was drawn over History. Now
 // the choice is taken where it is made, and the dashboard's page is drawn only while it still holds: the later choice
 // wins.
-import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait } from "./harness.js";
+import { deferred, employeePages, loadPortal, portalServer, region, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-28T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -51,10 +51,10 @@ afterEach(() => {
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 const current = () => {
-  const on = document.querySelector("#view .tabs [aria-current=page]");
+  const on = document.querySelector("#sideNav [aria-current=page]");
   return on ? on.textContent.trim() : null;
 };
-const buttons = (label) => [...$("view").querySelectorAll("button")].filter((x) => x.textContent.trim() === label);
+const buttons = (label) => buttonsIn($("view")).filter((x) => x.textContent.trim() === label);
 async function tap(label) {
   const b = buttons(label)[0];
   if (!b) throw new Error(`no button "${label}"`);

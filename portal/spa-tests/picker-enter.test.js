@@ -3,7 +3,7 @@
 // default button - here "Allow": an administrator who typed "canad" and pressed Enter to pick Canada gave the
 // allowance at once with what was ticked so far (the employee emailed, the entry marked reviewed) - and Canada was
 // never allowed. Enter in the search sends nothing now; Allow - or Enter in another field of the form - sends.
-import { loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";
 
 const T0 = Date.parse("2026-11-19T09:00:00Z");
 const ADM_SESSION = "GET /api/portal/admin/auth/session";
@@ -36,7 +36,7 @@ afterEach(() => {
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 async function tap(label, root = $("view")) {
-  const b = [...root.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+  const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);
   b.focus();
   b.click();
