@@ -614,6 +614,7 @@ const App = (() => {
     $('menuBtn').setAttribute('aria-expanded', String(on));
     $('rail').toggleAttribute('inert', onPhone() && !on);
     $('main').toggleAttribute('inert', on);
+    $('skipLink').toggleAttribute('inert', on);     // its target is inert meanwhile: out of the way (item 8b)
     $('scrim').hidden=!on;
     if(on){
       const first=$('rail').querySelector('#sideNav [aria-current="page"]') || $('rail').querySelector('button');
