@@ -1,5 +1,5 @@
 """The portal's single-page app on server-side sessions (Phase 6a-2 step 7;
-M15's cookie half): static checks of app.js and index.html. The behaviour
+M15's cookie half): static checks of the page's scripts and index.html. The behaviour
 runs in jsdom in portal/spa-tests (`npm run test:portal` from frontend/ -
 the review round's harness, D54) and in the real browser check. No token is
 ever kept in the browser: the session cookie is
@@ -8,13 +8,12 @@ shows; a session that ended is shown with why; "Still there?" two minutes
 before the idle end.
 """
 import re
-from pathlib import Path
 
 import pytest
 
-STATIC = Path(__file__).resolve().parents[1] / "static"
-APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
-INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
+from app.tests.page_files import INDEX
+from app.tests.page_files import PAGE_JS as APP_JS
+
 ADMIN_JS = APP_JS[APP_JS.index("const Adm = (() => {"):]
 
 

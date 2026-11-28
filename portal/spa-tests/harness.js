@@ -1,6 +1,6 @@
 // The portal's single-page app under test (Phase 6a-2 review round, D54): the
-// REAL index.html body and app.js run in the test's jsdom; only the outermost
-// I/O is replaced - fetch (a table of answers, like the console's
+// REAL index.html body and the page's scripts run in the test's jsdom; only the
+// outermost I/O is replaced - fetch (a table of answers, like the console's
 // src/test/server.js) and the timers / clock (vi.useFakeTimers in the tests).
 // jsdom has no <dialog> behaviour, so showModal / close / Escape are modelled
 // here the way a browser runs them.
@@ -10,9 +10,14 @@ import process from "node:process";
 
 const STATIC = join(process.cwd(), "..", "portal", "app", "static");     // run from frontend/
 const read = (name) => readFileSync(join(STATIC, name), "utf-8");
-const BODY = read("index.html").match(/<body>([\s\S]*)<\/body>/)[1]
-  .replace(/<script[^>]*><\/script>/g, "");
-const APP_JS = read("app.js");
+const PAGE = read("index.html").match(/<body>([\s\S]*)<\/body>/)[1];
+const BODY = PAGE.replace(/<script[^>]*><\/script>/g, "");
+// The page's code: the scripts index.html's body loads, in its order - one global scope, as in the browser
+// (Phase 8, item 12: app.js was split into ordered plain files). SOURCE is that code, for the tests that
+// read it as text.
+export const SCRIPTS = [...PAGE.matchAll(/<script src="\/([^"]+)"><\/script>/g)].map((m) => m[1]);
+export const SOURCE = SCRIPTS.map(read).join("");
+const APP_JS = SOURCE;
 export const CSS = read("styles.css");
 
 export const MIN = 60_000;
@@ -150,8 +155,8 @@ export function employeePages(me = {}) {
 export const signedOut = (code = "signed_out", detail = "You are signed out. Sign in to continue.",
                           where = undefined) => ({ status: 401, body: { detail, code, ...(where ? { where } : {}) } });
 
-// Load the page: a fresh body, the cookies given, then app.js as the browser
-// runs it (its own consts, the listeners it adds - removed again by
+// Load the page: a fresh body, the cookies given, then its scripts as the browser
+// runs them (their own consts, the listeners they add - removed again by
 // unloadPortal, so one test's page never answers the next one's clicks).
 // `sameTab`: a reload in the same tab - the tab's sessionStorage stays (N654's marker); a new load, a new tab or the
 // next test starts without it.

@@ -30,6 +30,10 @@
   </div>
   <div id="view" class="wrap"></div>
   <div id="toast" class="toast off" role="status"></div>
-  <script src="/app.js"></script>
+  <!-- the page's code, in this order: each part uses the ones before it (one global scope) -->
+  <script src="/js/core.js"></script>
+  <script src="/js/employee.js"></script>
+  <script src="/js/admin.js"></script>
+  <script src="/js/start.js"></script>
 </body>
 </html>

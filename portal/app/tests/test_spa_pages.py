@@ -1,17 +1,14 @@
 """The portal SPA's Phase 5c pages (app/static): what pytest can pin down
 without a browser - the real-click checks are in the phase's browser run
 (Gate 1 Q2). Since the 6a-2 review round a minimal jsdom harness runs the
-real app.js too (portal/spa-tests, `npm run test:portal` from frontend/ -
-D54); the app.js split stays in Phase 8b."""
+real page too (portal/spa-tests, `npm run test:portal` from frontend/ -
+D54). The page's code is read as index.html loads it (page_files.py; Phase 8 split app.js)."""
 import re
-from pathlib import Path
 
 import pytest
 
-STATIC = Path(__file__).resolve().parents[1] / "static"
-APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
-INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
-STYLES = (STATIC / "styles.css").read_text(encoding="utf-8")
+from app.tests.page_files import INDEX, STYLES
+from app.tests.page_files import PAGE_JS as APP_JS
 
 
 def _function(name):

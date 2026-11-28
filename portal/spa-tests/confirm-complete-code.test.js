@@ -7,10 +7,8 @@
 // app shows now." - until the next send. The rule reads what the page sends (the trimmed value, as before).
 // The empty field: as before. For employees AND the portal's administrators. The sign-in's own code steps
 // are not this question: they stay as they were.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import process from "node:process";
-import { employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait } from "./harness.js";
+import { SOURCE, employeePages, loadPortal, portalServer, session, signedOut, unloadPortal, wait } from "./harness.js";
 
 const T0 = Date.parse("2026-11-27T09:00:00Z");
 const EMP_SESSION = "GET /api/portal/auth/session";
@@ -274,7 +272,6 @@ describe("only this question changes (N644)", () => {
 });
 
 describe("the rule's white space, in the source (N652)", () => {
-  const SOURCE = readFileSync(join(process.cwd(), "..", "portal", "app", "static", "app.js"), "utf-8");
   const lines = SOURCE.split("\n").filter((l) => l.includes("const completeCode="));
 
   test("one line holds the rule, and it is plain ASCII - no invisible character written as itself", () => {

@@ -1,0 +1,44 @@
+document.addEventListener('DOMContentLoaded', App.boot);
+
+
+// One delegated listener instead of inline onclick handlers, so the
+// Content-Security-Policy can forbid inline script (audit M15). Only the
+// portal's own App / Emp / Adm functions can be called this way.
+const ACTIONS = { App, Emp, Adm };
+document.getElementById('logoutBtn').addEventListener('click', () => App.logout());
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-act]');
+  // only elements this page built carry this load's random token, so
+  // injected markup cannot trigger an action (Phase 3b security review)
+  if (!el || el.dataset.n !== NONCE) return;
+  const [obj, fn] = el.dataset.act.split('.');
+  const target = ACTIONS[obj];
+  if (!target || typeof target[fn] !== 'function') return;
+  if (el.getAttribute('aria-disabled') === 'true') return;       // busy (Phase 5c)
+  const out = target[fn](...(el.dataset.args ? JSON.parse(el.dataset.args) : []));
+  if (out && typeof out.then === 'function' && el.tagName === 'BUTTON') {
+    el.setAttribute('aria-disabled', 'true');
+    out.finally(() => el.removeAttribute('aria-disabled'));
+  }
+});
+// Forms (the account screens) are sent here - Enter in a field submits, like
+// its button. Never a real form post; the same NONCE and busy rules as clicks;
+// the fields are checked before anything is sent (review RF12).
+document.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const form = ev.target;
+  if (form.dataset.n !== NONCE || !form.dataset.submit) return;
+  const [obj, fn] = form.dataset.submit.split('.');
+  const target = ACTIONS[obj];
+  if (!target || typeof target[fn] !== 'function') return;
+  const btn = form.querySelector('button[type="submit"]');
+  if (btn && btn.getAttribute('aria-disabled') === 'true') return;      // busy
+  if (!App.checkFields(form)) return;
+  const out = target[fn]();
+  if (out && typeof out.then === 'function' && btn) {
+    btn.setAttribute('aria-disabled', 'true');
+    out.finally(() => btn.removeAttribute('aria-disabled'));
+  }
+});
+// a link pasted into a tab that is already open changes only the fragment
+window.addEventListener('hashchange', () => { if (Emp.takeLink()) Emp.linkPage(); });
