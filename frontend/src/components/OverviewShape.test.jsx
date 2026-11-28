@@ -132,6 +132,7 @@ describe("an answer of another shape is a failed read, never the card (K2, N907)
     ["a point's mean an object", { points: [POINT(1, 40), { ...POINT(2, 42), mean_hrs: {} }] }],
     ["a point's count of High / Critical a text", { points: [POINT(1, 40), { ...POINT(2, 42), high_or_critical: "3" }] }],
     ["a point's date missing", { points: [POINT(1, 40), without(POINT(2, 42), "date")] }],
+    ["a point's people not counted", { points: [POINT(1, 40), without(POINT(2, 42), "n")] }],      // S13
   ])("%s: the trend's panel says it could not be read - the rest is drawn", async (_, body) => {
     overview({ trend: body });
     await drawn();

@@ -1,106 +1,236 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { getOrgTrend } from "../api.js";
-import { BAND_COLOR, bandOf } from "./shared.jsx";
+import { BandChip, bandOf } from "./shared.jsx";
 
-// Org-level HRS trend. The backend re-scores the tenant at several past dates
-// (decay makes older failures weigh less at each point), so this shows whether
-// the population is improving without any historical-snapshot table.
+// Org-level HRS trend. The backend re-scores the tenant at several past dates (decay makes older failures weigh
+// less at each point), so this shows whether the population is improving without any historical-snapshot table.
+// Phase 8, S13: where the mean stands now and how it moved, in numbers and in words; one chart - the mean as a line
+// on its own scale (left axis), the people at High or Critical as bars (right axis), in flat fills (G21) - told in
+// one sentence, every value being in the period table under it (so no pointer tooltip: N749); the range as pressed
+// buttons, drawn while a range is read too (N752).
+
+const RANGES = [8, 12, 26];
+const LATEST = 8;                                          // the period table's rows until "Show all"
+const WORDS = { worse: "Higher risk", better: "Lower risk", steady: "Holding steady" };
+
+// "Jan 5" in the reader's own language; a date that cannot be read is shown as it came
+function shortDate(iso) {
+  const day = new Date(`${iso}T00:00:00`);
+  return Number.isNaN(day.getTime()) ? iso : day.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+const people = (k) => `${k} ${k === 1 ? "person" : "people"}`;
+const signed = (v) => `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}`;      // a real minus sign
+
+// The line's own scale: the readings with room around them, in round steps (1, 2, 5, 10 ...), within 0-100 - an
+// organisation in the teens shows its movement instead of lying flat on the floor of 0-100. The left axis names it.
+function scaleOf(values) {
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const room = Math.max(1.2, (high - low) * 0.4);
+  const from = Math.max(0, low - room);
+  const to = Math.min(100, high + room);
+  const rough = (to - from) / 4;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].find((k) => rough <= k * power) * power;
+  const bottom = Math.floor(from / step) * step;
+  const top = Math.ceil(to / step) * step;
+  const ticks = [];
+  for (let k = 0; bottom + k * step <= top + step / 1000; k += 1) ticks.push(Math.round((bottom + k * step) * 100) / 100);
+  return { bottom, top, ticks };
+}
+
 export default function Trends({ tenantId, refreshKey }) {
-  const [weeks, setWeeks] = useState(8);
+  const [weeks, setWeeks] = useState(RANGES[0]);
   const [points, setPoints] = useState(null);
   const [err, setErr] = useState("");
+  const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     let live = true;
     setErr("");
     setPoints(null);
     getOrgTrend(tenantId, weeks)
-      .then((r) => live && setPoints(r.points || []))
-      .catch((e) => setErr(e.message));
+      .then((r) => live && setPoints(r.points))
+      .catch((e) => live && setErr(e.message));     // a range left behind says nothing over the one chosen (N751)
     return () => { live = false; };
   }, [tenantId, weeks, refreshKey]);
 
-  if (err) return <div className="center-msg">Couldn't load trend: {err}</div>;
-  if (!points) return <div className="center-msg"><span className="spinner" />Computing trend...</div>;
-  if (points.length < 2) return <div className="center-msg">Not enough history to plot a trend yet.</div>;
-
-  const W = 320, H = 150, padL = 8, padR = 8, padT = 10, padB = 22;
-  const iw = W - padL - padR, ih = H - padT - padB;
-  const n = points.length;
-  const means = points.map((p) => Math.max(0, Math.min(100, p.mean_hrs || 0)));
-  const counts = points.map((p) => p.high_or_critical || 0);
-  const maxCount = Math.max(1, ...counts);
-
-  const x = (i) => padL + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
-  const yHrs = (v) => padT + (1 - v / 100) * ih;
-  const yCount = (c) => padT + (1 - c / maxCount) * ih;
-
-  const line = means.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${yHrs(v).toFixed(1)}`).join(" ");
-  const area = `${line} L${x(n - 1).toFixed(1)},${padT + ih} L${x(0).toFixed(1)},${padT + ih} Z`;
-  const last = means[n - 1], first = means[0];
-  const col = BAND_COLOR[bandOf(last)];
-  const delta = Math.round((last - first) * 10) / 10;
-  const barW = Math.max(2, (iw / n) * 0.4);
-
-  const showEvery = Math.ceil(n / 6);
+  const choose = (w) => {
+    setWeeks(w);
+    setShowAll(false);                               // a new range starts again from its latest periods
+  };
+  const latest = points && points[points.length - 1];
 
   return (
-    <div className="panel fade-in">
-      <div className="panel-head">
-        <h2>Risk trend - organisation</h2>
-        <div className="filters">
-          {[8, 12, 26].map((w) => (
-            <button
-              key={w}
-              className={`btn-chip ${weeks === w ? "active" : ""}`}
-              onClick={() => setWeeks(w)}
-            >{w}w</button>
+    <div className="panel trend-board fade-in">
+      <div className="panel-head trend-head">
+        <div>
+          <h2>Risk trend - organisation</h2>
+          <p className="trend-sub">Mean Human Risk Score over time. Lower is better.</p>
+        </div>
+        <div className="trend-range" role="group" aria-label="Trend range">
+          {RANGES.map((w) => (
+            <button key={w} type="button" aria-pressed={weeks === w} onClick={() => choose(w)}>{w} weeks</button>
           ))}
         </div>
       </div>
-      <div className="panel-body">
-        <div className="trend-legend" style={{ marginBottom: 8 }}>
-          <span><span className="dot" style={{ background: col }} /> Mean HRS</span>
-          <span className="mono" style={{ color: col }}>
-            {last.toFixed(0)}{" "}
-            <span className="faint">({delta > 0 ? "▲ +" : delta < 0 ? "▼ " : "- "}{Math.abs(delta) || 0} over {n - 1} steps)</span>
-          </span>
-        </div>
-        <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img"
-             aria-label={`Organisation mean HRS trend, latest ${last.toFixed(0)}`}>
-          {/* band guides at 25/50/75 */}
-          {[25, 50, 75].map((g) => (
-            <line key={g} x1={padL} x2={W - padR} y1={yHrs(g)} y2={yHrs(g)} className="trend-guide" />
-          ))}
-          {/* High/Critical headcount bars (secondary axis) */}
-          {counts.map((c, i) => (
-            c > 0 && (
-              <rect key={i} x={x(i) - barW / 2} y={yCount(c)} width={barW}
-                    height={padT + ih - yCount(c)} rx="1"
-                    fill="var(--danger, #e5484d)" opacity="0.28" />
-            )
-          ))}
-          {/* mean-HRS line + fill */}
-          <path d={area} fill={col} opacity="0.12" />
-          <path d={line} fill="none" stroke={col} strokeWidth="1.8"
-                vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-          <circle cx={x(n - 1)} cy={yHrs(last)} r="2.4" fill={col}
-                  vectorEffect="non-scaling-stroke" />
-          {/* x labels */}
-          {points.map((p, i) => (
-            (i % showEvery === 0 || i === n - 1) && (
-              <text key={i} x={x(i)} y={H - 6} className="trend-xlabel"
-                    textAnchor={i === 0 ? "start" : i === n - 1 ? "end" : "middle"}>
-                {p.date.slice(5)}
-              </text>
-            )
-          ))}
-        </svg>
-        <div className="trend-note faint">
-          Bars = employees at <strong>High or Critical</strong> (peak {maxCount}). Line = decay-weighted mean HRS.
-          A downward line means the population is improving.
-        </div>
+      <div className="panel-body trend-body">
+        {err ? <div className="center-msg">Couldn't load trend: {err}</div>
+          : !points ? <div className="center-msg"><span className="spinner" />Computing trend...</div>
+          : points.length < 2 ? <div className="center-msg">Not enough history to plot a trend yet.</div>
+          // nobody scored: the backend's mean of 0 is no reading (N750)
+          : !latest.n ? <div className="center-msg">No one is scored here yet.</div>
+          : <Drawn points={points} showAll={showAll} onShowAll={() => setShowAll((all) => !all)} />}
       </div>
     </div>
+  );
+}
+
+function Drawn({ points, showAll, onShowAll }) {
+  const headId = useId();
+  const n = points.length;
+  const means = points.map((p) => Math.min(100, Math.max(0, p.mean_hrs)));
+  const counts = points.map((p) => Math.max(0, p.high_or_critical));
+  const now = means[n - 1];
+  const atRisk = counts[n - 1];
+  const change = Math.round((now - means[0]) * 10) / 10;
+  const direction = change > 0 ? "worse" : change < 0 ? "better" : "steady";
+  const since = shortDate(points[0].date);
+  const told = `Organisation mean HRS ${now.toFixed(1)} out of 100, `
+    + `${change ? `${change > 0 ? "up" : "down"} ${Math.abs(change).toFixed(1)} points` : "unchanged"} since ${since}, `
+    + `with ${people(atRisk)} at High or Critical. Every period's values are in the table below.`;
+
+  const scale = scaleOf(means);
+  const most = Math.max(1, ...counts);
+  const x = (i) => ((i + 0.5) / n) * 100;            // each period in the middle of its own column - its bar too
+  const y = (v) => 100 - ((v - scale.bottom) / (scale.top - scale.bottom)) * 100;
+  const line = means.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(2)},${y(v).toFixed(2)}`).join(" ");
+  const area = `${line} L${x(n - 1).toFixed(2)},100 L${x(0).toFixed(2)},100 Z`;
+  // the dates under the chart, counted back from the latest: all of up to eight, else about six; a phone hides
+  // every other one of those (.thin)
+  const every = n <= 8 ? 1 : Math.ceil(n / 6);
+  const rows = points.map((p, i) => ({ p, i })).slice(showAll ? 0 : -LATEST);
+
+  return (
+    <>
+      <div className="trend-summary">
+        <div className="trend-now">
+          <div className="trend-kicker">Mean HRS now</div>
+          <div className="trend-score-row">
+            <strong>{now.toFixed(1)}</strong>
+            <span className="trend-score-of" aria-hidden="true">/100</span>
+            <span className="sr-only"> out of 100</span>
+            <BandChip band={bandOf(now)} />
+          </div>
+          <div className="trend-context">{people(points[n - 1].n)} scored - {atRisk} at High or Critical</div>
+        </div>
+        <div className="trend-change">
+          <div className="trend-kicker">Since {since}</div>
+          <div className={`trend-change-value ${direction}`}>{change ? `${signed(change)} pts` : "No change"}</div>
+          <div className="trend-context">{WORDS[direction]}</div>
+        </div>
+      </div>
+
+      <div className="tr-chart">
+        <div className="tr-legend">
+          <span className="tr-key line"><i aria-hidden="true" />Mean HRS</span>
+          <span className="tr-key bars"><i aria-hidden="true" />People at High or Critical</span>
+        </div>
+        <div className="tr-frame">
+          <div className="tr-axis tr-axis-left" aria-hidden="true">
+            {scale.ticks.map((t) => <span key={t} style={{ bottom: `${100 - y(t)}%` }}>{t}</span>)}
+          </div>
+          <div className="tr-plot" role="img" aria-label={told}>
+            <svg className="tr-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+              <path className="tr-area" d={area} />
+              {scale.ticks.map((t) => <line key={t} className="tr-grid" x1="0" x2="100" y1={y(t)} y2={y(t)} />)}
+            </svg>
+            <div className="tr-bars" aria-hidden="true">
+              {counts.map((c, i) => (
+                <span className="tr-col" key={i}>
+                  <span className={`tr-bar${i === n - 1 ? " is-current" : ""}${c ? "" : " is-zero"}`}
+                        style={c ? { height: `${(c / most) * 100}%` } : undefined} />
+                </span>
+              ))}
+            </div>
+            <svg className="tr-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+              <path className="tr-line" d={line} />
+            </svg>
+            <div className="tr-dots" aria-hidden="true">
+              {means.map((v, i) => (
+                <span key={i} className={`tr-dot${i === n - 1 ? " is-current" : ""}`}
+                      style={{ left: `${x(i)}%`, top: `${y(v)}%` }} />
+              ))}
+            </div>
+          </div>
+          <div className="tr-axis tr-axis-right" aria-hidden="true">
+            {[...new Set([most, Math.round(most / 2), 0])].map((c) => (
+              <span key={c} style={{ bottom: `${(c / most) * 100}%` }}>{c}</span>
+            ))}
+          </div>
+        </div>
+        <div className="tr-xaxis" aria-hidden="true">
+          {points.map((p, i) => (n - 1 - i) % every === 0 && (
+            <span key={i} className={`tr-xlabel${(n - 1 - i) % (2 * every) ? " thin" : ""}`}
+                  style={{ left: `${x(i)}%` }}>{shortDate(p.date)}</span>
+          ))}
+        </div>
+        <p className="tr-note">
+          Bars count the people at <strong>High or Critical</strong> (right axis). The line is the decay-weighted
+          mean HRS (left axis): a falling line means the population is improving.
+        </p>
+      </div>
+
+      <div className="trend-detail-head">
+        <div>
+          <h3 className="section-label" id={headId}>Period detail</h3>
+          <p className="trend-detail-sub">
+            {rows.length === n ? `All ${n} weeks, oldest first` : `The latest ${rows.length} of ${n} weeks, oldest first`}
+          </p>
+        </div>
+        {n > LATEST && (
+          <button type="button" className="link-btn" onClick={onShowAll}>
+            {showAll ? `Show the latest ${LATEST} only` : `Show all ${n} weeks`}
+          </button>
+        )}
+      </div>
+      {/* a keyboard scrolls it on a phone: a named region that takes the focus (axe scrollable-region-focusable) */}
+      <div className="trend-table-wrap" role="region" aria-labelledby={headId} tabIndex={0}>
+        <table className="trend-table">
+          <caption className="sr-only">The mean HRS, its band and the people at High or Critical, period by period</caption>
+          <thead>
+            <tr>
+              <th scope="col">Period</th>
+              <th scope="col" className="num">Mean HRS</th>
+              <th scope="col">Band</th>
+              <th scope="col" className="num">High / Critical</th>
+              <th scope="col" className="num">Change</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ p, i }) => {
+              const step = i ? Math.round((means[i] - means[i - 1]) * 10) / 10 : null;
+              return (
+                <tr key={i} className={i === n - 1 ? "is-current" : undefined}>
+                  <th scope="row">
+                    {p.date}
+                    {i === n - 1 && <>{" "}<span className="trend-current-tag">latest</span></>}
+                  </th>
+                  <td className="num">{means[i].toFixed(1)}</td>
+                  <td><BandChip band={bandOf(means[i])} /></td>
+                  <td className="num">{counts[i]}</td>
+                  <td className={`num delta ${step > 0 ? "up" : step < 0 ? "down" : "flat"}`}>
+                    {step === null
+                      ? <><span aria-hidden="true">{"—"}</span><span className="sr-only">No earlier period</span></>
+                      : step === 0 ? "0.0"
+                      : <><span aria-hidden="true">{step > 0 ? "▲ " : "▼ "}</span>{signed(step)}</>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

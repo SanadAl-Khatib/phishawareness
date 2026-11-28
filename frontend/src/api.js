@@ -864,7 +864,7 @@ const campaignsShaped = (list) => Array.isArray(list) && list.every((c) => aReco
   && ["campaign_id", "name", "vector"].every((k) => aText(c[k]))
   && numbers(c, ["tier", "targets", "mean_depth", "opened", "clicked", "submitted", "reported"]));
 const trendShaped = (t) => aRecord(t) && Array.isArray(t.points)
-  && t.points.every((p) => aRecord(p) && aText(p.date) && numbers(p, ["mean_hrs", "high_or_critical"]));
+  && t.points.every((p) => aRecord(p) && aText(p.date) && numbers(p, ["mean_hrs", "high_or_critical", "n"]));
 const asShaped = (body, check) => {
   if (!check(body)) throw notProper(200);
   return body;
