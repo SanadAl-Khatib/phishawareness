@@ -126,7 +126,7 @@ export default function People({ tenantId, onSelect, refreshKey }) {
           </thead>
           <tbody>
             {shown.map((r) => (
-              <tr key={r.employee_id} onClick={() => onSelect(r.employee_id)}>
+              <tr key={r.employee_id} className="acts" onClick={() => onSelect(r.employee_id)}>
                 <td className="name">{r.full_name}</td>
                 <td className="dim">{r.department}</td>
                 <td className="role-cell">{r.seniority_level || "-"}</td>

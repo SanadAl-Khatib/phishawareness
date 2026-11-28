@@ -31,7 +31,7 @@ export default function EmployeeDrawer({ tenantId, employeeId, onClose }) {
   return (
     <>
       <div className="drawer-scrim" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-modal="true">
+      <div className="drawer" role="dialog" aria-modal="true">
         {err && <div className="drawer-body center-msg">Couldn't load: {err}</div>}
         {!emp && !err && <div className="drawer-body center-msg"><span className="spinner" />Loading...</div>}
         {emp && (
@@ -109,7 +109,7 @@ export default function EmployeeDrawer({ tenantId, employeeId, onClose }) {
             </div>
           </>
         )}
-      </aside>
+      </div>
     </>
   );
 }

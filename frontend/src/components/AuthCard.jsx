@@ -21,13 +21,14 @@ export default function AuthCard({ title, sub, children, heading: given, describ
     <div className="login-wrap">
       <main className="login-card panel fade-in">
         <div className="panel-body">
-          <div className="brandmark" style={{ marginBottom: 16 }}>
+          <div className="brandmark">
             <Mark />
             <div>
               <div className="title">{PRODUCT}</div>
               <div className="subtitle">Risk scoring &amp; analytics</div>
             </div>
           </div>
+          <div className="login-divider" aria-hidden="true" />
           <h1 className="login-title" ref={heading} tabIndex={-1} aria-describedby={describedBy}>{title}</h1>
           {sub && <div className="login-sub">{sub}</div>}
           {children}

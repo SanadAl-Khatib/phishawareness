@@ -152,8 +152,10 @@ test("at 320 px: the card's parts are the signed-out cards', which fit the width
   expect(within(box).getByRole("button", { name: "Reload" })).toHaveClass("primary-btn");
   const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8");      // run from frontend/
   const rule = (selector) => css.match(new RegExp(`\\n${selector.replace(/\./g, "\\.")}\\s*\\{([^}]*)\\}`))?.[1] || "";
-  expect(rule(".login-card")).toMatch(/width:\s*min\(440px,\s*100%\)/);
-  expect(rule(".login-wrap")).toMatch(/padding:\s*24px/);
+  // the card never wider than the window, and the page's side padding small (Phase 8, S10: his 430 px card and a
+  // 32 px / 20 px padding, where it was 440 px and 24 px all round)
+  expect(rule(".login-card")).toMatch(/width:\s*min\(\d+px,\s*100%\)/);
+  expect(rule(".login-wrap")).toMatch(/padding:\s*\d+px 20px;/);
   expect(rule(".login-sub")).toMatch(/overflow-wrap:\s*anywhere/);
   expect(rule(".primary-btn")).toMatch(/width:\s*100%/);
 });
