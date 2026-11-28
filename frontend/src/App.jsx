@@ -551,6 +551,9 @@ function Console({ initialLink }) {
     else go();
   }
   const stillThere = watch.warning && confirming === null;
+  // the page behind the open drawer - and behind the code question while it is up: it can open over the drawer, and
+  // a wider window then closes the drawer - the page stays out of reach until the question is answered (FR1, RR4)
+  const behindDrawer = drawerOpen || confirming !== null;
   const [pageName, pageLine] = PAGES[view] || PAGES.overview;
   const context = org?.name || session.department_scope || "";
   // a deliberate move to another view: the focus goes to its title, which says where the person now is (N706)
@@ -585,7 +588,7 @@ function Console({ initialLink }) {
           is asked for: its "Stay" would wait for that code too, behind it. */}
       <div className={`shell${folded ? " nav-folded" : ""}`} inert={stillThere ? "" : undefined}>
         {/* first in the page: it moves the focus to the content and leaves the address alone (N709) */}
-        <a className="skip-link" href="#main-content" onClick={skipToContent} inert={drawerOpen ? "" : undefined}>
+        <a className="skip-link" href="#main-content" onClick={skipToContent} inert={behindDrawer ? "" : undefined}>
           Skip to content</a>
         {/* the banner: the product, the navigation and the person's own things (axe: all content in landmarks) */}
         <header className={`sidebar${drawerOpen ? " open" : ""}`} id="app-nav" ref={sidebar} onKeyDown={drawerKeys}>
@@ -660,7 +663,7 @@ function Console({ initialLink }) {
         {/* the content, from the view's name on: the skip link and a returning focus land here */}
         {/* a click outside the open drawer closes it; Escape does the same from the keyboard */}
         {drawerOpen && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
-        <main className="workspace" id="main-content" tabIndex={-1} inert={drawerOpen ? "" : undefined}>
+        <main className="workspace" id="main-content" tabIndex={-1} inert={behindDrawer ? "" : undefined}>
         <div className="topbar">
           <button type="button" className="menu-btn" aria-label="Menu" aria-expanded={drawerOpen}
                   aria-controls="app-nav" ref={menuButton} onClick={() => setNavOpen(true)}>

@@ -4,7 +4,7 @@
 // RR2: a press on the view already open puts the focus on its name at once and leaves no focus move waiting for a
 // later, unrelated render.
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
@@ -54,5 +54,28 @@ describe("RR2: a press on the view already open", () => {
     const recompute = screen.getByRole("button", { name: /Recompute/ });
     await user.click(recompute);
     expect(recompute).toHaveFocus();
+  });
+});
+
+// RR4: the code question can open over the open drawer (a read paused while the menu is open). If the window then
+// widens, the drawer closes - and the page behind the question must stay out of reach until it is answered.
+describe("RR4: the code question over the open drawer", () => {
+  test("the window widens: the page behind the question stays inert", async () => {
+    const state = { phone: true };
+    const heard = new Set();
+    vi.stubGlobal("matchMedia", (q) => ({ media: q, get matches() { return /max-width: (760|1080)px/.test(q) && state.phone; },
+      addEventListener: (t, f) => heard.add(f), removeEventListener: (t, f) => heard.delete(f) }));
+    signIn(ANA);
+    fakeServer(READS);
+    render(<App />);
+    const user = userEvent.setup();
+    await screen.findByRole("banner");
+    await user.click(menu());
+    act(() => { window.dispatchEvent(new CustomEvent("phish-confirm-again", { detail: { id: 1, sentence: "" } })); });
+    await screen.findByRole("dialog");
+    state.phone = false;
+    act(() => heard.forEach((f) => f({ matches: false })));
+    expect(document.querySelector("main")).toHaveAttribute("inert");
+    expect(document.querySelector(".skip-link")).toHaveAttribute("inert");
   });
 });
