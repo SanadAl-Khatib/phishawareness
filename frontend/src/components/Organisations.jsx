@@ -109,7 +109,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
       </div>
       <div role="alert" className={err || error ? "banner banner-error" : undefined}>{err || error}</div>
 
-      <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
+      <div className="panel-body scroll-x" style={{ padding: 0 }}>
         {error ? (
           <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); onReload(); }}>Try again</button></div>
         ) : !orgs ? (

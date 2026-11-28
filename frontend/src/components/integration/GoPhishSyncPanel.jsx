@@ -142,7 +142,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
           </div>
         )}
         {camps && (
-          <div style={{ marginTop: 14, overflowX: "auto" }}>
+          <div className="scroll-x" style={{ marginTop: 14 }}>
             {camps.length === 0 ? <div className="faint">No GoPhish campaigns found.</div> : (
               <table className="table">
                 <thead>

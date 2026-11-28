@@ -170,7 +170,7 @@ export default function DirectoryPanel({ tenantId, role }) {
           </div>
         )}
         {preview && (
-          <div style={{ marginTop: 14, overflowX: "auto" }}>
+          <div className="scroll-x" style={{ marginTop: 14 }}>
             <div className="int-label">Preview (first {preview.length})</div>
             {preview.length === 0 ? <div className="faint">No users returned.</div> : (
               <table className="table">

@@ -103,7 +103,7 @@ export default function ManageCampaigns({ tenantId }) {
 
       {err && <div className="banner banner-error">{err}</div>}
 
-      <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
+      <div className="panel-body scroll-x" style={{ padding: 0 }}>
         {/* a first read that failed (O4: one of another shape too): a way to try again, as Users and Tokens have */}
         {!rows && err ? (
           <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); load(); }}>Try again</button></div>

@@ -117,7 +117,7 @@ export default function People({ tenantId, onSelect, refreshKey }) {
           </select>
         </div>
       </div>
-      <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
+      <div className="panel-body scroll-x" style={{ padding: 0 }}>
         <table className="table">
           <thead>
             <tr>

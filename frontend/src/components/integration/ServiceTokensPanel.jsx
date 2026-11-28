@@ -216,7 +216,7 @@ export default function ServiceTokensPanel({ tenantId }) {
         </div>
       )}
 
-      <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
+      <div className="panel-body scroll-x" style={{ padding: 0 }}>
         {!rows && err ? (
           <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); load(); }}>Try again</button></div>
         ) : !rows ? (
