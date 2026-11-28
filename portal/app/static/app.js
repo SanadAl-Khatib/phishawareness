@@ -1121,10 +1121,14 @@ const Emp = (() => {
   // mine(): taken before an await - false after it when that sign-in has ended
   // meanwhile: what comes next (the focus too) is not this page's (RF3)
   const mine=()=>{ const run=pageRun; return ()=>run===pageRun; };
-  // shownPage: the dashboard page shown - render() moves it on (Adm's FX132 way): onPage() taken where a change is
-  // pressed tells whether its page is still the one shown when the answer comes (F1 point 10b)
-  let shownPage=0;
+  // shownPage: the dashboard page chosen - moved on only when ANOTHER page is chosen (choose: a tab, a lesson, History,
+  // "Back to my training" - Adm's FX132 way); the same page pressed again, or drawn again by a change's own re-read,
+  // moves nothing (review R2-F5 - Adm's `again`). onPage() taken where a change is pressed tells whether its page is
+  // still the one chosen when the answer comes (F1 point 10b); choose() tells the same of the choice itself - what it
+  // reads is drawn only while no later page was chosen (R2-F6).
+  let shownPage=0, pageName=null;
   const onPage=()=>{ const page=shownPage; return ()=>page===shownPage; };
+  function choose(name){ if(name!==pageName){ pageName=name; shownPage+=1; } return onPage(); }
 
   // Phase 5c: sign-up is roster-only (an email, then a link by email - audit
   // H3), "Forgot password?" sends a link, and the account link page sets the
@@ -1671,6 +1675,7 @@ const Emp = (() => {
   let cacheOld=false;
 
   async function dashboard(tab='training'){
+    const here=choose(tab);              // its page is chosen now (R2-F6)
     try{
       const [me,assignments,policies]=await Promise.all([
         api('/api/portal/me'), api('/api/portal/assignments'), api('/api/portal/policies')]);
@@ -1678,6 +1683,7 @@ const Emp = (() => {
       cache={me,assignments,policies}; cacheOld=false;
     }catch(e){
       if(e.handled) return false;      // signed out (or another account): that screen says so
+      if(!here()) return false;        // another page chosen meanwhile: nothing drawn over it (R2-F6)
       // not a passing toast over the old screen: say it, and offer the way on
       // (re-review A3 - "Signed in." was announced over a failed load)
       App.title('Training not loaded');
@@ -1690,6 +1696,7 @@ const Emp = (() => {
       App.focusHeading(); App.say(e.message,'alert');
       return false;
     }
+    if(!here()) return false;            // another page chosen meanwhile: the later choice wins (R2-F6)
     render(tab); return true;
   }
 
@@ -1707,7 +1714,6 @@ const Emp = (() => {
   const PAGES=[['training','My training'],['policies','Policies'],['history','History'],
                ['two-step','Two-step sign-in'],['security','Security']];
   function render(tab){
-    shownPage+=1;                        // another page of the dashboard (F1 point 10b)
     App.title(tab==='two-step' ? 'Two-step sign-in' : tab==='security' ? 'Security' : 'My training');
     App.say('');   // old messages stay behind (re-review A7)
     stopTimer();   // leaving a lesson: its dwell timer must not keep beating
@@ -1736,9 +1742,10 @@ const Emp = (() => {
   async function tab(name){
     const why=held();
     if(why){ App.say(why,'alert'); return; }
-    const still=mine();
+    const still=mine(), here=choose(name);
     if(name==='history') await showHistory(); else if(cacheOld) await dashboard(name); else render(name);
-    if(!still()) return;                 // signed out meanwhile: the focus is the next page's (RF3)
+    // signed out meanwhile: the focus is the next page's (RF3); another page chosen meanwhile: that one's (R2-F6)
+    if(!still() || !here()) return;
     const on=document.querySelector('#view .tabs [aria-current="page"]');
     if(on) on.focus();
   }
@@ -2363,8 +2370,7 @@ const Emp = (() => {
   let lessonTitle='';                    // the lesson drawn - its result names it when the lesson was left
   async function openModule(aid){
     stopTimer();
-    shownPage+=1;
-    const here=onPage();
+    const here=choose('lesson:'+aid);
     let d;
     try{ d=await api('/api/portal/assignments/'+aid); }catch(e){ if(here()) App.fail(e); return; }
     if(!here()) return;                  // another page chosen meanwhile: nothing drawn or started (F1 point 2b)
@@ -2499,19 +2505,21 @@ const Emp = (() => {
     catch(e){ App.failNamed(e, here, NOT_ACKNOWLEDGED); }
   }
 
+  let histAsked=0;                       // History read again: only the newest read is drawn or said
   async function showHistory(){
+    const here=onPage(), asked=++histAsked;      // (chosen in tab)
     render('history');
-    const here=onPage(), body=document.getElementById('empbody');
+    const body=document.getElementById('empbody');
     body.innerHTML=`<div class="card muted">Loading...</div>`;
     try{
       const rows=await api('/api/portal/history');
-      if(!here()) return;                // another page chosen meanwhile: nothing drawn (F1 point 2b)
+      if(!here() || asked!==histAsked) return;    // another page chosen meanwhile: nothing drawn (F1 point 2b)
       body.innerHTML = rows.length? `<div class="card"><table><thead><tr><th>Module</th><th>Score</th><th>Result</th><th>When</th></tr></thead><tbody>
         ${rows.map(h=>`<tr><td>${App.esc(h.module)}</td><td>${Math.round(h.score*100)}%</td>
         <td>${h.passed?'<span class="badge Low">Pass</span>':'<span class="badge High">Fail</span>'}</td>
         <td class="small muted">${App.when(h.attempted_at)}</td></tr>`).join('')}
         </tbody></table></div>` : `<div class="card muted">No attempts yet.</div>`;
-    }catch(e){ if(here()) App.fail(e); }
+    }catch(e){ if(here() && asked===histAsked) App.fail(e); }
   }
 
   // "Try again" on the error card: the tab it was asked for, and the focus on
