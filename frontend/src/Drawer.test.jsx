@@ -197,6 +197,12 @@ describe("its styles at 760 px or narrower (read from styles.css)", () => {
   test("Menu shows only there", () => {
     expect([...css.matchAll(/(^|\n)\.menu-btn\s*\{([^}]*)\}/g)].map((m) => m[2]).join("\n")).toMatch(/display:\s*none/);
     expect(rulesIn(phoneBlock(), ".menu-btn")).toMatch(/display:\s*inline-grid/);
+    // ... and in that order (FR1, RR10): the phone's rule comes after every base rule that hides Menu - the same
+    // specificity, so the later wins; a base rule moved after it would hide Menu on every phone, unseen in jsdom
+    const shownAt = css.search(/\.menu-btn\s*\{\s*display:\s*inline-grid/);
+    const hiddenAt = [...css.matchAll(/(^|\n)\.menu-btn\s*\{[^}]*display:\s*none/g)].map((m) => m.index);
+    expect(hiddenAt.length).toBeGreaterThan(0);
+    for (const at of hiddenAt) expect(at).toBeLessThan(shownAt);
   });
 
   test("a closed drawer is out of sight and out of the Tab order; an open one is in sight", () => {
