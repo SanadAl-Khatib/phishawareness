@@ -136,7 +136,7 @@ export default function ManageRoster({ tenantId }) {
         ) : (
           <table className="table">
             <thead>
-              <tr><th>Name</th><th>Email</th><th>Department</th><th>Title</th><th>Seniority</th><th></th></tr>
+              <tr><th>Name</th><th>Email</th><th>Department</th><th>Title</th><th>Seniority</th><th><span className="sr-only">Actions</span></th></tr>
             </thead>
             <tbody>
               {rows.map((e) => (
@@ -148,7 +148,7 @@ export default function ManageRoster({ tenantId }) {
                   <td className="dim">{e.seniority_level || "-"}</td>
                   <td className="actions">
                     <button className="btn btn-xs" disabled={!!rowBusy} onClick={() => changeActive(e, e.active === false)}
-                            aria-label={e.active === false ? `Reactivate ${e.full_name}` : `Mark ${e.full_name} as departed`}>
+                            aria-label={`${e.active === false ? "Reactivate" : "Mark departed"}: ${e.full_name}`}>   {/* its words first (2.5.3) */}
                       {e.active === false ? "Reactivate" : "Mark departed"}
                     </button>
                     <button className="btn btn-xs btn-danger" disabled={!!rowBusy}

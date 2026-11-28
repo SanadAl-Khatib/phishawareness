@@ -836,6 +836,11 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 }
 
 /* --- Integration tab --- */
+/* the campaign control's fields (O1): as many columns as fit, one on a phone; a field may shrink below its longest
+   option (two fixed columns scrolled the page 89 px sideways at 320 px) */
+.gp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 4px 12px; }
+.gp-grid > * { min-width: 0; }
+.gp-grid .input { width: 100%; min-width: 0; }
 .int-wrap { display: flex; flex-direction: column; gap: 16px; }
 .int-intro { font-size: 13.5px; line-height: 1.55; margin: 0 0 12px; }
 .int-intro code, .int-snippet code, .int-url code { font-family: var(--mono); font-size: 12px; }

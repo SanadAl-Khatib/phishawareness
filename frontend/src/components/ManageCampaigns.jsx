@@ -116,7 +116,7 @@ export default function ManageCampaigns({ tenantId }) {
                 <th>Name</th><th>Tier</th><th>Vector</th><th>Status</th>
                 <th style={{ textAlign: "right" }}>Targets</th>
                 <th style={{ textAlign: "right" }}>Events</th>
-                <th>GoPhish</th><th></th>
+                <th>GoPhish</th><th><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -133,7 +133,7 @@ export default function ManageCampaigns({ tenantId }) {
                     )}
                   </td>
                   <td>
-                    <select className="inline" value={c.status} disabled={!!rowBusy}
+                    <select className="inline" value={c.status} disabled={!!rowBusy} aria-label={`Status of ${c.name}`}
                             onChange={(e) => setStatus(c.id, e.target.value)}>
                       {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
                     </select>

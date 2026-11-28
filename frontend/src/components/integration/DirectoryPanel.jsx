@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import {
   getEntraStatus, setEntraConfig, previewEntra, syncEntra, getLdapStatus, setLdapConfig, previewLdap, syncLdap,
 } from "../../api.js";
 import { useLatest } from "../../hooks.js";
 
 export default function DirectoryPanel({ tenantId, role }) {
+  const ids = useId();            // each label tied to its field (O1)
   const isAdmin = role === "org_admin" || role === "super_admin";
   const [source, setSource] = useState("entra");
   const [st, setSt] = useState(null);
@@ -130,13 +131,13 @@ export default function DirectoryPanel({ tenantId, role }) {
         )}
         {isAdmin && source === "entra" && (
           <div className="gp-config">
-            <label className="int-label">Directory (tenant) ID or domain</label>
-            <input className="input" value={tenant} onChange={(e) => setTenant(e.target.value)} placeholder="contoso.onmicrosoft.com" />
-            <label className="int-label">Application (client) ID</label>
-            <input className="input" value={clientId} onChange={(e) => setClientId(e.target.value)}
+            <label className="int-label" htmlFor={`${ids}-1`}>Directory (tenant) ID or domain</label>
+            <input id={`${ids}-1`} className="input" value={tenant} onChange={(e) => setTenant(e.target.value)} placeholder="contoso.onmicrosoft.com" />
+            <label className="int-label" htmlFor={`${ids}-2`}>Application (client) ID</label>
+            <input id={`${ids}-2`} className="input" value={clientId} onChange={(e) => setClientId(e.target.value)}
                    placeholder={ownSet("client_id_set") ? "---- (set - blank keeps)" : "app registration client id"} />
-            <label className="int-label">Client secret {ownSet("client_secret_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)}
+            <label className="int-label" htmlFor={`${ids}-3`}>Client secret {ownSet("client_secret_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
+            <input id={`${ids}-3`} className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)}
                    placeholder={ownSet("client_secret_set") ? "-------- (unchanged)" : "client secret value"} />
             <div style={{ marginTop: 8 }}>
               <button className="btn-primary btn-sm" onClick={save} disabled={!!busy}>{busy === "save" ? "..." : "Save & test"}</button>
@@ -149,17 +150,17 @@ export default function DirectoryPanel({ tenantId, role }) {
         )}
         {isAdmin && source === "ldap" && (
           <div className="gp-config">
-            <label className="int-label">LDAP server URI</label>
-            <input className="input" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="ldap://dc.corp.local:389  (or ldaps://...:636)" />
-            <label className="int-label">Bind DN (read-only service account)</label>
-            <input className="input" value={bindDn} onChange={(e) => setBindDn(e.target.value)} placeholder="svc-directory@corp.local  or  CN=svc,OU=...,DC=corp,DC=local" />
-            <label className="int-label">Bind password {ownSet("bind_password_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input className="input" type="password" value={bindPw} onChange={(e) => setBindPw(e.target.value)}
+            <label className="int-label" htmlFor={`${ids}-4`}>LDAP server URI</label>
+            <input id={`${ids}-4`} className="input" value={uri} onChange={(e) => setUri(e.target.value)} placeholder="ldap://dc.corp.local:389  (or ldaps://...:636)" />
+            <label className="int-label" htmlFor={`${ids}-5`}>Bind DN (read-only service account)</label>
+            <input id={`${ids}-5`} className="input" value={bindDn} onChange={(e) => setBindDn(e.target.value)} placeholder="svc-directory@corp.local  or  CN=svc,OU=...,DC=corp,DC=local" />
+            <label className="int-label" htmlFor={`${ids}-6`}>Bind password {ownSet("bind_password_set") && <span className="faint">(set - leave blank to keep)</span>}</label>
+            <input id={`${ids}-6`} className="input" type="password" value={bindPw} onChange={(e) => setBindPw(e.target.value)}
                    placeholder={ownSet("bind_password_set") ? "-------- (unchanged)" : "service account password"} />
-            <label className="int-label">Search base DN</label>
-            <input className="input" value={baseDn} onChange={(e) => setBaseDn(e.target.value)} placeholder="DC=corp,DC=local" />
-            <label className="int-label">User filter <span className="faint">(optional)</span></label>
-            <input className="input" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="(&(objectClass=user)(objectCategory=person))" />
+            <label className="int-label" htmlFor={`${ids}-7`}>Search base DN</label>
+            <input id={`${ids}-7`} className="input" value={baseDn} onChange={(e) => setBaseDn(e.target.value)} placeholder="DC=corp,DC=local" />
+            <label className="int-label" htmlFor={`${ids}-8`}>User filter <span className="faint">(optional)</span></label>
+            <input id={`${ids}-8`} className="input" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="(&(objectClass=user)(objectCategory=person))" />
             <div style={{ marginTop: 8 }}>
               <button className="btn-primary btn-sm" onClick={save} disabled={!!busy}>{busy === "save" ? "..." : "Save & test"}</button>
             </div>

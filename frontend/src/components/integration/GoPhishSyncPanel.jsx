@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import {
   getGoPhishStatus, setGoPhishConfig, listGoPhishCampaigns, syncGoPhish, gpComplete, gpDelete,
 } from "../../api.js";
@@ -6,6 +6,7 @@ import { useLatest } from "../../hooks.js";
 import { Icon } from "../icons.jsx";
 
 export default function GoPhishSyncPanel({ tenantId, role }) {
+  const ids = useId();            // each label tied to its field (O1)
   const isAdmin = role === "org_admin" || role === "super_admin";
   const [st, setSt] = useState(null);
   const [camps, setCamps] = useState(null);
@@ -119,13 +120,13 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
         )}
         {isAdmin && (
           <div className="gp-config">
-            <label className="int-label">GoPhish admin URL</label>
-            <input className="input" value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); setUrlEdited(true); }} placeholder="https://127.0.0.1:3333" />
-            <label className="int-label">API key {st && st.api_key_set && <span className="faint">(set - leave blank to keep)</span>}</label>
-            <input className="input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
+            <label className="int-label" htmlFor={`${ids}-1`}>GoPhish admin URL</label>
+            <input id={`${ids}-1`} className="input" value={baseUrl} onChange={(e) => { setBaseUrl(e.target.value); setUrlEdited(true); }} placeholder="https://127.0.0.1:3333" />
+            <label className="int-label" htmlFor={`${ids}-2`}>API key {st && st.api_key_set && <span className="faint">(set - leave blank to keep)</span>}</label>
+            <input id={`${ids}-2`} className="input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)}
                    placeholder={st && st.api_key_set ? "-------- (unchanged)" : "paste GoPhish API key"} />
-            <label className="int-label">TLS certificate verification</label>
-            <select className="input" value={verifyTls === null ? "" : String(verifyTls)}
+            <label className="int-label" htmlFor={`${ids}-3`}>TLS certificate verification</label>
+            <select id={`${ids}-3`} className="input" value={verifyTls === null ? "" : String(verifyTls)}
                     onChange={(e) => setVerifyTls(e.target.value === "" ? null : e.target.value === "true")}>
               <option value="">Use server default</option>
               <option value="true">Verify (recommended for production)</option>
@@ -146,7 +147,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
             {camps.length === 0 ? <div className="faint">No GoPhish campaigns found.</div> : (
               <table className="table">
                 <thead>
-                  <tr><th>#</th><th>Campaign</th><th>Status</th><th>Opened</th><th>Clicked</th><th>Submitted</th><th>Linked</th><th></th></tr>
+                  <tr><th>#</th><th>Campaign</th><th>Status</th><th>Opened</th><th>Clicked</th><th>Submitted</th><th>Linked</th><th><span className="sr-only">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   {camps.map((c) => (
@@ -155,15 +156,17 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
                       <td>{(c.stats && c.stats.opened) || 0}</td>
                       <td>{(c.stats && c.stats.clicked) || 0}</td>
                       <td>{(c.stats && c.stats.submitted) || 0}</td>
-                      <td>{c.linked ? <span className="chip">linked</span> : <span className="faint">not linked - sync first</span>}</td>
+                      <td>{c.linked ? <span className="chip">linked</span>
+                        : <span className="faint" id={`${ids}-why-${c.id}`}>not linked - sync first</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
                         {gpBase && <a className="btn-ghost btn-sm" href={`${gpBase}/campaigns/${c.id}`} target="_blank" rel="noreferrer">Open ↗</a>}
                         {/* only campaigns linked to this organisation can be completed or deleted from here */}
+                        {/* why they are disabled, in the row's own words - a tooltip alone is never heard (O1) */}
                         {isAdmin && <button className="btn-ghost btn-sm" disabled={!!busy || !c.linked}
-                                            title={c.linked ? undefined : "Sync first to link it"}
+                                            aria-describedby={c.linked ? undefined : `${ids}-why-${c.id}`}
                                             onClick={() => doComplete(c.id)}>Complete</button>}
                         {isAdmin && <button className="btn-ghost btn-sm" disabled={!!busy || !c.linked}
-                                            title={c.linked ? undefined : "Sync first to link it"}
+                                            aria-describedby={c.linked ? undefined : `${ids}-why-${c.id}`}
                                             onClick={() => doDelete(c.id)}>Delete</button>}
                       </td>
                     </tr>
