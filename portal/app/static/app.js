@@ -1122,21 +1122,51 @@ const Emp = (() => {
   async function doLogin(){
     prefill=$id('le').value.trim();
     App.say('Signing in...');            // announced while it runs (RF24)
-    const r=run;
-    let d;
-    try{
-      d=await App.api('/api/portal/auth/login',{method:'POST',body:{email:prefill,password:$id('lp').value}});
-    }catch(e){ if(r===run) App.say(e.message,'alert'); return; }
-    if(r!==run){ giveUp(); return; }
-    began(d, App.cookie(PENDING_CSRF));
+    const r=run, n=++logins, body={email:prefill, password:$id('lp').value};
+    loginsOut.add(n);
+    let d=null, e=null;
+    if(cancelsOut) await cancels;        // this tab's give-up on its way: its answer first (R2-F1)
+    if(r===run){
+      try{ d=await App.api('/api/portal/auth/login',{method:'POST', body}); }
+      catch(x){ e=x; }
+    }
+    loginsOut.delete(n);
+    const p=d ? App.cookie(PENDING_CSRF) : '';
+    if(d){
+      newestBegun=Math.max(newestBegun, n);
+      if(r!==run){ leftProofs.add(p); giveUps.push({n, proof:p}); }    // a sign-in the page left
+    }
+    settle();
+    if(r!==run) return;
+    if(e){ App.say(e.message,'alert'); return; }
+    began(d, p);
+  }
+  // The password steps of this tab (review R2-F1), numbered as they are pressed: `loginsOut` those on their way,
+  // `newestBegun` the newest whose yes came (its answer set the browser's unfinished-sign-in cookies - a sign-in
+  // taken or left). A left one's give-up is answered with those cookies removed BY NAME, whatever sign-in they are
+  // by then - it would end a newer sign-in the person did not leave: it is sent only while no newer step is on its
+  // way and none has begun a sign-in since. Held while a newer one is on its way, it is sent once that one ends
+  // without beginning a sign-in (a refusal, no answer) - and never once one began (its yes replaced the left one's
+  // cookies). `leftProofs`: the left ones' - such cookies are no sign-in this tab takes up (unfinished). A password
+  // step pressed while a give-up is on its way goes once that answer is in (cancels).
+  let logins=0, newestBegun=0, giveUps=[], cancelsOut=0, cancels=Promise.resolve();
+  const loginsOut=new Set(), leftProofs=new Set();
+  function settle(){
+    giveUps=giveUps.filter((g)=>{
+      if(newestBegun>g.n) return false;                          // a newer sign-in began: nothing to give up
+      for(const k of loginsOut) if(k>g.n) return true;           // a newer step on its way: wait for it
+      giveUp(g.proof); return false;
+    });
   }
   // The yes of a password step whose sign-in the page has left (the start page, "Forgot password?", "Create
-  // account", a link page): the unfinished sign-in it made is given up at the server at once, quietly, as "Use
-  // another account" does - with the proof that answer set (review R1-F1): a reload or the next "I'm an employee"
-  // does not take it up again. Not heard: it ends by itself (its expires_at).
-  function giveUp(){
-    App.api('/api/portal/auth/login/cancel',{method:'POST', quiet:true, asTab:false, csrf:App.cookie(PENDING_CSRF)})
-      .catch(()=>{});
+  // account", a link page): the unfinished sign-in it made is given up at the server, quietly, as "Use another
+  // account" does - with the proof that answer set (review R1-F1): a reload or the next "I'm an employee" does not
+  // take it up again. Not heard: it ends by itself (its expires_at).
+  function giveUp(proof){
+    cancelsOut+=1;
+    const out=App.api('/api/portal/auth/login/cancel',{method:'POST', quiet:true, asTab:false, csrf:proof})
+      .catch(()=>{}).finally(()=>{ cancelsOut-=1; });
+    cancels=Promise.all([cancels, out]);
   }
 
   // --- the second step of a sign-in (Phase 6c; decision "2FA") -----------------
@@ -1155,8 +1185,9 @@ const Emp = (() => {
     +'Delete the entry you just added in the app, scan the QR code shown now, and type the code the app then shows.';
   let step=null, proof=null, recovery=false, key=null, shown=null;
   // Is this browser in the middle of a sign-in? (Its CSRF cookie is readable
-  // and lives exactly as long as the sign-in may.)
-  const unfinished=()=>!!App.cookie(PENDING_CSRF);
+  // and lives exactly as long as the sign-in may.) Not one this tab left - its
+  // give-up may still wait (R2-F1): never taken up here.
+  const unfinished=()=>{ const c=App.cookie(PENDING_CSRF); return !!c && !leftProofs.has(c); };
   const second=(path, body=null)=>App.api(path,{method:'POST', body, quiet:true, asTab:false, csrf:proof||''});
   function signIn(){ if(unfinished()) resume(); else authScreen('login'); }
 
