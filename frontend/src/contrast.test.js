@@ -33,8 +33,9 @@ const ratio = (a, b) => {
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 };
-// color-mix(in srgb, <c> p%, <bg>) - a tint over the surface it sits on
-const mix = (c, p, bg) => "#" + rgb(c).map((v, i) => Math.round(v * p + rgb(bg)[i] * (1 - p))
+// a tint over the surface it sits on, as N710 writes it: per channel round(surface + (colour - surface) * share),
+// halves rounded up
+const mix = (c, p, bg) => "#" + rgb(c).map((v, i) => Math.round(rgb(bg)[i] + (v - rgb(bg)[i]) * p)
   .toString(16).padStart(2, "0")).join("");
 const rule = (selector) => {
   const m = css.match(new RegExp(`(^|\\n)${escape(selector)}\\s*\\{([^}]*)\\}`));
@@ -57,11 +58,9 @@ describe.each(PALETTES)("the %s palette: text (WCAG 1.4.3)", (palette) => {
   });
 
   test("error text on every surface and on its own tints", () => {
-    for (const bg of SURFACES) {
-      expect(ratio(t("critical-text"), t(bg)), `on ${bg}`).toBeGreaterThanOrEqual(4.5);
-      for (const p of [0.08, 0.1, 0.18]) {                      // danger button, banner, hover
-        expect(ratio(t("critical-text"), mix(t("critical"), p, t(bg))), `on ${p} over ${bg}`).toBeGreaterThanOrEqual(4.5);
-      }
+    for (const bg of SURFACES) expect(ratio(t("critical-text"), t(bg)), `on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    for (const tint of ["critical-chip", "error-fill", "danger-fill", "danger-fill-hover"]) {
+      expect(ratio(t("critical-text"), t(tint)), `on --${tint}`).toBeGreaterThanOrEqual(4.5);
     }
   });
 
@@ -69,15 +68,19 @@ describe.each(PALETTES)("the %s palette: text (WCAG 1.4.3)", (palette) => {
   test.each([".band-Low", ".band-Moderate", ".band-High", ".band-Critical", ".banner-error", ".banner-ok", ".btn-danger"])(
     "%s - its words on its own tint", (selector) => {
       const decls = rule(selector);
-      const words = t(varIn(decls, "color"));
-      const tint = decls.match(/background:\s*color-mix\(in srgb, var\(--([a-z-]+)\) (\d+)%, (transparent|var\(--([a-z0-9-]+)\))\)/);
-      expect(tint, `${selector}'s tint`).not.toBeNull();
-      const under = tint[4] ? [tint[4]] : ["ink-900", "ink-800", "ink-750"];   // on the page, a panel, a hover
-      for (const bg of under) {
-        expect(ratio(words, mix(t(tint[1]), Number(tint[2]) / 100, t(bg))), `${selector} over ${bg}`)
-          .toBeGreaterThanOrEqual(4.5);
-      }
+      expect(ratio(t(varIn(decls, "color")), t(varIn(decls, "background"))), selector).toBeGreaterThanOrEqual(4.5);
     });
+
+  // N710: a tint is a token of the palette, written as color-mix(in srgb) would compute it - per channel
+  // round(surface + (colour - surface) * share) - and its comment says which colour, share and surface
+  test("every tint is its colour over its surface, as the comment beside it says", () => {
+    const tints = [...blockOf(OPENING[palette]).matchAll(
+      /--([a-z0-9-]+):\s*(#[0-9a-fA-F]{6});\s*\/\* --([a-z0-9-]+) (\d+)% over --([a-z0-9-]+) \*\//g)];
+    expect(tints.length).toBeGreaterThanOrEqual(22);
+    for (const [, name, value, colour, share, surface] of tints) {
+      expect(value.toLowerCase(), `--${name}`).toBe(mix(t(colour), Number(share) / 100, t(surface)));
+    }
+  });
 
   test("a filled button's words: primary buttons, the ladder's reached rungs", () => {
     for (const sel of [".primary-btn", ".btn-primary"]) {
@@ -116,6 +119,10 @@ describe("every colour is a token of a palette", () => {
   test("no colour is written outside the palettes - no hex value, no rgb() / rgba()", () => {
     expect(rest().match(/:[^;{}]*#[0-9a-fA-F]{3,8}\b[^;{}]*/g)).toBeNull();
     expect(rest().match(/rgba?\([^)]*\)/g)).toBeNull();
+  });
+
+  test("no colour is mixed in the rules: every tint is a token (N710)", () => {
+    expect(css.match(/color-mix\([^;]*/g)).toBeNull();
   });
 
   test("no token falls back to a colour of its own (a token that does not exist)", () => {
