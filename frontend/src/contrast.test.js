@@ -147,6 +147,14 @@ describe("every colour is a token of a palette", () => {
     expect(css.replace(rule(".meter"), "").match(/gradient\(/g)).toBeNull();
   });
 
+  // FR1 (RA2, WCAG 1.4.3): a placeholder is some fields' only visible label, or their state ("(unchanged)") - drawn
+  // in the browsers' own greys it fails 4.5:1 in the light palette. It takes a text token tested on every surface.
+  test("placeholders are drawn in a tested text colour, at full strength", () => {
+    const decls = rule("::placeholder");
+    expect(varIn(decls, "color")).toBe("text-faint");
+    expect(decls).toMatch(/opacity:\s*1;/);
+  });
+
   test("no field replaces the focus ring with the dim brand colour", () => {
     expect(css).not.toMatch(/outline:[^;]*var\(--brand-dim\)/);
   });

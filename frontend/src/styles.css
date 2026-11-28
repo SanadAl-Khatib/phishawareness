@@ -470,6 +470,9 @@ html { scroll-padding-top: 88px; }
 /* a box that scrolls sideways (a wide table): positioned, so what is placed absolutely in it - .sr-only text - stays
    inside instead of widening the page (FB1, B1-2: "No earlier period" scrolled Trends 193 px at 320 px) */
 .scroll-x { position: relative; overflow-x: auto; }
+/* a placeholder in a text colour tested on every surface, at full strength - the browsers' own greys fail 4.5:1 in
+   the light palette, and some placeholders are a field's only visible label or its state (FR1, RA2, WCAG 1.4.3) */
+::placeholder { color: var(--text-faint); opacity: 1; }
 /* read by screen readers, not shown */
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
