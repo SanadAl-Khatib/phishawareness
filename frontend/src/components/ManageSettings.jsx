@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getSettings, updateSettings, recompute } from "../api.js";
 import { useLatest } from "../hooks.js";
+import { Icon } from "./icons.jsx";
 import SignInCountries from "./SignInCountries.jsx";
 
 const MODES = [
@@ -140,7 +141,7 @@ export default function ManageSettings({ tenantId, role }) {
                   {saving ? "Saving..." : "Save"}
                 </button>
                 <button className="btn" disabled={recomputing} onClick={doRecompute}>
-                  {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute now"}
+                  {recomputing ? <><span className="spinner" />Recomputing...</> : <><Icon name="recompute" />Recompute now</>}
                 </button>
               </div>
             </>

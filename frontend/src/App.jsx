@@ -22,6 +22,7 @@ import SecurityPanel from "./components/SecurityPanel.jsx";
 import StillThere from "./components/StillThere.jsx";
 import Trends from "./components/Trends.jsx";
 import ThemeSwitch from "./components/ThemeSwitch.jsx";
+import { Icon, Mark } from "./components/icons.jsx";
 import TwoStepPanel from "./components/TwoStepPanel.jsx";
 import { codesLeftText } from "./twoStep.js";
 
@@ -442,7 +443,7 @@ function Console({ initialLink }) {
       <div className="shell" inert={stillThere ? "" : undefined}>
         <header className="topbar">
           <div className="brandmark">
-            <div className="glyph">◇</div>
+            <Mark />
             <div>
               <div className="title">Phishing Risk Console</div>
               <div className="subtitle">Risk scoring &amp; analytics</div>
@@ -483,12 +484,12 @@ function Console({ initialLink }) {
           )}
           {tid && (
             <button className="ghost-btn" onClick={doExport} disabled={exporting} title="Export risk scores as CSV">
-              {exporting ? <><span className="spinner" />Exporting...</> : "⬇ Export"}
+              {exporting ? <><span className="spinner" />Exporting...</> : <><Icon name="export" />Export</>}
             </button>
           )}
           {tid && canRecompute && (
             <button className="ghost-btn" onClick={doRecompute} disabled={recomputing} title="Recompute scores from the latest events">
-              {recomputing ? <><span className="spinner" />Recomputing...</> : "↻ Recompute"}
+              {recomputing ? <><span className="spinner" />Recomputing...</> : <><Icon name="recompute" />Recompute</>}
             </button>
           )}
           {/* what is the person's own, under one name - tests and screen readers find it there wherever the

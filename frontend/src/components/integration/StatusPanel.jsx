@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   getIntegrationStatus,
 } from "../../api.js";
+import { Icon } from "../icons.jsx";
 import { timeAgo } from "./util.jsx";
 import { useLatest } from "../../hooks.js";
 
@@ -29,7 +30,7 @@ export default function StatusPanel({ tenantId }) {
         <h2>Connection status</h2>
         <div className="section-actions">
           <button className="btn btn-xs" onClick={load} disabled={busy}>
-            {busy ? "..." : "↻ Refresh"}
+            {busy ? "..." : <><Icon name="recompute" />Refresh</>}
           </button>
         </div>
       </div>

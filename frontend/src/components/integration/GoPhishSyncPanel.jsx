@@ -3,6 +3,7 @@ import {
   getGoPhishStatus, setGoPhishConfig, listGoPhishCampaigns, syncGoPhish, gpComplete, gpDelete,
 } from "../../api.js";
 import { useLatest } from "../../hooks.js";
+import { Icon } from "../icons.jsx";
 
 export default function GoPhishSyncPanel({ tenantId, role }) {
   const isAdmin = role === "org_admin" || role === "super_admin";
@@ -92,7 +93,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
         <div className="section-actions">
           <button className="btn btn-xs" onClick={test} disabled={!!busy}>{busy === "test" ? "..." : "Test"}</button>
           <button className="btn btn-xs" onClick={loadCampaigns} disabled={!!busy}>{busy === "camps" ? "..." : "Campaigns"}</button>
-          {isAdmin && <button className="btn btn-xs" onClick={doSync} disabled={!!busy}>{busy === "sync" ? "..." : "↻ Sync now"}</button>}
+          {isAdmin && <button className="btn btn-xs" onClick={doSync} disabled={!!busy}>{busy === "sync" ? "..." : <><Icon name="recompute" />Sync now</>}</button>}
         </div>
       </div>
       <div className="panel-body">

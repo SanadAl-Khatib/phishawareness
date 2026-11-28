@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import ThemeSwitch from "./ThemeSwitch.jsx";
+import { Mark } from "./icons.jsx";
 
 // The card every signed-out screen sits in: sign-in, forgot password,
 // first-run setup and the account link page. These screens change without a
@@ -19,7 +20,7 @@ export default function AuthCard({ title, sub, children, heading: given, describ
       <main className="login-card panel fade-in">
         <div className="panel-body">
           <div className="brandmark" style={{ marginBottom: 16 }}>
-            <div className="glyph" aria-hidden="true">◇</div>
+            <Mark />
             <div>
               <div className="title">Phishing Risk Console</div>
               <div className="subtitle">Risk scoring &amp; analytics</div>
