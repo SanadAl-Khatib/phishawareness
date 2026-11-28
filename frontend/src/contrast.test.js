@@ -1,15 +1,24 @@
-// Colour contrast of the console's shared tokens (review FX12, WCAG 1.4.3 text
-// >= 4.5:1, 1.4.11 focus ring >= 3:1) - computed from styles.css itself, so a
-// later token change that breaks it fails here.
+// Colour contrast of the console's tokens (review FX12; Phase 8, S3: both palettes) - WCAG 1.4.3 text >= 4.5:1,
+// 1.4.11 the focus ring and a field's edge >= 3:1 - computed from styles.css itself, palette by palette, so a later
+// token change that breaks one fails here.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, test } from "vitest";
 
 const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8");   // run from frontend/
-const token = (name) => {
-  const m = css.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`));
-  if (!m) throw new Error(`no --${name} token`);
+// A palette is the block of its own selector at a line start: `:root {` (dark, the default) and
+// `[data-theme="light"] {` (S5 sets the attribute). Anything indented (inside an @media) is not a palette.
+const OPENING = { dark: ":root", light: '[data-theme="light"]' };
+const escape = (s) => s.replace(/[.*[\]"=()]/g, "\\$&");
+const blockOf = (opening) => {
+  const m = css.match(new RegExp(`(^|\\n)${escape(opening)}\\s*\\{([^}]*)\\}`));
+  if (!m) throw new Error(`no palette block ${opening}`);
+  return m[2];
+};
+const token = (palette, name) => {
+  const m = blockOf(OPENING[palette]).match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})\\b`));
+  if (!m) throw new Error(`no --${name} in the ${palette} palette`);
   return m[1];
 };
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -24,50 +33,106 @@ const ratio = (a, b) => {
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 };
-// color-mix(in srgb, <c> p%, <bg>) - the tinted backgrounds of banners and buttons
+// color-mix(in srgb, <c> p%, <bg>) - a tint over the surface it sits on
 const mix = (c, p, bg) => "#" + rgb(c).map((v, i) => Math.round(v * p + rgb(bg)[i] * (1 - p))
   .toString(16).padStart(2, "0")).join("");
 const rule = (selector) => {
-  const m = css.match(new RegExp(`(^|\\n)${selector.replace(/[.*]/g, "\\$&")}\\s*\\{([^}]*)\\}`));
+  const m = css.match(new RegExp(`(^|\\n)${escape(selector)}\\s*\\{([^}]*)\\}`));
   if (!m) throw new Error(`no rule ${selector}`);
   return m[2];
 };
+const varIn = (decls, property) => {
+  const m = decls.match(new RegExp(`(^|[;{\\s])${property}:\\s*var\\(--([a-z0-9-]+)\\)`));
+  if (!m) throw new Error(`no ${property}: var(--...) in ${decls}`);
+  return m[2];
+};
 const SURFACES = ["ink-900", "ink-800", "ink-750", "ink-700"];
+const PALETTES = ["dark", "light"];
 
-describe("text contrast (WCAG 1.4.3)", () => {
-  test.each(SURFACES)("faint text (labels, notes, table headers) on %s", (bg) => {
-    expect(ratio(token("text-faint"), token(bg))).toBeGreaterThanOrEqual(4.5);
+describe.each(PALETTES)("the %s palette: text (WCAG 1.4.3)", (palette) => {
+  const t = (name) => token(palette, name);
+
+  test.each(["text", "text-dim", "text-faint"])("%s on every surface", (name) => {
+    for (const bg of SURFACES) expect(ratio(t(name), t(bg)), `${name} on ${bg}`).toBeGreaterThanOrEqual(4.5);
   });
 
-  test.each(SURFACES)("error text on %s and on its own tints", (bg) => {
-    const text = token("critical-text");
-    expect(ratio(text, token(bg))).toBeGreaterThanOrEqual(4.5);
-    for (const p of [0.08, 0.1, 0.18]) {                      // danger button, banner, hover
-      expect(ratio(text, mix(token("critical"), p, token(bg)))).toBeGreaterThanOrEqual(4.5);
+  test("error text on every surface and on its own tints", () => {
+    for (const bg of SURFACES) {
+      expect(ratio(t("critical-text"), t(bg)), `on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      for (const p of [0.08, 0.1, 0.18]) {                      // danger button, banner, hover
+        expect(ratio(t("critical-text"), mix(t("critical"), p, t(bg))), `on ${p} over ${bg}`).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 
-  test("error text, danger buttons and error banners use the readable error tone", () => {
-    for (const sel of [".err", ".banner-error", ".btn-danger"]) {
-      expect(rule(sel)).toMatch(/color:\s*var\(--critical-text\)/);
-    }
-  });
+  // a tinted box's words on its own tint: the chips of the four bands, the banners and the danger button
+  test.each([".band-Low", ".band-Moderate", ".band-High", ".band-Critical", ".banner-error", ".banner-ok", ".btn-danger"])(
+    "%s - its words on its own tint", (selector) => {
+      const decls = rule(selector);
+      const words = t(varIn(decls, "color"));
+      const tint = decls.match(/background:\s*color-mix\(in srgb, var\(--([a-z-]+)\) (\d+)%, (transparent|var\(--([a-z0-9-]+)\))\)/);
+      expect(tint, `${selector}'s tint`).not.toBeNull();
+      const under = tint[4] ? [tint[4]] : ["ink-900", "ink-800", "ink-750"];   // on the page, a panel, a hover
+      for (const bg of under) {
+        expect(ratio(words, mix(t(tint[1]), Number(tint[2]) / 100, t(bg))), `${selector} over ${bg}`)
+          .toBeGreaterThanOrEqual(4.5);
+      }
+    });
 
-  test("primary buttons: dark text on a solid brand colour, no gradient behind the letters", () => {
+  test("a filled button's words: primary buttons, the ladder's reached rungs", () => {
     for (const sel of [".primary-btn", ".btn-primary"]) {
-      expect(rule(sel)).not.toMatch(/gradient/);
-      expect(rule(sel)).toMatch(/background:\s*var\(--brand\)/);
+      expect(varIn(rule(sel), "background")).toBe("brand-solid");
+      expect(varIn(rule(sel), "color")).toBe("on-brand");
     }
-    expect(ratio("#0a0e15", token("brand"))).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(t("on-brand"), t("brand-solid"))).toBeGreaterThanOrEqual(4.5);
+    expect(varIn(rule(".rung.reached"), "color")).toBe("on-band");
+    for (const band of ["low", "moderate", "high", "critical"]) {
+      expect(ratio(t("on-band"), t(band)), `on ${band}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
 
-describe("focus indicator (WCAG 1.4.11)", () => {
-  test("no field replaces the focus ring with the dim brand colour", () => {
-    expect(css).not.toMatch(/outline:[^;]*var\(--brand-dim\)/);
+describe.each(PALETTES)("the %s palette: what is not text (WCAG 1.4.11)", (palette) => {
+  const t = (name) => token(palette, name);
+
+  test("the focus ring stands out on every surface", () => {
+    for (const bg of SURFACES) expect(ratio(t("brand"), t(bg)), `on ${bg}`).toBeGreaterThanOrEqual(3);
   });
 
-  test.each(SURFACES)("the focus ring stands out on %s", (bg) => {
-    expect(ratio(token("brand"), token(bg))).toBeGreaterThanOrEqual(3);
+  test("a field's edge stands out against the field's own fill", () => {
+    for (const sel of [".select, .input", ".form-field input, .form-field select", ".table select.inline"]) {
+      const decls = rule(sel);
+      const edge = decls.match(/border:\s*1px solid var\(--([a-z0-9-]+)\)/);
+      expect(edge, `${sel}'s edge`).not.toBeNull();
+      expect(ratio(t(edge[1]), t(varIn(decls, "background"))), sel).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
+describe("every colour is a token of a palette", () => {
+  // the stylesheet without its palette blocks
+  const rest = () => Object.values(OPENING).reduce((s, opening) => s.replace(blockOf(opening), ""), css);
+
+  test("no colour is written outside the palettes - no hex value, no rgb() / rgba()", () => {
+    expect(rest().match(/:[^;{}]*#[0-9a-fA-F]{3,8}\b[^;{}]*/g)).toBeNull();
+    expect(rest().match(/rgba?\([^)]*\)/g)).toBeNull();
+  });
+
+  test("no token falls back to a colour of its own (a token that does not exist)", () => {
+    expect(css.match(/var\(--[a-z0-9-]+,[^)]*\)/g)).toBeNull();
+  });
+
+  test("words are never in the raw critical colour - its readable tone is --critical-text", () => {
+    expect(css.match(/(?<![-\w])color:\s*var\(--critical\)/g)).toBeNull();
+    for (const sel of [".err", ".banner-error", ".btn-danger"]) expect(varIn(rule(sel), "color")).toBe("critical-text");
+  });
+
+  test("surfaces are flat: the meter's band ramp is the only gradient", () => {
+    expect(rule(".meter")).toMatch(/linear-gradient\(/);
+    expect(css.replace(rule(".meter"), "").match(/gradient\(/g)).toBeNull();
+  });
+
+  test("no field replaces the focus ring with the dim brand colour", () => {
+    expect(css).not.toMatch(/outline:[^;]*var\(--brand-dim\)/);
   });
 });
