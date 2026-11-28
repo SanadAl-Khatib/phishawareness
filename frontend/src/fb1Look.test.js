@@ -35,3 +35,18 @@ describe("B1-3: a super administrator's top bar fits 320 px", () => {
     expect(declsOf(phone, ".org-pick .select")).toMatch(/min-width:\s*0/);
   });
 });
+
+describe("B1-4: a band chip keeps its dot, and the band distribution's chips fit their words", () => {
+  test("the dot never shrinks and the words never wrap", () => {
+    expect(declsOf(css, ".chip .dot")).toMatch(/flex:\s*none/);
+    expect(declsOf(css, ".chip")).toMatch(/white-space:\s*nowrap/);
+  });
+
+  test("the distribution is one grid: its chip column is as wide as its widest chip, the same in every row", () => {
+    expect(declsOf(css, ".dist")).toMatch(/display:\s*grid/);
+    expect(declsOf(css, ".dist")).toMatch(/grid-template-columns:\s*max-content\b/);
+    expect(declsOf(css, ".dist-row")).toMatch(/display:\s*contents/);
+    const overview = readFileSync(join(process.cwd(), "src", "components", "Overview.jsx"), "utf-8");
+    expect(overview).toMatch(/<div className="dist">\s*\{\["Low", "Moderate", "High", "Critical"\]/);
+  });
+});

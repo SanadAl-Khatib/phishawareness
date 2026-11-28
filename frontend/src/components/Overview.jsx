@@ -15,7 +15,7 @@ function Stat({ label, value, sub }) {
 
 function Distribution({ dist, total }) {
   return (
-    <div>
+    <div className="dist">
       {["Low", "Moderate", "High", "Critical"].map((b) => {
         const n = dist?.[b] || 0;
         const pct = total ? (n / total) * 100 : 0;

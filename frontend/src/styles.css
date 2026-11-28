@@ -391,9 +391,10 @@ a { color: var(--brand); }
 .chip {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 500;
-  border: 1px solid transparent;
+  border: 1px solid transparent; white-space: nowrap;
 }
-.chip .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+/* the dot never gives way to the words (FB1 B1-4: a narrow "Moderate" chip lost it) */
+.chip .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .band-Low { color: var(--low); background: var(--low-chip); border-color: var(--low-chip-edge); }
 .band-Moderate { color: var(--moderate); background: var(--moderate-chip); border-color: var(--moderate-chip-edge); }
 .band-High { color: var(--high); background: var(--high-chip); border-color: var(--high-chip-edge); }
@@ -412,7 +413,10 @@ a { color: var(--brand); }
   border-radius: 2px; }
 
 /* distribution bars */
-.dist-row { display: grid; grid-template-columns: 74px 1fr 34px; align-items: center; gap: 10px; margin: 9px 0; font-size: 12.5px; }
+/* one grid for the four rows (FB1 B1-4): the chips' column is as wide as the widest chip, the same in every row */
+.dist { display: grid; grid-template-columns: max-content 1fr minmax(34px, auto); align-items: center;
+  gap: 9px 10px; padding: 9px 0; font-size: 12.5px; }
+.dist-row { display: contents; }
 .dist-track { position: relative; height: 9px; background: var(--ink-700); border-radius: 5px; overflow: hidden; }
 .dist-fill { height: 100%; border-radius: 5px; }
 
