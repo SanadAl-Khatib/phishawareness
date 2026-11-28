@@ -98,6 +98,14 @@ describe.each(PALETTES)("the %s palette: text (WCAG 1.4.3)", (palette) => {
 describe.each(PALETTES)("the %s palette: what is not text (WCAG 1.4.11)", (palette) => {
   const t = (name) => token(palette, name);
 
+  // FB1 B1-5: the Trends chart's bars are graphics a sighted reader needs (the table holds the numbers too)
+  test("the trend's bars stand out from the panel - and the latest more than the rest", () => {
+    const bar = ratio(t("trend-bar"), t("ink-800"));
+    const now = ratio(t("trend-bar-now"), t("ink-800"));
+    expect(bar, "a bar").toBeGreaterThanOrEqual(3);
+    expect(now, "the latest bar").toBeGreaterThanOrEqual(1.4 * bar);
+  });
+
   test("the focus ring stands out on every surface", () => {
     for (const bg of SURFACES) expect(ratio(t("brand"), t(bg)), `on ${bg}`).toBeGreaterThanOrEqual(3);
   });

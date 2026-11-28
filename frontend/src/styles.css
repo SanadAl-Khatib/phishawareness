@@ -112,8 +112,8 @@
   --high-heat: #1d1c1e;           /* --high 7% over --ink-800 */
   --critical-heat: #1c181f;       /* --critical 7% over --ink-800 */
   --trend-area: #15272c;          /* --brand 10% over --ink-800 */
-  --trend-bar: #412027;           /* --critical 24% over --ink-800 */
-  --trend-bar-now: #8f3339;       /* --critical 60% over --ink-800 */
+  --trend-bar: #af3b41;           /* --critical 75% over --ink-800 */
+  --trend-bar-now: #e5484d;       /* --critical 100% over --ink-800 */
   --trend-row-now: #121f25;       /* --brand 6% over --ink-800 */
 
   --scrim: rgba(8, 13, 18, 0.62);
@@ -185,8 +185,8 @@
   --high-heat: #f5f0ec;           /* --high 7% over --ink-800 */
   --critical-heat: #f6eeef;       /* --critical 7% over --ink-800 */
   --trend-area: #e4edee;          /* --brand 10% over --ink-800 */
-  --trend-bar: #e8cacd;           /* --critical 24% over --ink-800 */
-  --trend-bar-now: #ca7e84;       /* --critical 60% over --ink-800 */
+  --trend-bar: #c87a80;           /* --critical 62% over --ink-800 */
+  --trend-bar-now: #a82a34;       /* --critical 100% over --ink-800 */
   --trend-row-now: #edf4f4;       /* --brand 6% over --ink-800 */
 
   --scrim: rgba(21, 36, 44, 0.32);
