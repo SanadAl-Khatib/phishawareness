@@ -557,16 +557,25 @@ function Console({ initialLink }) {
   const [pageName, pageLine] = PAGES[view] || PAGES.overview;
   const context = org?.name || session.department_scope || "";
   // a deliberate move to another view: the focus goes to its title, which says where the person now is (N706)
+  // THE way to move to a view - the sections' tabs and Account (FR1, RC8: Account's handler was a copy of this one,
+  // so a fix made in one was missed in the other)
   const go = (id) => {
+    // the view already open is no move - nothing to refuse: its name takes the focus at once, and none is left
+    // waiting for a later render (RR2); from the phone drawer, the drawer closes and the focus goes to the name
+    if (id === view) {
+      if (!drawerOpen) {
+        pageTitle.current?.focus();
+        return;
+      }
+      movedOn.current = true;
+      focusNext.current = () => pageTitle.current;
+      setNavOpen(false);
+      return;
+    }
     // a move the Account view refuses (its codes are on screen) closes the phone drawer first: the panel's "save
     // first" is set in a page that is live again, and the focus goes back to Menu (FR1, RR3 - FX2 on phones)
     if (held && drawerOpen) setNavOpen(false);
     unlessHeld(() => {
-      // the view already open: its name takes the focus at once - no move left waiting for a later render (RR2)
-      if (id === view && !drawerOpen) {
-        pageTitle.current?.focus();
-        return;
-      }
       setTab(id);
       focusNext.current = () => pageTitle.current;
       if (drawerOpen) {
@@ -639,18 +648,7 @@ function Console({ initialLink }) {
             <button className={`ghost-btn${view === "account" ? " active" : ""}`} ref={accountButton}
                     aria-current={view === "account" ? "page" : undefined}
                     title={tips ? "Account" : undefined}
-                    onClick={() => {
-                      if (view === "account" && !drawerOpen) {       // open already: at once (RR2)
-                        pageTitle.current?.focus();
-                        return;
-                      }
-                      setTab("account");
-                      focusNext.current = () => pageTitle.current;
-                      if (drawerOpen) {
-                        movedOn.current = true;
-                        setNavOpen(false);
-                      }
-                    }}>
+                    onClick={() => go("account")}>
               <Icon name="account" /><span className="label">Account</span>
             </button>
             <ThemeSwitch title={tips ? "Dark mode" : undefined} />

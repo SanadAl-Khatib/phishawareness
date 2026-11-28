@@ -3,6 +3,9 @@
 // RR1: a sign-out closes the drawer - the next sign-in in that tab starts with it closed and the page live.
 // RR2: a press on the view already open puts the focus on its name at once and leaves no focus move waiting for a
 // later, unrelated render.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
 import React from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -98,5 +101,26 @@ describe("RS2: the outside-country notice while the drawer is open", () => {
     expect(regions[0].closest("[inert]")).toBeNull();
     expect(regions[0].closest("main")).toBeNull();
     expect(document.querySelector("main").textContent).toContain(SAID);       // the banner is still in the page
+  });
+});
+
+// FR1 (the code-quality review's RC8): one way to move to a view - the sections' tabs and Account go through it, so
+// RR2's and RR3's rules hold for both. Account pressed while it is open: its name has the focus at once, no move left.
+describe("RC8: one way to move to a view", () => {
+  test("Account goes the tabs' way: pressed while open, its name has the focus at once", async () => {
+    signIn(ANA);
+    fakeServer({ ...READS, "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 7 } },
+                 "POST /api/v1/tenants/t1/recompute": { body: { scored: 0 } } });
+    render(<App />);
+    const user = userEvent.setup();
+    await screen.findByRole("banner");
+    const account = () => within(accountBlock()).getByRole("button", { name: "Account" });
+    await user.click(account());
+    await screen.findByRole("heading", { level: 1, name: "Account" });
+    within(sections()).getByRole("button", { name: "Overview" }).focus();
+    await user.click(account());
+    expect(screen.getByRole("heading", { level: 1, name: "Account" })).toHaveFocus();
+    const source = readFileSync(join(process.cwd(), "src", "App.jsx"), "utf-8");
+    expect(source).toMatch(/onClick=\{\(\) => go\("account"\)\}/);
   });
 });
