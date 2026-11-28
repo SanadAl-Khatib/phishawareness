@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { listCampaigns, createCampaign, updateCampaign, deleteCampaign } from "../api.js";
 import { useLatest } from "../hooks.js";
 
@@ -15,6 +15,7 @@ export default function ManageCampaigns({ tenantId }) {
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState("");   // id of the campaign being changed
   const latest = useLatest();
+  const heading = useRef(null);       // "Try again": the focus stays on the panel
 
   const load = useCallback(() => {
     setErr("");
@@ -56,7 +57,7 @@ export default function ManageCampaigns({ tenantId }) {
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2>Campaigns</h2>
+        <h2 ref={heading} tabIndex={-1}>Campaigns</h2>
         <div className="section-actions">
           <button className="btn btn-xs" onClick={() => setShowForm((v) => !v)}>
             {showForm ? "Cancel" : "+ New campaign"}
@@ -103,7 +104,10 @@ export default function ManageCampaigns({ tenantId }) {
       {err && <div className="banner banner-error">{err}</div>}
 
       <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
-        {!rows ? (
+        {/* a first read that failed (O4: one of another shape too): a way to try again, as Users and Tokens have */}
+        {!rows && err ? (
+          <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); load(); }}>Try again</button></div>
+        ) : !rows ? (
           <div className="center-msg"><span className="spinner" />Loading...</div>
         ) : (
           <table className="table">

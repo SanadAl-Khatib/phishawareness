@@ -627,7 +627,8 @@ describe("account calls send what the backend expects", () => {
      `POST ${TOKENS}`, { name: "Nightly import", scopes: ["events:write"], expires_in_days: 90 }],
     ["revoke a service token", () => revokeServiceToken("t1", "st1"), `DELETE ${TOKENS}/st1`, undefined],
   ])("%s", async (_name, call, route, body) => {
-    const server = fakeServer({ [route]: { body: {} } });
+    // a list's answer is a list (Phase 8, O4: the tokens' answer is checked for what the panel draws)
+    const server = fakeServer({ [route]: { body: route.startsWith("GET ") ? [] : {} } });
     await call();
     const [sent] = server.sent(route);
     expect(sent).toBeDefined();

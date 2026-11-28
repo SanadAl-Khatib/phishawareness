@@ -913,7 +913,21 @@ export const getEmployeeTrend = async (tid, eid, weeks = 8) =>
 
 // --- management: campaigns ---
 const mg = (tid) => `/api/v1/tenants/${tid}/manage`;
-export const listCampaigns = (tid) => req(`${mg(tid)}/campaigns`);
+// The management lists (Phase 8, O4 - K2's rule): each answer is checked for what its list draws (backend
+// schemas.py CampaignOut, EmployeeOut, UserOut, ServiceTokenOut; a field with a default may be left out); another
+// shape is a failed read - the list's own error line and "Try again" - never a list that cannot be drawn.
+const listOf = (shaped) => (list) => Array.isArray(list) && list.every((x) => aRecord(x) && shaped(x));
+const manageCampaignsShaped = listOf((c) => ["id", "name", "attack_vector", "status"].every((k) => aText(c[k]))
+  && aNumber(c.tier) && noneOr(c.targets, aNumber) && noneOr(c.events, aNumber)
+  && noneOr(c.notice, aText) && noneOr(c.external_ref, aText));
+const rosterShaped = listOf((e) => ["id", "full_name", "email", "department"].every((k) => aText(e[k]))
+  && noneOr(e.job_title, aText) && noneOr(e.seniority_level, aText) && noneOr(e.active, aBool));
+const usersShaped = listOf((u) => ["id", "email", "role"].every((k) => aText(u[k])) && noneOr(u.status, aText)
+  && noneOr(u.department_scope, aText) && noneOr(u.confirmed, aBool) && noneOr(u.two_step, aBool));
+const tokensShaped = listOf((t) => ["id", "name", "status"].every((k) => aText(t[k]))
+  && Array.isArray(t.scopes) && t.scopes.every(aText) && noneOr(t.created_by, aText)
+  && aTime(t.created_at) && aTime(t.expires_at) && noneOr(t.last_used_at, aTime) && noneOr(t.revoked_at, aTime));
+export const listCampaigns = async (tid) => asShaped(await req(`${mg(tid)}/campaigns`), manageCampaignsShaped);
 export const createCampaign = (tid, body) =>
   req(`${mg(tid)}/campaigns`, { method: "POST", body: JSON.stringify(body) });
 export const updateCampaign = (tid, cid, body) =>
@@ -922,7 +936,7 @@ export const deleteCampaign = (tid, cid) =>
   req(`${mg(tid)}/campaigns/${cid}`, { method: "DELETE" });
 
 // --- management: roster ---
-export const listRoster = (tid) => req(`${mg(tid)}/employees`);
+export const listRoster = async (tid) => asShaped(await req(`${mg(tid)}/employees`), rosterShaped);
 export const createEmployee = (tid, body) =>
   req(`${mg(tid)}/employees`, { method: "POST", body: JSON.stringify(body) });
 export const updateEmployee = (tid, eid, body) =>
@@ -940,7 +954,7 @@ export async function importRoster(tid, file) {
 }
 
 // --- management: users (invitations - nobody is ever given a password) ---
-export const listUsers = (tid) => req(`${mg(tid)}/users`);
+export const listUsers = async (tid) => asShaped(await req(`${mg(tid)}/users`), usersShaped);
 export const inviteUser = (tid, body) => req(`${mg(tid)}/users`, post(body));
 export const resendInvite = (tid, uid) =>
   req(`${mg(tid)}/users/${uid}/resend-invite`, { method: "POST" });
@@ -957,7 +971,7 @@ export const resetTwoStep = (tid, uid, code) =>
 // --- management: service tokens for the organisation's scripts (org admins;
 // the token itself is in makeServiceToken's answer and nowhere else) ---
 const st = (tid) => `${mg(tid)}/service-tokens`;
-export const listServiceTokens = (tid) => req(st(tid));
+export const listServiceTokens = async (tid) => asShaped(await req(st(tid)), tokensShaped);
 export const makeServiceToken = (tid, body) => req(st(tid), post(body));
 export const revokeServiceToken = (tid, id) => req(`${st(tid)}/${id}`, { method: "DELETE" });
 

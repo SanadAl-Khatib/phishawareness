@@ -15,6 +15,7 @@ export default function ManageRoster({ tenantId }) {
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState("");   // id of the row being changed
   const fileRef = useRef();
+  const heading = useRef(null);       // "Try again": the focus stays on the panel
   const latest = useLatest();
 
   const load = useCallback(() => {
@@ -71,7 +72,7 @@ export default function ManageRoster({ tenantId }) {
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2>Employees {rows ? <span className="faint" style={{ fontWeight: 400 }}>- {rows.length}</span> : null}</h2>
+        <h2 ref={heading} tabIndex={-1}>Employees {rows ? <span className="faint" style={{ fontWeight: 400 }}>- {rows.length}</span> : null}</h2>
         <div className="section-actions">
           <button className="btn btn-xs" onClick={() => { setShowForm((v) => !v); setShowImport(false); }}>
             {showForm ? "Cancel" : "+ Add employee"}
@@ -127,7 +128,10 @@ export default function ManageRoster({ tenantId }) {
       {ok && <div className="banner banner-ok">{ok}</div>}
 
       <div className="panel-body" style={{ padding: 0, overflowX: "auto" }}>
-        {!rows ? (
+        {/* a first read that failed (O4: one of another shape too): a way to try again, as Users and Tokens have */}
+        {!rows && err ? (
+          <div className="center-msg"><button className="btn" onClick={() => { heading.current?.focus(); load(); }}>Try again</button></div>
+        ) : !rows ? (
           <div className="center-msg"><span className="spinner" />Loading...</div>
         ) : (
           <table className="table">
