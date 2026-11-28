@@ -86,6 +86,11 @@ function nextAccount() {
 // sign-in; a tab whose account it is not sends nothing more. (The same person
 // signed in again elsewhere - a new session - is still this tab's account.)
 let shown = getSession()?.email ?? null;
+// A tab that has heard its account left - the browser signed out of it, or now answers for another, both found by
+// a request (notThisTabs) or by App (another account's sign-in) - is nobody's until a sign-in in THIS tab
+// (setSession): nothing it asks goes, and it never takes the stored account as its own - the reads that start in
+// the same moment as the one that heard it (the Overview's four) included (Phase 8, O5, BD51-1).
+const LEFT = Symbol("left");
 const sameEmail = (a, b) => typeof a === "string" && typeof b === "string"
   && a.toLowerCase() === b.toLowerCase();
 
@@ -101,14 +106,16 @@ export function setSession(session) {
 // the other tab's - stays.
 export function forgetThisAccount() {
   nextAccount();
-  shown = null;
+  shown = LEFT;
 }
 
 // "mine" - the request goes; "other" - the browser now answers for another
 // account; "gone" - the browser has signed out of this tab's account (in
 // another tab, or a sign-out the server did not confirm): its cookie may by
-// now be someone else's, so nothing goes either (re-review L4b).
+// now be someone else's, so nothing goes either (re-review L4b); "left" -
+// this tab has heard one of those already (O5): nothing goes, nothing is said.
 function thisTabsAccount() {
+  if (shown === LEFT) return "left";
   const stored = getSession();
   if (shown === null) {
     shown = stored ? stored.email : null;
@@ -275,12 +282,14 @@ async function send(path, opts) {
 // (review FX20) - and the tab is signed out, saying why; the 401 to throw (a
 // 401 like an ended session - the console has already said why).
 function notThisTabs(account) {
+  if (account === "left") return new ApiError(401, SIGNED_OUT);     // said already (O5)
   if (account === "other") {
     forgetThisAccount();
     announce({ code: "other_account", detail: "", where: null });
     return new ApiError(401, OTHER_ACCOUNT);
   }
   handleUnauthorized({ code: "signed_out", detail: "", where: null });
+  shown = LEFT;                 // ... and nobody's until a sign-in here (O5): never the next stored account
   return new ApiError(401, SIGNED_OUT);
 }
 async function call(path, opts, { retried = false, noSession = false, mayPause = true, oneTimeCode = false } = {}) {
@@ -771,7 +780,9 @@ export async function confirmNetwork(code) {
 // never be heard (re-review M1).
 const LOGOUT_WAIT_MS = 8000;
 export async function logout() {
-  if (thisTabsAccount() === "other") {
+  const account = thisTabsAccount();
+  // a tab that has left (O5) with another account stored now is the other case: its cookie is that account's
+  if (account === "other" || (account === "left" && getSession() !== null)) {
     forgetThisAccount();
     return "other_account";
   }
