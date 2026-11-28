@@ -5,7 +5,7 @@
 // 4). The list's and the person's answers are checked for what they draw from (K2's rule): another shape is a
 // failed read, said in the page's own words.
 import React from "react";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
@@ -128,6 +128,20 @@ describe("the person's drawer is a real dialog", () => {
     await user.click(dialog.parentElement);                                 // the scrim beside the drawer
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(person("Ana Lima")).toHaveFocus();
+  });
+
+  // FR1 (the React review's RR6): a press that starts in the panel - selecting text by dragging - and ends beside it
+  // is no click on the scrim; one that starts and ends on the scrim is
+  test("a press that starts in it and ends beside it leaves it open", async () => {
+    const user = await people();
+    const dialog = await opened(user);
+    const scrim = dialog.parentElement;
+    fireEvent.pointerDown(within(dialog).getByRole("heading", { name: "Ana Lima" }));
+    fireEvent.click(scrim);
+    expect(screen.getByRole("dialog", { name: "Ana Lima" })).toBeInTheDocument();
+    fireEvent.pointerDown(scrim);
+    fireEvent.click(scrim);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   test("its Close button closes it - the focus back on the person's button", async () => {
