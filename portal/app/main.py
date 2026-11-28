@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import mimetypes
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -45,6 +46,9 @@ from app.security import OtherAccount, SessionEnded, StepRefused, clear_pending_
 from app.seed import ensure_seed
 
 _STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+# The page's fonts are served as fonts on every platform: Python's own table (and the Windows registry it also
+# reads) need not know .woff2 - Python 3.12's does not (Phase 8, item 3).
+mimetypes.add_type("font/woff2", ".woff2")
 log = logging.getLogger(__name__)
 
 
