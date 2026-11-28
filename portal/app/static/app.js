@@ -1123,12 +1123,19 @@ const Emp = (() => {
   const mine=()=>{ const run=pageRun; return ()=>run===pageRun; };
   // shownPage: the dashboard page chosen - moved on only when ANOTHER page is chosen (choose: a tab, a lesson, History,
   // "Back to my training" - Adm's FX132 way); the same page pressed again, or drawn again by a change's own re-read,
-  // moves nothing (review R2-F5 - Adm's `again`). onPage() taken where a change is pressed tells whether its page is
-  // still the one chosen when the answer comes (F1 point 10b); choose() tells the same of the choice itself - what it
-  // reads is drawn only while no later page was chosen (R2-F6).
-  let shownPage=0, pageName=null;
-  const onPage=()=>{ const page=shownPage; return ()=>page===shownPage; };
-  function choose(name){ if(name!==pageName){ pageName=name; shownPage+=1; } return onPage(); }
+  // moves nothing (review R2-F5 - Adm's `again`). choose() tells whether the choice still holds: what it reads is
+  // drawn only while no later page was chosen (R2-F6). drawnPage / drawnName: the choice whose page is drawn now
+  // (render, a lesson's draw - drawn). onPage() taken where a change is pressed tells whether its page is still the
+  // one chosen when the answer comes (F1 point 10b) - pressed while another page's choice is still reading, its page
+  // is being left: false from the start, whenever the answer comes (review R3-F1).
+  let shownPage=0, pageName=null, drawnPage=0, drawnName=null;
+  const chosen=()=>{ const page=shownPage; return ()=>page===shownPage; };
+  const onPage=()=>drawnPage===shownPage ? chosen() : ()=>false;
+  function choose(name){ if(name!==pageName){ pageName=name; shownPage+=1; } return chosen(); }
+  function drawn(name){ drawnPage=shownPage; drawnName=name; }
+  // a change that holds the dashboard (the two-step section's): a page chosen meanwhile, still reading, is given up -
+  // the page drawn stays the page (R3-F1): what that change answers (new codes, a new app's key) is shown only there
+  function stay(){ if(drawnPage!==shownPage){ pageName=drawnName; shownPage+=1; drawn(drawnName); } }
 
   // Phase 5c: sign-up is roster-only (an email, then a link by email - audit
   // H3), "Forgot password?" sends a link, and the account link page sets the
@@ -1188,7 +1195,7 @@ const Emp = (() => {
     const r=run, n=++logins, body={email:prefill, password:$id('lp').value};
     loginsOut.add(n);
     let d=null, e=null;
-    if(cancelsOut) await cancels;        // this tab's give-up on its way: its answer first (R2-F1)
+    if(cancelsOut) await cancelsHeard();  // this tab's give-up on its way: its answer first (R2-F1) - 5 s at most
     if(r===run){
       try{ d=await App.api('/api/portal/auth/login',{method:'POST', body}); }
       catch(x){ e=x; }
@@ -1211,9 +1218,17 @@ const Emp = (() => {
   // way and none has begun a sign-in since. Held while a newer one is on its way, it is sent once that one ends
   // without beginning a sign-in (a refusal, no answer) - and never once one began (its yes replaced the left one's
   // cookies). `leftProofs`: the left ones' - such cookies are no sign-in this tab takes up (unfinished). A password
-  // step pressed while a give-up is on its way goes once that answer is in (cancels).
+  // step pressed while a give-up is on its way goes once that answer is in (cancels) - or after 5 seconds at most
+  // (review R3-Q1: a request the browser holds open must not hold the sign-in; for that step the race R2-F1 closed
+  // is open again: a give-up answered after its yes removes its cookies).
   let logins=0, newestBegun=0, giveUps=[], cancelsOut=0, cancels=Promise.resolve();
   const loginsOut=new Set(), leftProofs=new Set();
+  const CANCEL_WAIT_MS=5000;
+  function cancelsHeard(){
+    let t=null;
+    const late=new Promise((ok)=>{ t=setTimeout(ok, CANCEL_WAIT_MS); });
+    return Promise.race([cancels, late]).finally(()=>clearTimeout(t));
+  }
   function settle(){
     giveUps=giveUps.filter((g)=>{
       if(newestBegun>g.n) return false;                          // a newer sign-in began: nothing to give up
@@ -1670,17 +1685,19 @@ const Emp = (() => {
 
 
   let cache={me:null,assignments:[],policies:[]};
-  // cacheOld: a change answered once its page was left (a policy acknowledged, a lesson's answers - F1 point 2b)
-  // made what the pages draw from out of date: the next page chosen reads the dashboard again before it is drawn
-  let cacheOld=false;
+  // cacheOld(): a change answered once its page was left (a policy acknowledged, a lesson's answers - F1 point 2b)
+  // made what the pages draw from out of date: the next page chosen reads the dashboard again before it is drawn.
+  // Counted (R3-F1): a read that began before such an answer does not make the data current again.
+  let changedLeft=0, readAt=0;
+  const cacheOld=()=>readAt!==changedLeft;
 
   async function dashboard(tab='training'){
-    const here=choose(tab);              // its page is chosen now (R2-F6)
+    const here=choose(tab), at=changedLeft;       // its page is chosen now (R2-F6)
     try{
       const [me,assignments,policies]=await Promise.all([
         api('/api/portal/me'), api('/api/portal/assignments'), api('/api/portal/policies')]);
       App.state.empUser=me; App.setChrome();
-      cache={me,assignments,policies}; cacheOld=false;
+      cache={me,assignments,policies}; readAt=at;
     }catch(e){
       if(e.handled) return false;      // signed out (or another account): that screen says so
       if(!here()) return false;        // another page chosen meanwhile: nothing drawn over it (R2-F6)
@@ -1714,6 +1731,7 @@ const Emp = (() => {
   const PAGES=[['training','My training'],['policies','Policies'],['history','History'],
                ['two-step','Two-step sign-in'],['security','Security']];
   function render(tab){
+    drawn(tab);                          // the page chosen is the page drawn (R3-F1)
     App.title(tab==='two-step' ? 'Two-step sign-in' : tab==='security' ? 'Security' : 'My training');
     App.say('');   // old messages stay behind (re-review A7)
     stopTimer();   // leaving a lesson: its dwell timer must not keep beating
@@ -1743,7 +1761,7 @@ const Emp = (() => {
     const why=held();
     if(why){ App.say(why,'alert'); return; }
     const still=mine(), here=choose(name);
-    if(name==='history') await showHistory(); else if(cacheOld) await dashboard(name); else render(name);
+    if(name==='history') await showHistory(); else if(cacheOld()) await dashboard(name); else render(name);
     // signed out meanwhile: the focus is the next page's (RF3); another page chosen meanwhile: that one's (R2-F6)
     if(!still() || !here()) return;
     const on=document.querySelector('#view .tabs [aria-current="page"]');
@@ -1905,6 +1923,7 @@ const Emp = (() => {
   }
   // A change: the dashboard is held until its answer has been taken in.
   async function during(path, f){
+    stay();                              // its answer is shown only on this page (R3-F1)
     const from=document.activeElement, code=f.value;
     ts.working=true; App.say('Checking your code...');      // A4
     try{ const d=await api(path,{method:'POST', body:{code}, oneTimeCode:true}); App.say(''); return {d, from, code}; }
@@ -2374,6 +2393,7 @@ const Emp = (() => {
     let d;
     try{ d=await api('/api/portal/assignments/'+aid); }catch(e){ if(here()) App.fail(e); return; }
     if(!here()) return;                  // another page chosen meanwhile: nothing drawn or started (F1 point 2b)
+    drawn('lesson:'+aid);
     const m=d.module;
     const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" allowfullscreen></iframe></div>` : '';
     const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener">↗ Open the official resource (opens in a new tab)</a></p>` : '';
@@ -2453,7 +2473,7 @@ const Emp = (() => {
     // the lesson left meanwhile (another page chosen): nothing is marked or drawn there and nothing comes later -
     // what the answers did is said, naming the lesson when they did not pass (F1 point 2b)
     if(!here()){
-      cacheOld=true;                     // a pass completes the module, a miss uses an attempt: the next page reads again
+      changedLeft+=1;                    // a pass completes the module, a miss uses an attempt: the next page reads again
       if(r.passed) App.toast('Module completed!');
       else App.toast(NOT_PASSED+title+' - '+score+' '+next, 8000);
       return;
@@ -2501,14 +2521,14 @@ const Emp = (() => {
     // its page left meanwhile: said (true wherever), nothing read or drawn there - the next page chosen reads the
     // dashboard again (F1 point 2b)
     try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); App.toast('Policy acknowledged.');
-      if(here()) dashboard('policies'); else cacheOld=true; }
+      if(here()) dashboard('policies'); else changedLeft+=1; }
     catch(e){ App.failNamed(e, here, NOT_ACKNOWLEDGED); }
   }
 
   let histAsked=0;                       // History read again: only the newest read is drawn or said
   async function showHistory(){
-    const here=onPage(), asked=++histAsked;      // (chosen in tab)
     render('history');
+    const here=chosen(), asked=++histAsked;      // (chosen in tab)
     const body=document.getElementById('empbody');
     body.innerHTML=`<div class="card muted">Loading...</div>`;
     try{
