@@ -5,11 +5,11 @@
 // your own address now in    ". Now each falls back as for no text: the console's own words, or the refusal's
 // other fields read as absent. Only fetch is replaced.
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import App from "../App.jsx";
 import { getSummary, pendingQuestion, saveSignInCountries } from "../api.js";
-import { fakeServer, signIn } from "../test/server.js";
+import { fakeServer, screenTold, signIn } from "../test/server.js";
 
 const never = () => new Promise(() => {});
 const SUMMARY = "GET /api/v1/tenants/t1/dashboard/summary";
@@ -28,8 +28,7 @@ test("an ended session whose words are only spaces: the signed-out screen says i
     "GET /api/v1/setup/status": { body: { needed: false } } });
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Signed out after inactivity" })).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByRole("status"))
-    .toHaveTextContent("You were signed out after a while without activity. Sign in again."));
+  await screenTold("You were signed out after a while without activity. Sign in again.");
 });
 
 test("an outside refusal whose words are only spaces: the console's own sentence", async () => {

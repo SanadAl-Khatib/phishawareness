@@ -64,7 +64,7 @@ describe("the note after a sign-in with a recovery code", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await user.type(await screen.findByLabelText("Code from your authenticator app"), "abcd-efgh-jklm-npqr");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    await screen.findByText(/^You signed in with a recovery code\./);
+    await screen.findByText(/^You signed in with a recovery code\./, { selector: "[aria-live]" });
     return user;
   }
 

@@ -4,7 +4,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import App from "../App.jsx";
-import { deferred, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
+import { deferred, fakeServer, screenTold, signIn, signInSteps, typeCode } from "../test/server.js";
 import SignedOut from "./SignedOut.jsx";
 
 // A session the server ended (Phase 6a-1): the console's next request hears a
@@ -61,7 +61,7 @@ describe("each reason has its own screen", () => {
     render(<App />);
     const heading = await screen.findByRole("heading", { name: TITLES[code] });
     await waitFor(() => expect(heading).toHaveFocus());
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(SAID[code]));
+    await screenTold(SAID[code]);
     expect(screen.getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reset your password" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();      // the console is gone
@@ -70,14 +70,14 @@ describe("each reason has its own screen", () => {
   test("the screen itself shows a reason it does not know as signed out", async () => {
     render(<SignedOut reason={{ code: "brand_new", detail: "", where: null }} onSignIn={() => {}} onForgot={() => {}} />);
     expect(screen.getByRole("heading", { name: "You are signed out" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(SAID.signed_out));
+    await screenTold(SAID.signed_out);
   });
 
   test.each(["different_browser", "reported", "ended_by_owner", "network_code_failed"])(
     "without the server's sentence, %s is said in the console's own copy of it", async (code) => {
       render(<SignedOut reason={{ code, detail: "", where: null }} onSignIn={() => {}} onForgot={() => {}} />);
       expect(screen.getByRole("heading", { name: TITLES[code] })).toBeInTheDocument();
-      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(SAID[code]));
+      await screenTold(SAID[code]);
     });
 
   test("a 401 the console cannot read still says you are signed out, in its own words", async () => {
@@ -85,7 +85,7 @@ describe("each reason has its own screen", () => {
     endedBy({ status: 401, body: { detail: "Not authenticated" } });
     render(<App />);
     expect(await screen.findByRole("heading", { name: "You are signed out" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(SAID.signed_out));
+    await screenTold(SAID.signed_out);
     expect(screen.queryByText("Not authenticated")).toBeNull();
   });
 });
@@ -101,7 +101,7 @@ describe("signed in somewhere else", () => {
     endedBy({ status: 401, body: { detail: ELSEWHERE, code: "signed_in_elsewhere", where: WHERE } });
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Signed in somewhere else" })).toBeInTheDocument();
-    const status = screen.getByRole("status");
+    const status = document.getElementById("signed-out-text");
     await waitFor(() => expect(status).toHaveTextContent("This account signed in again at"));
     // 21:05 UTC is 06:05 on the 9th in Tokyo - as the viewer's language writes it (review FX96: "6:05" held only
     // where times are written so); a narrow space before AM / PM is read as any space
@@ -118,7 +118,7 @@ describe("signed in somewhere else", () => {
     signIn({});
     endedBy({ status: 401, body: { detail: ELSEWHERE, code: "signed_in_elsewhere" } });
     render(<App />);
-    const status = await screen.findByRole("status");
+    const status = (await screenTold("signed out here")) && document.getElementById("signed-out-text");
     await waitFor(() => expect(status).toHaveTextContent(
       "This account signed in somewhere else, so it was signed out here. If that wasn't you, reset your password."));
     expect(status).not.toHaveTextContent("network");
@@ -129,7 +129,7 @@ describe("signed in somewhere else", () => {
     endedBy({ status: 401, body: { detail: ELSEWHERE, code: "signed_in_elsewhere",
                                     where: { at: WHERE.at, browser: null, network: null } } });
     render(<App />);
-    const status = await screen.findByRole("status");
+    const status = (await screenTold("signed out here")) && document.getElementById("signed-out-text");
     await waitFor(() => expect(status).toHaveTextContent("from another browser, so it was signed out here."));
     expect(status).not.toHaveTextContent("network");
   });

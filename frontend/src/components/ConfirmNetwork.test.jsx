@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import App from "../App.jsx";
-import { authenticator, deferred, fakeServer, signIn, signInSteps, typeCode } from "../test/server.js";
+import { authenticator, deferred, fakeServer, screenTold, signIn, signInSteps, typeCode } from "../test/server.js";
 import { localTime } from "../time.js";
 
 // The console's code-to-continue step (Phase 7a, N19): a request from a
@@ -103,7 +103,7 @@ test("the 5th wrong code ends the sign-in, and the signed-out screen says why", 
   const box = await asked();
   await send(user, box, "000000");
   expect(await screen.findByRole("heading", { name: "Too many wrong codes" })).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(ENDED_SAID));
+  await screenTold(ENDED_SAID);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(server.sent(SUMMARY)).toHaveLength(1);
 });

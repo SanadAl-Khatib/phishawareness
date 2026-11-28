@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import { getSession } from "./api.js";
-import { deferred, fakeServer, noticeTold, signIn, signInSteps } from "./test/server.js";
+import { deferred, fakeServer, noticeTold, screenTold, signIn, signInSteps } from "./test/server.js";
 
 const dashboard = (tid, answer) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET /api/v1/tenants/${tid}/dashboard/${p}`, answer]));
@@ -16,8 +16,8 @@ describe("a department viewer", () => {
                                 "GET /api/v1/setup/status": { body: { needed: false } } });
     render(<App />);
     expect(screen.getByRole("heading", { name: "No department yet" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "This account has no department yet - ask your administrator to set one, then sign in again.");
+    await screenTold("This account has no department yet - ask your administrator to set one, then sign in "
+      + "again.");
     expect(server.requests).toHaveLength(0);
     await userEvent.setup().click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();

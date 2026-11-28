@@ -108,25 +108,26 @@ describe("after signing in with a recovery code", () => {
     [0, `You signed in with a recovery code. You have no recovery codes left. ${NUDGE}`],
   ])("the console says how many are left (%i)", async (left, said) => {
     await signedInWith(left);
-    expect(await screen.findByText(said)).toBeInTheDocument();
-    expect(screen.getByText(said)).toHaveAttribute("aria-live", "polite");
+    // told once by its region (J2, N906), and seen as before - a copy hidden from screen readers
+    expect(await screen.findByText(said, { selector: "[aria-live]" })).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByText(said, { selector: "[aria-hidden='true']" })).toBeInTheDocument();
     expect(getStoredProfile()).toEqual(NEXT);              // what is said once is not kept
   });
 
   test("its button opens the Account view, and the note has done its work", async () => {
     const { user } = await signedInWith(2);
-    await screen.findByText(NOTE);
+    await screen.findByText(NOTE, { selector: "[aria-live]" });
     await user.click(screen.getByRole("button", { name: "Open two-step sign-in" }));
     expect(await screen.findByRole("heading", { name: "Two-step sign-in" })).toBeInTheDocument();
-    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(screen.queryAllByText(NOTE)).toEqual([]);
     expect(screen.queryByRole("button", { name: "Open two-step sign-in" })).toBeNull();
   });
 
   test("it can be dismissed", async () => {
     const { user } = await signedInWith(2);
-    await screen.findByText(NOTE);
+    await screen.findByText(NOTE, { selector: "[aria-live]" });
     await user.click(screen.getByRole("button", { name: "Dismiss the note about recovery codes" }));
-    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(screen.queryAllByText(NOTE)).toEqual([]);
     expect(screen.queryByRole("button", { name: "Open two-step sign-in" })).toBeNull();
     expect(screen.getByRole("button", { name: "Overview" })).toHaveClass("active");
   });
@@ -134,11 +135,11 @@ describe("after signing in with a recovery code", () => {
   // the whole app: a sign-in with a recovery code, a sign-out, a sign-in with the app's code - 0.6 s alone, up to 3.1 s beside three whole suites (FX120b)
   test("it is not said again to the next sign-in, made with the authenticator's code", async () => {
     const { user } = await signedInWith(2);
-    await screen.findByText(NOTE);
+    await screen.findByText(NOTE, { selector: "[aria-live]" });
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     await signInWith(user, "123456");
     await screen.findByRole("button", { name: "Overview" });
-    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(screen.queryAllByText(NOTE)).toEqual([]);
   }, 20_000);
 
   test("a first sign-in that set two-step sign-in up says nothing either", async () => {
@@ -160,7 +161,7 @@ describe("after signing in with a recovery code", () => {
     await user.click(await screen.findByRole("button", { name: "I have saved them" }));
     await screen.findByRole("button", { name: "Overview" });
     expect(getStoredProfile()).toEqual(NEXT);
-    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(screen.queryAllByText(NOTE)).toEqual([]);
     expect(screen.queryByRole("button", { name: "Open two-step sign-in" })).toBeNull();
   });
 
@@ -170,7 +171,7 @@ describe("after signing in with a recovery code", () => {
     render(<App />);
     await signInWith(userEvent.setup(), "123456");
     await screen.findByRole("button", { name: "Overview" });
-    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(screen.queryAllByText(NOTE)).toEqual([]);
     expect(screen.queryByRole("button", { name: "Open two-step sign-in" })).toBeNull();
   });
 });

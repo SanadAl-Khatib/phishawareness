@@ -519,6 +519,7 @@ describe("signed in until", () => {
     }));
     watch.observe(document.body, { subtree: true, childList: true });
     await open();
+    await wait(100);                       // put in a moment after its region (Announce - J2, N906)
     watch.disconnect();
     // filled AFTER it was on screen - a region that appears with its text is not announced
     expect(filled.join(" ")).toMatch(/This sign-in ends at/);

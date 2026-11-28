@@ -144,6 +144,20 @@ export async function noticeTold(text) {
   expect(live.map((region) => region.outerHTML), "the notice is in no live region").toEqual([]);
   return heading;
 }
+// What a signed-out screen has to tell when it appears (BD50-1's way - J2, N905): its heading - the focus goes
+// there (AuthCard) - is described by it (holds `text`, as toHaveTextContent did), and no live region holds it.
+export async function screenTold(text) {
+  const heading = await waitFor(() => {
+    const h = document.querySelector("h1[aria-describedby]");
+    expect(h, "a heading described by what the screen tells").not.toBeNull();
+    expect(h).toHaveAccessibleDescription(expect.stringContaining(text));
+    return h;
+  });
+  const live = [...document.querySelectorAll("[role='status'], [role='alert'], [aria-live]")]
+    .filter((region) => region.textContent.includes(text));
+  expect(live.map((region) => region.outerHTML), "what the screen tells is in no live region").toEqual([]);
+  return heading;
+}
 // ... and a password form with no notice: its heading is described by nothing, and no notice is shown.
 export function noNotice() {
   const heading = screen.getByRole("heading", { name: "Sign in" });

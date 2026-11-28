@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import Entrance from "./Entrance.jsx";
-import { deferred, fakeServer, noticeTold } from "../test/server.js";
+import { deferred, fakeServer, noticeTold, screenTold } from "../test/server.js";
 
 const STATUS = "GET /api/v1/setup/status";
 const SETUP = "POST /api/v1/setup";
@@ -76,7 +76,7 @@ describe("the setup screen", () => {
   test("code + address: the link is on its way, and for how long", async () => {
     const { server, user } = arrive({ [SETUP]: STARTED });
     await submitSetup(user);
-    expect(await screen.findByRole("status")).toHaveTextContent(
+    await screenTold(
       "We sent a link to owner@example.test. Open it to choose the super administrator's password - it works for 24 hours.");
     expect(server.sent(SETUP)[0].json()).toEqual({ code: CODE, email: "owner@example.test" });
     expect(screen.queryByRole("link", { name: /dev outbox/ })).toBeNull();
@@ -87,7 +87,7 @@ describe("the setup screen", () => {
     const { user } = arrive({ [SETUP]: { status: 202, body: {
       sent_to: "owner@example.test", expires_hours: 1, outbox: true } } });
     await submitSetup(user);
-    expect(await screen.findByRole("status")).toHaveTextContent("it works for 1 hour.");
+    await screenTold("it works for 1 hour.");
     expect(screen.getByRole("link", { name: /dev outbox/ }))
       .toHaveAttribute("href", "http://localhost:8000/dev/outbox");
   });
@@ -118,7 +118,7 @@ describe("the setup screen", () => {
   test("a typo in the address can be corrected - the code stays", async () => {
     const { server, user } = arrive({ [SETUP]: STARTED });
     await submitSetup(user);
-    await screen.findByRole("status");
+    await screenTold("We sent a link to");
     await user.click(screen.getByRole("button", { name: "Use a different address" }));
     expect(screen.getByLabelText("Setup code")).toHaveValue(CODE);
     expect(screen.getByLabelText("Super administrator's email")).toHaveValue("owner@example.test");
@@ -135,7 +135,7 @@ describe("the setup screen", () => {
     await user.click(button);
     act(() => { button.form.requestSubmit(); });
     held.resolve(STARTED);
-    await screen.findByRole("status");
+    await screenTold("We sent a link to");
     await waitFor(() => expect(server.sent(SETUP)).toHaveLength(1));
   });
 });
