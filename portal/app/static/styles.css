@@ -1,9 +1,33 @@
+/* The two palettes (Phase 8, item 2): every colour of the page is one of these tokens. Dark is :root's; the
+   light block overrides it token by token when <html> carries data-theme="light". --critical is never a text
+   colour (too faint as text): its readable form is --critical-text. A tint is a token too, computed as
+   color-mix(in srgb) would - a hue over the page, a wash at 10 %, a line at 40 % (N710) - so the contrast test
+   reads it directly. --field-edge: a field's border, 3:1 against its fill (WCAG 1.4.11; both apps share it). */
 :root{
-  --bg:#0e1016; --bg2:#151824; --card:#1a1e2c; --card2:#20263a;
-  --line:#2a3145; --text:#e7e9f2; --muted:#9aa3bd; --accent:#7b8bff;
-  --accent2:#5a6bff; --ok:#3ecf8e; --warn:#ffcc66; --bad:#ff6b6b;
-  --low:#3ecf8e; --moderate:#ffcc66; --high:#ff9f45; --critical:#ff6b6b;
+  --bg:#080d12; --bg2:#0d141b; --card:#0d141b; --card2:#121c25;
+  --line:#22323f; --line-soft:#16232e; --field-edge:#4c6771;
+  --text:#e6eef2; --muted:#9db0ba; --faint:#8ea4b0;
+  --accent:#5fd3c4; --accent-hover:#6fd6ca; --on-accent:#04222e; --bad:#ff9aa8;
+  --low:#5fd3a0; --moderate:#e3b341; --high:#f08a4b; --critical:#e5484d; --critical-text:#ff9aa8;
+  --accent-wash:#112124; --accent-line:#2b5c59; --low-wash:#112120; --low-line:#2b5c4b;
+  --moderate-wash:#1e1e17; --moderate-line:#604f25; --high-wash:#1f1a18; --high-line:#653f29;
+  --critical-wash:#1e1318; --critical-line:#60252a;
+  --backdrop:rgba(0,0,0,.6);
   --radius:12px; --shadow:0 6px 24px rgba(0,0,0,.35);
+  color-scheme:dark;
+}
+/* light: neutral white, the same roles and bands */
+:root[data-theme="light"]{
+  --bg:#f1f3f4; --bg2:#fcfdfd; --card:#fcfdfd; --card2:#e9edef;
+  --line:#d6dde0; --line-soft:#e5eaec; --field-edge:#889598;
+  --text:#1a262d; --muted:#42545c; --faint:#4c5f67;
+  --accent:#0a5f67; --accent-hover:#0c5860; --on-accent:#fcfdfd; --bad:#96122b;
+  --low:#0a6b4a; --moderate:#7a5300; --high:#98440a; --critical:#a82a34; --critical-text:#96122b;
+  --accent-wash:#dae4e6; --accent-line:#95b8bc; --low-wash:#dae5e3; --low-line:#95bdb0;
+  --moderate-wash:#e5e3dc; --moderate-line:#c1b392; --high-wash:#e8e2dd; --high-line:#cdad96;
+  --critical-wash:#eadfe1; --critical-line:#d4a3a7;
+  --shadow:0 6px 24px rgba(26,38,45,.18);
+  color-scheme:light;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);
@@ -44,7 +68,7 @@ h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1.02rem}
 /* "Still there?" is a <dialog> card: a dialog's own colours are the
    browser's black on white - its text needs the page's (review A1) */
 dialog{color:var(--text)}
-dialog::backdrop{background:rgba(0,0,0,.6)}
+dialog::backdrop{background:var(--backdrop)}
 /* its own alert region (review B1): always in the page, so it is read when
    its text changes - no space while empty */
 #still-err{color:var(--bad)}
@@ -60,15 +84,15 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 button,.btn{font:inherit;cursor:pointer;border-radius:9px;border:1px solid var(--line);
   background:var(--card2);color:var(--text);padding:9px 15px;transition:.15s}
 button:hover,.btn:hover{border-color:var(--accent)}
-button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);color:#0b0d14;font-weight:600}
-button.primary:hover{background:var(--accent2)}
+button.primary,.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+button.primary:hover{background:var(--accent-hover)}
 button.ghost{background:transparent}
 button:disabled{opacity:.5;cursor:not-allowed}
-button.danger{color:var(--bad);border-color:#5a2a34}
+button.danger{color:var(--bad);border-color:var(--critical-line)}
 
 /* forms */
 label{display:block;margin:10px 0 4px;color:var(--muted);font-size:.85rem}
-input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);
+input,select,textarea{width:100%;background:var(--bg2);border:1px solid var(--field-edge);
   color:var(--text);border-radius:9px;padding:10px 12px;font:inherit}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)}
 /* a radio or a box draws no border colour (the browser paints it itself): its keyboard focus is a ring
@@ -81,27 +105,27 @@ textarea{min-height:90px;resize:vertical}
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);font-size:.92rem}
 th{color:var(--muted);font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.03em}
-tr:hover td{background:rgba(123,139,255,.05)}
+tr:hover td{background:var(--card2)}
 
 /* badges */
 .badge{display:inline-block;padding:3px 10px;border-radius:20px;font-size:.78rem;font-weight:600}
-.badge.Low{background:rgba(62,207,142,.16);color:var(--low)}
-.badge.Moderate{background:rgba(255,204,102,.16);color:var(--moderate)}
-.badge.High{background:rgba(255,159,69,.16);color:var(--high)}
-.badge.Critical{background:rgba(255,107,107,.16);color:var(--critical)}
+.badge.Low{background:var(--low-wash);color:var(--low)}
+.badge.Moderate{background:var(--moderate-wash);color:var(--moderate)}
+.badge.High{background:var(--high-wash);color:var(--high)}
+.badge.Critical{background:var(--critical-wash);color:var(--critical-text)}
 .badge.status{background:var(--card2);color:var(--muted)}
 .badge.status.onboarding{color:var(--accent)}
 .badge.status.active{color:var(--low)}
 .badge.status.remediation{color:var(--moderate)}
-.badge.status.flagged{color:var(--critical)}
+.badge.status.flagged{color:var(--critical-text)}
 .pill{display:inline-block;padding:2px 8px;border-radius:6px;background:var(--card2);
   font-size:.75rem;color:var(--muted);margin-left:6px}
 
 .banner{border-radius:var(--radius);padding:14px 16px;margin-bottom:16px;border:1px solid var(--line)}
-.banner.info{background:rgba(123,139,255,.10);border-color:rgba(123,139,255,.4)}
-.banner.warn{background:rgba(255,204,102,.10);border-color:rgba(255,204,102,.4)}
-.banner.bad{background:rgba(255,107,107,.10);border-color:rgba(255,107,107,.4)}
-.banner.ok{background:rgba(62,207,142,.10);border-color:rgba(62,207,142,.4)}
+.banner.info{background:var(--accent-wash);border-color:var(--accent-line)}
+.banner.warn{background:var(--moderate-wash);border-color:var(--moderate-line)}
+.banner.bad{background:var(--critical-wash);border-color:var(--critical-line)}
+.banner.ok{background:var(--low-wash);border-color:var(--low-line)}
 
 .progress{height:9px;background:var(--bg);border-radius:6px;overflow:hidden;border:1px solid var(--line)}
 .progress > i{display:block;height:100%;background:var(--accent);width:0}
@@ -111,8 +135,8 @@ tr:hover td{background:rgba(123,139,255,.05)}
 .choice{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);
   border-radius:9px;margin:6px 0;cursor:pointer}
 .choice:hover{border-color:var(--accent)}
-.choice.correct{border-color:var(--ok);background:rgba(62,207,142,.08)}
-.choice.wrong{border-color:var(--bad);background:rgba(255,107,107,.08)}
+.choice.correct{border-color:var(--low);background:var(--low-wash)}
+.choice.wrong{border-color:var(--bad);background:var(--critical-wash)}
 .choice input{width:auto}
 .toast{position:fixed;bottom:22px;right:22px;background:var(--card2);border:1px solid var(--accent);
   padding:12px 18px;border-radius:10px;box-shadow:var(--shadow);z-index:50;max-width:340px}
@@ -131,8 +155,8 @@ button.tab{background:none;border:0;border-bottom:2px solid transparent;border-r
 /* Phase 5c: messages, busy buttons, link-looking buttons */
 .notices{padding-top:0;padding-bottom:0}
 .notice{border-radius:var(--radius);padding:12px 16px;margin:12px auto 0;max-width:440px;
-  border:1px solid rgba(123,139,255,.4);background:rgba(123,139,255,.10)}
-.notice.bad{border-color:rgba(255,107,107,.5);background:rgba(255,107,107,.10)}
+  border:1px solid var(--accent-line);background:var(--accent-wash)}
+.notice.bad{border-color:var(--critical-line);background:var(--critical-wash)}
 /* empty live regions collapse but stay in the accessibility tree (RF1) */
 .notice:empty{padding:0;margin:0;border:0}
 .toast.off{opacity:0;pointer-events:none}

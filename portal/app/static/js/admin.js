@@ -140,7 +140,7 @@ const Adm = (() => {
         <div class="stat"><div class="l">Onboarding</div><div class="n">${bs.onboarding||0}</div></div>
         <div class="stat"><div class="l">Active</div><div class="n">${bs.active||0}</div></div>
         <div class="stat"><div class="l">In remediation</div><div class="n">${bs.remediation||0}</div></div>
-        <div class="stat"><div class="l">Flagged (in-person)</div><div class="n" style="color:var(--critical)">${bs.flagged||0}</div></div>
+        <div class="stat"><div class="l">Flagged (in-person)</div><div class="n" style="color:var(--critical-text)">${bs.flagged||0}</div></div>
         <div class="stat"><div class="l">Active modules</div><div class="n">${o.modules}</div></div>
       </div>
       <div class="card">
@@ -237,7 +237,7 @@ const Adm = (() => {
           <div class="stat grow"><div class="l">Risk</div><div class="n" style="font-size:1.1rem"><span class="badge ${App.bandClass(u.band)}">${App.esc(u.band)}</span> ${App.esc(u.hrs)}</div></div>
           <div class="stat grow"><div class="l">Campaigns scored</div><div class="n">${u.campaigns_scored}</div></div>
           <div class="stat grow"><div class="l">Onboarded</div><div class="n" style="font-size:1.1rem">${u.onboarded?'Yes':'No'}</div></div>
-          <div class="stat grow"><div class="l">In-person flag</div><div class="n" style="font-size:1.1rem">${u.needs_inperson?'<span style="color:var(--critical)">Raised</span>':'-'}</div></div>
+          <div class="stat grow"><div class="l">In-person flag</div><div class="n" style="font-size:1.1rem">${u.needs_inperson?'<span style="color:var(--critical-text)">Raised</span>':'-'}</div></div>
           <div class="stat grow"><div class="l">Two-step sign-in</div><div class="n" style="font-size:1.1rem" id="emp-two-step">${u.two_step?'Set up':'Not set up'}</div></div>
         </div>
         ${mayReset(u)?`<div class="spacer"></div><button type="button" class="danger ghost" id="emp-reset" data-n="${NONCE}" data-act="Adm.askReset" data-args='["${App.esc(u.id)}"]'>Reset two-step sign-in</button>`:''}

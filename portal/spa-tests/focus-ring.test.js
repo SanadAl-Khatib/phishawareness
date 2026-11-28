@@ -9,6 +9,7 @@
 // hovered), the most specific selector wins, then the later rule - computed here for the real page's own fields
 // (jsdom draws nothing).
 import { CSS, employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
+import { PALETTES, colour } from "./cascade.js";
 
 // The style sheet's rules in order - an @media block's are for other widths and left out.
 const RULES = (() => {
@@ -68,8 +69,7 @@ function cascade(el, prop, from = {}) {
   }
   return best && best.value;
 }
-const ROOT = RULES.find((r) => r.selectors.includes(":root")).decls;
-const colour = (value) => { const m = /^var\(--([\w-]+)\)$/.exec(value); return m ? ROOT[`--${m[1]}`] : value; };
+// the colours: tokens followed to their hex in each palette (Phase 8, item 2 - cascade.js's)
 const lum = (hex) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
     .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -84,7 +84,9 @@ function expectRing(el) {
   expect(outline, `the ring of ${el.outerHTML}`).toMatch(/^\d+(\.\d+)?px solid \S+$/);
   const [width, , hue] = outline.split(/\s+/);
   expect(parseFloat(width)).toBeGreaterThanOrEqual(2);
-  expect(ratio(colour(hue), ROOT["--card"])).toBeGreaterThanOrEqual(3);
+  for (const palette of Object.values(PALETTES)) {                   // both palettes (Phase 8, item 2)
+    expect(ratio(colour(hue, palette), colour("var(--card)", palette))).toBeGreaterThanOrEqual(3);
+  }
   expect(parseFloat(cascade(el, "outline-offset"))).toBeGreaterThan(0);
 }
 // A text field keeps its look: no ring, the border in the accent colour.

@@ -2,12 +2,15 @@
 // itself, so a later change that breaks them fails here. The real browser
 // check confirms the computed colours.
 import { CSS } from "./harness.js";
+import { PALETTES, ROOT, colour } from "./cascade.js";
 
-const token = (name) => {
-  const m = CSS.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`));
-  if (!m) throw new Error(`no --${name} token`);
-  return m[1];
+// a token's colour in a palette (Phase 8, item 2: every check here holds in both)
+const token = (name, palette) => {
+  const value = colour(`var(--${name})`, palette);
+  if (!/^#[0-9a-fA-F]{6}$/.test(value || "")) throw new Error(`no --${name} colour`);
+  return value;
 };
+const PALETTE_NAMES = Object.keys(PALETTES);
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const lum = (hex) => {
   const [r, g, b] = rgb(hex).map((v) => {
@@ -29,21 +32,24 @@ const rule = (selector) => {
 describe('"Still there?" (a <dialog> styled as a card) - review A1', () => {
   // A dialog's own browser colours are CanvasText on Canvas (black on white):
   // on the card's dark background its text was near-black (~1.3:1).
-  test("its text has the page's text colour", () => {
+  test.each(PALETTE_NAMES)("its text has the page's text colour (%s)", (name) => {
     expect(rule("dialog")).toMatch(/color:\s*var\(--text\)/);
     expect(rule(".card")).toMatch(/background:\s*var\(--card\)/);
-    expect(ratio(token("text"), token("card"))).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(token("text", PALETTES[name]), token("card", PALETTES[name]))).toBeGreaterThanOrEqual(4.5);
   });
 
-  test("a problem said inside it is readable and its region never leaves the page (review B1)", () => {
+  test.each(PALETTE_NAMES)("a problem said inside it is readable and its region never leaves the page (review B1; %s)", (name) => {
     expect(rule("#still-err")).toMatch(/color:\s*var\(--bad\)/);
-    expect(ratio(token("bad"), token("card"))).toBeGreaterThanOrEqual(4.5);
+    expect(ratio(token("bad", PALETTES[name]), token("card", PALETTES[name]))).toBeGreaterThanOrEqual(4.5);
     expect(rule("#still-err:empty")).not.toMatch(/display/);
     expect(CSS).not.toMatch(/#still-err[^{]*\{[^}]*display:\s*none/);
   });
 
   test("the page behind it is shaded while it is open", () => {
-    expect(rule("dialog::backdrop")).toMatch(/background:\s*rgba\(0,\s*0,\s*0,\s*\.6\)/);
+    // a colour token since Phase 8, item 2 - the same shade in both palettes
+    expect(rule("dialog::backdrop")).toMatch(/background:\s*var\(--backdrop\)/);
+    expect(ROOT["--backdrop"]).toMatch(/^rgba\(0,\s*0,\s*0,\s*\.6\)$/);
+    expect(PALETTES.light["--backdrop"]).toBe(ROOT["--backdrop"]);
   });
 });
 
