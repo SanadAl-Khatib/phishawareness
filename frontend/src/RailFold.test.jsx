@@ -134,3 +134,20 @@ describe("the folded rail's styles (read from styles.css)", () => {
     for (const part of [".label", ".brand-copy", ".who", ".switch-label"]) expect(clip[2]).toContain(part);
   });
 });
+
+// FB1 (the browser look's question a): folded, the rail shows icons only - a mouse user is told each one's words by
+// a tooltip, the button's own name; open, the words are seen and no tooltip repeats them
+describe("the folded rail's buttons say their words to a mouse", () => {
+  const railButtons = () => [...within(sections()).getAllByRole("button"),
+    ...within(accountBlock()).getAllByRole("button"), within(accountBlock()).getByRole("switch")];
+  test("folded: each button's tooltip is its name; open: none", async () => {
+    width(false);
+    const user = await console_();
+    for (const button of railButtons()) expect(button, button.textContent).not.toHaveAttribute("title");
+    await user.click(fold());
+    expect(folded()).toBe(true);
+    const tips = railButtons().map((button) => [button.getAttribute("title"), button.textContent.trim()]);
+    expect(tips.length).toBeGreaterThanOrEqual(7);
+    for (const [tip, words] of tips) expect(tip).toBe(words);
+  });
+});

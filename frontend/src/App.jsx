@@ -220,6 +220,9 @@ function Console({ initialLink }) {
     }
   }
   const folded = navChosen ?? narrow;
+  // folded, the rail shows icons only: a mouse user hears each button's words as a tooltip, its own name (FB1, the
+  // browser look's question a); open - or a phone's drawer, which shows the words - no tooltip repeats them
+  const tips = folded && !phone;
   function toggleNav() {
     setNavChosen(!folded);
     try { localStorage.setItem(NAV_KEY, folded ? "0" : "1"); } catch { /* storage unavailable: this page only */ }
@@ -555,7 +558,7 @@ function Console({ initialLink }) {
   });
   const tabButton = (id, label) => (
     <button className={`tab ${view === id ? "active" : ""}`} aria-current={view === id ? "page" : undefined}
-            onClick={() => go(id)}>
+            onClick={() => go(id)} title={tips ? label : undefined}>
       <Icon name={id} /><span className="label">{label}</span>
     </button>
   );
@@ -609,6 +612,7 @@ function Console({ initialLink }) {
             </div>
             <button className={`ghost-btn${view === "account" ? " active" : ""}`} ref={accountButton}
                     aria-current={view === "account" ? "page" : undefined}
+                    title={tips ? "Account" : undefined}
                     onClick={() => {
                       setTab("account");
                       focusNext.current = () => pageTitle.current;
@@ -619,8 +623,8 @@ function Console({ initialLink }) {
                     }}>
               <Icon name="account" /><span className="label">Account</span>
             </button>
-            <ThemeSwitch />
-            <button className="ghost-btn" onClick={signOut}>
+            <ThemeSwitch title={tips ? "Dark mode" : undefined} />
+            <button className="ghost-btn" onClick={signOut} title={tips ? "Sign out" : undefined}>
               <Icon name="signout" /><span className="label">Sign out</span>
             </button>
           </div>

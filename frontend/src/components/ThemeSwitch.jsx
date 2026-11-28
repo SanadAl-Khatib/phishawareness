@@ -7,7 +7,8 @@ import { THEME_EVENT, chooseTheme } from "../theme.js";
 // the system's setting, another tab).
 const isDark = () => document.documentElement.getAttribute("data-theme") !== "light";
 
-export default function ThemeSwitch() {
+// `title`: its words as a tooltip, where they are not seen (the folded rail)
+export default function ThemeSwitch({ title }) {
   const [dark, setDark] = useState(isDark);
   useEffect(() => {
     const follow = () => setDark(isDark());
@@ -16,7 +17,7 @@ export default function ThemeSwitch() {
     return () => window.removeEventListener(THEME_EVENT, follow);
   }, []);
   return (
-    <button type="button" role="switch" aria-checked={dark} className="theme-switch"
+    <button type="button" role="switch" aria-checked={dark} className="theme-switch" title={title}
             onClick={() => chooseTheme(dark ? "light" : "dark")}>
       <span className="switch-track" aria-hidden="true"><span className="switch-knob" /></span>
       <span className="switch-label">Dark mode</span>
