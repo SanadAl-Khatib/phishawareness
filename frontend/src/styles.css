@@ -566,6 +566,9 @@ a { color: var(--brand); }
 /* message boxes take the focus by script only (screen changes): no ring - a heading the page focuses keeps its
    ring, so a keyboard user sees where the focus went (N706) */
 [tabindex="-1"]:focus:not(h1, h2, h3) { outline: none; }
+/* ... and a heading's ring hugs its words, not as wide as its card or panel - where it read as a third field
+   (FB1 B1-6, the sign-in card on load) */
+h1[tabindex="-1"], h2[tabindex="-1"], h3[tabindex="-1"] { width: fit-content; max-width: 100%; }
 .login-sub { color: var(--text-dim); font-size: 13.5px; margin-top: 4px; margin-bottom: 20px; line-height: 1.5; overflow-wrap: anywhere; }
 .field { margin-bottom: 13px; }
 .field label { display: block; font-size: 12.5px; color: var(--text-dim); font-weight: 500; margin-bottom: 5px; }

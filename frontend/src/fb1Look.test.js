@@ -50,3 +50,14 @@ describe("B1-4: a band chip keeps its dot, and the band distribution's chips fit
     expect(overview).toMatch(/<div className="dist">\s*\{\["Low", "Moderate", "High", "Critical"\]/);
   });
 });
+
+describe("B1-6: a heading the console focuses keeps its ring - around its words", () => {
+  test.each(["h1", "h2", "h3"])("a focusable %s is as wide as its words, never its card", (tag) => {
+    expect(declsOf(css, `${tag}[tabindex="-1"]`)).toMatch(/width:\s*fit-content/);
+    expect(declsOf(css, `${tag}[tabindex="-1"]`)).toMatch(/max-width:\s*100%/);
+  });
+
+  test("and the ring stays (N706): only what is not a heading loses it", () => {
+    expect(css).toMatch(/\[tabindex="-1"\]:focus:not\(h1, h2, h3\)\s*\{\s*outline:\s*none;\s*\}/);
+  });
+});
