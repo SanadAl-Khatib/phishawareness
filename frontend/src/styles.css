@@ -5,6 +5,51 @@
    dark (the default) and light; every colour is a token of both
    (contrast.test.js checks each palette).
    ============================================================ */
+/* the console's own fonts (S4, N701 / N704): Fontsource 5.3.0's files in public/fonts/, each weight in latin
+   and latin-ext with the package's own unicode-range - fonts.test.js */
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("/fonts/ibm-plex-sans-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 500; font-display: swap;
+  src: url("/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 500; font-display: swap;
+  src: url("/fonts/ibm-plex-sans-latin-ext-500-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600; font-display: swap;
+  src: url("/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600; font-display: swap;
+  src: url("/fonts/ibm-plex-sans-latin-ext-600-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: swap;
+  src: url("/fonts/ibm-plex-mono-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; font-display: swap;
+  src: url("/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; font-display: swap;
+  src: url("/fonts/ibm-plex-mono-latin-ext-500-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Space Grotesk"; font-style: normal; font-weight: 500; font-display: swap;
+  src: url("/fonts/space-grotesk-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Space Grotesk"; font-style: normal; font-weight: 500; font-display: swap;
+  src: url("/fonts/space-grotesk-latin-ext-500-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Space Grotesk"; font-style: normal; font-weight: 600; font-display: swap;
+  src: url("/fonts/space-grotesk-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Space Grotesk"; font-style: normal; font-weight: 600; font-display: swap;
+  src: url("/fonts/space-grotesk-latin-ext-600-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+
 :root {
   color-scheme: dark;
   /* surfaces */
@@ -78,8 +123,9 @@
   --radius: 8px;
   --radius-sm: 6px;
   --radius-lg: 12px;
-  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --display: "Space Grotesk", "IBM Plex Sans", system-ui, sans-serif;     /* the headings */
 }
 
 /* the light palette: a neutral-white canvas, ink type, a deep teal accent (S5 sets the attribute) */
@@ -196,7 +242,7 @@ a { color: var(--brand); }
 }
 /* the view's name and the line under it; then the actions and "Signed in until" */
 .page-head { flex: 1 1 240px; min-width: 0; }
-.page-title { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.015em; line-height: 1.25; }
+.page-title { margin: 0; font-family: var(--display); font-size: 20px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; }
 .page-sub { margin-top: 1px; font-size: 12.5px; color: var(--text-faint); overflow-wrap: anywhere; }
 .topbar .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .until { font-size: 11.5px; color: var(--text-faint); }
@@ -218,7 +264,7 @@ a { color: var(--brand); }
 .brandmark .mark { width: 28px; height: 28px; flex: none; color: var(--brand); }
 /* an icon beside a control's words (N705): the words name it */
 .icon { width: 16px; height: 16px; flex: none; vertical-align: -3px; margin-right: 6px; }
-.brandmark .title { font-weight: 650; letter-spacing: -0.01em; font-size: 15px; }
+.brandmark .title { font-family: var(--display); font-weight: 600; letter-spacing: -0.01em; font-size: 15px; }
 .brandmark .subtitle { font-size: 11px; color: var(--text-faint); letter-spacing: 0.04em; text-transform: uppercase; }
 
 .tabs { display: flex; flex-direction: column; flex-wrap: wrap; gap: 2px; }
@@ -448,7 +494,7 @@ a { color: var(--brand); }
 }
 .modal { width: min(440px, 100%); margin: auto; box-shadow: var(--shadow); }   /* centred, top never cut */
 /* an email address has no break point: at 320 px it would overflow (1.4.10, review FX12) */
-.modal h2 { margin: 0 0 8px; font-size: 18px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.modal h2 { margin: 0 0 8px; font-family: var(--display); font-size: 18px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .modal p { margin: 0 0 10px; line-height: 1.5; font-size: 13.5px; overflow-wrap: anywhere; }
 .modal .banner { margin: 0 0 10px; }
 
@@ -470,7 +516,7 @@ a { color: var(--brand); }
 .drawer-body { padding: 20px 22px; }
 
 .score-head { display: flex; gap: 20px; align-items: flex-end; margin: 6px 0 4px; }
-.score-head .big { font-family: var(--mono); font-size: 46px; font-weight: 600; line-height: 1; letter-spacing: -0.03em; }
+.score-head .big { font-family: var(--mono); font-size: 46px; font-weight: 500; line-height: 1; letter-spacing: -0.03em; }
 .score-head .of { color: var(--text-faint); font-size: 15px; }
 .metric-row { display: flex; gap: 22px; margin-top: 14px; }
 .metric-row .m .k { font-size: 10.5px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.07em; }
@@ -506,7 +552,7 @@ a { color: var(--brand); }
 .login-card { width: min(430px, 100%); border-radius: 14px; }
 .login-card .panel-body { padding: 30px 28px; }
 .login-divider { height: 1px; background: var(--line-soft); margin: 16px 0 20px; }
-.login-title { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+.login-title { margin: 0; font-family: var(--display); font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
 /* message boxes take the focus by script only (screen changes): no ring - a heading the page focuses keeps its
    ring, so a keyboard user sees where the focus went (N706) */
 [tabindex="-1"]:focus:not(h1, h2, h3) { outline: none; }
@@ -561,7 +607,7 @@ button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .ghost-btn.active { color: var(--text); border-color: var(--brand-dim); }
 .two-step { max-width: 560px; }
 .two-step p { margin: 0 0 12px; font-size: 13px; line-height: 1.55; color: var(--text-dim); }
-.two-step h3, .code-form h3 { margin: 4px 0 8px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.two-step h3, .code-form h3 { margin: 4px 0 8px; font-family: var(--display); font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
 .code-form { margin-top: 6px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
 .code-form .field { max-width: 320px; }
 .code-form .banner { margin: 0 0 10px; }
@@ -574,7 +620,7 @@ button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
   background: var(--ink-750); border: 1px solid var(--line-soft); border-radius: var(--radius);
 }
 .sec-report p { margin: 0; flex: 1 1 220px; font-size: 13px; line-height: 1.5; color: var(--text-dim); }
-.security h3 { margin: 22px 0 6px; font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; }
+.security h3 { margin: 22px 0 6px; font-family: var(--display); font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; }
 .sec-hint { margin: 0 0 6px; font-size: 12px; line-height: 1.5; color: var(--text-faint); }
 .sec-empty { margin: 0; font-size: 12.5px; color: var(--text-faint); }
 .sec-list { list-style: none; margin: 0; padding: 0; }
@@ -771,7 +817,7 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 /* --- Integration tab --- */
 .int-wrap { display: flex; flex-direction: column; gap: 16px; }
 .int-intro { font-size: 13.5px; line-height: 1.55; margin: 0 0 12px; }
-.int-intro code, .int-snippet code, .int-url code { font-family: ui-monospace, monospace; font-size: 12px; }
+.int-intro code, .int-snippet code, .int-url code { font-family: var(--mono); font-size: 12px; }
 .int-url {
   display: flex; align-items: center; gap: 8px; background: var(--ink-750);
   border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 10px; margin-bottom: 12px;
@@ -793,13 +839,13 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 .scope-item .faint { grid-column: 2; font-size: 11.5px; }
 .token-once { display: grid; gap: 6px; font-size: 12px; }
 .field-err { color: var(--critical-text); font-size: 11.5px; }
-.int-reveal code { background: var(--ink-700); padding: 3px 6px; border-radius: 4px; color: var(--brand); font-family: ui-monospace, monospace; }
+.int-reveal code { background: var(--ink-700); padding: 3px 6px; border-radius: 4px; color: var(--brand); font-family: var(--mono); }
 .int-snippet { margin-top: 12px; }
 .int-snippet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .int-snippet pre {
   background: var(--ink-750); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 12px; overflow-x: auto; font-size: 12px; line-height: 1.5; margin: 0 0 8px;
-  font-family: ui-monospace, monospace; color: var(--text);
+  font-family: var(--mono); color: var(--text);
 }
 .btn-ghost { background: transparent; border: 1px solid var(--line); color: var(--text-dim); border-radius: var(--radius-sm); cursor: pointer; }
 .btn-ghost:hover { color: var(--text); }
