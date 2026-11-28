@@ -7,7 +7,7 @@
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
 import { accountBlock, deferred, fakeServer, sections, signIn, signInSteps, typeCode } from "./test/server.js";
 
@@ -196,5 +196,24 @@ describe("while a change is on its way", () => {
     await user.type(screen.getByLabelText("Code from your authenticator app"), "123456");
     await user.click(tab("Overview"));
     expect(tab("Overview")).toHaveClass("active");
+  });
+});
+
+// FR1 (the React review's RR3): on a phone the tabs are in the drawer, over the inert page - a move refused while the
+// codes are on screen closes the drawer, so the panel's "save first" is seen and heard (FX2), and the focus goes
+// back to Menu
+describe("on a phone", () => {
+  test("a move refused from the drawer closes it: the panel says why, the focus is back on Menu", async () => {
+    vi.stubGlobal("matchMedia", (q) => ({ media: q, matches: /max-width: (760|1080)px/.test(q),
+                                          addEventListener() {}, removeEventListener() {} }));
+    const { user } = await operatorWithNewCodes();
+    await screen.findByRole("heading", { name: TITLE });
+    const menu = () => screen.getByRole("button", { name: "Menu" });
+    await user.click(menu());
+    await user.click(tab("Overview"));
+    expect(menu()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+    expect(await screen.findByText(SAVE_FIRST)).toHaveAttribute("role", "alert");
+    expect(menu()).toHaveFocus();
   });
 });

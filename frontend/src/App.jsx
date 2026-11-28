@@ -553,19 +553,24 @@ function Console({ initialLink }) {
   const [pageName, pageLine] = PAGES[view] || PAGES.overview;
   const context = org?.name || session.department_scope || "";
   // a deliberate move to another view: the focus goes to its title, which says where the person now is (N706)
-  const go = (id) => unlessHeld(() => {
-    // the view already open: its name takes the focus at once - no move left waiting for a later render (RR2)
-    if (id === view && !drawerOpen) {
-      pageTitle.current?.focus();
-      return;
-    }
-    setTab(id);
-    focusNext.current = () => pageTitle.current;
-    if (drawerOpen) {
-      movedOn.current = true;
-      setNavOpen(false);
-    }
-  });
+  const go = (id) => {
+    // a move the Account view refuses (its codes are on screen) closes the phone drawer first: the panel's "save
+    // first" is set in a page that is live again, and the focus goes back to Menu (FR1, RR3 - FX2 on phones)
+    if (held && drawerOpen) setNavOpen(false);
+    unlessHeld(() => {
+      // the view already open: its name takes the focus at once - no move left waiting for a later render (RR2)
+      if (id === view && !drawerOpen) {
+        pageTitle.current?.focus();
+        return;
+      }
+      setTab(id);
+      focusNext.current = () => pageTitle.current;
+      if (drawerOpen) {
+        movedOn.current = true;
+        setNavOpen(false);
+      }
+    });
+  };
   const tabButton = (id, label) => (
     <button className={`tab ${view === id ? "active" : ""}`} aria-current={view === id ? "page" : undefined}
             onClick={() => go(id)} title={tips ? label : undefined}>
