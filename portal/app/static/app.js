@@ -1575,8 +1575,8 @@ const Emp = (() => {
 
 
   let cache={me:null,assignments:[],policies:[]};
-  // cacheOld: a change answered once its page was left (a policy acknowledged - F1 point 2b) made what the pages
-  // draw from out of date: the next page chosen reads the dashboard again before it is drawn
+  // cacheOld: a change answered once its page was left (a policy acknowledged, a lesson's answers - F1 point 2b)
+  // made what the pages draw from out of date: the next page chosen reads the dashboard again before it is drawn
   let cacheOld=false;
 
   async function dashboard(tab='training'){
@@ -2356,6 +2356,7 @@ const Emp = (() => {
     // the lesson left meanwhile (another page chosen): nothing is marked or drawn there and nothing comes later -
     // what the answers did is said, naming the lesson when they did not pass (F1 point 2b)
     if(!here()){
+      cacheOld=true;                     // a pass completes the module, a miss uses an attempt: the next page reads again
       if(r.passed) App.toast('Module completed!');
       else App.toast(NOT_PASSED+title+' - '+score+' '+next, 8000);
       return;
