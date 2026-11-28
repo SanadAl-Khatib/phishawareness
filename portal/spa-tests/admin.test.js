@@ -41,7 +41,7 @@ async function signIn(routes = {}) {
 test("an overview that cannot be loaded says so in a card of its own (review C3)", async () => {
   await signIn({ "GET /api/portal/admin/overview": [
     { status: 500, body: { detail: "Internal Server Error" } }, OVERVIEW] });
-  const h2 = document.querySelector("#admbody h2");
+  const h2 = document.querySelector("#admbody h1");
   expect(h2.textContent).toBe("The overview could not be loaded");
   expect(document.activeElement).toBe(h2);
   expect(document.body.textContent).not.toContain("Loading...");
@@ -49,16 +49,16 @@ test("an overview that cannot be loaded says so in a card of its own (review C3)
   expect(region("say")).toBe("");                       // not "Signed in." over it
   [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again").click();
   await wait(200);
-  expect(document.querySelector("#admbody h2").textContent).toBe("Overview");
+  expect(document.querySelector("#admbody h1").textContent).toBe("Overview");
   // the clicked button went with the card: the focus on the new heading (re-review RR-2)
-  expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
+  expect(document.activeElement).toBe(document.querySelector("#admbody h1"));
 });
 
 test("a session that ended while the overview loads: the signed-out screen, nothing over it", async () => {
   await signIn({ "GET /api/portal/admin/overview": { status: 401, body: {
                    detail: "You were signed out.", code: "signed_in_elsewhere" } },
                  "POST /api/portal/admin/auth/logout": { status: 204 } });
-  expect(document.querySelector("h2").textContent).toBe("You are signed out");
+  expect(document.querySelector("h1").textContent).toBe("You are signed out");
   expect(document.getElementById("admbody")).toBeNull();
   expect(region("oops")).toBe("You were signed out.");   // that screen's reason, nothing else
 });

@@ -79,7 +79,7 @@ const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 const tabs = () => document.getElementById("sideNav");
 const current = () => tabs().querySelector("[aria-current=page]").textContent;
-const heading = () => text($("admbody").querySelector("h2"));
+const heading = () => text($("admbody").querySelector("h1"));
 const button = (label, root = $("view")) => buttonsIn(root)
   .find((x) => x.textContent.trim() === label);
 async function tap(label, root) {

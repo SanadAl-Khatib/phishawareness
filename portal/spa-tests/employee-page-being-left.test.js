@@ -242,7 +242,7 @@ describe("the employee's other changes, pressed on a page still shown once anoth
     expect(current()).toBe("Two-step sign-in");                       // not drawn over the change on its way
     renew.resolve({ body: { recovery_codes: CODES } });
     await wait(400);
-    expect(document.querySelector("#empbody h4").textContent).toBe("Save your new recovery codes");
+    expect(document.querySelector("#empbody h2").textContent).toBe("Save your new recovery codes");
     expect([...document.querySelectorAll("#empbody ul.codes li")].map((li) => li.textContent)).toEqual(CODES);
     await tap("I have saved them");
     expect(region("say")).toBe(RENEWED);

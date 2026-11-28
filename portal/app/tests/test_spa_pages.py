@@ -156,7 +156,7 @@ def test_signing_in_lands_on_the_dashboard_heading():
     render = _plain_function("render")
     # the dashboard's pages are the rail's since Phase 8, item 5b - drawn after the page's own heading
     assert '<div class="tabs"' not in render
-    assert render.index("<h2") < render.index("App.rail(")
+    assert render.index("<h1") < render.index("App.rail(")
 
 
 def test_the_way_back_is_a_real_button():
@@ -271,7 +271,7 @@ def test_a_dashboard_that_did_not_load_says_so():
     body = _function("dashboard")
     failed = body[body.index("}catch(e){"):body.index("render(tab);")]
     assert "if(e.handled) return false;" in failed     # a 401: the signed-out screen says it
-    for part in ("App.title('Training not loaded');", "<h2>Your training could not be loaded</h2>",
+    for part in ("App.title('Training not loaded');", "<h1>Your training could not be loaded</h1>",
                  """data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>""",
                  "App.focusHeading();",
                  "App.say(e.message,'alert');", "return false;"):
@@ -284,7 +284,7 @@ def test_the_focus_lands_somewhere_after_sign_out_and_back():
     replaced the focused button - the focus fell to the page body and nothing
     was said; a saved sign-in opened the dashboard without moving the focus."""
     landing = _plain_function("landing")
-    heading = landing.index('<h2 class="center choose-heading">How would you like to continue?</h2>')
+    heading = landing.index('<h1 class="center choose-heading">How would you like to continue?</h1>')
     assert heading < landing.index('<div class="choose">')
     assert landing.rstrip().endswith("focusHeading();")
     logout = _function("logout")

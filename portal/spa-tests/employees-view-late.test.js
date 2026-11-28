@@ -45,7 +45,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-const heading = () => text($("admbody").querySelector("h2"));
+const heading = () => text($("admbody").querySelector("h1"));
 async function tap(label, root = $("view")) {
   const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);

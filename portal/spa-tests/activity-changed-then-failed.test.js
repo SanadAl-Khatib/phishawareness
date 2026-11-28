@@ -61,7 +61,7 @@ async function activityPage(routes) {
   await wait(200);
   await tap("Activity");
 }
-const card = () => [text($("admbody").querySelector("h2")), ...[...$("admbody").querySelectorAll("p")].map(text)];
+const card = () => [text($("admbody").querySelector("h1")), ...[...$("admbody").querySelectorAll("p")].map(text)];
 function submitAllow() {
   $("allow-dlg").querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
   return wait(200);
@@ -84,7 +84,7 @@ describe("a change went through, then the lists could not be read again (FX48, R
     expect(shown).toHaveLength(3);
     if (why) expect(shown[2]).toBe(why);
     expect(region("oops")).toBe(`${ALLOWED} ${FAILED}: ${shown[2]}`);
-    expect(document.activeElement).toBe($("admbody").querySelector("h2"));
+    expect(document.activeElement).toBe($("admbody").querySelector("h1"));
     expect(text($("admbody").querySelector("button"))).toBe("Try again");
   });
 

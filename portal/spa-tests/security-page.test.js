@@ -66,7 +66,7 @@ async function press(label) {
   const d = document.getElementById("forget-dlg");
   if (label === "Forget" && d && d.open) await tap("Yes, forget it", d);
 }const section = (title) => [...document.querySelectorAll("#empbody section")]
-  .find((s) => s.querySelector("h4").textContent === title);
+  .find((s) => s.querySelector("h2").textContent === title);
 const items = (title) => [...section(title).querySelectorAll("li")].map((li) => li.textContent.replace(/\s+/g, " ").trim());
 // Signed in, on the dashboard; then its Security page.
 async function securityPage(routes = {}) {
@@ -86,7 +86,7 @@ describe("the page", () => {
       .toEqual(["My training", "Policies", "History", "Two-step sign-in", "Security"]);
     expect(tabs[4].getAttribute("aria-current")).toBe("page");
     expect(document.activeElement).toBe(tabs[4]);
-    expect(document.querySelector("#empbody h3").textContent).toBe("Security");
+    expect(document.querySelector("#view h1").textContent).toBe("Security");
     expect(document.title).toBe("Security - Awareness & Remediation Portal");
   });
 
@@ -357,7 +357,7 @@ describe("This wasn't me", () => {
     expect(server.sent(WASNT_ME)).toHaveLength(1);
     expect(server.sent(WASNT_ME)[0].headers["X-CSRF-Token"]).toBe("csrf-emp");
     expect(dlg().open).toBe(false);
-    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
+    expect(document.querySelector("#view h1").textContent).toBe("You are signed out");
     expect(document.querySelector("#view p").textContent).toBe(REPORTED_HERE);
   });
 
@@ -382,11 +382,11 @@ describe("This wasn't me", () => {
                          "POST /api/portal/auth/logout": { status: 204 } });
     await tap("This wasn't me");
     await tap("Yes, it wasn't me", document.getElementById("wasnt-dlg"));
-    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
+    expect(document.querySelector("#view h1").textContent).toBe("You are signed out");
     expect(document.querySelector("#view p").textContent).toBe(NOT_SENT);
     expect(region("oops")).toBe(NOT_SENT);
     await tap("Forgot password?");
-    expect(document.querySelector("#view h2").textContent).toContain("Forgot your password");
+    expect(document.querySelector("#view h1").textContent).toContain("Forgot your password");
     expect(document.querySelector("#view input[type=email]")).not.toBeNull();
   });
 
@@ -410,7 +410,7 @@ describe("an action on its way at the sign-out (FX13)", () => {
   async function signOutAndBack() {
     page.App.logout();
     await wait(200);
-    expect(document.querySelector("#view h2").textContent).toBe("How would you like to continue?");
+    expect(document.querySelector("#view h1").textContent).toBe("How would you like to continue?");
     page.App.enter("employee");
     await wait(200);
     await tap("Security");
@@ -511,7 +511,7 @@ describe("on a network this sign-in has not used (Gate 2 A2)", () => {
     expect(server.sent(WASNT_ME)).toHaveLength(2);
     expect(asked().open).toBe(false);
     expect(dlg().open).toBe(false);
-    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
+    expect(document.querySelector("#view h1").textContent).toBe("You are signed out");
     expect(document.querySelector("#view p").textContent).toBe(REPORTED_HERE);
   });
 

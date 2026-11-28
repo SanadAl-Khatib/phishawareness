@@ -39,7 +39,7 @@ test("a page load asks the server who is signed in and shows them", async () => 
   await signedIn();
   expect(document.getElementById("who").textContent).toBe("ann@example.test");
   expect(server.sent(SESSION)[0].credentials).toBe("same-origin");
-  expect(document.querySelector("h2").textContent).toBe("My training dashboard");
+  expect(document.querySelector("h1").textContent).toBe("My training");
 });
 
 test("the header says the 8-hour end is the latest one (review C5: idle ends it sooner)", async () => {
@@ -221,7 +221,7 @@ describe("two minutes before the 8-hour end", () => {
     button("Keep working", dialog()).click();
     await wait(0);
     expect(dialog().open).toBe(false);
-    expect(document.activeElement.textContent).toBe("My training dashboard");   // back where the user was
+    expect(document.activeElement.textContent).toBe("My training");   // back where the user was
     await wait(MIN);
     expect(server.sent(SESSION).length).toBeGreaterThanOrEqual(3);
     expect(dialog().open).toBe(false);

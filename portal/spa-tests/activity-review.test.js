@@ -168,7 +168,7 @@ describe("what waits for review", () => {
     ["an entry that is not an entry", { [REVIEW]: { body: { entries: [null] } } }],
   ])("an answer with %s: could not be loaded, and Try again shows the next good one (FX29)", async (_, routes) => {
     await activityPage(routes);
-    expect(document.querySelector("#admbody h2").textContent).toBe("The activity could not be loaded");
+    expect(document.querySelector("#admbody h1").textContent).toBe("The activity could not be loaded");
     expect(document.getElementById("admbody").textContent).toContain(UNREADABLE);
     expect(document.getElementById("admbody").textContent).not.toContain("Nothing waits for your review.");
     expect(region("oops")).toBe(UNREADABLE);
@@ -259,7 +259,7 @@ describe("marking an entry reviewed", () => {
       expect(dlg().open).toBe(false);
       expect(region("oops")).toBe(`${said} The activity could not be loaded: The server is busy.`);   // was: the failure
       expect(region("say")).toBe("");
-      const card = document.querySelector("#admbody h2");
+      const card = document.querySelector("#admbody h1");
       expect(card.textContent).toBe("The activity could not be loaded");
       expect(document.activeElement).toBe(card);
     });
@@ -335,10 +335,10 @@ describe("an answer after the sign-out (FX36)", () => {
     await wait(200);
     page.App.enter("admin");                          // signed in again: the overview
     await wait(200);
-    expect(document.querySelector("#admbody h2").textContent).toBe("Overview");
+    expect(document.querySelector("#admbody h1").textContent).toBe("Overview");
     held.resolve({ body: [ROW] });
     await wait(200);
-    expect(document.querySelector("#admbody h2").textContent).toBe("Overview");
+    expect(document.querySelector("#admbody h1").textContent).toBe("Overview");
     expect(document.getElementById("rv-h")).toBeNull();
     expect(document.getElementById("view").textContent).not.toContain("old@example.test");
   });

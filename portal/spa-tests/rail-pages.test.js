@@ -77,12 +77,12 @@ describe("the rail's pages", () => {
     await employee();
     $("logoutBtn").click();
     await wait(200);
-    expect(document.querySelector("#view h2").textContent).toBe("How would you like to continue?");
+    expect(document.querySelector("#view h1").textContent).toBe("How would you like to continue?");
     expect([$("sideNav").hidden, pages().length]).toEqual([true, 0]);
     server.on("GET /api/portal/auth/session", signedOut());
     page.App.enter("employee");
     await wait(200);
-    expect(document.querySelector("#view h2").textContent).toBe("Sign in");
+    expect(document.querySelector("#view h1").textContent).toBe("Sign in");
     expect([$("sideNav").hidden, pages().length]).toEqual([true, 0]);
   });
 });

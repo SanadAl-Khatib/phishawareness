@@ -108,7 +108,7 @@ describe("an Allow until answered yes in a way the page cannot read (FX98, FX99 
     async () => {
       await allowDialog({ body: { ok: true } }, { review: [LIST, NETWORK] });
       await submitAllow();
-      const card = [text($("admbody").querySelector("h2")), ...[...$("admbody").querySelectorAll("p")].map(text)];
+      const card = [text($("admbody").querySelector("h1")), ...[...$("admbody").querySelectorAll("p")].map(text)];
       expect(card.slice(0, 2)).toEqual([FAILED, UNREAD]);
       expect(region("oops")).toBe(`${UNREAD} ${FAILED}: ${card[2]}`);
       expect(holding(UNREAD)).toEqual(["oops"]);

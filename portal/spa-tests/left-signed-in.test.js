@@ -51,7 +51,7 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const h2 = () => $("view").querySelector("h2").textContent;
+const h1 = () => $("view").querySelector("h1").textContent;
 const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 const line = () => $("left-in").textContent;
 const marker = () => sessionStorage.getItem(KEY);
@@ -79,7 +79,7 @@ async function adminLeft(routes) {
   const said = heardLine();
   held.resolve({ body: { admin: ADMIN, signed_in_until: UNTIL } });
   await wait(400);
-  expect(h2()).toBe(START);                                           // nothing of it drawn (point 1)
+  expect(h1()).toBe(START);                                           // nothing of it drawn (point 1)
   expect($("who").textContent).toBe("");
   return said;
 }
@@ -110,7 +110,7 @@ describe("the administrator's sign-in left at the start page, its quiet sign-out
       expect(outs()).toHaveLength(4);                                 // none in the 20 minutes after the third
       expect(line()).toBe(LEFT_ADMIN);
       expect(said()).toEqual([LEFT_ADMIN]);                           // said once
-      expect(h2()).toBe(START);
+      expect(h1()).toBe(START);
     });
 
   test("a later try that works: the line goes, the marker too, no more tries", async () => {
@@ -139,7 +139,7 @@ describe("the administrator's sign-in left at the start page, its quiet sign-out
     await wait(400);
     const keys = server.requests.slice(asked).map((r) => r.key);
     expect(keys).toEqual([ADM_OUT, ADM_SESSION]);                     // the sign-out first, then the session check
-    expect(h2()).toBe("Administrator sign in");
+    expect(h1()).toBe("Administrator sign in");
     expect(line()).toBe("");
     expect(marker()).toBeNull();
   });
@@ -149,7 +149,7 @@ describe("the administrator's sign-in left at the start page, its quiet sign-out
     page.App.enter("admin");
     await wait(400);
     expect(outs()).toHaveLength(2);
-    expect(h2()).toBe("Overview");
+    expect(h1()).toBe("Overview");
     expect($("who").textContent).toContain(ADMIN.email);
     expect(line()).toBe("");
     expect(marker()).toBeNull();
@@ -161,7 +161,7 @@ describe("the administrator's sign-in left at the start page, its quiet sign-out
       page.App.enter("admin");
       await wait(400);
       expect(outs()).toHaveLength(2);
-      expect(h2()).toBe("Administrator sign in");
+      expect(h1()).toBe("Administrator sign in");
       expect(line()).toBe("");
       expect(marker()).toBeNull();
       await wait(10 * MIN);
@@ -178,7 +178,7 @@ describe("the administrator's sign-in left at the start page, its quiet sign-out
     expect(outs()[1].headers["X-Portal-As"]).toBe("pa-1");
     expect(line()).toBe("");
     expect(marker()).toBeNull();
-    expect(h2()).toBe(START);
+    expect(h1()).toBe(START);
   });
 
   test("... not done: the line says so at once, and the sign-out is tried again later", async () => {
@@ -225,12 +225,12 @@ describe("the employee's code step left for a link page, its quiet sign-out refu
     await wait(200);
     window.location.hash = "#link=tok-123";
     await wait(200);
-    expect(h2()).toBe("Choose a new password");
+    expect(h1()).toBe("Choose a new password");
     // the code's late yes: signed in - the server clears the unfinished sign-in's cookies, as the real one does
     document.cookie = "portal_pending_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
     held.resolve({ body: { user: { id: "u1", email: EMAIL }, signed_in_until: UNTIL, recovery_codes_left: null } });
     await wait(400);
-    expect(h2()).toBe("Choose a new password");                      // never drawn over the link's form (FX131)
+    expect(h1()).toBe("Choose a new password");                      // never drawn over the link's form (FX131)
   }
   test("the line says so, with the employee's way out; tried again later", async () => {
     await employeeLeft({ [EMP_OUT]: BUSY });
@@ -258,14 +258,14 @@ describe("the employee's code step left for a link page, its quiet sign-out refu
     $("view").querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
     await wait(400);
     expect(line()).toBe(LEFT_EMPLOYEE);                               // the link's own sign-out refused too
-    expect(h2()).toBe("Sign in");
+    expect(h1()).toBe("Sign in");
     $("le").value = EMAIL; $("lp").value = "correct horse battery staple";
     $("view").querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
     await wait(200);
     $("cs").value = "234567";
     $("view").querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
     await wait(400);
-    expect(h2()).toBe("My training dashboard");
+    expect(h1()).toBe("My training");
     expect(line()).toBe("");
     expect(marker()).toBeNull();
   });
@@ -276,7 +276,7 @@ describe("the employee's code step left for a link page, its quiet sign-out refu
     page.App.enter("employee");
     await wait(400);
     expect(server.sent(EMP_OUT)).toHaveLength(2);
-    expect(h2()).toBe("Sign in");
+    expect(h1()).toBe("Sign in");
     expect(line()).toBe("");
   });
 });

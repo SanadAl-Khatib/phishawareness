@@ -233,7 +233,7 @@ const Emp = (() => {
          <p class="small field-error" id="cs-error"></p>`;
     App.view().innerHTML = `
       <div class="card auth-card">
-        <h2>Enter your code</h2>
+        <h1>Enter your code</h1>
         <p id="cs-intro" class="addr">Signing in as ${App.esc(step.email)}. ${recovery
           ? 'Type one of your recovery codes instead of the code from your authenticator app.'
           : 'Open your authenticator app and type the 6-digit code it shows for Awareness Portal.'}</p>
@@ -311,7 +311,7 @@ const Emp = (() => {
     App.title('Set up two-step sign-in');
     App.view().innerHTML = `
       <div class="card auth-card wide">
-        <h2>Set up two-step sign-in</h2>
+        <h1>Set up two-step sign-in</h1>
         <p class="addr">Signing in as ${App.esc(step.email)}. Every account signs in with its password and a code from an authenticator app - this account has none yet. ${App.esc(finishBy())}</p>
         <div id="su-body"><p class="muted">Loading...</p></div>
         <p class="small center step-links"><button type="button" class="linkish" data-n="${NONCE}" data-act="Emp.leave">Use another account</button></p>
@@ -377,7 +377,7 @@ const Emp = (() => {
     App.title('Save your recovery codes');
     App.view().innerHTML = `
       <div class="card auth-card wide">
-        <h2>Save your recovery codes</h2>
+        <h1>Save your recovery codes</h1>
         <p class="addr">Two-step sign-in is set up for ${App.esc(d.user.email)}.</p>
         ${App.codesHtml(shown,'Emp')}
         <div class="spacer"></div>
@@ -411,7 +411,7 @@ const Emp = (() => {
       App.title('Sign-in not checked');
       App.view().innerHTML = `
         <div class="card auth-card">
-          <h2>Your sign-in could not be checked</h2>
+          <h1>Your sign-in could not be checked</h1>
           <p>${App.esc(text)}</p>
           <button class="primary" data-n="${NONCE}" data-act="Emp.resume">Try again</button>
           <button class="ghost" data-n="${NONCE}" data-act="Emp.leave">Sign in with your password</button>
@@ -492,7 +492,7 @@ const Emp = (() => {
       App.title(dead?'Link cannot be used':'Link not checked');
       App.view().innerHTML = `
         <div class="card auth-card">
-          <h2>${dead?'This link cannot be used':'The link could not be checked'}</h2>
+          <h1>${dead?'This link cannot be used':'The link could not be checked'}</h1>
           <p>${App.esc(failed.message)}</p>
           ${dead?'':`<button class="primary" data-n="${NONCE}" data-act="Emp.linkPage">Try again</button> `}
           <button class="${dead?'primary':'ghost'}" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["login"]'>Go to sign in</button>
@@ -501,7 +501,7 @@ const Emp = (() => {
     }
     App.view().innerHTML = `
       <div class="card auth-card">
-        <h2>${App.esc(LINK_TITLES[info.purpose]||'Choose a password')}</h2>
+        <h1>${App.esc(LINK_TITLES[info.purpose]||'Choose a password')}</h1>
         <form data-n="${NONCE}" data-submit="Emp.doLink" novalidate>
         <label for="np-user">Account</label>
         <input id="np-user" type="email" autocomplete="username" readonly value="${App.esc(info.email)}">
@@ -593,7 +593,7 @@ const Emp = (() => {
       App.title('Training not loaded');
       App.view().innerHTML = `
         <div class="card auth-card">
-          <h2>Your training could not be loaded</h2>
+          <h1>Your training could not be loaded</h1>
           <p>${App.esc(e.message)}</p>
           <button class="primary" data-n="${NONCE}" data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>
         </div>`;
@@ -617,6 +617,10 @@ const Emp = (() => {
   // two-step page joined them; a div was not reachable by keyboard).
   const PAGES=[['training','My training'],['policies','Policies'],['history','History'],
                ['two-step','Two-step sign-in'],['security','Security']];
+  // a page's h1: its own name, the rail's (N716) - on the two pages that put the focus back on their
+  // heading, with the id they find it by
+  const ownName=(tab)=>(PAGES.find(([k])=>k===tab)||PAGES[0])[1];
+  const PAGE_IDS={'two-step':' id="ts-title" tabindex="-1"', security:' id="sec-title" tabindex="-1"'};
   function render(tab){
     drawn(tab);                          // the page chosen is the page drawn (R3-F1)
     App.title(tab==='two-step' ? 'Two-step sign-in' : tab==='security' ? 'Security' : 'My training');
@@ -625,7 +629,7 @@ const Emp = (() => {
     ts=idleTs();
     const me=cache.me;
     App.view().innerHTML = `
-      <h2>My training dashboard</h2>
+      <h1${PAGE_IDS[tab]||''}>${App.esc(ownName(tab))}</h1>
       ${statusBanner(me)}
       <div class="row" style="gap:14px;margin-bottom:8px">
         <div class="stat grow"><div class="l">Status</div><div class="n" style="font-size:1.2rem"><span class="badge status ${App.statusClass(me.status)}">${App.esc(me.status)}</span></div></div>
@@ -688,7 +692,6 @@ const Emp = (() => {
   function renderTwoStep(){
     $id('empbody').innerHTML = `
       <div class="card">
-        <h3 id="ts-title" tabindex="-1">Two-step sign-in</h3>
         <p>Signing in to this account takes your password and a code from your authenticator app. When the phone with the app is not at hand, a recovery code signs you in - each of them once.</p>
         <div id="ts-count"></div>
         <div id="ts-work"></div>
@@ -735,7 +738,7 @@ const Emp = (() => {
     const kind = o.any ? 'autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"'
                        : 'autocomplete="one-time-code" inputmode="numeric"';
     return `<form data-n="${NONCE}" data-submit="${o.act}" novalidate aria-labelledby="${o.id}-title">
-      <h4 id="${o.id}-title" tabindex="-1">${o.title}</h4>
+      <h2 id="${o.id}-title" tabindex="-1">${o.title}</h2>
       <p id="${o.id}-intro">${o.intro}</p>
       ${o.keyArea||''}
       <label for="${o.id}">${o.label}</label>
@@ -772,7 +775,7 @@ const Emp = (() => {
         hint:'Finish by '+App.clock(key.until)+' - after that, the key no longer works and you start again.',
         submit:'Use this app'});
     } else if(ts.view==='codes'){
-      box.innerHTML = `<h4 id="ts-codes" tabindex="-1">Save your new recovery codes</h4>
+      box.innerHTML = `<h2 id="ts-codes" tabindex="-1">Save your new recovery codes</h2>
         ${App.codesHtml(shown,'Emp')}
         <div class="spacer"></div>
         <button type="button" class="primary" data-n="${NONCE}" data-act="Emp.tsSaved">I have saved them</button>`;
@@ -959,7 +962,6 @@ const Emp = (() => {
     sec=null;
     $id('empbody').innerHTML = `
       <div class="card security">
-        <h3 id="sec-title" tabindex="-1">Security</h3>
         <p>What signed in to your account in the last 90 days, from where, and what was noticed.</p>
         <div class="sec-report"><p>If something here wasn't you, choose "This wasn't me".</p>
           <button type="button" class="danger" data-n="${NONCE}" data-act="Emp.askWasntMe">This wasn't me</button></div>
@@ -1006,7 +1008,7 @@ const Emp = (() => {
   function secReload(){ $id('sec-title').focus(); App.say(''); return loadSecurity(); }
   // `foot`: under the list (the credit line - N410)
   const secSection=(id, title, rows, empty, hint, item, foot='')=>`<section aria-labelledby="sec-h-${id}">
-      <h4 id="sec-h-${id}">${title}</h4>${hint ? `<p class="small muted">${hint}</p>` : ''}
+      <h2 id="sec-h-${id}">${title}</h2>${hint ? `<p class="small muted">${hint}</p>` : ''}
       ${rows.length ? `<ul class="sec-list" role="list">${rows.map(item).join('')}</ul>` : `<p class="small muted">${empty}</p>`}${foot}
     </section>`;
   // a row: what it is, where it came from - and its button, described by them
@@ -1285,7 +1287,7 @@ const Emp = (() => {
     App.view().innerHTML = `
       <p><a data-n="${NONCE}" data-act="Emp.dashboard" data-args='["training"]'><- Back to my training</a></p>
       <div class="card">
-        <h2>${App.esc(m.title)} <span class="pill">${App.esc(m.kind)}${m.level>1?' - L'+m.level:''}</span></h2>
+        <h1>${App.esc(m.title)} <span class="pill">${App.esc(m.kind)}${m.level>1?' - L'+m.level:''}</span></h1>
         ${embed}
         <div class="lesson">${m.lesson_html||''}</div>
         ${resource}
@@ -1295,7 +1297,7 @@ const Emp = (() => {
         </div>
         <p class="small muted">The exam unlocks after you've spent enough time on the lesson (this can't be skipped).</p>
       </div>
-      <div id="examcard" class="card ${d.unlocked?'':'hidden'}"><h3>Knowledge check</h3>
+      <div id="examcard" class="card ${d.unlocked?'':'hidden'}"><h2>Knowledge check</h2>
         <div id="exam">${examHtml(d.questions)}</div>
         <div class="spacer"></div>
         <button class="primary" data-n="${NONCE}" data-act="Emp.submitExam" data-args='["${aid}",${d.questions.length}]'>Submit answers</button>

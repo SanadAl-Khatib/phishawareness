@@ -68,7 +68,7 @@ describe("on a phone (760 px or narrower)", () => {
     await wait(200);
     expect(state()).toEqual(["false", false, true, false, true]);
     expect($("empbody").textContent.trim()).toBe("No attempts yet.");
-    expect(document.activeElement).toBe(document.querySelector("#view h2"));
+    expect(document.activeElement).toBe(document.querySelector("#view h1"));
   });
 
   test("signing out closes it", async () => {

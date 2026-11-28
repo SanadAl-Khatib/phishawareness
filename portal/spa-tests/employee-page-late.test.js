@@ -278,10 +278,10 @@ describe("a lesson (Start), answered late", () => {
       await employee({ [LESSON("a1")]: () => held.promise });
       await start(0);
       await start(1);
-      expect(text($("view").querySelector("h2"))).toContain("Phishing basics");
+      expect(text($("view").querySelector("h1"))).toContain("Phishing basics");
       held.resolve(lesson("USB safety"));
       await wait(400);
-      expect(text($("view").querySelector("h2"))).toContain("Phishing basics");
+      expect(text($("view").querySelector("h1"))).toContain("Phishing basics");
     });
   test("its refusal on its own page: said (as before)", async () => {
     await employee({ [LESSON("a1")]: BUSY });

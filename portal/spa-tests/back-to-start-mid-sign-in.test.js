@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const h2 = () => $("view").querySelector("h2").textContent;
+const h1 = () => $("view").querySelector("h1").textContent;
 const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 // the form's fields filled and sent - its answer may be held: not waited for
 function send(values) {
@@ -52,8 +52,8 @@ async function back() {
   b.focus();
   b.click();
   await wait(200);
-  expect(h2()).toBe(START);
-  expect(document.activeElement).toBe($("view").querySelector("h2"));
+  expect(h1()).toBe(START);
+  expect(document.activeElement).toBe($("view").querySelector("h1"));
 }
 // every text the status line, the alert line and the toast take from now on
 function heard() {
@@ -81,7 +81,7 @@ async function stays(held, answer) {
   const focus = document.activeElement, said = heard();
   held.resolve(typeof answer === "function" ? answer() : answer);
   await wait(400);
-  expect(h2()).toBe(START);
+  expect(h1()).toBe(START);
   expect(document.activeElement).toBe(focus);
   expect($("who").textContent).toBe("");
   expect(said()).toEqual([]);
@@ -136,11 +136,11 @@ describe("the administrator's sign-in on its way, then \"Back to the start page\
     await stays(held, { body: { admin: ADMIN, signed_in_until: UNTIL } });
     page.App.enter("admin");
     await wait(200);
-    expect(h2()).toBe("Administrator sign in");
+    expect(h1()).toBe("Administrator sign in");
     send(admin);
     await wait(400);
     expect(server.sent(ADM_LOGIN)).toHaveLength(2);
-    expect(h2()).toBe("Overview");
+    expect(h1()).toBe("Overview");
     expect($("who").textContent).toContain(ADMIN.email);
   });
 });
@@ -185,7 +185,7 @@ describe("the employee's password step on its way, then \"Back to the start page
     await stays(held, { status: 401, body: { detail: "Incorrect email or password." } });
     page.App.enter("employee");
     await wait(200);
-    expect(h2()).toBe("Sign in");
+    expect(h1()).toBe("Sign in");
     expect($("le").value).toBe(EMAIL);
   });
 });
@@ -194,7 +194,7 @@ describe("\"Back to the start page\" with nothing on its way (as before)", () =>
   test.each([["employee", "Sign in"], ["admin", "Administrator sign in"]])("the %s's form: the start page, its heading focused",
     async (mode, title) => {
       await form(mode, {});
-      expect(h2()).toBe(title);
+      expect(h1()).toBe(title);
       await back();
     });
 });

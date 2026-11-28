@@ -558,9 +558,9 @@ const App = (() => {
     document.title = t ? t+' - Awareness & Remediation Portal' : 'Awareness & Remediation Portal';
   }
 
-  // A new screen: the focus goes to its heading, so a screen reader reads it.
+  // A new screen: the focus goes to its h1 - the screen's name - so a screen reader reads it (N706).
   function focusHeading(){
-    const h=view().querySelector('h2');
+    const h=view().querySelector('h1');
     if(h){ h.setAttribute('tabindex','-1'); h.focus(); }
   }
 
@@ -654,7 +654,7 @@ const App = (() => {
     return `<div class="card-brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" `
       +`stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">`
       +`<path d="M12 3 21.5 20h-19Z"/><circle cx="12.8" cy="9.3" r="0.9"/><path d="M12.8 10.2v5a2.4 2.4 0 0 1-4.8 0v-1.3l1.2 1"/>`
-      +`</svg></span><span class="name">Awareness &amp; Remediation Portal</span></div><h2>${esc(title)}</h2>`;
+      +`</svg></span><span class="name">Awareness &amp; Remediation Portal</span></div><h1>${esc(title)}</h1>`;
   }
 
   // The rail's icons (Phase 8, item 7 - N705): drawn for this page, from this fixed map only; unseen by screen
@@ -737,7 +737,7 @@ const App = (() => {
       ? ` <button class="ghost" data-n="${NONCE}" data-act="Emp.authScreen" data-args='["forgot"]'>Forgot password?</button>` : '';
     view().innerHTML = `
       <div class="card auth-card">
-        <h2>You are signed out</h2>
+        <h1>You are signed out</h1>
         <p>${esc(body.detail)}</p>${where}
         <button class="primary" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${kind}"]'>Sign in again</button>${forgot}
       </div>`;
@@ -763,7 +763,7 @@ const App = (() => {
     setChrome(); title('Another account');
     view().innerHTML = `
       <div class="card auth-card">
-        <h2>Signed in to another account</h2>
+        <h1>Signed in to another account</h1>
         <p>This browser is now signed in to another account - nothing was done here. You can continue as that account, and sign out from its screens.</p>
         <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${kind}"]'>Continue as that account</button>
       </div>`;
@@ -1061,7 +1061,7 @@ const App = (() => {
     state.mode=null; setChrome(); say(''); title('');
     view().innerHTML = `
       <div class="card start-card">
-      <h2 class="center choose-heading">How would you like to continue?</h2>
+      <h1 class="center choose-heading">How would you like to continue?</h1>
       <div class="choose">
         <button type="button" class="card" aria-labelledby="choose-emp-t" aria-describedby="choose-emp-d" data-n="${NONCE}" data-act="App.enter" data-args='["employee"]'>
           <span class="choose-title" id="choose-emp-t">I'm an employee</span>
@@ -1111,7 +1111,7 @@ const App = (() => {
     title('Sign-in not checked');
     view().innerHTML = `
       <div class="card auth-card">
-        <h2>Your sign-in could not be checked</h2>
+        <h1>Your sign-in could not be checked</h1>
         <p>${esc(text)}</p>
         <button class="primary" data-n="${NONCE}" data-act="App.enter" data-args='["${mode}"]'>Try again</button>
         <button class="ghost" data-n="${NONCE}" data-act="App.signInAgain" data-args='["${mode}"]'>Sign in</button>

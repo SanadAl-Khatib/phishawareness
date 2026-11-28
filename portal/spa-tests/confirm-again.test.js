@@ -44,7 +44,7 @@ afterEach(() => {
 
 const asked = () => document.getElementById("confirm-dlg");
 const field = () => document.getElementById("cc");
-const heading = () => document.querySelector("#view h2");
+const heading = () => document.querySelector("#view h1");
 function sendCode(code) {
   field().value = code;
   field().focus();
@@ -80,14 +80,14 @@ describe("an employee's sign-in on a new network", () => {
     expect(asked().getAttribute("aria-labelledby")).toBe("confirm-h");
     expect(asked().getAttribute("aria-describedby")).toBe("confirm-p");
     expect(document.activeElement).toBe(field());
-    expect(heading().textContent).not.toBe("My training dashboard");        // the dashboard waits
+    expect(heading().textContent).not.toBe("My training");        // the dashboard waits
     await sendCode(" 123456 ");
     expect(server.sent(CONFIRM)).toHaveLength(1);
     expect(server.sent(CONFIRM)[0].json()).toEqual({ code: "123456" });
     expect(server.sent(CONFIRM)[0].headers["X-CSRF-Token"]).toBe("csrf-emp");
     expect(asked().open).toBe(false);
     expect(server.sent(ME)).toHaveLength(2);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 
   test("requests paused together share one question - one code sends them all again", async () => {
@@ -102,7 +102,7 @@ describe("an employee's sign-in on a new network", () => {
     for (const key of [ME, "GET /api/portal/assignments", "GET /api/portal/policies"]) {
       expect(server.sent(key)).toHaveLength(2);
     }
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 
   test("the session watch is paused too - it never reads as signed out", async () => {
@@ -114,7 +114,7 @@ describe("an employee's sign-in on a new network", () => {
     await sendCode("123456");
     expect(asked().open).toBe(false);
     expect(server.sent(EMP_SESSION)).toHaveLength(3);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 
   test("a wrong code is said at the field, which is emptied - the requests go on waiting", async () => {
@@ -208,7 +208,7 @@ describe("an employee's sign-in on a new network", () => {
     const pages = employeePages();
     await employee({ [ME]: [paused, pages[ME], paused, pages[ME]], [CONFIRM]: { body: { status: "ok" } } });
     await sendCode("123456");
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
     page.Emp.dashboard();
     await wait(200);
     expect(asked().open).toBe(true);
@@ -295,7 +295,7 @@ describe("the pause's loose ends (FX13)", () => {
     page.App.enter("employee");
     await wait(200);
     expect(asked().open).toBe(false);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
     expect(server.sent(ADM_SESSION)).toHaveLength(1);          // the admin's question asked nothing more
   });
 
@@ -320,7 +320,7 @@ describe("the pause's loose ends (FX13)", () => {
     expect(server.sent(CONFIRM)).toHaveLength(1);
     held.resolve({ body: { status: "ok" } });
     await wait(200);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 });
 
@@ -392,7 +392,7 @@ describe("a question another code has answered (FX16)", () => {
     expect(asked().open).toBe(false);
     expect(server.sent(ASSIGNMENTS)).toHaveLength(2);
     expect(server.sent(CONFIRM)).toHaveLength(1);
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 
   test("a request sent after the right code still asks", async () => {
@@ -400,7 +400,7 @@ describe("a question another code has answered (FX16)", () => {
     await employee({ [ME]: [paused, pages[ME]], [POLICIES]: [pages[POLICIES], paused, pages[POLICIES]],
                      [CONFIRM]: ok });
     await sendCode("123456");
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
     const later = page.App.api("/api/portal/policies");
     await wait(200);
     expect(asked().open).toBe(true);
@@ -418,7 +418,7 @@ describe("a question another code has answered (FX16)", () => {
       shownAgain();
       await wait(200);
       expect(asked().open).toBe(false);
-      expect(heading().textContent).toBe("My training dashboard");
+      expect(heading().textContent).toBe("My training");
       for (const key of [ME, ASSIGNMENTS, POLICIES]) expect(server.sent(key)).toHaveLength(2);
       expect(server.sent(CONFIRM)).toHaveLength(0);
     });
@@ -433,7 +433,7 @@ describe("a question another code has answered (FX16)", () => {
       const THEIRS = [{ id: "p1" }];
       await employee({ [ASSIGNMENTS]: [pages[ASSIGNMENTS], paused, () => probe.promise],
                        [POLICIES]: [pages[POLICIES], paused, { body: THEIRS }] });
-      expect(heading().textContent).toBe("My training dashboard");
+      expect(heading().textContent).toBe("My training");
       const first = page.App.api("/api/portal/assignments");
       await wait(200);
       expect(asked().open).toBe(true);
@@ -461,7 +461,7 @@ describe("a question another code has answered (FX16)", () => {
       const pages = employeePages();
       const OTHER = { status: 409, body: { detail: "Another account is signed in.", code: "other_account" } };
       await employee({ [ASSIGNMENTS]: [pages[ASSIGNMENTS], paused, OTHER] });
-      expect(heading().textContent).toBe("My training dashboard");
+      expect(heading().textContent).toBe("My training");
       let got = "waiting";
       page.App.api("/api/portal/assignments").then((d) => { got = d; }, (e) => { got = e; });
       await wait(200);
@@ -486,7 +486,7 @@ describe("a question another code has answered (FX16)", () => {
     expect(asked().open).toBe(true);
     expect(server.requests.filter((r) => [ME, ASSIGNMENTS, POLICIES].includes(r.key))).toHaveLength(4);
     await sendCode("123456");
-    expect(heading().textContent).toBe("My training dashboard");
+    expect(heading().textContent).toBe("My training");
   });
 
   test("a step-up sent before the right code is not sent again either (N125) - and nothing is asked", async () => {

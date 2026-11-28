@@ -39,7 +39,7 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-const card = () => [text($("admbody").querySelector("h2")), ...[...$("admbody").querySelectorAll("p")].map(text)];
+const card = () => [text($("admbody").querySelector("h1")), ...[...$("admbody").querySelectorAll("p")].map(text)];
 async function markReviewed(answer, again) {
   server = portalServer({ [ADM_SESSION]: session(ADMIN), "GET /api/portal/admin/overview": OVERVIEW,
                           "GET /api/portal/admin/activity": { body: [] }, [REVIEW]: [list(ENTRY), again],
@@ -80,7 +80,7 @@ describe("Mark reviewed, then the lists cannot be read again: the card says both
       expect(region("oops")).toBe(`${said} ${FAILED}: ${why}`);
       expect(region("say")).toBe("");
       expect($("rv")).toBeNull();                                    // the list read before is gone with it
-      expect(document.activeElement).toBe($("admbody").querySelector("h2"));
+      expect(document.activeElement).toBe($("admbody").querySelector("h1"));
     });
 
   test("the re-read works: the list again, what happened said, the focus on the list's heading - as before",

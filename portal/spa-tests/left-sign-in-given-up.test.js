@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const h2 = () => $("view").querySelector("h2").textContent;
+const h1 = () => $("view").querySelector("h1").textContent;
 const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 const pending = () => document.cookie.split("; ").some((c) => c.startsWith("portal_pending_csrf="));
 // the server's own cookies: the late yes sets the unfinished sign-in's pair, the cancel clears it
@@ -68,10 +68,10 @@ describe("a left password step's late yes gives the unfinished sign-in up at the
     const held = await passwordStepHeld();
     leave();
     await wait(200);
-    expect(h2()).toBe(title);
+    expect(h1()).toBe(title);
     held.resolve(begins());
     await wait(400);
-    expect(h2()).toBe(title);
+    expect(h1()).toBe(title);
     expect(server.sent(CANCEL)).toHaveLength(1);
     expect(server.sent(CANCEL)[0].headers["X-CSRF-Token"]).toBe("proof-1");
     expect(server.sent(CANCEL)[0].headers["X-Portal-As"]).toBeUndefined();
@@ -87,7 +87,7 @@ describe("a left password step's late yes gives the unfinished sign-in up at the
     page.App.enter("employee");
     await wait(400);
     expect(server.sent(STATE)).toHaveLength(0);
-    expect(h2()).toBe("Sign in");
+    expect(h1()).toBe("Sign in");
   });
 
   test("a reload: the start page - the left sign-in is not taken up again", async () => {
@@ -102,7 +102,7 @@ describe("a left password step's late yes gives the unfinished sign-in up at the
     page.App.boot();
     await wait(400);
     expect(server.sent(STATE)).toHaveLength(0);
-    expect(h2()).toBe(START);
+    expect(h1()).toBe(START);
   });
 
   test("a cancel that is refused changes nothing on the page (the sign-in ends by itself)", async () => {
@@ -112,7 +112,7 @@ describe("a left password step's late yes gives the unfinished sign-in up at the
     held.resolve(begins());
     await wait(400);
     expect(server.sent(CANCEL)).toHaveLength(1);
-    expect(h2()).toBe(START);
+    expect(h1()).toBe(START);
     expect($("say").textContent + $("oops").textContent).toBe("");
   });
 });
@@ -130,7 +130,7 @@ describe("as before", () => {
     const held = await passwordStepHeld();
     held.resolve(begins());
     await wait(400);
-    expect(h2()).toBe("Enter your code");
+    expect(h1()).toBe("Enter your code");
     expect(server.sent(CANCEL)).toHaveLength(0);
   });
 });

@@ -258,7 +258,7 @@ async function employee(routes = {}) {
 }
 async function toLesson() {
   await tap("Start");
-  expect(text($("view").querySelector("h2"))).toContain("USB safety");
+  expect(text($("view").querySelector("h1"))).toContain("USB safety");
   document.querySelector('input[name="q0"][value="1"]').checked = true;
 }
 const back = async () => {

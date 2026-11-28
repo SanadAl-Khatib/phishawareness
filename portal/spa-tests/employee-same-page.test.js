@@ -251,7 +251,7 @@ describe("(b) a choice whose dashboard read is on its way draws only while no la
     held.resolve();
     await wait(400);
     expect(current()).toBe("History");
-    expect($("view").querySelector("h2").textContent).toBe("My training dashboard");
+    expect($("view").querySelector("h1").textContent).toBe("History");
   });
 
   test("the earlier choice's late answer moves no focus", async () => {

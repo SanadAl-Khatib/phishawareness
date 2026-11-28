@@ -37,7 +37,7 @@ afterEach(() => {
   process.env.TZ = TZ;
 });
 
-const heading = () => document.querySelector("#view h2");
+const heading = () => document.querySelector("#view h1");
 function submit(values) {
   for (const [id, value] of Object.entries(values)) document.getElementById(id).value = value;
   document.querySelector("#view form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));

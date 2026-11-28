@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const heading = () => $("view").querySelector("h2").textContent;
+const heading = () => $("view").querySelector("h1").textContent;
 // ann on her Policies page; "I have read and agree" - the dashboard is read again, its /me held; then a link page
 async function linkOverADashboardOnItsWay(routes = {}) {
   const held = deferred();

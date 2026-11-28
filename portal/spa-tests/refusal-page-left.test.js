@@ -67,7 +67,7 @@ const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
 const tabs = () => document.getElementById("sideNav");
 const current = () => tabs().querySelector("[aria-current=page]").textContent;
-const heading = () => text($("admbody").querySelector("h2"));
+const heading = () => text($("admbody").querySelector("h1"));
 async function tap(label, root = $("view")) {
   const b = buttonsIn(root).find((x) => x.textContent.trim() === label);
   if (!b) throw new Error(`no button "${label}"`);

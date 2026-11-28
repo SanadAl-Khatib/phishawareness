@@ -59,7 +59,7 @@ function submit(values = {}) {
   document.querySelector("#view form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
   return wait(200);
 }
-const h2 = () => document.querySelector("#view h2");
+const h1 = () => document.querySelector("#view h1");
 const button = (text) => [...document.querySelectorAll("#view button, #sideNav button")].find((b) => b.textContent.trim() === text);
 const tap = (text) => { button(text).click(); return wait(200); };
 const field = (id) => document.getElementById(id);
@@ -78,8 +78,8 @@ async function passwordStep(next, routes = {}) {
 describe("the code step", () => {
   test("follows a right password: its heading has the focus, it names the account and the deadline", async () => {
     await passwordStep("code");
-    expect(h2().textContent).toBe("Enter your code");
-    expect(document.activeElement).toBe(h2());
+    expect(h1().textContent).toBe("Enter your code");
+    expect(document.activeElement).toBe(h1());
     expect(document.title).toBe("Enter your code - Awareness & Remediation Portal");
     expect(field("cs-intro").textContent).toBe(`Signing in as ${EMAIL}. Open your authenticator app and type `
       + "the 6-digit code it shows for Awareness Portal.");
@@ -108,8 +108,8 @@ describe("the code step", () => {
   test("a right code signs in: the dashboard, its heading focused, the header names the account", async () => {
     await passwordStep("code", { [CODE]: signedIn({ recovery_codes_left: null }) });
     await submit({ cs: "123456" });
-    expect(h2().textContent).toBe("My training dashboard");
-    expect(document.activeElement).toBe(h2());
+    expect(h1().textContent).toBe("My training");
+    expect(document.activeElement).toBe(h1());
     expect(document.getElementById("who").textContent).toBe(EMAIL);
     expect(region("say")).toBe("Signed in.");
   });
@@ -123,7 +123,7 @@ describe("the code step", () => {
     expect(field("cs").value).toBe("");
     expect(region("oops")).toBe(said);
     expect(document.activeElement).toBe(field("cs"));
-    expect(h2().textContent).toBe("Enter your code");    // never "You are signed out"
+    expect(h1().textContent).toBe("Enter your code");    // never "You are signed out"
   });
 
   test("one try left is said in the singular", async () => {
@@ -161,7 +161,7 @@ describe("the code step", () => {
     await passwordStep("code", { [CODE]: signedIn({ recovery_codes_left: 2 }) });
     await tap("Use a recovery code");
     await submit({ cs: "AAAA-BBBB-CC" });
-    expect(h2().textContent).toBe("My training dashboard");
+    expect(h1().textContent).toBe("My training");
     expect(region("say")).toBe("Signed in with a recovery code. You have 2 recovery codes left. Make new ones "
       + "under \"Two-step sign-in\" - without one, a lost phone locks you out until an administrator resets "
       + "your two-step sign-in.");
@@ -186,16 +186,16 @@ describe("the code step", () => {
   test("a sign-in that is over goes back to the password - the address kept, the server's sentence said", async () => {
     await passwordStep("code", { [CODE]: refused(401, "start_again", START_AGAIN) });
     await submit({ cs: "000000" });
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
     expect(field("le").value).toBe(EMAIL);
     expect(region("oops")).toBe(START_AGAIN);
-    expect(document.activeElement).toBe(h2());
+    expect(document.activeElement).toBe(h1());
   });
 
   test("a sign-in another tab replaced: the password again, in the page's own words", async () => {
     await passwordStep("code", { [CODE]: refused(403, "not_this_sign_in", "This is not the sign-in ...") });
     await submit({ cs: "123456" });
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
     expect(region("oops")).toBe("Another sign-in was started in this browser, so this one cannot go on - sign "
       + "in again with your password.");
   });
@@ -211,7 +211,7 @@ describe("the code step", () => {
     await passwordStep("code", { [CANCEL]: { body: { status: "cancelled" } } });
     await tap("Use another account");
     expect(server.sent(CANCEL)[0].headers["X-CSRF-Token"]).toBe("proof-1");
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
     expect(field("le").value).toBe("");
   });
 
@@ -219,10 +219,10 @@ describe("the code step", () => {
     const held = deferred();
     await passwordStep("code", { [CANCEL]: () => held.promise });
     await tap("Use another account");
-    expect(h2().textContent).toBe("Enter your code");
+    expect(h1().textContent).toBe("Enter your code");
     held.resolve({ body: { status: "cancelled" } });
     await wait(0);
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
   });
 
   test("a refusal leaves the focus where the person moved it meanwhile", async () => {
@@ -250,8 +250,8 @@ describe("the code step", () => {
 describe("setting two-step sign-in up", () => {
   test("asks for the key with the proof and shows it: the steps, the QR code, the key", async () => {
     await passwordStep("set_up", { [START]: { body: KEY } });
-    expect(h2().textContent).toBe("Set up two-step sign-in");
-    expect(document.activeElement).toBe(h2());
+    expect(h1().textContent).toBe("Set up two-step sign-in");
+    expect(document.activeElement).toBe(h1());
     expect(server.sent(START)[0].headers["X-CSRF-Token"]).toBe("proof-1");
     expect(document.querySelector("#view p").textContent).toBe(`Signing in as ${EMAIL}. Every account signs in `
       + "with its password and a code from an authenticator app - this account has none yet. Finish by 09:30 - "
@@ -303,17 +303,17 @@ describe("setting two-step sign-in up", () => {
     await submit({ su: "123456" });
     expect(server.sent(CONFIRM)[0].headers["X-CSRF-Token"]).toBe("proof-1");
     expect(server.sent(CONFIRM)[0].json()).toEqual({ code: "123456" });
-    expect(h2().textContent).toBe("Save your recovery codes");
-    expect(document.activeElement).toBe(h2());
+    expect(h1().textContent).toBe("Save your recovery codes");
+    expect(document.activeElement).toBe(h1());
     expect(document.getElementById("who").textContent).toBe(EMAIL);     // signed in
-    expect(document.querySelector("#view h2 + p").classList.contains("addr")).toBe(true);   // FX12
+    expect(document.querySelector("#view h1 + p").classList.contains("addr")).toBe(true);   // FX12
     const list = document.querySelector("#view ul.codes");
     expect(list.getAttribute("aria-label")).toBe("Recovery codes");
     expect([...list.querySelectorAll("li")].map((li) => li.textContent)).toEqual(CODES);
     expect(server.sent("GET /api/portal/me")).toEqual([]);             // nothing else opened yet
     await tap("I have saved them");
-    expect(h2().textContent).toBe("My training dashboard");
-    expect(document.activeElement).toBe(h2());
+    expect(h1().textContent).toBe("My training");
+    expect(document.activeElement).toBe(h1());
     expect(region("say")).toBe("Signed in.");
   });
 
@@ -387,18 +387,18 @@ describe("setting two-step sign-in up", () => {
                                              { body: KEY }] });
     expect(region("oops")).toBe("The server is busy - try again in a moment.");
     expect(field("su")).toBeNull();
-    expect(document.activeElement).toBe(h2());          // the focus was not in the box: it stays (A6)
+    expect(document.activeElement).toBe(h1());          // the focus was not in the box: it stays (A6)
     button("Try again").focus();                          // as a real click does
     await tap("Try again");
     expect(field("su-key").textContent).toBe("JBSW Y3DP EHPK 3PXP");
     // the button went with the message: the focus was handed to the heading
-    expect(document.activeElement).toBe(h2());
+    expect(document.activeElement).toBe(h1());
     expect(server.sent(START)).toHaveLength(2);
   });
 
   test("a sign-in that is over while the key is asked for: the password again", async () => {
     await passwordStep("set_up", { [START]: refused(401, "start_again", START_AGAIN) });
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
     expect(region("oops")).toBe(START_AGAIN);
   });
 });
@@ -413,8 +413,8 @@ describe("a reload in the middle of a sign-in", () => {
 
   test("takes the sign-in up where it was - with the proof the browser holds", async () => {
     await reload({ body: step("code") });
-    expect(h2().textContent).toBe("Enter your code");
-    expect(document.activeElement).toBe(h2());
+    expect(h1().textContent).toBe("Enter your code");
+    expect(document.activeElement).toBe(h1());
     server.on(CODE, refused(401, "wrong_code", WRONG, { tries_left: 4 }));
     await submit({ cs: "000000" });
     expect(server.sent(CODE)[0].headers["X-CSRF-Token"]).toBe("proof-9");
@@ -433,32 +433,32 @@ describe("a reload in the middle of a sign-in", () => {
     server = portalServer({ [EMP_SESSION]: signedOut(), [STATE]: { body: step("code") } });
     page = loadPortal();
     page.App.boot();
-    expect(h2().textContent).toBe("How would you like to continue?");
+    expect(h1().textContent).toBe("How would you like to continue?");
     document.cookie = "portal_pending_csrf=proof-3; path=/";       // another tab began one
     page.App.enter("employee");
     await wait(200);
-    expect(h2().textContent).toBe("Enter your code");
+    expect(h1().textContent).toBe("Enter your code");
   });
 
   test("a set-up goes on at the set-up", async () => {
     await reload({ body: step("set_up") }, { [START]: { body: KEY } });
-    expect(h2().textContent).toBe("Set up two-step sign-in");
+    expect(h1().textContent).toBe("Set up two-step sign-in");
     expect(server.sent(START)[0].headers["X-CSRF-Token"]).toBe("proof-9");
   });
 
   test("a sign-in that is over: the password form, saying why", async () => {
     await reload(refused(401, "start_again", START_AGAIN));
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
     expect(region("oops")).toBe(START_AGAIN);
   });
 
   test("no answer: said, with a way on", async () => {
     await reload([{ status: 503, body: { detail: "The server is busy - try again in a moment." } },
                   { body: step("code") }]);
-    expect(h2().textContent).toBe("Your sign-in could not be checked");
+    expect(h1().textContent).toBe("Your sign-in could not be checked");
     expect(region("oops")).toBe("The server is busy - try again in a moment.");
     await tap("Try again");
-    expect(h2().textContent).toBe("Enter your code");
+    expect(h1().textContent).toBe("Enter your code");
   });
 });
 
@@ -470,7 +470,7 @@ test("the upgrade's signed-out screen says the server's sentence", async () => {
   page.App.boot();
   page.App.enter("employee");
   await wait(200);
-  expect(h2().textContent).toBe("You are signed out");
+  expect(h1().textContent).toBe("You are signed out");
   expect(region("oops")).toBe(why);
 });
 
@@ -505,11 +505,11 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
     await send("cs", "123456");
     await tap("Use another account");
     expect(server.sent(CANCEL)).toEqual([]);
-    expect(h2().textContent).toBe("Enter your code");
+    expect(h1().textContent).toBe("Enter your code");
     expect(region("oops")).toBe(WAIT_ANSWER);
     held.resolve(signedIn());
     await wait(200);
-    expect(h2().textContent).toBe("My training dashboard");
+    expect(h1().textContent).toBe("My training");
     expect(document.getElementById("who").textContent).toBe(EMAIL);
   });
 
@@ -546,7 +546,7 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
     expect(region("oops")).toBe(WAIT_ANSWER);
     held.resolve({ body: { status: "cancelled" } });
     await wait(200);
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
   });
 
   test("... nor a set-up code", async () => {
@@ -568,7 +568,7 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
     await anotherSignIn();
     held.resolve({ body: { status: "cancelled" } });
     await wait(200);
-    expect(h2().textContent).toBe("Enter your code");
+    expect(h1().textContent).toBe("Enter your code");
     await send("cs", "000000");                           // and it can be used
     expect(server.sent(CODE)[0].headers["X-CSRF-Token"]).toBe("proof-2");
   });
@@ -579,10 +579,10 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
     page.Emp.resume();                                    // asked, the answer on its way
     await wait(0);
     await send("cs", "000000");
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
     held.resolve({ body: step("code") });
     await wait(200);
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
     expect(region("oops")).toBe(START_AGAIN);
   });
 
@@ -592,7 +592,7 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
     await send("cs", "000000");
     await tap("Use another account");
     expect(server.sent(CANCEL)).toHaveLength(1);
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
   });
 
   test("a right code answered after the page began another sign-in: signed out at once, as that account", async () => {
@@ -601,13 +601,13 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
                                  [LOGOUT]: { body: { status: "signed_out" } } });
     await send("cs", "123456");
     await anotherSignIn();
-    expect(h2().textContent).toBe("Enter your code");
+    expect(h1().textContent).toBe("Enter your code");
     held.resolve(signedIn());
     await wait(200);
     const [out] = server.sent(LOGOUT);
     expect(out.headers["X-Portal-As"]).toBe("u1");      // never a newer sign-in of this browser
     expect(out.headers["X-CSRF-Token"]).toBe("csrf-emp");
-    expect(h2().textContent).toBe("Enter your code");     // the sign-in on screen goes on
+    expect(h1().textContent).toBe("Enter your code");     // the sign-in on screen goes on
     expect(document.getElementById("who").textContent).toBe("");
     expect(server.sent("GET /api/portal/me")).toEqual([]);
     expect(region("say")).toBe("");
@@ -621,8 +621,8 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
     await anotherSignIn();
     held.resolve(signedIn());
     await wait(200);
-    expect(h2().textContent).toBe("My training dashboard");
-    expect(document.activeElement).toBe(h2());
+    expect(h1().textContent).toBe("My training");
+    expect(document.activeElement).toBe(h1());
     expect(document.getElementById("who").textContent).toBe(EMAIL);
     expect(region("oops")).toBe(NOT_LEFT);
   });
@@ -635,7 +635,7 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
     await anotherSignIn();
     held.resolve(signedIn());
     await wait(200);
-    expect(h2().textContent).toBe("Enter your code");
+    expect(h1().textContent).toBe("Enter your code");
     expect(document.getElementById("who").textContent).toBe("");
     expect(server.sent("GET /api/portal/me")).toEqual([]);
   });
@@ -649,7 +649,7 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
     held.resolve(signedIn({ recovery_codes: CODES }));
     await wait(200);
     expect(server.sent(LOGOUT)[0].headers["X-Portal-As"]).toBe("u1");
-    expect(h2().textContent).toBe("Enter your code");     // no recovery codes over it
+    expect(h1().textContent).toBe("Enter your code");     // no recovery codes over it
     expect(document.getElementById("who").textContent).toBe("");
   });
 
@@ -671,7 +671,7 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
     await anotherSignIn();
     held.resolve({ body: KEY });
     await wait(200);
-    expect(h2().textContent).toBe("Enter your code");
+    expect(h1().textContent).toBe("Enter your code");
     expect(field("su-key")).toBeNull();
   });
 
@@ -683,14 +683,14 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
     page = loadPortal({ cookies: { portal_csrf: "csrf-emp", portal_pending_csrf: "proof-9" } });
     page.App.boot();
     await wait(200);
-    expect(h2().textContent).toBe("Your sign-in could not be checked");
+    expect(h1().textContent).toBe("Your sign-in could not be checked");
     button("Try again").click();
     await wait(200);
     await tap("Sign in with your password");
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
     held.resolve({ body: step("code") });
     await wait(200);
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
   });
 
   test("... nor does its failure", async () => {
@@ -706,7 +706,7 @@ describe("one sign-in at a time on the page (6c review C1)", () => {
     await tap("Sign in with your password");
     held.resolve({ status: 503, body: { detail: "The server is busy - try again in a moment." } });
     await wait(200);
-    expect(h2().textContent).toBe("Sign in");
+    expect(h1().textContent).toBe("Sign in");
     expect(region("oops")).toBe("");
   });
 });

@@ -40,7 +40,7 @@ const event = (kind, country, more = {}) => ({ kind, browser: "Firefox", network
 const lists = (events) => ({ sessions: [HERE], unfinished: [], devices: [], sign_ins: [], events,
                              wrong_passwords: [] });
 const noticed = () => [...document.querySelectorAll("#empbody section")]
-  .find((s) => s.querySelector("h4").textContent === "What was noticed");
+  .find((s) => s.querySelector("h2").textContent === "What was noticed");
 const items = () => [...noticed().querySelectorAll("li")].map(text);
 const credits = () => document.querySelectorAll("#empbody .credit");
 // Signed in, on the dashboard; then its Security page with these events.

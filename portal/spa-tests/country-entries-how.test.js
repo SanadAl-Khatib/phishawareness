@@ -92,7 +92,7 @@ describe("a country entry says how it came (W1, N508)", () => {
     page.App.enter("employee");
     await wait(200);
     await press("Security");
-    const noticed = [...$("empbody").querySelectorAll("section")].find((s) => s.querySelector("h4").textContent
+    const noticed = [...$("empbody").querySelectorAll("section")].find((s) => s.querySelector("h2").textContent
       === "What was noticed");
     expect(noticed.querySelector("li b").textContent).toBe(said);
   });

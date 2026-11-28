@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const heading = () => $("view").querySelector("h2").textContent;
+const heading = () => $("view").querySelector("h1").textContent;
 const open = (d) => !!d && d.open;
 async function tap(label) {
   const b = buttonsIn($("view")).find((x) => x.textContent.trim().startsWith(label));

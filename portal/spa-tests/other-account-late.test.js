@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const heading = () => $("view").querySelector("h2").textContent;
+const heading = () => $("view").querySelector("h1").textContent;
 async function continueAsThatAccount() {
   expect(heading()).toBe("Signed in to another account");
   buttonsIn($("view")).find((b) => b.textContent === "Continue as that account").click();
@@ -61,7 +61,7 @@ describe("an answer of a sign-in the tab left for another account lands nowhere 
     held.resolve(late);                                           // ann's /me, answered at last
     await wait(200);
     expect($("who").textContent).toBe("bob@example.test");        // was: ann@example.test
-    expect(heading()).toBe("My training dashboard");
+    expect(heading()).toBe("My training");
     expect($("view").querySelector(".badge.status").textContent).toBe("remediation");
     expect(region("oops")).toBe("");
     await wait(MIN);                                              // the next request is bob's

@@ -167,7 +167,7 @@ describe("resetting an employee's two-step sign-in", () => {
     expect(dlg().open).toBe(false);
     expect(document.getElementById("emp-two-step").textContent).toBe("Not set up");
     expect(button("Reset two-step sign-in", document.getElementById("admbody"))).toBeUndefined();
-    expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
+    expect(document.activeElement).toBe(document.querySelector("#admbody h1"));
     expect(region("say")).toBe("Two-step sign-in was reset for ann@example.test - their sign-ins have ended, "
       + "and they set it up again at their next sign-in.");
   });
@@ -183,7 +183,7 @@ describe("resetting an employee's two-step sign-in", () => {
     expect(dlg().open).toBe(false);
     expect(document.getElementById("emp-two-step").textContent).toBe("Not set up");
     expect(button("Reset two-step sign-in", document.getElementById("admbody"))).toBeUndefined();
-    expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
+    expect(document.activeElement).toBe(document.querySelector("#admbody h1"));
     expect(region("say")).toBe("Two-step sign-in was reset for ann@example.test - their sign-ins have ended, "
       + "and they set it up again at their next sign-in.");
     page.Adm.askReset("e1");                                    // no second reset of the same
@@ -206,7 +206,7 @@ describe("resetting an employee's two-step sign-in", () => {
                          "POST /api/portal/admin/auth/logout": { status: 204 } });
     await tap("Reset two-step sign-in");
     await submitReset("123456");
-    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
+    expect(document.querySelector("#view h1").textContent).toBe("You are signed out");
     expect(region("oops")).toBe("You were signed out.");
     expect(region("say")).toBe("");
   });
@@ -385,8 +385,8 @@ describe("resetting an employee's two-step sign-in", () => {
     await tap("Reset two-step sign-in");
     await submitReset("123456");
     expect(dlg().open).toBe(false);
-    expect(document.querySelector("#view h2").textContent).toBe("You are signed out");
-    expect(document.activeElement).toBe(document.querySelector("#view h2"));
+    expect(document.querySelector("#view h1").textContent).toBe("You are signed out");
+    expect(document.activeElement).toBe(document.querySelector("#view h1"));
     expect(region("oops")).toContain("That sign-in was at");
   });
 
@@ -395,7 +395,7 @@ describe("resetting an employee's two-step sign-in", () => {
     await tap("Reset two-step sign-in");
     await submitReset("123456");
     expect(dlg().open).toBe(false);
-    expect(document.querySelector("#view h2").textContent).toBe("Signed in to another account");
+    expect(document.querySelector("#view h1").textContent).toBe("Signed in to another account");
   });
 });
 
@@ -418,7 +418,7 @@ describe("the Activity list", () => {
   test("shows what happened to employees' accounts, newest first, in words", async () => {
     await signedIn(BOSS, { [ACTIVITY]: { body: ROWS } });
     await tap("Activity");
-    expect(document.querySelector("#admbody h2").textContent).toBe("Activity");
+    expect(document.querySelector("#admbody h1").textContent).toBe("Activity");
     const heads = [...document.querySelectorAll("#admbody thead th")].map((th) => th.textContent);
     expect(heads).toEqual(["When", "Account", "What happened", "By"]);
     const cells = [...document.querySelectorAll("#admbody tbody tr")].map((r) => [...r.children].map((c) => c.textContent));
@@ -470,7 +470,7 @@ describe("the Activity list", () => {
     expect(box.getAttribute("role")).toBe("region");
     expect(box.getAttribute("tabindex")).toBe("0");
     const name = document.getElementById(box.getAttribute("aria-labelledby"));
-    expect(name && name.tagName).toBe("H3");
+    expect(name && name.tagName).toBe("H2");
     expect(name.textContent).toBe("What happened");
   });
 
@@ -484,12 +484,12 @@ describe("the Activity list", () => {
     await signedIn(BOSS, { [ACTIVITY]: [{ status: 503, body: { detail: "The server is busy - try again in a moment." } },
                                         { body: ROWS }] });
     await tap("Activity");
-    expect(document.querySelector("#admbody h2").textContent).toBe("The activity could not be loaded");
-    expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
+    expect(document.querySelector("#admbody h1").textContent).toBe("The activity could not be loaded");
+    expect(document.activeElement).toBe(document.querySelector("#admbody h1"));
     expect(region("oops")).toBe("The server is busy - try again in a moment.");
     await tap("Try again");
-    expect(document.querySelector("#admbody h2").textContent).toBe("Activity");
-    expect(document.activeElement).toBe(document.querySelector("#admbody h2"));
+    expect(document.querySelector("#admbody h1").textContent).toBe("Activity");
+    expect(document.activeElement).toBe(document.querySelector("#admbody h1"));
   });
 });
 

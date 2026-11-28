@@ -71,7 +71,7 @@ def test_an_ended_session_or_another_account_is_shown_not_acted_on():
 
 def test_the_signed_out_screen_says_why_and_offers_the_way_back():
     ended = _fn("ended")
-    assert "<h2>You are signed out</h2>" in ended and "${esc(body.detail)}" in ended
+    assert "<h1>You are signed out</h1>" in ended and "${esc(body.detail)}" in ended
     assert "body.code==='signed_in_elsewhere'" in ended and "whereText(w)" in ended
     assert 'data-act="App.signInAgain" data-args=\'["${kind}"]\'' in ended
     assert "data-act=\"Emp.authScreen\" data-args='[\"forgot\"]'" in ended   # "reset your password"

@@ -52,7 +52,7 @@ test("the server's yes signs the browser out", async () => {
   await signOut();
   expect(server.sent(EMP_OUT)).toHaveLength(1);
   expect(who()).toBe("");
-  expect(document.querySelector("h2").textContent).toBe("How would you like to continue?");
+  expect(document.querySelector("h1").textContent).toBe("How would you like to continue?");
   expect(region("say")).toBe("Signed out.");
   const asked = server.sent(EMP_SESSION).length;
   await wait(5 * MIN);
@@ -68,7 +68,7 @@ test.each([
   await signOut();
   expect(region("oops")).toBe("Could not sign out - try again.");
   expect(who()).toBe("ann@example.test");
-  expect(document.querySelector("h2").textContent).toBe("My training dashboard");
+  expect(document.querySelector("h1").textContent).toBe("My training");
   const asked = server.sent(EMP_SESSION).length;
   await wait(MIN);
   expect(server.sent(EMP_SESSION).length).toBeGreaterThan(asked);   // still watched
@@ -79,7 +79,7 @@ test("refused because this browser is now another account's: that screen, nothin
     detail: "This browser is now signed in to another account.", code: "other_account" } } });
   await signOut();
   expect(server.sent(EMP_OUT)[0].headers["X-Portal-As"]).toBe("u1");
-  expect(document.querySelector("h2").textContent).toBe("Signed in to another account");
+  expect(document.querySelector("h1").textContent).toBe("Signed in to another account");
   expect(who()).toBe("");
   expect(region("oops")).toBe("This browser is now signed in to another account.");
 });
@@ -101,10 +101,10 @@ test("a link page opened while an administrator is signed in: the admin's watch 
   window.history.replaceState(null, "", "/#link=reset-token");
   window.dispatchEvent(new Event("hashchange"));
   await wait(200);
-  expect(document.querySelector("h2").textContent).toBe("Choose a new password");
+  expect(document.querySelector("h1").textContent).toBe("Choose a new password");
   await wait(MIN + 1000);                                   // was: the admin's "Still there?"
   expect(!!dialog() && dialog().open).toBe(false);
-  expect(document.querySelector("h2").textContent).toBe("Choose a new password");
+  expect(document.querySelector("h1").textContent).toBe("Choose a new password");
   expect(server.sent(ADM_OUT)).toHaveLength(0);
   expect(server.sent(EMP_OUT)).toHaveLength(0);
 });
@@ -123,7 +123,7 @@ describe("a used link signs this browser out", () => {
     document.getElementById("np2").value = "four unrelated words here";
     document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
     await wait(200);
-    expect(document.querySelector("h2").textContent).toBe("Sign in");
+    expect(document.querySelector("h1").textContent).toBe("Sign in");
   }
 
   test("signed out: sign in with the new password", async () => {
@@ -192,7 +192,7 @@ describe("a sign-out forgets what the page held (6c review C3 / C4)", () => {
     await signOutFromStillThere();
     expect(server.sent(ADM_OUT)).toHaveLength(1);
     expect(resetDialog().open).toBe(false);
-    expect(document.querySelector("h2").textContent).toBe("How would you like to continue?");
+    expect(document.querySelector("h1").textContent).toBe("How would you like to continue?");
   });
 
   test("... and the reset it asked for is forgotten: nothing is sent for it, it cannot be asked again", async () => {
@@ -221,7 +221,7 @@ describe("a sign-out forgets what the page held (6c review C3 / C4)", () => {
     answer({ body: { id: "e1", email: ANN.email, two_step: false } });
     await wait(200);
     expect(server.sent(DETAIL)).toHaveLength(asked);           // the page is not read again
-    expect(document.querySelector("h2").textContent).toBe("How would you like to continue?");
+    expect(document.querySelector("h1").textContent).toBe("How would you like to continue?");
     expect(region("say")).toBe("Signed out.");
   });
 
@@ -244,7 +244,7 @@ describe("a sign-out forgets what the page held (6c review C3 / C4)", () => {
     document.getElementById("rc").value = "123456";
     server.on(ADM_SESSION, { status: 401, body: { detail: "You were signed out.", code: "signed_out" } });
     await wait(MIN + 1000);                                    // the next poll hears it
-    expect(document.querySelector("h2").textContent).toBe("You are signed out");
+    expect(document.querySelector("h1").textContent).toBe("You are signed out");
     expect(resetDialog().open).toBe(false);
     await page.Adm.doReset();
     expect(server.sent(RESET)).toEqual([]);
@@ -322,7 +322,7 @@ describe("a sign-out forgets what the page held (6c review C3 / C4)", () => {
       await sendCode("ts-renew");
       server.on(EMP_SESSION, { status: 401, body: { detail: "You were signed out.", code: "signed_out" } });
       await wait(30 * MIN);
-      expect(document.querySelector("h2").textContent).toBe("You are signed out");
+      expect(document.querySelector("h1").textContent).toBe("You are signed out");
       page.Emp.downloadCodes();
       expect(URL.createObjectURL).not.toHaveBeenCalled();
     } finally {

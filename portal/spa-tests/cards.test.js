@@ -38,8 +38,8 @@ test("the employee's sign-in card: the mark and the product's name above its hea
   const card = document.querySelector("#view .auth-card");
   expect(card.querySelector(".card-brand svg").getAttribute("aria-hidden")).toBe("true");
   expect(card.querySelector(".card-brand").textContent.trim()).toBe("Awareness & Remediation Portal");
-  expect(card.querySelector("h2").textContent).toBe("Sign in");
-  expect(document.activeElement).toBe(card.querySelector("h2"));
+  expect(card.querySelector("h1").textContent).toBe("Sign in");
+  expect(document.activeElement).toBe(card.querySelector("h1"));
 });
 
 test("the administrator's sign-in card is the wider one, with the same head", async () => {
@@ -47,7 +47,7 @@ test("the administrator's sign-in card is the wider one, with the same head", as
   page.Adm.authScreen();
   const card = document.querySelector("#view .auth-card.wide");
   expect(card.querySelector(".card-brand")).not.toBeNull();
-  expect(card.querySelector("h2").textContent).toBe("Administrator sign in");
+  expect(card.querySelector("h1").textContent).toBe("Administrator sign in");
 });
 
 test("the head escapes its words - whoever calls it", async () => {
@@ -60,8 +60,8 @@ test("the head escapes its words - whoever calls it", async () => {
 test("the start page: one card, its heading, and the two choices as rows of real buttons", async () => {
   await start();
   const card = document.querySelector("#view .start-card");
-  expect(card.querySelector("h2").textContent).toBe("How would you like to continue?");
+  expect(card.querySelector("h1").textContent).toBe("How would you like to continue?");
   expect([...card.querySelectorAll(".choose button.card")].map((b) => b.querySelector(".choose-title").textContent))
     .toEqual(["I'm an employee", "I'm an administrator"]);
-  expect(document.activeElement).toBe(card.querySelector("h2"));
+  expect(document.activeElement).toBe(card.querySelector("h1"));
 });

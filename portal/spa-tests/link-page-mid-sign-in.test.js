@@ -50,7 +50,7 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const h2 = () => $("view").querySelector("h2").textContent;
+const h1 = () => $("view").querySelector("h1").textContent;
 function submit(values) {
   for (const [id, value] of Object.entries(values)) $(id).value = value;
   $("view").querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
@@ -78,11 +78,11 @@ async function form(mode, routes) {
 async function linkOpened() {
   window.location.hash = "#link=tok-123";
   await wait(200);
-  expect(h2()).toBe(LINK_FORM);
+  expect(h1()).toBe(LINK_FORM);
 }
 // whatever came late: the link's form stands, the header names no one, nothing is said over it
 function linkPageStands() {
-  expect(h2()).toBe(LINK_FORM);
+  expect(h1()).toBe(LINK_FORM);
   expect($("np1")).not.toBeNull();
   expect($("who").textContent).toBe("");
   expect(region("say")).toBe("");
@@ -97,7 +97,7 @@ describe("an employee's sign-in on its way when a link page opens (FX131)", () =
       await form("employee", { [LOGIN]: begins("code"), [CODE]: () => held.promise,
                                [EMP_OUT]: { body: { status: "signed_out" } } });
       await submit({ le: EMAIL, lp: PASSWORD });
-      expect(h2()).toBe("Enter your code");
+      expect(h1()).toBe("Enter your code");
       await submit({ cs: "123456" });                                 // the code on its way
       await linkOpened();
       const watchedBefore = polls(EMP_SESSION);
@@ -116,7 +116,7 @@ describe("an employee's sign-in on its way when a link page opens (FX131)", () =
       await form("employee", { [LOGIN]: begins("set_up"), [START]: { body: KEY }, [CONFIRM]: () => held.promise,
                                [EMP_OUT]: { body: { status: "signed_out" } } });
       await submit({ le: EMAIL, lp: PASSWORD });
-      expect(h2()).toBe("Set up two-step sign-in");
+      expect(h1()).toBe("Set up two-step sign-in");
       await submit({ su: "123456" });
       await linkOpened();
       held.resolve(signedIn({ recovery_codes: ["AAAA-BBBB-CC", "DDDD-EEEE-FF"] }));

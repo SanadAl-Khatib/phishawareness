@@ -59,7 +59,7 @@ test("loaded in that order the page starts: the start page is drawn and nothing 
     const page = loadPortal();
     page.App.boot();
     await wait(200);
-    expect(document.querySelector("#view h2").textContent).toBe("How would you like to continue?");
+    expect(document.querySelector("#view h1").textContent).toBe("How would you like to continue?");
     expect(server.unexpected).toEqual([]);
   } finally {
     unloadPortal();

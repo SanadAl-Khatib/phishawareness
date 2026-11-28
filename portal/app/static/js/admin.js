@@ -120,7 +120,7 @@ const Adm = (() => {
       if(!here()) return false;          // another page is shown now (FX132): nothing of this one
       $id('admbody').innerHTML = `
         <div class="card">
-          <h2>The overview could not be loaded</h2>
+          <h1>The overview could not be loaded</h1>
           <p>${App.esc(e.message)}</p>
           <button class="primary" data-n="${NONCE}" data-act="Adm.retry">Try again</button>
         </div>`;
@@ -132,7 +132,7 @@ const Adm = (() => {
     const body=$id('admbody');
     body.innerHTML = `
       <div class="row between">
-        <h2>Overview</h2>
+        <h1>Overview</h1>
         <button class="primary" data-n="${NONCE}" data-act="Adm.sync">↻ Run sync &amp; escalation now</button>
       </div>
       <div class="grid">
@@ -146,13 +146,13 @@ const Adm = (() => {
       <div class="card">
         ${(o.pending_escalations||[]).length?`<p class="small"><b>Waiting to be retried</b> (PhishAwareness or the ticket failed - see Recent tickets):
           ${o.pending_escalations.map(p=>App.esc(p.email)).join(', ')}</p>`:''}
-        <h3 id="flagged-h">Flagged for in-person awareness</h3>
+        <h2 id="flagged-h">Flagged for in-person awareness</h2>
         ${(o.flagged||[]).length? `<div class="table-scroll" role="region" aria-labelledby="flagged-h" tabindex="0"><table><thead><tr><th>Name</th><th>Email</th><th>Band</th><th>Since</th></tr></thead><tbody>
           ${o.flagged.map(f=>`<tr><td>${App.esc(f.full_name)}</td><td>${App.esc(f.email)}</td><td><span class="badge ${App.bandClass(f.band)}">${App.esc(f.band)}</span></td><td class="small muted">${f.elevated_since?App.day(f.elevated_since):'-'}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">None - no one is stuck elevated. </p>`}
       </div>
       <div class="card">
-        <h3 id="tickets-h">Recent tickets raised</h3>
+        <h2 id="tickets-h">Recent tickets raised</h2>
         ${(o.recent_tickets||[]).length? `<div class="table-scroll" role="region" aria-labelledby="tickets-h" tabindex="0"><table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>When</th></tr></thead><tbody>
           ${o.recent_tickets.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td><td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td><td class="small muted">${t.created_at?App.when(t.created_at):''}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">No tickets raised yet.</p>`}
@@ -200,7 +200,7 @@ const Adm = (() => {
     if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `<div class="card">
-      <h2 id="employees-h">Employees</h2>
+      <h1 id="employees-h">Employees</h1>
       ${rows.length? `<div class="table-scroll" role="region" aria-labelledby="employees-h" tabindex="0"><table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th>Two-step sign-in</th><th></th></tr></thead><tbody>
         ${rows.map(u=>`<tr>
           <td><b>${App.esc(u.full_name)}</b><div class="small muted">${App.esc(u.email)} - ${App.esc(u.department)}</div></td>
@@ -231,7 +231,7 @@ const Adm = (() => {
     body.innerHTML = `
       <p><a data-n="${NONCE}" data-act="Adm.employees"><- All employees</a></p>
       <div class="card">
-        <div class="row between"><h2>${App.esc(u.full_name)}</h2><span class="badge status ${App.statusClass(u.status)}">${App.esc(u.status)}</span></div>
+        <div class="row between"><h1>${App.esc(u.full_name)}</h1><span class="badge status ${App.statusClass(u.status)}">${App.esc(u.status)}</span></div>
         <p class="muted">${App.esc(u.email)} - ${App.esc(u.job_title)} - ${App.esc(u.department)}</p>
         <div class="row">
           <div class="stat grow"><div class="l">Risk</div><div class="n" style="font-size:1.1rem"><span class="badge ${App.bandClass(u.band)}">${App.esc(u.band)}</span> ${App.esc(u.hrs)}</div></div>
@@ -243,12 +243,12 @@ const Adm = (() => {
         ${mayReset(u)?`<div class="spacer"></div><button type="button" class="danger ghost" id="emp-reset" data-n="${NONCE}" data-act="Adm.askReset" data-args='["${App.esc(u.id)}"]'>Reset two-step sign-in</button>`:''}
       </div>
       <div class="card">
-        <h3>Assign a module</h3>
+        <h2>Assign a module</h2>
         <div class="row"><select id="asgMod" class="grow">${mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)} (${App.esc(m.kind)}${m.level>1?' L'+m.level:''})</option>`).join('')}</select>
         <button class="primary" data-n="${NONCE}" data-act="Adm.assign" data-args='["${id}"]'>Assign</button></div>
       </div>
       <div class="card">
-        <h3 id="record-h">Training record</h3>
+        <h2 id="record-h">Training record</h2>
         ${(u.assignments||[]).length? `<div class="table-scroll" role="region" aria-labelledby="record-h" tabindex="0"><table><thead><tr><th>Module</th><th>Reason</th><th>Status</th><th>Best</th></tr></thead><tbody>
           ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${App.esc(a.reason)}</td><td>${App.esc(a.status)}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">No assignments.</p>`}
@@ -511,7 +511,7 @@ const Adm = (() => {
       +`${allowancesHtml(e)}</li>`;
     };
     return `<section id="rv" aria-labelledby="rv-h">
-        <h3 id="rv-h" tabindex="-1">To review</h3>
+        <h2 id="rv-h" tabindex="-1">To review</h2>
         <p class="muted small">What the sign-in watch noticed about employees' accounts in the last 90 days. Look into each entry - ask the person whether it was them - then mark it reviewed.</p>
         <div class="row" role="group" aria-label="Which entries">${REVIEW_LISTS.map(([k,l])=>`<button type="button" class="tab${rvState===k?' active':''}" aria-pressed="${rvState===k}" data-n="${NONCE}" data-act="Adm.showReview" data-args='["${k}"]'>${l}</button>`).join('')}</div>
         ${entries.length ? `<ul class="sec-list" id="rv-list" role="list">${entries.map(item).join('')}</ul>`
@@ -977,7 +977,7 @@ const Adm = (() => {
   function activityFailed(text, lead=''){
     $id('admbody').innerHTML = `
       <div class="card">
-        <h2>${ACTIVITY_FAILED}</h2>
+        <h1>${ACTIVITY_FAILED}</h1>
         ${lead ? `<p>${App.esc(lead)}</p>` : ''}<p>${App.esc(text)}</p>
         <button class="primary" data-n="${NONCE}" data-act="Adm.retryActivity">Try again</button>
       </div>`;
@@ -987,9 +987,9 @@ const Adm = (() => {
   function activityHtml(rows, entries){
     return `
       <div class="card">
-        <h2>Activity</h2>
+        <h1>Activity</h1>
         ${reviewHtml(entries)}
-        <h3 id="act-h">What happened</h3>
+        <h2 id="act-h">What happened</h2>
         <p class="muted small">What happened to employees' accounts - two-step sign-in set up, changed or reset, recovery codes used, codes not checked after too many wrong ones. The newest ${rows.length>=200?'200':'entries'} first.</p>
         ${rows.length ? `<div class="table-scroll" role="region" aria-labelledby="act-h" tabindex="0"><table><thead><tr><th>When</th><th>Account</th><th>What happened</th><th>By</th></tr></thead><tbody>
           ${rows.map(r=>`<tr><td class="small muted">${App.esc(App.when(r.at))}</td><td class="addr">${App.esc(r.subject_email)}</td><td>${App.esc(happened(r))}</td><td class="addr">${App.esc(by(r))}</td></tr>`).join('')}
@@ -1018,7 +1018,7 @@ const Adm = (() => {
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
-        <h2 id="policies-h">Policies</h2>
+        <h1 id="policies-h">Policies</h1>
         ${pols.length? `<div class="table-scroll" role="region" aria-labelledby="policies-h" tabindex="0"><table><thead><tr><th>Title</th><th>Ver</th><th>Ack'd</th><th>Remediation</th><th>Active</th><th></th></tr></thead><tbody>
           ${pols.map(p=>`<tr><td>${App.esc(p.title)}${p.file_name?` <span class="pill">file</span>`:''}</td><td>${App.esc(p.version)}</td>
             <td>${p.acks}/${p.of_users}</td><td>${p.triggers_remediation?'yes':'no'}</td>
@@ -1028,7 +1028,7 @@ const Adm = (() => {
       </div>
       ${canConfigure()?`<div class="row">
         <div class="card grow">
-          <h3>Publish a policy (text)</h3>
+          <h2>Publish a policy (text)</h2>
           <label>Title</label><input id="pcTitle" placeholder="Acceptable Use Policy">
           <div class="formgrid"><div><label>Version</label><input id="pcVer" value="1.0"></div>
           <div><label>Remediation module</label><select id="pcMod"><option value="">- none -</option>${modOpts}</select></div></div>
@@ -1038,7 +1038,7 @@ const Adm = (() => {
           <button class="primary" data-n="${NONCE}" data-act="Adm.createPolicy">Publish policy</button>
         </div>
         <div class="card grow">
-          <h3>Upload a policy document</h3>
+          <h2>Upload a policy document</h2>
           <label>Title</label><input id="puTitle" placeholder="Data Handling Standard">
           <div class="formgrid"><div><label>Version</label><input id="puVer" value="1.0"></div>
           <div><label>Remediation module</label><select id="puMod"><option value="">- none -</option>${modOpts}</select></div></div>
@@ -1090,7 +1090,7 @@ const Adm = (() => {
     const qExample='[{"text":"Question?","choices":["A","B","C"],"correct_index":1,"explanation":"why"}]';
     body.innerHTML = `
       <div class="card">
-        <h2 id="modules-h">Training modules</h2>
+        <h1 id="modules-h">Training modules</h1>
         <div class="table-scroll" role="region" aria-labelledby="modules-h" tabindex="0"><table><thead><tr><th>Title</th><th>Kind</th><th>Level</th><th>Q's</th><th>Min&nbsp;s</th><th>Active</th><th></th></tr></thead><tbody>
           ${mods.map(m=>`<tr><td><b>${App.esc(m.title)}</b><div class="small muted">${App.esc(m.key)}</div></td>
             <td>${App.esc(m.kind)}</td><td>${m.level}</td><td>${m.questions}</td><td>${m.min_seconds}</td>
@@ -1099,7 +1099,7 @@ const Adm = (() => {
         </tbody></table></div>
       </div>
       ${canConfigure()?`<div class="card">
-        <h3>Create a module</h3>
+        <h2>Create a module</h2>
         <div class="formgrid">
           <div><label>Key (unique)</label><input id="mKey" placeholder="remediation-usb-safety"></div>
           <div><label>Title</label><input id="mTitle" placeholder="USB &amp; Removable Media"></div>
@@ -1149,7 +1149,7 @@ const Adm = (() => {
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
-        <h2>Ticketing integration</h2>
+        <h1>Ticketing integration</h1>
         <p class="muted small">When someone is stuck High/Critical too long, the portal sends a JSON envelope to this webhook (e.g. a Jira automation inbound webhook). The portal only sends the information - your team decides what the ticket does.</p>
         <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="tEnabled" ${cfg.enabled?'checked':''} style="width:auto"> Enabled</label>
         <label>Webhook URL</label><input id="tUrl" value="${App.esc(cfg.webhook_url||'')}" placeholder="https://your-org.atlassian.net/.../hooks/...">
@@ -1163,7 +1163,7 @@ const Adm = (() => {
         <button data-n="${NONCE}" data-act="Adm.testTicket">Send test ticket</button></div>
       </div>
       <div class="card">
-        <h3 id="ticketlog-h">Ticket log</h3>
+        <h2 id="ticketlog-h">Ticket log</h2>
         ${logs.length? `<div class="table-scroll" role="region" aria-labelledby="ticketlog-h" tabindex="0"><table><thead><tr><th>Event</th><th>Employee</th><th>Result</th><th>Response</th><th>When</th></tr></thead><tbody>
           ${logs.map(t=>`<tr><td>${App.esc(t.event)}</td><td>${App.esc(t.user_email||'-')}</td>
             <td>${t.ok?'<span class="badge Low">sent</span>':'<span class="badge Critical">failed</span>'}${t.status_code?` <span class="small muted">${t.status_code}</span>`:''}</td>
@@ -1196,6 +1196,7 @@ const Adm = (() => {
     if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `
+      <h1>Settings</h1>
       <div class="card">
         <h2>PhishAwareness connection</h2>
         <p class="muted small">The portal URL/tenant were set from your admin sign-in. The service token below authenticates the portal's own background automation - generate it in PhishAwareness under Manage &rarr; Integration (rotate "Portal service token") and paste it here.</p>

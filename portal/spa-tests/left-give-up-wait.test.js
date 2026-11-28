@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const h2 = () => $("view").querySelector("h2").textContent;
+const h1 = () => $("view").querySelector("h1").textContent;
 const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 const yes = (proof) => { document.cookie = `portal_pending_csrf=${proof}; path=/`; return { body: STEP }; };
 function submit(values) {
@@ -55,7 +55,7 @@ async function giveUpOnItsWay(second, cancel) {
   first.resolve(yes("proof-1"));
   await wait(200);
   expect(server.sent(CANCEL)).toHaveLength(1);
-  expect(h2()).toBe("Sign in");
+  expect(h1()).toBe("Sign in");
 }
 
 test("no answer to the give-up in 5 seconds: the step is sent then - once, with the password typed at the press",
@@ -72,7 +72,7 @@ test("no answer to the give-up in 5 seconds: the step is sent then - once, with 
     expect(server.sent(LOGIN)[1].json()).toEqual({ email: EMAIL, password: "correct horse battery staple" });
     second.resolve(yes("proof-2"));
     await wait(400);
-    expect(h2()).toBe("Enter your code");
+    expect(h1()).toBe("Enter your code");
     await wait(10_000);
     expect(server.sent(LOGIN)).toHaveLength(2);                       // once
   });
@@ -98,5 +98,5 @@ test("the form left during those 5 seconds: the step is not sent (as before)", a
   button("Back to the start page").click();
   await wait(10_000);
   expect(server.sent(LOGIN)).toHaveLength(1);
-  expect(h2()).toBe(START);
+  expect(h1()).toBe(START);
 });

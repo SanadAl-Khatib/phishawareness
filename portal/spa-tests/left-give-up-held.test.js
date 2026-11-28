@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 const $ = (id) => document.getElementById(id);
-const h2 = () => $("view").querySelector("h2").textContent;
+const h1 = () => $("view").querySelector("h1").textContent;
 const button = (label) => buttonsIn($("view")).find((b) => b.textContent.trim() === label);
 const pending = () => (document.cookie.match(/(?:^|; )portal_pending_csrf=([^;]*)/) || [])[1] || null;
 const dropPending = () => { document.cookie = "portal_pending_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/"; };
@@ -89,7 +89,7 @@ async function leftAndBack(logins, cancel) {
   await wait(200);
   page.App.enter("employee");                                         // ... and begun again at once
   await wait(200);
-  expect(h2()).toBe("Sign in");
+  expect(h1()).toBe("Sign in");
 }
 
 describe("a newer password step of this tab on its way: the left one's give-up waits for it", () => {
@@ -103,14 +103,14 @@ describe("a newer password step of this tab on its way: the left one's give-up w
     expect(server.sent(CANCEL)).toHaveLength(0);                      // held: #2 is on its way
     second.resolve(yes("proof-2"));                                   // #2's yes: its cookies replace #1's
     await wait(400);
-    expect(h2()).toBe("Enter your code");
+    expect(h1()).toBe("Enter your code");
     expect(server.sent(CANCEL)).toHaveLength(0);                      // nothing to give up any more
     expect(pending()).toBe("proof-2");
     submit({ cs: "123456" });
     await wait(400);
     expect(server.sent(CODE)).toHaveLength(1);
     expect(server.sent(CODE)[0].headers["X-CSRF-Token"]).toBe("proof-2");
-    expect(h2()).toBe("My training dashboard");                       // signed in - the sign-in the person chose
+    expect(h1()).toBe("My training");                       // signed in - the sign-in the person chose
     expect($("oops").textContent).toBe("");
   });
 
@@ -128,7 +128,7 @@ describe("a newer password step of this tab on its way: the left one's give-up w
     expect(server.sent(CANCEL)[0].headers["X-CSRF-Token"]).toBe("proof-1");
     expect(ended).toEqual(["proof-1"]);                               // the left sign-in, given up at the server
     expect(pending()).toBeNull();
-    expect(h2()).toBe("Sign in");
+    expect(h1()).toBe("Sign in");
     expect($("oops").textContent).toBe("incorrect email or password");
   });
 
@@ -153,11 +153,11 @@ describe("a newer password step of this tab on its way: the left one's give-up w
     await wait(200);
     second.resolve(yes("proof-2"));                                   // #2's yes first: its code step
     await wait(400);
-    expect(h2()).toBe("Enter your code");
+    expect(h1()).toBe("Enter your code");
     first.resolve(yes("proof-1"));                                    // then #1's, late
     await wait(400);
     expect(server.sent(CANCEL)).toHaveLength(0);
-    expect(h2()).toBe("Enter your code");
+    expect(h1()).toBe("Enter your code");
   });
 
   test("two left ones and a newer one: the newer refused - only the newest left one is given up", async () => {
@@ -227,12 +227,12 @@ describe("a newer password step of this tab on its way: the left one's give-up w
       page.App.enter("employee");
       await wait(400);
       expect(server.sent(STATE)).toHaveLength(0);
-      expect(h2()).toBe("Sign in");
+      expect(h1()).toBe("Sign in");
       second.resolve(yes("proof-2"));                                 // #2's yes: a sign-in left, nothing newer on its way
       await wait(400);
       expect(server.sent(CANCEL).map((r) => r.headers["X-CSRF-Token"])).toEqual(["proof-2"]);
       expect(ended).toEqual(["proof-2"]);
-      expect(h2()).toBe("Sign in");
+      expect(h1()).toBe("Sign in");
     });
 });
 
@@ -251,11 +251,11 @@ describe("a password step pressed while this tab's give-up is on its way goes on
     expect(server.sent(LOGIN)).toHaveLength(2);                       // ... then it goes
     second.resolve(yes("proof-2"));
     await wait(400);
-    expect(h2()).toBe("Enter your code");
+    expect(h1()).toBe("Enter your code");
     expect(pending()).toBe("proof-2");
     submit({ cs: "123456" });
     await wait(400);
-    expect(h2()).toBe("My training dashboard");
+    expect(h1()).toBe("My training");
   });
 
   test("the form left during that wait: it is not sent", async () => {
@@ -270,7 +270,7 @@ describe("a password step pressed while this tab's give-up is on its way goes on
     gate.resolve();
     await wait(400);
     expect(server.sent(LOGIN)).toHaveLength(1);
-    expect(h2()).toBe(START);
+    expect(h1()).toBe(START);
   });
 
   test("the password it sends is the one typed when \"Sign in\" was pressed", async () => {
