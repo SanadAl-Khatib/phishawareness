@@ -18,8 +18,8 @@ const dashboard = Object.fromEntries(["summary", "departments", "campaigns", "tr
 
 describe("the drawings", () => {
   test("the map holds what the shell draws", () => {
-    expect(Object.keys(ICONS).sort()).toEqual(["account", "chevron", "close", "export", "manage", "menu",
-      "organisations", "overview", "people", "recompute", "review", "search", "signout", "trends"]);
+    expect(Object.keys(ICONS).sort()).toEqual(["account", "alert", "check", "chevron", "close", "export", "manage",
+      "menu", "organisations", "overview", "people", "recompute", "review", "search", "signout", "trends"]);   // +2 in S12
   });
 
   test.each(Object.keys(ICONS))("%s: inline lines, hidden from screen readers and from the Tab order", (name) => {

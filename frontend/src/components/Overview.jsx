@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { getSummary, getDepartments, getCampaigns, getOrgTrend } from "../api.js";
 import { BandChip, BAND_COLOR, TrendSparkline } from "./shared.jsx";
+import { Icon } from "./icons.jsx";
 
 function Stat({ label, value, sub }) {
   return (
@@ -36,19 +37,27 @@ function Heatmap({ depts }) {
   if (!depts?.length) return <div className="faint">No department data.</div>;
   return (
     <div className="heat">
+      {/* the band in words with a dot - never colour alone; the cell's edge and tint follow it (S12) */}
       {depts.map((d) => (
-        <div className="heat-cell" key={d.department}>
-          <div className="glow" style={{ background: BAND_COLOR[d.band] }} />
-          <div className="dept">{d.department}</div>
-          <div className="meta">{d.employees} people - worst {d.worst_hrs}</div>
-          <div className="score" style={{ color: BAND_COLOR[d.band] }}>{d.mean_hrs}</div>
+        <div className="heat-cell" key={d.department} data-band={d.band}>
+          <div className="heat-top">
+            <div className="dept">{d.department}</div>
+            <BandChip band={d.band} />
+          </div>
+          <div className="meta">{d.employees} people</div>
+          <div className="heat-foot">
+            <div className="score">{d.mean_hrs}</div>
+            <div className={`worst${d.worst_hrs >= 50 ? " hot" : ""}`}>Worst: {d.worst_hrs}</div>
+          </div>
         </div>
       ))}
     </div>
   );
 }
 
+// each step a count and a share of the people targeted - nobody targeted: 0 % (S12)
 function CampaignRow({ c }) {
+  const pct = (n) => (c.targets ? Math.round((n / c.targets) * 100) : 0);
   return (
     <div className="camp">
       <span className="tier">T{c.tier}</span>
@@ -57,12 +66,16 @@ function CampaignRow({ c }) {
         <div className="v">{c.vector.replace(/_/g, " ")} - {c.targets} targeted - avg depth {c.mean_depth}</div>
       </div>
       <div className="funnel">
-        <span className="seg">{c.opened} open</span>
-        <span className="arrow">{">"}</span>
-        <span className="seg">{c.clicked} click</span>
-        <span className="arrow">{">"}</span>
-        <span className="seg">{c.submitted} submit</span>
-        {c.reported > 0 && <span className="seg" style={{ color: "var(--low)" }}>{c.reported} report</span>}
+        <span className="seg seg-open">Open: {c.opened} ({pct(c.opened)}%)</span>
+        <span className="arrow" aria-hidden="true">{"\u203a"}</span>
+        <span className="seg seg-click">Click: {c.clicked} ({pct(c.clicked)}%)</span>
+        <span className="arrow" aria-hidden="true">{"\u203a"}</span>
+        <span className={`seg ${c.submitted > 0 ? "seg-submit" : "seg-zero"}`}>
+          {c.submitted > 0 && <Icon name="alert" />}Submit: {c.submitted} ({pct(c.submitted)}%)
+        </span>
+        {c.reported > 0 && (
+          <span className="seg seg-report"><Icon name="check" />Reported: {c.reported} ({pct(c.reported)}%)</span>
+        )}
       </div>
     </div>
   );
@@ -73,6 +86,7 @@ export default function Overview({ tenantId, refreshKey }) {
   const [depts, setDepts] = useState(null);
   const [camps, setCamps] = useState(null);
   const [trend, setTrend] = useState(null);
+  const [trendErr, setTrendErr] = useState("");    // the trend's own read failed: its panel says so (12.3)
   const [err, setErr] = useState("");
 
   useEffect(() => {
@@ -80,6 +94,7 @@ export default function Overview({ tenantId, refreshKey }) {
     setErr("");
     setSummary(null);
     setTrend(null);
+    setTrendErr("");
     Promise.all([getSummary(tenantId), getDepartments(tenantId), getCampaigns(tenantId)])
       .then(([s, d, c]) => {
         if (!live) return;
@@ -90,7 +105,7 @@ export default function Overview({ tenantId, refreshKey }) {
       .catch((e) => setErr(e.message));
     getOrgTrend(tenantId, 8)
       .then((t) => live && setTrend(t.points))
-      .catch(() => {});
+      .catch((e) => live && setTrendErr(e.message));
     return () => { live = false; };
   }, [tenantId, refreshKey]);
 
@@ -108,12 +123,41 @@ export default function Overview({ tenantId, refreshKey }) {
       </div>
 
       <div className="grid cols-2">
-        <div className="panel fade-in">
-          <div className="panel-head">
-            <h2>Risk band distribution</h2>
-            <span className="eyebrow">{summary.scope?.department ? summary.scope.department : "whole org"}</span>
+        {/* the bands and, under them, the trend - one column (S12) */}
+        <div className="stack">
+          <div className="panel fade-in">
+            <div className="panel-head">
+              <h2>Risk band distribution</h2>
+              <span className="eyebrow">{summary.scope?.department ? summary.scope.department : "whole org"}</span>
+            </div>
+            <div className="panel-body"><Distribution dist={summary.band_distribution} total={total} /></div>
           </div>
-          <div className="panel-body"><Distribution dist={summary.band_distribution} total={total} /></div>
+
+          {trendErr && (
+            <div className="panel fade-in">
+              <div className="panel-head"><h2>Org HRS trend</h2></div>
+              <div className="panel-body"><div className="faint">Couldn't load trend: {trendErr}</div></div>
+            </div>
+          )}
+          {!trendErr && trend && trend.length >= 2 && (
+            <div className="panel fade-in">
+              <div className="panel-head">
+                <h2>Org HRS trend</h2>
+                <span className="eyebrow">mean - last {trend.length} weeks</span>
+              </div>
+              <div className="panel-body">
+                <TrendSparkline
+                  points={trend.map((p) => ({ hrs: p.mean_hrs }))}
+                  field="hrs"
+                  height={90}
+                  label="Mean Human Risk Score"
+                />
+                <div className="trend-foot faint">
+                  {trend[trend.length - 1].high_or_critical} employee(s) currently High/Critical
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="panel fade-in">
@@ -124,26 +168,6 @@ export default function Overview({ tenantId, refreshKey }) {
           <div className="panel-body"><Heatmap depts={depts} /></div>
         </div>
       </div>
-
-      {trend && trend.length >= 2 && (
-        <div className="panel fade-in">
-          <div className="panel-head">
-            <h2>Org HRS trend</h2>
-            <span className="eyebrow">mean - last {trend.length} weeks</span>
-          </div>
-          <div className="panel-body">
-            <TrendSparkline
-              points={trend.map((p) => ({ hrs: p.mean_hrs }))}
-              field="hrs"
-              height={90}
-              label="Mean Human Risk Score"
-            />
-            <div className="trend-foot faint">
-              {trend[trend.length - 1].high_or_critical} employee(s) currently High/Critical
-            </div>
-          </div>
-        </div>
-      )}
 
       <div className="panel fade-in">
         <div className="panel-head">
