@@ -353,6 +353,9 @@ a { color: var(--brand); }
   /* FB1 B1-3: the actions take their own row and may shrink below their content - so may the picker's row - or
      a super administrator's top bar is 17 px too wide at 320 px */
   .topbar .actions { flex: 1 1 100%; min-width: 0; }
+  /* FB1 B1-8: a panel's title keeps its row; its filters go under it (People's title was squeezed to three lines) */
+  .panel-head { flex-wrap: wrap; align-items: flex-start; }
+  .panel-head .filters { flex: 1 1 100%; }
   .org-pick { flex: 1 1 100%; min-width: 0; }
   .org-pick .select { flex: 1; min-width: 0; }
 }

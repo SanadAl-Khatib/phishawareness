@@ -61,3 +61,11 @@ describe("B1-6: a heading the console focuses keeps its ring - around its words"
     expect(css).toMatch(/\[tabindex="-1"\]:focus:not\(h1, h2, h3\)\s*\{\s*outline:\s*none;\s*\}/);
   });
 });
+
+describe("B1-8: on a phone a panel's title keeps its row - its filters go under it", () => {
+  test("the panel's head wraps and the filters take a whole row", () => {
+    const phone = media(PHONE);
+    expect(declsOf(phone, ".panel-head")).toMatch(/flex-wrap:\s*wrap/);
+    expect(declsOf(phone, ".panel-head .filters")).toMatch(/flex:\s*1 1 100%/);
+  });
+});
