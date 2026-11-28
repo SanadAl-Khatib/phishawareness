@@ -1,4 +1,4 @@
-// The browser's cascade, from the portal's own styles.css (Phase 7b's review fixes): of the rules that apply to an
+// The browser's cascade, from the portal's own style sheet, css/portal.css (Phase 7b's review fixes): of the rules that apply to an
 // element - :focus and :focus-visible only while it has the (keyboard) focus, nothing hovered or pressed, no
 // pseudo-element, no @media block (those are for other widths) - the most specific selector wins, then the later
 // rule. jsdom draws nothing: this is what a browser would draw.

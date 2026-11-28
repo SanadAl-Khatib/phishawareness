@@ -7,7 +7,7 @@
   const THEME = 'portal_theme';
   const NAV = 'portal_nav_collapsed';          // the rail's fold (item 7): '1' folded, '0' open
   const SHAPES = { [THEME]: ['dark', 'light'], [NAV]: ['0', '1'] };
-  // the browser's own bar takes the page's colour - the palettes' --bg (styles.css)
+  // the browser's own bar takes the page's colour - the palettes' --bg (css/portal.css)
   const PAGE = { dark: '#080d12', light: '#f1f3f4' };
   const root = document.documentElement;
   let system = null;

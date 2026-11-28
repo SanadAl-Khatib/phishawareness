@@ -1,6 +1,6 @@
 // Phase 8, item 2 (decision 5, N710): the portal page has two palettes - the dark one in :root, the light one in
 // the block that applies when <html> carries data-theme="light" - and every colour the page draws is one of their
-// tokens, so both are checked here, computed from styles.css itself (jsdom draws nothing; the browser check
+// tokens, so both are checked here, computed from the page's style sheet itself (jsdom draws nothing; the browser check
 // confirms). Text is 4.5:1 against what it sits on (WCAG 1.4.3); a field's edge and the focus ring 3:1 (1.4.11).
 // A tint is a token too, computed as color-mix(in srgb) would (N710) - so its contrast is read here directly.
 import { CSS, SOURCE } from "./harness.js";

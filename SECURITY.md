@@ -585,6 +585,10 @@ endpoints actively reject credential-shaped fields.
   The portal page's own files (`/` and every `.html`, `.js`, `.css` file) are
   `Cache-Control: no-cache`: the browser asks again at each use (an unchanged
   file is a short 304), so a new page never runs with old scripts (Phase 8).
+  A browser that kept the page from before Phase 8 by its own guess still asks
+  for the old `/app.js`: that address now answers with one reload, which brings
+  the new page; the style sheet moved to `/css/portal.css`, so an old cached copy
+  is never paired with the new page (item 1b).
 - **Interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are disabled in
   production** on both services.
 

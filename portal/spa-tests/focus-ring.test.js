@@ -5,7 +5,7 @@
 // showed no focus at all. Now they have a ring of their own, as the console's (`frontend/src/styles.css:60`); the
 // text fields keep their look - no ring, their border in the accent colour.
 //
-// The cascade is the browser's: of the rules of styles.css that apply to the focused element (by keyboard, nothing
+// The cascade is the browser's: of the rules of the page's style sheet that apply to the focused element (by keyboard, nothing
 // hovered), the most specific selector wins, then the later rule - computed here for the real page's own fields
 // (jsdom draws nothing).
 import { CSS, employeePages, loadPortal, portalServer, session, unloadPortal, wait, buttonsIn } from "./harness.js";

@@ -1,4 +1,4 @@
-// The portal's colours (WCAG 1.4.3 text >= 4.5:1) - computed from styles.css
+// The portal's colours (WCAG 1.4.3 text >= 4.5:1) - computed from the page's style sheet
 // itself, so a later change that breaks them fails here. The real browser
 // check confirms the computed colours.
 import { CSS } from "./harness.js";

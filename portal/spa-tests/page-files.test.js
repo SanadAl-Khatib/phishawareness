@@ -19,12 +19,15 @@ test("index.html loads the four parts in the order each one needs the ones befor
   expect(inBody).toEqual(["js/core.js", "js/employee.js", "js/admin.js", "js/start.js"]);
 });
 
-test("every script in the page's folder is loaded, each once - and app.js is gone", () => {
+test("every script in the page's folder is loaded, each once - app.js is only the transition file", () => {
   const folder = join(STATIC, "js");
   const onDisk = existsSync(folder) ? readdirSync(folder).filter((f) => f.endsWith(".js")).map((f) => `js/${f}`) : [];
   expect([...listed].sort()).toEqual(onDisk.sort());
   expect(new Set(listed).size).toBe(listed.length);
-  expect(readdirSync(STATIC).filter((f) => f.endsWith(".js"))).toEqual([]);
+  // the one script outside js/: item 1b's transition file for a page cached from before Phase 8 - never loaded by
+  // this page (upgrade.test.js)
+  expect(readdirSync(STATIC).filter((f) => f.endsWith(".js"))).toEqual(["app.js"]);
+  expect(listed).not.toContain("app.js");
 });
 
 test("the page tests run exactly what the browser runs: index.html's own list, in its order", () => {

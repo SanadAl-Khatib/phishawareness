@@ -8,11 +8,11 @@ missed)."""
 from app import middleware
 from app.middleware import _csp
 from app.sanitize import video_hosts
-from app.tests.page_files import SCRIPTS
+from app.tests.page_files import SCRIPTS, STYLESHEET
 
 
 def test_the_page_and_every_file_it_loads_are_asked_for_again(client):
-    paths = ["/", "/index.html", "/styles.css", *(f"/{name}" for name in SCRIPTS)]
+    paths = ["/", "/index.html", f"/{STYLESHEET}", *(f"/{name}" for name in SCRIPTS)]
     assert len(paths) > 3                                     # the page's scripts are among them
     for path in paths:
         r = client.get(path)
@@ -21,15 +21,15 @@ def test_the_page_and_every_file_it_loads_are_asked_for_again(client):
 
 
 def test_an_unchanged_file_is_a_304_that_still_says_no_cache_and_carries_the_policy(client):
-    first = client.get("/styles.css")
-    again = client.get("/styles.css", headers={"If-None-Match": first.headers["etag"]})
+    first = client.get(f"/{STYLESHEET}")
+    again = client.get(f"/{STYLESHEET}", headers={"If-None-Match": first.headers["etag"]})
     assert again.status_code == 304
     assert again.headers.get("cache-control") == "no-cache"
     assert again.headers.get("content-security-policy") == _csp()
 
 
 def test_the_rule_goes_by_the_kind_of_file():
-    for path in ("/", "/index.html", "/js/core.js", "/js/a-later-part.js", "/styles.css",
+    for path in ("/", "/index.html", "/js/core.js", "/js/a-later-part.js", "/css/portal.css",
                  "/manifest.webmanifest"):
         assert middleware._revalidate(path), path
     for path in ("/fonts/ibm-plex-sans-latin-400-normal.woff2", "/favicon.svg", "/health",

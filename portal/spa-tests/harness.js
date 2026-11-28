@@ -25,7 +25,8 @@ const HEAD_TAGS = HEAD.replace(/<script[^>]*><\/script>/g, "");
 export const SCRIPTS = [...PAGE.matchAll(/<script src="\/([^"]+)"><\/script>/g)].map((m) => m[1]);
 export const SOURCE = SCRIPTS.map(read).join("");
 const APP_JS = SOURCE;
-export const CSS = read("styles.css");
+// the style sheet the page links (Phase 8, item 1b: a new address, so no old cached copy meets the new page)
+export const CSS = read(INDEX.match(/<link rel="stylesheet" href="\/([^"]+)">/)[1]);
 
 export const MIN = 60_000;
 export const NETWORK = Symbol("no answer");     // fetch itself fails (offline)
