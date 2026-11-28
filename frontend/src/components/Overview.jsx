@@ -102,7 +102,7 @@ export default function Overview({ tenantId, refreshKey }) {
         setDepts(d);
         setCamps(c);
       })
-      .catch((e) => setErr(e.message));
+      .catch((e) => live && setErr(e.message));      // a read left behind says nothing (FR1, RR5 - as N751)
     getOrgTrend(tenantId, 8)
       .then((t) => live && setTrend(t.points))
       .catch((e) => live && setTrendErr(e.message));

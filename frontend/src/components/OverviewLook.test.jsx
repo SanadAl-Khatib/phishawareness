@@ -3,10 +3,11 @@
 // and when the trend cannot be read, its panel stays and says so - it no longer vanishes without a word
 // (GATE2_PHASE7B 12.3), in the Trends page's own words.
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
-import { fakeServer, signIn } from "../test/server.js";
+import { deferred, fakeServer, signIn } from "../test/server.js";
+import Overview from "./Overview.jsx";
 
 const D = "/api/v1/tenants/t1/dashboard";
 const SUMMARY = { employees: 12, scored: 10, campaigns: 2, band_distribution: { Low: 4, Moderate: 3, High: 2,
@@ -91,4 +92,19 @@ describe("the trend's panel", () => {
     await screen.findByRole("heading", { name: "Org HRS trend" });
     expect(panelOf("Org HRS trend").parentElement).toBe(panelOf("Risk band distribution").parentElement);
   });
+});
+
+// FR1 (the React review's RR5): after a Recompute the overview reads again; a late failure of the reads left behind
+// says nothing over the new overview (as People and Trends, N751)
+test("a read left behind says nothing when it fails late - the new overview stays", async () => {
+  const late = deferred();
+  fakeServer({ [`GET ${D}/summary`]: [() => late.promise, { body: SUMMARY }], [`GET ${D}/departments`]: { body: [DEPT] },
+               [`GET ${D}/campaigns`]: { body: [] }, [`GET ${D}/trend`]: { body: { points: [] } } });
+  const { rerender } = render(<Overview tenantId="t1" refreshKey={0} />);
+  rerender(<Overview tenantId="t1" refreshKey={1} />);
+  expect(await screen.findByText("Employees scored")).toBeInTheDocument();
+  late.resolve({ status: 500, body: { detail: "The first read failed." } });
+  await act(() => new Promise((resolve) => { setTimeout(resolve, 100); }));
+  expect(screen.queryByText(/Couldn't load overview/)).toBeNull();
+  expect(screen.getByText("Employees scored")).toBeInTheDocument();
 });
