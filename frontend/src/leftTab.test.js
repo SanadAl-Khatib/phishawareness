@@ -100,3 +100,37 @@ describe("a tab whose account left asks nothing more (O5, BD51-1)", () => {
     expect(sentReads(server)).toHaveLength(4);
   });
 });
+
+// FR1 (the security review's RS1, Phase 6b's gap): another tab on "Save your recovery codes" - the browser's one
+// session cookie is already the NEW account's, the stored profile still the old one's until the codes are saved.
+// That tab says so to the others (its marker, written as the other tab's code writes it); this tab, of the old
+// account, sends nothing as the new one.
+describe("another tab setting up two-step sign-in (RS1)", () => {
+  const SIGNING_IN = "phish_signing_in";
+  test("this tab, of another account, sends nothing - and says once that the browser is another account's", async () => {
+    const server = reads();
+    setSession(ANA);
+    localStorage.setItem(SIGNING_IN, BOB.email);                  // the other tab's codes screen opened
+    const said = heard();
+    await fourReads();
+    expect(sentReads(server)).toEqual([]);
+    expect(said).toEqual([{ code: "other_account", detail: "", where: null }]);
+  });
+
+  test("the same person setting up again elsewhere is still this tab's account", async () => {
+    const server = reads();
+    setSession(ANA);
+    localStorage.setItem(SIGNING_IN, "Ana@Example.test");
+    await fourReads();
+    expect(sentReads(server)).toHaveLength(4);
+  });
+
+  test("a sign-in stored in this browser - the codes saved there - takes the marker's place", async () => {
+    const server = reads();
+    localStorage.setItem(SIGNING_IN, BOB.email);
+    setSession(BOB);                                                // what "I have saved them" stores
+    expect(localStorage.getItem(SIGNING_IN)).toBeNull();
+    await fourReads();
+    expect(sentReads(server)).toHaveLength(4);
+  });
+});

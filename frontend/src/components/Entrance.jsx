@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { hasUnfinishedSignIn, setupStatus, signInState, whoseSessionNow } from "../api.js";
+import { browserSignedInAs, hasUnfinishedSignIn, setupStatus, signInState, whoseSessionNow } from "../api.js";
 import { useLatest } from "../hooks.js";
 import AuthCard from "./AuthCard.jsx";
 import CodeStep from "./CodeStep.jsx";
@@ -123,7 +123,11 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
   if (mode === "set_up") {
     return (
       <SetUpTwoStep step={step} onStartAgain={startAgain} onCancel={anotherAccount}
-                    onSetUp={(profile, codes) => { setSetUp({ profile, codes }); setMode("codes"); }} />
+                    onSetUp={(profile, codes) => {
+                      browserSignedInAs(profile.email);      // the cookie is this account's now: other tabs know (RS1)
+                      setSetUp({ profile, codes });
+                      setMode("codes");
+                    }} />
     );
   }
   if (mode === "codes") {

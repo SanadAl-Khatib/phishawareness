@@ -99,6 +99,18 @@ export function setSession(session) {
   shown = session ? session.email : null;
   if (session) localStorage.setItem("phish_session", JSON.stringify(session));
   else localStorage.removeItem("phish_session");
+  localStorage.removeItem(SIGNING_IN);          // a sign-in or sign-out stored here takes the set-up's place (RS1)
+}
+
+// A tab on "Save your recovery codes" (Phase 6b's set-up): the browser's one session cookie is already the new
+// account's, but its profile is stored only once the codes are saved. The tab says so to the others at once - they
+// read the browser as that account's (`thisTabsAccount`) - until a sign-in or sign-out is stored (FR1, RS1).
+const SIGNING_IN = "phish_signing_in";
+export function browserSignedInAs(email) {
+  try { localStorage.setItem(SIGNING_IN, email); } catch { /* storage unavailable: no other tab to tell */ }
+}
+function signingIn() {
+  try { return localStorage.getItem(SIGNING_IN); } catch { return null; }
 }
 
 // This tab stops showing its account because the browser now answers for
@@ -116,6 +128,8 @@ export function forgetThisAccount() {
 // this tab has heard one of those already (O5): nothing goes, nothing is said.
 function thisTabsAccount() {
   if (shown === LEFT) return "left";
+  const setting = signingIn();
+  if (setting && !sameEmail(setting, shown)) return "other";        // another tab's set-up owns the cookie (RS1)
   const stored = getSession();
   if (shown === null) {
     shown = stored ? stored.email : null;
