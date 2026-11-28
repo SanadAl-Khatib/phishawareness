@@ -10,6 +10,9 @@ import { getCampaigns, getDepartments, getSummary, pendingQuestion, setSession }
 import { deferred, fakeServer } from "./test/server.js";
 
 const SUMMARY = "GET /api/v1/tenants/t1/dashboard/summary";
+// a summary as the overview reads one (its reads are checked - K2): sent here as any read that goes through
+const SCORED = { scored: 3, campaigns: 0, mean_hrs: 0, max_hrs: 0, mean_susceptibility: 0,
+                 employees_with_breached_submission: 0 };
 const DEPARTMENTS = "GET /api/v1/tenants/t1/dashboard/departments";
 const CAMPAIGNS = "GET /api/v1/tenants/t1/dashboard/campaigns";
 const OUTSIDE = { status: 401, body: { detail: "This network is outside the countries your organisation trusts. "
@@ -41,11 +44,11 @@ test("a refusal of a request sent before a later one went through says nothing -
   async () => {
     setSession(ANA);
     const held = deferred();
-    const server = fakeServer({ [DEPARTMENTS]: [() => held.promise, OUTSIDE], [SUMMARY]: { body: { scored: 3 } } });
+    const server = fakeServer({ [DEPARTMENTS]: [() => held.promise, OUTSIDE], [SUMMARY]: { body: SCORED } });
     const said = heard("phish-outside-country");
     const early = getDepartments("t1").catch((e) => e);  // sent first - from outside - and slow
     await vi.waitFor(() => expect(server.sent(DEPARTMENTS)).toHaveLength(1));
-    expect(await getSummary("t1")).toEqual({ scored: 3 });  // sent after it, from the trusted network: went through
+    expect(await getSummary("t1")).toEqual(SCORED);  // sent after it, from the trusted network: went through
     held.resolve(OUTSIDE);
     expect((await early).code).toBe("outside_country");    // the request itself still fails
     expect(said).not.toHaveBeenCalled();                   // old news: the network was let in by then
@@ -67,9 +70,9 @@ test("the latest success counts, whatever order the answers come back in", async
   await vi.waitFor(() => expect(server.sent(DEPARTMENTS)).toHaveLength(1));
   const three = getSummary("t1");                        // 3rd
   await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(2));
-  third.resolve({ body: { scored: 3 } });
+  third.resolve({ body: SCORED });
   await three;
-  first.resolve({ body: { scored: 3 } });               // the 1st comes back after the 3rd
+  first.resolve({ body: SCORED });               // the 1st comes back after the 3rd
   await one;
   refused.resolve(OUTSIDE);
   expect((await two).code).toBe("outside_country");
@@ -79,7 +82,7 @@ test("the latest success counts, whatever order the answers come back in", async
 test("the paused read asked again when the tab is shown: its success, sent after a refusal, ends the line",
   async () => {
     setSession(ANA);
-    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 3 } }], [DEPARTMENTS]: OUTSIDE });
+    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: SCORED }], [DEPARTMENTS]: OUTSIDE });
     heard("phish-confirm-again");
     const said = heard("phish-outside-country");
     const over = heard("phish-outside-over");
@@ -88,7 +91,7 @@ test("the paused read asked again when the tab is shown: its success, sent after
     await getDepartments("t1").catch(() => {});          // refused: the line
     expect(said).toHaveBeenCalledTimes(1);
     shownAgain();                                        // the probe goes - after the refusal - and goes through
-    expect(await paused).toEqual({ scored: 3 });
+    expect(await paused).toEqual(SCORED);
     expect(over).toHaveBeenCalledTimes(1);
     expect(server.sent(SUMMARY)).toHaveLength(2);
   });

@@ -114,14 +114,18 @@ describe("an error while a page is drawn shows the card, never a blank page (E2,
     async () => {
       const errors = consoleErrors();
       signIn({ email: "ana@example.test" });
-      // the overview's summary of another shape - its mean an object, which the overview draws as it comes: a page
-      // the console cannot draw. (A stored profile of another shape served here first; it now counts as none and
-      // draws the signed-out page - E2b, StoredValues.test.jsx.)
-      fakeServer({ "GET /api/v1/tenants/t1/dashboard/summary": { body: { ...SCORES, mean_hrs: { value: 41 } } },
+      // the People page's employees answer of another shape - a name that is an object, which People draws as it
+      // comes: a page the console cannot draw. (A stored profile of another shape served here first - now none, E2b;
+      // then the overview's summary - now a failed read of its own, K2, OverviewShape.test.jsx.)
+      fakeServer({ "GET /api/v1/tenants/t1/dashboard/summary": { body: SCORES },
                    "GET /api/v1/tenants/t1/dashboard/departments": { body: [] },
                    "GET /api/v1/tenants/t1/dashboard/campaigns": { body: [] },
-                   "GET /api/v1/tenants/t1/dashboard/trend": { body: [] } });
+                   "GET /api/v1/tenants/t1/dashboard/trend": { body: { points: [] } },
+                   "GET /api/v1/tenants/t1/dashboard/employees": { body: [{ employee_id: "e1",
+                     full_name: { first: "Ana" }, department: "Finance", seniority_level: null, hrs: 40,
+                     hrs_band: "Moderate", susceptibility_index: 30, org_risk: 20, campaigns_scored: 1 }] } });
       render(<App />);
+      await userEvent.setup().click(await screen.findByRole("button", { name: "People" }));
       await screen.findByRole("heading", { level: 1, name: TITLE });
       const { heading } = card();
       expect(heading).toHaveFocus();

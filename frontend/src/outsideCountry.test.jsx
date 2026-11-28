@@ -17,6 +17,9 @@ import Entrance from "./components/Entrance.jsx";
 import { CODE, LOGIN, fakeServer, inMinutes, noticeTold, signIn, typeCode } from "./test/server.js";
 
 const SUMMARY = "GET /api/v1/tenants/t1/dashboard/summary";
+// a summary as the overview reads one (its reads are checked - K2): sent here as any read that goes through
+const SCORED = { scored: 3, campaigns: 0, mean_hrs: 0, max_hrs: 0, mean_susceptibility: 0,
+                 employees_with_breached_submission: 0 };
 const SESSION = "GET /api/v1/auth/session";
 const CONFIRM = "POST /api/v1/auth/session/confirm";
 const OUTSIDE_SAID = "This network is outside the countries your organisation trusts. An administrator must "
@@ -68,12 +71,12 @@ describe("a request refused on a network outside the trusted countries", () => {
   test("the next request that goes through - from a trusted network - ends it, once", async () => {
     setSession(ANA);
     const over = heard("phish-outside-over");
-    const server = fakeServer({ [SUMMARY]: [OUTSIDE, { body: { scored: 3 } }] });
+    const server = fakeServer({ [SUMMARY]: [OUTSIDE, { body: SCORED }] });
     await getSummary("t1").catch(() => {});
     expect(over).not.toHaveBeenCalled();
-    expect(await getSummary("t1")).toEqual({ scored: 3 });
+    expect(await getSummary("t1")).toEqual(SCORED);
     expect(over).toHaveBeenCalledTimes(1);
-    expect(await getSummary("t1")).toEqual({ scored: 3 });
+    expect(await getSummary("t1")).toEqual(SCORED);
     expect(over).toHaveBeenCalledTimes(1);            // said once, not at every request
     expect(server.sent(SUMMARY)).toHaveLength(3);
   });
@@ -93,7 +96,7 @@ describe("a request refused on a network outside the trusted countries", () => {
       document.cookie = "pa_csrf=the-session-proof; path=/";
       const ended = heard("phish-unauthorized");
       heard("phish-confirm-again");
-      const server = fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 3 } }], [CONFIRM]: [OUTSIDE, OK] });
+      const server = fakeServer({ [SUMMARY]: [PAUSED, { body: SCORED }], [CONFIRM]: [OUTSIDE, OK] });
       const answer = getSummary("t1");
       await vi.waitFor(() => expect(pendingQuestion()).not.toBeNull());
       const err = await confirmNetwork("123456").catch((e) => e);
@@ -102,7 +105,7 @@ describe("a request refused on a network outside the trusted countries", () => {
       expect(getSession()).toEqual(ANA);
       expect(pendingQuestion()).not.toBeNull();        // the paused request still waits for the code
       await confirmNetwork("654321");                   // ... which comes from a trusted network
-      expect(await answer).toEqual({ scored: 3 });
+      expect(await answer).toEqual(SCORED);
       expect(server.sent(CONFIRM)).toHaveLength(2);
     });
 
@@ -141,7 +144,7 @@ test("the console says the server's sentence while this network is refused, stay
   expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
   expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   expect(getSession()).toEqual(ANA);
-  server.on(SUMMARY, { body: { scored: 3 } });
+  server.on(SUMMARY, { body: SCORED });
   await getSummary("t1");
   await waitFor(() => expect(screen.queryByText(OUTSIDE_SAID)).toBeNull());
   expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();

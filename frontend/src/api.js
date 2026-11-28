@@ -843,16 +843,41 @@ export const recompute = (tid) =>
 
 // --- dashboard reads ---
 const d = (tid) => `/api/v1/tenants/${tid}/dashboard`;
-export const getSummary = (tid) => req(`${d(tid)}/summary`);
-export const getDepartments = (tid) => req(`${d(tid)}/departments`);
-export const getCampaigns = (tid) => req(`${d(tid)}/campaigns`);
+// The overview's answers - and the trend, the Trends page's too - are checked for what those pages draw from (the
+// user's Gate 2 answer K2, N907; as FX47, FX90, FX106 for the newer screens): an answer of another shape is a
+// failed read (the page's own "Couldn't load ...: The server did not answer properly (200) - ..."), never a page
+// that cannot be drawn. Every answer the backend gives passes (routes_dashboard.py: an organisation with no data
+// yet has zeros and empty lists; a department viewer's names its department in `scope`).
+const aNumber = (v) => typeof v === "number";
+const aText = (v) => typeof v === "string";
+const aRecord = (v) => anObject(v) && !Array.isArray(v);
+const numbers = (o, keys) => keys.every((k) => aNumber(o[k]));
+const BANDS = ["Low", "Moderate", "High", "Critical"];
+const summaryShaped = (s) => aRecord(s)
+  && numbers(s, ["scored", "campaigns", "mean_hrs", "max_hrs", "mean_susceptibility",
+                 "employees_with_breached_submission"])
+  && noneOr(s.band_distribution, (b) => aRecord(b) && BANDS.every((k) => noneOr(b[k], aNumber)))
+  && noneOr(s.scope, (sc) => aRecord(sc) && noneOr(sc.department, aText));
+const departmentsShaped = (list) => Array.isArray(list) && list.every((x) => aRecord(x)
+  && aText(x.department) && aText(x.band) && numbers(x, ["employees", "worst_hrs", "mean_hrs"]));
+const campaignsShaped = (list) => Array.isArray(list) && list.every((c) => aRecord(c)
+  && ["campaign_id", "name", "vector"].every((k) => aText(c[k]))
+  && numbers(c, ["tier", "targets", "mean_depth", "opened", "clicked", "submitted", "reported"]));
+const trendShaped = (t) => aRecord(t) && Array.isArray(t.points)
+  && t.points.every((p) => aRecord(p) && aText(p.date) && numbers(p, ["mean_hrs", "high_or_critical"]));
+const asShaped = (body, check) => {
+  if (!check(body)) throw notProper(200);
+  return body;
+};
+export const getSummary = async (tid) => asShaped(await req(`${d(tid)}/summary`), summaryShaped);
+export const getDepartments = async (tid) => asShaped(await req(`${d(tid)}/departments`), departmentsShaped);
+export const getCampaigns = async (tid) => asShaped(await req(`${d(tid)}/campaigns`), campaignsShaped);
 export const getEmployees = (tid, params = {}) => {
   const q = new URLSearchParams(params).toString();
   return req(`${d(tid)}/employees${q ? "?" + q : ""}`);
 };
 export const getEmployee = (tid, eid) => req(`${d(tid)}/employees/${eid}`);
-export const getOrgTrend = (tid, weeks = 8) =>
-  req(`${d(tid)}/trend?weeks=${weeks}`);
+export const getOrgTrend = async (tid, weeks = 8) => asShaped(await req(`${d(tid)}/trend?weeks=${weeks}`), trendShaped);
 export const getEmployeeTrend = (tid, eid, weeks = 8) =>
   req(`${d(tid)}/employees/${eid}/trend?weeks=${weeks}`);
 

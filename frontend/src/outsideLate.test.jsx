@@ -13,6 +13,9 @@ import { getDepartments, getSummary, pendingQuestion, setSession } from "./api.j
 import { deferred, fakeServer } from "./test/server.js";
 
 const SUMMARY = "GET /api/v1/tenants/t1/dashboard/summary";
+// a summary as the overview reads one (its reads are checked - K2): sent here as any read that goes through
+const SCORED = { scored: 3, campaigns: 0, mean_hrs: 0, max_hrs: 0, mean_susceptibility: 0,
+                 employees_with_breached_submission: 0 };
 const DEPARTMENTS = "GET /api/v1/tenants/t1/dashboard/departments";
 const OUTSIDE_SAID = "This network is outside the countries your organisation trusts. An administrator must "
   + "approve it. Your administrators have been told.";
@@ -38,17 +41,17 @@ test("a request sent before the refused one, answered late, leaves the line; one
   async () => {
     setSession(ANA);
     const held = deferred();
-    const server = fakeServer({ [SUMMARY]: [() => held.promise, { body: { scored: 3 } }], [DEPARTMENTS]: OUTSIDE });
+    const server = fakeServer({ [SUMMARY]: [() => held.promise, { body: SCORED }], [DEPARTMENTS]: OUTSIDE });
     const said = heard("phish-outside-country");
     const over = heard("phish-outside-over");
     const early = getSummary("t1");                    // sent first - from the trusted network - and slow
     await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
     await getDepartments("t1").catch(() => {});        // sent after it, from a network outside: refused
     expect(said).toHaveBeenCalledTimes(1);
-    held.resolve({ body: { scored: 3 } });
-    expect(await early).toEqual({ scored: 3 });
+    held.resolve({ body: SCORED });
+    expect(await early).toEqual(SCORED);
     expect(over).not.toHaveBeenCalled();               // it left before the network moved: it proves nothing now
-    expect(await getSummary("t1")).toEqual({ scored: 3 });
+    expect(await getSummary("t1")).toEqual(SCORED);
     expect(over).toHaveBeenCalledTimes(1);             // sent after the refusal, it went through: the line goes
   });
 
@@ -65,7 +68,7 @@ test("the latest refused request counts, whatever order the refusals come back i
   await getDepartments("t1").catch(() => {});         // 3rd, refused first
   first.resolve(OUTSIDE);
   expect((await earliest).code).toBe("outside_country");
-  middle.resolve({ body: { scored: 3 } });
+  middle.resolve({ body: SCORED });
   await between;
   expect(over).not.toHaveBeenCalled();                // the 2nd was sent before the 3rd, the latest refused
 });
@@ -101,7 +104,7 @@ test("a late success of an account the tab has left never takes away the next ac
   await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
   setSession(BEN);                                     // Ben signs in at this browser
   await getDepartments("t1").catch(() => {});          // Ben's is refused: his line
-  held.resolve({ body: { scored: 3 } });
+  held.resolve({ body: SCORED });
   await late;
   expect(over).not.toHaveBeenCalled();
 });

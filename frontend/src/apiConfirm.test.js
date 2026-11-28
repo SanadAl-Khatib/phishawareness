@@ -9,6 +9,12 @@ import { ApiError, confirmNetwork, forgotPassword, getCampaigns, getSession, get
 import { authenticator, deferred, fakeServer } from "./test/server.js";
 
 const SUMMARY = "GET /api/v1/tenants/t1/dashboard/summary";
+// a summary as the overview reads one (its reads are checked - K2): sent here as any read that goes through
+const SCORED = { scored: 3, campaigns: 0, mean_hrs: 0, max_hrs: 0, mean_susceptibility: 0,
+                 employees_with_breached_submission: 0 };
+// ... and a campaign as it reads one
+const CAMPAIGN = { campaign_id: "c1", name: "c1", tier: 1, vector: "link_only", targets: 0, mean_depth: 0,
+                   opened: 0, clicked: 0, submitted: 0, reported: 0 };
 const CAMPAIGNS = "GET /api/v1/tenants/t1/dashboard/campaigns";
 const CONFIRM = "POST /api/v1/auth/session/confirm";
 const LOGOUT = "POST /api/v1/auth/logout";
@@ -48,7 +54,7 @@ describe("a request from a network the sign-in has not used", () => {
       setSession(ANA);
       const ended = heard("phish-unauthorized");
       const asked = heard("phish-confirm-again");
-      fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 3 } }] });
+      fakeServer({ [SUMMARY]: [PAUSED, { body: SCORED }] });
       const answer = getSummary("t1");
       await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
       expect(asked.mock.calls[0][0].detail).toEqual({ sentence: PAUSED_SAID, id: expect.any(Number) });
@@ -61,11 +67,11 @@ describe("a request from a network the sign-in has not used", () => {
     setSession(ANA);
     document.cookie = "pa_csrf=the-session-proof; path=/";
     heard("phish-confirm-again");
-    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 3 } }], [CONFIRM]: OK });
+    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: SCORED }], [CONFIRM]: OK });
     const answer = getSummary("t1");
     await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
     await confirmNetwork("123456");
-    expect(await answer).toEqual({ scored: 3 });
+    expect(await answer).toEqual(SCORED);
     expect(server.sent(SUMMARY)).toHaveLength(2);
     const sent = server.sent(CONFIRM);
     expect(sent).toHaveLength(1);
@@ -77,8 +83,8 @@ describe("a request from a network the sign-in has not used", () => {
     setSession(ANA);
     const asked = heard("phish-confirm-again");
     const server = fakeServer({
-      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
-      [CAMPAIGNS]: [PAUSED, { body: [{ id: "c1" }] }],
+      [SUMMARY]: [PAUSED, { body: SCORED }],
+      [CAMPAIGNS]: [PAUSED, { body: [CAMPAIGN] }],
       [CONFIRM]: OK,
     });
     const both = Promise.all([getSummary("t1"), getCampaigns("t1")]);
@@ -87,14 +93,14 @@ describe("a request from a network the sign-in has not used", () => {
     await settled(both);
     expect(asked).toHaveBeenCalledTimes(1);
     await confirmNetwork("123456");
-    expect(await both).toEqual([{ scored: 3 }, [{ id: "c1" }]]);
+    expect(await both).toEqual([SCORED, [CAMPAIGN]]);
     expect(server.sent(CONFIRM)).toHaveLength(1);
   });
 
   test("a wrong code is refused in the server's words and the requests keep waiting for the next one", async () => {
     setSession(ANA);
     heard("phish-confirm-again");
-    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 3 } }], [CONFIRM]: [WRONG, OK] });
+    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: SCORED }], [CONFIRM]: [WRONG, OK] });
     const answer = getSummary("t1");
     await vi.waitFor(() => expect(server.sent(SUMMARY)).toHaveLength(1));
     const err = await confirmNetwork("000000").catch((e) => e);
@@ -104,7 +110,7 @@ describe("a request from a network the sign-in has not used", () => {
     expect(server.sent(SUMMARY)).toHaveLength(1);
     expect(getSession()).toEqual(ANA);
     await confirmNetwork("123456");
-    expect(await answer).toEqual({ scored: 3 });
+    expect(await answer).toEqual(SCORED);
   });
 
   test("the 5th wrong code ends the sign-in: the console is signed out saying why, and the paused requests end "
@@ -113,7 +119,7 @@ describe("a request from a network the sign-in has not used", () => {
     heard("phish-confirm-again");
     const ended = heard("phish-unauthorized");
     const server = fakeServer({
-      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+      [SUMMARY]: [PAUSED, { body: SCORED }],
       [CONFIRM]: { status: 401, body: { detail: ENDED_SAID, code: "network_code_failed" } },
     });
     const answer = getSummary("t1");
@@ -152,19 +158,19 @@ describe("a request from a network the sign-in has not used", () => {
     setSession(ANA);
     const asked = heard("phish-confirm-again");
     const server = fakeServer({
-      [SUMMARY]: [PAUSED, { body: { scored: 3 } }, PAUSED, { body: { scored: 4 } }],
+      [SUMMARY]: [PAUSED, { body: SCORED }, PAUSED, { body: { ...SCORED, scored: 4 } }],
       [CONFIRM]: OK,
     });
     const first = getSummary("t1");
     await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
     await confirmNetwork("123456");
-    expect(await first).toEqual({ scored: 3 });
+    expect(await first).toEqual(SCORED);
     const second = getSummary("t1");
     await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
     expect(await settled(second)).toBe(false);
     expect(server.sent(SUMMARY)).toHaveLength(3);
     await confirmNetwork("654321");
-    expect(await second).toEqual({ scored: 4 });
+    expect(await second).toEqual({ ...SCORED, scored: 4 });
   });
 
   test("a pause heard after the account has left asks nothing - the next account is never asked for a code",
@@ -316,7 +322,7 @@ describe("the end reasons of Phase 7a sign the console out in the server's words
 // question waits, ONE paused request is asked again - a 200 means the other
 // tab answered the code, and the pause ends here too.
 describe("a question another confirm has answered (FX16)", () => {
-  const CHECKED = [{ id: "c1" }];
+  const CHECKED = [CAMPAIGN];
   function shownAgain(state = "visible") {
     const had = Object.getOwnPropertyDescriptor(document, "visibilityState");
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
@@ -330,7 +336,7 @@ describe("a question another confirm has answered (FX16)", () => {
     const asked = heard("phish-confirm-again");
     const late = deferred();
     const server = fakeServer({
-      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+      [SUMMARY]: [PAUSED, { body: SCORED }],
       [CAMPAIGNS]: [() => late.promise, { body: CHECKED }],
       [CONFIRM]: OK,
     });
@@ -339,7 +345,7 @@ describe("a question another confirm has answered (FX16)", () => {
     const second = getCampaigns("t1");                 // on its way before the confirm
     await vi.waitFor(() => expect(server.sent(CAMPAIGNS)).toHaveLength(1));
     await confirmNetwork("123456");
-    expect(await first).toEqual({ scored: 3 });
+    expect(await first).toEqual(SCORED);
     late.resolve(PAUSED);                              // its pause is heard after the confirm
     expect(await settled(second)).toBe(true);
     expect(await second).toEqual(CHECKED);
@@ -352,7 +358,7 @@ describe("a question another confirm has answered (FX16)", () => {
     const asked = heard("phish-confirm-again");
     const late = deferred();
     const server = fakeServer({
-      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+      [SUMMARY]: [PAUSED, { body: SCORED }],
       [CAMPAIGNS]: [() => late.promise, PAUSED, { body: CHECKED }],
       [CONFIRM]: OK,
     });
@@ -374,7 +380,7 @@ describe("a question another confirm has answered (FX16)", () => {
     setSession(ANA);
     const asked = heard("phish-confirm-again");
     const server = fakeServer({
-      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+      [SUMMARY]: [PAUSED, { body: SCORED }],
       [CAMPAIGNS]: [PAUSED, { body: CHECKED }],
       [CONFIRM]: OK,
     });
@@ -396,7 +402,7 @@ describe("a question another confirm has answered (FX16)", () => {
     const late = deferred();
     const RENEW = "POST /api/v1/auth/two-step/recovery-codes";
     const server = fakeServer({
-      [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+      [SUMMARY]: [PAUSED, { body: SCORED }],
       [RENEW]: [() => late.promise, NEW_CODES],
       [CONFIRM]: OK,
     });
@@ -419,7 +425,7 @@ describe("a question another confirm has answered (FX16)", () => {
       const asked = heard("phish-confirm-again");
       const over = heard("phish-confirm-over");
       const server = fakeServer({
-        [SUMMARY]: [PAUSED, { body: { scored: 3 } }],
+        [SUMMARY]: [PAUSED, { body: SCORED }],
         [CAMPAIGNS]: [PAUSED, { body: CHECKED }],
       });
       const both = Promise.all([getSummary("t1"), getCampaigns("t1")]);
@@ -427,7 +433,7 @@ describe("a question another confirm has answered (FX16)", () => {
       await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
       shownAgain();
       expect(await settled(both)).toBe(true);
-      expect(await both).toEqual([{ scored: 3 }, CHECKED]);
+      expect(await both).toEqual([SCORED, CHECKED]);
       expect(server.sent(SUMMARY)).toHaveLength(2);      // its answer is the paused request's own
       expect(server.sent(CAMPAIGNS)).toHaveLength(2);
       expect(server.sent(CONFIRM)).toHaveLength(0);
@@ -453,9 +459,9 @@ describe("a question another confirm has answered (FX16)", () => {
       const second = getCampaigns("t1");                 // ...and meanwhile the campaigns come back paused
       await vi.waitFor(() => expect(server.sent(CAMPAIGNS)).toHaveLength(1));
       await settled(second);
-      probe.resolve({ body: { scored: 3 } });            // the other tab had answered: a 200
+      probe.resolve({ body: SCORED });            // the other tab had answered: a 200
       expect(await settled(Promise.all([first, second]))).toBe(true);
-      expect(await first).toEqual({ scored: 3 });
+      expect(await first).toEqual(SCORED);
       expect(await second).toEqual(CHECKED);             // its own answer - sent again for it
       expect(server.sent(SUMMARY)).toHaveLength(2);
       expect(server.sent(CAMPAIGNS)).toHaveLength(2);
@@ -470,7 +476,7 @@ describe("a question another confirm has answered (FX16)", () => {
     const over = heard("phish-confirm-over");
     let confirmed = false;                             // paused until the code comes here
     const server = fakeServer({
-      [SUMMARY]: () => (confirmed ? { body: { scored: 3 } } : PAUSED),
+      [SUMMARY]: () => (confirmed ? { body: SCORED } : PAUSED),
       [CAMPAIGNS]: () => (confirmed ? { body: CHECKED } : PAUSED),
       [CONFIRM]: () => { confirmed = true; return OK; },
     });
@@ -486,7 +492,7 @@ describe("a question another confirm has answered (FX16)", () => {
     expect(asked).toHaveBeenCalledTimes(1);
     expect(over).not.toHaveBeenCalled();
     await confirmNetwork("123456");
-    expect(await both).toEqual([{ scored: 3 }, CHECKED]);
+    expect(await both).toEqual([SCORED, CHECKED]);
   });
 
   test("a paused write is never the one asked again: with only a write waiting, showing the tab sends nothing",
@@ -526,7 +532,7 @@ describe("a question another confirm has answered (FX16)", () => {
   test("hidden, or with nothing paused, showing the tab asks nothing", async () => {
     setSession(ANA);
     const asked = heard("phish-confirm-again");
-    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: { scored: 3 } }], [CONFIRM]: OK });
+    const server = fakeServer({ [SUMMARY]: [PAUSED, { body: SCORED }], [CONFIRM]: OK });
     shownAgain();
     expect(server.requests).toHaveLength(0);
     const first = getSummary("t1");
@@ -536,7 +542,7 @@ describe("a question another confirm has answered (FX16)", () => {
     expect(await settled(first)).toBe(false);
     expect(server.sent(SUMMARY)).toHaveLength(1);
     await confirmNetwork("123456");
-    expect(await first).toEqual({ scored: 3 });
+    expect(await first).toEqual(SCORED);
   });
 
   // RF1: the read asked again goes under the same check as every request - a
