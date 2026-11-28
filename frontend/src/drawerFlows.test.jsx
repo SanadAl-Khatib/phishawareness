@@ -1,0 +1,40 @@
+// Phase 8, FR1 (the React review): the phone drawer and the focus moves across a sign-out and a press on the view
+// already open.
+// RR1: a sign-out closes the drawer - the next sign-in in that tab starts with it closed and the page live.
+import React from "react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
+import App from "./App.jsx";
+import { accountBlock, fakeServer, signIn, signInSteps } from "./test/server.js";
+
+const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
+const READS = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
+  (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, NOT_HERE]));
+const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
+const phone = () => vi.stubGlobal("matchMedia", (q) => ({ media: q, matches: /max-width: (760|1080)px/.test(q),
+  addEventListener() {}, removeEventListener() {} }));
+const menu = () => screen.getByRole("button", { name: "Menu" });
+
+describe("RR1: a sign-out closes the phone drawer", () => {
+  test("the next sign-in in this tab starts with the drawer closed and the page live", async () => {
+    phone();
+    signIn(ANA);
+    fakeServer({ ...READS, "POST /api/v1/auth/logout": { body: { status: "logged_out" } },
+                 "GET /api/v1/setup/status": { body: { needed: false } }, ...signInSteps(ANA) });
+    render(<App />);
+    const user = userEvent.setup();
+    await screen.findByRole("banner");
+    await user.click(menu());
+    expect(menu()).toHaveAttribute("aria-expanded", "true");
+    await user.click(within(accountBlock()).getByRole("button", { name: "Sign out" }));
+    await user.type(await screen.findByLabelText("Email"), "ana@example.test");
+    await user.type(screen.getByLabelText("Password"), "a long passphrase here");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await user.type(await screen.findByLabelText("Code from your authenticator app"), "123456");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByRole("banner");
+    expect(menu()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+  });
+});

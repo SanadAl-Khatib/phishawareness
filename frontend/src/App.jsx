@@ -412,6 +412,10 @@ function Console({ initialLink }) {
   // (not while an account link's page shows: no console to keep - review FX24)
   const consoleShown = !!session && link === null
     && !(session.role === "dept_viewer" && !session.department_scope);
+  // the phone drawer is closed whenever the console is not shown - a sign-out (its button is in the drawer), a 401, a
+  // link's page: the next sign-in in this tab starts with the page live, its first words heard (FR1, RR1). Menu is
+  // gone then, so no focus moves.
+  useEffect(() => { if (!consoleShown) setNavOpen(false); }, [consoleShown]);
   // the same account's fresher details (a new or removed department): shown and kept
   function newDetails(fresh) {
     setSess(fresh);
