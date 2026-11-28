@@ -11,7 +11,7 @@ import re
 
 import pytest
 
-from app.tests.page_files import INDEX
+from app.tests.page_files import INDEX, SCRIPTS, STATIC
 from app.tests.page_files import PAGE_JS as APP_JS
 
 ADMIN_JS = APP_JS[APP_JS.index("const Adm = (() => {"):]
@@ -26,7 +26,14 @@ def _fn(name, source=APP_JS):
 
 
 def test_no_token_is_kept_in_the_browser():
-    assert "localStorage.setItem" not in APP_JS
+    # Phase 8, item 4: js/theme.js keeps the person's theme - the one script that touches localStorage, and
+    # nothing of an account; the page's other scripts keep nothing there
+    assert "js/theme.js" in SCRIPTS
+    for name in SCRIPTS:
+        if name != "js/theme.js":
+            assert "localStorage.setItem" not in (STATIC / name).read_text(encoding="utf-8"), name
+    theme = (STATIC / "js" / "theme.js").read_text(encoding="utf-8")
+    assert re.findall(r"'(portal_[a-z_]+)'", theme) == ["portal_theme"]
     assert "access_token" not in APP_JS and "'Bearer '+" not in APP_JS
     assert "opt.headers['Authorization']" not in APP_JS
     assert "empToken" not in APP_JS and "adminToken" not in APP_JS

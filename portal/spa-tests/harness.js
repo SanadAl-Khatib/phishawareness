@@ -10,8 +10,15 @@ import process from "node:process";
 
 const STATIC = join(process.cwd(), "..", "portal", "app", "static");     // run from frontend/
 const read = (name) => readFileSync(join(STATIC, name), "utf-8");
-const PAGE = read("index.html").match(/<body>([\s\S]*)<\/body>/)[1];
+const INDEX = read("index.html");
+const PAGE = INDEX.match(/<body>([\s\S]*)<\/body>/)[1];
 const BODY = PAGE.replace(/<script[^>]*><\/script>/g, "");
+// <head>: its scripts run before the body exists, as in the browser - js/theme.js sets the theme before the
+// first paint (Phase 8, item 4) - and its other tags (the metas the theme sets) are put in place first.
+const HEAD = INDEX.match(/<head>([\s\S]*)<\/head>/)[1];
+export const HEAD_SCRIPTS = [...HEAD.matchAll(/<script src="\/([^"]+)"><\/script>/g)].map((m) => m[1]);
+const HEAD_JS = HEAD_SCRIPTS.map(read).join("");
+const HEAD_TAGS = HEAD.replace(/<script[^>]*><\/script>/g, "");
 // The page's code: the scripts index.html's body loads, in its order - one global scope, as in the browser
 // (Phase 8, item 12: app.js was split into ordered plain files). SOURCE is that code, for the tests that
 // read it as text.
@@ -155,15 +162,36 @@ export function employeePages(me = {}) {
 export const signedOut = (code = "signed_out", detail = "You are signed out. Sign in to continue.",
                           where = undefined) => ({ status: 401, body: { detail, code, ...(where ? { where } : {}) } });
 
-// Load the page: a fresh body, the cookies given, then its scripts as the browser
-// runs them (their own consts, the listeners they add - removed again by
-// unloadPortal, so one test's page never answers the next one's clicks).
-// `sameTab`: a reload in the same tab - the tab's sessionStorage stays (N654's marker); a new load, a new tab or the
-// next test starts without it.
+// The system's light / dark setting (jsdom has none): matchMedia's answer for "(prefers-color-scheme: light)".
+// `system.change(light)` - the person changes it while the page is open (Phase 8, item 4).
+export let system = null;
+function systemSetting(light) {
+  const heard = [];
+  const media = "(prefers-color-scheme: light)";
+  const setting = {
+    matches: light, media,
+    addEventListener(type, fn) { if (type === "change") heard.push(fn); },
+    removeEventListener(type, fn) { const at = heard.indexOf(fn); if (at >= 0) heard.splice(at, 1); },
+    change(now) { setting.matches = now; for (const fn of [...heard]) fn({ matches: now, media }); },
+  };
+  window.matchMedia = (query) => (query === media ? setting
+    : { matches: false, media: query, addEventListener() {}, removeEventListener() {} });
+  return setting;
+}
+
+// Load the page: its <head> first (the theme: the system's setting `prefersLight`, or the choice this browser
+// keeps), a fresh body, the cookies given, then its scripts as the browser runs them (their own consts, the
+// listeners they add - removed again by unloadPortal, so one test's page never answers the next one's clicks).
+// `sameTab`: a reload in the same tab - the tab's sessionStorage stays (N654's marker), and so does the browser's
+// localStorage (the theme chosen); a new load, a new tab or the next test starts without them.
 let added = [];
-export function loadPortal({ cookies = { portal_csrf: "csrf-emp", portal_admin_csrf: "csrf-adm" }, sameTab = false } = {}) {
+export function loadPortal({ cookies = { portal_csrf: "csrf-emp", portal_admin_csrf: "csrf-adm" }, sameTab = false,
+                             prefersLight = false } = {}) {
   unloadPortal({ sameTab });
   dialogs();
+  system = systemSetting(prefersLight);
+  document.head.innerHTML = HEAD_TAGS;
+  new Function(HEAD_JS)();
   document.body.innerHTML = BODY;
   for (const [k, v] of Object.entries(cookies)) document.cookie = `${k}=${v}; path=/`;
   const targets = [document, window];
@@ -190,8 +218,16 @@ export function unloadPortal({ sameTab = false } = {}) {
   for (const [t, type, fn, opts] of added) t.removeEventListener(type, fn, opts);
   added = [];
   document.body.innerHTML = "";
+  document.head.innerHTML = "";
   document.title = "";
-  if (!sameTab) sessionStorage.clear();
+  if (!sameTab) {
+    sessionStorage.clear();
+    localStorage.removeItem("portal_theme");
+  }
+  document.documentElement.removeAttribute("data-theme");
+  delete window.PortalPrefs;
+  delete window.matchMedia;
+  system = null;
   document.cookie.split(";").forEach((c) => {
     const name = c.split("=")[0].trim();
     if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
