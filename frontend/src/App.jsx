@@ -263,6 +263,7 @@ function Console({ initialLink }) {
 
   function moveOn() {
     scope.current += 1;
+    focusNext.current = null;         // a focus move asked for the last account / view is not this one's (RR2)
     setChoice(null);                  // a choice not opened belongs to the last account / view
     setRecomputing(false);
     setExporting(false);
@@ -553,6 +554,11 @@ function Console({ initialLink }) {
   const context = org?.name || session.department_scope || "";
   // a deliberate move to another view: the focus goes to its title, which says where the person now is (N706)
   const go = (id) => unlessHeld(() => {
+    // the view already open: its name takes the focus at once - no move left waiting for a later render (RR2)
+    if (id === view && !drawerOpen) {
+      pageTitle.current?.focus();
+      return;
+    }
     setTab(id);
     focusNext.current = () => pageTitle.current;
     if (drawerOpen) {
@@ -618,6 +624,10 @@ function Console({ initialLink }) {
                     aria-current={view === "account" ? "page" : undefined}
                     title={tips ? "Account" : undefined}
                     onClick={() => {
+                      if (view === "account" && !drawerOpen) {       // open already: at once (RR2)
+                        pageTitle.current?.focus();
+                        return;
+                      }
                       setTab("account");
                       focusNext.current = () => pageTitle.current;
                       if (drawerOpen) {

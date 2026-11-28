@@ -1,12 +1,14 @@
 // Phase 8, FR1 (the React review): the phone drawer and the focus moves across a sign-out and a press on the view
 // already open.
 // RR1: a sign-out closes the drawer - the next sign-in in that tab starts with it closed and the page live.
+// RR2: a press on the view already open puts the focus on its name at once and leaves no focus move waiting for a
+// later, unrelated render.
 import React from "react";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
-import { accountBlock, fakeServer, signIn, signInSteps } from "./test/server.js";
+import { accountBlock, fakeServer, sections, signIn, signInSteps } from "./test/server.js";
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const READS = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
@@ -36,5 +38,21 @@ describe("RR1: a sign-out closes the phone drawer", () => {
     await screen.findByRole("banner");
     expect(menu()).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+  });
+});
+
+describe("RR2: a press on the view already open", () => {
+  test("puts the focus on its name at once - and leaves nothing to move it later", async () => {
+    signIn(ANA);
+    fakeServer({ ...READS, "POST /api/v1/tenants/t1/recompute": { body: { scored: 0 } } });
+    render(<App />);
+    const user = userEvent.setup();
+    await screen.findByRole("banner");
+    await user.click(within(sections()).getByRole("button", { name: "Overview" }));
+    expect(screen.getByRole("heading", { level: 1, name: "Overview" })).toHaveFocus();
+    // a later render for another reason (a recompute) moves nothing: the focus stays where the person put it
+    const recompute = screen.getByRole("button", { name: /Recompute/ });
+    await user.click(recompute);
+    expect(recompute).toHaveFocus();
   });
 });
