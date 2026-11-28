@@ -65,6 +65,16 @@ function navChoice() {
 function mediaQuery(query) {
   try { return window.matchMedia(query); } catch { return null; }
 }
+// A stop the drawer's Tab round may use: really drawn - neither it nor anything holding it, up to `within`, is
+// display: none or visibility: hidden (S9b: the phone rule hides the fold button, which must not be the round's
+// first stop - the focus would stay where it was, or leave the drawer).
+function drawn(el, within) {
+  for (let node = el; node && node !== within; node = node.parentElement) {
+    const style = window.getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  return true;
+}
 
 // The skip link: the focus goes to the page's content; the address is left as it is (N709) - a route there
 // would be read as one by the hash router to come.
@@ -202,7 +212,7 @@ function Console({ initialLink }) {
       return;
     }
     if (e.key !== "Tab") return;
-    const stops = [...sidebar.current.querySelectorAll(TAB_STOPS)];
+    const stops = [...sidebar.current.querySelectorAll(TAB_STOPS)].filter((el) => drawn(el, sidebar.current));
     const [first, last] = [stops[0], stops[stops.length - 1]];
     if (e.shiftKey ? document.activeElement === first : document.activeElement === last) {
       e.preventDefault();

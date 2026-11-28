@@ -71,6 +71,36 @@ describe("the drawer", () => {
     expect(within(accountBlock()).getByRole("button", { name: "Sign out" })).toHaveFocus();
   });
 
+  // S9b (the manager's finding): the phone rule hides the fold button (`.rail-toggle { display: none }` at 760 px) -
+  // a stop that is not drawn must not be the first or the last of the round (jsdom draws nothing: the test hides it
+  // as the rule does)
+  test("the round goes over the stops that are drawn: the fold button the phone rule hides is none of them", async () => {
+    phone();
+    const user = await console_();
+    await user.click(menu());
+    screen.getByRole("button", { name: "Collapse sidebar" }).style.display = "none";
+    const first = within(sections()).getByRole("button", { name: "Overview" });
+    const last = within(accountBlock()).getByRole("button", { name: "Sign out" });
+    last.focus();
+    await user.tab();
+    expect(first).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(last).toHaveFocus();
+  });
+
+  test("a stop inside something hidden is not drawn either", async () => {
+    phone();
+    const user = await console_();
+    await user.click(menu());
+    screen.getByRole("button", { name: "Collapse sidebar" }).style.display = "none";
+    accountBlock().style.display = "none";                       // its three controls with it
+    const first = within(sections()).getByRole("button", { name: "Overview" });
+    const last = within(sections()).getByRole("button", { name: "To review" });
+    last.focus();
+    await user.tab();
+    expect(first).toHaveFocus();
+  });
+
   test("Escape closes it: the focus goes back to Menu and the content is reachable again", async () => {
     phone();
     const user = await console_();
