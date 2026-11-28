@@ -468,7 +468,7 @@ describe("other tabs and activity", () => {
 });
 
 describe("signed in until", () => {
-  const until = () => within(screen.getByRole("banner")).getByText(/^Signed in until/);
+  const until = () => within(screen.getByRole("main")).getByText(/^Signed in until/);   // the top bar, in main (S7)
 
   test("the header says until when the sign-in lasts, in local time", async () => {
     session();                                         // 8 hours from 09:00 UTC

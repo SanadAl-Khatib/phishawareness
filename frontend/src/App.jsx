@@ -23,6 +23,7 @@ import StillThere from "./components/StillThere.jsx";
 import Trends from "./components/Trends.jsx";
 import ThemeSwitch from "./components/ThemeSwitch.jsx";
 import { Icon, Mark } from "./components/icons.jsx";
+import { PRODUCT, titleOf } from "./product.js";
 import TwoStepPanel from "./components/TwoStepPanel.jsx";
 import { codesLeftText } from "./twoStep.js";
 
@@ -34,6 +35,30 @@ const ENDS_SOON_MIN = 15;     // "Signed in until" shows the minutes left from h
 const SIGN_OUT_BUSY = "Signing out did not finish - the server is busy. Try again in a moment.";
 const SIGN_OUT_UNCONFIRMED = "You are signed out here, but the server did not confirm it - the sign-in "
   + "ends by itself after 30 minutes without use.";
+
+// What each view is called - its h1 in the top bar and the page's title - and the line under it (Phase 8, S7)
+const PAGES = {
+  overview: ["Overview", "Risk across the organisation at a glance"],
+  people: ["People", "Each person's scores, band and department"],
+  trends: ["Trends", "How risk moves over time"],
+  manage: ["Manage", "Campaigns, people and settings"],
+  organisations: ["Organisations", "Open an organisation to work in"],
+  review: ["To review", "Sign-ins and changes worth a look"],
+  account: ["Account", "Your two-step sign-in and your security"],
+};
+
+// The skip link: the focus goes to the page's content; the address is left as it is (N709) - a route there
+// would be read as one by the hash router to come.
+function skipToContent(e) {
+  e.preventDefault();
+  document.getElementById("main-content")?.focus();
+}
+
+// The page's title names what is on screen (WCAG 2.4.2; N706).
+function PageTitle({ text }) {
+  useEffect(() => { document.title = text; }, [text]);
+  return null;
+}
 
 // A polite live region filled just AFTER it is on screen: one that appears
 // with its text is not announced (a page opened inside the last quarter of
@@ -117,6 +142,7 @@ function Console({ initialLink }) {
   // recovery codes remove themselves when used - the focus goes to what they
   // were about, not to the page body (review FX4).
   const accountTitle = useRef(null);
+  const pageTitle = useRef(null);     // the view's h1 (Phase 8, S7)
   const accountButton = useRef(null);
   const focusNext = useRef(null);
   useEffect(() => {
@@ -196,6 +222,7 @@ function Console({ initialLink }) {
     setSelected(null);
     setNotice("");
     setTab("overview");
+    focusNext.current = () => pageTitle.current;     // an organisation opened: the focus says where (N706)
   }
 
   // Sign-in is offered again only once the server has answered: a late answer
@@ -429,10 +456,17 @@ function Console({ initialLink }) {
     else go();
   }
   const stillThere = watch.warning && confirming === null;
+  const [pageName, pageLine] = PAGES[view] || PAGES.overview;
+  const context = org?.name || session.department_scope || "";
+  // a deliberate move to another view: the focus goes to its title, which says where the person now is (N706)
+  const go = (id) => unlessHeld(() => {
+    setTab(id);
+    focusNext.current = () => pageTitle.current;
+  });
   const tabButton = (id, label) => (
     <button className={`tab ${view === id ? "active" : ""}`} aria-current={view === id ? "page" : undefined}
-            onClick={() => unlessHeld(() => setTab(id))}>
-      {label}
+            onClick={() => go(id)}>
+      <Icon name={id} />{label}
     </button>
   );
   return (
@@ -441,11 +475,14 @@ function Console({ initialLink }) {
           `inert` prop - "" sets the attribute). It waits while the code to go on
           is asked for: its "Stay" would wait for that code too, behind it. */}
       <div className="shell" inert={stillThere ? "" : undefined}>
-        <header className="topbar">
+        {/* first in the page: it moves the focus to the content and leaves the address alone (N709) */}
+        <a className="skip-link" href="#main-content" onClick={skipToContent}>Skip to content</a>
+        {/* the banner: the product, the navigation and the person's own things (axe: all content in landmarks) */}
+        <header className="sidebar">
           <div className="brandmark">
             <Mark />
             <div>
-              <div className="title">Phishing Risk Console</div>
+              <div className="title">{PRODUCT}</div>
               <div className="subtitle">Risk scoring &amp; analytics</div>
             </div>
           </div>
@@ -461,7 +498,39 @@ function Console({ initialLink }) {
             {isSuper && tabButton("organisations", "Organisations")}
             {canReview && tabButton("review", "To review")}
           </nav>
-          <div className="spacer" />
+          {/* what is the person's own, under one name - tests and screen readers find it there wherever the
+              layout puts it (Phase 8, S1) */}
+          <div className="account" role="group" aria-label="Your account">
+            <div className="account-user">
+              <div className="avatar" aria-hidden="true">{(session.email || "?").slice(0, 2)}</div>
+              <div className="who">
+                <div className="email">{session.email}</div>
+                <div className="role">
+                  {(session.role || "").replace("_", " ")}
+                  {session.department_scope ? ` - ${session.department_scope}` : ""}
+                </div>
+              </div>
+            </div>
+            <button className={`ghost-btn${view === "account" ? " active" : ""}`} ref={accountButton}
+                    aria-current={view === "account" ? "page" : undefined}
+                    onClick={() => { setTab("account"); focusNext.current = () => pageTitle.current; }}>
+              <Icon name="account" />Account
+            </button>
+            <ThemeSwitch />
+            <button className="ghost-btn" onClick={signOut}><Icon name="signout" />Sign out</button>
+          </div>
+        </header>
+
+        {/* the content, from the view's name on: the skip link and a returning focus land here */}
+        <main className="workspace" id="main-content" tabIndex={-1}>
+        <div className="topbar">
+          <PageTitle text={titleOf(pageName)} />
+          <div className="page-head">
+            {/* the view's name: it takes the focus when the person moves to the view, never on the first draw */}
+            <h1 className="page-title" ref={pageTitle} tabIndex={-1}>{pageName}</h1>
+            <div className="page-sub">{context ? `${context} - ${pageLine}` : pageLine}</div>
+          </div>
+          <div className="actions">
           {isSuper && (
             <div className="org-pick">
               {/* choosing does not switch - arrowing through the list would open each one
@@ -492,31 +561,16 @@ function Console({ initialLink }) {
               {recomputing ? <><span className="spinner" />Recomputing...</> : <><Icon name="recompute" />Recompute</>}
             </button>
           )}
-          {/* what is the person's own, under one name - tests and screen readers find it there wherever the
-              layout puts it (Phase 8, S1) */}
-          <div className="account" role="group" aria-label="Your account">
-            <div className="who">
-              <div className="email">{session.email}</div>
-              <div className="role">
-                {(session.role || "").replace("_", " ")}
-                {session.department_scope ? ` - ${session.department_scope}` : ""}
-              </div>
-              {until && (
-                <div className={`until${endsSoon ? " soon" : ""}`}>
-                  Signed in until {localTime(until)}{endsSoon ? ` (${minutesShown} min left)` : ""}
-                </div>
-              )}
+          {/* in the top bar at every width: a folded rail or a closed drawer never hides it (N703) */}
+          {until && (
+            <div className={`until${endsSoon ? " soon" : ""}`}>
+              Signed in until {localTime(until)}{endsSoon ? ` (${minutesShown} min left)` : ""}
             </div>
-            <button className={`ghost-btn${view === "account" ? " active" : ""}`} ref={accountButton}
-                    aria-current={view === "account" ? "page" : undefined} onClick={() => setTab("account")}>
-              Account
-            </button>
-            <ThemeSwitch />
-            <button className="ghost-btn" onClick={signOut}>Sign out</button>
+          )}
           </div>
-        </header>
+        </div>
 
-        <main className="main">
+        <div className="main">
           {notice && (
             <div className="banner banner-error" role="alert">
               {notice}{" "}
@@ -567,6 +621,7 @@ function Console({ initialLink }) {
           {view === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
           {view === "trends" && <Trends key={tid} tenantId={tid} refreshKey={refreshKey} />}
           {view === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
+        </div>
         </main>
 
         {selected && tid && (

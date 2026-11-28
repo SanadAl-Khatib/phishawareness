@@ -95,10 +95,11 @@ describe("the note after a sign-in with a recovery code", () => {
     expect(await screen.findByRole("heading", { name: "Save your new recovery codes" })).toHaveFocus();
   }, 20_000);
 
-  test("opening the Account view from the header leaves the focus on its button", async () => {
+  // a deliberate move to a view puts the focus on the view's name (Phase 8, S7; N706) - it was left on the button
+  test("opening the Account view from the account group puts the focus on the view's name", async () => {
     const user = await signedInWithARecoveryCode();
     await user.click(account());
     await screen.findByRole("heading", { level: 2, name: "Two-step sign-in" });
-    expect(account()).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 1, name: "Account" })).toHaveFocus();
   });
 });

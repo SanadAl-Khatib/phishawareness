@@ -207,7 +207,7 @@ test("Try again keeps the focus on the panel (re-review RL3)", async () => {
   const { user } = asSuperAdmin({ [`GET ${ORGS}`]: [
     { status: 503, body: { detail: "The server is busy - try again in a moment." } }, () => held.promise] });
   await user.click(await screen.findByRole("button", { name: "Try again" }));
-  expect(screen.getByRole("heading", { name: "Organisations" })).toHaveFocus();
+  expect(screen.getByRole("heading", { name: "All organisations" })).toHaveFocus();   // the panel's, under the view's h1 (S7)
   held.resolve({ body: LIST });
   expect(await rowOf("Contoso")).toBeInTheDocument();
 });

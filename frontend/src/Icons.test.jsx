@@ -57,8 +57,8 @@ describe("where they are", () => {
     const header = await screen.findByRole("banner");
     expect(within(header).getByText("Phishing Risk Console").closest(".brandmark").querySelector("svg"))
       .toHaveAttribute("aria-hidden", "true");
-    expect(within(header).getByRole("button", { name: "Export" })).toBeInTheDocument();
-    expect(within(header).getByRole("button", { name: "Recompute" })).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByRole("button", { name: "Export" })).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByRole("button", { name: "Recompute" })).toBeInTheDocument();
   });
 
   test("the signed-out card: the mark beside the product's name", async () => {

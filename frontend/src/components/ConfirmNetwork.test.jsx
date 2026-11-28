@@ -377,7 +377,8 @@ test("the code asked for over 'Still there?': the focus comes back to the view, 
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(document.activeElement).not.toBe(document.body);
     expect(document.querySelector("main").contains(document.activeElement)).toBe(true);
-    expect(document.activeElement.tagName).toBe("H2");          // the view's first heading
+    // the view's first heading: its name, the h1 that opens main since Phase 8's S7 (N734) - an h2 before it
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Overview" }));
   });
 
 test("a view without a heading yet: the focus goes to the view itself (FX22)", async () => {

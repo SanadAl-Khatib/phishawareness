@@ -42,15 +42,13 @@ test("the page file names its language and has a title (the helper leaves html-h
 
 const dashboard = (tid) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET /api/v1/tenants/${tid}/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));
-// owed by S7: today the title is index.html's alone, which jsdom does not load; S7 sets one per view
-const OWED = { "document-title": "S7 sets a title per view (WCAG 2.4.2); today only index.html has one" };
 
-describe("today's screens (Phase 8 items fix what is skipped here)", () => {
+describe("the screens", () => {
   test("the sign-in card", async () => {
     fakeServer({ "GET /api/v1/setup/status": { body: { needed: false } } });
     render(<App />);
     await screen.findByLabelText("Email");
-    await expectAccessible(document, { skip: OWED });
+    await expectAccessible(document);   // the title rule too: S7 sets one per view
   });
 
   test("the Overview", async () => {
@@ -58,7 +56,7 @@ describe("today's screens (Phase 8 items fix what is skipped here)", () => {
     fakeServer(dashboard("t1"));
     render(<App />);
     await screen.findByText(/Couldn't load overview/);
-    await expectAccessible(document, { skip: OWED });
+    await expectAccessible(document);   // the title rule too: S7 sets one per view
   });
 
   test("the Account view", async () => {
@@ -70,6 +68,6 @@ describe("today's screens (Phase 8 items fix what is skipped here)", () => {
     await screen.findByRole("banner");
     await user.click(within(accountBlock()).getByRole("button", { name: "Account" }));
     await screen.findByRole("heading", { name: "Two-step sign-in" });
-    await expectAccessible(document, { skip: OWED });
+    await expectAccessible(document);   // the title rule too: S7 sets one per view
   });
 });

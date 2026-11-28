@@ -62,7 +62,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
   return (
     <div className="panel fade-in">
       <div className="panel-head">
-        <h2 ref={heading} tabIndex={-1}>Organisations</h2>
+        <h2 ref={heading} tabIndex={-1}>All organisations</h2>
         <div className="section-actions">
           {!sampleOff && (
             <button className="btn btn-xs" onClick={sample} aria-disabled={!!busy || undefined}>
