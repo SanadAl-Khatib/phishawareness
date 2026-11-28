@@ -79,3 +79,24 @@ describe("RR4: the code question over the open drawer", () => {
     expect(document.querySelector(".skip-link")).toHaveAttribute("inert");
   });
 });
+
+// FR1 (the security review's RS2, the console's half): while the phone drawer is open the page is inert, and a live
+// region inside it is never announced. The network's security notice is said from a region outside what goes inert.
+describe("RS2: the outside-country notice while the drawer is open", () => {
+  test("it is said from a region that is never inert - and seen in the page", async () => {
+    phone();
+    signIn(ANA);
+    fakeServer(READS);
+    render(<App />);
+    const user = userEvent.setup();
+    await screen.findByRole("banner");
+    await user.click(menu());
+    const SAID = "This network is outside the countries your organisation trusts.";
+    act(() => { window.dispatchEvent(new CustomEvent("phish-outside-country", { detail: { sentence: SAID } })); });
+    const regions = screen.getAllByRole("alert", { hidden: true }).filter((r) => r.textContent === SAID);
+    expect(regions).toHaveLength(1);
+    expect(regions[0].closest("[inert]")).toBeNull();
+    expect(regions[0].closest("main")).toBeNull();
+    expect(document.querySelector("main").textContent).toContain(SAID);       // the banner is still in the page
+  });
+});

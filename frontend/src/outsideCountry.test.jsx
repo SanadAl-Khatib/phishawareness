@@ -139,14 +139,16 @@ test("the console says the server's sentence while this network is refused, stay
   signIn(ANA);
   const server = fakeServer({ ...dashboard(OUTSIDE), [SESSION]: OUTSIDE });
   render(<App />);
-  const said = await screen.findByText(OUTSIDE_SAID);
-  expect(said).toHaveAttribute("role", "alert");
+  // seen in the page and said by an alert region outside it (FR1, RS2 - changed on purpose: one element was both)
+  const said = (await screen.findAllByText(OUTSIDE_SAID)).find((el) => el.getAttribute("role") === "alert");
+  expect(said).toBeDefined();
+  expect(said.closest("main")).toBeNull();
   expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
   expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   expect(getSession()).toEqual(ANA);
   server.on(SUMMARY, { body: SCORED });
   await getSummary("t1");
-  await waitFor(() => expect(screen.queryByText(OUTSIDE_SAID)).toBeNull());
+  await waitFor(() => expect(screen.queryAllByText(OUTSIDE_SAID)).toEqual([]));
   expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
 });
 

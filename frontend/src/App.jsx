@@ -722,9 +722,10 @@ function Console({ initialLink }) {
               <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
             </div>
           )}
-          {/* not an end: it goes once a request from a trusted network goes through. An alert region on the
-              page from the start, so what appears in it is announced (review FX45, N462) - empty, unseen */}
-          <div className={outside ? "banner banner-error" : undefined} role="alert">{outside}</div>
+          {/* not an end: it goes once a request from a trusted network goes through. Seen here; SAID by the alert
+              region outside the shell (FX45, N462: on the page from the start, empty, unseen) - never inside what
+              goes inert while the phone drawer is open (FR1, RS2) */}
+          <div className={outside ? "banner banner-error" : undefined}>{outside}</div>
           {/* a plain live region (a view's own status region stays the only one), filled once it is in the page
               (Announce - it comes with the console's first draw after the sign-in: nothing has the focus then);
               the sentence is SEEN at once - that copy is hidden from screen readers, which are told it once by the
@@ -788,6 +789,8 @@ function Console({ initialLink }) {
       </div>
       {/* said once as the last quarter of an hour starts - not every minute (a
           plain live region: a view's own status region stays the only one) */}
+      {/* the network's security notice, said where nothing goes inert (FR1, RS2; its banner is in the page) */}
+      <div className="sr-only" role="alert">{outside}</div>
       <Announce className="sr-only still-signed-in" text={stillNote} />
       <Announce className="sr-only ends-soon"
                 text={endsSoon ? `This sign-in ends at ${localTime(until)} - then you need to sign in again.` : ""} />

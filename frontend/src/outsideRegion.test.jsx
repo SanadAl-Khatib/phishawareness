@@ -29,16 +29,27 @@ test("the line is said in an alert region on the page from the start - empty and
   render(<App />);
   expect(await screen.findByText("Employees scored")).toBeInTheDocument();
   const main = screen.getByRole("main");
-  const regions = within(main).queryAllByRole("alert");        // there before anything is refused
+  // FR1 (RS2) - changed on purpose: the line is SAID by an alert region outside the shell, which never goes inert
+  // (the phone drawer makes the page inert), and SEEN in a banner in the page; one element was both
+  const outsideMain = () => screen.getAllByRole("alert").filter((r) => !r.closest("main"));
+  const regions = outsideMain();                                // there before anything is refused
+  expect(regions.map((r) => r.textContent)).toContain("");
   server.on(SUMMARY, OUTSIDE);
   await getSummary("t1").catch(() => {});
-  const said = await within(main).findByText(OUTSIDE_SAID);
+  const said = await waitFor(() => {
+    const region = outsideMain().find((r) => r.textContent === OUTSIDE_SAID);
+    expect(region).toBeDefined();
+    return region;
+  });
   expect(regions).toContain(said);                              // the same region: its new words are announced
-  expect(said).toHaveAttribute("role", "alert");
-  expect(said).toHaveClass("banner", "banner-error");
+  expect(said).toHaveClass("sr-only");
+  const seen = within(main).getByText(OUTSIDE_SAID);
+  expect(seen).toHaveClass("banner", "banner-error");
+  expect(seen).not.toHaveAttribute("role");                     // seen, not said twice
   server.on(SUMMARY, { body: SCORES });
   await getSummary("t1");
   await waitFor(() => expect(said).toBeEmptyDOMElement());
   expect(said).toBeInTheDocument();                             // emptied, not gone: ready for the next time
-  expect(said).not.toHaveClass("banner");                       // and nothing shows
+  expect(seen).toBeEmptyDOMElement();
+  expect(seen).not.toHaveClass("banner");                       // and nothing shows
 });
