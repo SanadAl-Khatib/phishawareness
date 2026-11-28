@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listRoster, createEmployee, deleteEmployee, importRoster, updateEmployee } from "../api.js";
 import { useLatest } from "../hooks.js";
 
@@ -6,6 +6,7 @@ const SENIORITY = ["", "Staff", "Manager", "Director", "Exec"];
 const blank = { full_name: "", email: "", department: "", job_title: "", manager_email: "", seniority_level: "" };
 
 export default function ManageRoster({ tenantId }) {
+  const ids = useId();            // each label tied to its field (FR1, RA4)
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
   const [ok, setOk] = useState("");
@@ -86,18 +87,18 @@ export default function ManageRoster({ tenantId }) {
       {showForm && (
         <div className="form-panel">
           <div className="form-grid">
-            <div className="form-field"><label>Full name</label>
-              <input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></div>
-            <div className="form-field"><label>Email</label>
-              <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
-            <div className="form-field"><label>Department</label>
-              <input value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} /></div>
-            <div className="form-field"><label>Job title</label>
-              <input value={form.job_title} onChange={(e) => setForm({ ...form, job_title: e.target.value })} /></div>
-            <div className="form-field"><label>Manager email (optional)</label>
-              <input value={form.manager_email} onChange={(e) => setForm({ ...form, manager_email: e.target.value })} /></div>
-            <div className="form-field"><label>Seniority (optional)</label>
-              <select value={form.seniority_level} onChange={(e) => setForm({ ...form, seniority_level: e.target.value })}>
+            <div className="form-field"><label htmlFor={`${ids}-1`}>Full name</label>
+              <input id={`${ids}-1`} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></div>
+            <div className="form-field"><label htmlFor={`${ids}-2`}>Email</label>
+              <input id={`${ids}-2`} type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
+            <div className="form-field"><label htmlFor={`${ids}-3`}>Department</label>
+              <input id={`${ids}-3`} value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} /></div>
+            <div className="form-field"><label htmlFor={`${ids}-4`}>Job title</label>
+              <input id={`${ids}-4`} value={form.job_title} onChange={(e) => setForm({ ...form, job_title: e.target.value })} /></div>
+            <div className="form-field"><label htmlFor={`${ids}-5`}>Manager email (optional)</label>
+              <input id={`${ids}-5`} value={form.manager_email} onChange={(e) => setForm({ ...form, manager_email: e.target.value })} /></div>
+            <div className="form-field"><label htmlFor={`${ids}-6`}>Seniority (optional)</label>
+              <select id={`${ids}-6`} value={form.seniority_level} onChange={(e) => setForm({ ...form, seniority_level: e.target.value })}>
                 {SENIORITY.map((s) => <option key={s} value={s}>{s || "-"}</option>)}
               </select></div>
           </div>
@@ -116,7 +117,8 @@ export default function ManageRoster({ tenantId }) {
             and optionally <code>manager_email</code>, <code>seniority_level</code>. Existing rows (matched by email) are updated.
           </div>
           <div className="file-row">
-            <input ref={fileRef} type="file" accept=".csv,text/csv" />
+            <label className="sr-only" htmlFor={`${ids}-csv`}>CSV file of employees</label>
+            <input id={`${ids}-csv`} ref={fileRef} type="file" accept=".csv,text/csv" />
             <button className="btn btn-primary" disabled={busy} onClick={doImport}>
               {busy ? "Importing..." : "Import"}
             </button>

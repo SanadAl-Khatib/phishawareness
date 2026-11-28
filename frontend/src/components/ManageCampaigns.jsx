@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listCampaigns, createCampaign, updateCampaign, deleteCampaign } from "../api.js";
 import { useLatest } from "../hooks.js";
 
@@ -8,6 +8,7 @@ const STATUSES = ["draft", "scheduled", "running", "completed", "halted"];
 const blank = { name: "", tier: 1, attack_vector: "credential_harvest", external_ref: "" };
 
 export default function ManageCampaigns({ tenantId }) {
+  const ids = useId();            // each label tied to its field (FR1, RA4)
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -69,27 +70,27 @@ export default function ManageCampaigns({ tenantId }) {
         <div className="form-panel">
           <div className="form-grid">
             <div className="form-field">
-              <label>Name</label>
-              <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+              <label htmlFor={`${ids}-1`}>Name</label>
+              <input id={`${ids}-1`} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
                      placeholder="e.g. Q1 Finance credential test" />
             </div>
             <div className="form-field">
-              <label>Tier</label>
-              <select value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
+              <label htmlFor={`${ids}-2`}>Tier</label>
+              <select id={`${ids}-2`} value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
                 <option value={1}>Tier 1 - generic</option>
                 <option value={2}>Tier 2 - role-based</option>
                 <option value={3}>Tier 3 - manager impersonation</option>
               </select>
             </div>
             <div className="form-field">
-              <label>Attack vector</label>
-              <select value={form.attack_vector} onChange={(e) => setForm({ ...form, attack_vector: e.target.value })}>
+              <label htmlFor={`${ids}-3`}>Attack vector</label>
+              <select id={`${ids}-3`} value={form.attack_vector} onChange={(e) => setForm({ ...form, attack_vector: e.target.value })}>
                 {VECTORS.map((v) => <option key={v} value={v}>{v.replace(/_/g, " ")}</option>)}
               </select>
             </div>
             <div className="form-field">
-              <label>GoPhish campaign id (optional)</label>
-              <input value={form.external_ref} onChange={(e) => setForm({ ...form, external_ref: e.target.value })}
+              <label htmlFor={`${ids}-4`}>GoPhish campaign id (optional)</label>
+              <input id={`${ids}-4`} value={form.external_ref} onChange={(e) => setForm({ ...form, external_ref: e.target.value })}
                      placeholder="link to a GoPhish campaign" />
             </div>
           </div>

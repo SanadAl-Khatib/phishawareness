@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import { getSettings, updateSettings, recompute } from "../api.js";
 import { useLatest } from "../hooks.js";
 import { Icon } from "./icons.jsx";
@@ -14,6 +14,7 @@ const MODES = [
 ];
 
 export default function ManageSettings({ tenantId, role }) {
+  const ids = useId();            // each label tied to its field (FR1, RA4)
   const isAdmin = role === "org_admin" || role === "super_admin";
   const [cfg, setCfg] = useState(null);
   const [mode, setMode] = useState("blend");
@@ -123,8 +124,8 @@ export default function ManageSettings({ tenantId, role }) {
 
               {overrideAgg && mode === "blend" && (
                 <div className="set-alpha">
-                  <label>Blend alpha (peak weight): <strong>{Number(alpha).toFixed(2)}</strong></label>
-                  <input type="range" min="0" max="1" step="0.05" value={alpha}
+                  <label htmlFor={`${ids}-1`}>Blend alpha (peak weight): <strong>{Number(alpha).toFixed(2)}</strong></label>
+                  <input id={`${ids}-1`} type="range" min="0" max="1" step="0.05" value={alpha}
                          onChange={(e) => change(() => setAlpha(e.target.value))} />
                   <div className="faint set-alpha-scale">
                     <span>0 = all average</span><span>1 = all peak</span>
