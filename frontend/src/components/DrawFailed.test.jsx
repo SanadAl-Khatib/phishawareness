@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -124,7 +124,9 @@ describe("an error while a page is drawn shows the card, never a blank page (E2,
                               employees: 3 }] });
       await screen.findByRole("heading", { level: 1, name: TITLE });
       const { heading } = card();
-      expect(heading).toHaveFocus();
+      // the focus is moved by the card's effect, which runs after the heading is in the page: under a loaded run
+      // the heading can be found first (a flake seen in FR1's full run) - wait for the move, as the user would
+      await waitFor(() => expect(heading).toHaveFocus());
       expect(screen.queryByRole("banner")).toBeNull();
       expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
       expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Reload"]);

@@ -196,7 +196,8 @@ function Console({ initialLink }) {
   useEffect(() => {
     if (drawerOpen) {
       drawerWasOpen.current = true;
-      (sidebar.current?.querySelector('.tab[aria-current="page"]') || sidebar.current?.querySelector(".tab"))?.focus();
+      // the current section - Account too, which is no tab (FR1, RA3's minor point)
+      (sidebar.current?.querySelector('[aria-current="page"]') || sidebar.current?.querySelector(".tab"))?.focus();
     } else if (drawerWasOpen.current) {
       drawerWasOpen.current = false;
       if (!movedOn.current) menuButton.current?.focus();
@@ -588,6 +589,13 @@ function Console({ initialLink }) {
           Skip to content</a>
         {/* the banner: the product, the navigation and the person's own things (axe: all content in landmarks) */}
         <header className={`sidebar${drawerOpen ? " open" : ""}`} id="app-nav" ref={sidebar} onKeyDown={drawerKeys}>
+          {/* a way out a touch screen reader can reach - no Escape on a phone, the scrim hidden, Menu inert: first in
+              the drawer, only while the sidebar is one; the focus goes back to Menu (FR1, RA3) */}
+          {phone && (
+            <button type="button" className="drawer-close" onClick={() => setNavOpen(false)}>
+              <Icon name="close" /><span>Close menu</span>
+            </button>
+          )}
           <div className="brandmark">
             <Mark />
             <div className="brand-copy">

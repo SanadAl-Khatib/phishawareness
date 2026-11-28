@@ -79,7 +79,8 @@ describe("the drawer", () => {
     const user = await console_();
     await user.click(menu());
     screen.getByRole("button", { name: "Collapse sidebar" }).style.display = "none";
-    const first = within(sections()).getByRole("button", { name: "Overview" });
+    // the round's first stop is the drawer's own "Close menu" now (FR1, RA3) - it was the first section
+    const first = within(drawer()).getByRole("button", { name: "Close menu" });
     const last = within(accountBlock()).getByRole("button", { name: "Sign out" });
     last.focus();
     await user.tab();
@@ -94,7 +95,8 @@ describe("the drawer", () => {
     await user.click(menu());
     screen.getByRole("button", { name: "Collapse sidebar" }).style.display = "none";
     accountBlock().style.display = "none";                       // its three controls with it
-    const first = within(sections()).getByRole("button", { name: "Overview" });
+    // the round's first stop is the drawer's own "Close menu" now (FR1, RA3) - it was the first section
+    const first = within(drawer()).getByRole("button", { name: "Close menu" });
     const last = within(sections()).getByRole("button", { name: "To review" });
     last.focus();
     await user.tab();
@@ -146,6 +148,39 @@ describe("the drawer", () => {
     const user = await console_();                     // no matchMedia answer: a wide window
     await user.click(menu());
     expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+  });
+});
+
+// FR1 (RA3): a touch screen reader has no Escape, the scrim is hidden and Menu is inert - a named way out, first in
+// the drawer; and the drawer opens on the current section - Account too (it opened on Overview there)
+describe("Close menu", () => {
+  test("first in the drawer, 44 px: it closes the drawer and the focus goes back to Menu", async () => {
+    phone();
+    const user = await console_();
+    await user.click(menu());
+    const close = within(drawer()).getByRole("button", { name: "Close menu" });
+    const stops = [...drawer().querySelectorAll("button, a[href], input, select, textarea")];
+    expect(stops[0]).toBe(close);
+    await user.click(close);
+    expect(menu()).toHaveAttribute("aria-expanded", "false");
+    expect(menu()).toHaveFocus();
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+    expect(readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8"))
+      .toMatch(/\.drawer-close \{[^}]*min-height:\s*44px/);
+  });
+
+  test("drawn only while the sidebar is the drawer", async () => {
+    await console_();
+    expect(screen.queryByRole("button", { name: "Close menu" })).toBeNull();
+  });
+
+  test("on the Account view the drawer opens on Account, the current section", async () => {
+    phone();
+    const user = await console_();
+    fakeServer({ ...READS, "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 7 } } });
+    await user.click(within(accountBlock()).getByRole("button", { name: "Account" }));
+    await user.click(menu());
+    expect(within(accountBlock()).getByRole("button", { name: "Account" })).toHaveFocus();
   });
 });
 

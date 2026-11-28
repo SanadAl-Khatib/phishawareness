@@ -341,6 +341,11 @@ a { color: var(--brand); }
   .menu-btn { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; flex: none;
     background: var(--ink-800); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--text); }
   .menu-btn .icon { margin: 0; }
+  /* the drawer's own way out (FR1, RA3): first in it, a 44 px target */
+  .drawer-close { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 44px;
+    min-width: 44px; padding: 0 12px; background: var(--ink-800); border: 1px solid var(--line);
+    border-radius: var(--radius-sm); color: var(--text); font-size: 13px; }
+  .drawer-close .icon { margin: 0; }
   .page-head { flex: 1 1 0; }
   .tab { min-height: 44px; }
   .account .ghost-btn, .theme-switch { min-height: 44px; }
