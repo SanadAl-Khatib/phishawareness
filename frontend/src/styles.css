@@ -362,6 +362,14 @@ a { color: var(--brand); }
 
 .main { padding: 24px 28px 56px; max-width: 1560px; width: 100%; margin: 0 auto; }
 
+/* WCAG 2.4.11 (FR1, RA1): a control the keyboard reaches is never under the sticky top bar - the page keeps a band as
+   tall as the bar (one row; two up to 1180 px; and the organisation picker's row up to 760 px); none at 680 px or
+   less, where the bar scrolls away with the page. The narrowest rule comes last: it wins. */
+html { scroll-padding-top: 88px; }
+@media (max-width: 1180px) { html { scroll-padding-top: 180px; } }
+@media (max-width: 760px) { html { scroll-padding-top: 220px; } }
+@media (max-width: 680px) { html { scroll-padding-top: 0; } }
+
 /* ---------------- panels ---------------- */
 .grid { display: grid; gap: 16px; }
 .cols-4 { grid-template-columns: repeat(4, 1fr); }
