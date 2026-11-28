@@ -96,10 +96,19 @@ const sameEmail = (a, b) => typeof a === "string" && typeof b === "string"
 
 export function setSession(session) {
   nextAccount();
-  shown = session ? session.email : null;
+  // signed out here, or a real 401: nobody's until a sign-in here - the next session read takes no stored account
+  // (FR1, RS3; only a page opened with nobody signed in takes it at its first request)
+  shown = session ? session.email : LEFT;
   if (session) localStorage.setItem("phish_session", JSON.stringify(session));
   else localStorage.removeItem("phish_session");
   localStorage.removeItem(SIGNING_IN);          // a sign-in or sign-out stored here takes the set-up's place (RS1)
+}
+
+// A page opened with nobody signed in - the test setup's state between two tests (a sign-out in a page leaves it
+// nobody's, RS3, which is not where the next test's page starts)
+export function pageOpenedSignedOut() {
+  setSession(null);
+  shown = null;
 }
 
 // A tab on "Save your recovery codes" (Phase 6b's set-up): the browser's one session cookie is already the new

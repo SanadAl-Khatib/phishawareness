@@ -2,7 +2,7 @@
 // now answers for another account, both from another tab - nothing more it asks is sent until a sign-in in THIS
 // tab: not the reads started in the same moment (the Overview's four), and never as the other account, which the
 // tab used to take as its own at its next request. A tab that has shown no account still takes the stored one.
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { getCampaigns, getDepartments, getOrgTrend, getSession, getSummary, logout, setSession } from "./api.js";
 import { fakeServer } from "./test/server.js";
 
@@ -92,12 +92,25 @@ describe("a tab whose account left asks nothing more (O5, BD51-1)", () => {
     expect(sentReads(server)).toHaveLength(4);
   });
 
-  test("a tab that has shown no account still takes the stored one at its first request", async () => {
+  // changed on purpose (FR1, RS3): a tab that has shown no account is a page opened with nobody signed in - not one
+  // signed out by setSession(null), which stays nobody's now (below)
+  test("a page opened with nobody signed in still takes the stored account at its first request", async () => {
+    localStorage.removeItem("phish_session");
+    vi.resetModules();
+    const page = await import("./api.js");
     const server = reads();
+    elsewhere(BOB);
+    await Promise.allSettled([page.getSummary("t1")]);
+    expect(server.sent(`GET ${D}/summary`)).toHaveLength(1);
+  });
+
+  test("signed out here - or a real 401 - the next session read takes no stored account (RS3)", async () => {
+    const server = reads();
+    setSession(ANA);
     setSession(null);
     elsewhere(BOB);
     await fourReads();
-    expect(sentReads(server)).toHaveLength(4);
+    expect(sentReads(server)).toEqual([]);
   });
 });
 
