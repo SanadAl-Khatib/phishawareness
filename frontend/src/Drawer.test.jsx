@@ -211,12 +211,16 @@ describe("its styles at 760 px or narrower (read from styles.css)", () => {
   });
 
   test("the drawer is always the expanded rail: a folded choice's clipped words are shown again", () => {
-    expect(rulesIn(phoneBlock(), ".shell.nav-folded .label")).toMatch(/position:\s*static/);
-    expect(rulesIn(phoneBlock(), ".shell.nav-folded .label")).toMatch(/clip:\s*auto/);
+    // the fold's rules reach only the sidebar (FR1, RC1 - changed on purpose: the selector is the scoped one)
+    expect(rulesIn(phoneBlock(), ".shell.nav-folded .sidebar .label")).toMatch(/position:\s*static/);
+    expect(rulesIn(phoneBlock(), ".shell.nav-folded .sidebar .label")).toMatch(/clip:\s*auto/);
   });
 
   test("44 px targets in the drawer", () => {
-    for (const sel of [".tab", ".menu-btn"]) expect(rulesIn(phoneBlock(), sel), sel).toMatch(/(min-)?height:\s*44px/);
+    // the sections' tabs: the sidebar's own (RC1 - changed on purpose: was every `.tab`)
+    for (const sel of [".sidebar .tab", ".menu-btn"]) {
+      expect(rulesIn(phoneBlock(), sel), sel).toMatch(/(min-)?height:\s*44px/);
+    }
   });
 
   test("320 px: the organisation picker takes its own row and may shrink (12.3's 29 px)", () => {

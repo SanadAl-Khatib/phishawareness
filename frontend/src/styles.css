@@ -315,17 +315,19 @@ a { color: var(--brand); }
   border-radius: 50%; background: var(--ink-800); border: 1px solid var(--line); color: var(--text-dim); }
 .rail-toggle:hover { color: var(--text); }
 .rail-toggle .icon { margin: 0; }
+/* the folded rail (S8): its rules reach only the sidebar - `.shell.nav-folded .label` clipped every `.label` of
+   the page, the Overview's tiles' names too (FR1, RC1) */
 .shell.nav-folded { grid-template-columns: 76px minmax(0, 1fr); }
-.shell.nav-folded .rail-toggle { align-self: center; }
-.shell.nav-folded .rail-toggle .icon { transform: rotate(180deg); }
-.shell.nav-folded .label, .shell.nav-folded .brand-copy, .shell.nav-folded .who, .shell.nav-folded .switch-label {
+.shell.nav-folded .sidebar .rail-toggle { align-self: center; }
+.shell.nav-folded .sidebar .rail-toggle .icon { transform: rotate(180deg); }
+.shell.nav-folded .sidebar .label, .shell.nav-folded .sidebar .brand-copy, .shell.nav-folded .sidebar .who, .shell.nav-folded .sidebar .switch-label {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0);
   white-space: nowrap; border: 0; }
-.shell.nav-folded .brandmark, .shell.nav-folded .account-user { justify-content: center; }
-.shell.nav-folded .tab { justify-content: center; padding: 9px 0; }
-.shell.nav-folded .account .ghost-btn, .shell.nav-folded .theme-switch { justify-content: center; text-align: center;
+.shell.nav-folded .sidebar .brandmark, .shell.nav-folded .sidebar .account-user { justify-content: center; }
+.shell.nav-folded .sidebar .tab { justify-content: center; padding: 9px 0; }
+.shell.nav-folded .sidebar .account .ghost-btn, .shell.nav-folded .sidebar .theme-switch { justify-content: center; text-align: center;
   padding: 8px 0; }
-.shell.nav-folded .account .icon { margin-right: 0; }
+.shell.nav-folded .sidebar .account .icon { margin-right: 0; }
 
 /* the phone drawer (S9): at 760 px or narrower the sidebar waits off-screen behind "Menu" - out of sight and out of
    the Tab order until it opens; it is always the expanded rail; 44 px targets; the organisation picker takes its
@@ -347,13 +349,13 @@ a { color: var(--brand); }
     border-radius: var(--radius-sm); color: var(--text); font-size: 13px; }
   .drawer-close .icon { margin: 0; }
   .page-head { flex: 1 1 0; }
-  .tab { min-height: 44px; }
+  .sidebar .tab { min-height: 44px; }
   .account .ghost-btn, .theme-switch { min-height: 44px; }
-  .shell.nav-folded .label, .shell.nav-folded .brand-copy, .shell.nav-folded .who, .shell.nav-folded .switch-label {
+  .shell.nav-folded .sidebar .label, .shell.nav-folded .sidebar .brand-copy, .shell.nav-folded .sidebar .who, .shell.nav-folded .sidebar .switch-label {
     position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal; }
-  .shell.nav-folded .brandmark, .shell.nav-folded .account-user { justify-content: flex-start; }
-  .shell.nav-folded .tab { justify-content: flex-start; padding: 9px 10px; }
-  .shell.nav-folded .account .ghost-btn, .shell.nav-folded .theme-switch { justify-content: flex-start;
+  .shell.nav-folded .sidebar .brandmark, .shell.nav-folded .sidebar .account-user { justify-content: flex-start; }
+  .shell.nav-folded .sidebar .tab { justify-content: flex-start; padding: 9px 10px; }
+  .shell.nav-folded .sidebar .account .ghost-btn, .shell.nav-folded .sidebar .theme-switch { justify-content: flex-start;
     text-align: left; padding: 8px 12px; }
   /* FB1 B1-3: the actions take their own row and may shrink below their content - so may the picker's row - or
      a super administrator's top bar is 17 px too wide at 320 px */
