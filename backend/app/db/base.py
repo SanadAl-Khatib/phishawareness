@@ -31,11 +31,12 @@ def _sqlite_foreign_keys(dbapi_conn, _record):
         # holds the write lock for its whole run). Kept by the file; an
         # in-memory database answers "memory" and is unaffected.
         cur.execute("PRAGMA journal_mode=WAL")
-        # secure_delete: a deleted row's bytes are overwritten with zeros, not
-        # left in the file's free space - whatever SQLite's build (the one
-        # Python bundles on Windows keeps them). A connection's setting, not
-        # the file's: every connection sets it (B1, N650; SECURITY.md section
-        # 5 says what can still stand in the -wal)
+        # secure_delete: a delete overwrites the row where it lies - its cell,
+        # its index entries, the pages it frees - with zeros, whatever SQLite's
+        # build (the one Python bundles on Windows leaves them). Not an earlier
+        # copy that a page rebuild left in a page's unused space (SECURITY.md
+        # section 5 says what still stands). A connection's setting, not the
+        # file's: every connection sets it (B1, N650)
         cur.execute("PRAGMA secure_delete=ON")
         cur.close()
 

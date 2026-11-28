@@ -325,7 +325,10 @@ endpoints actively reject credential-shaped fields.
   "Deleted data in the SQLite files", sections 3 and 5). Every email
   and outbox row is claimed by an UPDATE first, so two processes send it once.
   Each step of a run stands on its own: a busy database is logged (by name, never
-  the error's text) and the next run tries again; any other database error is
+  the error's text) and the next run tries again - except at the `-wal`'s
+  emptying, where another connection keeping it from finishing is SQLite's
+  answer, not an error: that run says nothing, and a `-wal` no run could empty
+  for a day is a warning once a day; any other database error is
   logged by name about once a day, any other failure with its traceback, and
   the run goes on to the next step.
 - **Trusted countries (Phase 7b):** an organisation can say from which
@@ -542,15 +545,19 @@ endpoints actively reject credential-shaped fields.
   apps sets `PRAGMA secure_delete = ON` - the connect listeners of
   `backend/app/db/base.py` and `portal/app/db.py` (every engine: the apps',
   Alembic's, the key rotations') and the two connections of the copy taken
-  before a migration or a key rotation. The page a delete writes then holds
-  zeros where the row was, on every SQLite build (the one Python bundles on
-  Windows would keep its bytes). The portal (SQLite's rollback journal)
-  holds a deleted row in no file once the delete is committed. The backend
-  runs in WAL mode, and its upkeep job empties the `-wal` at every run (every
-  5 minutes; `PRAGMA wal_checkpoint(TRUNCATE)`, its last step, waiting at
-  most 100 ms): once a delete is committed, no file of the backend's
-  database holds the row after the job's next run - what stays is in section
-  5, "Deleted data in the SQLite files". Postgres is not changed.
+  before a migration or a key rotation. A delete then overwrites the row
+  where it lies - its table cell, its index entries, the pages it frees -
+  with zeros, on every SQLite build (the one Python bundles on Windows would
+  keep its bytes). In the portal (SQLite's rollback journal) those zeros are
+  in the database file once the delete is committed. The backend runs in WAL
+  mode: its upkeep job empties the `-wal` at every run (every 5 minutes;
+  `PRAGMA wal_checkpoint(TRUNCATE)`, its last step - it waits at most 100 ms
+  for the database, then holds the write lock while it copies the `-wal`
+  into the file), so the zeros reach the database file, and the `-wal`'s
+  earlier frames are gone, at the job's next run. What a delete does not
+  overwrite - an earlier copy of the row that SQLite's own page rebuilds
+  left in an unused part of a page - and what else stays are in section 5,
+  "Deleted data in the SQLite files". Postgres is not changed.
 - **Validation:** Pydantic models enforce types, enums, and length caps
   throughout; a forbidden-key guard blocks credential-like fields.
 - **The console's safety net (the user's Gate 2 answer E2):** an error while
@@ -661,9 +668,13 @@ endpoints actively reject credential-shaped fields.
   file keeps a row that was in it, and the `-wal`'s frames written before
   the delete - the row's insert, say - keep its bytes. (2) That run cannot
   finish while another connection holds an old snapshot (a database viewer
-  left open) or the write lock: it waits at most 100 ms and the next run
-  tries again; a `-wal` no run could empty for a day is said in the log, a
-  warning once a day. Nor does it run with the job switched off (`UPKEEP`).
+  left open) or the write lock: it waits at most 100 ms for them and the
+  next run tries again; a `-wal` no run could empty for a day is said in the
+  log, a warning once a day. When it does run, it also holds the write lock
+  while it copies the `-wal` into the file - measured (R2): 15-16 ms at about
+  1,000 frames (4 MB), 156-188 ms at about 8,000 (34 MB); a writer whose own
+  wait runs out first (a session's touch waits 500 ms) is skipped and tries
+  again later. Nor does it run with the job switched off (`UPKEEP`).
   A stop between a delete and the next run leaves the `-wal` beside the file
   - neither app closes its connections when it stops - until the first run
   after the next start, which comes at once. (3) The setting does not reach back: what was deleted before
@@ -675,7 +686,22 @@ endpoints actively reject credential-shaped fields.
   keeps - holds what the file held when it was made, free space and all.
   (5) The portal's `-journal`, deleted at each commit, and the backend's
   `-wal`, cut to nothing at each emptying, leave their blocks in the disk's
-  free space, where SQLite cannot reach.
+  free space, where SQLite cannot reach. (6) A delete overwrites the row
+  where it lies, not an earlier copy of it that SQLite's own page rebuilds
+  (a page split or merge, as rows around it are added, changed or removed)
+  left in an unused part of a page still in use: that copy stands in the
+  database file - in both apps, the backend's after its checkpoint too -
+  until SQLite writes over that space or a VACUUM rewrites the file.
+  Measured (R2), not a bound: 2 of 300 employees an administrator had edited
+  and then removed still had their names in the backend's file after the
+  job's run; 23 of 1,500 rows deleted from a busy table in the portal's
+  file; 0 of 2,610 recovery codes used, replaced or reset, and 0 of 721
+  sessions the 90-day cleanup deleted.
+  The key rotation makes a VACUUM each time it succeeds; to make one, stop
+  the app and run `python scripts/rotate_encryption_key.py --backup` from
+  `backend/` (the portal: from `portal/`) - with the key unchanged it
+  re-encrypts the secrets under the same key, then rewrites the file and
+  empties the `-wal` (exit 0; 75: not compacted - run it again).
   Postgres keeps a deleted row in its data files and its write-ahead log
   until their space is reused.
 - **Two-step sign-in - what remains.** (1) Until an account has set it up,

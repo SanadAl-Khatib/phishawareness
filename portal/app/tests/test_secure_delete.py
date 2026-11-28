@@ -1,13 +1,16 @@
 """B1 (Phase 7b's Gate 2, the manager's call N650), the portal: every SQLite connection of the portal sets
-`PRAGMA secure_delete = ON` - a deleted row's bytes are overwritten with zeros in the page the delete
-writes, whatever SQLite's build (its default is OFF in the one Python bundles on Windows and ON in
-Ubuntu's - FX56). These tests play a build that keeps them (`build_keeps`), so they hold on both. Each place
+`PRAGMA secure_delete = ON` - a delete overwrites the row where it lies (its cell, its index entries, the
+pages it frees) with zeros, whatever SQLite's build (its default is OFF in the one Python bundles on
+Windows and ON in Ubuntu's - FX56). These tests play a build that keeps them (`build_keeps`), so they hold
+on both. Each place
 that connects: the app's engine (file_db - the app on its own file, its pool; the key rotation uses that
 engine too) and the online-backup copy taken before a key rotation (the script's _copy_sqlite).
 What then holds - measured: the portal runs in SQLite's default rollback-journal mode (journal_mode
 "delete": it sets no other). The delete's pages go into the main file at the commit, and the -journal that
 held their earlier image is deleted at the commit - once the delete is committed, neither file holds the
-row (where the deleted -journal's disk blocks are is the file system's, not the database's)."""
+rows these tests delete (where the deleted -journal's disk blocks are is the file system's, not the
+database's). Not proved here, and not so in general: an earlier copy of a row that a page rebuild left in a
+page's unused space stays (SECURITY.md section 5, R2-1)."""
 from __future__ import annotations
 
 import contextlib
@@ -92,7 +95,7 @@ def test_the_copy_before_a_key_rotation_sets_it_on_both_its_connections(tmp_path
 
 
 # --- what then holds, in the rollback-journal mode the portal runs in (measured) --------------------------
-def test_codes_the_app_deletes_are_in_no_file_once_the_delete_is_committed(file_db, fake_pa, build_keeps):
+def test_the_ten_codes_a_reset_deletes_are_in_no_file_once_it_is_committed(file_db, fake_pa, build_keeps):
     path = Path(file_db.url.database)
     file_db.dispose()
     ann = make_employee(fake_pa, "ann@acme.test")

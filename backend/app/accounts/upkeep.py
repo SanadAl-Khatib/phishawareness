@@ -42,7 +42,8 @@ from starting (the tests turn it off).
   step (checkpoint): on SQLite in WAL mode `PRAGMA wal_checkpoint(TRUNCATE)` -
   the pages of the deletes committed so far, zeros where the rows were (B1),
   go into the database file and the -wal is cut to nothing. It waits at most
-  CHECKPOINT_WAIT_MS. A checkpoint another connection keeps from finishing (a
+  CHECKPOINT_WAIT_MS for the database, then holds the write lock while it
+  copies the -wal into the file. A checkpoint another connection keeps from finishing (a
   reader holding an old snapshot, a writer) says nothing - the next run tries
   again; a -wal no run could empty for WAL_STUCK is said, as a WARNING, once a
   WAL_STUCK. Postgres: nothing is asked.
@@ -94,7 +95,11 @@ FIRST_DAILY = timedelta(minutes=1)       # the first cleanup and summary: this l
 FAILURE_LOG_EVERY = timedelta(days=1)    # a step's failure that comes back: logged at most this often
 # B1b (N653): the -wal's checkpoint waits at most this for the database. While it waits for a reader it holds
 # the write lock (measured), so it waits less than the app's shortest writer - a session's touch,
-# sessions.TOUCH_WAIT_MS (500 ms); a reader there now and then only moves the emptying to the next run.
+# sessions.TOUCH_WAIT_MS (500 ms); a reader there now and then only moves the emptying to the next run. This
+# bounds the WAIT only: it also holds the write lock while it copies the -wal's frames into the file - R2
+# measured 15-16 ms at about 1,000 frames (4 MB, SQLite's own checkpoint threshold) and 156-188 ms at about
+# 8,000 (34 MB, a burst written while a reader held a snapshot); a writer whose own wait runs out first is
+# skipped and tries again later (a touch) - nothing fails.
 CHECKPOINT_WAIT_MS = 100
 WAL_STUCK = timedelta(days=1)            # a -wal no run could empty this long: said, then once this often
 
@@ -662,8 +667,9 @@ def checkpoint(now: datetime) -> bool | None:
     raises nothing (measured) - having copied what it could; None when there
     is no -wal: another database (Postgres - nothing is asked) or another
     journal mode (an in-memory database). It waits at most CHECKPOINT_WAIT_MS
-    for the database, then the connection has its own wait again. `now`: as
-    every step's."""
+    for the database (then the connection has its own wait again) and holds
+    the write lock while it copies the -wal into the file - that copy is not
+    bounded by the wait. `now`: as every step's."""
     engine = base.engine
     if engine.dialect.name != "sqlite":
         return None

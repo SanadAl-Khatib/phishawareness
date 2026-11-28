@@ -1,8 +1,10 @@
 """B1b (Phase 7b's Gate 2, the manager's call N653): the backend's upkeep job empties the -wal at every
-run - on SQLite in WAL mode `PRAGMA wal_checkpoint(TRUNCATE)`, the run's last step. A row deleted and
-committed is then in no file of the database after ONE run: B1 zeroed it in the page the delete wrote; the
-checkpoint puts that page in the database file and cuts the -wal, whose earlier frames held the row. The
-real engine (fresh_db: the app on a migrated file, WAL mode, its pool), real files, the job's real run.
+run - on SQLite in WAL mode `PRAGMA wal_checkpoint(TRUNCATE)`, the run's last step. The rows these tests
+delete and commit - one person's ten recovery codes, one lookup answer - are then in no file of the database
+after ONE run: B1 zeroed each where it lay; the checkpoint puts those pages in the database file and cuts the
+-wal, whose earlier frames held them. (Not proved here, and not so in general: an earlier copy of a row that
+a page rebuild left in a page's unused space stays - SECURITY.md section 5, R2-1.) The real engine
+(fresh_db: the app on a migrated file, WAL mode, its pool), real files, the job's real run.
 A reader holding an old snapshot keeps the checkpoint from finishing - SQLite says so in its answer row,
 nothing is raised: the run goes on, nothing fails, a normal busy says nothing; with the reader gone the NEXT
 run finishes it; a -wal no run could empty for a day is said, as a WARNING, once a day. The wait is short
@@ -93,9 +95,9 @@ def _reader(path: Path):
 
 # --- one run ------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("lived", [False, True], ids=["short-lived", "lived a while"])
-def test_after_one_run_no_file_of_the_database_holds_a_deleted_row(fresh_db, lived):
-    """`lived`: the codes were checkpointed into the database file before they were deleted - else only the
-    -wal's frames hold them."""
+def test_after_one_run_the_ten_codes_a_reset_deleted_are_in_no_file_of_the_database(fresh_db, lived):
+    """One person's ten recovery codes, deleted by an administrator's reset. `lived`: checkpointed into the
+    database file before they were deleted - else only the -wal's frames hold them."""
     path = Path(fresh_db.url.database)
     user_id, old = _codes_made()
     if lived:
@@ -107,9 +109,10 @@ def test_after_one_run_no_file_of_the_database_holds_a_deleted_row(fresh_db, liv
     assert [h for h in old if h in _files(path)] == []
 
 
-def test_what_the_runs_own_cleanup_deletes_is_in_no_file_after_that_run(fresh_db):
-    """The checkpoint is the run's LAST step: what the run itself deleted - here the lookup's remembered
-    answer of a week ago (the 90-day cleanup's NETWORK_KEEP) - reaches the file in that run."""
+def test_the_answer_the_runs_own_cleanup_deletes_is_in_no_file_after_that_run(fresh_db):
+    """The checkpoint is the run's LAST step: the zeros of what the run itself deleted reach the file in
+    that run - here the lookup's remembered answer of a week ago (the 90-day cleanup's NETWORK_KEEP), in no
+    file after it."""
     path = Path(fresh_db.url.database)
     network = f"2001:db8:{secrets.token_hex(2)}::/48"
     with base.SessionLocal() as s:

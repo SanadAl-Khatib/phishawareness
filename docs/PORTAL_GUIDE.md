@@ -585,10 +585,14 @@ other failure does.
 | `portal_country_lookup_days` | The lookup service's questions per UTC day (Phase 7b): how many were asked and how many could not be - deleted after 90 days |
 
 The database runs in SQLite's rollback-journal mode, and every connection
-sets `PRAGMA secure_delete = ON`: once a delete is committed, neither
-`portal.db` nor its journal holds the deleted row. What can still hold it -
-what was deleted before this version, a copy of the file - is in
-SECURITY.md, section 5 ("Deleted data in the SQLite files").
+sets `PRAGMA secure_delete = ON`: a delete overwrites the row where it lies -
+its table cell, its index entries, the pages it frees - with zeros, and once
+it is committed those zeros are in `portal.db` (the journal is deleted at
+the commit). What can still hold a deleted row - an earlier copy that
+SQLite's own page rebuilds left in an unused part of a page (measured: 23 of
+1,500 rows deleted from a busy table), what was deleted before this version,
+a copy of the file - is in SECURITY.md, section 5 ("Deleted data in the
+SQLite files"), with how to make a VACUUM.
 
 ---
 

@@ -1,7 +1,8 @@
 """B1 (Phase 7b's Gate 2, the manager's call N650): every SQLite connection of the backend sets
-`PRAGMA secure_delete = ON` - a deleted row's bytes are overwritten with zeros in the page the delete
-writes, whatever SQLite's build (its default is OFF in the one Python bundles on Windows and ON in
-Ubuntu's - FX56). These tests play a build that keeps them (`build_keeps`), so they hold on both. Each place
+`PRAGMA secure_delete = ON` - a delete overwrites the row where it lies (its cell, its index entries, the
+pages it frees) with zeros, whatever SQLite's build (its default is OFF in the one Python bundles on
+Windows and ON in Ubuntu's - FX56). These tests play a build that keeps them (`build_keeps`), so they hold
+on both. Each place
 that connects: the app's engine (fresh_db - the app on a migrated file: WAL, its pool), Alembic's own
 engine (the command line), the key rotation's engine, and the online-backup copy taken before a migration
 or a rotation (migrate.copy_sqlite).
@@ -126,10 +127,10 @@ def test_the_copy_before_a_migration_or_a_key_rotation_sets_it_on_both_its_conne
 
 
 # --- what then holds, in the WAL mode the backend runs in (measured) -------------------------------------
-def test_codes_the_app_deletes_leave_the_main_file_at_the_next_checkpoint(fresh_db, build_keeps):
-    """Codes that have lived a while are in the main file. Deleted, the pages the delete writes hold none of
-    their bytes; the main file keeps them until a checkpoint puts those pages in it - then neither file
-    holds them."""
+def test_the_ten_codes_a_reset_deletes_leave_the_main_file_at_the_next_checkpoint(fresh_db, build_keeps):
+    """One person's ten codes that have lived a while are in the main file. Deleted, the pages the delete
+    writes hold none of their bytes; the main file keeps them until a checkpoint puts those pages in it -
+    then neither file holds them."""
     path = Path(fresh_db.url.database)
     fresh_db.dispose()
     root = make_user(None, "super_admin", email="root@example.test")

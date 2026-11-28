@@ -195,9 +195,11 @@ links - open the console).
   day the 90-day cleanup (sign-in events, devices, sessions that ended,
   used / revoked / expired account links - in batches of 500; never the audit
   log, the two-step tables or accounts); last, on SQLite, the `-wal` emptied
-  (`PRAGMA wal_checkpoint(TRUNCATE)`, waiting at most 100 ms: a database
-  viewer holding an old snapshot only moves it to the next run, and a `-wal`
-  no run could empty for a day is a warning once a day). `UPKEEP` turns it
+  (`PRAGMA wal_checkpoint(TRUNCATE)`: it waits at most 100 ms for the
+  database, then holds the write lock while it copies the `-wal` into the
+  file - measured 15-16 ms at about 4 MB, 156-188 ms at about 34 MB; a
+  database viewer holding an old snapshot only moves it to the next run, and
+  a `-wal` no run could empty for a day is a warning once a day). `UPKEEP` turns it
   off (`0`, `false`, `no`) - only for the tests: without it nothing above
   happens. Several
   processes may run it - each email is claimed once. A step that fails does
@@ -449,15 +451,20 @@ The migrations under `backend/migrations/versions/` build the current
 schema (`alembic check` finds no difference from the models).
 `render_as_batch` is enabled so ALTERs work on SQLite too.
 
-**Deleted data (SQLite).** Both apps overwrite a deleted row with zeros
+**Deleted data (SQLite).** In both apps a delete overwrites the row where it
+lies - its table cell, its index entries, the pages it frees - with zeros
 (`PRAGMA secure_delete = ON` on every connection), whatever SQLite's build.
-The portal's files hold no deleted row once the delete is committed; the
-backend's upkeep job empties its `-wal` at every run (every 5 minutes), so
-its files hold none after the job's next run. What can still stand - the
-`-wal` while a database viewer holds an old snapshot or the upkeep job is
-off, what was deleted before this version, copies of the files - is in
-SECURITY.md, section 5 ("Deleted data in the SQLite files"). Keep copies of
-the database files as safe as the database itself.
+In the portal those zeros are in its file once the delete is committed; in
+the backend they reach the file, and its `-wal` is emptied, at the upkeep
+job's next run (every 5 minutes). What can still stand is in SECURITY.md,
+section 5 ("Deleted data in the SQLite files"): an earlier copy of a row
+that SQLite's own page rebuilds left in an unused part of a page - a few of
+the deleted rows of a busy table - until SQLite writes over that space or a
+VACUUM rewrites the file (the key rotation script makes one, run with the
+app stopped - the steps are there); the `-wal` while a database viewer holds an old
+snapshot or the upkeep job is off; what was deleted before this version;
+copies of the files. Keep copies of the database files as safe as the
+database itself.
 
 ## Continuous integration
 
