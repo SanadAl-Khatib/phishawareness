@@ -6,6 +6,7 @@ document.addEventListener('DOMContentLoaded', App.boot);
 // portal's own App / Emp / Adm functions can be called this way.
 const ACTIONS = { App, Emp, Adm };
 document.getElementById('logoutBtn').addEventListener('click', () => App.logout());
+App.bindShell();                          // the skip link and the theme switch (Phase 8, item 5a)
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
   // only elements this page built carry this load's random token, so

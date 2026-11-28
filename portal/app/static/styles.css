@@ -95,15 +95,43 @@ h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1.02rem}
 .grow{flex:1}
 .spacer{height:14px}
 
-/* top bar */
-.topbar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;
-  padding:12px 22px;background:var(--bg2);border-bottom:1px solid var(--line);
-  position:sticky;top:0;z-index:10}
-.brand{display:flex;align-items:center;gap:10px;font-weight:600}
-.brand .dot{width:12px;height:12px;border-radius:50%;
-  background:var(--accent);box-shadow:0 0 12px var(--accent)}
-.brand small{color:var(--muted);font-weight:400}
-.topbar .who{color:var(--muted);font-size:.9rem;overflow-wrap:anywhere}
+/* the shell (Phase 8, item 5a): a rail at the side - the product, its pages, the account at its foot - and the
+   main part, a reading column of 1080 px at most. Below 760 px the rail sits above the page and wraps (the
+   drawer is item 8). Tab's first stop is the skip link, shown when it has the focus. */
+.shell{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
+.rail{position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:22px;
+  padding:20px 14px 16px;background:var(--bg2);border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0;padding:0 4px}
+.mark{flex:none;display:grid;place-items:center;width:34px;height:34px;color:var(--accent)}
+.mark svg{width:30px;height:30px}
+.brand-copy{display:flex;flex-direction:column;min-width:0}
+.brand .name{font-family:var(--display);font-size:15px;font-weight:600;line-height:1.2}
+.brand .mode{font-size:12px;line-height:1.35;color:var(--muted)}
+.account{margin-top:auto;display:flex;flex-direction:column;gap:10px;padding:14px 4px 0;
+  border-top:1px solid var(--line)}
+.account .who{margin:0;font-size:13px;line-height:1.4;color:var(--muted)}
+.account #who{display:block;color:var(--text);font-weight:500;overflow-wrap:anywhere}
+.account .until{display:block;font-size:12px}
+.account-actions{display:flex;flex-wrap:wrap;gap:8px}
+.account-actions button{flex:1 1 auto;padding:7px 10px;font-size:13px}
+/* the theme switch: its words stay "Dark mode"; its track is filled while the page is dark (N707) */
+button.switch{display:inline-flex;align-items:center;gap:8px}
+button.switch::before{content:"";flex:none;width:26px;height:14px;border-radius:7px;
+  border:1px solid var(--field-edge);background:var(--bg)}
+button.switch[aria-checked="true"]::before{background:var(--accent);border-color:var(--accent)}
+main{min-width:0}
+/* the skip link's target: a whole part of the page, not a control - no ring of its own */
+main:focus{outline:none}
+.skip-link{position:absolute;left:12px;top:-64px;z-index:80;padding:8px 12px;border-radius:9px;
+  background:var(--bg2);color:var(--text);border:1px solid var(--accent)}
+.skip-link:focus{top:12px}
+@media(max-width:760px){
+  .shell{grid-template-columns:minmax(0,1fr)}
+  .rail{position:static;height:auto;overflow:visible;flex-direction:row;flex-wrap:wrap;align-items:center;
+    gap:10px 16px;padding:12px 16px;border-right:0;border-bottom:1px solid var(--line)}
+  .account{margin-top:0;flex:1 1 auto;flex-direction:row;flex-wrap:wrap;align-items:center;
+    padding:0;border-top:0}
+}
 
 .wrap{max-width:1080px;margin:0 auto;padding:22px}
 .tabs{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--line);margin:6px 0 18px}

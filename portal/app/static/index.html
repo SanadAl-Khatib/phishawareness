@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#080d12">
   <title>Awareness &amp; Remediation Portal</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <!-- the theme, before the first paint: the system's light or dark, or the person's choice (js/theme.js) -->
   <script src="/js/theme.js"></script>
   <!-- the text's and the headings' fonts are fetched at once (the portal's own files - fonts/README.txt) -->
@@ -14,29 +15,39 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="topbar">
-    <div class="brand">
-      <span class="dot"></span>
-      <span>Awareness &amp; Remediation Portal</span>
-      <small id="modeLabel"></small>
-    </div>
-    <div class="row" style="align-items:center;gap:14px">
-      <span class="who" id="who"></span>
-      <span class="who small muted" id="until"></span>
-      <button id="logoutBtn" class="ghost hidden">Sign out</button>
-    </div>
+  <!-- Tab's first stop: past the rail to the page - by script, so the address (where account links arrive) stays -->
+  <a class="skip-link" id="skipLink" href="#main">Skip to content</a>
+  <div class="shell">
+    <!-- the rail: the product, its pages (Phase 8, item 5b) and the account -->
+    <header class="rail">
+      <div class="brand">
+        <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 21.5 20h-19Z"/><circle cx="12.8" cy="9.3" r="0.9"/><path d="M12.8 10.2v5a2.4 2.4 0 0 1-4.8 0v-1.3l1.2 1"/></svg></span>
+        <span class="brand-copy"><span class="name">Awareness &amp; Remediation Portal</span>
+          <span class="mode" id="modeLabel"></span></span>
+      </div>
+      <nav class="side-nav" id="sideNav" aria-label="Pages" hidden></nav>
+      <div class="account" role="group" aria-label="Your account">
+        <p class="who"><span id="who"></span> <span class="until" id="until"></span></p>
+        <div class="account-actions">
+          <button type="button" class="ghost switch" id="themeBtn" role="switch" aria-checked="true">Dark mode</button>
+          <button type="button" class="ghost hidden" id="logoutBtn">Sign out</button>
+        </div>
+      </div>
+    </header>
+    <main id="main" tabindex="-1">
+      <!-- persistent live regions: only their text changes, so it is announced -->
+      <div class="wrap notices">
+        <div id="say" class="notice" role="status" aria-live="polite"></div>
+        <div id="oops" class="notice bad" role="alert"></div>
+        <!-- Block refuses this network (Phase 7b): said until a request goes through -->
+        <div id="outside" class="notice bad" role="alert"></div>
+        <!-- a sign-in this tab left went through and could not be signed out (N654): said until it is, or is opened -->
+        <div id="left-in" class="notice bad" role="alert"></div>
+      </div>
+      <div id="view" class="wrap"></div>
+      <div id="toast" class="toast off" role="status"></div>
+    </main>
   </div>
-  <!-- persistent live regions: only their text changes, so it is announced -->
-  <div class="wrap notices">
-    <div id="say" class="notice" role="status" aria-live="polite"></div>
-    <div id="oops" class="notice bad" role="alert"></div>
-    <!-- Block refuses this network (Phase 7b): said until a request goes through -->
-    <div id="outside" class="notice bad" role="alert"></div>
-    <!-- a sign-in this tab left went through and could not be signed out (N654): said until it is, or is opened -->
-    <div id="left-in" class="notice bad" role="alert"></div>
-  </div>
-  <div id="view" class="wrap"></div>
-  <div id="toast" class="toast off" role="status"></div>
   <!-- the page's code, in this order: each part uses the ones before it (one global scope) -->
   <script src="/js/core.js"></script>
   <script src="/js/employee.js"></script>

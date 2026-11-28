@@ -572,14 +572,26 @@ const App = (() => {
   const day=(iso)=>new Date(iso).toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'});
 
   function setChrome(){
-    $('modeLabel').textContent = state.mode==='employee' ? '- Employee'
-      : state.mode==='admin' ? '- Administrator' : '';
+    $('modeLabel').textContent = state.mode==='employee' ? 'Employee'
+      : state.mode==='admin' ? 'Administrator' : '';
     const signedIn = (state.mode==='employee'&&state.empUser)||(state.mode==='admin'&&state.admin);
     $('logoutBtn').classList.toggle('hidden', !signedIn);
     $('who').textContent = state.mode==='employee'&&state.empUser ? state.empUser.email
       : state.mode==='admin'&&state.admin ? state.admin.email : '';
     // the 8-hour end: 30 idle minutes end a sign-in sooner (review C5)
     $('until').textContent = signedIn&&state.until ? 'Sign-in ends by '+clock(state.until)+' at the latest' : '';
+  }
+
+  // The shell's own controls are index.html's (Phase 8, item 5a), bound once at load as Sign out is. The skip
+  // link moves the focus to the main part by script - the address is where account links arrive (#link=). The
+  // theme switch shows what js/theme.js shows - also when the system changes it - and changes it (N707).
+  function bindShell(){
+    $('skipLink').addEventListener('click', (ev)=>{ ev.preventDefault(); $('main').focus(); });
+    const sw=$('themeBtn'), prefs=window.PortalPrefs;
+    if(!prefs) return;
+    const shown=(theme)=>sw.setAttribute('aria-checked', String(theme!=='light'));
+    shown(prefs.theme()); prefs.onTheme(shown);
+    sw.addEventListener('click', ()=>prefs.choose(prefs.theme()==='light' ? 'dark' : 'light'));
   }
 
   // The tab now shows this account (a sign-in, or the server's answer at load).
@@ -1102,7 +1114,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bindShell, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,

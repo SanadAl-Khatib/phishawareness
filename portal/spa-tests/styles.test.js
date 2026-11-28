@@ -78,9 +78,12 @@ describe("at 320 px wide (6c review FX12)", () => {
     // seven admin tabs in one row made the page 682 px wide at 320 px: a phone then widens its
     // layout viewport, and the reset dialog (fixed, max 100% - 30px) is centred off the screen
     expect(rule(".tabs")).toMatch(/flex-wrap:\s*wrap/);
-    // ... and so did the top bar: the account's address and the sign-in's end beside the name
-    expect(rule(".topbar")).toMatch(/flex-wrap:\s*wrap/);
-    expect(rule(".topbar .who")).toMatch(/overflow-wrap:\s*anywhere/);
+    // ... and so did the top bar: the account's address and the sign-in's end beside the name - since Phase 8
+    // (item 5a) the rail's account block: on a phone the rail sits above the page and wraps, and the address
+    // breaks anywhere
+    expect(CSS).toMatch(/@media\(max-width:760px\)\{[^@]*\n {2}\.rail\{[^}]*flex-wrap:wrap/);
+    expect(CSS).toMatch(/@media\(max-width:760px\)\{[^@]*\n {2}\.account\{[^}]*flex-wrap:wrap/);
+    expect(rule(".account #who")).toMatch(/overflow-wrap:\s*anywhere/);
   });
 
   test("the 7a dialogs are never wider than the screen; a row's words break and its button wraps (Phase 7a)", () => {
