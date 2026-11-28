@@ -1,7 +1,7 @@
 // Phase 8, S10: the shared pieces take Omar's look (panels, buttons, chips, tables, fields, banners, the drawer, the
 // sign-in card) - a look, checked by the contrast and reflow tests and in a browser. What behaves: a table row shows
 // the pointer only where a click on it does something (a 5b-2 residual: every row had it); and axe on People and the
-// employee drawer, with the rules P1 still owes skipped by name.
+// employee drawer - nothing skipped since P1 (the labels, the drawer's name).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -22,12 +22,6 @@ const ROW = (id, name) => ({ employee_id: id, full_name: name, department: "Fina
   seniority_level: "Junior", hrs: 40, hrs_band: "Moderate", susceptibility_index: 30, org_risk: 20, campaigns_scored: 2 });
 const PERSON = { employee_id: "e1", full_name: "Ana Lima", email: "ana.lima@example.test", department: "Finance",
   job_title: "Clerk", hrs: 40, hrs_band: "Moderate", susceptibility_index: 30, org_risk: 20, campaigns: [] };
-// owed by P1 (People by keyboard, labels, the drawer's name) - Phase 8's next items for this page
-const OWED_BY_P1 = {
-  label: "P1 labels People's search field (React-review LOW)",
-  "select-name": "P1 labels People's three filters (React-review LOW)",
-  "aria-dialog-name": "P1 names the employee drawer by its heading",
-};
 
 async function people() {
   signIn({ role: "org_admin", tenant_id: "t1", email: "admin@example.test" });
@@ -61,13 +55,14 @@ describe("a row shows the pointer only where a click does something", () => {
 describe("axe", () => {
   test("People", async () => {
     await people();
-    await expectAccessible(document, { skip: OWED_BY_P1 });
+    await expectAccessible(document);
   });
 
   test("the employee drawer", async () => {
     const user = await people();
     await user.click(screen.getByText("Ana Lima"));
-    await screen.findByRole("heading", { name: "Ana Lima" });
-    await expectAccessible(document, { skip: OWED_BY_P1 });
+    await screen.findByRole("dialog", { name: "Ana Lima" });
+    await screen.findByText("No campaign activity recorded.");
+    await expectAccessible(document);
   });
 });

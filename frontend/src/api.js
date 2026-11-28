@@ -872,14 +872,33 @@ const asShaped = (body, check) => {
 export const getSummary = async (tid) => asShaped(await req(`${d(tid)}/summary`), summaryShaped);
 export const getDepartments = async (tid) => asShaped(await req(`${d(tid)}/departments`), departmentsShaped);
 export const getCampaigns = async (tid) => asShaped(await req(`${d(tid)}/campaigns`), campaignsShaped);
-export const getEmployees = (tid, params = {}) => {
+// People and a person's drill-down too (Phase 8, P1 - K2's rule): the list, the person and the person's trend are
+// checked for what the page and the drawer draw from (routes_dashboard.py `employees`, `employee_detail`,
+// `employee_trend`: a person with no score yet has zeros and "Low"; a campaign gone has "" for its name and vector).
+const aBool = (v) => typeof v === "boolean";
+const aBand = (v) => BANDS.includes(v);
+const employeesShaped = (list) => Array.isArray(list) && list.every((r) => aRecord(r)
+  && ["employee_id", "full_name", "department"].every((k) => aText(r[k]))
+  && noneOr(r.job_title, aText) && noneOr(r.seniority_level, aText) && aBand(r.hrs_band)
+  && numbers(r, ["hrs", "susceptibility_index", "org_risk", "campaigns_scored"]));
+const personsCampaignShaped = (c) => aRecord(c) && aText(c.campaign_id) && aText(c.vector)
+  && noneOr(c.campaign_name, aText) && noneOr(c.tier, aNumber) && noneOr(c.penetration_ratio, aNumber)
+  && numbers(c, ["compromise_depth", "campaign_risk_severity"]) && aBool(c.reported) && aBool(c.breached)
+  && Array.isArray(c.reasons) && c.reasons.every(aText);
+const employeeShaped = (e) => aRecord(e) && ["full_name", "department"].every((k) => aText(e[k]))
+  && noneOr(e.job_title, aText) && noneOr(e.summary, aText) && aBand(e.hrs_band)
+  && numbers(e, ["hrs", "susceptibility_index", "org_risk"])
+  && Array.isArray(e.campaigns) && e.campaigns.every(personsCampaignShaped);
+const employeeTrendShaped = (t) => aRecord(t) && Array.isArray(t.points)
+  && t.points.every((p) => aRecord(p) && aText(p.date) && aNumber(p.hrs));
+export const getEmployees = async (tid, params = {}) => {
   const q = new URLSearchParams(params).toString();
-  return req(`${d(tid)}/employees${q ? "?" + q : ""}`);
+  return asShaped(await req(`${d(tid)}/employees${q ? "?" + q : ""}`), employeesShaped);
 };
-export const getEmployee = (tid, eid) => req(`${d(tid)}/employees/${eid}`);
+export const getEmployee = async (tid, eid) => asShaped(await req(`${d(tid)}/employees/${eid}`), employeeShaped);
 export const getOrgTrend = async (tid, weeks = 8) => asShaped(await req(`${d(tid)}/trend?weeks=${weeks}`), trendShaped);
-export const getEmployeeTrend = (tid, eid, weeks = 8) =>
-  req(`${d(tid)}/employees/${eid}/trend?weeks=${weeks}`);
+export const getEmployeeTrend = async (tid, eid, weeks = 8) =>
+  asShaped(await req(`${d(tid)}/employees/${eid}/trend?weeks=${weeks}`), employeeTrendShaped);
 
 // --- management: campaigns ---
 const mg = (tid) => `/api/v1/tenants/${tid}/manage`;

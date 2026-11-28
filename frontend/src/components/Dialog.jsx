@@ -14,6 +14,9 @@ import { focusBack } from "../hooks.js";
 // * The focus starts on its first field (else its first button) and Tab stays
 //   inside; Escape cancels - wherever the focus is (a click on the backdrop
 //   leaves it on the page); on closing the focus goes back where it was.
+// * `side` (Phase 8, P1 - a person's drawer, N756): the same dialog as a panel
+//   at the side, in the drawer's own frame; its caller draws its heading and
+//   names it by `labelledBy`; a click beside it, on its scrim, closes it too.
 const STOPS = ["input", "select", "textarea", "button"].map((tag) => `${tag}:not([disabled])`)
   .concat("a[href]", '[tabindex]:not([tabindex="-1"])').join(", ");
 
@@ -35,7 +38,7 @@ function stopOf(el, all) {
 // closes, and the focus goes where the lower one came from.
 const shown = [];
 
-export default function Dialog({ title, describedBy, onCancel, children }) {
+export default function Dialog({ title, labelledBy, describedBy, onCancel, side = false, children }) {
   // where the focus was - read while this first renders, before the commit
   // moves it (StillThere, review FX6) - and the shell around it
   const [before] = useState(() => document.activeElement);
@@ -94,6 +97,18 @@ export default function Dialog({ title, describedBy, onCancel, children }) {
     return () => document.removeEventListener("keydown", onKey, true);
   }, []);
 
+  if (side) {
+    return createPortal(
+      // the scrim is a mouse's way out (a click on it, not on the panel); Escape is the keyboard's
+      <div className="drawer-scrim" ref={scrim} onClick={(e) => e.target === scrim.current && cancel.current()}>
+        <div className="drawer" role="dialog" aria-modal="true" ref={box} tabIndex={-1}
+             aria-labelledby={labelledBy} aria-describedby={describedBy}>
+          {children}
+        </div>
+      </div>,
+      host,
+    );
+  }
   return createPortal(
     <div className="modal-scrim" ref={scrim}>
       {/* tabIndex: a click on the dialog's text keeps the focus in it */}

@@ -194,7 +194,8 @@ describe("two minutes before the idle end", () => {
   });
 
   test("Escape means stay - and closes nothing behind the question (a person's drawer stays)", async () => {
-    // review FX5: the drawer listens for Escape on window; the dialog's key must not reach it
+    // review FX5: the question's key must not reach the drawer. Phase 8, P1: the drawer is a dialog of the console
+    // now - it hears keys on the document, but not while "Still there?" holds the shell inert
     const { server } = session();
     server.on("GET /api/v1/tenants/t1/dashboard/employees", { body: [{
       employee_id: "e1", full_name: "Dana Fox", department: "IT", seniority_level: null, hrs: 40,
@@ -221,8 +222,9 @@ describe("two minutes before the idle end", () => {
     answered.preventDefault();                                           // something else's Escape
     await act(async () => { window.dispatchEvent(answered); });
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-    expect(screen.queryByRole("dialog")).toBeNull();                     // its own Escape closes it
+    // its own Escape closes it - a key goes where the focus is (P1: no longer heard on window alone)
+    fireEvent.keyDown(document.activeElement, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   test("'Sign out' signs out", async () => {

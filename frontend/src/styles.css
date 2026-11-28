@@ -698,8 +698,13 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
   border: 1px solid var(--line); border-radius: 6px; padding: 7px 11px; font-size: 12.5px; margin-right: 10px; cursor: pointer; }
 
 /* --- sortable table headers (People) --- */
-.table th.th-sort { cursor: pointer; user-select: none; white-space: nowrap; }
-.table th.th-sort:hover { color: var(--brand); }
+/* People (P1): a column sorts from a button in its header; a person opens from a button in the name cell */
+.table th .th-btn { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit;
+  letter-spacing: inherit; text-transform: inherit; white-space: nowrap; cursor: pointer; }
+.table th .th-btn:hover { color: var(--brand); }
+.table .name-btn { background: none; border: 0; padding: 0; margin: 0; font: inherit;
+  color: var(--text); text-align: left; cursor: pointer; }
+.table .name-btn:hover { color: var(--brand); text-decoration: underline; }
 .sort-mark { display: inline-block; width: 1em; margin-left: 2px; font-size: 9px; opacity: .85; }
 
 /* --- trend sparklines --- */

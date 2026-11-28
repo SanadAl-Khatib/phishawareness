@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import { getEmployees } from "../api.js";
 import { BandChip } from "./shared.jsx";
 
@@ -13,7 +13,11 @@ const COLS = [
   { key: "campaigns",      label: "Campaigns",  num: true, sortVal: (r) => r.campaigns_scored },
 ];
 
+// Phase 8, P1: People by keyboard - a person opens from a real button in the name cell (a click elsewhere on the
+// row opens them too, the focus first on that button: it is where the focus comes back); a column sorts from a
+// button in its header, which says how it is sorted (aria-sort); the search field and the filters have labels.
 export default function People({ tenantId, onSelect, refreshKey }) {
+  const ids = useId();
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
   const [dept, setDept] = useState("");
@@ -29,7 +33,7 @@ export default function People({ tenantId, onSelect, refreshKey }) {
     setRows(null);
     getEmployees(tenantId)
       .then((r) => live && setRows(r))
-      .catch((e) => setErr(e.message));
+      .catch((e) => live && setErr(e.message));      // a read left behind says nothing (as on Trends, N751)
     return () => { live = false; };
   }, [tenantId, refreshKey]);
 
@@ -75,32 +79,39 @@ export default function People({ tenantId, onSelect, refreshKey }) {
   if (!rows) return <div className="center-msg"><span className="spinner" />Loading people...</div>;
 
   const sortLabel = COLS.find((c) => c.key === sortKey)?.label || "HRS";
+  const open = (r) => onSelect({ id: r.employee_id, name: r.full_name });
 
   return (
     <div className="panel fade-in">
       <div className="panel-head">
         <h2>People - sorted by {sortLabel} ({sortDir})</h2>
         <div className="filters">
+          <label className="sr-only" htmlFor={`${ids}-q`}>Search by name or job title</label>
           <input
+            id={`${ids}-q`}
             className="input"
             placeholder="Search name / title..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             style={{ width: 170 }}
           />
-          {departments.length > 1 && (
-            <select className="select" value={dept} onChange={(e) => setDept(e.target.value)}>
+          {departments.length > 1 && (<>
+            <label className="sr-only" htmlFor={`${ids}-dept`}>Department</label>
+            <select id={`${ids}-dept`} className="select" value={dept} onChange={(e) => setDept(e.target.value)}>
               <option value="">All departments</option>
               {departments.map((d) => <option key={d} value={d}>{d}</option>)}
             </select>
-          )}
-          {seniorities.length > 1 && (
-            <select className="select" value={seniority} onChange={(e) => setSeniority(e.target.value)}>
+          </>)}
+          {seniorities.length > 1 && (<>
+            <label className="sr-only" htmlFor={`${ids}-role`}>Role</label>
+            <select id={`${ids}-role`} className="select" value={seniority}
+                    onChange={(e) => setSeniority(e.target.value)}>
               <option value="">All roles</option>
               {seniorities.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
-          )}
-          <select className="select" value={band} onChange={(e) => setBand(e.target.value)}>
+          </>)}
+          <label className="sr-only" htmlFor={`${ids}-band`}>Band</label>
+          <select id={`${ids}-band`} className="select" value={band} onChange={(e) => setBand(e.target.value)}>
             <option value="">All bands</option>
             {["Low", "Moderate", "High", "Critical"].map((b) => <option key={b} value={b}>{b}</option>)}
           </select>
@@ -113,21 +124,30 @@ export default function People({ tenantId, onSelect, refreshKey }) {
               {COLS.map((c) => (
                 <th
                   key={c.key}
-                  onClick={() => clickSort(c.key)}
-                  className="th-sort"
+                  scope="col"
                   aria-sort={sortKey === c.key ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
                   style={c.num ? { textAlign: "right" } : undefined}
                 >
-                  {c.label}
-                  <span className="sort-mark">{sortKey === c.key ? (sortDir === "asc" ? "▲" : "▼") : ""}</span>
+                  <button type="button" className="th-btn" onClick={() => clickSort(c.key)}>
+                    {c.label}
+                    <span className="sort-mark" aria-hidden="true">
+                      {sortKey === c.key ? (sortDir === "asc" ? "▲" : "▼") : ""}
+                    </span>
+                  </button>
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
             {shown.map((r) => (
-              <tr key={r.employee_id} className="acts" onClick={() => onSelect(r.employee_id)}>
-                <td className="name">{r.full_name}</td>
+              <tr key={r.employee_id} className="acts" onClick={(e) => {
+                // a mouse's click anywhere on the row: the focus first on the row's button - where it comes back
+                e.currentTarget.querySelector(".name-btn")?.focus();
+                open(r);
+              }}>
+                <td className="name">
+                  <button type="button" className="name-btn" aria-haspopup="dialog">{r.full_name}</button>
+                </td>
                 <td className="dim">{r.department}</td>
                 <td className="role-cell">{r.seniority_level || "-"}</td>
                 <td className="num">{r.hrs}</td>

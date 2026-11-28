@@ -6,7 +6,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import App from "../App.jsx";
-import { fakeServer, signIn } from "../test/server.js";
+import { deferred, fakeServer, signIn } from "../test/server.js";
 import DrawFailed from "./DrawFailed.jsx";
 
 // One safety net around the whole console (the user's Gate 2 answer E2; N649): an error while a page is drawn shows
@@ -19,8 +19,6 @@ const TITLE = "This page could not be shown";
 const SAID = "The console hit an error while drawing it. Reload to go on - anything typed and not yet saved has to be "
   + "typed again.";
 const SECRET = "ABCD-EFGH-JKLM-NPQR";
-const SCORES = { scored: 7, campaigns: 2, mean_hrs: 41, max_hrs: 80, mean_susceptibility: 0.3,
-                 employees_with_breached_submission: 1, band_distribution: {}, scope: null };
 
 // React and jsdom report a caught error on the console too: kept off the test output, and read. (React's
 // development build throws it once more inside a stand-in event, for the debugger; jsdom would print that as
@@ -113,19 +111,17 @@ describe("an error while a page is drawn shows the card, never a blank page (E2,
   test("the whole console: a page it cannot draw shows the card - nothing of the console is left half drawn",
     async () => {
       const errors = consoleErrors();
-      signIn({ email: "ana@example.test" });
-      // the People page's employees answer of another shape - a name that is an object, which People draws as it
-      // comes: a page the console cannot draw. (A stored profile of another shape served here first - now none, E2b;
-      // then the overview's summary - now a failed read of its own, K2, OverviewShape.test.jsx.)
-      fakeServer({ "GET /api/v1/tenants/t1/dashboard/summary": { body: SCORES },
-                   "GET /api/v1/tenants/t1/dashboard/departments": { body: [] },
-                   "GET /api/v1/tenants/t1/dashboard/campaigns": { body: [] },
-                   "GET /api/v1/tenants/t1/dashboard/trend": { body: { points: [] } },
-                   "GET /api/v1/tenants/t1/dashboard/employees": { body: [{ employee_id: "e1",
-                     full_name: { first: "Ana" }, department: "Finance", seniority_level: null, hrs: 40,
-                     hrs_band: "Moderate", susceptibility_index: 30, org_risk: 20, campaigns_scored: 1 }] } });
+      signIn({ email: "ana@example.test", role: "super_admin", tenant_id: null });
+      // the super admin's organisations answer of another shape - a name that is an object, which the console draws
+      // as it comes: a page it cannot draw. (Served here before: a stored profile of another shape - now none, E2b;
+      // the overview's summary - now a failed read of its own, K2, OverviewShape.test.jsx; People's employees - a
+      // failed read of its own too, Phase 8 P1, PeopleKeys.test.jsx.) The console is drawn first, then the answer.
+      const orgs = deferred();
+      fakeServer({ "GET /api/v1/organisations": () => orgs.promise });
       render(<App />);
-      await userEvent.setup().click(await screen.findByRole("button", { name: "People" }));
+      await screen.findByRole("banner");
+      orgs.resolve({ body: [{ id: "o1", name: { first: "Contoso" }, created_at: null, users: 1, invited: 0,
+                              employees: 3 }] });
       await screen.findByRole("heading", { level: 1, name: TITLE });
       const { heading } = card();
       expect(heading).toHaveFocus();

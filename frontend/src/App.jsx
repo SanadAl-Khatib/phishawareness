@@ -738,7 +738,8 @@ function Console({ initialLink }) {
         {selected && tid && (
           <EmployeeDrawer
             tenantId={tid}
-            employeeId={selected}
+            employeeId={selected.id}
+            name={selected.name}
             onClose={() => setSelected(null)}
           />
         )}
