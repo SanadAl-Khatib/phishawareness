@@ -24,7 +24,10 @@ function system(light) {
   return { change(next) { state.light = next; heard.forEach((f) => f({ matches: next, media: query.media })); }, heard };
 }
 const shown = () => document.documentElement.getAttribute("data-theme");
-afterEach(() => { document.documentElement.removeAttribute("data-theme"); });
+afterEach(() => {
+  document.documentElement.removeAttribute("data-theme");
+  document.documentElement.removeAttribute("data-theme-chosen");      // a choice storage could not keep (RR7)
+});
 
 // [what, set up, expected theme, expected stored value afterwards]
 const CASES = [
@@ -71,6 +74,21 @@ describe("the running page (src/theme.js)", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage off"); });
     chooseTheme("light");
     expect(shown()).toBe("light");
+  });
+
+  // FR1 (the React review's RR7): such a choice holds for the page - a change of the system's setting or a storage
+  // event does not undo it
+  test("a choice storage cannot keep holds for the page", () => {
+    const os = system(false);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage off"); });
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("storage off"); });
+    const stop = followTheme();
+    chooseTheme("light");
+    os.change(false);
+    expect(shown()).toBe("light");
+    window.dispatchEvent(new StorageEvent("storage", { key: THEME_KEY }));
+    expect(shown()).toBe("light");
+    stop();
   });
 
   test("while nothing is chosen, a change of the system's setting is followed at once", () => {

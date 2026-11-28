@@ -22,7 +22,15 @@ function systemQuery() {
   try { return window.matchMedia(LIGHT); } catch { return null; }
 }
 
-export const currentTheme = () => chosenTheme() || (systemQuery()?.matches ? "light" : "dark");
+// a choice storage could not keep holds for this page - kept on the page itself, read after storage and before the
+// system (FR1, RR7: the next system change or storage event turned it back)
+const CHOSEN_HERE = "data-theme-chosen";
+function chosenHere() {
+  const theme = document.documentElement.getAttribute(CHOSEN_HERE);
+  return theme === "light" || theme === "dark" ? theme : null;
+}
+
+export const currentTheme = () => chosenTheme() || chosenHere() || (systemQuery()?.matches ? "light" : "dark");
 
 export function showTheme() {
   const theme = currentTheme();
@@ -33,7 +41,12 @@ export function showTheme() {
 
 // the switch: this browser's choice from now on
 export function chooseTheme(theme) {
-  try { localStorage.setItem(THEME_KEY, theme); } catch { /* storage unavailable: this page only */ }
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+    document.documentElement.removeAttribute(CHOSEN_HERE);
+  } catch {
+    document.documentElement.setAttribute(CHOSEN_HERE, theme);        // storage unavailable: this page only
+  }
   document.documentElement.setAttribute("data-theme", theme);
   window.dispatchEvent(new Event(THEME_EVENT));
 }
