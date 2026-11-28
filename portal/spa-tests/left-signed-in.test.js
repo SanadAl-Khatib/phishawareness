@@ -92,7 +92,7 @@ describe("the administrator's sign-in left at the start page, its quiet sign-out
       expect(outs()).toHaveLength(1);
       expect(line()).toBe(LEFT_ADMIN);
       expect(said()).toEqual([LEFT_ADMIN]);
-      expect(JSON.parse(marker())).toEqual({ admin: "pa-1" });
+      expect(JSON.parse(marker())).toEqual({ admin: { as: "pa-1", session: expect.stringMatching(/^[0-9a-f]{64}$/) } });
       await wait(9_000);
       expect(outs()).toHaveLength(1);                                 // not before 10 s
       await wait(1_000);
@@ -107,7 +107,7 @@ describe("the administrator's sign-in left at the start page, its quiet sign-out
       expect(outs()).toHaveLength(4);
       for (const r of outs()) expect(r.headers["X-Portal-As"]).toBe("pa-1");
       await wait(20 * MIN);
-      expect(outs()).toHaveLength(4);                                 // no more after the third
+      expect(outs()).toHaveLength(4);                                 // none in the 20 minutes after the third
       expect(line()).toBe(LEFT_ADMIN);
       expect(said()).toEqual([LEFT_ADMIN]);                           // said once
       expect(h2()).toBe(START);
@@ -237,7 +237,7 @@ describe("the employee's code step left for a link page, its quiet sign-out refu
     expect(server.sent(EMP_OUT)).toHaveLength(1);
     expect(server.sent(EMP_OUT)[0].headers["X-Portal-As"]).toBe("u1");
     expect(line()).toBe(LEFT_EMPLOYEE);
-    expect(JSON.parse(marker())).toEqual({ employee: "u1" });
+    expect(JSON.parse(marker())).toEqual({ employee: { as: "u1", session: expect.stringMatching(/^[0-9a-f]{64}$/) } });
     await wait(10_000);
     expect(server.sent(EMP_OUT)).toHaveLength(2);
   });

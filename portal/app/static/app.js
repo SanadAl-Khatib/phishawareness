@@ -671,22 +671,70 @@ const App = (() => {
   // A late yes of a sign-in the tab left (the start page, a link page) is signed out at once, quietly, as that
   // account (Adm.unwanted, Emp.unwanted). When that sign-out is refused or unanswered, the browser keeps a session
   // nobody chose - it is never used silently: the sign-out is tried again (10 s, then 1 minute, then 5 minutes
-  // later); while it stands, nothing of it is drawn and ONE alert line (#left-in) says so, set once, until it is
-  // signed out or opened; the next "I'm an administrator" / "I'm an employee" tries it first (enter), and so does
-  // the next load of the page in this tab (a marker in sessionStorage, read by leftAtLoad). What still stands:
-  // another tab of this browser knows nothing of it (sessionStorage is the tab's; the session's cookie is the
-  // browser's), and the server ends it by itself at its idle end.
+  // later, and once more just past the session's idle end); while it stands, nothing of it is drawn and ONE alert
+  // line (#left-in) says so, set once, until it is signed out or opened; the next "I'm an administrator" / "I'm an
+  // employee" tries it first (enter), and so does the next load of the page in this tab (a marker in
+  // sessionStorage, read by leftAtLoad - said only when that try does not work). The record means that SESSION, not
+  // its account (review R2-F2): a try goes only while the browser's session of that kind is still it - after a
+  // newer sign-in (the server then ends the older session: sessions.issue) or a sign-out it is not this browser's
+  // any more, and a try would sign out THAT session. What still stands: another tab of this browser knows nothing
+  // of it (sessionStorage is the tab's; the session's cookie is the browser's), and the server ends it by itself at
+  // its idle end.
   const LEFT_IN={
     admin:'A sign-in you left went through, and signing it out again did not work: this browser is signed in to '
       +'it. Choose "I\'m an administrator" and sign out there.',
     employee:'A sign-in you left went through, and signing it out again did not work: this browser is signed in '
       +'to it. Choose "I\'m an employee" and sign out there.',
   };
-  const LEFT_AGAIN_MS=[10000, 60000, 300000];
+  // the last try: just past the idle end - 30 minutes after the session's last request (the portal's
+  // sessions.IDLE: a session ends at most a minute sooner, never later), counted from the try before it (R2-Q1)
+  const LEFT_IDLE_MS=30*60000;
+  const LEFT_AGAIN_MS=[10000, 60000, 300000, LEFT_IDLE_MS+60000];
   const LEFT_KEY='portal_left_signed_in';
-  const leftIn={};                       // kind -> {as: the account, tries: later tries made, timer}
+  // kind -> {as: the account, session: what tells its session apart, tries: later tries made, timer,
+  //          said: the line says it}
+  const leftIn={};
+  // What tells the session apart without keeping its secret (R2-F2): a SHA-256 of its CSRF cookie's value as the
+  // late yes set it - in memory and in the marker, never the value. That value is the server's HMAC of the
+  // session's id (security.csrf_value): one per session, the same in each of its answers.
+  const leftSession=(kind)=>sha256(cookie(kind==='admin'?'portal_admin_csrf':'portal_csrf'));
+  const SESSION_TAG=/^[0-9a-f]{64}$/;
+  // SHA-256 (FIPS 180-4) of a text's UTF-8 bytes, in hex - only to tell sessions apart. Here, and not crypto.subtle:
+  // that one answers later, and only in a secure context. A page test checks it against node:crypto.
+  const SHA_K=[
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  function sha256(text){
+    const bytes=new TextEncoder().encode(text), size=((bytes.length+72)>>6)<<6;
+    const m=new Uint8Array(size), dv=new DataView(m.buffer), w=new Uint32Array(64);
+    m.set(bytes); m[bytes.length]=0x80;
+    dv.setUint32(size-8, Math.floor(bytes.length/0x20000000)); dv.setUint32(size-4, (bytes.length*8)>>>0);
+    const h=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const rot=(x, r)=>(x>>>r)|(x<<(32-r));
+    for(let o=0; o<size; o+=64){
+      for(let i=0; i<16; i+=1) w[i]=dv.getUint32(o+i*4);
+      for(let i=16; i<64; i+=1){
+        const x=w[i-15], y=w[i-2];
+        w[i]=(w[i-16]+(rot(x,7)^rot(x,18)^(x>>>3))+w[i-7]+(rot(y,17)^rot(y,19)^(y>>>10)))>>>0;
+      }
+      let [a,b,c,d,e,f,g,k]=h;
+      for(let i=0; i<64; i+=1){
+        const t1=(k+(rot(e,6)^rot(e,11)^rot(e,25))+((e&f)^(~e&g))+SHA_K[i]+w[i])>>>0;
+        const t2=((rot(a,2)^rot(a,13)^rot(a,22))+((a&b)^(a&c)^(b&c)))>>>0;
+        k=g; g=f; f=e; e=(d+t1)>>>0; d=c; c=b; b=a; a=(t1+t2)>>>0;
+      }
+      [a,b,c,d,e,f,g,k].forEach((x, i)=>{ h[i]=(h[i]+x)>>>0; });
+    }
+    return h.map((x)=>x.toString(16).padStart(8,'0')).join('');
+  }
   function leftKept(){
-    const kept={}; for(const k of Object.keys(leftIn)) kept[k]=leftIn[k].as;
+    const kept={}; for(const k of Object.keys(leftIn)) kept[k]={as:leftIn[k].as, session:leftIn[k].session};
     try{
       if(Object.keys(kept).length) sessionStorage.setItem(LEFT_KEY, JSON.stringify(kept));
       else sessionStorage.removeItem(LEFT_KEY);
@@ -694,12 +742,14 @@ const App = (() => {
   }
   function leftLine(){
     const p=$('left-in'); if(!p) return;
-    const text=['admin','employee'].filter((k)=>leftIn[k]).map((k)=>LEFT_IN[k]).join(' ');
+    const text=['admin','employee'].filter((k)=>leftIn[k] && leftIn[k].said).map((k)=>LEFT_IN[k]).join(' ');
     if(p.textContent!==text) p.textContent=text;
   }
-  function leftSignedIn(kind, as){
+  // `value`: that session's CSRF value, read when the late yes came (before its quiet sign-out was sent)
+  function leftSignedIn(kind, as, value){
+    if(!value) return;                     // no such cookie: this browser holds no session of it
     if(leftIn[kind]) clearTimeout(leftIn[kind].timer);
-    leftIn[kind]={as, tries:0, timer:null};
+    leftIn[kind]={as, session:sha256(value), tries:0, timer:null, said:true};
     leftKept(); leftLine(); leftLater(kind);
   }
   function leftLater(kind){
@@ -710,9 +760,11 @@ const App = (() => {
       if(!await signOutLeft(kind) && leftIn[kind]===l) leftLater(kind);
     }, ms);
   }
-  // true: no session of it stands any more - signed out, or this browser is another account's now (409)
+  // true: no session of it stands in this browser any more - signed out; this browser is another account's now
+  // (409); or its session of that kind is not the one left (R2-F2) - then nothing is sent
   async function signOutLeft(kind){
     const l=leftIn[kind]; if(!l) return true;
+    if(leftSession(kind)!==l.session){ leftOver(kind); return true; }
     try{ await api(kind==='admin'?'/api/portal/admin/auth/logout':'/api/portal/auth/logout',{method:'POST', quiet:true, as:l.as}); }
     catch(e){ if(e.status!==409) return false; }
     leftOver(kind); return true;
@@ -727,10 +779,16 @@ const App = (() => {
     try{ kept=JSON.parse(sessionStorage.getItem(LEFT_KEY)||'null'); }catch(e){ kept=null; }
     if(!kept || typeof kept!=='object') return;
     for(const kind of ['admin','employee']){
-      if(typeof kept[kind]==='string' && kept[kind]) leftIn[kind]={as:kept[kind], tries:0, timer:null};
+      const k=kept[kind];
+      if(k && typeof k==='object' && typeof k.as==='string' && k.as && typeof k.session==='string'
+         && SESSION_TAG.test(k.session)) leftIn[kind]={as:k.as, session:k.session, tries:0, timer:null, said:false};
     }
-    leftKept(); leftLine();
-    for(const kind of Object.keys(leftIn)) signOutLeft(kind).then((done)=>{ if(!done) leftLater(kind); });
+    leftKept();                            // another shape (one written before R2-F2 too) is not kept
+    // tried first: the line says it only when that try does not work (review R2-F4)
+    for(const kind of Object.keys(leftIn)){
+      const l=leftIn[kind];
+      signOutLeft(kind).then((done)=>{ if(!done && leftIn[kind]===l){ l.said=true; leftLine(); leftLater(kind); } });
+    }
   }
 
   // A link page takes the tab over (#link=... - an activation, a confirmation, a reset; 7b re-review O1,
@@ -917,10 +975,11 @@ const App = (() => {
 
   // Signed in already? The server says (the cookie is not readable here).
   async function enter(mode){
-    // a sign-in this tab left whose sign-out did not work (N654): tried once more first - signed out: the sign-in
-    // form below, as if nothing was left; still not: that session's pages, as any signed-in session's (the line has
-    // told about it)
-    if(leftIn[mode]){ await signOutLeft(mode); leftOver(mode); }
+    // a sign-in this tab left whose sign-out did not work (N654): tried once more first - signed out (or not this
+    // browser's any more): the sign-in form below, as if nothing was left; still not: that session's pages, as any
+    // signed-in session's (the line has told about it). Its record goes then, or when the check finds that session
+    // ended - when nothing could be checked, it stays: the line, the marker, the tries (review R2-F3)
+    if(leftIn[mode]) await signOutLeft(mode);
     state.mode=mode; setChrome();
     let s=null;
     try{ s=await api(sessionPath(mode),{quiet:true}); }
@@ -929,12 +988,12 @@ const App = (() => {
       // Block refuses this network (Phase 7b, N192): no end - it cannot be checked from here
       if(e.status===401 && e.code===OUTSIDE_COUNTRY){ notChecked(mode, e); return; }
       if(e.status===401 && e.code && e.code!=='signed_out'){
-        ended(mode,{detail:e.message, code:e.code, where:e.where}); return;
+        leftOver(mode); ended(mode,{detail:e.message, code:e.code, where:e.where}); return;
       }
       if(e.status!==401){ notChecked(mode, e); return; }
     }
-    if(!s){ if(mode==='employee'){ Emp.signIn(); } else { Adm.authScreen(); } return; }
-    bind(mode, s);
+    if(!s){ leftOver(mode); if(mode==='employee'){ Emp.signIn(); } else { Adm.authScreen(); } return; }
+    bind(mode, s);                         // its pages: the record goes (bind)
     if(mode==='employee'){ Emp.dashboard().then((ok)=>{ if(ok) focusHeading(); }); }
     // (false: the overview's card took the focus itself - or another page was chosen meanwhile, FX132)
     else { const still=Adm.mine(); Adm.home().then((shown)=>{ if(still() && shown!==false) focusHeading(); }); }
@@ -1238,9 +1297,10 @@ const Emp = (() => {
   // in to it, as to an account a link page took the tab from (N629); the
   // link's "Save my password" signs out whoever is signed in here.
   async function unwanted(d, r){
+    const value=App.cookie('portal_csrf');                // its session's, as that answer set it (N654 - R2-F2)
     try{ await App.api('/api/portal/auth/logout',{method:'POST', quiet:true, as:d.user.id}); return; }
     catch(e){ if(e.status===409) return; }
-    if(r.link){ App.leftSignedIn('employee', d.user.id); return; }    // never drawn - said, tried again (N654)
+    if(r.link){ App.leftSignedIn('employee', d.user.id, value); return; }    // never drawn - said, tried again (N654)
     await finishAuth(d, null, NOT_LEFT);
   }
 
@@ -2539,9 +2599,10 @@ const Adm = (() => {
   // browser is never the one signed out (409). Never drawn: when it cannot be signed out, the browser stays
   // signed in to it, as to an account a link page took the tab from (N629).
   async function unwanted(d){
+    const value=App.cookie('portal_admin_csrf');          // its session's, as that answer set it (N654 - R2-F2)
     try{ await App.api('/api/portal/admin/auth/logout',{method:'POST', quiet:true, as:d.admin.id}); }
     // not signed out (not another account's either - 409): never used silently - said, tried again (N654)
-    catch(e){ if(e.status!==409) App.leftSignedIn('admin', d.admin.id); }
+    catch(e){ if(e.status!==409) App.leftSignedIn('admin', d.admin.id, value); }
   }
 
   const TABS=[['overview','Overview'],['employees','Employees'],['policies','Policies'],
