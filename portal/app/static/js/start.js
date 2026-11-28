@@ -7,6 +7,7 @@ document.addEventListener('DOMContentLoaded', App.boot);
 const ACTIONS = { App, Emp, Adm };
 document.getElementById('logoutBtn').addEventListener('click', () => App.logout());
 App.bindShell();                          // the skip link and the theme switch (Phase 8, item 5a)
+App.bindDrawer();                         // the phone's drawer (item 8)
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
   // only elements this page built carry this load's random token, so

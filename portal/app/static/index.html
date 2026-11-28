@@ -18,8 +18,14 @@
   <!-- Tab's first stop: past the rail to the page - by script, so the address (where account links arrive) stays -->
   <a class="skip-link" id="skipLink" href="#main">Skip to content</a>
   <div class="shell">
-    <!-- the rail: the product, its pages (Phase 8, item 5b) and the account -->
-    <header class="rail">
+    <header class="frame">
+      <!-- on a phone (760 px or narrower): the bar with the menu button that opens the rail as a drawer (item 8) -->
+      <div class="phone-bar">
+        <button type="button" class="ghost menu-btn" id="menuBtn" aria-expanded="false" aria-controls="rail"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span class="label">Menu</span></button>
+        <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 21.5 20h-19Z"/><circle cx="12.8" cy="9.3" r="0.9"/><path d="M12.8 10.2v5a2.4 2.4 0 0 1-4.8 0v-1.3l1.2 1"/></svg></span><span class="name">Awareness &amp; Remediation Portal</span>
+      </div>
+      <!-- the rail: the product, its pages (Phase 8, item 5b) and the account -->
+      <div class="rail" id="rail">
       <div class="brand">
         <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 21.5 20h-19Z"/><circle cx="12.8" cy="9.3" r="0.9"/><path d="M12.8 10.2v5a2.4 2.4 0 0 1-4.8 0v-1.3l1.2 1"/></svg></span>
         <span class="brand-copy"><span class="name">Awareness &amp; Remediation Portal</span>
@@ -35,7 +41,10 @@
           <button type="button" class="ghost hidden" id="logoutBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9"/></svg><span class="label">Sign out</span></button>
         </div>
       </div>
+      </div>
     </header>
+    <!-- the shade beside the open drawer: a click there closes it -->
+    <div class="scrim" id="scrim" hidden></div>
     <main id="main" tabindex="-1">
       <!-- persistent live regions: only their text changes, so it is announced -->
       <div class="wrap notices">

@@ -650,8 +650,7 @@ const Emp = (() => {
     if(name==='history') await showHistory(); else if(cacheOld()) await dashboard(name); else render(name);
     // signed out meanwhile: the focus is the next page's (RF3); another page chosen meanwhile: that one's (R2-F6)
     if(!still() || !here()) return;
-    const on=document.querySelector('#sideNav [aria-current="page"]');
-    if(on) on.focus();
+    App.focusPage();                     // the marked page in the rail - on a phone, the page's heading (item 8)
   }
 
   // --- the employee's own two-step sign-in (6c step 4's API; 6c Gate 1 Q1) -----

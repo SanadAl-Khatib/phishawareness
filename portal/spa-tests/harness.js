@@ -168,6 +168,7 @@ export const signedOut = (code = "signed_out", detail = "You are signed out. Sig
 // `screen.change(narrow)` - the person changes them while the page is open.
 export let system = null;
 export let screen = null;
+export let phone = null;               // 760 px or narrower: the rail is a drawer (item 8) - `phone.change(narrow)`
 function setting(media, matches) {
   const heard = [];
   const it = {
@@ -178,11 +179,13 @@ function setting(media, matches) {
   };
   return it;
 }
-function mediaSettings(light, narrow) {
+function mediaSettings(light, narrow, small) {
   system = setting("(prefers-color-scheme: light)", light);
-  screen = setting("(max-width: 1080px)", narrow);
-  window.matchMedia = (query) => (query === system.media ? system : query === screen.media ? screen
-    : { matches: false, media: query, addEventListener() {}, removeEventListener() {} });
+  screen = setting("(max-width: 1080px)", narrow || small);
+  phone = setting("(max-width: 760px)", small);
+  const known = [system, screen, phone];
+  window.matchMedia = (query) => known.find((it) => it.media === query)
+    || { matches: false, media: query, addEventListener() {}, removeEventListener() {} };
 }
 
 // Load the page: its <head> first (the theme: the system's setting `prefersLight`, or the choice this browser
@@ -192,10 +195,10 @@ function mediaSettings(light, narrow) {
 // localStorage (the theme chosen); a new load, a new tab or the next test starts without them.
 let added = [];
 export function loadPortal({ cookies = { portal_csrf: "csrf-emp", portal_admin_csrf: "csrf-adm" }, sameTab = false,
-                             prefersLight = false, narrow = false } = {}) {
+                             prefersLight = false, narrow = false, phone: small = false } = {}) {
   unloadPortal({ sameTab });
   dialogs();
-  mediaSettings(prefersLight, narrow);
+  mediaSettings(prefersLight, narrow, small);
   document.head.innerHTML = HEAD_TAGS;
   new Function(HEAD_JS)();
   document.body.innerHTML = BODY;
@@ -237,6 +240,7 @@ export function unloadPortal({ sameTab = false } = {}) {
   delete window.matchMedia;
   system = null;
   screen = null;
+  phone = null;
   document.cookie.split(";").forEach((c) => {
     const name = c.split("=")[0].trim();
     if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;

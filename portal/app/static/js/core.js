@@ -575,7 +575,7 @@ const App = (() => {
     $('modeLabel').textContent = state.mode==='employee' ? 'Employee'
       : state.mode==='admin' ? 'Administrator' : '';
     const signedIn = (state.mode==='employee'&&state.empUser)||(state.mode==='admin'&&state.admin);
-    if(!signedIn) rail('');                // no one signed in: no account's pages in the rail (item 5b)
+    if(!signedIn){ rail(''); if(drawerOpen()) drawer(false); }    // no account's pages, no open drawer (5b, 8)
     $('logoutBtn').classList.toggle('hidden', !signedIn);
     $('who').textContent = state.mode==='employee'&&state.empUser ? state.empUser.email
       : state.mode==='admin'&&state.admin ? state.admin.email : '';
@@ -598,6 +598,53 @@ const App = (() => {
     const pressed=(on)=>fold.setAttribute('aria-pressed', String(on));
     pressed(prefs.folded()); prefs.onFold(pressed);
     fold.addEventListener('click', ()=>prefs.chooseFold(!prefs.folded()));
+  }
+
+  // The phone's drawer (Phase 8, item 8 - BW2): 760 px or narrower, the rail opens over the page from the menu
+  // button. Closed, it is inert - Tab and a screen reader never reach what is off the screen; open, the rest of
+  // the page is inert and the focus is in the drawer, on the page shown. Escape, the shade, the menu button, a
+  // page chosen there, a sign-out and a wider screen close it. Wider, nothing of this applies.
+  let phone=null;
+  try{ phone=window.matchMedia('(max-width: 760px)'); }catch(e){ phone=null; }
+  const onPhone=()=>!!(phone && phone.matches);
+  const drawerOpen=()=>document.querySelector('.shell').classList.contains('drawer-open');
+  function drawer(open){
+    const on=!!open && onPhone();
+    document.querySelector('.shell').classList.toggle('drawer-open', on);
+    $('menuBtn').setAttribute('aria-expanded', String(on));
+    $('rail').toggleAttribute('inert', onPhone() && !on);
+    $('main').toggleAttribute('inert', on);
+    $('scrim').hidden=!on;
+    if(on){
+      const first=$('rail').querySelector('#sideNav [aria-current="page"]') || $('rail').querySelector('button');
+      if(first) first.focus();
+    }
+  }
+  function bindDrawer(){
+    $('menuBtn').addEventListener('click', ()=>{
+      const was=drawerOpen();
+      drawer(!was);
+      if(was) $('menuBtn').focus();
+    });
+    $('scrim').addEventListener('click', ()=>{ drawer(false); $('menuBtn').focus(); });
+    // a page chosen in the drawer: it closes - the page's own focus move follows (focusPage)
+    $('sideNav').addEventListener('click', (ev)=>{ if(drawerOpen() && ev.target.closest('button')) drawer(false); });
+    document.addEventListener('keydown', (ev)=>{
+      if(ev.key!=='Escape' || !drawerOpen()) return;
+      ev.preventDefault(); drawer(false); $('menuBtn').focus();
+    });
+    if(phone){
+      const width=()=>drawer(false);
+      if(phone.addEventListener) phone.addEventListener('change', width); else if(phone.addListener) phone.addListener(width);
+    }
+    drawer(false);
+  }
+  // After a page change: the focus on the marked page in the rail - on a phone (the drawer closed), on the page's
+  // heading instead (item 8)
+  function focusPage(){
+    if(onPhone()){ focusHeading(); return; }
+    const on=document.querySelector('#sideNav [aria-current="page"]');
+    if(on) on.focus();
   }
 
   // The rail's icons (Phase 8, item 7 - N705): drawn for this page, from this fixed map only; unseen by screen
@@ -1148,7 +1195,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bindShell, rail, icon, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bindShell, bindDrawer, focusPage, rail, icon, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,

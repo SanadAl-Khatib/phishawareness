@@ -106,8 +106,7 @@ const Adm = (() => {
     await home(k);
     if(!still()) return;                 // signed out meanwhile: the focus is the next page's (RF3)
     const now=document.activeElement;
-    const on=document.querySelector('#sideNav [aria-current="page"]');
-    if(on && (!now || now===document.body)) on.focus();
+    if(!now || now===document.body) App.focusPage();   // the marked page - on a phone, the page's heading (item 8)
   }
 
 
