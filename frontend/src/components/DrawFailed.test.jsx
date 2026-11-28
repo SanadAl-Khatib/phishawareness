@@ -56,6 +56,7 @@ describe("an error while a page is drawn shows the card, never a blank page (E2,
       render(<DrawFailed><Throws code={[SECRET]} /></DrawFailed>);
       const { heading, box } = card();
       expect(heading).toHaveFocus();
+      expect(document.title).toBe(`${TITLE} - Phishing Risk Console`);       // the page says what it shows (RA14 / RR8)
       expect(heading).toHaveAccessibleDescription(SAID);
       expect(within(box).getByText(SAID).tagName).toBe("P");
       expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Reload"]);

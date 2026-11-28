@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { titleOf } from "../product.js";
 
 // One safety net around the whole console (the user's Gate 2 answer E2; N649): an error while a page is drawn
 // shows this card - a heading, one sentence, "Reload" - never a blank page. The focus goes to the heading, which
@@ -14,7 +15,10 @@ const LOGGED = "The console could not draw this page:";
 
 function Card() {
   const heading = useRef(null);
-  useEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => {
+    document.title = titleOf(TITLE);          // the page says what it shows, as every card does (FR1, RA14 / RR8)
+    heading.current?.focus();
+  }, []);
   return (
     <div className="login-wrap">
       <main className="login-card panel">
