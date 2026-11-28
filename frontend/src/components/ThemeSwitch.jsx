@@ -19,7 +19,7 @@ export default function ThemeSwitch() {
     <button type="button" role="switch" aria-checked={dark} className="theme-switch"
             onClick={() => chooseTheme(dark ? "light" : "dark")}>
       <span className="switch-track" aria-hidden="true"><span className="switch-knob" /></span>
-      Dark mode
+      <span className="switch-label">Dark mode</span>
     </button>
   );
 }

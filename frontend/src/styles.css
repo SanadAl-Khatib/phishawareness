@@ -242,6 +242,24 @@ a { color: var(--brand); }
 .theme-switch[aria-checked="true"] .switch-knob { left: 13px; background: var(--brand); }
 .card-foot { display: flex; justify-content: flex-end; margin-top: 18px; }
 
+/* the rail (S8; N708): folded to 76 px; the labels are clipped for the eye, never removed - every control keeps
+   its name */
+.rail-toggle { align-self: flex-end; display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border-radius: 50%; background: var(--ink-800); border: 1px solid var(--line); color: var(--text-dim); }
+.rail-toggle:hover { color: var(--text); }
+.rail-toggle .icon { margin: 0; }
+.shell.nav-folded { grid-template-columns: 76px minmax(0, 1fr); }
+.shell.nav-folded .rail-toggle { align-self: center; }
+.shell.nav-folded .rail-toggle .icon { transform: rotate(180deg); }
+.shell.nav-folded .label, .shell.nav-folded .brand-copy, .shell.nav-folded .who, .shell.nav-folded .switch-label {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0);
+  white-space: nowrap; border: 0; }
+.shell.nav-folded .brandmark, .shell.nav-folded .account-user { justify-content: center; }
+.shell.nav-folded .tab { justify-content: center; padding: 9px 0; }
+.shell.nav-folded .account .ghost-btn, .shell.nav-folded .theme-switch { justify-content: center; text-align: center;
+  padding: 8px 0; }
+.shell.nav-folded .account .icon { margin-right: 0; }
+
 /* until the phone drawer (S9): at 760 px or narrower the sidebar sits above the workspace */
 @media (max-width: 760px) {
   .shell { grid-template-columns: minmax(0, 1fr); }

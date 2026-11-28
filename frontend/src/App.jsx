@@ -47,6 +47,23 @@ const PAGES = {
   account: ["Account", "Your two-step sign-in and your security"],
 };
 
+// The sidebar folds to a 76 px rail (Phase 8, S8; N708). The choice - not personal - is kept in this browser as
+// "1" (folded) or "0"; another stored value counts as none and is removed (E2b's rule). With no choice, a window
+// 1080 px wide or narrower starts folded and the rail follows the width.
+const NAV_KEY = "phish_nav_collapsed";
+const NARROW = "(max-width: 1080px)";
+function navChoice() {
+  try {
+    const value = localStorage.getItem(NAV_KEY);
+    if (value === "1" || value === "0") return value === "1";
+    if (value !== null) localStorage.removeItem(NAV_KEY);
+  } catch { /* storage unavailable: nothing chosen */ }
+  return null;
+}
+function narrowQuery() {
+  try { return window.matchMedia(NARROW); } catch { return null; }
+}
+
 // The skip link: the focus goes to the page's content; the address is left as it is (N709) - a route there
 // would be read as one by the hash router to come.
 function skipToContent(e) {
@@ -138,6 +155,20 @@ function Console({ initialLink }) {
   // network they come from (Phase 7a, N19 - api.js paused()): {id, sentence}
   // of the question while the code is asked for, else null.
   const [confirming, setConfirming] = useState(null);
+  // the rail: folded by the person's choice, else by the window's width (S8)
+  const [navChosen, setNavChosen] = useState(navChoice);
+  const [narrow, setNarrow] = useState(() => !!narrowQuery()?.matches);
+  useEffect(() => {
+    const query = narrowQuery();
+    const follow = (e) => setNarrow(!!e.matches);
+    query?.addEventListener?.("change", follow);
+    return () => query?.removeEventListener?.("change", follow);
+  }, []);
+  const folded = navChosen ?? narrow;
+  function toggleNav() {
+    setNavChosen(!folded);
+    try { localStorage.setItem(NAV_KEY, folded ? "0" : "1"); } catch { /* storage unavailable: this page only */ }
+  }
   // A focus move waiting for the next render: the buttons of the note about
   // recovery codes remove themselves when used - the focus goes to what they
   // were about, not to the page body (review FX4).
@@ -466,7 +497,7 @@ function Console({ initialLink }) {
   const tabButton = (id, label) => (
     <button className={`tab ${view === id ? "active" : ""}`} aria-current={view === id ? "page" : undefined}
             onClick={() => go(id)}>
-      <Icon name={id} />{label}
+      <Icon name={id} /><span className="label">{label}</span>
     </button>
   );
   return (
@@ -474,18 +505,23 @@ function Console({ initialLink }) {
       {/* "Still there?" is modal: nothing behind it is reachable (React 18 has no
           `inert` prop - "" sets the attribute). It waits while the code to go on
           is asked for: its "Stay" would wait for that code too, behind it. */}
-      <div className="shell" inert={stillThere ? "" : undefined}>
+      <div className={`shell${folded ? " nav-folded" : ""}`} inert={stillThere ? "" : undefined}>
         {/* first in the page: it moves the focus to the content and leaves the address alone (N709) */}
         <a className="skip-link" href="#main-content" onClick={skipToContent}>Skip to content</a>
         {/* the banner: the product, the navigation and the person's own things (axe: all content in landmarks) */}
         <header className="sidebar">
           <div className="brandmark">
             <Mark />
-            <div>
+            <div className="brand-copy">
               <div className="title">{PRODUCT}</div>
               <div className="subtitle">Risk scoring &amp; analytics</div>
             </div>
           </div>
+          {/* one name whatever its state; aria-pressed says whether the rail is folded - nothing is hidden (N708) */}
+          <button type="button" className="rail-toggle" aria-label="Collapse sidebar" title="Collapse sidebar"
+                  aria-pressed={folded} onClick={toggleNav}>
+            <Icon name="chevron" />
+          </button>
           <nav className="tabs" aria-label="Sections">
             {tid && (
               <>
@@ -514,10 +550,12 @@ function Console({ initialLink }) {
             <button className={`ghost-btn${view === "account" ? " active" : ""}`} ref={accountButton}
                     aria-current={view === "account" ? "page" : undefined}
                     onClick={() => { setTab("account"); focusNext.current = () => pageTitle.current; }}>
-              <Icon name="account" />Account
+              <Icon name="account" /><span className="label">Account</span>
             </button>
             <ThemeSwitch />
-            <button className="ghost-btn" onClick={signOut}><Icon name="signout" />Sign out</button>
+            <button className="ghost-btn" onClick={signOut}>
+              <Icon name="signout" /><span className="label">Sign out</span>
+            </button>
           </div>
         </header>
 
