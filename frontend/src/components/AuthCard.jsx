@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import ThemeSwitch from "./ThemeSwitch.jsx";
 
 // The card every signed-out screen sits in: sign-in, forgot password,
 // first-run setup and the account link page. These screens change without a
@@ -27,6 +28,8 @@ export default function AuthCard({ title, sub, children, heading: given, describ
           <h1 className="login-title" ref={heading} tabIndex={-1} aria-describedby={describedBy}>{title}</h1>
           {sub && <div className="login-sub">{sub}</div>}
           {children}
+          {/* last in the card: the screen's own work comes first (Phase 8, S5) */}
+          <div className="card-foot"><ThemeSwitch /></div>
         </div>
       </main>
     </div>

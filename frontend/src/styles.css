@@ -217,6 +217,17 @@ a { color: var(--brand); }
   padding: 8px 12px; border-radius: var(--radius-sm); font-size: 12.5px;
 }
 .ghost-btn:hover { color: var(--text); border-color: var(--brand-dim); }
+/* the switch "Dark mode" (Phase 8, S5): its words, and a track whose knob sits right while it is on */
+.theme-switch { display: inline-flex; align-items: center; gap: 8px; background: transparent;
+  border: 1px solid var(--line); color: var(--text-dim); padding: 6px 10px; border-radius: var(--radius-sm);
+  font-size: 12.5px; }
+.theme-switch:hover { color: var(--text); }
+.switch-track { position: relative; flex: none; width: 26px; height: 14px; border-radius: 999px;
+  background: var(--ink-600); border: 1px solid var(--field-edge); }
+.switch-knob { position: absolute; top: 1px; left: 1px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--text-dim); }
+.theme-switch[aria-checked="true"] .switch-knob { left: 13px; background: var(--brand); }
+.card-foot { display: flex; justify-content: flex-end; margin-top: 18px; }
 
 .main { padding: 24px; max-width: 1180px; width: 100%; margin: 0 auto; }
 

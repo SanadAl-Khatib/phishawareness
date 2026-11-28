@@ -21,6 +21,7 @@ import ReviewList from "./components/ReviewList.jsx";
 import SecurityPanel from "./components/SecurityPanel.jsx";
 import StillThere from "./components/StillThere.jsx";
 import Trends from "./components/Trends.jsx";
+import ThemeSwitch from "./components/ThemeSwitch.jsx";
 import TwoStepPanel from "./components/TwoStepPanel.jsx";
 import { codesLeftText } from "./twoStep.js";
 
@@ -509,6 +510,7 @@ function Console({ initialLink }) {
                     aria-current={view === "account" ? "page" : undefined} onClick={() => setTab("account")}>
               Account
             </button>
+            <ThemeSwitch />
             <button className="ghost-btn" onClick={signOut}>Sign out</button>
           </div>
         </header>
