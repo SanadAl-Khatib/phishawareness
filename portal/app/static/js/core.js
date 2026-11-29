@@ -587,6 +587,15 @@ const App = (() => {
     const at=document.activeElement;
     return at===document.body || !!(at && at.closest('[inert]'));
   }
+  // Where the focus is, as a mark the rail drawn again leaves alone (N1014): on one of the rail's page buttons it is
+  // that page - its button is made again with the rail -, anywhere else the element itself
+  function focusMark(){
+    const at=document.activeElement, b=at && at.closest ? at.closest('#sideNav button') : null;
+    return b ? 'page:'+b.dataset.args : at;
+  }
+  // The focus was lost (focusLost): it goes where the person can be - with the phone's drawer open, into the drawer,
+  // on its marked page (the page behind it is inert: its h1 cannot take the focus); else the screen's h1 (N1014 c)
+  function regain(){ if(drawerOpen()) intoDrawer(); else focusHeading(); }
 
   // Times and dates in the page's language (lang=en; British, as its words),
   // never the browser's locale - read aloud in the wrong language (review C4)
@@ -662,10 +671,12 @@ const App = (() => {
     // the page itself, not main: main holds the page's messages, whose changes an inert region would never say
     $('view').toggleAttribute('inert', on);
     $('scrim').hidden=!on;
-    if(on){
-      const first=$('rail').querySelector('#sideNav [aria-current="page"]') || $('rail').querySelector('button');
-      if(first) first.focus();
-    }
+    if(on) intoDrawer();
+  }
+  // the focus into the open drawer: on the page shown, else its first button (Close menu)
+  function intoDrawer(){
+    const first=$('rail').querySelector('#sideNav [aria-current="page"]') || $('rail').querySelector('button');
+    if(first) first.focus();
   }
   // The drawer's Tab stops: its buttons that are drawn - neither the button nor what holds it has no box (on a phone
   // the fold button is not drawn; at the start page Sign out is not)
@@ -703,8 +714,11 @@ const App = (() => {
     drawer(false);
   }
   // After a page change: the focus on the new page's h1 - its name - on a wide screen as on a phone, where the
-  // drawer has closed (N706; item 8); the rail marks the page shown (aria-current)
-  function focusPage(){ focusHeading(); }
+  // drawer has closed (N706; item 8); the rail marks the page shown (aria-current). Unless the person moved it while
+  // the page was read (N1014 b): `mark` is where it was when the page was chosen (focusMark) - still there, or lost,
+  // it goes to the h1; elsewhere - the person put it there, or the page did (a card that says it could not load
+  // focuses its own h1) - it stays.
+  function focusPage(mark){ if(focusLost() || focusMark()===mark) focusHeading(); }
 
   // The head of the two sign-in cards (Phase 8, item 9): the product's mark (N702) and name above the card's own
   // heading - its words escaped, whoever calls it (Omar's version put its argument into the page as it came).
@@ -737,11 +751,18 @@ const App = (() => {
   // The rail's pages (Phase 8, item 5b): drawn by the page that has them - the employee's dashboard, the
   // administrator's pages - as the same real buttons the page's own tab bar had; gone whenever no one is signed
   // in (setChrome). '' empties and hides the navigation.
+  // A redraw is never felt by the focus (N1014 a): on one of its buttons, the focus goes to that page's button drawn
+  // again - or, when that page is gone, to the page shown. (In a phone's closed drawer - inert - the focus is lost
+  // whatever: the page that drew the rail takes it to its h1.)
   function rail(buttons){
-    const nav=$('sideNav');
+    const nav=$('sideNav'), at=document.activeElement;
+    const on=at && at!==nav && nav.contains(at) ? at.closest('button') : null, was=on ? on.dataset.args : null;
     nav.innerHTML=buttons;
     nav.hidden=!buttons;
     railTips();
+    if(was===null) return;
+    const same=[...nav.querySelectorAll('button')].find((b)=>b.dataset.args===was) || nav.querySelector('[aria-current="page"]');
+    if(same) same.focus();
   }
   // Folded - wider than a phone - the rail shows only icons: each page button and each control of "Your account" has
   // its own name as its tooltip (B2-6, as the console's); open, or as the phone's drawer, the words are on the screen
@@ -1305,7 +1326,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, focusMark, regain, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,

@@ -647,16 +647,16 @@ const Emp = (() => {
     else if(tab==='security') renderSecurity();
   }
   // A page of the dashboard - unless the two-step page holds it: then it
-  // says why and stays. The button pressed went with the old page: the focus
-  // goes to the new page's h1 (N706).
+  // says why and stays. The focus goes to the new page's h1 (N706) - unless the person moved it while the page was
+  // read (N1014; History, a dashboard read again): it stays where they put it.
   async function tab(name){
     const why=held();
     if(why){ App.say(why,'alert'); if(App.focusLost()) App.focusHeading(); return; }    // a phone's drawer closed (RP3)
-    const still=mine(), here=choose(name);
+    const still=mine(), here=choose(name), mark=App.focusMark();
     if(name==='history') await showHistory(); else if(cacheOld()) await dashboard(name); else render(name);
     // signed out meanwhile: the focus is the next page's (RF3); another page chosen meanwhile: that one's (R2-F6)
     if(!still() || !here()) return;
-    App.focusPage();                     // the new page's h1 (N706)
+    App.focusPage(mark);                 // the new page's h1 (N706)
   }
 
   // --- the employee's own two-step sign-in (6c step 4's API; 6c Gate 1 Q1) -----
@@ -1449,7 +1449,7 @@ const Emp = (() => {
     // dashboard again (F1 point 2b)
     try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); App.toast('Policy acknowledged.');
       if(!here()){ changedLeft+=1; return; }
-      if(await dashboard('policies') && here() && App.focusLost()) App.focusHeading(); }      // the button went (RP3)
+      if(await dashboard('policies') && here() && App.focusLost()) App.regain(); }      // the button went (RP3)
     catch(e){ App.failNamed(e, here, NOT_ACKNOWLEDGED); }
   }
 

@@ -98,15 +98,14 @@ const Adm = (() => {
     App.title((TABS.find(([k])=>k===tab)||[tab,'Overview'])[1]);
     return ({overview,employees,policies,modules,ticketing,settings,activity}[tab])();
   }
-  // A page chosen: the button pressed went with the old page (the rail is
-  // drawn again) - the focus goes to the new page's h1 (N706), unless the
-  // page put it somewhere (a card that says it could not load focuses its heading).
+  // A page chosen: the focus goes to the new page's h1 (N706) - unless the person moved it while the page was read,
+  // or the page put it somewhere (a card that says it could not load focuses its heading) - the employee's rail
+  // alike (N1014)
   async function tab(k){
-    const still=mine();
+    const still=mine(), mark=App.focusMark();
     await home(k);
     if(!still()) return;                 // signed out meanwhile: the focus is the next page's (RF3)
-    const now=document.activeElement;
-    if(!now || now===document.body) App.focusPage();   // the new page's h1 (N706)
+    App.focusPage(mark);                 // the new page's h1 (N706)
   }
 
 
@@ -202,7 +201,7 @@ const Adm = (() => {
       App.toast(`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.'),
                 also?8000:2600);
       // the overview again - where it was pressed only (FX132) - and the focus on its h1, the button gone (RP3)
-      if(here()){ await overview(); if(here() && App.focusLost()) App.focusHeading(); }
+      if(here()){ await overview(); if(here() && App.focusLost()) App.regain(); }
     }catch(e){ App.failNamed(e, here, NOT_SYNCED); }      // its page left: named (F1 point 10b)
   }
 
@@ -1030,7 +1029,7 @@ const Adm = (() => {
     App.toast(words);
     if(!here()) return;
     await draw();
-    if(here() && App.focusLost()) App.focusHeading();
+    if(here() && App.focusLost()) App.regain();         // with the phone's drawer open: into it (N1014)
   }
   async function assign(id){
     const key=$id('asgMod').value, here=onPage();
@@ -1233,7 +1232,7 @@ const Adm = (() => {
     try{ const r=await api('/api/portal/admin/ticket-config/test',{method:'POST'});
       App.say(r.ok ? 'Test ticket sent.' : 'Test failed: '+(r.reason||r.response||r.status_code||'error'),
               r.ok ? 'status' : 'alert');                 // it stays - not a passing toast (RP4)
-      if(here()){ await ticketing(); if(here() && App.focusLost()) App.focusHeading(); }      // the button went (RP3)
+      if(here()){ await ticketing(); if(here() && App.focusLost()) App.regain(); }      // the button went (RP3)
     }catch(e){ App.failNamed(e, here, TICKET_NOT_SENT); }
   }
 
