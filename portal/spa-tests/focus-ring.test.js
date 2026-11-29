@@ -90,10 +90,11 @@ function expectRing(el) {
   }
   expect(parseFloat(cascade(el, "outline-offset"))).toBeGreaterThan(0);
 }
-// A text field keeps its look: no ring, the border in the accent colour.
+// A text field keeps its look: no ring to be seen (its outline is transparent - a contrast theme draws it, RP6),
+// the border in the accent colour.
 function expectFieldLook(el) {
   el.focus();
-  expect(cascade(el, "outline"), el.outerHTML).toBe("none");
+  expect(cascade(el, "outline"), el.outerHTML).toBe("2px solid transparent");
   expect(cascade(el, "border-color", { border: (v) => v.split(/\s+/).slice(2).join(" ") })).toBe("var(--accent)");
 }
 

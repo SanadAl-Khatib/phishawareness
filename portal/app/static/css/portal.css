@@ -238,7 +238,10 @@ button.danger{color:var(--bad);border-color:var(--critical-line)}
 label{display:block;margin:10px 0 4px;color:var(--muted);font-size:.85rem}
 input,select,textarea{width:100%;background:var(--bg2);border:1px solid var(--field-edge);
   color:var(--text);border-radius:9px;padding:10px 12px;font:inherit}
-input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-line)}
+/* a focused text field: its border in the accent colour and a soft ring; its outline is transparent - unseen in both
+   palettes, drawn by a contrast theme, which replaces the border's colour and drops the ring (RP6) */
+input:focus,select:focus,textarea:focus{outline:2px solid transparent;border-color:var(--accent);
+  box-shadow:0 0 0 3px var(--accent-line)}
 /* a radio or a box draws no border colour (the browser paints it itself): its keyboard focus is a ring
    of its own, as the console's - the text fields keep their look (7b review A1, WCAG 2.4.7) */
 input[type=checkbox]:focus-visible,input[type=radio]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -345,6 +348,18 @@ h1.center{margin-left:auto;margin-right:auto}
 /* the QR code: a size of its own (an svg with only a viewBox fills its
    box), dark on the light ground its own rect paints */
 .qr{display:block;width:200px;height:200px;margin:10px 0}
+/* forced colours (a contrast theme) draw every colour themselves and drop every shadow, but keep the system colours
+   a page names (CSS Color Adjust 1, 3.1): each state a colour alone told is told again in them - after every rule
+   it overrides, so the same selector wins (RP6). A transparent edge is drawn by such a theme, so the tabs that
+   are not pressed get the page's own colour; the marked page's bar takes its width from the padding; the QR code
+   keeps its own two fills, or no camera could read it */
+@media(forced-colors:active){
+  button.switch[aria-checked="true"]::before{background:Highlight;border-color:Highlight}
+  .side-nav .tab.active{border-left:3px solid Highlight;padding-left:7px}
+  button.tab{border-bottom-color:Canvas}
+  button.tab.active{border-bottom-color:Highlight}
+  .qr{forced-color-adjust:none}
+}
 code.key,.codes code{font-family:var(--mono);font-size:1rem;letter-spacing:.04em}
 code.key{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
 .key-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}

@@ -24,8 +24,9 @@ test("a button under the pointer: the field edge around it, the raised surface b
   expect(decl("button:hover,.btn:hover", "background")).toBe("var(--card2)");
 });
 
-test("a text field with the keyboard in it: a wash around it, no ring, its edge in the brand colour", () => {
+test("a text field with the keyboard in it: a wash around it, no ring to be seen, its edge in the brand colour", () => {
   expect(decl("input:focus,select:focus,textarea:focus", "box-shadow")).toBe("0 0 0 3px var(--accent-line)");
-  expect(decl("input:focus,select:focus,textarea:focus", "outline")).toBe("none");
+  // transparent: unseen in both palettes, drawn by a contrast theme (RP6, forced-colours.test.js)
+  expect(decl("input:focus,select:focus,textarea:focus", "outline")).toBe("2px solid transparent");
   expect(decl("input:focus,select:focus,textarea:focus", "border-color")).toBe("var(--accent)");
 });

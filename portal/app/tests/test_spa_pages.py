@@ -260,7 +260,9 @@ def test_the_choices_and_tabs_say_what_they_are():
     assert screen.count('<button type="button" class="tab') == 2
     assert "aria-pressed=\"${tab==='login'}\"" in screen
     assert "aria-pressed=\"${tab==='register'}\"" in screen
-    button_tab = dict(_rules_for("button.tab"))["button.tab"]
+    # the first rule named button.tab - the one outside every @media block: the forced-colours block names
+    # button.tab too (RP6), after every rule it overrides (forced-colours.test.js pins that)
+    button_tab = [body for selector, body in _rules_for("button.tab") if selector == "button.tab"][0]
     assert "background:none" in button_tab and "border:0" in button_tab
 
 
