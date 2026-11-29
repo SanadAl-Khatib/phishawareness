@@ -765,7 +765,8 @@ function Console({ initialLink }) {
             <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
                            sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
           )}
-          {view === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} />}
+          {view === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey}
+                                            canRecompute={canRecompute} />}
           {view === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
           {view === "trends" && (
             <Trends key={tid} tenantId={tid} refreshKey={refreshKey}

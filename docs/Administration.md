@@ -40,6 +40,12 @@ created. Credential-like columns are rejected.
 | Manage users | Yes | Yes | - | - |
 | Export CSV | Yes | Yes | Yes | Yes (own dept) |
 
+### The Overview's dates
+The Overview's tiles, risk bands and department heatmap are drawn from the scores saved at the last **Recompute**,
+and each says when those were computed ("Scores as of ..."). Its trend is worked out from the events whenever it is
+read ("Trend as of today"), so the two can differ until the next Recompute. When the saved scores are more than
+three days old, a note at the top suggests a Recompute - or, to a department viewer, asking an administrator.
+
 ## Two-step sign-in
 
 Every console account signs in with its password **and** a 6-digit code from

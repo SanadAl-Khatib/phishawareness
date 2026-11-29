@@ -887,11 +887,14 @@ const aText = (v) => typeof v === "string";
 const aRecord = (v) => anObject(v) && !Array.isArray(v);
 const numbers = (o, keys) => keys.every((k) => aNumber(o[k]));
 const BANDS = ["Low", "Moderate", "High", "Critical"];
+// `scores_as_of` (Phase 8, N1007 / N1008): when the saved scores it counts were computed - a time, or none (null:
+// none is counted; not there: an older server - not known); the Overview says it beside what it draws from them
 const summaryShaped = (s) => aRecord(s)
   && numbers(s, ["scored", "campaigns", "mean_hrs", "max_hrs", "mean_susceptibility",
                  "employees_with_breached_submission"])
   && noneOr(s.band_distribution, (b) => aRecord(b) && BANDS.every((k) => noneOr(b[k], aNumber)))
-  && noneOr(s.scope, (sc) => aRecord(sc) && noneOr(sc.department, aText));
+  && noneOr(s.scope, (sc) => aRecord(sc) && noneOr(sc.department, aText))
+  && noneOr(s.scores_as_of, aTime);
 const departmentsShaped = (list) => Array.isArray(list) && list.every((x) => aRecord(x)
   && aText(x.department) && aText(x.band) && numbers(x, ["employees", "worst_hrs", "mean_hrs"]));
 const campaignsShaped = (list) => Array.isArray(list) && list.every((c) => aRecord(c)

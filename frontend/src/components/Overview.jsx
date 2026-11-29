@@ -1,7 +1,29 @@
 import React, { useEffect, useState } from "react";
 import { getSummary, getDepartments, getCampaigns, getOrgTrend } from "../api.js";
+import { localDateTime } from "../time.js";
 import { BandChip, BAND_COLOR, TrendSparkline } from "./shared.jsx";
 import { Icon } from "./icons.jsx";
+
+// The Overview says the date of each part (Phase 8, N1008 - the user's answer 6). The tiles, the bands and the
+// heatmap are drawn from the saved scores: each says when they were computed (the summary's `scores_as_of`, N1007),
+// as the console shows its other times - nothing when the server sends no time (none counted, or an older server).
+// The trend is worked out from the events whenever it is read (its newest point is now): "as of today".
+function ScoresAsOf({ at }) {
+  if (!at) return null;
+  return <p className="as-of">Scores as of <time dateTime={at}>{localDateTime(at)}</time></p>;
+}
+const DAY_MS = 24 * 3600_000;
+const STALE_MS = 3 * DAY_MS;          // saved scores older than this bring the note
+function StaleNote({ at, canRecompute }) {
+  const age = at ? Date.now() - Date.parse(at) : 0;
+  if (!(age > STALE_MS)) return null;
+  return (
+    <p className="banner banner-info overview-note">
+      These scores are {Math.floor(age / DAY_MS)} days old.{" "}
+      {canRecompute ? "Recompute to count the latest events." : "Ask an administrator to recompute them."}
+    </p>
+  );
+}
 
 function Stat({ label, value, sub }) {
   return (
@@ -81,7 +103,8 @@ function CampaignRow({ c }) {
   );
 }
 
-export default function Overview({ tenantId, refreshKey }) {
+// `canRecompute`: the person may recompute (the note says what they can do about old scores)
+export default function Overview({ tenantId, refreshKey, canRecompute = false }) {
   const [summary, setSummary] = useState(null);
   const [depts, setDepts] = useState(null);
   const [camps, setCamps] = useState(null);
@@ -117,11 +140,15 @@ export default function Overview({ tenantId, refreshKey }) {
   const trendTitle = summary.scope?.department ? `${summary.scope.department} HRS trend` : "Org HRS trend";
   return (
     <div className="grid" style={{ gap: 16 }}>
-      <div className="grid cols-4">
-        <Stat label="Mean HRS" value={summary.mean_hrs} sub={`peak ${summary.max_hrs}`} />
-        <Stat label="Employees scored" value={total} sub={`${summary.campaigns} campaigns`} />
-        <Stat label="Mean susceptibility" value={summary.mean_susceptibility} sub="how easily fooled" />
-        <Stat label="Breached submissions" value={summary.employees_with_breached_submission} sub="reused a breached password" />
+      <StaleNote at={summary.scores_as_of} canRecompute={canRecompute} />
+      <div className="tiles">
+        <div className="grid cols-4">
+          <Stat label="Mean HRS" value={summary.mean_hrs} sub={`peak ${summary.max_hrs}`} />
+          <Stat label="Employees scored" value={total} sub={`${summary.campaigns} campaigns`} />
+          <Stat label="Mean susceptibility" value={summary.mean_susceptibility} sub="how easily fooled" />
+          <Stat label="Breached submissions" value={summary.employees_with_breached_submission} sub="reused a breached password" />
+        </div>
+        <ScoresAsOf at={summary.scores_as_of} />
       </div>
 
       <div className="grid cols-2">
@@ -132,7 +159,10 @@ export default function Overview({ tenantId, refreshKey }) {
               <h2>Risk band distribution</h2>
               <span className="eyebrow">{summary.scope?.department ? summary.scope.department : "whole org"}</span>
             </div>
-            <div className="panel-body"><Distribution dist={summary.band_distribution} total={total} /></div>
+            <div className="panel-body">
+              <Distribution dist={summary.band_distribution} total={total} />
+              <ScoresAsOf at={summary.scores_as_of} />
+            </div>
           </div>
 
           {trendErr && (
@@ -157,6 +187,7 @@ export default function Overview({ tenantId, refreshKey }) {
                 <div className="trend-foot faint">
                   {trend[trend.length - 1].high_or_critical} employee(s) currently High/Critical
                 </div>
+                <p className="as-of">Trend as of today</p>
               </div>
             </div>
           )}
@@ -167,7 +198,10 @@ export default function Overview({ tenantId, refreshKey }) {
             <h2>Department heatmap</h2>
             <span className="eyebrow">mean HRS</span>
           </div>
-          <div className="panel-body"><Heatmap depts={depts} /></div>
+          <div className="panel-body">
+            <Heatmap depts={depts} />
+            <ScoresAsOf at={summary.scores_as_of} />
+          </div>
         </div>
       </div>
 
