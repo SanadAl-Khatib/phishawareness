@@ -1,6 +1,6 @@
 // Phase 8, S1: the console's account block and its navigation have names. Tests find what is the person's own
 // (email, role, Account, Sign out) inside the group "Your account" and the views' tabs inside the navigation
-// "Sections" - wherever the layout puts them (the sidebar, since S7).
+// "Pages" (N1120: the portal's name - it was "Sections") - wherever the layout puts them (the sidebar, since S7).
 import React from "react";
 import { render, screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";
@@ -10,12 +10,12 @@ import { accountBlock, fakeServer, sections, signIn } from "./test/server.js";
 const dashboard = (tid) => Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET /api/v1/tenants/${tid}/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));
 
-test("one navigation named Sections holds the tabs; one group named Your account holds the person's own", async () => {
+test("one navigation named Pages holds the tabs; one group named Your account holds the person's own", async () => {
   signIn({ role: "org_admin", tenant_id: "t1", email: "ana@example.test" });
   fakeServer(dashboard("t1"));
   render(<App />);
   await screen.findByRole("banner");
-  expect(screen.getAllByRole("navigation")).toHaveLength(1);
+  expect(screen.getAllByRole("navigation").map((nav) => nav.getAttribute("aria-label"))).toEqual(["Pages"]);
   expect(within(sections()).getAllByRole("button").map((b) => b.textContent))
     .toEqual(["Overview", "People", "Trends", "Manage", "To review"]);
   expect(screen.getAllByRole("group", { name: "Your account" })).toHaveLength(1);

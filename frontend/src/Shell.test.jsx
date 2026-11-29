@@ -1,4 +1,4 @@
-// Phase 8, S7: the console's shell - the sidebar is the banner (the product, the navigation "Sections", the group
+// Phase 8, S7: the console's shell - the sidebar is the banner (the product, the navigation "Pages", the group
 // "Your account"); `main` holds the rest from the top bar on (the view's name - its one h1 -, the actions, "Signed in
 // until" (N703)) - so axe finds all content in landmarks. A skip link first in the page moves the focus to the content without touching the address (N709); a
 // deliberate move to a view puts the focus on its name - never the first draw (N706); the page's title names the

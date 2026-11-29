@@ -639,7 +639,8 @@ function Console({ initialLink }) {
           <button type="button" className="rail-toggle" aria-label={foldWords} title={foldWords} onClick={toggleNav}>
             <Icon name="chevron" />
           </button>
-          <nav className="tabs" aria-label="Sections">
+          {/* named as the portal's navigation is (N1120) */}
+          <nav className="tabs" aria-label="Pages">
             {tid && (
               <>
                 {tabButton("overview", "Overview")}
