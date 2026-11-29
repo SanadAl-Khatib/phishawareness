@@ -52,7 +52,14 @@ endpoints actively reject credential-shaped fields.
   when the same person signs in again (newest wins, one session per person per
   app - enforced by a partial unique index; the old browser is told when, from
   which browser family and network), or when the account's password, role or
-  existence changes; a 401 says which (`{"detail", "code"}`). Cookie-
+  existence changes; a 401 says which (`{"detail", "code"}`). Each console
+  tab names the account it shows (`X-Console-As`: the address, percent-encoded
+  as UTF-8); a request whose session is another account's - a sign-out
+  included - is refused (409 `other_account`) before anything happens: no
+  idle time moves, nothing is written, counted, paused, changed or signed
+  out (Phase 8, N1005; checked after the same-browser check, before CSRF). A
+  request without the header is not refused; the portal's admin sessions and
+  an unfinished sign-in are not part of it. Cookie-
   authenticated state changes need the `X-CSRF-Token` value bound to that
   session (`HMAC(SECRET_KEY, "csrf:" + session id)`, `backend/app/api/csrf.py`).
   An audit row written by a person's request records its session id, IP

@@ -36,7 +36,7 @@ from app.api.routes_portal import router as portal_router
 from app.api.routes_review import router as review_router
 from app.api.routes_security import router as security_router
 from app.api.routes_setup import router as setup_router
-from app.api.security import SessionEnded, StepRefused, clear_pending_cookies
+from app.api.security import OtherAccount, SessionEnded, StepRefused, clear_pending_cookies
 from app.api.security_headers import SecurityHeadersMiddleware
 from app.config import settings
 from app.countries import refresh as country_data
@@ -185,6 +185,15 @@ async def _step_refused(request: Request, exc: StepRefused):
     if exc.forget:
         clear_pending_cookies(request, response)
     return response
+
+
+@app.exception_handler(OtherAccount)
+async def _other_account(request: Request, exc: OtherAccount):
+    """409: the tab names another account than the one whose session the
+    browser holds now (X-Console-As, Phase 8 N1005) - nothing was done."""
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=exc.status_code,
+                        content={"detail": exc.detail, "code": "other_account"})
 
 
 @app.get("/health")

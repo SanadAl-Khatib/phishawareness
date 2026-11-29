@@ -54,6 +54,7 @@ from app.api.security import (
     SessionEnded,
     StepRefused,
     bearer_token,
+    check_tab,
     clear_pending_cookies,
     clear_session_cookies,
     client_ip,
@@ -738,8 +739,10 @@ def logout(request: Request, response: Response,
            header_token: Optional[str] = Depends(bearer_token), db: Session = Depends(get_db)):
     """Ends this browser's session on the server (audit H1) and clears its
     cookies. By cookie it needs the session's CSRF value - another site
-    cannot sign anyone out. Without a usable session it only removes the
-    cookies it was presented with (idempotent)."""
+    cannot sign anyone out. A tab that names another account (X-Console-As)
+    is refused (409 `other_account`): it signs nobody out (N1005). Without
+    a usable session it only removes the cookies it was presented with
+    (idempotent)."""
     token, by_cookie = presented_token(request, header_token)
     try:
         session = sessions.find(db, token, m.SessionApp.console)
@@ -747,6 +750,7 @@ def logout(request: Request, response: Response,
         session = None
     if session is not None:
         require_same_browser(request, db, session)   # a copied token's sign-out is told (N6 (i))
+        check_tab(request, db, session)              # never another account's sign-out (N1005): a 409
         if by_cookie:
             verify_csrf(request, csrf_value(session.id))
         with _short_wait(db):            # busy: 503, the session and its cookies stay - try again
