@@ -572,7 +572,7 @@ html { scroll-padding-top: 88px; }
 .camp-item .row1 .t { font-weight: 600; font-size: 13.5px; flex: 1; }
 .risk-num { font-family: var(--mono); font-size: 13px; color: var(--text-dim); }
 
-.ladder { display: flex; gap: 3px; }
+.ladder { display: flex; gap: 3px; list-style: none; margin: 0; padding: 0; }
 .rung { flex: 1; height: 26px; border-radius: 4px; background: var(--ink-700);
   border: 1px solid var(--line-soft); display: grid; place-items: center;
   font-size: 9px; color: var(--text-faint); text-align: center; line-height: 1.05; padding: 2px; }

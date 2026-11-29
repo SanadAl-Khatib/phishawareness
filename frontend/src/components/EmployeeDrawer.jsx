@@ -72,26 +72,32 @@ export default function EmployeeDrawer({ tenantId, employeeId, name, onClose }) 
         )}
       </div>
 
-      {err && <div className="drawer-body center-msg">Couldn't load: {err}</div>}
-      {!emp && !err && <div className="drawer-body center-msg"><span className="spinner" />Loading...</div>}
+      {/* while the person is read: one status region, the same one from "Loading..." to a failure - the focus is
+          on Close, so a line found only by reading was never heard (RA12) */}
+      {!emp && (
+        <div className="drawer-body center-msg" role="status">
+          {err ? `Couldn't load: ${err}` : <><span className="spinner" />Loading...</>}
+        </div>
+      )}
       {emp && (
         <div className="drawer-body">
           {emp.summary && <div className="summary-line">{emp.summary}</div>}
 
+          {/* the section titles are headings under the person's name, as Trends' are (RA12) */}
           {trendErr && (
             <div className="trend-block">
-              <div className="section-label">HRS trend</div>
+              <h3 className="section-label">HRS trend</h3>
               <div className="faint">Couldn't load trend: {trendErr}</div>
             </div>
           )}
           {!trendErr && trend && trend.length >= 2 && (
             <div className="trend-block">
-              <div className="section-label">HRS trend - last {trend.length} weeks</div>
+              <h3 className="section-label">HRS trend - last {trend.length} weeks</h3>
               <TrendSparkline points={trend} field="hrs" label="Human Risk Score" />
             </div>
           )}
 
-          <div className="section-label">Compromise depth by campaign</div>
+          <h3 className="section-label">Compromise depth by campaign</h3>
           {emp.campaigns.map((c) => (
             <div className="camp-item" key={c.campaign_id}>
               <div className="row1">

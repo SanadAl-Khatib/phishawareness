@@ -73,17 +73,20 @@ export function DepthLadder({ vector, reasons = [], depth = 0 }) {
   // Reached rungs are derived from the reason trail directly. A protective
   // (pre-click) report has no stage keywords, so it lights nothing; an
   // after-click report still shows the stages the person actually reached.
+  // A list of the stages, each one "reached" or "not reached" in words for a screen reader - the eye has the fill
+  // and the bold (RA12). role="list": Safari's VoiceOver drops the list of an unstyled <ol>.
   return (
-    <div className="ladder">
+    <ol className="ladder" role="list" aria-label="Stages">
       {keys.map((k) => {
         const reached = text.includes(RUNGS[k].match);
         return (
-          <div key={k} className={`rung ${reached ? "reached " + sev : ""}`}>
+          <li key={k} className={`rung ${reached ? "reached " + sev : ""}`}>
             {RUNGS[k].short}
-          </div>
+            <span className="sr-only">{reached ? ", reached" : ", not reached"}</span>
+          </li>
         );
       })}
-    </div>
+    </ol>
   );
 }
 
