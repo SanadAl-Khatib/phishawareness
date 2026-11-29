@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from "react";
-import { getOrgTrend } from "../api.js";
+import { OUTSIDE_COUNTRY, getOrgTrend } from "../api.js";
 import { shortDay } from "../time.js";
 import { BandChip, bandOf } from "./shared.jsx";
 
@@ -39,16 +39,19 @@ function scaleOf(values) {
 export default function Trends({ tenantId, refreshKey, scope = null }) {
   const [weeks, setWeeks] = useState(RANGES[0]);
   const [points, setPoints] = useState(null);
-  const [err, setErr] = useState("");
+  // a failed read: {message, outside} - outside: refused as a network outside the trusted countries, which the
+  // shell's alert says (X6, N1019: said once - here only that the trend could not load)
+  const [err, setErr] = useState(null);
   const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     let live = true;
-    setErr("");
+    setErr(null);
     setPoints(null);
     getOrgTrend(tenantId, weeks)
       .then((r) => live && setPoints(r.points))
-      .catch((e) => live && setErr(e.message));     // a range left behind says nothing over the one chosen (N751)
+      // a range left behind says nothing over the one chosen (N751)
+      .catch((e) => live && setErr({ message: e.message, outside: e.code === OUTSIDE_COUNTRY }));
     return () => { live = false; };
   }, [tenantId, weeks, refreshKey]);
 
@@ -75,12 +78,14 @@ export default function Trends({ tenantId, refreshKey, scope = null }) {
         {/* what the body says - reading, a failure, not enough - in a status region on the page from the start, so
             a range press is answered in words (FR1, RA6); the drawing is outside it */}
         <div role="status">
-          {err ? <div className="center-msg">Couldn't load trend: {err}</div>
+          {err ? <div className="center-msg">{err.outside ? "Couldn't load trend." : `Couldn't load trend: ${err.message}`}</div>
             : !points ? <div className="center-msg"><span className="spinner" />Computing trend...</div>
             : points.length < 2 ? <div className="center-msg">Not enough history to plot a trend yet.</div>
             // nobody scored: the backend's mean of 0 is no reading (N750)
             : !latest.n ? <div className="center-msg">No one is scored here yet.</div>
-            : null}
+            // drawn: the range now on screen, in its button's words - "Computing trend..." is never the last thing
+            // said (X6, N1019); seen on the pressed button
+            : <span className="sr-only">Showing {weeks} weeks.</span>}
         </div>
         {!err && points && points.length >= 2 && latest.n
           ? <Drawn points={points} scope={scope} showAll={showAll} onShowAll={() => setShowAll((all) => !all)} />

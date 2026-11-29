@@ -206,7 +206,8 @@ describe("the Trends page", () => {
       ? { status: 500, body: { detail: "The twelve weeks failed." } } : { body: { points } }));
     await drawn();
     const status = screen.getByRole("status");
-    expect(status).toHaveTextContent("");
+    // changed on purpose (Phase 8, X6): drawn, it says the range on screen - it was left empty
+    expect(status).toHaveTextContent(/^Showing 8 weeks\.$/);
     await user.click(screen.getByRole("button", { name: "12 weeks" }));
     expect(await within(status).findByText("Couldn't load trend: The twelve weeks failed.")).toBeInTheDocument();
   });
