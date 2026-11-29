@@ -7,6 +7,7 @@ import { useLatest } from "./hooks.js";
 import { holdInert } from "./modality.js";
 import { takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
+import { useShell } from "./shell.js";
 import { localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
@@ -56,35 +57,6 @@ const allowed = (id, role) => !PAGES[id].roles || PAGES[id].roles.includes(role)
 // ... and the Overview's line for a department viewer, whose Overview is their department's - not "across the
 // organisation" (RA9)
 const DEPARTMENT_OVERVIEW = "Risk across the department at a glance";
-
-// The sidebar folds to a 76 px rail (Phase 8, S8; N708). The choice - not personal - is kept in this browser as
-// "1" (folded) or "0"; another stored value counts as none and is removed (E2b's rule). With no choice, a window
-// 1080 px wide or narrower starts folded and the rail follows the width.
-const NAV_KEY = "phish_nav_collapsed";
-const NARROW = "(max-width: 1080px)";
-const PHONE = "(max-width: 760px)";        // the sidebar becomes a drawer behind "Menu" (S9)
-const TAB_STOPS = 'button:not([disabled]), a[href], select:not([disabled]), input:not([disabled]), [tabindex="0"]';
-function navChoice() {
-  try {
-    const value = localStorage.getItem(NAV_KEY);
-    if (value === "1" || value === "0") return value === "1";
-    if (value !== null) localStorage.removeItem(NAV_KEY);
-  } catch { /* storage unavailable: nothing chosen */ }
-  return null;
-}
-function mediaQuery(query) {
-  try { return window.matchMedia(query); } catch { return null; }
-}
-// A stop the drawer's Tab round may use: really drawn - neither it nor anything holding it, up to `within`, is
-// display: none or visibility: hidden (S9b: the phone rule hides the fold button, which must not be the round's
-// first stop - the focus would stay where it was, or leave the drawer).
-function drawn(el, within) {
-  for (let node = el; node && node !== within; node = node.parentElement) {
-    const style = window.getComputedStyle(node);
-    if (style.display === "none" || style.visibility === "hidden") return false;
-  }
-  return true;
-}
 
 // The skip link: the focus goes to the page's content; the address is left as it is (N709) - a route there
 // would be read as one by the hash router to come.
@@ -180,68 +152,10 @@ function Console({ initialLink }) {
   // network they come from (Phase 7a, N19 - api.js paused()): {id, sentence}
   // of the question while the code is asked for, else null.
   const [confirming, setConfirming] = useState(null);
-  // the rail: folded by the person's choice, else by the window's width (S8)
-  const [navChosen, setNavChosen] = useState(navChoice);
-  const [narrow, setNarrow] = useState(() => !!mediaQuery(NARROW)?.matches);
-  useEffect(() => {
-    const query = mediaQuery(NARROW);
-    const follow = (e) => setNarrow(!!e.matches);
-    query?.addEventListener?.("change", follow);
-    return () => query?.removeEventListener?.("change", follow);
-  }, []);
-  // the phone drawer (S9): open only on a phone's width - a wider window closes it
-  const [navOpen, setNavOpen] = useState(false);
-  const [phone, setPhone] = useState(() => !!mediaQuery(PHONE)?.matches);
-  useEffect(() => {
-    const query = mediaQuery(PHONE);
-    const follow = (e) => {
-      setPhone(!!e.matches);
-      if (!e.matches) setNavOpen(false);
-    };
-    query?.addEventListener?.("change", follow);
-    return () => query?.removeEventListener?.("change", follow);
-  }, []);
-  const drawerOpen = navOpen && phone;
-  const sidebar = useRef(null);
-  const menuButton = useRef(null);
-  const drawerWasOpen = useRef(false);
-  const movedOn = useRef(false);      // closed by a move to a view: the focus goes to its name, not to Menu
-  useEffect(() => {
-    if (drawerOpen) {
-      drawerWasOpen.current = true;
-      // the current section - Account too, which is no tab (FR1, RA3's minor point)
-      (sidebar.current?.querySelector('[aria-current="page"]') || sidebar.current?.querySelector(".tab"))?.focus();
-    } else if (drawerWasOpen.current) {
-      drawerWasOpen.current = false;
-      if (!movedOn.current) menuButton.current?.focus();
-      movedOn.current = false;
-    }
-  }, [drawerOpen]);
-  // inside the open drawer: Escape closes it, Tab and Shift+Tab go round inside it
-  function drawerKeys(e) {
-    if (!drawerOpen) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      setNavOpen(false);
-      return;
-    }
-    if (e.key !== "Tab") return;
-    const stops = [...sidebar.current.querySelectorAll(TAB_STOPS)].filter((el) => drawn(el, sidebar.current));
-    const [first, last] = [stops[0], stops[stops.length - 1]];
-    if (e.shiftKey ? document.activeElement === first : document.activeElement === last) {
-      e.preventDefault();
-      (e.shiftKey ? last : first)?.focus();
-    }
-  }
-  const folded = navChosen ?? narrow;
-  // folded, the rail shows icons only: a mouse user hears each button's words as a tooltip, its own name (FB1, the
-  // browser look's question a); open - or a phone's drawer, which shows the words - no tooltip repeats them
-  const tips = folded && !phone;
-  const foldWords = folded ? "Expand sidebar" : "Collapse sidebar";
-  function toggleNav() {
-    setNavChosen(!folded);
-    try { localStorage.setItem(NAV_KEY, folded ? "0" : "1"); } catch { /* storage unavailable: this page only */ }
-  }
+  // the shell (shell.js - the code review's RC8): the rail that folds, the phone's drawer behind Menu, the widths
+  // they follow, the drawer's focus and keys
+  const { phone, drawerOpen, setNavOpen, sidebar, menuButton, movedOn, drawerKeys, folded, tips, foldWords,
+          toggleNav } = useShell();
   // A focus move waiting for the next render: the buttons of the note about
   // recovery codes remove themselves when used - the focus goes to what they
   // were about, not to the page body (review FX4).
@@ -437,7 +351,7 @@ function Console({ initialLink }) {
   // the phone drawer is closed whenever the console is not shown - a sign-out (its button is in the drawer), a 401, a
   // link's page: the next sign-in in this tab starts with the page live, its first words heard (FR1, RR1). Menu is
   // gone then, so no focus moves.
-  useEffect(() => { if (!consoleShown) setNavOpen(false); }, [consoleShown]);
+  useEffect(() => { if (!consoleShown) setNavOpen(false); }, [consoleShown, setNavOpen]);   // (a state setter: stable)
   // the page behind the open drawer, held as every dialog holds what is behind it (modality.js): one letting go never
   // frees what another still keeps. So the code question, open over the drawer when a wider window closes it, keeps
   // the page out of reach until it is answered (FR1, RR4) - and a person's drawer under the code question stays modal
