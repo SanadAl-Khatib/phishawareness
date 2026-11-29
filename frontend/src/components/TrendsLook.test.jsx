@@ -199,6 +199,18 @@ describe("the Trends page", () => {
     expect(await screen.findByRole("heading", { name: "Risk trend - Finance" })).toBeInTheDocument();
   });
 
+  // FR1 (RA6, WCAG 4.1.3): after a range press the body's words - reading, a failure, not enough - are said by a
+  // status region on the page from the start; a screen reader heard "pressed" and then nothing
+  test("a range read and its failure are said by a status region", async () => {
+    const { user } = trends((request) => (request.query.get("weeks") === "12"
+      ? { status: 500, body: { detail: "The twelve weeks failed." } } : { body: { points } }));
+    await drawn();
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("");
+    await user.click(screen.getByRole("button", { name: "12 weeks" }));
+    expect(await within(status).findByText("Couldn't load trend: The twelve weeks failed.")).toBeInTheDocument();
+  });
+
   test("its file names no colour of its own - every colour is a token", () => {
     const source = readFileSync(join(process.cwd(), "src", "components", "Trends.jsx"), "utf-8");   // run from frontend/
     expect(source).not.toMatch(/#[0-9a-fA-F]{3,6}\b/);

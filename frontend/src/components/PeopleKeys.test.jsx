@@ -94,6 +94,15 @@ describe("People by keyboard", () => {
   });
 });
 
+// FR1 (RA6): "No matching people." appears as typing filters the table - a status a screen reader is told
+test("no person matches: a status region says so", async () => {
+  const user = await people();
+  const status = screen.getByRole("status");
+  expect(status).toHaveTextContent("");
+  await user.type(screen.getByRole("textbox", { name: "Search by name or job title" }), "zzz");
+  expect(status).toHaveTextContent("No matching people.");
+});
+
 describe("the person's drawer is a real dialog", () => {
   test("named by its heading, the focus on its Close button, the page behind it inert, Tab kept inside", async () => {
     const user = await people();

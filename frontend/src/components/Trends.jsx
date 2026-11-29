@@ -72,12 +72,19 @@ export default function Trends({ tenantId, refreshKey, scope = null }) {
         </div>
       </div>
       <div className="panel-body trend-body">
-        {err ? <div className="center-msg">Couldn't load trend: {err}</div>
-          : !points ? <div className="center-msg"><span className="spinner" />Computing trend...</div>
-          : points.length < 2 ? <div className="center-msg">Not enough history to plot a trend yet.</div>
-          // nobody scored: the backend's mean of 0 is no reading (N750)
-          : !latest.n ? <div className="center-msg">No one is scored here yet.</div>
-          : <Drawn points={points} scope={scope} showAll={showAll} onShowAll={() => setShowAll((all) => !all)} />}
+        {/* what the body says - reading, a failure, not enough - in a status region on the page from the start, so
+            a range press is answered in words (FR1, RA6); the drawing is outside it */}
+        <div role="status">
+          {err ? <div className="center-msg">Couldn't load trend: {err}</div>
+            : !points ? <div className="center-msg"><span className="spinner" />Computing trend...</div>
+            : points.length < 2 ? <div className="center-msg">Not enough history to plot a trend yet.</div>
+            // nobody scored: the backend's mean of 0 is no reading (N750)
+            : !latest.n ? <div className="center-msg">No one is scored here yet.</div>
+            : null}
+        </div>
+        {!err && points && points.length >= 2 && latest.n
+          ? <Drawn points={points} scope={scope} showAll={showAll} onShowAll={() => setShowAll((all) => !all)} />
+          : null}
       </div>
     </div>
   );

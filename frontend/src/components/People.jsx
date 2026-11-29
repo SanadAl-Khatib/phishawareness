@@ -83,6 +83,8 @@ export default function People({ tenantId, onSelect, refreshKey }) {
 
   return (
     <div className="panel fade-in">
+      {/* "No matching people." as typing filters the table - said, not only seen (FR1, RA6) */}
+      <div className="sr-only" role="status">{shown.length ? "" : "No matching people."}</div>
       <div className="panel-head">
         <h2>People - sorted by {sortLabel} ({sortDir})</h2>
         <div className="filters">
