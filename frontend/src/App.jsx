@@ -8,6 +8,7 @@ import { holdInert } from "./modality.js";
 import { takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { readRoute, routeHash } from "./route.js";
+import { forgetViews } from "./peopleView.js";
 import { useShell } from "./shell.js";
 import { localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
@@ -316,6 +317,7 @@ function Console({ initialLink }) {
     setNotice("");
     const outcome = await logout(); // clears the httpOnly session cookie server-side
     setLeaving(false);
+    if (outcome !== "busy") forgetViews();   // People's saved views go with the sign-out, on this browser (F3)
     if (outcome === "busy") {               // the session is still on: back to it
       setSess(was);
       setNotice(SIGN_OUT_BUSY);

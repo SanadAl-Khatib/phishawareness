@@ -36,6 +36,16 @@ export function readRoute(hash) {
   return { view, org: knows(ID, found.get("org")) ? found.get("org") : null, settings };
 }
 
+// a view's settings read from anything else - a saved view (F3): only the fields the view knows, each a value it
+// knows, its type too
+export function settingsOf(view, from) {
+  const out = {};
+  for (const [key, rule] of Object.entries(SETTINGS[view] || {})) {
+    if (knows(rule, from?.[key])) out[key] = from[key];
+  }
+  return out;
+}
+
 // the address of a route: the organisation first, then the view's settings in a fixed order
 export function routeHash({ view, org = null, settings = {} }) {
   const known = VIEWS.includes(view) ? view : "overview";

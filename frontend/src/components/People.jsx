@@ -1,6 +1,8 @@
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { getEmployees } from "../api.js";
 import { useSettings } from "../hooks.js";
+import { toasts } from "../notify.js";
+import { canKeep, readView, writeView } from "../peopleView.js";
 import { BandChip } from "./shared.jsx";
 
 const COLS = [
@@ -41,8 +43,22 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
   const [query, setQuery] = useState("");
+  const search = useRef(null);
   // the filters and the sort: App's - its address keeps them (R1d) - or People's own, drawn alone
-  const [settings, setSettings] = useSettings(given, onSettings);
+  const [current, setSettings] = useSettings(given, onSettings);
+  // the saved view (F3): People opened with no setting in its address opens on it, and the address follows; an
+  // address that names any is shown as it is - a shared link is never mixed with an older saved view
+  const [saved] = useState(() => (Object.keys(current).length ? null : readView(tenantId)));
+  const [opening, setOpening] = useState(saved !== null);
+  useEffect(() => {
+    if (!saved) return;
+    setSettings(saved);
+    setOpening(false);
+  }, [saved, setSettings]);
+  const settings = opening ? saved : current;
+  // ... and what is shown is the view kept - for this organisation, on this browser (if it keeps anything)
+  const [keeps] = useState(canKeep);
+  useEffect(() => { writeView(tenantId, settings); }, [tenantId, settings]);
 
   useEffect(() => {
     let live = true;
@@ -95,6 +111,21 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
     return out;
   }, [rows, dept, band, seniority, query, sortKey, sortDir]);
 
+  // the filters and the search text go, the sort stays - a toast says so, and its Undo puts them back (F3, F5); the
+  // button goes with the filters: the focus to the search field
+  const clearFilters = () => {
+    const before = { settings, query };
+    setSettings(kept({ dept: "", band: "", role: "", sort: sortKey, dir: sortDir }));
+    setQuery("");
+    search.current?.focus();
+    toasts.filtersCleared(() => {
+      setSettings(before.settings);
+      setQuery(before.query);
+    });
+  };
+  const filtered = Boolean(dept || band || seniority || query.trim());
+  const saving = keeps && Object.keys(kept({ dept, band, role: seniority, sort: sortKey, dir: sortDir })).length > 0;
+
   const clickSort = (key) => {
     if (key === sortKey) change({ dir: sortDir === "asc" ? "desc" : "asc" });
     else change({ sort: key, dir: firstDir(key) });
@@ -117,6 +148,7 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
           <label className="sr-only" htmlFor={`${ids}-q`}>Search by name or job title</label>
           <input
             id={`${ids}-q`}
+            ref={search}
             className="input"
             placeholder="Search by name or job title"
             value={query}
@@ -143,6 +175,12 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
             <option value="">All bands</option>
             {["Low", "Moderate", "High", "Critical"].map((b) => <option key={b} value={b}>{b}</option>)}
           </select>
+          {saving && (
+            <span className="view-note">
+              Saved view<span className="sr-only"> - kept for this organisation on this browser</span>
+            </span>
+          )}
+          {filtered && <button type="button" className="link-btn" onClick={clearFilters}>Clear filters</button>}
         </div>
       </div>
       <div className="panel-body scroll-x" style={{ padding: 0 }}>

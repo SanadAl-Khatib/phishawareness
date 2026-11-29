@@ -633,7 +633,8 @@ describe("People's filters and sort are in the address", () => {
     expect(screen.getAllByRole("button", { name: /^(Ana Lima|Di Eze)$/ })).toHaveLength(2);
   });
 
-  test("Back to People brings its filters back; its section opens it fresh, as before", async () => {
+  // changed on purpose (F3): People's section opens it on its saved view - no longer on its first look
+  test("Back to People brings its filters back; its section opens it on its saved view", async () => {
     const { user } = await console_("#/people", ANA, PEOPLE);
     await drawn();
     await user.selectOptions(select("Band"), "High");
@@ -645,11 +646,12 @@ describe("People's filters and sort are in the address", () => {
     expect(select("Band")).toHaveValue("High");
     expect(names()).toEqual(["Ana Lima"]);
     expect(window.location.hash).toBe("#/people?band=High");
+    await user.selectOptions(select("Band"), "Low");
     await user.click(tab("Trends"));
     await user.click(tab("People"));
     await drawn();
-    expect(window.location.hash).toBe("#/people");
-    expect(select("Band")).toHaveValue("");
+    expect(window.location.hash).toBe("#/people?band=Low");
+    expect(select("Band")).toHaveValue("Low");
   });
 
   test("an address typed on People with other settings is followed - the focus left where it is", async () => {
