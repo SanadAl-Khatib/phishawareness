@@ -79,7 +79,7 @@ export default function ManageRoster({ tenantId }) {
             {showForm ? "Cancel" : "+ Add employee"}
           </button>
           <button className="btn btn-xs" onClick={() => { setShowImport((v) => !v); setShowForm(false); }}>
-            {showImport ? "Cancel" : "⬆ Import CSV"}
+            {showImport ? "Cancel" : <><span aria-hidden="true">⬆ </span>Import CSV</>}
           </button>
         </div>
       </div>

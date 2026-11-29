@@ -17,7 +17,7 @@ function SecretRow({ label, set, revealed, canRotate, busy, disabled, onRotate }
       <div>
         <div className="int-label">{label}</div>
         <div className={`int-status ${set ? "ok" : "off"}`}>
-          {set ? "● configured" : "○ not set"}
+          <span aria-hidden="true">{set ? "● " : "○ "}</span>{set ? "configured" : "not set"}
         </div>
         {revealed && (
           <div className="int-reveal">

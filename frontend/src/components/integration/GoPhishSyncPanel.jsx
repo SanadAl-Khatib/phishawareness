@@ -108,10 +108,11 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
         {msg && <div className="banner">{msg}</div>}
         {st && (
           <div className={`int-status ${st.reachable ? "ok" : "off"}`} style={{ marginBottom: 12 }}>
+            <span aria-hidden="true">{st.reachable ? "● " : "○ "}</span>
             {st.reachable
-              ? `● connected to ${st.base_url} - ${st.campaign_count} campaign(s)`
-              : st.configured ? `○ configured but not reachable${st.error ? ": " + st.error : ""}`
-              : `○ not configured${st.error ? ": " + st.error : ""}`}
+              ? `connected to ${st.base_url} - ${st.campaign_count} campaign(s)`
+              : st.configured ? `configured but not reachable${st.error ? ": " + st.error : ""}`
+              : `not configured${st.error ? ": " + st.error : ""}`}
             {st.source === "server" ? " (server-wide connection)" : ""}
             {" - TLS "}{st.verify_tls ? "verified" : "not verified"}
             {st.verify_tls_override === null || st.verify_tls_override === undefined
@@ -159,7 +160,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
                       <td>{c.linked ? <span className="chip">linked</span>
                         : <span className="faint" id={`${ids}-why-${c.id}`}>not linked - sync first</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
-                        {gpBase && <a className="btn-ghost btn-sm" href={`${gpBase}/campaigns/${c.id}`} target="_blank" rel="noreferrer">Open ↗</a>}
+                        {gpBase && <a className="btn-ghost btn-sm" href={`${gpBase}/campaigns/${c.id}`} target="_blank" rel="noreferrer">Open<span aria-hidden="true"> ↗</span></a>}
                         {/* only campaigns linked to this organisation can be completed or deleted from here */}
                         {/* why they are disabled, in the row's own words - a tooltip alone is never heard (O1) */}
                         {isAdmin && <button className="btn-ghost btn-sm" disabled={!!busy || !c.linked}

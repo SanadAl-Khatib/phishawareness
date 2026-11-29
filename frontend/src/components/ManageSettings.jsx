@@ -95,7 +95,8 @@ export default function ManageSettings({ tenantId, role }) {
             <span className="faint">Currently scoring with</span>{" "}
             <span className="pill">{cfg.aggregation}{cfg.aggregation === "blend" ? ` - alpha=${cfg.blend_alpha}` : ""}</span>{" "}
             <span className={`int-status ${cfg.aggregation_source === "tenant" ? "ok" : "off"}`}>
-              {cfg.aggregation_source === "tenant" ? "● org override" : "○ server default"}
+              <span aria-hidden="true">{cfg.aggregation_source === "tenant" ? "● " : "○ "}</span>
+              {cfg.aggregation_source === "tenant" ? "org override" : "server default"}
             </span>
           </div>
 

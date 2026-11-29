@@ -61,7 +61,7 @@ export default function DirectoryPanel({ tenantId, role }) {
         await setEntraConfig(tenantId, body);
         setSecret(""); setClientId("");
         const s = await getEntraStatus(tenantId); setSt(s);
-        setMsg(s.ok ? "Connected to Microsoft Graph ✓" : (s.error || "Saved, but not reachable yet."));
+        setMsg(s.ok ? "Connected to Microsoft Graph." : (s.error || "Saved, but not reachable yet."));
       } else {
         const body = {};
         if (uri) body.uri = uri;
@@ -72,7 +72,7 @@ export default function DirectoryPanel({ tenantId, role }) {
         await setLdapConfig(tenantId, body);
         setBindPw("");
         const s = await getLdapStatus(tenantId); setSt(s);
-        setMsg(s.ok ? "Bound to Active Directory ✓" : (s.error || "Saved, but not reachable yet."));
+        setMsg(s.ok ? "Bound to Active Directory." : (s.error || "Saved, but not reachable yet."));
       }
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
@@ -100,7 +100,7 @@ export default function DirectoryPanel({ tenantId, role }) {
         <h2>Directory sync</h2>
         <div className="section-actions">
           <button className="btn btn-xs" onClick={doPreview} disabled={!!busy}>{busy === "prev" ? "..." : "Preview"}</button>
-          {isAdmin && <button className="btn btn-xs" onClick={doSync} disabled={!!busy}>{busy === "sync" ? "..." : "↓ Import users"}</button>}
+          {isAdmin && <button className="btn btn-xs" onClick={doSync} disabled={!!busy}>{busy === "sync" ? "..." : <><span aria-hidden="true">↓ </span>Import users</>}</button>}
         </div>
       </div>
       <div className="panel-body">
@@ -117,9 +117,10 @@ export default function DirectoryPanel({ tenantId, role }) {
         {msg && <div className="banner">{msg}</div>}
         {st && (
           <div className={`int-status ${st.ok ? "ok" : "off"}`} style={{ marginBottom: 12 }}>
-            {st.ok ? (source === "ldap" ? "● bound - directory reachable" : "● connected - directory reachable")
-              : st.configured ? `○ configured but not reachable${st.error ? ": " + st.error : ""}`
-              : `○ not configured${st.error ? ": " + st.error : ""}`}
+            <span aria-hidden="true">{st.ok ? "● " : "○ "}</span>
+            {st.ok ? (source === "ldap" ? "bound - directory reachable" : "connected - directory reachable")
+              : st.configured ? `configured but not reachable${st.error ? ": " + st.error : ""}`
+              : `not configured${st.error ? ": " + st.error : ""}`}
             {st.source === "server" ? " (server-wide connection)" : ""}
           </div>
         )}
