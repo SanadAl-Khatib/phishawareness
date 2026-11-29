@@ -48,9 +48,10 @@
         </div>
       </div>
       </div>
+      <!-- the shade beside the open drawer: a click there closes it. In the header with the drawer: on a phone the
+           header sticks, and a sticky box is a stacking context of its own - the drawer above the shade (RP12) -->
+      <div class="scrim" id="scrim" hidden></div>
     </header>
-    <!-- the shade beside the open drawer: a click there closes it -->
-    <div class="scrim" id="scrim" hidden></div>
     <main id="main" tabindex="-1">
       <!-- persistent live regions: only their text changes, so it is announced -->
       <div class="wrap notices">

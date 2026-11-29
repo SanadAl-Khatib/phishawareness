@@ -152,11 +152,16 @@ main:focus{outline:none}
 .until-bar:empty{display:none}
 .drawer-close{display:none}
 @media(max-width:760px){
-  /* one column: the header (the phone bar - the drawer is fixed, out of the flow) as tall as its bar, the main part
-     the rest of the screen's height - rows that say nothing are both stretched by the shell's min-height (B2-2) */
-  .shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
-  .phone-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;position:sticky;top:0;z-index:30;
-    padding:6px 12px;background:var(--bg2);border-bottom:1px solid var(--line)}
+  /* one column of blocks: the header (the phone bar - the drawer is fixed, out of the flow) as tall as its bar, the
+     main part below it - never a grid's rows, which the shell's min-height stretched (B2-2) and inside whose own
+     row a sticky header could not move. The header sticks: the bar with Menu and the sign-in's end stays at the
+     top while the page scrolls (RP12, N1001); above a toast, as the drawer and its shade were before */
+  .shell{display:block}
+  header.frame{position:sticky;top:0;z-index:55}
+  /* a control scrolled into view is never left under the bar (WCAG 2.4.11): the bar at its tallest is 78 px */
+  html{scroll-padding-top:88px}
+  .phone-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 12px;background:var(--bg2);
+    border-bottom:1px solid var(--line)}
   /* the sign-in's end on a line of its own under the bar's row (N1001) */
   .until-bar{flex-basis:100%;margin:0;font-size:12px;line-height:1.4;color:var(--muted)}
   .phone-bar .name{min-width:0;font-family:var(--display);font-size:14px;font-weight:600;overflow-wrap:anywhere}
