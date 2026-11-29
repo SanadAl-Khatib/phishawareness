@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { focusBack } from "../hooks.js";
+import { holdInert } from "../modality.js";
 
 // A modal dialog of the console (Phase 6b; WAI-ARIA dialog pattern), as "Still
 // there?" is one. `title` names it; `describedBy`: the id of the text in it
@@ -33,9 +34,10 @@ function stopOf(el, all) {
 
 // The console's open dialogs, lowest first (review A2, FX21): only the top
 // one is live. One may close while another is above it (the code to go on
-// opened over "Mark reviewed", whose answer came first): it then neither
-// gives the page back nor moves the focus - the one above does, when it
-// closes, and the focus goes where the lower one came from.
+// opened over "Mark reviewed", whose answer came first): it then does not move
+// the focus - the one above does, when it closes, and the focus goes where the
+// lower one came from. What each holds inert is counted (modality.js, X1): the
+// page comes back only when nothing modal holds it any more.
 const shown = [];
 
 export default function Dialog({ title, labelledBy, describedBy, onCancel, side = false, children }) {
@@ -51,22 +53,21 @@ export default function Dialog({ title, labelledBy, describedBy, onCancel, side 
   const titleId = useId();
 
   useEffect(() => {
-    const me = { before, behind: [...host.children].filter((el) => el !== scrim.current && !el.hasAttribute("inert")) };
-    me.behind.forEach((el) => el.setAttribute("inert", ""));
+    const me = { before };
+    // everything of the shell but this dialog - held, never taken: another holder may count on it too (X1)
+    const letGo = holdInert([...host.children].filter((el) => el !== scrim.current));
     shown.push(me);
     box.current.querySelector(STOPS)?.focus();
     return () => {
+      letGo();
       const at = shown.indexOf(me);
       shown.splice(at, 1);
       if (at < shown.length) {
-        // not on top (FX21): the dialog above keeps the page inert and the focus;
-        // it takes over what this one would give back, and where it came from
-        const above = shown[at];
-        above.behind.push(...me.behind);
-        above.before = me.before;
+        // not on top (FX21): the dialog above keeps the focus - and where it goes back to is where this one
+        // came from
+        shown[at].before = me.before;
         return;
       }
-      me.behind.forEach((el) => el.removeAttribute("inert"));
       focusBack(me.before);                 // gone from the page meanwhile: to the view (FX22)
     };
   }, [host, before]);

@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   downloadEmployeesCsv, forgetThisAccount, getSession, keepSessionDetails, listOrganisations, logout,
   pendingQuestion, recompute, setSession,
 } from "./api.js";
 import { useLatest } from "./hooks.js";
+import { holdInert } from "./modality.js";
 import { takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { localTime } from "./time.js";
@@ -422,6 +423,16 @@ function Console({ initialLink }) {
   // link's page: the next sign-in in this tab starts with the page live, its first words heard (FR1, RR1). Menu is
   // gone then, so no focus moves.
   useEffect(() => { if (!consoleShown) setNavOpen(false); }, [consoleShown]);
+  // the page behind the open drawer, held as every dialog holds what is behind it (modality.js): one letting go never
+  // frees what another still keeps. So the code question, open over the drawer when a wider window closes it, keeps
+  // the page out of reach until it is answered (FR1, RR4) - and a person's drawer under the code question stays modal
+  // once that is answered (X1, N1016)
+  const skipLink = useRef(null);
+  const workspace = useRef(null);
+  useLayoutEffect(() => {
+    if (!drawerOpen) return undefined;
+    return holdInert([skipLink.current, workspace.current]);
+  }, [drawerOpen]);
   // the same account's fresher details (a new or removed department): shown and kept
   function newDetails(fresh) {
     setSess(fresh);
@@ -555,9 +566,6 @@ function Console({ initialLink }) {
     else go();
   }
   const stillThere = watch.warning && confirming === null;
-  // the page behind the open drawer - and behind the code question while it is up: it can open over the drawer, and
-  // a wider window then closes the drawer - the page stays out of reach until the question is answered (FR1, RR4)
-  const behindDrawer = drawerOpen || confirming !== null;
   const [pageName, pageLine] = PAGES[view] || PAGES.overview;
   const context = org?.name || session.department_scope || "";
   // a deliberate move to another view: the focus goes to its title, which says where the person now is (N706)
@@ -601,7 +609,7 @@ function Console({ initialLink }) {
           is asked for: its "Stay" would wait for that code too, behind it. */}
       <div className={`shell${folded ? " nav-folded" : ""}`} inert={stillThere ? "" : undefined}>
         {/* first in the page: it moves the focus to the content and leaves the address alone (N709) */}
-        <a className="skip-link" href="#main-content" onClick={skipToContent} inert={behindDrawer ? "" : undefined}>
+        <a className="skip-link" href="#main-content" onClick={skipToContent} ref={skipLink}>
           Skip to content</a>
         {/* the banner: the product, the navigation and the person's own things (axe: all content in landmarks) */}
         <header className={`sidebar${drawerOpen ? " open" : ""}`} id="app-nav" ref={sidebar} onKeyDown={drawerKeys}>
@@ -665,7 +673,7 @@ function Console({ initialLink }) {
         {/* the content, from the view's name on: the skip link and a returning focus land here */}
         {/* a click outside the open drawer closes it; Escape does the same from the keyboard */}
         {drawerOpen && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
-        <main className="workspace" id="main-content" tabIndex={-1} inert={behindDrawer ? "" : undefined}>
+        <main className="workspace" id="main-content" tabIndex={-1} ref={workspace}>
         <div className="topbar">
           <button type="button" className="menu-btn" aria-label="Menu" aria-expanded={drawerOpen}
                   aria-controls="app-nav" ref={menuButton} onClick={() => setNavOpen(true)}>
