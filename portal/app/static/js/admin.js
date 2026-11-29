@@ -186,13 +186,13 @@ const Adm = (() => {
       </div>`;
     App.focusHeading(); App.say(e.message,'alert');
   }
-  // "Try again" on an employee's page: drawn again, the focus on its h1
-  async function retryEmployee(id){ const still=mine(); if(await employeeDetail(id) && still()) App.focusHeading(); }
+  // "View" and "Try again" open an employee's page: drawn, the focus on its h1 (RP3)
+  async function openEmployee(id){ const still=mine(); if(await employeeDetail(id) && still()) App.focusHeading(); }
 
+  // Busy while it runs by the click's own aria-disabled (start.js) - never `disabled`, which takes the focus from the
+  // button pressed (RP3).
   async function sync(){
-    const btn=document.querySelector('[data-act="Adm.sync"]');
     const here=onPage();
-    if(btn) btn.disabled=true;
     App.toast('Syncing with PhishAwareness...');
     try{ const r=await api('/api/portal/admin/sync',{method:'POST'});
       // who could not be synced, so "Synced 3" never hides a wrong organisation
@@ -201,9 +201,9 @@ const Adm = (() => {
         .filter(Boolean).join('; ');
       App.toast(`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.'),
                 also?8000:2600);
-      if(here()) overview();             // the overview again - where it was pressed only (FX132)
+      // the overview again - where it was pressed only (FX132) - and the focus on its h1, the button gone (RP3)
+      if(here()){ await overview(); if(here() && App.focusLost()) App.focusHeading(); }
     }catch(e){ App.failNamed(e, here, NOT_SYNCED); }      // its page left: named (F1 point 10b)
-    finally{ if(btn) btn.disabled=false; }
   }
 
 
@@ -224,7 +224,7 @@ const Adm = (() => {
           <td>${u.outstanding}</td>
           <td>${u.needs_inperson?'<span class="badge Critical">yes</span>':'<span class="muted">-</span>'}</td>
           <td>${u.two_step?'Set up':'Not set up'}</td>
-          <td><button class="ghost" data-n="${NONCE}" data-act="Adm.employeeDetail" data-args='["${u.id}"]'>View</button></td>
+          <td><button class="ghost" data-n="${NONCE}" data-act="Adm.openEmployee" data-args='["${u.id}"]'>View</button></td>
         </tr>`).join('')}
         </tbody></table></div>` : `<p class="muted">No employees have signed up yet.</p>`}
     </div>`;
@@ -244,14 +244,15 @@ const Adm = (() => {
       // read again after a change on it (Assign, a reset): the page stays as it was drawn, with what the change
       // said - only a page that never came is replaced by its failure (RP4)
       if(again){ App.fail(e); return false; }
-      unread("The employee's page", e, 'Adm.retryEmployee', `["${App.esc(id)}"]`);
+      unread("The employee's page", e, 'Adm.openEmployee', `["${App.esc(id)}"]`);
       return false;
     }
     if(!here()) return null;
     shownEmp=u;
+    App.title('Employee');               // its own title - not the person's name, which the browser's history keeps
     const body=$id('admbody');
     body.innerHTML = `
-      <p><a data-n="${NONCE}" data-act="Adm.employees"><- All employees</a></p>
+      <p><a data-n="${NONCE}" data-act="Adm.tab" data-args='["employees"]'><- All employees</a></p>
       <div class="card">
         <div class="row between"><h1>${App.esc(u.full_name)}</h1><span class="badge status ${App.statusClass(u.status)}">${App.esc(u.status)}</span></div>
         <p class="muted">${App.esc(u.email)} - ${App.esc(u.job_title)} - ${App.esc(u.department)}</p>
@@ -1022,11 +1023,19 @@ const Adm = (() => {
   // false: its failure card took the focus to its own heading - or another page was chosen meanwhile (FX132)
   async function retryActivity(){ const still=mine(); if(await home('activity') && still()) App.focusHeading(); }
 
-  // An action's page is read and drawn again only where it was pressed (FX132): its toast says what was done.
+  // An action's page is read and drawn again only where it was pressed (FX132): its toast says what was done. The
+  // button pressed goes with the page drawn again - the focus goes to the page's h1 (RP3; a read that failed puts it
+  // on its own card).
+  async function done(here, words, draw){
+    App.toast(words);
+    if(!here()) return;
+    await draw();
+    if(here() && App.focusLost()) App.focusHeading();
+  }
   async function assign(id){
     const key=$id('asgMod').value, here=onPage();
     try{ await api('/api/portal/admin/employees/'+id+'/assign',{method:'POST',body:{module_key:key,reason:'manual'}});
-      App.toast('Module assigned.'); if(here()) employeeDetail(id, true);
+      await done(here, 'Module assigned.', ()=>employeeDetail(id, true));
     }catch(e){ App.failNamed(e, here, NOT_ASSIGNED); }
   }
 
@@ -1093,7 +1102,7 @@ const Adm = (() => {
     if(!fieldsRight([['pcTitle', body.title ? '' : 'Title required.']])) return;
     const here=onPage();
     try{ const r=await api('/api/portal/admin/policies',{method:'POST',body});
-      App.toast(`Published. Remediation assigned to ${r.assigned_remediation_to||0}.`); if(here()) policies();
+      await done(here, `Published. Remediation assigned to ${r.assigned_remediation_to||0}.`, policies);
     }catch(e){ App.failNamed(e, here, NOT_PUBLISHED); }
   }
 
@@ -1108,13 +1117,13 @@ const Adm = (() => {
     if($id('puMod').value) fd.append('remediation_module_key',$id('puMod').value);
     const here=onPage();
     try{ const r=await api('/api/portal/admin/policies/upload',{method:'POST',form:fd});
-      App.toast(`Uploaded. Remediation assigned to ${r.assigned_remediation_to||0}.`); if(here()) policies();
+      await done(here, `Uploaded. Remediation assigned to ${r.assigned_remediation_to||0}.`, policies);
     }catch(e){ App.failNamed(e, here, NOT_PUBLISHED); }
   }
 
   async function deactivatePolicy(id){
     const here=onPage();
-    try{ await api('/api/portal/admin/policies/'+id,{method:'DELETE'}); App.toast('Policy retired.'); if(here()) policies(); }
+    try{ await api('/api/portal/admin/policies/'+id,{method:'DELETE'}); await done(here, 'Policy retired.', policies); }
     catch(e){ App.failNamed(e, here, NOT_RETIRED); }
   }
 
@@ -1168,13 +1177,13 @@ const Adm = (() => {
     if(!fieldsRight([['mKey', body.key ? '' : 'Key required.'], ['mTitle', body.title ? '' : 'Title required.'],
                      ['mQ', listed ? '' : 'Questions must be a valid JSON array.']])) return;
     const here=onPage();
-    try{ await api('/api/portal/admin/modules',{method:'POST',body}); App.toast('Module created.'); if(here()) modules(); }
+    try{ await api('/api/portal/admin/modules',{method:'POST',body}); await done(here, 'Module created.', modules); }
     catch(e){ App.failNamed(e, here, NOT_CREATED); }
   }
 
   async function deactivateModule(id){
     const here=onPage();
-    try{ await api('/api/portal/admin/modules/'+id,{method:'DELETE'}); App.toast('Module retired.'); if(here()) modules(); }
+    try{ await api('/api/portal/admin/modules/'+id,{method:'DELETE'}); await done(here, 'Module retired.', modules); }
     catch(e){ App.failNamed(e, here, NOT_RETIRED); }
   }
 
@@ -1216,7 +1225,7 @@ const Adm = (() => {
       auth_header_name:$id('tHName').value.trim(), system_label:$id('tLabel').value.trim()||'Jira' };
     const v=$id('tHVal').value; if(v) body.auth_header_value=v;
     const here=onPage();
-    try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); App.toast('Ticketing saved.'); if(here()) ticketing(); }
+    try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); await done(here, 'Ticketing saved.', ticketing); }
     catch(e){ App.failNamed(e, here, NOT_SAVED); }
   }
   async function testTicket(){
@@ -1224,7 +1233,7 @@ const Adm = (() => {
     try{ const r=await api('/api/portal/admin/ticket-config/test',{method:'POST'});
       App.say(r.ok ? 'Test ticket sent.' : 'Test failed: '+(r.reason||r.response||r.status_code||'error'),
               r.ok ? 'status' : 'alert');                 // it stays - not a passing toast (RP4)
-      if(here()) ticketing();
+      if(here()){ await ticketing(); if(here() && App.focusLost()) App.focusHeading(); }      // the button went (RP3)
     }catch(e){ App.failNamed(e, here, TICKET_NOT_SENT); }
   }
 
@@ -1393,8 +1402,8 @@ const Adm = (() => {
     const field=$id('sCode'), code=field.value.trim(), from=document.activeElement; if(code) body.code=code;
     field.value=''; $id('sCode-error').textContent=''; field.removeAttribute('aria-invalid');
     const here=onPage();
-    try{ await api('/api/portal/admin/settings',{method:'PUT', body, oneTimeCode:!!code}); App.toast('Settings saved.');
-      if(here()) settings(); }
+    try{ await api('/api/portal/admin/settings',{method:'PUT', body, oneTimeCode:!!code});
+      await done(here, 'Settings saved.', settings); }
     catch(e){
       if(e.handled) return;
       // a refused code is said as on every code form (re-review RR2, FX13): a
@@ -1423,7 +1432,7 @@ const Adm = (() => {
     }catch(e){ App.failNamed(e, here, NOT_TESTED); }
   }
 
-  return { authScreen, doLogin, home, tab, overview, retry, sync, employees, employeeDetail, retryEmployee,
+  return { authScreen, doLogin, home, tab, overview, retry, sync, employees, employeeDetail, openEmployee,
            askReset, closeReset, doReset, activity, retryActivity, forget, mine,
            showReview, askReview, closeReview, doReview,
            askAllow, closeAllow, doAllow, askRemove, closeRemove, doRemove,

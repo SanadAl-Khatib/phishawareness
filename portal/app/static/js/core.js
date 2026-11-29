@@ -563,6 +563,12 @@ const App = (() => {
     const h=view().querySelector('h1');
     if(h){ h.setAttribute('tabindex','-1'); h.focus(); }
   }
+  // The focus is nowhere a person can be (RP3): on the page body - the button pressed went with the page drawn
+  // again - or inside a part gone inert (the phone's drawer closed over it).
+  function focusLost(){
+    const at=document.activeElement;
+    return at===document.body || !!(at && at.closest('[inert]'));
+  }
 
   // Times and dates in the page's language (lang=en; British, as its words),
   // never the browser's locale - read aloud in the wrong language (review C4)
@@ -1230,7 +1236,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, view, setChrome, bindShell, bindDrawer, focusPage, rail, icon, authHead, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, view, setChrome, bindShell, bindDrawer, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,

@@ -649,7 +649,7 @@ const Emp = (() => {
   // goes to the new page's h1 (N706).
   async function tab(name){
     const why=held();
-    if(why){ App.say(why,'alert'); return; }
+    if(why){ App.say(why,'alert'); if(App.focusLost()) App.focusHeading(); return; }    // a phone's drawer closed (RP3)
     const still=mine(), here=choose(name);
     if(name==='history') await showHistory(); else if(cacheOld()) await dashboard(name); else render(name);
     // signed out meanwhile: the focus is the next page's (RF3); another page chosen meanwhile: that one's (R2-F6)
@@ -1285,7 +1285,7 @@ const Emp = (() => {
     const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" allowfullscreen></iframe></div>` : '';
     const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener">↗ Open the official resource (opens in a new tab)</a></p>` : '';
     App.view().innerHTML = `
-      <p><a data-n="${NONCE}" data-act="Emp.dashboard" data-args='["training"]'><- Back to my training</a></p>
+      <p><a data-n="${NONCE}" data-act="Emp.back"><- Back to my training</a></p>
       <div class="card">
         <h1>${App.esc(m.title)} <span class="pill">${App.esc(m.kind)}${m.level>1?' - L'+m.level:''}</span></h1>
         ${embed}
@@ -1305,6 +1305,7 @@ const Emp = (() => {
         <div id="examresult"></div>
       </div>`;
     lessonTitle=m.title;
+    App.title(m.title); App.focusHeading();     // a new view: its name, and the focus on its h1 (RP3)
     runDwell(aid, d.module.min_seconds, d.watched_seconds, here);
   }
 
@@ -1406,7 +1407,7 @@ const Emp = (() => {
     // The result is said - a miss as an alert - and stays until the person moves on (RP1, WCAG 2.2.1): a pass and the
     // last attempt by a button, never by a timer; the check is not sent again, so the focus goes to that button.
     const said=`${r.passed?'Passed':'Not passed'} - ${score} ${next}`;
-    const move = r.passed ? ['Emp.dashboard', '["training"]', 'Back to my training']
+    const move = r.passed ? ['Emp.back', '[]', 'Back to my training']
       : r.restudy_required ? ['Emp.openModule', `["${aid}"]`, 'Study the lesson again'] : null;
     const rd=document.getElementById('examresult');
     rd.innerHTML = `<div class="banner ${r.passed?'ok':'bad'}" style="margin-top:14px">
@@ -1439,7 +1440,8 @@ const Emp = (() => {
     // its page left meanwhile: said (true wherever), nothing read or drawn there - the next page chosen reads the
     // dashboard again (F1 point 2b)
     try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); App.toast('Policy acknowledged.');
-      if(here()) dashboard('policies'); else changedLeft+=1; }
+      if(!here()){ changedLeft+=1; return; }
+      if(await dashboard('policies') && here() && App.focusLost()) App.focusHeading(); }      // the button went (RP3)
     catch(e){ App.failNamed(e, here, NOT_ACKNOWLEDGED); }
   }
 
@@ -1470,12 +1472,15 @@ const Emp = (() => {
   // "Try again" on the error card: the tab it was asked for, and the focus on
   // the dashboard's heading once it loads (final review #2)
   async function retry(tab='training'){ if(await dashboard(tab)) App.focusHeading(); }
+  // A lesson left ("Back to my training"): the dashboard read again - the lesson may have changed it - and the focus
+  // on its h1, the link pressed gone with the lesson (RP3)
+  const back=()=>retry('training');
 
   return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget, drop,
            signIn, unfinished, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
            downloadCodes, codesSaved, tab, tsReload, tsOpen, tsCancel, tsRenew, tsStart, tsConfirm, tsSaved,
            secReload, secEnd, secForget, askForget, closeForget, doForget, askWasntMe, closeWasntMe, doWasntMe,
-           dashboard, retry, render, openModule, submitExam, ackPolicy, showHistory };
+           dashboard, retry, back, render, openModule, submitExam, ackPolicy, showHistory };
 })();
 
 
