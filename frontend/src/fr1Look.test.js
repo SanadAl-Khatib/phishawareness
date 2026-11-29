@@ -37,3 +37,36 @@ describe("RC1: the folded rail's rules reach only the sidebar", () => {
     expect(declsOf(phone, ".sidebar .tab")).toMatch(/min-height:\s*44px/);
   });
 });
+
+// RC2 (the code-quality review): a rule inside an @media block loses to a LATER rule outside it with the same selector
+// and property - the same specificity, so the later wins. The 680 px `.main` padding and B1-8's `.panel-head`
+// `align-items` were such losers. No narrow-screen rule may lose so (the cascade's order, as RR10 pins Menu's).
+test("RC2: no @media rule loses to a later base rule of the same selector and property", () => {
+  const props = (decls) => [...decls.matchAll(/(?:^|;)\s*([a-z-]+)\s*:/g)].map((m) => m[1]);
+  const mediaSpans = [];
+  for (let at = css.indexOf("@media"); at !== -1; at = css.indexOf("@media", at + 1)) {
+    let depth = 0;
+    let i = css.indexOf("{", at);
+    for (; i < css.length; i += 1) {
+      if (css[i] === "{") depth += 1;
+      else if (css[i] === "}" && (depth -= 1) === 0) break;
+    }
+    mediaSpans.push([at, i]);
+  }
+  const inMedia = (pos) => mediaSpans.some(([a, b]) => pos > a && pos < b);
+  const rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].flatMap((m) => m[1].split(",").map((sel) => ({
+    sel: sel.trim(), props: props(m[2]), at: m.index, media: inMedia(m.index) })));
+  const losers = [];
+  for (const r of rules.filter((x) => x.media)) {
+    for (const base of rules.filter((x) => !x.media && x.sel === r.sel && x.at > r.at)) {
+      const both = r.props.filter((p) => base.props.includes(p));
+      if (both.length) losers.push(`${r.sel} { ${both.join(", ")} }`);
+    }
+  }
+  expect(losers).toEqual([]);
+});
+
+test("RC2: the two rules that lost are there - the 680 px gutter and the phone's panel head", () => {
+  expect(declsOf(media("(max-width: 680px)"), ".main")).toMatch(/padding:\s*16px/);
+  expect(declsOf(media("(max-width: 760px)"), ".panel-head")).toMatch(/align-items:\s*flex-start/);
+});

@@ -257,7 +257,6 @@ a { color: var(--brand); }
    (WCAG 1.4.10, review A4 / FX23). After the rule above: it must win. */
 @media (max-width: 680px) {
   .topbar { position: static; padding: 12px 16px; }
-  .main { padding: 16px; }
 }
 .brandmark { display: flex; align-items: center; gap: 11px; }
 /* the product mark (N702), in the accent colour; the product's name beside it */
@@ -360,14 +359,13 @@ a { color: var(--brand); }
   /* FB1 B1-3: the actions take their own row and may shrink below their content - so may the picker's row - or
      a super administrator's top bar is 17 px too wide at 320 px */
   .topbar .actions { flex: 1 1 100%; min-width: 0; }
-  /* FB1 B1-8: a panel's title keeps its row; its filters go under it (People's title was squeezed to three lines) */
-  .panel-head { flex-wrap: wrap; align-items: flex-start; }
-  .panel-head .filters { flex: 1 1 100%; }
   .org-pick { flex: 1 1 100%; min-width: 0; }
   .org-pick .select { flex: 1; min-width: 0; }
 }
 
 .main { padding: 24px 28px 56px; max-width: 1560px; width: 100%; margin: 0 auto; }
+/* a small window: a narrower gutter - after the base rule, or the base rule wins (FR1, RC2: it did) */
+@media (max-width: 680px) { .main { padding: 16px; } }
 
 /* WCAG 2.4.11 (FR1, RA1): a control the keyboard reaches is never under the sticky top bar - the page keeps a band as
    tall as the bar (one row; two up to 1180 px; and the organisation picker's row up to 760 px); none at 680 px or
@@ -393,6 +391,12 @@ html { scroll-padding-top: 88px; }
 .panel-head {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 13px 18px; border-bottom: 1px solid var(--line-soft);
+}
+/* FB1 B1-8, on a phone: a panel's title keeps its row and its filters go under it (People's title was squeezed to
+   three lines) - after the base rule, or the base rule's align-items wins (FR1, RC2: it did) */
+@media (max-width: 760px) {
+  .panel-head { flex-wrap: wrap; align-items: flex-start; }
+  .panel-head .filters { flex: 1 1 100%; }
 }
 .panel-head h2, .panel-head h3 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.005em; }
 .panel-head .eyebrow { font-size: 12px; color: var(--text-faint); font-weight: 500; }
