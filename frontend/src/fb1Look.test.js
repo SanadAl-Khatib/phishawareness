@@ -4,26 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, test } from "vitest";
-
-const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8").replace(/\/\*[\s\S]*?\*\//g, "");
-// the text of every `@media <query> { ... }` block, joined
-function media(query) {
-  const open = `@media ${query} {`;
-  const parts = [];
-  for (let at = css.indexOf(open); at !== -1; at = css.indexOf(open, at + 1)) {
-    let depth = 0;
-    let i = at + open.length - 1;
-    for (; i < css.length; i += 1) {
-      if (css[i] === "{") depth += 1;
-      else if (css[i] === "}" && (depth -= 1) === 0) break;
-    }
-    parts.push(css.slice(at + open.length, i));
-  }
-  return parts.join("\n");
-}
-// the declarations of `selector` in `text` (a rule of several selectors counts for each)
-const declsOf = (text, selector) => [...text.matchAll(/([^{}@]+)\{([^{}]*)\}/g)]
-  .filter(([, s]) => s.split(",").map((x) => x.trim()).includes(selector)).map(([, , d]) => d).join("\n");
+import { css, declsOf, media } from "./test/css.js";
 const PHONE = "(max-width: 760px)";
 
 describe("B1-3: a super administrator's top bar fits 320 px", () => {

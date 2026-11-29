@@ -1,13 +1,6 @@
 // Phase 8, S7: what the shell's stylesheet must keep - read from styles.css itself, as reflow.test.js does.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import process from "node:process";
 import { expect, test } from "vitest";
-
-const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8");   // run from frontend/
-// every rule whose selector list names `selector`
-const rulesFor = (selector) => [...css.matchAll(/(^|\n)([^{}\n/][^{}]*)\{([^}]*)\}/g)]
-  .filter((m) => m[2].split(",").map((s) => s.trim()).includes(selector)).map((m) => m[3]).join("\n");
+import { css, rulesFor } from "./test/css.js";
 
 test("a long email address in the account group wraps - never cut off (WCAG 1.4.10, FX12)", () => {
   expect(rulesFor(".who .email")).toMatch(/overflow-wrap:\s*anywhere/);

@@ -6,9 +6,10 @@
 import React from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
 import { fakeServer, sections, signIn } from "./test/server.js";
+import { fakeMedia } from "./test/window.js";
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
@@ -23,8 +24,7 @@ const ask = (id) => act(() => {
 
 describe("the phone drawer holds the page as a dialog does (X1)", () => {
   test("open: main and the skip link are inert; closed: both live", async () => {
-    vi.stubGlobal("matchMedia", (q) => ({ media: q, matches: /max-width: (760|1080)px/.test(q),
-      addEventListener() {}, removeEventListener() {} }));
+    fakeMedia({ phone: true });
     signIn({ role: "org_admin", tenant_id: "t1", email: "admin@example.test" });
     fakeServer(Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
       (p) => [`GET ${D}/${p}`, NOT_HERE])));

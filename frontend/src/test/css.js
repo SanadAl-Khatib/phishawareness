@@ -32,3 +32,5 @@ export function outside() {
 }
 export const declsOf = (text, selector) => [...text.matchAll(/([^{}@]+)\{([^{}]*)\}/g)]
   .filter(([, s]) => s.split(",").map((x) => x.trim()).includes(selector)).map(([, , d]) => d).join("\n");
+// ... in the whole sheet, every width's rules joined (the code review's RC3: three test files had a copy of their own)
+export const rulesFor = (selector) => declsOf(css, selector);

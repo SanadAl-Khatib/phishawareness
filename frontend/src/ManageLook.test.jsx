@@ -2,21 +2,15 @@
 // checked by the contrast and reflow tests and in a browser. What behaves: Manage's tabs become his underlined tabs, so
 // which one is open must not be colour and shape alone - it is said (aria-current), as the console's own tabs say it;
 // and axe finds nothing on Manage.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import process from "node:process";
 import React from "react";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
 import { expectAccessible } from "./test/axe.js";
+import { rulesFor } from "./test/css.js";
 import { fakeServer, sections, signIn } from "./test/server.js";
 
-// run from frontend/; comments out first: a rule right under a block comment would read as part of it
-const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8").replace(/\/\*[\s\S]*?\*\//g, "");
-const rulesFor = (selector) => [...css.matchAll(/(^|\n)([^{}\n/][^{}]*)\{([^}]*)\}/g)]
-  .filter((m) => m[2].split(",").map((s) => s.trim()).includes(selector)).map((m) => m[3]).join("\n");
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 
 async function manage() {

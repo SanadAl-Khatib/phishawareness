@@ -3,15 +3,14 @@
 // it; Escape, a click outside it, a move to a view and a wider window close it, and the focus goes back to Menu -
 // or, after a move, to the view's name (N706). The drawer is always the expanded rail; 320 px never scrolls sideways
 // (the organisation picker's own row - the 29 px of GATE2_PHASE7B 12.3).
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import process from "node:process";
 import React from "react";
-import { act, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
+import { css, declsOf, media } from "./test/css.js";
 import { accountBlock, fakeServer, sections, signIn } from "./test/server.js";
+import { fakeMedia } from "./test/window.js";
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const READS = {
@@ -20,15 +19,8 @@ const READS = {
 };
 // a phone's window: the drawer's query (and the rail's) match until the test widens it
 function phone() {
-  const state = { phone: true };
-  const heard = new Set();
-  vi.stubGlobal("matchMedia", (q) => ({
-    media: q,
-    get matches() { return /max-width: (760|1080)px/.test(q) && state.phone; },
-    addEventListener: (t, f) => heard.add(f), removeEventListener: (t, f) => heard.delete(f),
-  }));
-  const to = (next) => { state.phone = next; act(() => heard.forEach((f) => f({ matches: next }))); };
-  return { widen: () => to(false), narrow: () => to(true) };
+  const media = fakeMedia({ phone: true });
+  return { widen: () => media.set({ phone: false }), narrow: () => media.set({ phone: true }) };
 }
 async function console_() {
   signIn({ role: "org_admin", tenant_id: "t1", email: "ana@example.test" });
@@ -166,8 +158,7 @@ describe("Close menu", () => {
     expect(menu()).toHaveAttribute("aria-expanded", "false");
     expect(menu()).toHaveFocus();
     expect(screen.getByRole("main")).not.toHaveAttribute("inert");
-    expect(readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8"))
-      .toMatch(/\.drawer-close \{[^}]*min-height:\s*44px/);
+    expect(css).toMatch(/\.drawer-close \{[^}]*min-height:\s*44px/);
   });
 
   test("drawn only while the sidebar is the drawer", async () => {
@@ -186,14 +177,12 @@ describe("Close menu", () => {
 });
 
 describe("its styles at 760 px or narrower (read from styles.css)", () => {
-  const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8");     // run from frontend/
   const phoneBlock = () => {
-    const m = [...css.matchAll(/@media \(max-width: 760px\) \{([\s\S]*?)\n\}/g)].map((x) => x[1]).join("\n");
+    const m = media("(max-width: 760px)");
     expect(m).not.toBe("");
     return m;
   };
-  const rulesIn = (block, selector) => [...block.matchAll(/(^|\n)\s*([^{}\n/][^{}]*)\{([^}]*)\}/g)]
-    .filter((m) => m[2].split(",").map((s) => s.trim()).includes(selector)).map((m) => m[3]).join("\n");
+  const rulesIn = declsOf;
 
   test("Menu shows only there", () => {
     expect([...css.matchAll(/(^|\n)\.menu-btn\s*\{([^}]*)\}/g)].map((m) => m[2]).join("\n")).toMatch(/display:\s*none/);

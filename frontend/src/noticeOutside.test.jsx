@@ -5,16 +5,16 @@
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
 import { deferred, fakeServer, signIn } from "./test/server.js";
+import { fakeMedia } from "./test/window.js";
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const READS = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, NOT_HERE]));
 const FAILED = "Recompute failed: The scoring service is busy - try again in a moment.";
-const phone = () => vi.stubGlobal("matchMedia", (q) => ({ media: q, matches: /max-width: (760|1080)px/.test(q),
-  addEventListener() {}, removeEventListener() {} }));
+const phone = () => fakeMedia({ phone: true });
 // every alert region that holds the sentence - whether or not a query by role would see it
 const alertsSaying = (text) => [...document.querySelectorAll('[role="alert"]')].filter((el) => el.textContent.includes(text));
 

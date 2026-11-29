@@ -7,9 +7,10 @@
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
 import { accountBlock, deferred, fakeServer, sections, signIn, signInSteps, typeCode } from "./test/server.js";
+import { fakeMedia } from "./test/window.js";
 
 const TWO_STEP = "GET /api/v1/auth/two-step";
 const RENEW = "POST /api/v1/auth/two-step/recovery-codes";
@@ -204,8 +205,7 @@ describe("while a change is on its way", () => {
 // back to Menu
 describe("on a phone", () => {
   test("a move refused from the drawer closes it: the panel says why, the focus is back on Menu", async () => {
-    vi.stubGlobal("matchMedia", (q) => ({ media: q, matches: /max-width: (760|1080)px/.test(q),
-                                          addEventListener() {}, removeEventListener() {} }));
+    fakeMedia({ phone: true });
     const { user } = await operatorWithNewCodes();
     await screen.findByRole("heading", { name: TITLE });
     const menu = () => screen.getByRole("button", { name: "Menu" });

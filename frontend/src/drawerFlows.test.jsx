@@ -9,16 +9,16 @@ import process from "node:process";
 import React from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import App from "./App.jsx";
 import { accountBlock, fakeServer, sections, signIn, signInSteps } from "./test/server.js";
+import { fakeMedia } from "./test/window.js";
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const READS = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, NOT_HERE]));
 const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
-const phone = () => vi.stubGlobal("matchMedia", (q) => ({ media: q, matches: /max-width: (760|1080)px/.test(q),
-  addEventListener() {}, removeEventListener() {} }));
+const phone = () => fakeMedia({ phone: true });
 const menu = () => screen.getByRole("button", { name: "Menu" });
 
 describe("RR1: a sign-out closes the phone drawer", () => {
@@ -64,10 +64,7 @@ describe("RR2: a press on the view already open", () => {
 // widens, the drawer closes - and the page behind the question must stay out of reach until it is answered.
 describe("RR4: the code question over the open drawer", () => {
   test("the window widens: the page behind the question stays inert", async () => {
-    const state = { phone: true };
-    const heard = new Set();
-    vi.stubGlobal("matchMedia", (q) => ({ media: q, get matches() { return /max-width: (760|1080)px/.test(q) && state.phone; },
-      addEventListener: (t, f) => heard.add(f), removeEventListener: (t, f) => heard.delete(f) }));
+    const media = fakeMedia({ phone: true });
     signIn(ANA);
     fakeServer(READS);
     render(<App />);
@@ -76,8 +73,7 @@ describe("RR4: the code question over the open drawer", () => {
     await user.click(menu());
     act(() => { window.dispatchEvent(new CustomEvent("phish-confirm-again", { detail: { id: 1, sentence: "" } })); });
     await screen.findByRole("dialog");
-    state.phone = false;
-    act(() => heard.forEach((f) => f({ matches: false })));
+    media.set({ phone: false });
     expect(document.querySelector("main")).toHaveAttribute("inert");
     expect(document.querySelector(".skip-link")).toHaveAttribute("inert");
   });

@@ -4,28 +4,22 @@
 // kept as `phish_nav_collapsed` = "1" (folded) | "0"; another stored value counts as none and is removed. With no
 // choice, 1080 px or narrower starts folded and follows the width; a choice wins over the width. Folded, the labels
 // are clipped for the eye but never removed: every control keeps its name.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import process from "node:process";
 import React from "react";
-import { act, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import App from "./App.jsx";
+import { css } from "./test/css.js";
 import { accountBlock, fakeServer, sections, signIn } from "./test/server.js";
+import { fakeMedia } from "./test/window.js";
 
 const KEY = "phish_nav_collapsed";
 const READS = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
   (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));
 // the window's width as matchMedia answers it: only the rail's own query is ever narrow here
 function width(narrow) {
-  const state = { narrow };
-  const heard = new Set();
-  const query = { media: "(max-width: 1080px)", get matches() { return state.narrow; },
-                  addEventListener: (t, f) => heard.add(f), removeEventListener: (t, f) => heard.delete(f) };
-  vi.stubGlobal("matchMedia", (q) => (q === query.media ? query
-    : { media: q, matches: false, addEventListener() {}, removeEventListener() {} }));
-  return { change(next) { state.narrow = next; act(() => heard.forEach((f) => f({ matches: next, media: query.media }))); } };
+  const media = fakeMedia({ narrow });
+  return { change(next) { media.set({ narrow: next }); } };
 }
 async function console_() {
   signIn({ role: "org_admin", tenant_id: "t1", email: "ana@example.test" });
@@ -121,7 +115,6 @@ describe("the fold button", () => {
 });
 
 describe("the folded rail's styles (read from styles.css)", () => {
-  const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf-8");     // run from frontend/
   const folding = [...css.matchAll(/(^|\n)([^{}\n/][^{}]*)\{([^}]*)\}/g)].filter((m) => m[2].includes(".nav-folded"));
 
   test("it is 76 px wide", () => {
