@@ -104,7 +104,9 @@ export function setSession(session) {
 }
 
 // A page opened with nobody signed in - the test setup's state between two tests (a sign-out in a page leaves it
-// nobody's, RS3, which is not where the next test's page starts)
+// nobody's, RS3, which is not where the next test's page starts). FOR THE TESTS' SETUP ONLY (the re-review's RX): a
+// call from the console - a sign-out, a 401 - would quietly undo RS3, the page taking the next stored account again
+// (leftTab.test.js pins that only test/setup.js calls it; the build drops it, nothing imports it).
 export function pageOpenedSignedOut() {
   setSession(null);
   shown = null;

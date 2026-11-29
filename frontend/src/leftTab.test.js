@@ -2,6 +2,9 @@
 // now answers for another account, both from another tab - nothing more it asks is sent until a sign-in in THIS
 // tab: not the reads started in the same moment (the Overview's four), and never as the other account, which the
 // tab used to take as its own at its next request. A tab that has shown no account still takes the stored one.
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { getCampaigns, getDepartments, getOrgTrend, getSession, getSummary, logout, setSession } from "./api.js";
 import { fakeServer } from "./test/server.js";
@@ -112,6 +115,20 @@ describe("a tab whose account left asks nothing more (O5, BD51-1)", () => {
     await fourReads();
     expect(sentReads(server)).toEqual([]);
   });
+
+  // the re-review's RX: api.js's pageOpenedSignedOut() puts the page back to "opened with nobody signed in" - the
+  // tests' setup does that between two tests. Called by the product (a sign-out, a 401) it would quietly undo RS3: the
+  // page signed out would take the next stored account again. Only the setup may call it.
+  test("only the tests' setup puts a page back to 'opened with nobody signed in' - nothing of the console does",
+    () => {
+      const root = join(process.cwd(), "src");                        // run from frontend/
+      const uses = (f) => (readFileSync(join(root, f), "utf-8").match(/pageOpenedSignedOut\(/g) || []).length;
+      const callers = readdirSync(root, { recursive: true }).map(String)
+        .filter((f) => /\.jsx?$/.test(f) && !/\.test\.jsx?$/.test(f) && uses(f) > 0)
+        .map((f) => f.replace(/\\/g, "/"));
+      expect(callers.sort()).toEqual(["api.js", "test/setup.js"]);    // its definition, and the one caller
+      expect(uses("api.js")).toBe(1);                                 // the definition alone
+    });
 });
 
 // FR1 (the security review's RS1, Phase 6b's gap): another tab on "Save your recovery codes" - the browser's one
