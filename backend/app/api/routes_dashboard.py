@@ -65,10 +65,14 @@ def summary(tenant_id: str, db: Session = Depends(get_db),
     breached = (db.query(m.CampaignScoreRow)
                 .filter_by(tenant_id=tenant_id, breached=True).count())
     n_campaigns = db.query(m.Campaign).filter_by(tenant_id=tenant_id).count()
+    # when the scores this answer counts were computed (N1007): the newest of the same rows as `scored`,
+    # so a department viewer is told their own department's; none counted, None
+    newest = max((r.computed_at for r in scores), default=None)
 
     return {
         "employees": len(emps),
         "scored": len(scores),
+        "scores_as_of": newest.isoformat() if newest else None,
         "campaigns": n_campaigns,
         "band_distribution": bands,
         "mean_hrs": round(sum(hrs_vals) / len(hrs_vals), 1) if hrs_vals else 0,
