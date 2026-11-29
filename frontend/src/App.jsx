@@ -726,8 +726,10 @@ function Console({ initialLink }) {
         </div>
 
         <div className="main">
+          {/* the seen copy, with its Dismiss button; SAID by the alert region outside the shell - never inside what
+              goes inert while the phone drawer is open (X5, N1018, as the outside-country line) */}
           {notice && (
-            <div className="banner banner-error" role="alert">
+            <div className="banner banner-error">
               {notice}{" "}
               <button className="btn-ghost btn-sm" onClick={() => setNotice("")} aria-label="Dismiss error">Dismiss</button>
             </div>
@@ -802,6 +804,9 @@ function Console({ initialLink }) {
           plain live region: a view's own status region stays the only one) */}
       {/* the network's security notice, said where nothing goes inert (FR1, RS2; its banner is in the page) */}
       <div className="sr-only" role="alert">{outside}</div>
+      {/* ... and the console's own error line (a Recompute, an Export, a sign-out that failed - X5, N1018): a region of
+          its own, so neither sentence is said again when the other comes (an alert is read whole) */}
+      <div className="sr-only" role="alert">{notice}</div>
       <Announce className="sr-only still-signed-in" text={stillNote} />
       <Announce className="sr-only ends-soon"
                 text={endsSoon ? `This sign-in ends at ${localTime(until)} - then you need to sign in again.` : ""} />

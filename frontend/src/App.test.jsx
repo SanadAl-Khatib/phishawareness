@@ -208,8 +208,9 @@ describe("a page whose account left, and sign-outs that did not finish (review F
   test("a sign-out the server was too busy for brings the console back, saying so", async () => {
     const { user } = consoleFor({ [LOGOUT]: BUSY });
     await user.click(await screen.findByRole("button", { name: "Sign out" }));
-    expect(await screen.findByText("Signing out did not finish - the server is busy. Try again in a moment."))
-      .toBeInTheDocument();
+    // changed on purpose (Phase 8, X5): seen in the page's banner, said by the alert region outside the shell
+    expect(await screen.findByText("Signing out did not finish - the server is busy. Try again in a moment.",
+                                   { selector: ".main .banner" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(getSession()).toMatchObject({ email: "ana@example.test" });
   });
