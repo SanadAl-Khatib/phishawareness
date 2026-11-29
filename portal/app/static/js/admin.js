@@ -216,15 +216,15 @@ const Adm = (() => {
     const body=$id('admbody');
     body.innerHTML = `<div class="card">
       <h1 id="employees-h">Employees</h1>
-      ${rows.length? `<div class="table-scroll" role="region" aria-labelledby="employees-h" tabindex="0"><table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th>Two-step sign-in</th><th></th></tr></thead><tbody>
+      ${rows.length? `<div class="table-scroll" role="region" aria-labelledby="employees-h" tabindex="0"><table><thead><tr><th>Name</th><th>Status</th><th>Risk</th><th>Outstanding</th><th>In-person</th><th>Two-step sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
         ${rows.map(u=>`<tr>
-          <td><b>${App.esc(u.full_name)}</b><div class="small muted">${App.esc(u.email)} - ${App.esc(u.department)}</div></td>
+          <th scope="row"><b id="emp-${App.esc(u.id)}">${App.esc(u.full_name)}</b><div class="small muted">${App.esc(u.email)} - ${App.esc(u.department)}</div></th>
           <td><span class="badge status ${App.statusClass(u.status)}">${App.esc(u.status)}</span></td>
           <td><span class="badge ${App.bandClass(u.band)}">${App.esc(u.band)}</span> <span class="small muted">${App.esc(u.hrs)}</span></td>
           <td>${u.outstanding}</td>
           <td>${u.needs_inperson?'<span class="badge Critical">yes</span>':'<span class="muted">-</span>'}</td>
           <td>${u.two_step?'Set up':'Not set up'}</td>
-          <td><button class="ghost" data-n="${NONCE}" data-act="Adm.openEmployee" data-args='["${u.id}"]'>View</button></td>
+          <td><button class="ghost" data-n="${NONCE}" data-act="Adm.openEmployee" data-args='["${u.id}"]' aria-describedby="emp-${App.esc(u.id)}">View</button></td>
         </tr>`).join('')}
         </tbody></table></div>` : `<p class="muted">No employees have signed up yet.</p>`}
     </div>`;
@@ -1050,11 +1050,11 @@ const Adm = (() => {
     body.innerHTML = `
       <div class="card">
         <h1 id="policies-h">Policies</h1>
-        ${pols.length? `<div class="table-scroll" role="region" aria-labelledby="policies-h" tabindex="0"><table><thead><tr><th>Title</th><th>Ver</th><th>Ack'd</th><th>Remediation</th><th>Active</th><th></th></tr></thead><tbody>
-          ${pols.map(p=>`<tr><td>${App.esc(p.title)}${p.file_name?` <span class="pill">file</span>`:''}</td><td>${App.esc(p.version)}</td>
+        ${pols.length? `<div class="table-scroll" role="region" aria-labelledby="policies-h" tabindex="0"><table><thead><tr><th>Title</th><th>Ver</th><th>Ack'd</th><th>Remediation</th><th>Active</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+          ${pols.map(p=>`<tr><th scope="row"><span id="apol-${App.esc(p.id)}">${App.esc(p.title)}</span>${p.file_name?` <span class="pill">file</span>`:''}</th><td>${App.esc(p.version)}</td>
             <td>${p.acks}/${p.of_users}</td><td>${p.triggers_remediation?'yes':'no'}</td>
             <td>${p.active?'yes':'<span class="muted">no</span>'}</td>
-            <td>${p.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivatePolicy" data-args='["${p.id}"]'>Retire</button>`:''}</td></tr>`).join('')}
+            <td>${p.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivatePolicy" data-args='["${p.id}"]' aria-describedby="apol-${App.esc(p.id)}">Retire</button>`:''}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">No policies yet.</p>`}
       </div>
       ${canConfigure()?`<div class="row">
@@ -1138,11 +1138,11 @@ const Adm = (() => {
     body.innerHTML = `
       <div class="card">
         <h1 id="modules-h">Training modules</h1>
-        <div class="table-scroll" role="region" aria-labelledby="modules-h" tabindex="0"><table><thead><tr><th>Title</th><th>Kind</th><th>Level</th><th>Q's</th><th>Min&nbsp;s</th><th>Active</th><th></th></tr></thead><tbody>
-          ${mods.map(m=>`<tr><td><b>${App.esc(m.title)}</b><div class="small muted">${App.esc(m.key)}</div></td>
+        <div class="table-scroll" role="region" aria-labelledby="modules-h" tabindex="0"><table><thead><tr><th>Title</th><th>Kind</th><th>Level</th><th>Q's</th><th>Min&nbsp;s</th><th>Active</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+          ${mods.map(m=>`<tr><th scope="row"><b id="mod-${App.esc(m.id)}">${App.esc(m.title)}</b><div class="small muted">${App.esc(m.key)}</div></th>
             <td>${App.esc(m.kind)}</td><td>${m.level}</td><td>${m.questions}</td><td>${m.min_seconds}</td>
             <td>${m.active?'yes':'<span class="muted">no</span>'}</td>
-            <td>${m.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivateModule" data-args='["${m.id}"]'>Retire</button>`:''}</td></tr>`).join('')}
+            <td>${m.active&&canConfigure()?`<button class="danger ghost" data-n="${NONCE}" data-act="Adm.deactivateModule" data-args='["${m.id}"]' aria-describedby="mod-${App.esc(m.id)}">Retire</button>`:''}</td></tr>`).join('')}
         </tbody></table></div>
       </div>
       ${canConfigure()?`<div class="card">
