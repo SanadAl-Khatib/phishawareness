@@ -304,6 +304,9 @@ tr:hover td,tr:hover th[scope="row"]{background:var(--card2)}
 .lesson a{text-decoration:underline}
 /* a lesson's own sections, whatever level they are drawn at (their top is an h2 since the headings shift) */
 .lesson h2,.lesson h3,.lesson h4,.lesson h5,.lesson h6{color:var(--accent)}
+/* a policy's name heads its card - an h2, its sections from h3 (Y1, N1010) - and looks as the bold name it was, in
+   its line beside the version */
+.policy-name{display:inline;margin:0;font-family:inherit;font-size:inherit;font-weight:700;letter-spacing:normal}
 .choice{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);
   border-radius:9px;margin:6px 0;cursor:pointer}
 .choice:hover{border-color:var(--accent)}

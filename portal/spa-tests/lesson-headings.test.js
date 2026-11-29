@@ -3,7 +3,8 @@
 // opened its sections with h3 (the seeded lessons) or any level: under the h1 a level was skipped (WCAG 1.3.1, a
 // screen reader's list of headings). Drawn, the content's headings are shifted: its top level becomes an h2, every
 // level it uses keeps its order a step apart, and none is ever more than one below the heading before it. A policy's
-// content, under the Policies page's h1, the same. The words, the attributes the server let through and the rest of
+// content, under its name's h2 on the Policies page, the same from h3 (Y1). The words, the attributes the server let
+// through and the rest of
 // the content are kept as they are - nothing of it is parsed again.
 import { employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
 
@@ -72,7 +73,7 @@ test("a lesson with no heading, and a lesson already at h2: drawn as they are", 
   expect(outline(await drawn("<h2>A</h2><h3>B</h3>"))).toEqual([[2, "A"], [3, "B"]]);
 });
 
-test("a policy's content under the Policies page's h1: its top level h2, none skipped", async () => {
+test("a policy's content under its name's h2 on the Policies page: its top level h3, none skipped", async () => {
   server = portalServer({ "GET /api/portal/auth/session": session(), ...employeePages(),
                           "GET /api/portal/policies": { body: [{ id: "p1", title: "Acceptable use", version: "1.0",
                                                                  body_html: "<h3>Scope</h3><p>All staff.</p><h4>Who</h4>",
@@ -84,5 +85,5 @@ test("a policy's content under the Policies page's h1: its top level h2, none sk
   await wait(200);
   [...$("sideNav").querySelectorAll("button")].find((b) => b.textContent.trim() === "Policies").click();
   await wait(200);
-  expect(outline($("view"))).toEqual([[1, "Policies"], [2, "Scope"], [3, "Who"]]);
+  expect(outline($("view"))).toEqual([[1, "Policies"], [2, "Acceptable use"], [3, "Scope"], [4, "Who"]]);
 });
