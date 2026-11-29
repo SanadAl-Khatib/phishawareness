@@ -291,8 +291,9 @@ tr:hover td,tr:hover th[scope="row"]{background:var(--card2)}
 .progress > i{display:block;height:100%;background:var(--accent);width:0}
 /* a lesson's or a policy's own content, as an administrator wrote it (RP8): what is wider than a phone - a table,
    preformatted text - scrolls inside this box, never widening the page (WCAG 1.4.10; positioned, N1004), its
-   preformatted lines wrap; a link in its words is underlined, never told by its colour alone (1.4.1) */
-.lesson{position:relative;overflow-x:auto;background:var(--bg);border:1px solid var(--line);
+   preformatted lines wrap; a link in its words is underlined, never told by its colour alone (1.4.1). A long word
+   breaks rather than widen it: only a table - two-dimensional - can be wider, and then the box is a Tab stop (RP8b) */
+.lesson{position:relative;overflow-x:auto;overflow-wrap:break-word;background:var(--bg);border:1px solid var(--line);
   border-radius:var(--radius);padding:16px 20px;margin:10px 0}
 .lesson pre{white-space:pre-wrap}
 .lesson a{text-decoration:underline}

@@ -1289,9 +1289,9 @@ const Emp = (() => {
     App.view().innerHTML = `
       <p><a data-n="${NONCE}" data-act="Emp.back"><- Back to my training</a></p>
       <div class="card">
-        <h1>${App.esc(m.title)} <span class="pill">${App.esc(m.kind)}${m.level>1?' - L'+m.level:''}</span></h1>
+        <h1><span id="lesson-title">${App.esc(m.title)}</span> <span class="pill">${App.esc(m.kind)}${m.level>1?' - L'+m.level:''}</span></h1>
         ${embed}
-        <div class="lesson">${m.lesson_html||''}</div>
+        <div class="lesson" data-label="lesson-title">${m.lesson_html||''}</div>
         ${resource}
         <div class="row between">
           <div class="grow"><div class="progress"><i id="dwellbar"></i></div></div>
@@ -1308,6 +1308,7 @@ const Emp = (() => {
       </div>`;
     lessonTitle=m.title;
     App.shiftHeadings(App.view().querySelector('.lesson'), 2);      // under the lesson's h1, from h2 on
+    App.wideStops(App.view());                 // its box a Tab stop while what it holds is wider (RP8b)
     App.title(m.title); App.focusHeading();     // a new view: its name, and the focus on its h1 (RP3)
     runDwell(aid, d.module.min_seconds, d.watched_seconds, here);
   }
@@ -1430,12 +1431,13 @@ const Emp = (() => {
         <div><b id="epol-${App.esc(p.id)}">${App.esc(p.title)}</b> <span class="pill">v${App.esc(p.version)}</span></div>
         <div>${p.acknowledged?'<span class="badge Low">Acknowledged</span>':'<span class="badge High">Action needed</span>'}</div>
       </div>
-      <div class="lesson">${p.body_html||''}${p.file_name?`<p class="muted small">Document: ${App.esc(p.file_name)}</p>`:''}</div>
+      <div class="lesson" data-label="epol-${App.esc(p.id)}">${p.body_html||''}${p.file_name?`<p class="muted small">Document: ${App.esc(p.file_name)}</p>`:''}</div>
       ${p.acknowledged?`<div class="small muted">Acknowledged ${App.when(p.acknowledged_at)}</div>`
         :`<button class="primary" data-n="${NONCE}" data-act="Emp.ackPolicy" data-args='["${p.id}"]' aria-describedby="epol-${App.esc(p.id)}">I have read and agree</button>`}
     </div>`).join('');
     // each policy's own content under the page's h1, from h2 on - as a lesson's (RP8's note)
     for(const box of body.querySelectorAll('.lesson')) App.shiftHeadings(box, 2);
+    App.wideStops(body);                       // each box a Tab stop while what it holds is wider (RP8b)
   }
 
   // a refusal that comes once the Policies page was left names the change (F1 point 10b, N648)

@@ -750,6 +750,26 @@ const App = (() => {
     }
   }
 
+  // A lesson's or a policy's own content wider than its box - a table on a phone - scrolls inside it (RP8). The
+  // keyboard must reach that scroll in every browser (Safari puts no scrolling box in the Tab order of its own): so
+  // while what it holds is wider, the box is a Tab stop and a region named by what it belongs to (`data-label`: the
+  // id of that name), as each table's box; while it fits, nothing - no Tab stop that leads nowhere (RP8b). Measured
+  // when it is drawn (the page that draws it calls this), and again when its width can change (bindWide). A box with
+  // the focus keeps its stop until the focus leaves it.
+  function wideStops(root){ for(const box of root.querySelectorAll('.lesson[data-label]')) wideStop(box); }
+  function wideStop(box){
+    if(document.activeElement===box){ box.addEventListener('focusout', ()=>wideStop(box), {once:true}); return; }
+    if(box.scrollWidth>box.clientWidth){
+      box.setAttribute('tabindex','0'); box.setAttribute('role','region'); box.setAttribute('aria-labelledby', box.dataset.label);
+    }else{ for(const a of ['tabindex','role','aria-labelledby']) box.removeAttribute(a); }
+  }
+  // ... the window's width changes, the rail folds or opens (the page's column with it), the page's fonts come
+  function bindWide(){
+    window.addEventListener('resize', ()=>wideStops(view()));
+    if(window.PortalPrefs) window.PortalPrefs.onFold(()=>wideStops(view()));
+    if(document.fonts && document.fonts.ready) document.fonts.ready.then(()=>wideStops(view()));
+  }
+
   // The tab now shows this account (a sign-in, or the server's answer at load).
   function bind(mode, s){
     endPause();                       // a question for the last sign-in's code is over
@@ -1280,7 +1300,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, shiftHeadings, view, setChrome, bindShell, bindDrawer, focusPage, rail, icon, authHead, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,

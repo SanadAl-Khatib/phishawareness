@@ -8,6 +8,7 @@ const ACTIONS = { App, Emp, Adm };
 document.getElementById('logoutBtn').addEventListener('click', () => App.logout());
 App.bindShell();                          // the skip link, the theme switch and the fold (Phase 8, items 5a, 7)
 App.bindDrawer();                         // the phone's drawer (item 8)
+App.bindWide();                           // a lesson's box, its content wider than it, reached by Tab (RP8b)
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
   // only elements this page built carry this load's random token, so
