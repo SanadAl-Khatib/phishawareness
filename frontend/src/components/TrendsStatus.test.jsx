@@ -47,7 +47,7 @@ describe("a read refused as outside the trusted countries is said once (X6 a)", 
     render(<App />);
     const user = userEvent.setup();
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "Trends" }));
+    await user.click(within(sections()).getByRole("link", { name: "Trends" }));
     const status = await screen.findByRole("status", { name: "" });
     await waitFor(() => expect(status).toHaveTextContent(/^Couldn't load trend\.$/));
     const saying = [...document.querySelectorAll('[role="alert"], [role="status"]')]

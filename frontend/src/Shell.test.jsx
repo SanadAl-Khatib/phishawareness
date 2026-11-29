@@ -74,8 +74,8 @@ describe("the shell", () => {
     "moving to %s: its name is the h1 and the title, and the focus goes to it", async (name) => {
       const { user } = console_();
       await screen.findByRole("banner");
-      if (name === "Overview") await user.click(within(sections()).getByRole("button", { name: "People" }));
-      await user.click(within(sections()).getByRole("button", { name }));
+      if (name === "Overview") await user.click(within(sections()).getByRole("link", { name: "People" }));
+      await user.click(within(sections()).getByRole("link", { name }));
       expect(h1()).toHaveTextContent(name);
       expect(h1()).toHaveFocus();
       expect(document.title).toBe(`${name} - Phishing Risk Console`);
@@ -84,7 +84,7 @@ describe("the shell", () => {
   test("Account: its name is the h1 and the focus goes to it", async () => {
     const { user } = console_();
     await screen.findByRole("banner");
-    await user.click(within(accountBlock()).getByRole("button", { name: "Account" }));
+    await user.click(within(accountBlock()).getByRole("link", { name: "Account" }));
     expect(h1()).toHaveTextContent("Account");
     expect(h1()).toHaveFocus();
     expect(document.title).toBe("Account - Phishing Risk Console");
@@ -132,7 +132,7 @@ describe("the shell", () => {
     const { user } = console_();
     await screen.findByText(/Couldn't load overview/);
     await expectAccessible(document);
-    await user.click(within(accountBlock()).getByRole("button", { name: "Account" }));
+    await user.click(within(accountBlock()).getByRole("link", { name: "Account" }));
     await screen.findByRole("heading", { name: "Two-step sign-in" });
     await expectAccessible(document);
   });

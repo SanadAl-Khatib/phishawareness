@@ -195,7 +195,7 @@ describe("the Trends page", () => {
     render(<App />);
     const user = userEvent.setup();
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "Trends" }));
+    await user.click(within(sections()).getByRole("link", { name: "Trends" }));
     expect(await screen.findByRole("heading", { name: "Risk trend - Finance" })).toBeInTheDocument();
   });
 

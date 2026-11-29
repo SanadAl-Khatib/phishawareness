@@ -66,7 +66,7 @@ describe("the screens", () => {
     render(<App />);
     const user = userEvent.setup();
     await screen.findByRole("banner");
-    await user.click(within(accountBlock()).getByRole("button", { name: "Account" }));
+    await user.click(within(accountBlock()).getByRole("link", { name: "Account" }));
     await screen.findByRole("heading", { name: "Two-step sign-in" });
     await expectAccessible(document);   // the title rule too: S7 sets one per view
   });

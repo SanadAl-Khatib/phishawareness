@@ -40,7 +40,7 @@ async function people(routes = {}, { drawn = true } = {}) {
   render(<App />);
   const user = userEvent.setup();
   await screen.findByRole("banner");
-  await user.click(within(sections()).getByRole("button", { name: "People" }));
+  await user.click(within(sections()).getByRole("link", { name: "People" }));
   if (drawn) await screen.findByRole("button", { name: "Ana Lima" });
   return user;
 }

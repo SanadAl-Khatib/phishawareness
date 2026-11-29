@@ -174,7 +174,7 @@ describe("after the code to go on, through the console", () => {
 
   test("Allow until: the field empty and focused - not marked", async () => {
     const { server, app, user } = inTheConsole({ [LIST]: { body: { entries: [ENTRY] } }, [ALLOW]: PAUSE });
-    await user.click(await screen.findByRole("button", { name: "To review" }));
+    await user.click(await screen.findByRole("link", { name: "To review" }));
     await user.click(within((await screen.findByText("ana@example.test")).closest("li"))
       .getByRole("button", { name: "Allow until" }));
     const dialog = screen.getByRole("dialog", { name: "Allow sign-ins from outside the trusted countries?" });
@@ -192,7 +192,7 @@ describe("after the code to go on, through the console", () => {
   test("the save: the field empty and focused - not marked", async () => {
     const { server, app, user } = inTheConsole({ "GET /api/v1/tenants/t1/manage/campaigns": { body: [] }, ...SCORING,
                                             [PAGE]: { body: BLOCK }, [SAVE]: PAUSE });
-    await user.click(await screen.findByRole("button", { name: "Manage" }));
+    await user.click(await screen.findByRole("link", { name: "Manage" }));
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const sec = (await screen.findByRole("heading", { name: "Sign-in countries" })).closest(".panel");
     await user.type(await within(sec).findByLabelText(CODE), "000100");

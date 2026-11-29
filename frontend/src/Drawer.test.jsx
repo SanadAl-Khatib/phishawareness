@@ -47,7 +47,7 @@ describe("the drawer", () => {
     const user = await console_();
     await user.click(menu());
     expect(menu()).toHaveAttribute("aria-expanded", "true");
-    expect(within(sections()).getByRole("button", { name: "Overview" })).toHaveFocus();
+    expect(within(sections()).getByRole("link", { name: "Overview" })).toHaveFocus();
     expect(screen.getByRole("main", { hidden: true })).toHaveAttribute("inert");
     expect(drawer()).toHaveClass("open");
   });
@@ -90,7 +90,7 @@ describe("the drawer", () => {
     accountBlock().style.display = "none";                       // its three controls with it
     // the round's first stop is the drawer's own "Close menu" now (FR1, RA3) - it was the first section
     const first = within(drawer()).getByRole("button", { name: "Close menu" });
-    const last = within(sections()).getByRole("button", { name: "To review" });
+    const last = within(sections()).getByRole("link", { name: "To review" });
     last.focus();
     await user.tab();
     expect(first).toHaveFocus();
@@ -112,7 +112,7 @@ describe("the drawer", () => {
     const user = await console_();
     await user.click(menu());
     const bounced = vi.spyOn(menu(), "focus");     // never via Menu: a screen reader would say it first
-    await user.click(within(sections()).getByRole("button", { name: "People" }));
+    await user.click(within(sections()).getByRole("link", { name: "People" }));
     expect(menu()).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("heading", { level: 1, name: "People" })).toHaveFocus();
     expect(bounced).not.toHaveBeenCalled();
@@ -170,9 +170,9 @@ describe("Close menu", () => {
     phone();
     const user = await console_();
     fakeServer({ ...READS, "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 7 } } });
-    await user.click(within(accountBlock()).getByRole("button", { name: "Account" }));
+    await user.click(within(accountBlock()).getByRole("link", { name: "Account" }));
     await user.click(menu());
-    expect(within(accountBlock()).getByRole("button", { name: "Account" })).toHaveFocus();
+    expect(within(accountBlock()).getByRole("link", { name: "Account" })).toHaveFocus();
   });
 });
 

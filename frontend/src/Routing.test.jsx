@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import App from "./App.jsx";
 import { LOGIN, accountBlock, deferred, fakeServer, inMinutes, sections, signIn, signInSteps, typeCode }
   from "./test/server.js";
+import { rulesFor } from "./test/css.js";
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const D = "/api/v1/tenants/t1/dashboard";
@@ -23,7 +24,7 @@ const READS = { ...Object.fromEntries(["summary", "departments", "campaigns", "t
 const ANA = { role: "org_admin", tenant_id: "t1", email: "ana@example.test", department_scope: null };
 const at = (hash) => window.history.replaceState(null, "", `/${hash}`);
 const h1 = () => screen.getByRole("heading", { level: 1 });
-const tab = (name) => within(sections()).getByRole("button", { name });
+const tab = (name) => within(sections()).getByRole("link", { name });
 // Back / Forward, as the browser's buttons: the history moves, and its popstate is heard - or, where no entry is there
 // to go to, a moment passes (an act() left waiting would hold every later render of the file)
 const traverse = (go) => act(async () => {
@@ -74,7 +75,7 @@ describe("the address follows the console", () => {
 
   test("Account is a move too", async () => {
     const { user } = await console_();
-    await user.click(within(accountBlock()).getByRole("button", { name: "Account" }));
+    await user.click(within(accountBlock()).getByRole("link", { name: "Account" }));
     expect(window.location.hash).toBe("#/account");
     await user.click(tab("Trends"));
     expect(window.location.hash).toBe("#/trends");
@@ -89,7 +90,7 @@ describe("the address follows the console", () => {
       "GET /api/v1/organisations": { body: [ORG("t1", "Contoso"), ORG("t2", "Fabrikam")] } });
     render(<App />);
     const user = userEvent.setup();
-    await user.click(await within(sections()).findByRole("button", { name: "Trends" }));
+    await user.click(await within(sections()).findByRole("link", { name: "Trends" }));
     await waitFor(() => expect(window.location.hash).toBe("#/trends?org=t1"));         // its organisation too (R1b2)
     const entries = window.history.length;
     await user.selectOptions(screen.getByLabelText("Organisation"), "t2");
@@ -208,7 +209,7 @@ describe("what the address may not move", () => {
       const { user } = await console_("", { ...ANA, role: "operator" },
         { "POST /api/v1/auth/two-step/recovery-codes": { body: { recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] } } });
       await user.click(tab("Trends"));
-      await user.click(within(accountBlock()).getByRole("button", { name: "Account" }));
+      await user.click(within(accountBlock()).getByRole("link", { name: "Account" }));
       await user.click(await screen.findByRole("button", { name: "Make new recovery codes" }));
       await user.type(screen.getByLabelText("Code from your authenticator app"), "123456");
       await user.click(screen.getByRole("button", { name: "Make new codes" }));
@@ -417,5 +418,78 @@ describe("a super administrator's organisation in the address", () => {
     const { server } = await console_("#/trends?org=t2");
     await waitFor(() => expect(window.location.hash).toBe("#/trends"));
     expect(server.requests.filter((r) => r.path.includes("/tenants/t2/"))).toEqual([]);
+  });
+});
+
+// R1c (G10): the sections - and Account - are links to their addresses: a person can open one in a new tab, or copy
+// it. A plain click moves here as before; a click with a key held (or another button) is the browser's - its own tab
+// or window.
+describe("the sections are links", () => {
+  const link = (name) => within(sections()).getByRole("link", { name });
+  const account = () => within(accountBlock()).getByRole("link", { name: "Account" });
+
+  test("each names its address - the open one marked - and a plain click moves here", async () => {
+    const { user } = await console_();
+    expect(within(sections()).getAllByRole("link").map((a) => a.getAttribute("href")))
+      .toEqual(["#/overview", "#/people", "#/trends", "#/manage", "#/review"]);
+    expect(within(sections()).queryAllByRole("button")).toEqual([]);
+    await waitFor(() => expect(link("Overview")).toHaveAttribute("aria-current", "page"));
+    const entries = window.history.length;
+    await user.click(link("People"));
+    expect(window.location.hash).toBe("#/people");
+    expect(window.history.length).toBe(entries + 1);
+    expect(h1()).toHaveFocus();
+    expect(link("People")).toHaveAttribute("aria-current", "page");
+    expect(account()).toHaveAttribute("href", "#/account");
+    expect(account()).not.toHaveAttribute("aria-current");
+    await user.click(account());
+    expect(window.location.hash).toBe("#/account");
+    expect(window.history.length).toBe(entries + 2);
+    expect(h1()).toHaveTextContent("Account");
+    expect(h1()).toHaveFocus();
+    expect(account()).toHaveAttribute("aria-current", "page");
+    expect(link("People")).not.toHaveAttribute("aria-current");
+  });
+
+  test("a super administrator's name their organisation too", async () => {
+    localStorage.setItem("phish_org", "t1");
+    signIn({ role: "super_admin", tenant_id: null, email: "owner@example.test" });
+    fakeServer({ ...READS, "GET /api/v1/organisations": { body: [{ id: "t1", name: "Contoso", created_at: null,
+                                                                   users: 1, invited: 0, employees: 3 }] } });
+    render(<App />);
+    await waitFor(() => expect(link("People")).toHaveAttribute("href", "#/people?org=t1"));
+    expect(account()).toHaveAttribute("href", "#/account?org=t1");
+  });
+
+  test("a plain click is the console's own: the browser does not follow the link as well", async () => {
+    await console_();
+    await waitFor(() => expect(window.location.hash).toBe("#/overview"));
+    for (const [target, name] of [[() => link("Trends"), "Trends"], [account, "Account"]]) {
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+      act(() => { target().dispatchEvent(click); });
+      expect(click.defaultPrevented, name).toBe(true);
+      expect(h1()).toHaveTextContent(name);
+    }
+  });
+
+  test("a click with a key held is the browser's: the console does not move, and leaves the click alone", async () => {
+    await console_();
+    await waitFor(() => expect(window.location.hash).toBe("#/overview"));
+    const helds = [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }];
+    for (const target of [() => link("Trends"), account]) {
+      for (const held of helds) {
+        const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...held });
+        act(() => { target().dispatchEvent(click); });
+        expect(click.defaultPrevented, JSON.stringify(held)).toBe(false);
+        expect(h1()).toHaveTextContent("Overview");
+      }
+    }
+    // jsdom follows such a link itself (no new tab here): what it does next is heard within the test
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
+  });
+
+  test("they look as the buttons did: never underlined", () => {
+    expect(rulesFor(".tab")).toMatch(/text-decoration:\s*none/);
+    expect(rulesFor(".ghost-btn")).toMatch(/text-decoration:\s*none/);
   });
 });

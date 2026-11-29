@@ -52,7 +52,7 @@ describe("the note after a sign-in with a recovery code", () => {
   const NEXT = { role: "operator", tenant_id: "t1", email: "next@example.test", department_scope: null };
   const dashboard = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
     (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));
-  const account = () => within(accountBlock()).getByRole("button", { name: "Account" });
+  const account = () => within(accountBlock()).getByRole("link", { name: "Account" });
 
   async function signedInWithARecoveryCode(routes = {}) {
     fakeServer({ ...dashboard, [STATE]: left(2), "GET /api/v1/setup/status": { body: { needed: false } },
@@ -74,7 +74,7 @@ describe("the note after a sign-in with a recovery code", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Two-step sign-in" })).toHaveFocus();
   });
 
-  test("'Dismiss' takes it to the Account button - where the note's subject lives", async () => {
+  test("'Dismiss' takes it to Account - where the note's subject lives", async () => {
     const user = await signedInWithARecoveryCode();
     await user.click(screen.getByRole("button", { name: "Dismiss the note about recovery codes" }));
     expect(account()).toHaveFocus();

@@ -206,7 +206,7 @@ test("a step-up paused for this network's code is not sent again: no wrong code 
     "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 7 } },
     [RENEW]: [PAUSE, (r) => (a.take(r.json().code) ? { body: { recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] } } : REFUSED)],
   }));
-  await user.click(within(accountBlock()).getByRole("button", { name: "Account" }));
+  await user.click(within(accountBlock()).getByRole("link", { name: "Account" }));
   await user.click(await screen.findByRole("button", { name: "Make new recovery codes" }));
   const form = screen.getByRole("form", { name: "Make new recovery codes" });
   const code = within(form).getByLabelText("Code from your authenticator app");
@@ -231,7 +231,7 @@ test("so is an administrator's reset of someone's two-step sign-in: the reset di
     [`GET ${USERS}`]: { body: [OP] },
     [RESET]: [PAUSE, (r) => (a.take(r.json().code) ? { status: 204 } : REFUSED)],
   }));
-  await user.click(await screen.findByRole("button", { name: "Manage" }));
+  await user.click(await screen.findByRole("link", { name: "Manage" }));
   await user.click(screen.getByRole("button", { name: "Users" }));
   const row = (await screen.findByText("op@example.test")).closest("tr");
   await user.click(within(row).getByRole("button", { name: "Reset two-step sign-in" }));

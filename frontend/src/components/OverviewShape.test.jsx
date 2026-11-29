@@ -150,7 +150,7 @@ describe("an answer of another shape is a failed read, never the card (K2, N907)
   ])("the Trends page says its own failed read for a trend of another shape: %s", async (_, trend) => {
     overview({ trend });
     await drawn();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Trends" }));
+    await userEvent.setup().click(screen.getByRole("link", { name: "Trends" }));
     expect(await screen.findByText(TREND_FAILED)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: CARD })).toBeNull();
   });

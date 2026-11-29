@@ -99,15 +99,15 @@ describe("the fold button", () => {
     width(true);
     await console_();
     expect(folded()).toBe(true);
-    expect(within(sections()).getAllByRole("button").map((b) => b.textContent))
+    expect(within(sections()).getAllByRole("link").map((b) => b.textContent))
       .toEqual(["Overview", "People", "Trends", "Manage", "To review"]);
-    expect(within(accountBlock()).getByRole("button", { name: "Account" })).toBeInTheDocument();
+    expect(within(accountBlock()).getByRole("link", { name: "Account" })).toBeInTheDocument();
     expect(within(accountBlock()).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(within(accountBlock()).getByRole("switch", { name: "Dark mode" })).toBeInTheDocument();
     expect(within(accountBlock()).getByText("ana@example.test")).toBeInTheDocument();
     // each control's words sit in the part the folded rail clips (.label / .switch-label), so the eye sees the icon
-    const words = [...within(sections()).getAllByRole("button"),
-      within(accountBlock()).getByRole("button", { name: "Account" }),
+    const words = [...within(sections()).getAllByRole("link"),
+      within(accountBlock()).getByRole("link", { name: "Account" }),
       within(accountBlock()).getByRole("button", { name: "Sign out" })];
     for (const b of words) expect(b.querySelector(".label")).toHaveTextContent(b.textContent);
     expect(within(accountBlock()).getByRole("switch").querySelector(".switch-label")).toHaveTextContent("Dark mode");
@@ -136,7 +136,7 @@ describe("the folded rail's styles (read from styles.css)", () => {
 // FB1 (the browser look's question a): folded, the rail shows icons only - a mouse user is told each one's words by
 // a tooltip, the button's own name; open, the words are seen and no tooltip repeats them
 describe("the folded rail's buttons say their words to a mouse", () => {
-  const railButtons = () => [...within(sections()).getAllByRole("button"),
+  const railButtons = () => [...within(sections()).getAllByRole("link"),
     ...within(accountBlock()).getAllByRole("button"), within(accountBlock()).getByRole("switch")];
   test("folded: each button's tooltip is its name; open: none", async () => {
     width(false);

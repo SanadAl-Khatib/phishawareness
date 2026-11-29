@@ -203,7 +203,7 @@ describe("two minutes before the idle end", () => {
     server.on("GET /api/v1/tenants/t1/dashboard/employees/e1", never);
     server.on("GET /api/v1/tenants/t1/dashboard/employees/e1/trend", never);
     await open();
-    fireEvent.click(screen.getByRole("button", { name: "People" }));
+    fireEvent.click(screen.getByRole("link", { name: "People" }));
     await wait(0);
     fireEvent.click(screen.getByText("Dana Fox"));
     await wait(0);

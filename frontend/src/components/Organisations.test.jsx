@@ -20,7 +20,7 @@ function asSuperAdmin(routes = {}) {
   render(<App />);
   return { server, user: userEvent.setup() };
 }
-const tabs = () => within(screen.getByRole("navigation")).getAllByRole("button").map((b) => b.textContent);
+const tabs = () => within(screen.getByRole("navigation")).getAllByRole("link").map((b) => b.textContent);
 const rowOf = async (name) => (await screen.findByRole("rowheader", { name })).closest("tr");
 
 describe("the super admin's organisations", () => {
@@ -60,7 +60,7 @@ describe("the super admin's organisations", () => {
     expect(open).toHaveAttribute("aria-disabled", "true");               // o1 is open already
     await user.click(open);                                              // ...and it refuses
     expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Overview" })).toBeInTheDocument();   // o1 still open
+    expect(screen.getByRole("link", { name: "Overview" })).toBeInTheDocument();   // o1 still open
     await user.selectOptions(screen.getByLabelText("Organisation"), "o2");   // arrowing through
     expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(0);
     await user.click(open);
@@ -102,11 +102,11 @@ describe("the super admin's organisations", () => {
     localStorage.setItem("phish_org", "o1");
     const { server, user } = asSuperAdmin({ ...dashboard("o1"), ...dashboard("o2") });
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/o1/dashboard/summary")).toHaveLength(1));
-    await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: "Organisations" }));
+    await user.click(within(screen.getByRole("navigation")).getByRole("link", { name: "Organisations" }));
     expect(within(await rowOf("Contoso")).queryByRole("button", { name: "Open" })).toBeNull();   // open now
     await user.click(within(await rowOf("Northwind")).getByRole("button", { name: "Open" }));
     await waitFor(() => expect(server.sent("GET /api/v1/tenants/o2/dashboard/summary")).toHaveLength(1));
-    expect(within(screen.getByRole("navigation")).getByRole("button", { name: "Overview" }))
+    expect(within(screen.getByRole("navigation")).getByRole("link", { name: "Overview" }))
       .toHaveClass("active");
   });
 

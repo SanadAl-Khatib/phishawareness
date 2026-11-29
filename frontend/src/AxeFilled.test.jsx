@@ -101,7 +101,7 @@ async function manage(tab) {
   render(<App />);
   const user = userEvent.setup();
   await screen.findByRole("banner");
-  await user.click(within(sections()).getByRole("button", { name: "Manage" }));
+  await user.click(within(sections()).getByRole("link", { name: "Manage" }));
   await user.click(within(screen.getByRole("main")).getByRole("button", { name: tab }));
   return user;
 }
@@ -207,7 +207,7 @@ describe("axe on a person's drawer, filled", () => {
     render(<App />);
     const user = userEvent.setup();
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "People" }));
+    await user.click(within(sections()).getByRole("link", { name: "People" }));
     await user.click(await screen.findByRole("button", { name: "Ana Lima" }));
     const drawer = await screen.findByRole("dialog", { name: "Ana Lima" });
     await within(drawer).findByRole("heading", { name: "HRS trend - last 2 weeks" });
@@ -226,7 +226,7 @@ describe("axe on two dialogs", () => {
     render(<App />);
     const user = userEvent.setup();
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "To review" }));
+    await user.click(within(sections()).getByRole("link", { name: "To review" }));
     await user.click(await screen.findByRole("button", { name: "Mark reviewed" }));
     await screen.findByRole("dialog", { name: "Mark as reviewed?" });
     await expectAccessible(document);

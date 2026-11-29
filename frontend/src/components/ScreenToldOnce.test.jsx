@@ -108,7 +108,7 @@ describe("what the console's first draw has to say is put into its region after 
       });
       sight.observe(document.body, { childList: true, characterData: true, subtree: true });
       await user.click(screen.getByRole("button", { name: "Sign in" }));
-      await screen.findByRole("button", { name: "Overview" });
+      await screen.findByRole("link", { name: "Overview" });
       await aMoment(300);
       told.stop();
       expect(told.seen.texts.filter(Boolean)).toEqual([NOTE]);                    // told once

@@ -29,7 +29,7 @@ async function people() {
   render(<App />);
   const user = userEvent.setup();
   await screen.findByRole("banner");
-  await user.click(within(sections()).getByRole("button", { name: "People" }));
+  await user.click(within(sections()).getByRole("link", { name: "People" }));
   await screen.findByText("Ana Lima");
   return user;
 }

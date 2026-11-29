@@ -16,13 +16,15 @@ test("one navigation named Pages holds the tabs; one group named Your account ho
   render(<App />);
   await screen.findByRole("banner");
   expect(screen.getAllByRole("navigation").map((nav) => nav.getAttribute("aria-label"))).toEqual(["Pages"]);
-  expect(within(sections()).getAllByRole("button").map((b) => b.textContent))
+  expect(within(sections()).getAllByRole("link").map((b) => b.textContent))
     .toEqual(["Overview", "People", "Trends", "Manage", "To review"]);
   expect(screen.getAllByRole("group", { name: "Your account" })).toHaveLength(1);
   const block = accountBlock();
   expect(within(block).getByText("ana@example.test")).toBeInTheDocument();
   expect(within(block).getByText("org admin")).toBeInTheDocument();
-  expect(within(block).getAllByRole("button").map((b) => b.textContent)).toEqual(["Account", "Sign out"]);
+  // Account a link to its address, as the sections are (R1c); Sign out a button
+  expect(within(block).getAllByRole("link").map((b) => b.textContent)).toEqual(["Account"]);
+  expect(within(block).getAllByRole("button").map((b) => b.textContent)).toEqual(["Sign out"]);
 });
 
 test("a department viewer's role line names the department, in the same group", async () => {
@@ -30,7 +32,7 @@ test("a department viewer's role line names the department, in the same group", 
   fakeServer(dashboard("t1"));
   render(<App />);
   await screen.findByRole("banner");
-  expect(within(sections()).getAllByRole("button").map((b) => b.textContent))
+  expect(within(sections()).getAllByRole("link").map((b) => b.textContent))
     .toEqual(["Overview", "People", "Trends"]);
   expect(within(accountBlock()).getByText("dept viewer - Finance")).toBeInTheDocument();
 });

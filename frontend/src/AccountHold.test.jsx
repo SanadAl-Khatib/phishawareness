@@ -28,8 +28,8 @@ const SAVE_FIRST = "Save your new recovery codes first - they are shown only thi
 const WAIT = "Your two-step sign-in is being changed - wait for the answer.";
 const TITLE = "Save your new recovery codes";
 
-const account = () => within(accountBlock()).getByRole("button", { name: "Account" });
-const tab = (name) => within(sections()).getByRole("button", { name });
+const account = () => within(accountBlock()).getByRole("link", { name: "Account" });
+const tab = (name) => within(sections()).getByRole("link", { name });
 
 // The console with the Account view open and "Make new recovery codes" sent.
 async function codesAskedFor() {
@@ -114,7 +114,7 @@ describe("while new recovery codes are on screen", () => {
     await user.type(screen.getByLabelText("Password"), "a long passphrase here");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await typeCode(user);
-    await user.click(await screen.findByRole("button", { name: "People" }));
+    await user.click(await screen.findByRole("link", { name: "People" }));
     expect(tab("People")).toHaveClass("active");
   }, 20_000);
 });

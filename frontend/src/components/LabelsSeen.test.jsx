@@ -36,7 +36,7 @@ describe("People's search says on screen what it is named (RA11)", () => {
     render(<App />);
     const user = userEvent.setup();
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "People" }));
+    await user.click(within(sections()).getByRole("link", { name: "People" }));
     const search = await screen.findByRole("textbox", { name: "Search by name or job title" });
     expect(search).toHaveAttribute("placeholder", "Search by name or job title");
   });

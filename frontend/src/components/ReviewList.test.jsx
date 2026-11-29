@@ -270,14 +270,14 @@ describe("marking an entry reviewed", () => {
 describe("in the console", () => {
   const dashboard = Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
     (p) => [`GET /api/v1/tenants/t1/dashboard/${p}`, { status: 500, body: { detail: "not in this test" } }]));
-  const tab = () => screen.queryByRole("button", { name: "To review" });
+  const tab = () => screen.queryByRole("link", { name: "To review" });
 
   test.each([["org_admin"], ["super_admin"]])("%s has the tab - and it needs no organisation", async (role) => {
     signIn({ role, tenant_id: role === "super_admin" ? null : "t1", email: "admin@example.test" });
     const server = fakeServer({ ...dashboard, "GET /api/v1/organisations": { body: [] }, [LIST]: open(ANA) });
     render(<App />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "To review" }));
+    await user.click(await screen.findByRole("link", { name: "To review" }));
     expect(await screen.findByRole("heading", { level: 2, name: PANEL })).toBeInTheDocument();
     expect(tab()).toHaveAttribute("aria-current", "page");
     expect(await rowOf("ana@example.test")).toBeInTheDocument();
@@ -289,7 +289,7 @@ describe("in the console", () => {
     fakeServer({ "GET /api/v1/organisations": { body: [] }, [LIST]: open(ANA) });
     render(<App />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "To review" }));
+    await user.click(await screen.findByRole("link", { name: "To review" }));
     expect((await rowOf("ana@example.test")).textContent).toContain("Contoso, Operator.");
   });
 
@@ -297,7 +297,7 @@ describe("in the console", () => {
     signIn({ role, tenant_id: "t1", email: "op@example.test", department_scope: role === "dept_viewer" ? "Finance" : null });
     fakeServer({ ...dashboard });
     render(<App />);
-    expect(await screen.findByRole("button", { name: "Overview" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Overview" })).toBeInTheDocument();
     expect(tab()).toBeNull();
   });
 });

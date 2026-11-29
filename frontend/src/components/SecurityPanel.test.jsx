@@ -547,7 +547,7 @@ describe("in the console", () => {
     render(<App />);
     return { server, user: userEvent.setup() };
   }
-  const account = () => within(accountBlock()).getByRole("button", { name: "Account" });
+  const account = () => within(accountBlock()).getByRole("link", { name: "Account" });
 
   test("the Account view shows the Security panel after two-step sign-in", async () => {
     const { server, user } = consoleFor();
@@ -718,7 +718,7 @@ describe("in the console", () => {
       await user.type(screen.getByLabelText("Password"), "a long passphrase here");
       await user.click(screen.getByRole("button", { name: "Sign in" }));
       await typeCode(user);
-      await user.click(await screen.findByRole("button", { name: "Account" }));
+      await user.click(await screen.findByRole("link", { name: "Account" }));
       const end = within(await itemOf("Signed in now", "Portal")).getByRole("button", { name: "End" });
       expect(end).toHaveTextContent("End");                          // not busy
       expect(said()).toBeEmptyDOMElement();                          // nothing said of the old one

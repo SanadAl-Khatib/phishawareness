@@ -51,7 +51,7 @@ describe("RR2: a press on the view already open", () => {
     render(<App />);
     const user = userEvent.setup();
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "Overview" }));
+    await user.click(within(sections()).getByRole("link", { name: "Overview" }));
     expect(screen.getByRole("heading", { level: 1, name: "Overview" })).toHaveFocus();
     // a later render for another reason (a recompute) moves nothing: the focus stays where the person put it
     const recompute = screen.getByRole("button", { name: /Recompute/ });
@@ -110,13 +110,16 @@ describe("RC8: one way to move to a view", () => {
     render(<App />);
     const user = userEvent.setup();
     await screen.findByRole("banner");
-    const account = () => within(accountBlock()).getByRole("button", { name: "Account" });
+    const account = () => within(accountBlock()).getByRole("link", { name: "Account" });
     await user.click(account());
     await screen.findByRole("heading", { level: 1, name: "Account" });
-    within(sections()).getByRole("button", { name: "Overview" }).focus();
+    within(sections()).getByRole("link", { name: "Overview" }).focus();
     await user.click(account());
     expect(screen.getByRole("heading", { level: 1, name: "Account" })).toHaveFocus();
     const source = readFileSync(join(process.cwd(), "src", "App.jsx"), "utf-8");
-    expect(source).toMatch(/onClick=\{\(\) => go\("account"\)\}/);
+    // the sections and Account follow their links one way (R1c), and that way is `go`
+    expect(source).toMatch(/onClick=\{follow\("account"\)\}/);
+    expect(source).toMatch(/onClick=\{follow\(id\)\}/);
+    expect(source).toMatch(/const follow = \(id\) => \(e\) => \{[^}]*e\.preventDefault\(\);\s*go\(id\);\s*\};/);
   });
 });

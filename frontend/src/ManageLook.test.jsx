@@ -24,7 +24,7 @@ async function manage() {
   render(<App />);
   const user = userEvent.setup();
   await screen.findByRole("banner");
-  await user.click(within(sections()).getByRole("button", { name: "Manage" }));
+  await user.click(within(sections()).getByRole("link", { name: "Manage" }));
   return user;
 }
 const tabIn = (name) => within(screen.getByRole("main")).getByRole("button", { name });

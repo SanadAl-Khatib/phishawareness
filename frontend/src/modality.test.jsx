@@ -50,7 +50,7 @@ describe("a dialog under the code question keeps the page out of reach (X1)", ()
     render(<App />);
     const user = userEvent.setup();
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "People" }));
+    await user.click(within(sections()).getByRole("link", { name: "People" }));
     await user.click(await screen.findByRole("button", { name: "Ana Lima" }));
     const drawer = await screen.findByRole("dialog", { name: "Ana Lima" });
     for (const el of page()) expect(el).toHaveAttribute("inert");
@@ -75,7 +75,7 @@ describe("a dialog under the code question keeps the page out of reach (X1)", ()
     render(<App />);
     const user = userEvent.setup();
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "People" }));
+    await user.click(within(sections()).getByRole("link", { name: "People" }));
     await user.click(await screen.findByRole("button", { name: "Ana Lima" }));
     const drawer = await screen.findByRole("dialog", { name: "Ana Lima" });
     ask(2);

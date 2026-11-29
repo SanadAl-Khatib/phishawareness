@@ -64,7 +64,7 @@ describe("(c) the person's drawer says its score, its tags and its tiers in word
   async function drawer() {
     const user = console_();
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "People" }));
+    await user.click(within(sections()).getByRole("link", { name: "People" }));
     await user.click(await screen.findByRole("button", { name: "Ana Lima" }));
     const dialog = await screen.findByRole("dialog", { name: "Ana Lima" });
     await within(dialog).findByText("Invoice lure");
@@ -116,7 +116,7 @@ describe("(e) the Overview's line says what it covers", () => {
   test("... and on the department viewer's other views, each view's own line", async () => {
     const user = console_({ role: "dept_viewer", department_scope: "Finance" });
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "People" }));
+    await user.click(within(sections()).getByRole("link", { name: "People" }));
     await screen.findByRole("heading", { level: 1, name: "People" });
     expect(document.querySelector(".page-sub"))
       .toHaveTextContent(/^Finance - Each person's scores, band and department$/);
@@ -133,7 +133,7 @@ describe("(f) and (g) a panel's heading does not repeat the view's name, and say
   test("People: \"All people - sorted by HRS (descending)\", then by Name (ascending); \"Susceptibility\"", async () => {
     const user = console_();
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "People" }));
+    await user.click(within(sections()).getByRole("link", { name: "People" }));
     expect(await screen.findByRole("heading", { level: 2, name: "All people - sorted by HRS (descending)" }))
       .toBeInTheDocument();
     await user.click(within(screen.getByRole("columnheader", { name: "Name" })).getByRole("button"));
@@ -146,7 +146,7 @@ describe("(f) and (g) a panel's heading does not repeat the view's name, and say
   test("To review: the view's name is its h1 only; the panel is \"What the sign-in watch noticed\"", async () => {
     const user = console_({}, { "GET /api/v1/review": { body: { entries: [] } } });
     await screen.findByRole("banner");
-    await user.click(within(sections()).getByRole("button", { name: "To review" }));
+    await user.click(within(sections()).getByRole("link", { name: "To review" }));
     expect(await screen.findByRole("heading", { level: 2, name: "What the sign-in watch noticed" }))
       .toBeInTheDocument();
     expect(screen.getAllByRole("heading", { name: "To review" }).map((h) => h.tagName)).toEqual(["H1"]);

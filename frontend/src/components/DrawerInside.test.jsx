@@ -39,7 +39,7 @@ async function drawer(routes = {}) {
   render(<App />);
   const user = userEvent.setup();
   await screen.findByRole("banner");
-  await user.click(within(sections()).getByRole("button", { name: "People" }));
+  await user.click(within(sections()).getByRole("link", { name: "People" }));
   await user.click(await screen.findByRole("button", { name: "Ana Lima" }));
   return screen.findByRole("dialog", { name: "Ana Lima" });
 }

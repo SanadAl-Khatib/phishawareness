@@ -103,7 +103,7 @@ test("the next account starts fresh: no organisations, sample note or tab from t
     await typeCodeIn(page, user);
   };
   await signInAs();                                                      // an org admin
-  await waitFor(() => expect(within(page.getByRole("navigation")).getAllByRole("button")
+  await waitFor(() => expect(within(page.getByRole("navigation")).getAllByRole("link")
     .map((b) => b.textContent)).toEqual(["Overview", "People", "Trends", "Manage", "To review"]));
   await signInAs();                                                      // a super admin again
   await waitFor(() => expect(server.sent("GET /api/v1/organisations")).toHaveLength(2));
@@ -126,14 +126,14 @@ test("the next account opens on Overview, whatever tab the last one was on", asy
                      department_scope: "Finance" }) });
   const page = within(render(<App />).container);
   const user = typing();
-  await user.click(await page.findByRole("button", { name: "Manage" }));
+  await user.click(await page.findByRole("link", { name: "Manage" }));
   await user.click(page.getByRole("button", { name: "Sign out" }));
   await user.type(await page.findByLabelText("Email"), "v@example.test");
   await user.type(page.getByLabelText("Password"), "a long passphrase here");
   await user.click(page.getByRole("button", { name: "Sign in" }));
   await typeCodeIn(page, user);
   await waitFor(() => expect(server.sent("GET /api/v1/tenants/t1/dashboard/summary")).toHaveLength(2));
-  expect(page.getByRole("button", { name: "Overview" })).toHaveClass("active");
+  expect(page.getByRole("link", { name: "Overview" })).toHaveClass("active");
 });
 
 describe("signing out (review FX3)", () => {
@@ -333,10 +333,10 @@ test("the tab that is open says so to a screen reader, as Account does (review F
                "GET /api/v1/tenants/t1/manage/campaigns": { body: [] } });
   render(<App />);
   const user = userEvent.setup();
-  const overview = await screen.findByRole("button", { name: "Overview" });
+  const overview = await screen.findByRole("link", { name: "Overview" });
   expect(overview).toHaveAttribute("aria-current", "page");
-  expect(screen.getByRole("button", { name: "Manage" })).not.toHaveAttribute("aria-current");
-  await user.click(screen.getByRole("button", { name: "Manage" }));
-  expect(screen.getByRole("button", { name: "Manage" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("link", { name: "Manage" })).not.toHaveAttribute("aria-current");
+  await user.click(screen.getByRole("link", { name: "Manage" }));
+  expect(screen.getByRole("link", { name: "Manage" })).toHaveAttribute("aria-current", "page");
   expect(overview).not.toHaveAttribute("aria-current");
 });

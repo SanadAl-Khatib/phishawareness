@@ -171,7 +171,7 @@ function Console({ initialLink }) {
   // were about, not to the page body (review FX4).
   const accountTitle = useRef(null);
   const pageTitle = useRef(null);     // the view's h1 (Phase 8, S7)
-  const accountButton = useRef(null);
+  const accountEntry = useRef(null);
   const focusNext = useRef(null);
   useEffect(() => {
     const el = focusNext.current?.();
@@ -630,11 +630,20 @@ function Console({ initialLink }) {
   // the navigation's views, from PAGES: those this person may open now - with an organisation open or not
   const listed = Object.keys(PAGES).filter((id) => !PAGES[id].own && (!PAGES[id].inOrg || tid)
     && allowed(id, session.role));
-  const tabButton = (id) => (
-    <button key={id} className={`tab ${shown === id ? "active" : ""}`} aria-current={shown === id ? "page" : undefined}
-            onClick={() => go(id)} title={tips ? PAGES[id].name : undefined}>
+  // the sections and Account are links to their addresses (R1c, G10: one can be opened in a new tab, or copied): a
+  // plain click moves here, through `go`; a click with a key held, or with another button, is the browser's own - a
+  // new tab or window at that address, the console here left as it is
+  const hrefOf = (id) => routeHash({ view: id, org: isSuper ? tid : null });
+  const follow = (id) => (e) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    go(id);
+  };
+  const tabLink = (id) => (
+    <a key={id} className={`tab ${shown === id ? "active" : ""}`} aria-current={shown === id ? "page" : undefined}
+       href={hrefOf(id)} title={tips ? PAGES[id].name : undefined} onClick={follow(id)}>
       <Icon name={id} /><span className="label">{PAGES[id].name}</span>
-    </button>
+    </a>
   );
   return (
     <>
@@ -668,7 +677,7 @@ function Console({ initialLink }) {
           </button>
           {/* named as the portal's navigation is (N1120) */}
           <nav className="tabs" aria-label="Pages">
-            {listed.map(tabButton)}
+            {listed.map(tabLink)}
           </nav>
           {/* what is the person's own, under one name - tests and screen readers find it there wherever the
               layout puts it (Phase 8, S1) */}
@@ -683,12 +692,11 @@ function Console({ initialLink }) {
                 </div>
               </div>
             </div>
-            <button className={`ghost-btn${shown === "account" ? " active" : ""}`} ref={accountButton}
-                    aria-current={shown === "account" ? "page" : undefined}
-                    title={tips ? PAGES.account.name : undefined}
-                    onClick={() => go("account")}>
+            <a className={`ghost-btn${shown === "account" ? " active" : ""}`} ref={accountEntry}
+               href={hrefOf("account")} aria-current={shown === "account" ? "page" : undefined}
+               title={tips ? PAGES.account.name : undefined} onClick={follow("account")}>
               <Icon name="account" /><span className="label">{PAGES.account.name}</span>
-            </button>
+            </a>
             <ThemeSwitch title={tips ? "Dark mode" : undefined} />
             <button className="ghost-btn" onClick={signOut} title={tips ? "Sign out" : undefined}>
               <Icon name="signout" /><span className="label">Sign out</span>
@@ -791,7 +799,7 @@ function Console({ initialLink }) {
                 <button className="btn-ghost btn-sm" aria-label="Dismiss the note about recovery codes"
                         onClick={() => {
                           setCodesLeft(null);
-                          focusNext.current = () => accountButton.current;
+                          focusNext.current = () => accountEntry.current;
                         }}>
                   Dismiss</button>
               </>
