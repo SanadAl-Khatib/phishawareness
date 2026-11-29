@@ -29,7 +29,7 @@ import TwoStepPanel from "./components/TwoStepPanel.jsx";
 import { codesLeftText } from "./twoStep.js";
 
 // The super administrator belongs to no organisation: they choose one (the
-// top bar's picker or the Organisations tab - Gate 1 Q1). Its id - not a
+// top bar's picker or the Organisations view - Gate 1 Q1). Its id - not a
 // secret - is remembered in this browser for the next visit.
 const ORG_KEY = "phish_org";
 const ENDS_SOON_MIN = 15;     // "Signed in until" shows the minutes left from here on
@@ -154,7 +154,7 @@ function Console({ initialLink }) {
   const [orgsErr, setOrgsErr] = useState("");
   const [sampleOff, setSampleOff] = useState(false);   // "Load sample data" answered 404
   const [leaving, setLeaving] = useState(false);       // the server is ending the session
-  const [tab, setTab] = useState("overview");
+  const [view, setView] = useState("overview");   // the view the person chose (showView, the one setter)
   const [choice, setChoice] = useState(null);     // picked in the top bar, not opened yet
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -250,6 +250,13 @@ function Console({ initialLink }) {
       focusNext.current = null;
     }
   });
+  // THE one setter of the view (the code review's RC8 / RC9: "tab" meant the view, the sidebar's buttons and the
+  // browser's tab): a move the person asks for names where the focus goes once it is drawn - the view's name (N706);
+  // a sign-in starts on the Overview with no move
+  const showView = (id, focusTo = null) => {
+    setView(id);
+    focusNext.current = focusTo;
+  };
   const latestOrgs = useLatest();
   const shownLink = useRef(link);     // the link page on screen now (read after an await)
   shownLink.current = link;
@@ -288,7 +295,7 @@ function Console({ initialLink }) {
     setEnded(null);
     setOrgs(null);
     setSampleOff(false);
-    setTab("overview");
+    showView("overview");
     setNotice("");     // never show the previous session's error
     setCodesLeft(recoveryCodesLeft);
     setConfirming(null);   // a question for the last session's code is over (api.js ended it)
@@ -320,8 +327,7 @@ function Console({ initialLink }) {
     rememberOrg(id);
     setSelected(null);
     setNotice("");
-    setTab("overview");
-    focusNext.current = () => pageTitle.current;     // an organisation opened: the focus says where (N706)
+    showView("overview", () => pageTitle.current);   // an organisation opened: the focus says where (N706)
   }
 
   // Sign-in is offered again only once the server has answered: a late answer
@@ -518,7 +524,8 @@ function Console({ initialLink }) {
   // administrators' "To review" list (Phase 7a, N20 - the super admin's spans organisations):
   // neither needs an organisation open
   const canReview = ["super_admin", "org_admin"].includes(session.role);
-  const view = tab === "account" || (tab === "review" && canReview) ? tab : tid ? tab : "organisations";
+  // the view on show: the one chosen - or, with no organisation open, the list of them (a super administrator's)
+  const shown = view === "account" || (view === "review" && canReview) ? view : tid ? view : "organisations";
   const canRecompute = ["super_admin", "org_admin", "operator"].includes(session.role);
   const canManage = ["super_admin", "org_admin", "operator"].includes(session.role);
 
@@ -571,9 +578,9 @@ function Console({ initialLink }) {
     else go();
   }
   const stillThere = watch.warning && confirming === null;
-  const shownView = PAGES[view] ? view : "overview";
-  const [pageName, viewLine] = PAGES[shownView];
-  const pageLine = shownView === "overview" && session.department_scope ? DEPARTMENT_OVERVIEW : viewLine;
+  const page = PAGES[shown] ? shown : "overview";
+  const [pageName, viewLine] = PAGES[page];
+  const pageLine = page === "overview" && session.department_scope ? DEPARTMENT_OVERVIEW : viewLine;
   const context = org?.name || session.department_scope || "";
   // a deliberate move to another view: the focus goes to its title, which says where the person now is (N706)
   // THE way to move to a view - the sections' tabs and Account (FR1, RC8: Account's handler was a copy of this one,
@@ -581,7 +588,7 @@ function Console({ initialLink }) {
   const go = (id) => {
     // the view already open is no move - nothing to refuse: its name takes the focus at once, and none is left
     // waiting for a later render (RR2); from the phone drawer, the drawer closes and the focus goes to the name
-    if (id === view) {
+    if (id === shown) {
       if (!drawerOpen) {
         pageTitle.current?.focus();
         return;
@@ -595,8 +602,7 @@ function Console({ initialLink }) {
     // first" is set in a page that is live again, and the focus goes back to Menu (FR1, RR3 - FX2 on phones)
     if (held && drawerOpen) setNavOpen(false);
     unlessHeld(() => {
-      setTab(id);
-      focusNext.current = () => pageTitle.current;
+      showView(id, () => pageTitle.current);
       if (drawerOpen) {
         movedOn.current = true;
         setNavOpen(false);
@@ -604,7 +610,7 @@ function Console({ initialLink }) {
     });
   };
   const tabButton = (id, label) => (
-    <button className={`tab ${view === id ? "active" : ""}`} aria-current={view === id ? "page" : undefined}
+    <button className={`tab ${shown === id ? "active" : ""}`} aria-current={shown === id ? "page" : undefined}
             onClick={() => go(id)} title={tips ? label : undefined}>
       <Icon name={id} /><span className="label">{label}</span>
     </button>
@@ -665,8 +671,8 @@ function Console({ initialLink }) {
                 </div>
               </div>
             </div>
-            <button className={`ghost-btn${view === "account" ? " active" : ""}`} ref={accountButton}
-                    aria-current={view === "account" ? "page" : undefined}
+            <button className={`ghost-btn${shown === "account" ? " active" : ""}`} ref={accountButton}
+                    aria-current={shown === "account" ? "page" : undefined}
                     title={tips ? "Account" : undefined}
                     onClick={() => go("account")}>
               <Icon name="account" /><span className="label">Account</span>
@@ -764,8 +770,7 @@ function Console({ initialLink }) {
                 <button className="btn btn-xs"
                         onClick={() => {
                           setCodesLeft(null);
-                          setTab("account");
-                          focusNext.current = () => accountTitle.current;
+                          showView("account", () => accountTitle.current);
                         }}>
                   Open two-step sign-in</button>
                 {" "}
@@ -778,22 +783,22 @@ function Console({ initialLink }) {
               </>
             )}
           </div>
-          {view === "account" && <TwoStepPanel email={session.email} onHold={setHeld} asked={heldAsks}
+          {shown === "account" && <TwoStepPanel email={session.email} onHold={setHeld} asked={heldAsks}
                                                titleRef={accountTitle} />}
-          {view === "account" && <SecurityPanel role={session.role} />}
-          {view === "review" && <ReviewList key={session.email} role={session.role} />}
-          {view === "organisations" && isSuper && (
+          {shown === "account" && <SecurityPanel role={session.role} />}
+          {shown === "review" && <ReviewList key={session.email} role={session.role} />}
+          {shown === "organisations" && isSuper && (
             <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
                            sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
           )}
-          {view === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey}
+          {shown === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey}
                                             canRecompute={canRecompute} />}
-          {view === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
-          {view === "trends" && (
+          {shown === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
+          {shown === "trends" && (
             <Trends key={tid} tenantId={tid} refreshKey={refreshKey}
                     scope={session.role === "dept_viewer" ? session.department_scope : null} />
           )}
-          {view === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
+          {shown === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
         </div>
         </main>
 
