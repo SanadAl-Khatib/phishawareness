@@ -103,6 +103,8 @@ describe.each(PALETTES)("the %s palette: what is not text (WCAG 1.4.11)", (palet
     const bar = ratio(t("trend-bar"), t("ink-800"));
     const now = ratio(t("trend-bar-now"), t("ink-800"));
     expect(bar, "a bar").toBeGreaterThanOrEqual(3);
+    // most of a bar stands on the line's area fill: 3:1 there too (FR1, RA5)
+    expect(ratio(t("trend-bar"), t("trend-area")), "a bar on the area").toBeGreaterThanOrEqual(3);
     expect(now, "the latest bar").toBeGreaterThanOrEqual(1.4 * bar);
   });
 
