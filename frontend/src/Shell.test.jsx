@@ -54,7 +54,9 @@ describe("the shell", () => {
       const skip = screen.getByRole("link", { name: "Skip to content" });
       expect(skip).toHaveFocus();
       await user.keyboard("{Enter}");
-      expect(screen.getByRole("main")).toHaveFocus();
+      // the view's name takes the focus - it has a ring and says where the content starts (FR1, RA7 - changed on
+      // purpose: it was `main`, whose focus nobody could see)
+      expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
       expect(window.location.href).toBe(before);
     });
 

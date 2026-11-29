@@ -80,7 +80,10 @@ function drawn(el, within) {
 // would be read as one by the hash router to come.
 function skipToContent(e) {
   e.preventDefault();
-  document.getElementById("main-content")?.focus();
+  // the view's name: a ring the eye can follow, and it says where the content starts (FR1, RA7) - `main` took the
+  // focus with no ring, and the place was lost; `main` itself only where a view has no name yet
+  const content = document.getElementById("main-content");
+  (content?.querySelector("h1") || content)?.focus();
 }
 
 // The page's title names what is on screen (WCAG 2.4.2; N706).
