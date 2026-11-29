@@ -281,8 +281,13 @@ tr:hover td,tr:hover th[scope="row"]{background:var(--card2)}
 
 .progress{position:relative;height:9px;background:var(--bg);border-radius:6px;overflow:hidden;border:1px solid var(--line)}
 .progress > i{display:block;height:100%;background:var(--accent);width:0}
-.lesson{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);
-  padding:16px 20px;margin:10px 0}
+/* a lesson's or a policy's own content, as an administrator wrote it (RP8): what is wider than a phone - a table,
+   preformatted text - scrolls inside this box, never widening the page (WCAG 1.4.10; positioned, N1004), its
+   preformatted lines wrap; a link in its words is underlined, never told by its colour alone (1.4.1) */
+.lesson{position:relative;overflow-x:auto;background:var(--bg);border:1px solid var(--line);
+  border-radius:var(--radius);padding:16px 20px;margin:10px 0}
+.lesson pre{white-space:pre-wrap}
+.lesson a{text-decoration:underline}
 /* a lesson's own sections, whatever level they are drawn at (their top is an h2 since the headings shift) */
 .lesson h2,.lesson h3,.lesson h4,.lesson h5,.lesson h6{color:var(--accent)}
 .choice{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);

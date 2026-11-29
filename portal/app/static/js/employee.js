@@ -1282,7 +1282,7 @@ const Emp = (() => {
     if(!here()) return;                  // another page chosen meanwhile: nothing drawn or started (F1 point 2b)
     drawn('lesson:'+aid);
     const m=d.module;
-    const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" allowfullscreen></iframe></div>` : '';
+    const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" title="Video: ${App.esc(m.title)}" allowfullscreen></iframe></div>` : '';
     const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener">↗ Open the official resource (opens in a new tab)</a></p>` : '';
     App.view().innerHTML = `
       <p><a data-n="${NONCE}" data-act="Emp.back"><- Back to my training</a></p>
