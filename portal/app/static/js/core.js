@@ -703,8 +703,10 @@ const App = (() => {
     $('scrim').addEventListener('click', ()=>{ drawer(false); $('menuBtn').focus(); });
     // a page chosen in the drawer: it closes - the page's own focus move follows (focusPage)
     $('sideNav').addEventListener('click', (ev)=>{ if(drawerOpen() && ev.target.closest('button')) drawer(false); });
+    // Escape closes the drawer - unless a dialog is open over it ("Still there?" comes by the clock): that Escape is
+    // the dialog's alone, which closes or holds it by its own rule, and the drawer stays open behind it (D2's finding)
     document.addEventListener('keydown', (ev)=>{
-      if(ev.key!=='Escape' || !drawerOpen()) return;
+      if(ev.key!=='Escape' || !drawerOpen() || document.querySelector('dialog[open]')) return;
       ev.preventDefault(); drawer(false); $('menuBtn').focus();
     });
     if(phone){
