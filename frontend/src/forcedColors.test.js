@@ -4,7 +4,7 @@
 // bars. Each gets a system colour of its own in the stylesheet's `forced-colors` block. jsdom has no forced colours:
 // the rules are read, as reflow.test.js reads its own.
 import { describe, expect, test } from "vitest";
-import { declsOf, media } from "./test/css.js";
+import { css, declsOf, media, mediaAt } from "./test/css.js";
 
 const forced = media("(forced-colors: active)");
 const decl = (selector, property) => {
@@ -28,12 +28,20 @@ describe("forced colours keep what a background or a shadow alone says (RA13)", 
     expect(decl(".tr-key.bars i", "background")).toBe("Highlight");
   });
 
-  // B3-2 (the third browser look, N1122): the range that is read lost its fill and its shadow - it differed from the
-  // others by its weight alone. An outline of its own, inside it; when it has the focus the ring is outside, as on
-  // every control
-  test("Trends' pressed range keeps a mark of its own", () => {
-    expect(decl('.trend-range button[aria-pressed="true"]', "outline")).toBe("2px solid Highlight");
-    expect(decl('.trend-range button[aria-pressed="true"]', "outline-offset")).toBe("-2px");
-    expect(decl('.trend-range button[aria-pressed="true"]:focus-visible', "outline-offset")).toBe("2px");
+  // B3-2 (the third browser look, N1122) and B3-2b (the manager's N1125): the range that is read lost its fill and its
+  // shadow - it differed from the others by its weight alone. Its mark is a fill in system colours, which a contrast
+  // theme keeps - never an outline: the focus ring is the outline every control has, and a focused pressed range must
+  // not look like a focused one that is not pressed (with an outline for a mark, it did)
+  test("Trends' pressed range is filled in system colours - its mark is no outline", () => {
+    const pressed = '.trend-range button[aria-pressed="true"]';
+    expect(decl(pressed, "background")).toBe("Highlight");
+    expect(decl(pressed, "color")).toBe("HighlightText");
+    expect(decl(pressed, "outline")).toBeNull();
+    expect(declsOf(forced, `${pressed}:focus-visible`)).toBe("");
+    // nothing undoes it: the block comes after the button's own rule of the same weight (the later wins), and no rule
+    // turns forced colours off
+    expect(mediaAt("(forced-colors: active)")[0]).toBeGreaterThan(css.indexOf(`${pressed} {`));
+    expect(css.indexOf(`${pressed} {`)).toBeGreaterThan(-1);
+    expect(css).not.toMatch(/forced-color-adjust/);
   });
 });

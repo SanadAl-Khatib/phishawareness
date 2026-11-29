@@ -849,10 +849,9 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
   .tr-bar { background: CanvasText; }
   .tr-bar.is-current { background: Highlight; }
   .tr-key.bars i { background: Highlight; }
-  /* the range that is read: its fill and shadow are dropped - an outline of its own, inside it; focused, the ring is
-     outside as on every control (B3-2, N1122) */
-  .trend-range button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
-  .trend-range button[aria-pressed="true"]:focus-visible { outline-offset: 2px; }
+  /* the range that is read: its own fill and shadow are dropped - filled in system colours instead, which a contrast
+     theme keeps; never an outline, the focus ring's own mark (B3-2, N1122; B3-2b, N1125) */
+  .trend-range button[aria-pressed="true"] { background: Highlight; color: HighlightText; }
 }
 
 .trend-detail-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
