@@ -1,7 +1,7 @@
 // Phase 8, RA13 (the accessibility review): Windows' contrast themes (forced colours). The browser replaces the page's
 // colours with the system's and drops box shadows, so what only a background or a shadow says would vanish: the
-// theme switch's knob (on and off would look the same), the current section's marker in the sidebar, the trend's
-// bars. Each gets a system colour of its own in the stylesheet's `forced-colors` block. jsdom has no forced colours:
+// theme switch's knob (on and off would look the same), the current section's marker in the sidebar (and the open
+// Account's, R1c2), the trend's bars. Each gets a system colour of its own in the stylesheet's `forced-colors` block. jsdom has no forced colours:
 // the rules are read, as reflow.test.js reads its own.
 import { describe, expect, test } from "vitest";
 import { css, declsOf, media, mediaAt } from "./test/css.js";
@@ -20,6 +20,15 @@ describe("forced colours keep what a background or a shadow alone says (RA13)", 
 
   test("the current section keeps a marker that is no shadow", () => {
     expect(decl(".tab.active", "border-left")).toBe("3px solid Highlight");
+  });
+
+  // R1c2 (T7, found in R1c): the open Account's own mark - a border's colour and its words' - is forced away by a
+  // contrast theme, and an open Account looked as a closed one. It is marked as the open section is.
+  test("the open Account keeps the same marker", () => {
+    expect(decl(".ghost-btn.active", "border-left")).toBe("3px solid Highlight");
+    // nothing undoes it: the block comes after the entry's own rule of the same weight (the later wins)
+    expect(css.indexOf(".ghost-btn.active {")).toBeGreaterThan(-1);
+    expect(mediaAt("(forced-colors: active)")[0]).toBeGreaterThan(css.indexOf(".ghost-btn.active {"));
   });
 
   test("the trend's bars are drawn - the latest apart from the rest, as its legend says", () => {
