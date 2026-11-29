@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import Skeleton from "./Skeleton.jsx";
 import { getSummary, getDepartments, getCampaigns, getOrgTrend } from "../api.js";
 import { localDateTime } from "../time.js";
 import { BandChip, BAND_COLOR, TrendSparkline, people } from "./shared.jsx";
@@ -133,7 +134,8 @@ export default function Overview({ tenantId, refreshKey, canRecompute = false })
   }, [tenantId, refreshKey]);
 
   if (err) return <div className="center-msg">Couldn't load overview: {err}</div>;
-  if (!summary) return <div className="center-msg"><span className="spinner" />Loading overview...</div>;
+  // drawn as its tiles and panels while read - and said, in a status region his had not (F6, B14)
+  if (!summary) return <Skeleton words="Loading overview..." shape="overview" />;
 
   const total = summary.scored || 0;
   // a department viewer's trend is the department's - its panel says so (S13b; it said "Org")

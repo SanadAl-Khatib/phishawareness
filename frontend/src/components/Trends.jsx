@@ -3,6 +3,7 @@ import { OUTSIDE_COUNTRY, getOrgTrend } from "../api.js";
 import { useSettings } from "../hooks.js";
 import { shortDay } from "../time.js";
 import { BandChip, bandOf, people } from "./shared.jsx";
+import Skeleton from "./Skeleton.jsx";
 
 // Org-level HRS trend. The backend re-scores the tenant at several past dates (decay makes older failures weigh
 // less at each point), so this shows whether the population is improving without any historical-snapshot table.
@@ -81,7 +82,8 @@ export default function Trends({ tenantId, refreshKey, scope = null, settings: g
             a range press is answered in words (FR1, RA6); the drawing is outside it */}
         <div role="status">
           {err ? <div className="center-msg">{err.outside ? "Couldn't load trend." : `Couldn't load trend: ${err.message}`}</div>
-            : !points ? <div className="center-msg"><span className="spinner" />Computing trend...</div>
+            // drawn as its chart while read, said by this region - no second one inside it (F6)
+            : !points ? <Skeleton words="Computing trend..." shape="chart" live={false} />
             : points.length < 2 ? <div className="center-msg">Not enough history to plot a trend yet.</div>
             // nobody scored: the backend's mean of 0 is no reading (N750)
             : !latest.n ? <div className="center-msg">No one is scored here yet.</div>

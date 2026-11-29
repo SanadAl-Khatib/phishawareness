@@ -6,6 +6,7 @@ import { useSettings } from "../hooks.js";
 import { toasts } from "../notify.js";
 import { canKeep, readView, writeView } from "../peopleView.js";
 import { BandChip } from "./shared.jsx";
+import Skeleton from "./Skeleton.jsx";
 
 const COLS = [
   { key: "name",           label: "Name",       sortVal: (r) => (r.full_name || "").toLowerCase() },
@@ -199,7 +200,8 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
   };
 
   if (err) return <div className="center-msg">Couldn't load people: {err}</div>;
-  if (!rows) return <div className="center-msg"><span className="spinner" />Loading people...</div>;
+  // drawn as its table while read - and said (F6)
+  if (!rows) return <Skeleton words="Loading people..." rows={7} className="panel" />;
 
   const sortLabel = COLS.find((c) => c.key === sortKey)?.label || "HRS";
   const open = (r) => onSelect({ id: r.employee_id, name: r.full_name });
