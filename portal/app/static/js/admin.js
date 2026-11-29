@@ -174,6 +174,20 @@ const Adm = (() => {
     const shown=await home('overview');
     if(still() && shown!==false) App.focusHeading();
   }
+  // A page whose read failed (RP4): said in a card of its own, as the overview's - its h1 naming what could not be
+  // loaded, the reason and "Try again" (that page read again); the focus on the h1, the reason said as an alert. It
+  // was "Loading..." for ever, the focus on the page body, and a passing toast.
+  function unread(what, e, act, args){
+    $id('admbody').innerHTML = `
+      <div class="card">
+        <h1>${what} could not be loaded</h1>
+        <p>${App.esc(e.message)}</p>
+        <button class="primary" data-n="${NONCE}" data-act="${act}" data-args='${args}'>Try again</button>
+      </div>`;
+    App.focusHeading(); App.say(e.message,'alert');
+  }
+  // "Try again" on an employee's page: drawn again, the focus on its h1
+  async function retryEmployee(id){ const still=mine(); if(await employeeDetail(id) && still()) App.focusHeading(); }
 
   async function sync(){
     const btn=document.querySelector('[data-act="Adm.sync"]');
@@ -196,7 +210,8 @@ const Adm = (() => {
   async function employees(){
     shownPage+=1;                        // a choice of view: the later one wins (F1 point 2, N651)
     const here=onPage();
-    let rows; try{ rows=await api('/api/portal/admin/employees'); }catch(e){ if(here()) App.fail(e); return; }
+    let rows; try{ rows=await api('/api/portal/admin/employees'); }
+    catch(e){ if(here() && !e.handled) unread('The employees', e, 'Adm.tab', '["employees"]'); return; }
     if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `<div class="card">
@@ -224,7 +239,14 @@ const Adm = (() => {
     if(!again) shownPage+=1;             // a choice of view ("View"): the later one wins (F1 point 2, N651)
     const here=onPage();
     let u, mods; try{ [u,mods]=await Promise.all([api('/api/portal/admin/employees/'+id), api('/api/portal/admin/modules')]); }
-    catch(e){ if(!here()) return null; App.fail(e); return e.handled ? null : false; }
+    catch(e){
+      if(!here() || e.handled) return null;
+      // read again after a change on it (Assign, a reset): the page stays as it was drawn, with what the change
+      // said - only a page that never came is replaced by its failure (RP4)
+      if(again){ App.fail(e); return false; }
+      unread("The employee's page", e, 'Adm.retryEmployee', `["${App.esc(id)}"]`);
+      return false;
+    }
     if(!here()) return null;
     shownEmp=u;
     const body=$id('admbody');
@@ -1012,7 +1034,7 @@ const Adm = (() => {
   async function policies(){
     const here=onPage();
     let pols, mods; try{ [pols,mods]=await Promise.all([api('/api/portal/admin/policies'),api('/api/portal/admin/modules')]); }
-    catch(e){ if(here()) App.fail(e); return; }
+    catch(e){ if(here() && !e.handled) unread('The policies', e, 'Adm.tab', '["policies"]'); return; }
     if(!here()) return;                  // another page is shown now (FX132)
     const modOpts=mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)}</option>`).join('');
     const body=$id('admbody');
@@ -1084,7 +1106,8 @@ const Adm = (() => {
 
   async function modules(){
     const here=onPage();
-    let mods; try{ mods=await api('/api/portal/admin/modules'); }catch(e){ if(here()) App.fail(e); return; }
+    let mods; try{ mods=await api('/api/portal/admin/modules'); }
+    catch(e){ if(here() && !e.handled) unread('The training modules', e, 'Adm.tab', '["modules"]'); return; }
     if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     const qExample='[{"text":"Question?","choices":["A","B","C"],"correct_index":1,"explanation":"why"}]';
@@ -1144,7 +1167,7 @@ const Adm = (() => {
   async function ticketing(){
     const here=onPage();
     let cfg, logs; try{ [cfg,logs]=await Promise.all([api('/api/portal/admin/ticket-config'),api('/api/portal/admin/tickets')]); }
-    catch(e){ if(here()) App.fail(e); return; }
+    catch(e){ if(here() && !e.handled) unread('The ticketing settings', e, 'Adm.tab', '["ticketing"]'); return; }
     if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `
@@ -1192,7 +1215,8 @@ const Adm = (() => {
 
   async function settings(){
     const here=onPage();
-    let s; try{ s=await api('/api/portal/admin/settings'); }catch(e){ if(here()) App.fail(e); return; }
+    let s; try{ s=await api('/api/portal/admin/settings'); }
+    catch(e){ if(here() && !e.handled) unread('The settings', e, 'Adm.tab', '["settings"]'); return; }
     if(!here()) return;                  // another page is shown now (FX132)
     const body=$id('admbody');
     body.innerHTML = `
@@ -1382,7 +1406,7 @@ const Adm = (() => {
     }catch(e){ App.failNamed(e, here, NOT_TESTED); }
   }
 
-  return { authScreen, doLogin, home, tab, overview, retry, sync, employees, employeeDetail,
+  return { authScreen, doLogin, home, tab, overview, retry, sync, employees, employeeDetail, retryEmployee,
            askReset, closeReset, doReset, activity, retryActivity, forget, mine,
            showReview, askReview, closeReview, doReview,
            askAllow, closeAllow, doAllow, askRemove, closeRemove, doRemove,

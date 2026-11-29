@@ -1456,7 +1456,14 @@ const Emp = (() => {
         <td>${h.passed?'<span class="badge Low">Pass</span>':'<span class="badge High">Fail</span>'}</td>
         <td class="small muted">${App.when(h.attempted_at)}</td></tr>`).join('')}
         </tbody></table></div></div>` : `<div class="card muted">No attempts yet.</div>`;
-    }catch(e){ if(here() && asked===histAsked) App.fail(e); }
+    }catch(e){
+      if(!here() || asked!==histAsked || e.handled) return;
+      // said under the page's own h1 - the focus is there - as the Security page says a failed read (RP4)
+      const text='Could not load your training history: '+e.message;
+      body.innerHTML=`<p class="muted">${App.esc(text)}</p>
+        <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.tab" data-args='["history"]'>Try again</button>`;
+      App.say(text,'alert');
+    }
   }
 
   // "Try again" on the error card: the tab it was asked for, and the focus on

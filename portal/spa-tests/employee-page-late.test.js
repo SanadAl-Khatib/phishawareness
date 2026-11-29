@@ -347,7 +347,8 @@ test("History's list answered once History was left: nothing drawn for it", asyn
 
 describe("a page's read that fails once the page was left: not said there", () => {
   const READS = [
-    ["History", "History", HISTORY, `toast: ${BUSY_WORDS}`],
+    // since RP4 said under its page's h1, as the Security page's (failed-reads.test.js) - no longer a toast
+    ["History", "History", HISTORY, `oops: Could not load your training history: ${BUSY_WORDS}`],
     ["the Security page's lists", "Security", SECURITY, `oops: Could not load your sign-ins: ${BUSY_WORDS}`],
     ["the two-step section's count", "Two-step sign-in", TWO_STEP,
      `oops: Could not check your recovery codes: ${BUSY_WORDS}`],
