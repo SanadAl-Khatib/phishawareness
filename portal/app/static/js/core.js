@@ -603,8 +603,17 @@ const App = (() => {
     $('logoutBtn').classList.toggle('hidden', !signedIn);
     $('who').textContent = state.mode==='employee'&&state.empUser ? state.empUser.email
       : state.mode==='admin'&&state.admin ? state.admin.email : '';
-    // the 8-hour end: 30 idle minutes end a sign-in sooner (review C5)
-    $('until').textContent = signedIn&&state.until ? 'Sign-in ends by '+clock(state.until)+' at the latest' : '';
+    // the 8-hour end: 30 idle minutes end a sign-in sooner (review C5). Said in the rail's account block and in the
+    // phone bar - never out of sight (N1001): on a phone the account block is in the closed drawer
+    const ends = signedIn&&state.until ? clock(state.until) : '';
+    endsBy($('until'), ends); endsBy($('untilBar'), ends);
+  }
+  // "Sign-in ends by <time> at the latest" in three parts, so that the folded rail can show the time alone - the
+  // style sheet clips the words around it for the eye; a screen reader still hears the whole sentence (N1001)
+  function endsBy(el, time){
+    const part=(cls, text)=>{ const s=document.createElement('span'); s.className=cls; s.textContent=text; return s; };
+    el.replaceChildren(...(time
+      ? [part('until-words', 'Sign-in ends by '), part('until-time', time), part('until-words', ' at the latest')] : []));
   }
 
   // The shell's own controls are index.html's (Phase 8, item 5a), bound once at load as Sign out is. The skip

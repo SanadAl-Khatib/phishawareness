@@ -182,9 +182,14 @@ def test_signing_in_binds_the_tab_and_starts_the_watch():
 
 
 def test_the_header_says_until_when():
-    assert 'id="until"' in INDEX
+    # in the rail's account block and in the phone bar (N1001; spa-tests/sign-in-end.test.js draws both)
+    assert 'id="until"' in INDEX and 'id="untilBar"' in INDEX
     chrome = _fn("setChrome")
-    assert "'Sign-in ends by '+clock(state.until)+' at the latest'" in chrome
+    assert "const ends = signedIn&&state.until ? clock(state.until) : '';" in chrome
+    assert "endsBy($('until'), ends); endsBy($('untilBar'), ends);" in chrome
+    ends = _fn("endsBy")
+    assert "part('until-words', 'Sign-in ends by ')" in ends
+    assert "part('until-words', ' at the latest')" in ends
 
 
 def test_a_used_link_signs_this_browser_out_at_the_server():

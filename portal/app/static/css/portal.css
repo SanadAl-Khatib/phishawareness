@@ -149,13 +149,16 @@ main:focus{outline:none}
 /* the phone (item 8, BW2): a bar with the menu button; the rail is a drawer - off the screen, hidden and inert
    while closed (Tab and a screen reader never reach it), over the page with a shade while open; targets 44 px */
 .phone-bar{display:none}
+.until-bar:empty{display:none}
 .drawer-close{display:none}
 @media(max-width:760px){
   /* one column: the header (the phone bar - the drawer is fixed, out of the flow) as tall as its bar, the main part
      the rest of the screen's height - rows that say nothing are both stretched by the shell's min-height (B2-2) */
   .shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
-  .phone-bar{display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:30;padding:6px 12px;
-    background:var(--bg2);border-bottom:1px solid var(--line)}
+  .phone-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;position:sticky;top:0;z-index:30;
+    padding:6px 12px;background:var(--bg2);border-bottom:1px solid var(--line)}
+  /* the sign-in's end on a line of its own under the bar's row (N1001) */
+  .until-bar{flex-basis:100%;margin:0;font-size:12px;line-height:1.4;color:var(--muted)}
   .phone-bar .name{min-width:0;font-family:var(--display);font-size:14px;font-weight:600;overflow-wrap:anywhere}
   .menu-btn{display:inline-flex;align-items:center;gap:8px;min-width:44px;min-height:44px;padding:0 12px}
   .menu-btn svg{width:20px;height:20px}
@@ -171,12 +174,13 @@ main:focus{outline:none}
 }
 @media(prefers-reduced-motion:reduce){.rail{transition:none}}
 /* folded (item 7, N708): a column of icons, 76 px. Every word of the rail is clipped for the eye, never removed -
-   each button keeps its name. Only above 760 px: at 760 px or narrower the rail is the phone's drawer, never
-   folded. */
+   each button keeps its name; only the time the sign-in ends by stays in sight (N1001). Only above 760 px: at
+   760 px or narrower the rail is the phone's drawer, never folded. */
 @media(min-width:761px){
   html[data-fold="1"] .shell{grid-template-columns:76px minmax(0,1fr)}
   html[data-fold="1"] .rail{padding:20px 10px 16px;align-items:center}
-  html[data-fold="1"] .rail .label,html[data-fold="1"] .brand-copy,html[data-fold="1"] .account .who,
+  html[data-fold="1"] .rail .label,html[data-fold="1"] .brand-copy,html[data-fold="1"] .account #who,
+  html[data-fold="1"] .account .until-words,
   html[data-fold="1"] .side-nav .pill{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;
     clip:rect(0 0 0 0);white-space:nowrap;border:0}
   /* its page buttons fill its width, the marked page's tint a block - not 18 px round the icon (B2-3) */
