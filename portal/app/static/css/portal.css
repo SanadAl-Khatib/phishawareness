@@ -96,10 +96,11 @@ h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1.02rem}
 .spacer{height:14px}
 
 /* the shell (Phase 8, item 5a): a rail at the side - the product, its pages, the account at its foot - and the
-   main part, a reading column of 1080 px at most. Below 760 px the rail sits above the page and wraps (the
-   drawer is item 8). The skip link comes first in the tab order and shows when it has the focus - but each
-   screen puts the focus on its own h1 when it is drawn (item 6), so on a first load Tab goes on into the
-   screen and Shift+Tab goes back through the rail (on a phone, the menu button) to the skip link. */
+   main part, a reading column of 1080 px at most. At 760 px or narrower the rail is a drawer over the page,
+   opened from the phone bar's menu button (item 8). The skip link comes first in the tab order and shows
+   when it has the focus - but each screen puts the focus on its own h1 when it is drawn (item 6), so on a
+   first load Tab goes on into the screen and Shift+Tab goes back through the rail (on a phone, the menu
+   button) to the skip link. */
 .shell{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
 .rail{position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:22px;
   padding:20px 14px 16px;background:var(--bg2);border-right:1px solid var(--line)}
@@ -109,7 +110,7 @@ h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1.02rem}
 .brand-copy{display:flex;flex-direction:column;min-width:0}
 .brand .name{font-family:var(--display);font-size:15px;font-weight:600;line-height:1.2}
 .brand .mode{font-size:12px;line-height:1.35;color:var(--muted)}
-/* the account's pages (item 5b): a column of real buttons, the one shown marked */
+/* the account's pages (Phase 8, item 5b): a column of real buttons, the one shown marked */
 .side-nav{display:flex;flex-direction:column;gap:2px}
 .side-nav[hidden]{display:none}
 .side-nav .tab{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:9px 10px;border:0;
@@ -169,7 +170,8 @@ main:focus{outline:none}
 }
 @media(prefers-reduced-motion:reduce){.rail{transition:none}}
 /* folded (item 7, N708): a column of icons, 76 px. Every word of the rail is clipped for the eye, never removed -
-   each button keeps its name. Only above 760 px: below, the rail sits above the page. */
+   each button keeps its name. Only above 760 px: at 760 px or narrower the rail is the phone's drawer, never
+   folded. */
 @media(min-width:761px){
   html[data-fold="1"] .shell{grid-template-columns:76px minmax(0,1fr)}
   html[data-fold="1"] .rail{padding:20px 10px 16px;align-items:center}

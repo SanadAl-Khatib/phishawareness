@@ -2,7 +2,8 @@
 // where the keyboard focus is. `input:focus{outline:none;border-color:...}` took the browser's own ring away from
 // every input - and a border colour draws nothing on a native radio or box (the browser paints those itself): the
 // "Allow until" choices (the dialog's first focus), the picker's boxes, the quiz's answers and the Settings boxes
-// showed no focus at all. Now they have a ring of their own, as the console's (`frontend/src/styles.css:60`); the
+// showed no focus at all. Now they have a ring of their own, as the console's (`frontend/src/styles.css`, its
+// `:focus-visible` rule); the
 // text fields keep their look - no ring, their border in the accent colour.
 //
 // The cascade is the browser's: of the rules of the page's style sheet that apply to the focused element (by keyboard, nothing

@@ -599,7 +599,7 @@ const App = (() => {
     $('modeLabel').textContent = state.mode==='employee' ? 'Employee'
       : state.mode==='admin' ? 'Administrator' : '';
     const signedIn = (state.mode==='employee'&&state.empUser)||(state.mode==='admin'&&state.admin);
-    if(!signedIn){ rail(''); if(drawerOpen()) drawer(false); }    // no account's pages, no open drawer (5b, 8)
+    if(!signedIn){ rail(''); if(drawerOpen()) drawer(false); }    // no account's pages, no open drawer (Phase 8, items 5b, 8)
     $('logoutBtn').classList.toggle('hidden', !signedIn);
     $('who').textContent = state.mode==='employee'&&state.empUser ? state.empUser.email
       : state.mode==='admin'&&state.admin ? state.admin.email : '';

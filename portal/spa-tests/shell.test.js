@@ -1,5 +1,5 @@
 // Phase 8, item 5a: the page's shell - a rail at the side with the product's mark and name, the pages'
-// navigation (its buttons come in item 5b) and the account block at its foot; the main part holding the page and
+// navigation (its buttons came with Phase 8, item 5b) and the account block at its foot; the main part holding the page and
 // its messages; a skip link first (N709); the theme switch (N707). The ids the page and its tests use are kept.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

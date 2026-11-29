@@ -6,7 +6,7 @@ document.addEventListener('DOMContentLoaded', App.boot);
 // portal's own App / Emp / Adm functions can be called this way.
 const ACTIONS = { App, Emp, Adm };
 document.getElementById('logoutBtn').addEventListener('click', () => App.logout());
-App.bindShell();                          // the skip link and the theme switch (Phase 8, item 5a)
+App.bindShell();                          // the skip link, the theme switch and the fold (Phase 8, items 5a, 7)
 App.bindDrawer();                         // the phone's drawer (item 8)
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
