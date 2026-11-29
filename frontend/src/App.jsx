@@ -7,6 +7,7 @@ import { useLatest } from "./hooks.js";
 import { holdInert } from "./modality.js";
 import { takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
+import { readRoute, routeHash } from "./route.js";
 import { useShell } from "./shell.js";
 import { localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
@@ -54,6 +55,14 @@ const PAGES = {
   account: { name: "Account", line: "Your two-step sign-in and your security", own: true },
 };
 const allowed = (id, role) => !PAGES[id].roles || PAGES[id].roles.includes(role);
+// The address (Phase 8, R1b - route.js reads and writes it): the view an address opens for this person - one they may
+// open, else the Overview - and the address written, the page's own path kept
+const routedView = (route, role) => (route && allowed(route.view, role) ? route.view : "overview");
+function writeAddress(hash, push) {
+  const url = `${window.location.pathname}${window.location.search}${hash}`;
+  if (push) window.history.pushState(null, "", url);
+  else window.history.replaceState(null, "", url);
+}
 // ... and the Overview's line for a department viewer, whose Overview is their department's - not "across the
 // organisation" (RA9)
 const DEPARTMENT_OVERVIEW = "Risk across the department at a glance";
@@ -132,7 +141,8 @@ function Console({ initialLink }) {
   const [orgsErr, setOrgsErr] = useState("");
   const [sampleOff, setSampleOff] = useState(false);   // "Load sample data" answered 404
   const [leaving, setLeaving] = useState(false);       // the server is ending the session
-  const [view, setView] = useState("overview");   // the view the person chose (showView, the one setter)
+  // the view the person chose (showView, the one setter) - at first the one the address names (R1b)
+  const [view, setView] = useState(() => routedView(readRoute(window.location.hash), getSession()?.role));
   const [choice, setChoice] = useState(null);     // picked in the top bar, not opened yet
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -171,11 +181,13 @@ function Console({ initialLink }) {
     }
   });
   // THE one setter of the view (the code review's RC8 / RC9: "tab" meant the view, the sidebar's buttons and the
-  // browser's tab): a move the person asks for names where the focus goes once it is drawn - the view's name (N706);
-  // a sign-in starts on the Overview with no move
-  const showView = (id, focusTo = null) => {
+  // browser's tab): a move the person asks for names where the focus goes once it is drawn - the view's name (N706)
+  // - and is a new entry in the history (`push`, R1b); a sign-in opens the view its address names, with no move
+  const pushNext = useRef(false);
+  const showView = (id, { focus = null, push = false } = {}) => {
     setView(id);
-    focusNext.current = focusTo;
+    focusNext.current = focus;
+    pushNext.current = push;
   };
   const latestOrgs = useLatest();
   const shownLink = useRef(link);     // the link page on screen now (read after an await)
@@ -215,7 +227,7 @@ function Console({ initialLink }) {
     setEnded(null);
     setOrgs(null);
     setSampleOff(false);
-    showView("overview");
+    showView(routedView(readRoute(window.location.hash), s.role));   // a deep link waits for the sign-in (R1b)
     setNotice("");     // never show the previous session's error
     setCodesLeft(recoveryCodesLeft);
     setConfirming(null);   // a question for the last session's code is over (api.js ended it)
@@ -247,7 +259,8 @@ function Console({ initialLink }) {
     rememberOrg(id);
     setSelected(null);
     setNotice("");
-    showView("overview", () => pageTitle.current);   // an organisation opened: the focus says where (N706)
+    // an organisation opened: the focus says where (N706)
+    showView("overview", { focus: () => pageTitle.current, push: true });
   }
 
   // Sign-in is offered again only once the server has answered: a late answer
@@ -255,6 +268,7 @@ function Console({ initialLink }) {
   // (review FX20, api.js logout).
   async function signOut() {
     const was = session;
+    writeAddress("", false);        // the next sign-in at this browser starts on the Overview (R1b)
     moveOn();
     setLeaving(true);
     setSess(null);
@@ -348,6 +362,16 @@ function Console({ initialLink }) {
   // (not while an account link's page shows: no console to keep - review FX24)
   const consoleShown = !!session && link === null
     && !(session.role === "dept_viewer" && !session.department_scope);
+  // The organisation on show: the account's own - or the super admin's pick,
+  // once the list confirms it still exists (a stale id opens nothing).
+  const org = isSuper ? (orgs || []).find((o) => o.id === orgId) || null : null;
+  const tid = isSuper ? (org ? org.id : null) : session?.tenant_id ?? null;
+  // "account" is the person's own (their two-step sign-in, their Security page) and "review" the
+  // administrators' "To review" list (Phase 7a, N20 - the super admin's spans organisations):
+  // neither needs an organisation open
+  const canReview = allowed("review", session?.role);
+  // the view on show: the one chosen - or, with no organisation open, the list of them (a super administrator's)
+  const shown = view === "account" || (view === "review" && canReview) ? view : tid ? view : "organisations";
   // the phone drawer is closed whenever the console is not shown - a sign-out (its button is in the drawer), a 401, a
   // link's page: the next sign-in in this tab starts with the page live, its first words heard (FR1, RR1). Menu is
   // gone then, so no focus moves.
@@ -398,6 +422,49 @@ function Console({ initialLink }) {
     wasAsking.current = watch.warning;
     stayedHere.current = false;
   }, [watch.warning]);
+  // The address follows what is shown (R1b): a move the person asked for is a new entry in the history, anything
+  // else replaces the current one. Written while the console shows - and for a super administrator once their list
+  // of organisations is read: until then the organisation, and so the view, is not known.
+  useEffect(() => {
+    const push = pushNext.current;
+    pushNext.current = false;
+    if (!consoleShown || (isSuper && orgs === null)) return;
+    const hash = routeHash({ view: shown });
+    if (window.location.hash !== hash) writeAddress(hash, push);
+  });
+  // Back and Forward - and an address typed in - open what they name, as a move does; never over a question ("Still
+  // there?", the code to go on) or a page the Account view holds: the address is put back as it was, and the held
+  // page says why. Before the console shows, nothing: the sign-in reads the address when it is done. Heard as the
+  // address's #part changes - for Back and Forward too (every entry the console writes has a #part of its own).
+  const applyRoute = useRef(null);
+  applyRoute.current = (route) => {
+    if (!consoleShown) return;
+    const here = routeHash({ view: shown });
+    const asked = routedView(route, session.role);
+    if (watch.warning || confirming !== null || held) {
+      if (window.location.hash !== here) writeAddress(here, false);
+      if (held) setHeldAsks((n) => n + 1);
+      return;
+    }
+    if (asked === shown) {
+      if (window.location.hash !== here) writeAddress(here, false);
+      return;
+    }
+    if (drawerOpen) {
+      movedOn.current = true;
+      setNavOpen(false);
+    }
+    showView(asked, { focus: () => pageTitle.current });
+  };
+  useEffect(() => {
+    const onAddress = () => {
+      const route = readRoute(window.location.hash);
+      if (route) applyRoute.current(route);
+    };
+    window.addEventListener("hashchange", onAddress);
+    return () => window.removeEventListener("hashchange", onAddress);
+  }, []);
+
   async function stayHere() {
     stayedHere.current = true;
     try {
@@ -436,16 +503,6 @@ function Console({ initialLink }) {
     );
   }
 
-  // The organisation on show: the account's own - or the super admin's pick,
-  // once the list confirms it still exists (a stale id opens nothing).
-  const org = isSuper ? (orgs || []).find((o) => o.id === orgId) || null : null;
-  const tid = isSuper ? (org ? org.id : null) : session.tenant_id;
-  // "account" is the person's own (their two-step sign-in, their Security page) and "review" the
-  // administrators' "To review" list (Phase 7a, N20 - the super admin's spans organisations):
-  // neither needs an organisation open
-  const canReview = allowed("review", session.role);
-  // the view on show: the one chosen - or, with no organisation open, the list of them (a super administrator's)
-  const shown = view === "account" || (view === "review" && canReview) ? view : tid ? view : "organisations";
   const canRecompute = MANAGERS.includes(session.role);
   const canManage = allowed("manage", session.role);
 
@@ -522,7 +579,7 @@ function Console({ initialLink }) {
     // first" is set in a page that is live again, and the focus goes back to Menu (FR1, RR3 - FX2 on phones)
     if (held && drawerOpen) setNavOpen(false);
     unlessHeld(() => {
-      showView(id, () => pageTitle.current);
+      showView(id, { focus: () => pageTitle.current, push: true });
       if (drawerOpen) {
         movedOn.current = true;
         setNavOpen(false);
@@ -684,7 +741,7 @@ function Console({ initialLink }) {
                 <button className="btn btn-xs"
                         onClick={() => {
                           setCodesLeft(null);
-                          showView("account", () => accountTitle.current);
+                          showView("account", { focus: () => accountTitle.current, push: true });
                         }}>
                   Open two-step sign-in</button>
                 {" "}
