@@ -895,6 +895,17 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 .gp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 4px 12px; }
 .gp-grid > * { min-width: 0; }
 .gp-grid .input { width: 100%; min-width: 0; }
+/* the toasts (F5): at the page's lower corner, over the content and its bar (20), under every drawer (40-50) and
+   dialog (60); a phone's across its width */
+.toasts { position: fixed; right: 16px; bottom: 16px; z-index: 30; display: flex; flex-direction: column; gap: 8px;
+  width: max-content; max-width: min(360px, calc(100vw - 32px)); }
+.toast { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--radius);
+  background: var(--ink-700); color: var(--text); border: 1px solid var(--line-strong); box-shadow: var(--shadow);
+  font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.toast .btn { margin-left: auto; flex: none; }
+@media (max-width: 760px) {
+  .toasts { left: 16px; width: auto; max-width: none; }
+}
 .int-wrap { display: flex; flex-direction: column; gap: 16px; }
 /* GoPhish's section (F2): its name and line, its panels apart as the page's are; its name between the page's (20 px)
    and a panel's (14 px) */

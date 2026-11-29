@@ -23,6 +23,7 @@ import People from "./components/People.jsx";
 import ReviewList from "./components/ReviewList.jsx";
 import SecurityPanel from "./components/SecurityPanel.jsx";
 import StillThere from "./components/StillThere.jsx";
+import Toasts from "./components/Toasts.jsx";
 import Trends from "./components/Trends.jsx";
 import ThemeSwitch from "./components/ThemeSwitch.jsx";
 import { Icon, Mark } from "./components/icons.jsx";
@@ -842,6 +843,10 @@ function Console({ initialLink }) {
           {shown === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email}
                                                      settings={settings} onSettings={setSettings} />}
         </div>
+        {/* the toasts (F5): in the workspace, so the phone's drawer, "Still there?" and every dialog put their Undo out
+            of reach with the rest of the page; a move to another view, organisation or account takes them away - an
+            Undo belongs to the page it was made on */}
+        <Toasts key={`${shown}|${tid}|${session.email}`} />
         </main>
 
         {selected && tid && (
