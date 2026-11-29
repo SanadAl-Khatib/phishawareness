@@ -207,12 +207,16 @@ async def _other_account(request, exc: OtherAccount):
                         content={"detail": exc.detail, "code": "other_account"})
 
 
-app.add_middleware(SecurityHeadersMiddleware)
+# Middleware order: Starlette makes the LAST one added the OUTERMOST. So a request passes the security
+# headers -> CORS -> the rate limit -> the app, and every answer - the limiter's 429 and the answers CORS
+# makes itself included - gets the security headers on its way out (Phase 8, RS4: the limiter and CORS
+# were outside them; the backend's order since its review FA-L6). Preflights never reach the limiter.
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware, allow_origins=settings.cors_list(),
     allow_methods=["*"], allow_headers=["*"],
 )
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.get("/health")

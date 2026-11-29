@@ -57,9 +57,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         h.setdefault("Referrer-Policy", "no-referrer")
         h.setdefault("Permissions-Policy",
                      "geolocation=(), microphone=(), camera=()")
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith(("/api/", "/dev/")):
             # the portal's own API answers are never stored - not by the browser, not on the way: a
-            # person's training, sign-ins and lists stay off a shared computer's disk (Phase 8, item 1c)
+            # person's training, sign-ins and lists stay off a shared computer's disk (Phase 8, item 1c);
+            # nor are the development outbox's pages, which hold live account links (RS4)
             h.setdefault("Cache-Control", "no-store")
         elif _revalidate(request.url.path):
             h.setdefault("Cache-Control", "no-cache")

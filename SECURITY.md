@@ -581,8 +581,13 @@ endpoints actively reject credential-shaped fields.
   `Permissions-Policy`, and a **Content-Security-Policy** (`default-src 'none'`
   on the JSON API; a locked, self+inline policy on the portal SPA with
   `frame-ancestors 'none'`, `object-src 'none'`, `base-uri`). `Strict-Transport-
-  Security` is emitted in production. API answers are `Cache-Control: no-store`:
-  the backend's, and since Phase 8 the portal's (every answer under `/api/`).
+  Security` is emitted in production. In both services it is the outermost
+  middleware, so every answer gets these headers on its way out - a rate
+  limiter's 429 and an answer CORS makes itself included (the portal's since
+  Phase 8, RS4); only a crash's bare 500, which the framework makes outside every
+  middleware, goes without them. API answers are `Cache-Control: no-store`: the
+  backend's, and since Phase 8 the portal's - every answer under `/api/`, and the
+  development outbox's pages under `/dev/` (they hold live account links).
   The portal page's own files (`/` and every `.html`, `.js`, `.css` file) are
   `Cache-Control: no-cache`: the browser asks again at each use (an unchanged
   file is a short 304), so a new page never runs with old scripts (Phase 8).
