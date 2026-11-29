@@ -829,6 +829,18 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 .tr-xlabel { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap;
   color: var(--text-faint); font-family: var(--mono); font-size: 10px; }
 .tr-note { margin: 12px 0 0; color: var(--text-faint); font-size: 12.5px; line-height: 1.55; }
+/* Windows' contrast themes (forced colours, RA13): the browser replaces the page's colours with the system's and drops
+   box shadows - what a background or a shadow alone says gets a system colour of its own: the switch's knob (on and
+   off would look the same), the current section's marker, the trend's bars (forcedColors.test.js). After every base
+   rule it overrides: a media query adds no weight, so the later rule would win (fr1Look.test.js, RC2) */
+@media (forced-colors: active) {
+  .switch-knob { background: CanvasText; }
+  .theme-switch[aria-checked="true"] .switch-knob { background: Highlight; }
+  .tab.active { border-left: 3px solid Highlight; }
+  .tr-bar { background: CanvasText; }
+  .tr-bar.is-current { background: Highlight; }
+  .tr-key.bars i { background: Highlight; }
+}
 
 .trend-detail-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
   gap: 8px 14px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line-soft); }
