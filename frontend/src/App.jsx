@@ -37,16 +37,22 @@ const SIGN_OUT_BUSY = "Signing out did not finish - the server is busy. Try agai
 const SIGN_OUT_UNCONFIRMED = "You are signed out here, but the server did not confirm it - the sign-in "
   + "ends by itself after 30 minutes without use.";
 
-// What each view is called - its h1 in the top bar and the page's title - and the line under it (Phase 8, S7)
+// The views: what each is called - its h1 in the top bar, the page's title and its button - the line under its name,
+// and who may open it (Phase 8, S7; the code review's lead 10: ONE list for the sidebar, and for the routes and the
+// command palette to come). `inOrg`: only while an organisation is open; `roles`: only those (none: everyone);
+// `own`: the person's own page - its button is in the account block, not in the navigation. The navigation lists
+// the others in this order.
+const MANAGERS = ["super_admin", "org_admin", "operator"];
 const PAGES = {
-  overview: ["Overview", "Risk across the organisation at a glance"],
-  people: ["People", "Each person's scores, band and department"],
-  trends: ["Trends", "How risk moves over time"],
-  manage: ["Manage", "Campaigns, people and settings"],
-  organisations: ["Organisations", "Open an organisation to work in"],
-  review: ["To review", "Sign-ins and changes worth a look"],
-  account: ["Account", "Your two-step sign-in and your security"],
+  overview: { name: "Overview", line: "Risk across the organisation at a glance", inOrg: true },
+  people: { name: "People", line: "Each person's scores, band and department", inOrg: true },
+  trends: { name: "Trends", line: "How risk moves over time", inOrg: true },
+  manage: { name: "Manage", line: "Campaigns, people and settings", inOrg: true, roles: MANAGERS },
+  organisations: { name: "Organisations", line: "Open an organisation to work in", roles: ["super_admin"] },
+  review: { name: "To review", line: "Sign-ins and changes worth a look", roles: ["super_admin", "org_admin"] },
+  account: { name: "Account", line: "Your two-step sign-in and your security", own: true },
 };
+const allowed = (id, role) => !PAGES[id].roles || PAGES[id].roles.includes(role);
 // ... and the Overview's line for a department viewer, whose Overview is their department's - not "across the
 // organisation" (RA9)
 const DEPARTMENT_OVERVIEW = "Risk across the department at a glance";
@@ -523,11 +529,11 @@ function Console({ initialLink }) {
   // "account" is the person's own (their two-step sign-in, their Security page) and "review" the
   // administrators' "To review" list (Phase 7a, N20 - the super admin's spans organisations):
   // neither needs an organisation open
-  const canReview = ["super_admin", "org_admin"].includes(session.role);
+  const canReview = allowed("review", session.role);
   // the view on show: the one chosen - or, with no organisation open, the list of them (a super administrator's)
   const shown = view === "account" || (view === "review" && canReview) ? view : tid ? view : "organisations";
-  const canRecompute = ["super_admin", "org_admin", "operator"].includes(session.role);
-  const canManage = ["super_admin", "org_admin", "operator"].includes(session.role);
+  const canRecompute = MANAGERS.includes(session.role);
+  const canManage = allowed("manage", session.role);
 
   // A 401 signs the user out (api.js); anything else is shown here - these
   // two actions have no view of their own to report into (audit H18).
@@ -579,7 +585,7 @@ function Console({ initialLink }) {
   }
   const stillThere = watch.warning && confirming === null;
   const page = PAGES[shown] ? shown : "overview";
-  const [pageName, viewLine] = PAGES[page];
+  const { name: pageName, line: viewLine } = PAGES[page];
   const pageLine = page === "overview" && session.department_scope ? DEPARTMENT_OVERVIEW : viewLine;
   const context = org?.name || session.department_scope || "";
   // a deliberate move to another view: the focus goes to its title, which says where the person now is (N706)
@@ -609,10 +615,13 @@ function Console({ initialLink }) {
       }
     });
   };
-  const tabButton = (id, label) => (
-    <button className={`tab ${shown === id ? "active" : ""}`} aria-current={shown === id ? "page" : undefined}
-            onClick={() => go(id)} title={tips ? label : undefined}>
-      <Icon name={id} /><span className="label">{label}</span>
+  // the navigation's views, from PAGES: those this person may open now - with an organisation open or not
+  const listed = Object.keys(PAGES).filter((id) => !PAGES[id].own && (!PAGES[id].inOrg || tid)
+    && allowed(id, session.role));
+  const tabButton = (id) => (
+    <button key={id} className={`tab ${shown === id ? "active" : ""}`} aria-current={shown === id ? "page" : undefined}
+            onClick={() => go(id)} title={tips ? PAGES[id].name : undefined}>
+      <Icon name={id} /><span className="label">{PAGES[id].name}</span>
     </button>
   );
   return (
@@ -647,16 +656,7 @@ function Console({ initialLink }) {
           </button>
           {/* named as the portal's navigation is (N1120) */}
           <nav className="tabs" aria-label="Pages">
-            {tid && (
-              <>
-                {tabButton("overview", "Overview")}
-                {tabButton("people", "People")}
-                {tabButton("trends", "Trends")}
-                {canManage && tabButton("manage", "Manage")}
-              </>
-            )}
-            {isSuper && tabButton("organisations", "Organisations")}
-            {canReview && tabButton("review", "To review")}
+            {listed.map(tabButton)}
           </nav>
           {/* what is the person's own, under one name - tests and screen readers find it there wherever the
               layout puts it (Phase 8, S1) */}
@@ -673,9 +673,9 @@ function Console({ initialLink }) {
             </div>
             <button className={`ghost-btn${shown === "account" ? " active" : ""}`} ref={accountButton}
                     aria-current={shown === "account" ? "page" : undefined}
-                    title={tips ? "Account" : undefined}
+                    title={tips ? PAGES.account.name : undefined}
                     onClick={() => go("account")}>
-              <Icon name="account" /><span className="label">Account</span>
+              <Icon name="account" /><span className="label">{PAGES.account.name}</span>
             </button>
             <ThemeSwitch title={tips ? "Dark mode" : undefined} />
             <button className="ghost-btn" onClick={signOut} title={tips ? "Sign out" : undefined}>
