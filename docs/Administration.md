@@ -447,7 +447,9 @@ this repository. Whatever serves it MUST send these headers (Phase 8, the securi
 
   Checked against what the built console loads: its scripts are files of its own site (the bundle under `/assets/`
   and `/theme-boot.js`; `index.html` has no inline script, no inline handler and no inline style sheet); its one style
-  sheet; its fonts from `/fonts/`; its favicon `/favicon.svg` and inline SVG drawings. React's `style` props are set
+  sheet; its fonts from `/fonts/`; its favicon `/favicon.svg` and inline SVG drawings; its app manifest
+  `/manifest.webmanifest` and the icons under `/icons/` (`manifest-src` falls back to `default-src 'self'`). React's
+  `style` props are set
   through the CSS object model, which `style-src 'self'` allows. `form-action` does not fall back to `default-src`,
   so it is named: every form of the console is sent by its script and names no address. Three notes:
   - `connect-src 'self'` holds while the API is served from the console's own origin (the default:
@@ -460,10 +462,14 @@ this repository. Whatever serves it MUST send these headers (Phase 8, the securi
   - `frame-ancestors` works only as a header (never in a `<meta>` tag).
 - **Caching:** `Cache-Control: no-cache` for `/`, `/index.html` and `/theme-boot.js` - they name the current build,
   and a browser must ask again after an upgrade. The files under `/assets/` carry a hash in their names and may be
-  kept long (`Cache-Control: max-age=31536000, immutable`). `/fonts/` and `/favicon.svg` keep their names when their
-  content changes: a short cache only (for example a day).
+  kept long (`Cache-Control: max-age=31536000, immutable`). `/fonts/`, `/favicon.svg`, `/manifest.webmanifest` and
+  `/icons/` keep their names when their content changes: a short cache only (for example a day).
 - **Types:** `X-Content-Type-Options: nosniff`, with each file's correct type - `text/html`, `text/javascript`,
-  `text/css`, `font/woff2`, `image/svg+xml`.
+  `text/css`, `font/woff2`, `image/svg+xml`, `image/png`, and `application/manifest+json` for the manifest.
+- **The installable app** (Phase 8, O2a): a browser that offers to install the console as an app of its own does so
+  from its manifest - over `https`, or on the machine it runs on (`localhost`). It has no service worker yet: the
+  installed app needs its server, as the page does. Its icons are drawn from the console's mark by
+  `frontend/scripts/icons.js` (`node scripts/icons.js` from `frontend/` after the mark changes).
 - **The backend's own headers** (`backend/app/api/security_headers.py`), on the console's files too:
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
   `Permissions-Policy: geolocation=(), microphone=(), camera=(), interest-cohort=()`,
