@@ -117,13 +117,15 @@ const Adm = (() => {
     catch(e){
       if(e.handled) return false;        // signed out (or another account): that screen says so
       if(!here()) return false;          // another page is shown now (FX132): nothing of this one
+      // no answer at all: the page's own words, never the browser's ("Failed to fetch" - Y4, N1013)
+      const why=e.status ? e.message : 'The portal did not answer.';
       $id('admbody').innerHTML = `
         <div class="card">
           <h1>The overview could not be loaded</h1>
-          <p>${App.esc(e.message)}</p>
+          <p>${App.esc(why)}</p>
           <button class="primary" data-n="${NONCE}" data-act="Adm.retry">Try again</button>
         </div>`;
-      App.focusHeading(); App.say(e.message,'alert');
+      App.focusHeading(); App.say(why,'alert');
       return false;
     }
     if(!here()) return false;
@@ -176,14 +178,17 @@ const Adm = (() => {
   // A page whose read failed (RP4): said in a card of its own, as the overview's - its h1 naming what could not be
   // loaded, the reason and "Try again" (that page read again); the focus on the h1, the reason said as an alert. It
   // was "Loading..." for ever, the focus on the page body, and a passing toast.
+  // No answer at all - the network gone, the server down: the page's own words, never the browser's ("Failed to
+  // fetch", "Load failed" - Y4, N1013), as everywhere else on the page.
   function unread(what, e, act, args){
+    const why=e.status ? e.message : 'The portal did not answer.';
     $id('admbody').innerHTML = `
       <div class="card">
         <h1>${what} could not be loaded</h1>
-        <p>${App.esc(e.message)}</p>
+        <p>${App.esc(why)}</p>
         <button class="primary" data-n="${NONCE}" data-act="${act}" data-args='${args}'>Try again</button>
       </div>`;
-    App.focusHeading(); App.say(e.message,'alert');
+    App.focusHeading(); App.say(why,'alert');
   }
   // "View" and "Try again" open an employee's page: drawn, the focus on its h1 (RP3)
   async function openEmployee(id){ const still=mine(); if(await employeeDetail(id) && still()) App.focusHeading(); }

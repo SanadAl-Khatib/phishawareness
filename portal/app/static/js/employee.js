@@ -591,13 +591,14 @@ const Emp = (() => {
       // not a passing toast over the old screen: say it, and offer the way on
       // (re-review A3 - "Signed in." was announced over a failed load)
       App.title('Training not loaded');
+      const why=e.status ? e.message : 'The portal did not answer.';      // never the browser's words (N1013)
       App.view().innerHTML = `
         <div class="card auth-card">
           <h1>Your training could not be loaded</h1>
-          <p>${App.esc(e.message)}</p>
+          <p>${App.esc(why)}</p>
           <button class="primary" data-n="${NONCE}" data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>
         </div>`;
-      App.focusHeading(); App.say(e.message,'alert');
+      App.focusHeading(); App.say(why,'alert');
       return false;
     }
     if(!here()) return false;            // another page chosen meanwhile: the later choice wins (R2-F6)
@@ -1470,7 +1471,7 @@ const Emp = (() => {
     }catch(e){
       if(!here() || asked!==histAsked || e.handled) return;
       // said under the page's own h1 - the focus is there - as the Security page says a failed read (RP4)
-      const text='Could not load your training history: '+e.message;
+      const text='Could not load your training history: '+(e.status ? e.message : 'The portal did not answer.');
       body.innerHTML=`<p class="muted">${App.esc(text)}</p>
         <button type="button" class="ghost" data-n="${NONCE}" data-act="Emp.tab" data-args='["history"]'>Try again</button>`;
       App.say(text,'alert');

@@ -275,7 +275,8 @@ def test_a_dashboard_that_did_not_load_says_so():
     for part in ("App.title('Training not loaded');", "<h1>Your training could not be loaded</h1>",
                  """data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>""",
                  "App.focusHeading();",
-                 "App.say(e.message,'alert');", "return false;"):
+                 "const why=e.status ? e.message : 'The portal did not answer.';",
+                 "App.say(why,'alert');", "return false;"):
         assert part in failed, part
     assert body.rstrip().endswith("render(tab); return true;")
 
