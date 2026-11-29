@@ -1,6 +1,7 @@
 // Phase 8, item 8b: while the phone's drawer is open, the skip link is out of the way. It sits outside the shell -
-// Tab's first stop - and its target, the main part, is inert while the drawer is open: pressed then, it would move
-// the focus nowhere. So it is inert with the page behind the drawer (as the console's), and back when it closes.
+// Tab's first stop - and the page it skips to is inert while the drawer is open (#view; main itself is not - it
+// holds the page's messages, B2-1 / RS2): pressed then, it would lead nowhere. So it is inert with the page behind
+// the drawer (as the console's), and back when it closes.
 import { employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
 
 const $ = (id) => document.getElementById(id);
@@ -24,9 +25,9 @@ test("on a phone: inert while the drawer is open, reachable again once it closes
   await employee({ phone: true });
   expect($("skipLink").hasAttribute("inert")).toBe(false);
   $("menuBtn").click();
-  expect([$("main").hasAttribute("inert"), $("skipLink").hasAttribute("inert")]).toEqual([true, true]);
+  expect([$("view").hasAttribute("inert"), $("skipLink").hasAttribute("inert")]).toEqual([true, true]);
   $("scrim").click();
-  expect([$("main").hasAttribute("inert"), $("skipLink").hasAttribute("inert")]).toEqual([false, false]);
+  expect([$("view").hasAttribute("inert"), $("skipLink").hasAttribute("inert")]).toEqual([false, false]);
 });
 
 test("on a wider screen it is never inert", async () => {

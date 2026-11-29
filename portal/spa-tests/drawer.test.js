@@ -8,8 +8,9 @@ import { CSS, employeePages, loadPortal, phone, portalServer, session, unloadPor
 
 const $ = (id) => document.getElementById(id);
 const open = () => document.querySelector(".shell").classList.contains("drawer-open");
+// the page behind the open drawer: #view - not main, which holds the page's messages (B2-1 / RS2, drawer-open.test.js)
 const state = () => [$("menuBtn").getAttribute("aria-expanded"), open(), $("rail").hasAttribute("inert"),
-                     $("main").hasAttribute("inert"), $("scrim").hidden];
+                     $("view").hasAttribute("inert"), $("scrim").hidden];
 let server, page;
 
 beforeEach(() => vi.useFakeTimers());

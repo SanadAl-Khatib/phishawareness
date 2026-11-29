@@ -601,9 +601,10 @@ const App = (() => {
   }
 
   // The phone's drawer (Phase 8, item 8 - BW2): 760 px or narrower, the rail opens over the page from the menu
-  // button. Closed, it is inert - Tab and a screen reader never reach what is off the screen; open, the rest of
-  // the page is inert and the focus is in the drawer, on the page shown. Escape, the shade, the menu button, a
-  // page chosen there, a sign-out and a wider screen close it. Wider, nothing of this applies.
+  // button. Closed, it is inert - Tab and a screen reader never reach what is off the screen; open, nothing outside
+  // it is in reach (B2-1) - but the page's messages, which stay heard (RS2) - Tab goes round inside it, and the focus
+  // is in it, on the page shown. "Close menu", Escape, the shade, the menu button, a page chosen there, a sign-out
+  // and a wider screen close it. Wider, nothing of this applies.
   let phone=null;
   try{ phone=window.matchMedia('(max-width: 760px)'); }catch(e){ phone=null; }
   const onPhone=()=>!!(phone && phone.matches);
@@ -613,19 +614,37 @@ const App = (() => {
     document.querySelector('.shell').classList.toggle('drawer-open', on);
     $('menuBtn').setAttribute('aria-expanded', String(on));
     $('rail').toggleAttribute('inert', onPhone() && !on);
-    $('main').toggleAttribute('inert', on);
-    $('skipLink').toggleAttribute('inert', on);     // its target is inert meanwhile: out of the way (item 8b)
+    $('skipLink').toggleAttribute('inert', on);     // its target's page is out of reach meanwhile (item 8b)
+    document.querySelector('.phone-bar').toggleAttribute('inert', on);    // Menu lies under the drawer (B2-1)
+    // the page itself, not main: main holds the page's messages, whose changes an inert region would never say
+    $('view').toggleAttribute('inert', on);
     $('scrim').hidden=!on;
     if(on){
       const first=$('rail').querySelector('#sideNav [aria-current="page"]') || $('rail').querySelector('button');
       if(first) first.focus();
     }
   }
+  // The drawer's Tab stops: its buttons that are drawn - neither the button nor what holds it has no box (on a phone
+  // the fold button is not drawn; at the start page Sign out is not)
+  function drawn(el){
+    for(let n=el; n; n=n.parentElement) if(window.getComputedStyle(n).display==='none') return false;
+    return true;
+  }
+  const drawerStops=()=>[...$('rail').querySelectorAll('button')].filter(drawn);
   function bindDrawer(){
     $('menuBtn').addEventListener('click', ()=>{
       const was=drawerOpen();
       drawer(!was);
       if(was) $('menuBtn').focus();
+    });
+    $('drawerClose').addEventListener('click', ()=>{ drawer(false); $('menuBtn').focus(); });
+    // Tab and Shift+Tab go round inside the open drawer (B2-1): all else is inert, so past its last stop the browser
+    // would take the focus out of the page
+    $('rail').addEventListener('keydown', (ev)=>{
+      if(ev.key!=='Tab' || !drawerOpen()) return;
+      const all=drawerStops(), first=all[0], last=all[all.length-1];
+      if(document.activeElement!==(ev.shiftKey ? first : last)) return;
+      ev.preventDefault(); (ev.shiftKey ? last : first).focus();
     });
     $('scrim').addEventListener('click', ()=>{ drawer(false); $('menuBtn').focus(); });
     // a page chosen in the drawer: it closes - the page's own focus move follows (focusPage)
