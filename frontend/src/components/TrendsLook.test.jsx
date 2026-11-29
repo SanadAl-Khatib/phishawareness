@@ -43,12 +43,12 @@ describe("the Trends page", () => {
     expect(within(now).getByText("Moderate").closest(".chip")).toHaveClass("band-Moderate");
     expect(within(now).getByText("40 people scored - 3 at High or Critical")).toBeInTheDocument();
     const moved = screen.getByText(`Since ${dayOf("2026-01-01")}`).closest(".trend-change");
-    expect(within(moved).getByText("−5.5 pts")).toHaveClass("better");
+    expect(within(moved).getByText("−5.5 points")).toHaveClass("better");   // RA9: "points", not "pts"
     expect(within(moved).getByText("Lower risk")).toBeInTheDocument();
   });
 
   test.each([
-    ["a rising mean", [40, 41.5], "+1.5 pts", "worse", "Higher risk", "up 1.5 points"],
+    ["a rising mean", [40, 41.5], "+1.5 points", "worse", "Higher risk", "up 1.5 points"],
     ["a mean that holds", [40, 40], "No change", "steady", "Holding steady", "unchanged"],
   ])("%s says so in numbers, in words and in the chart's sentence", async (_, means, value, how, words, moved) => {
     trends({ body: { points: series(means) } });
@@ -102,7 +102,7 @@ describe("the Trends page", () => {
     const fell = within(rows[2]).getAllByRole("cell").at(-1);
     expect(fell).toHaveTextContent("▼ −0.5");
     expect(within(fell).getByText("▼", { exact: false })).toHaveAttribute("aria-hidden", "true");
-    expect(within(rows[12]).getByRole("rowheader")).toHaveTextContent("2026-01-12 latest");
+    expect(within(rows[12]).getByRole("rowheader")).toHaveTextContent(`${dayOf("2026-01-12")} latest`);   // RA9
     await user.click(screen.getByRole("button", { name: "Show the latest 8 only" }));
     expect(within(table).getAllByRole("row")).toHaveLength(9);
   });

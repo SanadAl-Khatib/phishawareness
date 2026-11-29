@@ -34,6 +34,7 @@ const QUIET = entry("e8", { account: "cy@example.test", kind: "unfinished", high
                             reviewed_by: "other.admin@example.test" });
 const open = (...entries) => ({ body: { entries } });
 const MARKED = "Marked as reviewed. It is on the Reviewed list now.";
+const PANEL = "What the sign-in watch noticed";        // RA9: the panel does not repeat the view's name
 const GONE = "No such entry waits for your review.";
 const ANA_LINE = `ana@example.test High risk Signed in with a device cookie copied from another browser `
   + `Operator. Console, Firefox, network 203.0.113.0/24. ${when(AT)}.`;
@@ -60,7 +61,7 @@ const alertRegion = () => screen.getAllByRole("alert")[0];
 describe("what waits for review", () => {
   test("whose, how risky, what was noticed and where from - each with Mark reviewed", async () => {
     const { server } = list();
-    expect(screen.getByRole("heading", { level: 2, name: "To review" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: PANEL })).toBeInTheDocument();
     await waitFor(async () => expect(await items()).toEqual([`${ANA_LINE}Mark reviewed`, `${BEN_LINE}Mark reviewed`]));
     expect(screen.getByRole("region", { name: "Waiting for review" })).toBeInTheDocument();
     expect(server.sent(LIST)[0].query.get("state")).toBe("open");
@@ -136,7 +137,7 @@ describe("what waits for review", () => {
                                              open(ANA)] });
     await waitFor(() => expect(alertRegion()).toHaveTextContent("Could not load the list: The database is away."));
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(screen.getByRole("heading", { level: 2, name: "To review" })).toHaveFocus();     // the button went
+    expect(screen.getByRole("heading", { level: 2, name: PANEL })).toHaveFocus();     // the button went
     expect(await rowOf("ana@example.test")).toBeInTheDocument();
     expect(alertRegion()).toBeEmptyDOMElement();
     expect(server.sent(LIST)).toHaveLength(2);
@@ -277,7 +278,7 @@ describe("in the console", () => {
     render(<App />);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "To review" }));
-    expect(await screen.findByRole("heading", { level: 2, name: "To review" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: PANEL })).toBeInTheDocument();
     expect(tab()).toHaveAttribute("aria-current", "page");
     expect(await rowOf("ana@example.test")).toBeInTheDocument();
     expect(server.sent(LIST)).toHaveLength(1);

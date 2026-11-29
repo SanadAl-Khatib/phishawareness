@@ -19,6 +19,9 @@ export function bandOf(hrs) {
   return "Critical";
 }
 
+// A count of people in words - "1 person", "3 people": the Overview and Trends say it the same way (RA9)
+export const people = (k) => `${k} ${k === 1 ? "person" : "people"}`;
+
 export function BandChip({ band }) {
   return (
     <span className={`chip band-${band}`}>

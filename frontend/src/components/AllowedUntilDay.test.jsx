@@ -43,7 +43,7 @@ async function list(entries, routes = {}) {
   document.cookie = "pa_csrf=csrf-1; path=/";
   const server = fakeServer({ "GET /api/v1/review": { body: { entries } }, ...routes });
   render(<ReviewList role="org_admin" />);
-  await screen.findByRole("heading", { name: "To review" });
+  await screen.findByRole("heading", { name: "What the sign-in watch noticed" });   // RA9
   return server;
 }
 const allowedLine = async (account = "ana@example.test") => (await screen.findByText(account))

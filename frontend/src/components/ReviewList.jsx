@@ -147,7 +147,8 @@ export default function ReviewList({ role }) {
   const problemText = [err, loadErr && `Could not load the list: ${loadErr}`].filter(Boolean).join(" ");
   return (
     <div className="panel fade-in">
-      <div className="panel-head"><h2 ref={heading} tabIndex={-1}>To review</h2></div>
+      {/* not the view's name again - the h1 says "To review" (RA9) */}
+      <div className="panel-head"><h2 ref={heading} tabIndex={-1}>What the sign-in watch noticed</h2></div>
       {/* live regions present from the start: what appears in them is announced */}
       <div role="status" ref={message} tabIndex={-1} className={said ? "banner banner-ok" : undefined}>{said}</div>
       <div role="alert" ref={problem} tabIndex={-1} className={problemText ? "banner banner-error" : undefined}>

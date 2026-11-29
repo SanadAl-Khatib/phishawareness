@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useState } from "react";
 import { OUTSIDE_COUNTRY, getOrgTrend } from "../api.js";
 import { shortDay } from "../time.js";
-import { BandChip, bandOf } from "./shared.jsx";
+import { BandChip, bandOf, people } from "./shared.jsx";
 
 // Org-level HRS trend. The backend re-scores the tenant at several past dates (decay makes older failures weigh
 // less at each point), so this shows whether the population is improving without any historical-snapshot table.
@@ -14,7 +14,6 @@ const RANGES = [8, 12, 26];
 const LATEST = 8;                                          // the period table's rows until "Show all"
 const WORDS = { worse: "Higher risk", better: "Lower risk", steady: "Holding steady" };
 
-const people = (k) => `${k} ${k === 1 ? "person" : "people"}`;
 const signed = (v) => `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}`;      // a real minus sign
 
 // The line's own scale: the readings with room around them, in round steps (1, 2, 5, 10 ...), within 0-100 - an
@@ -135,7 +134,7 @@ function Drawn({ points, scope, showAll, onShowAll }) {
         </div>
         <div className="trend-change">
           <div className="trend-kicker">Since {since}</div>
-          <div className={`trend-change-value ${direction}`}>{change ? `${signed(change)} pts` : "No change"}</div>
+          <div className={`trend-change-value ${direction}`}>{change ? `${signed(change)} points` : "No change"}</div>
           <div className="trend-context">{WORDS[direction]}</div>
         </div>
       </div>
@@ -212,7 +211,7 @@ function Drawn({ points, scope, showAll, onShowAll }) {
               <th scope="col">Period</th>
               <th scope="col" className="num">Mean HRS</th>
               <th scope="col">Band</th>
-              <th scope="col" className="num">High / Critical</th>
+              <th scope="col" className="num">High or Critical</th>
               <th scope="col" className="num">Change</th>
             </tr>
           </thead>
@@ -222,7 +221,8 @@ function Drawn({ points, scope, showAll, onShowAll }) {
               return (
                 <tr key={i} className={i === n - 1 ? "is-current" : undefined}>
                   <th scope="row">
-                    {p.date}
+                    {/* written as the summary and the axis write it, the day itself for whatever reads the page (RA9) */}
+                    <time dateTime={p.date}>{shortDay(p.date)}</time>
                     {i === n - 1 && <>{" "}<span className="trend-current-tag">latest</span></>}
                   </th>
                   <td className="num">{means[i].toFixed(1)}</td>

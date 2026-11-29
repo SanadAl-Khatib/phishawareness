@@ -8,7 +8,7 @@ const COLS = [
   { key: "seniority",      label: "Role",       sortVal: (r) => r.seniority_level || "" },
   { key: "hrs",            label: "HRS",        num: true, sortVal: (r) => r.hrs },
   { key: "band",           label: "Band",       sortVal: (r) => r.hrs },
-  { key: "susceptibility", label: "Suscept.",   num: true, sortVal: (r) => r.susceptibility_index },
+  { key: "susceptibility", label: "Susceptibility", num: true, sortVal: (r) => r.susceptibility_index },
   { key: "org_risk",       label: "Org-risk",   num: true, sortVal: (r) => r.org_risk },
   { key: "campaigns",      label: "Campaigns",  num: true, sortVal: (r) => r.campaigns_scored },
 ];
@@ -86,7 +86,8 @@ export default function People({ tenantId, onSelect, refreshKey }) {
       {/* "No matching people." as typing filters the table - said, not only seen (FR1, RA6) */}
       <div className="sr-only" role="status">{shown.length ? "" : "No matching people."}</div>
       <div className="panel-head">
-        <h2>People - sorted by {sortLabel} ({sortDir})</h2>
+        {/* not the view's name again, and the sort in words, not "(desc)" (RA9) */}
+        <h2>All people - sorted by {sortLabel} ({sortDir === "asc" ? "ascending" : "descending"})</h2>
         <div className="filters">
           <label className="sr-only" htmlFor={`${ids}-q`}>Search by name or job title</label>
           <input

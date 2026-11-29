@@ -48,7 +48,8 @@ export default function EmployeeDrawer({ tenantId, employeeId, name, onClose }) 
                 <div className="big" style={{ color: "var(--text)" }}>{emp.hrs}</div>
               </div>
               <div style={{ paddingBottom: 6 }}>
-                <span className="of">/ 100 HRS</span>{" "}
+                {/* "/ 100" is read "slash 100": heard "out of 100", as on Trends (RA9) */}
+                <span className="of"><span aria-hidden="true">/ 100</span><span className="sr-only">out of 100</span> HRS</span>{" "}
                 <BandChip band={emp.hrs_band} />
               </div>
             </div>
@@ -101,10 +102,14 @@ export default function EmployeeDrawer({ tenantId, employeeId, name, onClose }) 
           {emp.campaigns.map((c) => (
             <div className="camp-item" key={c.campaign_id}>
               <div className="row1">
-                <span className="tier">T{c.tier ?? "-"}</span>
+                {/* "T2" / "T-" for the eye; "T dash" was what a screen reader heard (RA9) */}
+                <span className="tier">
+                  <span aria-hidden="true">T{c.tier ?? "-"}</span>
+                  <span className="sr-only">{c.tier == null ? "Tier not known" : `Tier ${c.tier}`}</span>
+                </span>
                 <span className="t">{c.campaign_name || c.vector.replace(/_/g, " ")}</span>
                 {c.reported && <span className="tag reported">reported</span>}
-                {c.breached && <span className="tag breached">breached pwd</span>}
+                {c.breached && <span className="tag breached">breached password</span>}
                 <span className="risk-num">risk {c.campaign_risk_severity}</span>
               </div>
               <DepthLadder

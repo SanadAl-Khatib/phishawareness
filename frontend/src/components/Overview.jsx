@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { getSummary, getDepartments, getCampaigns, getOrgTrend } from "../api.js";
 import { localDateTime } from "../time.js";
-import { BandChip, BAND_COLOR, TrendSparkline } from "./shared.jsx";
+import { BandChip, BAND_COLOR, TrendSparkline, people } from "./shared.jsx";
 import { Icon } from "./icons.jsx";
 
 // The Overview says the date of each part (Phase 8, N1008 - the user's answer 6). The tiles, the bands and the
@@ -184,8 +184,9 @@ export default function Overview({ tenantId, refreshKey, canRecompute = false })
                   height={90}
                   label="Mean Human Risk Score"
                 />
+                {/* in Trends' words (RA9) */}
                 <div className="trend-foot faint">
-                  {trend[trend.length - 1].high_or_critical} employee(s) currently High/Critical
+                  {people(trend[trend.length - 1].high_or_critical)} at High or Critical
                 </div>
                 <p className="as-of">Trend as of today</p>
               </div>

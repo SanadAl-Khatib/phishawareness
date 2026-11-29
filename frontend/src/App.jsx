@@ -47,6 +47,9 @@ const PAGES = {
   review: ["To review", "Sign-ins and changes worth a look"],
   account: ["Account", "Your two-step sign-in and your security"],
 };
+// ... and the Overview's line for a department viewer, whose Overview is their department's - not "across the
+// organisation" (RA9)
+const DEPARTMENT_OVERVIEW = "Risk across the department at a glance";
 
 // The sidebar folds to a 76 px rail (Phase 8, S8; N708). The choice - not personal - is kept in this browser as
 // "1" (folded) or "0"; another stored value counts as none and is removed (E2b's rule). With no choice, a window
@@ -566,7 +569,9 @@ function Console({ initialLink }) {
     else go();
   }
   const stillThere = watch.warning && confirming === null;
-  const [pageName, pageLine] = PAGES[view] || PAGES.overview;
+  const shownView = PAGES[view] ? view : "overview";
+  const [pageName, viewLine] = PAGES[shownView];
+  const pageLine = shownView === "overview" && session.department_scope ? DEPARTMENT_OVERVIEW : viewLine;
   const context = org?.name || session.department_scope || "";
   // a deliberate move to another view: the focus goes to its title, which says where the person now is (N706)
   // THE way to move to a view - the sections' tabs and Account (FR1, RC8: Account's handler was a copy of this one,
