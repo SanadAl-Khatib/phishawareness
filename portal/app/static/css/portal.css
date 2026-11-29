@@ -149,7 +149,9 @@ main:focus{outline:none}
 .phone-bar{display:none}
 .drawer-close{display:none}
 @media(max-width:760px){
-  .shell{grid-template-columns:minmax(0,1fr)}
+  /* one column: the header (the phone bar - the drawer is fixed, out of the flow) as tall as its bar, the main part
+     the rest of the screen's height - rows that say nothing are both stretched by the shell's min-height (B2-2) */
+  .shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
   .phone-bar{display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:30;padding:6px 12px;
     background:var(--bg2);border-bottom:1px solid var(--line)}
   .phone-bar .name{min-width:0;font-family:var(--display);font-size:14px;font-weight:600;overflow-wrap:anywhere}
