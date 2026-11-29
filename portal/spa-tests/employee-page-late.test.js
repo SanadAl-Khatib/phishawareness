@@ -202,28 +202,34 @@ describe("Submit answers, answered once the lesson was left", () => {
         + "lesson again before retrying."]);
   });
 
-  test("passed on its own page (as before): marked, the result shown, the training page 1.4 s later", async () => {
+  // since RP1 (WCAG 2.2.1) the result stays until the person moves on - by its button, no longer by a timer
+  test("passed on its own page: marked, the result shown and said, the training page when it is chosen", async () => {
     await employee({ [EXAM]: PASSED });
     await start(0);
     const before = reads(), said = heard();
     await answerAndSubmit();
     expect(text($("examresult"))).toContain("Passed - 1/1 (100%, need 70%).");
     expect(document.querySelector('[data-q="0"] .choice.correct')).not.toBeNull();
-    expect(said()).toEqual(["toast: Module completed!"]);
+    expect(said()).toEqual(["say: Passed - 1/1 (100%, need 70%). Nice work - the right answers are marked above."]);
     await wait(1400);
+    expect(reads()).toEqual(before);
+    await tap("Back to my training");
     expect(reads()).toEqual(before.map((n) => n + 1));
     expect(current()).toBe("My training");
   });
-  test("the last attempt on its own page (as before): the lesson opened again 2.5 s later", async () => {
-    await employee({ [EXAM]: RESTUDY });
-    await start(0);
-    await answerAndSubmit();
-    const lessons = server.sent(LESSON("a1")).length;
-    expect(text($("examresult"))).toContain("That was the last attempt for now");
-    await wait(2500);
-    expect(server.sent(LESSON("a1"))).toHaveLength(lessons + 1);
-  });
-  test("the last attempt on its own page, then left before 2.5 s: the lesson is not opened over the page chosen",
+  test("the last attempt on its own page: the lesson opened again when \"Study the lesson again\" is chosen",
+    async () => {
+      await employee({ [EXAM]: RESTUDY });
+      await start(0);
+      await answerAndSubmit();
+      const lessons = server.sent(LESSON("a1")).length;
+      expect(text($("examresult"))).toContain("That was the last attempt for now");
+      await wait(2500);
+      expect(server.sent(LESSON("a1"))).toHaveLength(lessons);
+      await tap("Study the lesson again");
+      expect(server.sent(LESSON("a1"))).toHaveLength(lessons + 1);
+    });
+  test("the last attempt on its own page, then left: the lesson is not opened over the page chosen",
     async () => {
       await employee({ [EXAM]: RESTUDY });
       await start(0);
@@ -235,7 +241,7 @@ describe("Submit answers, answered once the lesson was left", () => {
       expect(current()).toBe("Policies");
       expect(server.sent(LESSON("a1"))).toHaveLength(lessons);
     });
-  test("passed on its own page, then left before 1.4 s: the training page is not drawn over the page chosen",
+  test("passed on its own page, then left: the training page is not drawn over the page chosen",
     async () => {
       await employee({ [EXAM]: PASSED });
       await start(0);

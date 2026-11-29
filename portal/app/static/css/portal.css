@@ -269,6 +269,15 @@ tr:hover td{background:var(--card2)}
 .choice.correct{border-color:var(--low);background:var(--low-wash)}
 .choice.wrong{border-color:var(--bad);background:var(--critical-wash)}
 .choice input{width:auto}
+/* a question of the knowledge check is a group named by its question (RP1): the card's look, not the browser's frame,
+   its legend inside the card; right and wrong in words beside the colour; the form's own alert line, beside its
+   button - always in the page, so it is read when its words change; no space while empty (as #still-err) */
+fieldset.question{min-width:0;margin:0 0 16px}
+fieldset.question legend{float:left;width:100%;padding:0;margin:0 0 8px}
+fieldset.question .choice{clear:both}
+.verdict{margin-left:auto;font-size:.8rem;font-weight:600}
+#exam-error{color:var(--bad)}
+#exam-error:empty{margin:0}
 .toast{position:fixed;bottom:22px;right:22px;background:var(--card2);border:1px solid var(--accent);
   padding:12px 18px;border-radius:10px;box-shadow:var(--shadow);z-index:50;max-width:340px}
 .videowrap{position:relative;padding-top:56%;border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);margin:10px 0}

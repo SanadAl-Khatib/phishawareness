@@ -123,7 +123,8 @@ and an optional link to an external open-source resource, followed by an exam.
   be bypassed from the UI alone.
 * **Exams** are multiple-choice with a configurable pass threshold (default 70%).
   A module is only **completed** when the dwell is satisfied *and* the exam is
-  passed; every attempt is recorded, wrong answers are shown with explanations.
+  passed; every attempt is recorded. After a pass the right answers and any wrong pick are marked in words (not
+  by colour alone), with their explanations; the result stays on the screen until the employee moves on.
 
 **Seeded open-source content.** The library ships with authored lessons that link
 to real, free resources, so an org can start immediately and swap in its own:

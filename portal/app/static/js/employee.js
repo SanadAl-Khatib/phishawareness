@@ -1300,18 +1300,20 @@ const Emp = (() => {
       <div id="examcard" class="card ${d.unlocked?'':'hidden'}"><h2>Knowledge check</h2>
         <div id="exam">${examHtml(d.questions)}</div>
         <div class="spacer"></div>
-        <button class="primary" data-n="${NONCE}" data-act="Emp.submitExam" data-args='["${aid}",${d.questions.length}]'>Submit answers</button>
+        <button class="primary" id="exam-submit" data-n="${NONCE}" data-act="Emp.submitExam" data-args='["${aid}",${d.questions.length}]'>Submit answers</button>
+        <p class="small" id="exam-error" role="alert"></p>
         <div id="examresult"></div>
       </div>`;
     lessonTitle=m.title;
     runDwell(aid, d.module.min_seconds, d.watched_seconds, here);
   }
 
+  // each question a group named by its question (RP1): its legend, then its own answers - a radio is heard with it
   function examHtml(qs){
-    return qs.map((q,i)=>`<div class="card tight" data-q="${i}">
-      <div><b>${i+1}.</b> ${App.esc(q.text)}</div>
+    return qs.map((q,i)=>`<fieldset class="card tight question" data-q="${i}">
+      <legend><b>${i+1}.</b> ${App.esc(q.text)}</legend>
       ${q.choices.map((c,ci)=>`<label class="choice"><input type="radio" name="q${i}" value="${ci}"> <span>${App.esc(c)}</span></label>`).join('')}
-    </div>`).join('');
+    </fieldset>`).join('');
   }
 
   // `here`: the lesson's page - a heartbeat's answer that comes once it was left draws and counts nothing (2b)
@@ -1319,7 +1321,9 @@ const Emp = (() => {
     const bar=document.getElementById('dwellbar'), txt=document.getElementById('dwelltxt');
     const paint=(w)=>{ const pct=Math.min(100,Math.round(w/min*100)); bar.style.width=pct+'%';
       txt.textContent = w>=min ? 'Lesson complete ✓' : `${w}/${min}s`;
-      if(w>=min){ document.getElementById('examcard').classList.remove('hidden'); } };
+      // the knowledge check opens: said, so it is heard as it appears (RP1)
+      const card=document.getElementById('examcard');
+      if(w>=min && card.classList.contains('hidden')){ card.classList.remove('hidden'); App.say(EXAM_OPEN); } };
     paint(watched);
     if(watched>=min){ return; }
     // The server credits only real elapsed time between heartbeats, so the
@@ -1346,14 +1350,35 @@ const Emp = (() => {
   // a refusal that comes once the lesson was left names the change (F1 point 10b, N648); so does a result that did
   // not pass (2b)
   const NOT_SUBMITTED='Not submitted: ', NOT_PASSED='Not passed: ';
+  const EXAM_OPEN='Lesson complete - the knowledge check is open below.';
+  // after a pass, right and wrong in words beside their colour - the sign unseen by a screen reader (RP1, 1.4.1)
+  const RIGHT='<span class="verdict"><span aria-hidden="true">✓</span> Right answer</span>';
+  const WRONG='<span class="verdict"><span aria-hidden="true">✗</span> Your answer - not right</span>';
+  // the questions left unanswered, by their numbers (RP1): "Question 3 has ...", "Questions 1, 2 and 3 have ..."
+  function unanswered(missing){
+    const n=missing.map((i)=>String(i+1));
+    return n.length===1 ? `Question ${n[0]} has no answer yet.`
+      : `Questions ${n.slice(0,-1).join(', ')} and ${n[n.length-1]} have no answer yet.`;
+  }
+  // the form's own alert line, beside its button - emptied first, the words a moment later, so the same words are
+  // said again (as App.say)
+  let examLater=null;
+  function examLine(text){
+    const p=document.getElementById('exam-error');
+    clearTimeout(examLater); p.textContent='';
+    if(text) examLater=setTimeout(()=>{ p.textContent=text; },100);
+  }
   async function submitExam(aid,n){
     const answers=[];
     for(let i=0;i<n;i++){ const sel=document.querySelector(`input[name="q${i}"]:checked`); answers.push(sel?parseInt(sel.value):-1); }
-    if(answers.includes(-1)){ App.toast('Please answer every question.'); return; }
+    // one left unanswered: named beside the form, the focus on its first answer - nothing is sent (RP1, 3.3.1)
+    const missing=answers.flatMap((a,i)=>a<0 ? [i] : []);
+    examLine(missing.length ? unanswered(missing) : '');
+    if(missing.length){ document.querySelector(`input[name="q${missing[0]}"]`).focus(); return; }
     const here=onPage(), title=lessonTitle;
     let r; try{ r=await api('/api/portal/assignments/'+aid+'/exam',{method:'POST',body:{answers}}); }
     catch(e){ App.failNamed(e, here, NOT_SUBMITTED); return; }
-    const next = r.passed ? 'Nice work - the answers are highlighted above.'
+    const next = r.passed ? 'Nice work - the right answers are marked above.'
       : r.restudy_required ? 'That was the last attempt for now - please study the lesson again before retrying.'
       : `${r.attempts_left} attempt${r.attempts_left===1?'':'s'} left before you'll need to study the lesson again.`;
     const score = `${r.correct}/${r.total} (${Math.round(r.score*100)}%, need ${Math.round(r.pass_threshold*100)}%).`;
@@ -1370,19 +1395,24 @@ const Emp = (() => {
     (r.results||[]).forEach((res,i)=>{
       const block=document.querySelector(`[data-q="${i}"]`);
       block.querySelectorAll('.choice').forEach((ch,ci)=>{
-        if(ci===res.correct_index) ch.classList.add('correct');
-        const chosen=ch.querySelector('input').checked;
-        if(chosen && ci!==res.correct_index) ch.classList.add('wrong');
+        const right=ci===res.correct_index, wrong=!right && ch.querySelector('input').checked;
+        if(right) ch.classList.add('correct');
+        if(wrong) ch.classList.add('wrong');
+        if(right || wrong) ch.insertAdjacentHTML('beforeend', right ? RIGHT : WRONG);
       });
-      if(res.explanation){ const p=document.createElement('div'); p.className='small muted'; p.style.marginTop='6px'; p.textContent='i '+res.explanation; block.appendChild(p); }
+      if(res.explanation){ const p=document.createElement('div'); p.className='small muted explain'; p.style.marginTop='6px'; p.textContent=res.explanation; block.appendChild(p); }
     });
+    // The result is said - a miss as an alert - and stays until the person moves on (RP1, WCAG 2.2.1): a pass and the
+    // last attempt by a button, never by a timer; the check is not sent again, so the focus goes to that button.
+    const said=`${r.passed?'Passed':'Not passed'} - ${score} ${next}`;
+    const move = r.passed ? ['Emp.dashboard', '["training"]', 'Back to my training']
+      : r.restudy_required ? ['Emp.openModule', `["${aid}"]`, 'Study the lesson again'] : null;
     const rd=document.getElementById('examresult');
     rd.innerHTML = `<div class="banner ${r.passed?'ok':'bad'}" style="margin-top:14px">
-      ${r.passed?'✓ Passed':'✗ Not passed'} - ${r.correct}/${r.total} (${Math.round(r.score*100)}%, need ${Math.round(r.pass_threshold*100)}%).
-      ${next}</div>`;
-    // later, only while the lesson is still the page shown (2b)
-    if(r.passed){ App.toast('Module completed!'); setTimeout(()=>{ if(here()) dashboard('training'); },1400); }
-    else if(r.restudy_required){ setTimeout(()=>{ if(here()) openModule(aid); },2500); }
+      <p><span aria-hidden="true">${r.passed?'✓':'✗'}</span> ${App.esc(said)}</p>
+      ${move?`<button type="button" class="primary" id="exam-next" data-n="${NONCE}" data-act="${move[0]}" data-args='${move[1]}'>${move[2]}</button>`:''}</div>`;
+    App.say(said, r.passed ? 'status' : 'alert');
+    if(move){ document.getElementById('exam-submit').remove(); document.getElementById('exam-next').focus(); }
   }
 
 
