@@ -3,18 +3,35 @@
 import { describe, expect, test } from "vitest";
 import { css, declsOf, media, outside } from "./test/css.js";
 
-const padding = (text) => Number(declsOf(text, "html").match(/scroll-padding-top:\s*(\d+)(px)?/)?.[1] ?? NaN);
+// B3-1 (the third browser look, N1121): the band was the page's own `html { scroll-padding-top }` - and in Chrome it
+// moved the page to its top whenever the focus moved onto something inside the sticky bar or the rail (260 -> 0..2,
+// measured). Now each focusable thing of the CONTENT keeps the margin; nothing in the bar or the rail does.
+const FOCUSABLES = [".main a[href]", ".main button", ".main input", ".main select", ".main textarea", ".main [tabindex]"];
+const margins = (text) => FOCUSABLES.map(
+  (sel) => Number(declsOf(text, sel).match(/scroll-margin-top:\s*(\d+)(px)?/)?.[1] ?? NaN));
 
 describe("RA1 (WCAG 2.4.11): a control the keyboard reaches is never under the sticky top bar", () => {
-  test("the page keeps a band as tall as the bar where it is sticky, none where it scrolls away", () => {
-    expect(padding(outside())).toBeGreaterThanOrEqual(84);                 // one row, about 70 px
-    expect(padding(media("(max-width: 1180px)"))).toBeGreaterThanOrEqual(176);   // two rows
-    expect(padding(media("(max-width: 760px)"))).toBeGreaterThanOrEqual(216);    // and the picker's row
-    expect(padding(media("(max-width: 680px)"))).toBe(0);                   // the bar is static there
+  test("the page keeps no band of its own - no scroll-padding anywhere (B3-1)", () => {
+    expect(css).not.toMatch(/scroll-padding/);
+  });
+
+  test("the content's focusables keep a margin as tall as the bar where it is sticky, none where it scrolls away",
+    () => {
+      for (const m of margins(outside())) expect(m).toBeGreaterThanOrEqual(84);              // one row, about 70 px
+      for (const m of margins(media("(max-width: 1180px)"))) expect(m).toBeGreaterThanOrEqual(176);   // two rows
+      for (const m of margins(media("(max-width: 760px)"))) expect(m).toBeGreaterThanOrEqual(216);    // the picker's
+      for (const m of margins(media("(max-width: 680px)"))) expect(m).toBe(0);              // the bar is static there
+    });
+
+  test("only the content's: no rule gives a margin to anything outside it - the bar, the rail", () => {
+    const given = [...css.matchAll(/([^{}@]+)\{[^{}]*scroll-margin[^{}]*\}/g)]
+      .flatMap(([, sel]) => sel.split(",").map((s) => s.trim()));
+    expect(given.length).toBeGreaterThan(0);
+    expect(given.filter((sel) => !FOCUSABLES.includes(sel))).toEqual([]);
   });
 
   test("the narrowest rule is the last, so it wins", () => {
-    const widths = [...css.matchAll(/@media \(max-width: (\d+)px\) \{\s*html \{\s*scroll-padding-top/g)]
+    const widths = [...css.matchAll(/@media \(max-width: (\d+)px\) \{[^{}]*\{\s*scroll-margin-top/g)]
       .map((m) => Number(m[1]));
     expect(widths).toEqual([1180, 760, 680]);
   });

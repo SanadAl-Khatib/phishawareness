@@ -369,13 +369,22 @@ a { color: var(--brand); }
 /* a small window: a narrower gutter - after the base rule, or the base rule wins (FR1, RC2: it did) */
 @media (max-width: 680px) { .main { padding: 16px; } }
 
-/* WCAG 2.4.11 (FR1, RA1): a control the keyboard reaches is never under the sticky top bar - the page keeps a band as
-   tall as the bar (one row; two up to 1180 px; and the organisation picker's row up to 760 px); none at 680 px or
-   less, where the bar scrolls away with the page. The narrowest rule comes last: it wins. */
-html { scroll-padding-top: 88px; }
-@media (max-width: 1180px) { html { scroll-padding-top: 180px; } }
-@media (max-width: 760px) { html { scroll-padding-top: 220px; } }
-@media (max-width: 680px) { html { scroll-padding-top: 0; } }
+/* WCAG 2.4.11 (FR1, RA1): a control the keyboard reaches in the content is never left under the sticky top bar -
+   each focusable thing of the content keeps a margin as tall as the bar when the browser scrolls it into view (one
+   row; two up to 1180 px; and the organisation picker's row up to 760 px); none at 680 px or less, where the bar
+   scrolls away with the page. Never the page's own scroll-padding: that moved the page to its top whenever the focus
+   moved onto something inside the bar or the rail (the third browser look's B3-1, N1121). The narrowest rule comes
+   last: it wins. */
+.main a[href], .main button, .main input, .main select, .main textarea, .main [tabindex] { scroll-margin-top: 88px; }
+@media (max-width: 1180px) {
+  .main a[href], .main button, .main input, .main select, .main textarea, .main [tabindex] { scroll-margin-top: 180px; }
+}
+@media (max-width: 760px) {
+  .main a[href], .main button, .main input, .main select, .main textarea, .main [tabindex] { scroll-margin-top: 220px; }
+}
+@media (max-width: 680px) {
+  .main a[href], .main button, .main input, .main select, .main textarea, .main [tabindex] { scroll-margin-top: 0; }
+}
 
 /* ---------------- panels ---------------- */
 .grid { display: grid; gap: 16px; }
