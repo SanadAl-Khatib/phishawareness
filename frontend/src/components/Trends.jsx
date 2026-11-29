@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from "react";
 import { OUTSIDE_COUNTRY, getOrgTrend } from "../api.js";
+import { useSettings } from "../hooks.js";
 import { shortDay } from "../time.js";
 import { BandChip, bandOf, people } from "./shared.jsx";
 
@@ -35,13 +36,18 @@ function scaleOf(values) {
 }
 
 // `scope`: a department viewer's department - the trend is that department's, and the page says so (S13b)
-export default function Trends({ tenantId, refreshKey, scope = null }) {
-  const [weeks, setWeeks] = useState(RANGES[0]);
+export default function Trends({ tenantId, refreshKey, scope = null, settings: given, onSettings }) {
+  // the range: App's - Trends' address keeps it (R1d), eight weeks, the first look, left out - or its own, drawn alone
+  const [settings, setSettings] = useSettings(given, onSettings);
+  const weeks = RANGES.find((w) => String(w) === settings.weeks) ?? RANGES[0];
   const [points, setPoints] = useState(null);
   // a failed read: {message, outside} - outside: refused as a network outside the trusted countries, which the
   // shell's alert says (X6, N1019: said once - here only that the trend could not load)
   const [err, setErr] = useState(null);
-  const [showAll, setShowAll] = useState(false);
+  // "Show all" is for the range it was pressed on: another range - pressed, or the address's - starts again from its
+  // latest periods
+  const [allOf, setAllOf] = useState(null);
+  const showAll = allOf === weeks;
 
   useEffect(() => {
     let live = true;
@@ -54,10 +60,7 @@ export default function Trends({ tenantId, refreshKey, scope = null }) {
     return () => { live = false; };
   }, [tenantId, weeks, refreshKey]);
 
-  const choose = (w) => {
-    setWeeks(w);
-    setShowAll(false);                               // a new range starts again from its latest periods
-  };
+  const choose = (w) => setSettings(w === RANGES[0] ? {} : { weeks: String(w) });
   const latest = points && points[points.length - 1];
 
   return (
@@ -87,7 +90,7 @@ export default function Trends({ tenantId, refreshKey, scope = null }) {
             : <span className="sr-only">Showing {weeks} weeks.</span>}
         </div>
         {!err && points && points.length >= 2 && latest.n
-          ? <Drawn points={points} scope={scope} showAll={showAll} onShowAll={() => setShowAll((all) => !all)} />
+          ? <Drawn points={points} scope={scope} showAll={showAll} onShowAll={() => setAllOf((of) => (of === weeks ? null : weeks))} />
           : null}
       </div>
     </div>

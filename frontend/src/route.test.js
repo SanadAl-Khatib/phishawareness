@@ -2,6 +2,9 @@
 // each value checked against what the view knows (his route.js took any section and any value). The views are the
 // seven of App.jsx's PAGES, To review and Account too (the manager's N714, G8); a super administrator's organisation
 // is its id; never an account link's token, a name, an email or People's search text (N714, G9).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
 import { describe, expect, test } from "vitest";
 import { readRoute, routeHash } from "./route.js";
 
@@ -92,4 +95,13 @@ describe("writing an address", () => {
     expect(routeHash({ view: "overview", org: "Contoso Ltd" })).toBe("#/overview");
     expect(routeHash({ view: "overview", org: "ana@example.test" })).toBe("#/overview");
   });
+});
+
+// R1d: the administrators' guide says what an address keeps - and what it never holds
+test("the guide says what the console's addresses keep, and never hold", () => {
+  const doc = readFileSync(join(process.cwd(), "..", "docs", "Administration.md"), "utf-8");
+  expect(doc).toContain("### The console's addresses");
+  expect(doc).toContain("People's department, band and role filters and its sort, the Trends range, the Manage tab");
+  expect(doc).toContain("It never holds a name, an email or People's search text.");
+  expect(doc).toContain("a filter, a range or a tab changed replaces the entry, it adds none.");
 });

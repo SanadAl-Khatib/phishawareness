@@ -40,6 +40,15 @@ created. Credential-like columns are rejected.
 | Manage users | Yes | Yes | - | - |
 | Export CSV | Yes | Yes | Yes | Yes (own dept) |
 
+### The console's addresses
+Each page of the console has an address of its own - `#/overview`, `#/people`, `#/trends`, `#/manage` and the rest -
+to bookmark, to share, or to open in a new tab (a section with Ctrl, Cmd or the middle button). It keeps what the page
+shows: People's department, band and role filters and its sort, the Trends range, the Manage tab - and, for a super
+administrator, the organisation open (its id). It never holds a name, an email or People's search text. An address
+opens after the sign-in; a page the role may not open is the Overview; an organisation not on your list is not opened
+(the console says so); a filter these people do not have is left out. Back and Forward go through the pages opened -
+a filter, a range or a tab changed replaces the entry, it adds none.
+
 ### The Overview's dates
 The Overview's tiles, risk bands and department heatmap are drawn from the scores saved at the last **Recompute**,
 and each says when those were computed ("Scores as of ..."). Its trend is worked out from the events whenever it is

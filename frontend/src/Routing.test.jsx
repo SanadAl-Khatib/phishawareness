@@ -712,3 +712,94 @@ describe("People's filters and sort are in the address", () => {
     expect(window.location.hash).toBe("#/people?band=High");
   });
 });
+
+// R1d: Trends' range and Manage's tab are in the address too - `#/trends?weeks=26`, `#/manage?tab=roster` - their first
+// look (eight weeks; Campaigns) left out. A change replaces the entry; an address opens the view on them (a link,
+// Back, a typed address); a tab this person does not have - Users is the administrators' - is dropped, in place.
+describe("Trends' range and Manage's tab are in the address", () => {
+  const TREND = `GET ${D}/trend`;
+  const points = (n) => Array.from({ length: n }, (_, i) => ({
+    date: `2026-01-${String(i + 1).padStart(2, "0")}`, mean_hrs: 50 - i * 0.5, high_or_critical: 3, n: 40 }));
+  const TRENDS = { [TREND]: (request) => ({ body: { points: points(Number(request.query.get("weeks"))) } }) };
+  const range = (w) => screen.getByRole("button", { name: `${w} weeks` });
+  const M = "/api/v1/tenants/t1/manage";
+  const MANAGE = { [`GET ${M}/employees`]: NOT_HERE, [`GET ${M}/users`]: NOT_HERE };
+  const sub = (name) => within(document.querySelector(".admin-tabs")).getByRole("button", { name });
+
+  test("a range pressed is written - eight weeks, the first look, left out - and replaces the entry", async () => {
+    const { user, server } = await console_("#/trends", ANA, TRENDS);
+    await waitFor(() => expect(range(8)).toHaveAttribute("aria-pressed", "true"));
+    const entries = window.history.length;
+    await user.click(range(26));
+    expect(window.location.hash).toBe("#/trends?weeks=26");
+    expect(range(26)).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(server.sent(TREND).at(-1).query.get("weeks")).toBe("26"));
+    await user.click(range(8));
+    expect(window.location.hash).toBe("#/trends");
+    expect(window.history.length).toBe(entries);
+  });
+
+  test("an address opens Trends on its range - read for that range alone", async () => {
+    const { server } = await console_("#/trends?weeks=12", ANA, TRENDS);
+    await waitFor(() => expect(range(12)).toHaveAttribute("aria-pressed", "true"));
+    await screen.findByText("Showing 12 weeks.");
+    expect(server.sent(TREND).map((r) => r.query.get("weeks"))).toEqual(["12"]);
+  });
+
+  test("another range from the address is followed - and starts from its latest weeks, as one pressed does",
+    async () => {
+      const { user } = await console_("#/trends?weeks=26", ANA, TRENDS);
+      await user.click(await screen.findByRole("button", { name: "Show all 26 weeks" }));
+      expect(screen.getByRole("button", { name: "Show the latest 8 only" })).toBeInTheDocument();
+      range(26).focus();
+      await act(async () => { window.location.hash = "#/trends?weeks=12"; });
+      await waitFor(() => expect(range(12)).toHaveAttribute("aria-pressed", "true"));
+      expect(await screen.findByRole("button", { name: "Show all 12 weeks" })).toBeInTheDocument();
+      expect(range(26)).toHaveFocus();
+      expect(window.location.hash).toBe("#/trends?weeks=12");
+    });
+
+  test("a tab chosen is written - Campaigns, the first, left out - and replaces the entry", async () => {
+    const { user } = await console_("#/manage", ANA, MANAGE);
+    const entries = window.history.length;
+    await user.click(sub("Employees"));
+    expect(window.location.hash).toBe("#/manage?tab=roster");
+    expect(sub("Employees")).toHaveAttribute("aria-current", "true");
+    await user.click(sub("Users"));
+    expect(window.location.hash).toBe("#/manage?tab=users");
+    await user.click(sub("Campaigns"));
+    expect(window.location.hash).toBe("#/manage");
+    expect(window.history.length).toBe(entries);
+  });
+
+  test("an address opens Manage on its tab", async () => {
+    const { server } = await console_("#/manage?tab=users", ANA, MANAGE);
+    await waitFor(() => expect(sub("Users")).toHaveAttribute("aria-current", "true"));
+    await waitFor(() => expect(server.sent(`GET ${M}/users`)).toHaveLength(1));
+    expect(window.location.hash).toBe("#/manage?tab=users");
+  });
+
+  test("Users is an administrator's: an operator's address with it opens Campaigns, put right in place", async () => {
+    at("#/manage?tab=users");
+    const entries = window.history.length;
+    const { server } = await console_("", { ...ANA, role: "operator" }, MANAGE);
+    await waitFor(() => expect(window.location.hash).toBe("#/manage"));
+    expect(sub("Campaigns")).toHaveAttribute("aria-current", "true");
+    expect(server.sent(`GET ${M}/users`)).toEqual([]);
+    expect(window.history.length).toBe(entries);
+  });
+
+  test("Back to Manage brings its tab back; its section opens it on Campaigns, as before", async () => {
+    const { user } = await console_("#/manage", ANA, MANAGE);
+    await user.click(sub("Employees"));
+    await user.click(tab("Overview"));
+    await back();
+    await waitFor(() => expect(h1()).toHaveTextContent("Manage"));
+    expect(sub("Employees")).toHaveAttribute("aria-current", "true");
+    expect(window.location.hash).toBe("#/manage?tab=roster");
+    await user.click(tab("Overview"));
+    await user.click(tab("Manage"));
+    expect(sub("Campaigns")).toHaveAttribute("aria-current", "true");
+    expect(window.location.hash).toBe("#/manage");
+  });
+});

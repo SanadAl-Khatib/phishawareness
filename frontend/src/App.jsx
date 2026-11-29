@@ -836,10 +836,11 @@ function Console({ initialLink }) {
           {shown === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey}
                                          settings={settings} onSettings={setSettings} />}
           {shown === "trends" && (
-            <Trends key={tid} tenantId={tid} refreshKey={refreshKey}
+            <Trends key={tid} tenantId={tid} refreshKey={refreshKey} settings={settings} onSettings={setSettings}
                     scope={session.role === "dept_viewer" ? session.department_scope : null} />
           )}
-          {shown === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email} />}
+          {shown === "manage" && canManage && <Manage key={tid} tenantId={tid} role={session.role} email={session.email}
+                                                     settings={settings} onSettings={setSettings} />}
         </div>
         </main>
 
