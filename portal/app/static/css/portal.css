@@ -177,7 +177,9 @@ main:focus{outline:none}
   .side-nav .tab,.account-actions button{min-height:44px}
   .rail-toggle{display:none}
 }
-@media(prefers-reduced-motion:reduce){.rail{transition:none}}
+/* reduce motion: the phone's drawer opens and closes at once. Each rule that moves it is named again with its own
+   selector - a rule of a lower specificity loses, whatever comes last - and this block comes after them (RP7) */
+@media(prefers-reduced-motion:reduce){.rail,.shell.drawer-open .rail{transition:none}}
 /* folded (item 7, N708): a column of icons, 76 px. Every word of the rail is clipped for the eye, never removed -
    each button keeps its name; only the time the sign-in ends by stays in sight (N1001). Only above 760 px: at
    760 px or narrower the rail is the phone's drawer, never folded. */
