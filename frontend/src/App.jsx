@@ -198,12 +198,21 @@ function Console({ initialLink }) {
   // Export still running for the last one then lands nowhere (review FX5).
   const scope = useRef(0);
   const isSuper = session?.role === "super_admin";
+  // The organisation the address names (R1b2): a super administrator's - opened once their list says it is there,
+  // else not opened, and said in the picker's polite line (`orgRefused`)
+  const askedOrg = useRef(readRoute(window.location.hash)?.org ?? null);
+  const [orgRefused, setOrgRefused] = useState(false);
+  const orgsArrived = useRef(null);
 
   const loadOrgs = useCallback(() => {
     const current = latestOrgs();
     setOrgsErr("");
     return listOrganisations()
-      .then((list) => current() && setOrgs(list))
+      .then((list) => {
+        if (!current()) return;
+        setOrgs(list);
+        orgsArrived.current?.(list);
+      })
       .catch((e) => current() && setOrgsErr(e.message));
   }, [latestOrgs]);
   // not while an account link page shows: that page may be someone else's
@@ -227,7 +236,10 @@ function Console({ initialLink }) {
     setEnded(null);
     setOrgs(null);
     setSampleOff(false);
-    showView(routedView(readRoute(window.location.hash), s.role));   // a deep link waits for the sign-in (R1b)
+    // a deep link waits for the sign-in (R1b) - and its organisation for the list (R1b2)
+    showView(routedView(readRoute(window.location.hash), s.role));
+    askedOrg.current = readRoute(window.location.hash)?.org ?? null;
+    setOrgRefused(false);
     setNotice("");     // never show the previous session's error
     setCodesLeft(recoveryCodesLeft);
     setConfirming(null);   // a question for the last session's code is over (api.js ended it)
@@ -253,15 +265,29 @@ function Console({ initialLink }) {
     setLink(null);
   }
 
-  function pick(id) {
+  // An organisation opened - by the picker's Open (on its Overview) or by the address (on the view it names, R1b2):
+  // remembered, and whatever ran for the last one lands nowhere (FX5)
+  function openOrg(id) {
     moveOn();
     setOrgId(id);
     rememberOrg(id);
     setSelected(null);
     setNotice("");
+    setOrgRefused(false);
+  }
+  function pick(id) {
+    openOrg(id);
     // an organisation opened: the focus says where (N706)
     showView("overview", { focus: () => pageTitle.current, push: true });
   }
+  // the list has arrived: an organisation the address named opens if it is on it - else nothing opens, and that is said
+  orgsArrived.current = (list) => {
+    const asked = askedOrg.current;
+    askedOrg.current = null;
+    if (!asked || session?.role !== "super_admin" || asked === orgId) return;
+    if (list.some((o) => o.id === asked)) openOrg(asked);
+    else setOrgRefused(true);
+  };
 
   // Sign-in is offered again only once the server has answered: a late answer
   // would clear the NEXT account's cookies (review FX3). What happened is said
@@ -429,7 +455,7 @@ function Console({ initialLink }) {
     const push = pushNext.current;
     pushNext.current = false;
     if (!consoleShown || (isSuper && orgs === null)) return;
-    const hash = routeHash({ view: shown });
+    const hash = routeHash({ view: shown, org: isSuper ? tid : null });
     if (window.location.hash !== hash) writeAddress(hash, push);
   });
   // Back and Forward - and an address typed in - open what they name, as a move does; never over a question ("Still
@@ -439,11 +465,26 @@ function Console({ initialLink }) {
   const applyRoute = useRef(null);
   applyRoute.current = (route) => {
     if (!consoleShown) return;
-    const here = routeHash({ view: shown });
+    const here = routeHash({ view: shown, org: isSuper ? tid : null });
     const asked = routedView(route, session.role);
     if (watch.warning || confirming !== null || held) {
       if (window.location.hash !== here) writeAddress(here, false);
       if (held) setHeldAsks((n) => n + 1);
+      return;
+    }
+    // another organisation (a super administrator's): opened if it is on their list, on the view the address names
+    if (isSuper && route.org && route.org !== tid) {
+      if (!(orgs || []).some((o) => o.id === route.org)) {
+        setOrgRefused(true);
+        writeAddress(here, false);
+        return;
+      }
+      openOrg(route.org);
+      if (drawerOpen) {
+        movedOn.current = true;
+        setNavOpen(false);
+      }
+      showView(asked, { focus: () => pageTitle.current });
       return;
     }
     if (asked === shown) {
@@ -688,7 +729,9 @@ function Console({ initialLink }) {
                         if (choice && choice !== (org ? org.id : "")) unlessHeld(() => pick(choice));
                       }}>
                 Open</button>
-              <span className="sr-only" aria-live="polite">{org ? `Showing ${org.name}` : ""}</span>
+              <span className="sr-only" aria-live="polite">
+                {orgRefused ? `The organisation in the address is not on your list${org ? ` - showing ${org.name}` : ""}.`
+                  : org ? `Showing ${org.name}` : ""}</span>
             </div>
           )}
           {/* busy: aria-disabled, never disabled - a disabled button drops the keyboard focus (RA15, FX9's rule) */}

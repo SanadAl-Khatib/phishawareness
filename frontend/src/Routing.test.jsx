@@ -90,11 +90,11 @@ describe("the address follows the console", () => {
     render(<App />);
     const user = userEvent.setup();
     await user.click(await within(sections()).findByRole("button", { name: "Trends" }));
-    await waitFor(() => expect(window.location.hash).toBe("#/trends"));
+    await waitFor(() => expect(window.location.hash).toBe("#/trends?org=t1"));         // its organisation too (R1b2)
     const entries = window.history.length;
     await user.selectOptions(screen.getByLabelText("Organisation"), "t2");
     await user.click(screen.getByRole("button", { name: "Open organisation" }));
-    await waitFor(() => expect(window.location.hash).toBe("#/overview"));
+    await waitFor(() => expect(window.location.hash).toBe("#/overview?org=t2"));
     expect(window.history.length).toBe(entries + 1);
   });
 
@@ -165,7 +165,7 @@ describe("the console follows the address", () => {
       expect(window.location.hash).toBe("#/people");                  // not the list of organisations meanwhile
       list.resolve({ body: [{ id: "t1", name: "Contoso", created_at: null, users: 1, invited: 0, employees: 3 }] });
       await waitFor(() => expect(h1()).toHaveTextContent("People"));
-      expect(window.location.hash).toBe("#/people");
+      expect(window.location.hash).toBe("#/people?org=t1");                        // its organisation too (R1b2)
     });
 
   test("an unknown view is the Overview - and the address says so, replacing the entry", async () => {
@@ -292,5 +292,130 @@ describe("signing out, and a sign-in that ended", () => {
       await user.click(tab(name));
       expect(window.location.href).not.toMatch(/@|%40/);
     }
+  });
+});
+
+// R1b2: a super administrator's organisation is in the address too - its id, as `org=` (route.js). An address that
+// names another organisation of their list opens it (an Open: remembered, the last one's work moved on); one that is
+// not on their list opens nothing - the one open stays and the picker's polite line says so. Nobody else's address
+// carries an organisation.
+describe("a super administrator's organisation in the address", () => {
+  const ORG = (id, name) => ({ id, name, created_at: null, users: 1, invited: 0, employees: 3 });
+  const LIST = [ORG("t1", "Contoso"), ORG("t2", "Fabrikam")];
+  const OF = (tid) => Object.fromEntries(["summary", "departments", "campaigns", "trend", "employees"].map(
+    (part) => [`GET /api/v1/tenants/${tid}/dashboard/${part}`, NOT_HERE]));
+  async function owner(hash = "") {
+    if (hash) at(hash);
+    localStorage.setItem("phish_org", "t1");
+    signIn({ role: "super_admin", tenant_id: null, email: "owner@example.test" });
+    const server = fakeServer({ ...READS, ...OF("t2"), "GET /api/v1/organisations": { body: LIST },
+                                "GET /api/v1/tenants/t2/manage/campaigns": { body: [] } });
+    render(<App />);
+    await screen.findByRole("banner");
+    return { server, user: userEvent.setup() };
+  }
+  const picked = () => screen.getByLabelText("Organisation");
+  const said = () => document.querySelector(".org-pick [aria-live]").textContent;
+
+  test("the address names the organisation open", async () => {
+    const { user } = await owner();
+    await waitFor(() => expect(window.location.hash).toBe("#/overview?org=t1"));
+    await user.click(tab("People"));
+    expect(window.location.hash).toBe("#/people?org=t1");
+  });
+
+  test("a page opened on another organisation of the list opens it there - and it is remembered", async () => {
+    const { server } = await owner("#/trends?org=t2");
+    await waitFor(() => expect(picked()).toHaveValue("t2"));
+    expect(h1()).toHaveTextContent("Trends");
+    expect(window.location.hash).toBe("#/trends?org=t2");
+    expect(localStorage.getItem("phish_org")).toBe("t2");
+    expect(server.sent("GET /api/v1/tenants/t2/dashboard/trend").length).toBeGreaterThan(0);
+  });
+
+  test("Back to another organisation's entry opens it again - on that entry's view", async () => {
+    const { user } = await owner();
+    await user.click(tab("People"));
+    await user.selectOptions(picked(), "t2");
+    await user.click(screen.getByRole("button", { name: "Open organisation" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/overview?org=t2"));
+    tab("Trends").focus();                                 // the Open put the focus on the view's name: away from it
+    await back();
+    await waitFor(() => expect(picked()).toHaveValue("t1"));
+    expect(h1()).toHaveTextContent("People");
+    expect(h1()).toHaveFocus();
+    expect(localStorage.getItem("phish_org")).toBe("t1");
+  });
+
+  test("an organisation not on the list opens nothing: the one open stays, and the picker says so", async () => {
+    const { server } = await owner("#/people?org=t9");
+    await waitFor(() => expect(window.location.hash).toBe("#/people?org=t1"));
+    expect(picked()).toHaveValue("t1");
+    expect(h1()).toHaveTextContent("People");
+    expect(said()).toBe("The organisation in the address is not on your list - showing Contoso.");
+    expect(server.requests.filter((r) => r.path.includes("/tenants/t9/"))).toEqual([]);
+    expect(localStorage.getItem("phish_org")).toBe("t1");
+  });
+
+  test("... and after it, an organisation opened says its own name again", async () => {
+    const { user } = await owner("#/people?org=t9");
+    await waitFor(() => expect(said()).toMatch(/^The organisation in the address is not on your list/));
+    await user.selectOptions(picked(), "t2");
+    await user.click(screen.getByRole("button", { name: "Open organisation" }));
+    await waitFor(() => expect(said()).toBe("Showing Fabrikam"));
+  });
+
+  test("an address typed in for an organisation not on the list opens nothing either - and is put back", async () => {
+    const { server } = await owner();
+    await waitFor(() => expect(window.location.hash).toBe("#/overview?org=t1"));
+    await act(async () => { window.location.hash = "#/trends?org=t9"; });
+    await waitFor(() => expect(window.location.hash).toBe("#/overview?org=t1"));
+    expect(h1()).toHaveTextContent("Overview");
+    expect(said()).toBe("The organisation in the address is not on your list - showing Contoso.");
+    await act(async () => { window.location.hash = "#/people?org=t8"; });                // a second one, the same
+    await waitFor(() => expect(window.location.hash).toBe("#/overview?org=t1"));
+    expect(server.requests.filter((r) => r.path.includes("/tenants/t9/"))).toEqual([]);
+  });
+
+  test("an address changed on the sign-in screen is read at the sign-in - its organisation too", async () => {
+    localStorage.setItem("phish_org", "t1");
+    const OWNER = { role: "super_admin", tenant_id: null, email: "owner@example.test", department_scope: null };
+    fakeServer({ ...READS, ...OF("t2"), "GET /api/v1/organisations": { body: LIST },
+                 "GET /api/v1/setup/status": { body: { needed: false } },
+                 ...signInSteps({ ...OWNER, signed_in_until: inMinutes(480) }) });
+    render(<App />);
+    const user = userEvent.setup();
+    await screen.findByLabelText("Email");
+    await act(async () => { window.location.hash = "#/trends?org=t2"; });
+    await user.type(screen.getByLabelText("Email"), "owner@example.test");
+    await user.type(screen.getByLabelText("Password"), "a long passphrase here");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await typeCode(user);
+    await waitFor(() => expect(picked()).toHaveValue("t2"));
+    expect(h1()).toHaveTextContent("Trends");
+  });
+
+  test("a deep link's organisation waits for the sign-in too", async () => {
+    at("#/trends?org=t2");
+    localStorage.setItem("phish_org", "t1");
+    const OWNER = { role: "super_admin", tenant_id: null, email: "owner@example.test", department_scope: null };
+    fakeServer({ ...READS, ...OF("t2"), "GET /api/v1/organisations": { body: LIST },
+                 "GET /api/v1/setup/status": { body: { needed: false } },
+                 ...signInSteps({ ...OWNER, signed_in_until: inMinutes(480) }) });
+    render(<App />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Email"), "owner@example.test");
+    await user.type(screen.getByLabelText("Password"), "a long passphrase here");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await typeCode(user);
+    await waitFor(() => expect(picked()).toHaveValue("t2"));
+    expect(h1()).toHaveTextContent("Trends");
+    expect(window.location.hash).toBe("#/trends?org=t2");
+  });
+
+  test("nobody else's address carries an organisation - one in it is dropped, nothing read with it", async () => {
+    const { server } = await console_("#/trends?org=t2");
+    await waitFor(() => expect(window.location.hash).toBe("#/trends"));
+    expect(server.requests.filter((r) => r.path.includes("/tenants/t2/"))).toEqual([]);
   });
 });
