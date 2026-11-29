@@ -82,12 +82,16 @@ describe.each(PALETTES)("the %s palette: text (WCAG 1.4.3)", (palette) => {
     }
   });
 
-  test("a filled button's words: primary buttons, the ladder's reached rungs", () => {
-    for (const sel of [".primary-btn", ".btn-primary"]) {
-      expect(varIn(rule(sel), "background")).toBe("brand-solid");
-      expect(varIn(rule(sel), "color")).toBe("on-brand");
+  test("a filled button's words: primary buttons, the skip link, the ladder's reached rungs", () => {
+    for (const sel of [".primary-btn", ".btn-primary", ".skip-link"]) {
+      expect(varIn(rule(sel), "background"), sel).toBe("brand-solid");
+      expect(varIn(rule(sel), "color"), sel).toBe("on-brand");
     }
     expect(ratio(t("on-brand"), t("brand-solid"))).toBeGreaterThanOrEqual(4.5);
+    // TEAL (N1020): the hover is a token of the palette, its words at least as readable as at rest
+    // (mainButton.test.js reads the cascade: a hovered main button keeps it)
+    expect(ratio(t("on-brand"), t("brand-solid-hover")), "on the hover")
+      .toBeGreaterThanOrEqual(ratio(t("on-brand"), t("brand-solid")));
     expect(varIn(rule(".rung.reached"), "color")).toBe("on-band");
     for (const band of ["low", "moderate", "high", "critical"]) {
       expect(ratio(t("on-band"), t(band)), `on ${band}`).toBeGreaterThanOrEqual(4.5);
@@ -120,6 +124,16 @@ describe.each(PALETTES)("the %s palette: what is not text (WCAG 1.4.11)", (palet
       expect(ratio(t(edge[1]), t(varIn(decls, "background"))), sel).toBeGreaterThanOrEqual(3);
     }
   });
+});
+
+// TEAL (N1009, the user's answer 5 of 29 Nov): the main button is drawn the same in both apps - in the light palette
+// deep teal with white words. The values are the portal's --accent, --on-accent and --accent-hover (portal.css;
+// p8_shared_tokens.md "The main button"); the dark fill was the same already.
+test.each([
+  ["light", { "brand-solid": "#0a5f67", "on-brand": "#fcfdfd", "brand-solid-hover": "#0c5860" }],
+  ["dark", { "brand-solid": "#5fd3c4", "brand-solid-hover": "#6fd6ca" }],
+])("the %s palette's main button is the portal's", (palette, values) => {
+  for (const [name, value] of Object.entries(values)) expect(token(palette, name), `--${name}`).toBe(value);
 });
 
 describe("every colour is a token of a palette", () => {

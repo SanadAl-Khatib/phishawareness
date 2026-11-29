@@ -70,7 +70,8 @@
 
   /* accent - interactive/brand only; --brand is the focus ring */
   --brand: #5fd3c4;
-  --brand-solid: #5fd3c4;  /* a filled button */
+  --brand-solid: #5fd3c4;  /* a filled button - the same in both apps (N1009, p8_shared_tokens.md) */
+  --brand-solid-hover: #6fd6ca;  /* ... under the pointer: more contrast with its words, never less (N1020) */
   --brand-dim: #2b6f68;
   --on-brand: #0a0e15;     /* words on --brand-solid */
 
@@ -146,9 +147,10 @@
   --text-faint: #4c5f67;
 
   --brand: #0a5f67;
-  --brand-solid: #79cfc4;
+  --brand-solid: #0a5f67;  /* deep teal with white words, as the portal's (the user's answer 5, N1009) */
+  --brand-solid-hover: #0c5860;
   --brand-dim: #7fb9b2;
-  --on-brand: #04222e;
+  --on-brand: #fcfdfd;
 
   --low: #0a6b4a;
   --moderate: #7a5300;
@@ -603,8 +605,9 @@ h1[tabindex="-1"], h2[tabindex="-1"], h3[tabindex="-1"] { width: fit-content; ma
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   border: 0; padding: 11px 16px; border-radius: var(--radius); font-weight: 600; font-size: 14px; letter-spacing: 0.01em;
 }
-.primary-btn:hover { filter: brightness(1.06); }
-.primary-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.primary-btn:hover { background: var(--brand-solid-hover); }
+/* a disabled one does not answer the pointer: after :hover, at its weight (mainButton.test.js) */
+.primary-btn:disabled { background: var(--brand-solid); opacity: 0.6; cursor: not-allowed; }
 /* busy: aria-disabled, not disabled - a disabled button drops the keyboard focus
    (review FX9); the handlers refuse while busy */
 button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
@@ -708,8 +711,10 @@ button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .btn:hover { color: var(--text); border-color: var(--line-strong); background: var(--ink-750); }
 .btn:disabled { opacity: 0.6; cursor: not-allowed; }   /* the danger button too (review FX12) */
 .btn-primary { background: var(--brand-solid); color: var(--on-brand); border: 0; }
-.btn-primary:hover { filter: brightness(1.06); color: var(--on-brand); }
-.btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+/* hovered, a main button keeps a fill of its own: `.btn:hover` weighs as much and comes first (TEAL - S10's ground
+   on .btn:hover had won over .btn-primary's fill); disabled, after both, the pointer changes nothing */
+.btn-primary:hover { background: var(--brand-solid-hover); color: var(--on-brand); }
+.btn-primary:disabled { background: var(--brand-solid); opacity: 0.6; cursor: not-allowed; }
 .btn-danger { color: var(--critical-text); border-color: var(--danger-edge); background: var(--danger-fill); }
 .btn-danger:hover { background: var(--danger-fill-hover); color: var(--critical-text); }
 .btn-xs { padding: 5px 10px; font-size: 12px; }
