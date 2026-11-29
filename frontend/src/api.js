@@ -9,6 +9,7 @@
 // serve the built console on the API's own host (in dev Vite proxies /api).
 // VITE_API_BASE only for the same host name on another port - the session
 // cookies are SameSite=Lax and the CSRF cookie is host-only (review FX18).
+import { saveFile } from "./download.js";
 
 const BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -1040,15 +1041,7 @@ export async function downloadEmployeesCsv(tid) {
     if (e.status === 401) return;          // signed out already - nothing to report
     throw e;
   }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "risk_scores.csv";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  saveFile("risk_scores.csv", await res.blob());   // its address let go after a minute, never at once (F4)
 }
 
 // --- management: integration (webhook + beacon config, secret rotation) ---

@@ -1,5 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { getEmployees } from "../api.js";
+import { csvOf } from "../csv.js";
+import { saveFile } from "../download.js";
 import { useSettings } from "../hooks.js";
 import { toasts } from "../notify.js";
 import { canKeep, readView, writeView } from "../peopleView.js";
@@ -31,6 +33,12 @@ function kept({ dept, band, role, sort, dir }) {
   if (dir !== firstDir(sort)) out.dir = dir;
   return out;
 }
+// the chosen rows' file (F4): these columns, in the order shown
+const CSV_HEAD = ["Name", "Department", "Role", "HRS", "Band", "Susceptibility", "Org risk", "Campaigns"];
+const csvRow = (r) => [r.full_name, r.department, r.seniority_level, r.hrs, r.hrs_band, r.susceptibility_index,
+  r.org_risk, r.campaigns_scored];
+const SAY_AFTER_MS = 800;                     // the count is said once the choosing pauses
+
 // a department or a role the address names is a choice only when the page offers it: these people have it, and
 // there is more than one to choose from
 const offered = (list, value) => list.length > 1 && list.includes(value);
@@ -59,6 +67,11 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
   // ... and what is shown is the view kept - for this organisation, on this browser (if it keeps anything)
   const [keeps] = useState(canKeep);
   useEffect(() => { writeView(tenantId, settings); }, [tenantId, settings]);
+  // the rows chosen (F4): their ids - kept across a sort and a refresh; a filter the person changes clears them
+  const [picked, setPicked] = useState(() => new Set());
+  const allBox = useRef(null);
+  const touched = useRef(false);              // nothing is said of the count before the person chooses
+  const [counted, setCounted] = useState("");
 
   useEffect(() => {
     let live = true;
@@ -90,11 +103,18 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
     if (unoffered) setSettings(kept({ dept, band, role: seniority, sort: sortKey, dir: sortDir }));
   }, [unoffered, dept, band, seniority, sortKey, sortDir, setSettings]);
 
-  const shown = useMemo(() => {
+  const sorted = useMemo(() => {
     if (!rows) return [];
-    const q = query.trim().toLowerCase();
     const col = COLS.find((c) => c.key === sortKey) || COLS[3];
-    const out = rows.filter(
+    return [...rows].sort((a, b) => {
+      const va = col.sortVal(a), vb = col.sortVal(b);
+      const cmp = va < vb ? -1 : va > vb ? 1 : 0;
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+  }, [rows, sortKey, sortDir]);
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return sorted.filter(
       (r) =>
         (!dept || r.department === dept) &&
         (!band || r.hrs_band === band) &&
@@ -103,24 +123,71 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
           (r.full_name || "").toLowerCase().includes(q) ||
           (r.job_title || "").toLowerCase().includes(q))
     );
-    out.sort((a, b) => {
-      const va = col.sortVal(a), vb = col.sortVal(b);
-      const cmp = va < vb ? -1 : va > vb ? 1 : 0;
-      return sortDir === "asc" ? cmp : -cmp;
-    });
-    return out;
-  }, [rows, dept, band, seniority, query, sortKey, sortDir]);
+  }, [sorted, dept, band, seniority, query]);
+  // the chosen that are still there, in the order shown - a hidden one too (put back by an Undo)
+  const chosen = useMemo(() => sorted.filter((r) => picked.has(r.employee_id)), [sorted, picked]);
+  const shownChosen = shown.filter((r) => picked.has(r.employee_id)).length;
+  const allShown = shown.length > 0 && shownChosen === shown.length;
+  // the column's box is mixed while some of the rows shown are chosen
+  useEffect(() => {
+    if (allBox.current) allBox.current.indeterminate = shownChosen > 0 && !allShown;
+  });
+  // the count is said by one polite region once the choosing pauses - not at every click
+  useEffect(() => {
+    if (!touched.current) return undefined;
+    const said = setTimeout(() => setCounted(chosen.length ? `${chosen.length} selected` : "None selected"),
+      SAY_AFTER_MS);
+    return () => clearTimeout(said);
+  }, [chosen.length]);
+  const pick = (next) => {
+    touched.current = true;
+    setPicked(next);
+  };
+  const choose = (id) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    pick(next);
+  };
+  const chooseShown = () => {
+    const next = new Set(picked);
+    for (const r of shown) {
+      if (allShown) next.delete(r.employee_id);
+      else next.add(r.employee_id);
+    }
+    pick(next);
+  };
+  // a selection cleared - by the person, or by a filter they changed: a toast, and its Undo puts it back (F5); from
+  // the bar, the focus to the column's box (the bar goes)
+  const clearSelection = ({ focus = false } = {}) => {
+    if (!picked.size) return;
+    const before = picked;
+    pick(new Set());
+    if (focus) allBox.current?.focus();
+    toasts.selectionCleared(() => pick(before));
+  };
+  const filter = (next) => {
+    clearSelection();
+    change(next);
+  };
+  const exportChosen = () => {
+    saveFile("selected_people.csv", new Blob([csvOf(CSV_HEAD, chosen.map(csvRow))], { type: "text/csv;charset=utf-8" }));
+    toasts.exported(chosen.length);
+  };
 
   // the filters and the search text go, the sort stays - a toast says so, and its Undo puts them back (F3, F5); the
   // button goes with the filters: the focus to the search field
+  // ... the selection with them, under this one toast: its Undo puts both back (F4)
   const clearFilters = () => {
-    const before = { settings, query };
+    const before = { settings, query, picked };
     setSettings(kept({ dept: "", band: "", role: "", sort: sortKey, dir: sortDir }));
     setQuery("");
+    if (picked.size) pick(new Set());
     search.current?.focus();
     toasts.filtersCleared(() => {
       setSettings(before.settings);
       setQuery(before.query);
+      pick(before.picked);
     });
   };
   const filtered = Boolean(dept || band || seniority || query.trim());
@@ -141,6 +208,7 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
     <div className="panel fade-in">
       {/* "No matching people." as typing filters the table - said, not only seen (FR1, RA6) */}
       <div className="sr-only" role="status">{shown.length ? "" : "No matching people."}</div>
+      <div className="sr-only people-count" aria-live="polite">{counted}</div>
       <div className="panel-head">
         {/* not the view's name again, and the sort in words, not "(desc)" (RA9) */}
         <h2>All people - sorted by {sortLabel} ({sortDir === "asc" ? "ascending" : "descending"})</h2>
@@ -152,12 +220,15 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
             className="input"
             placeholder="Search by name or job title"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              clearSelection();
+              setQuery(e.target.value);
+            }}
             style={{ width: 210 }}
           />
           {departments.length > 1 && (<>
             <label className="sr-only" htmlFor={`${ids}-dept`}>Department</label>
-            <select id={`${ids}-dept`} className="select" value={dept} onChange={(e) => change({ dept: e.target.value })}>
+            <select id={`${ids}-dept`} className="select" value={dept} onChange={(e) => filter({ dept: e.target.value })}>
               <option value="">All departments</option>
               {departments.map((d) => <option key={d} value={d}>{d}</option>)}
             </select>
@@ -165,13 +236,13 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
           {seniorities.length > 1 && (<>
             <label className="sr-only" htmlFor={`${ids}-role`}>Role</label>
             <select id={`${ids}-role`} className="select" value={seniority}
-                    onChange={(e) => change({ role: e.target.value })}>
+                    onChange={(e) => filter({ role: e.target.value })}>
               <option value="">All roles</option>
               {seniorities.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </>)}
           <label className="sr-only" htmlFor={`${ids}-band`}>Band</label>
-          <select id={`${ids}-band`} className="select" value={band} onChange={(e) => change({ band: e.target.value })}>
+          <select id={`${ids}-band`} className="select" value={band} onChange={(e) => filter({ band: e.target.value })}>
             <option value="">All bands</option>
             {["Low", "Moderate", "High", "Critical"].map((b) => <option key={b} value={b}>{b}</option>)}
           </select>
@@ -183,10 +254,22 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
           {filtered && <button type="button" className="link-btn" onClick={clearFilters}>Clear filters</button>}
         </div>
       </div>
+      {chosen.length > 0 && (
+        <div className="bulk-bar">
+          <span>{chosen.length} selected</span>
+          <button type="button" className="btn btn-sm" onClick={exportChosen}>Export selected</button>
+          <button type="button" className="btn-ghost btn-sm" onClick={() => clearSelection({ focus: true })}>
+            Clear selection</button>
+        </div>
+      )}
       <div className="panel-body scroll-x" style={{ padding: 0 }}>
         <table className="table">
           <thead>
             <tr>
+              <th scope="col" className="pick">
+                <input type="checkbox" ref={allBox} aria-label="Select all shown" checked={allShown}
+                       onChange={chooseShown} />
+              </th>
               {COLS.map((c) => (
                 <th
                   key={c.key}
@@ -211,6 +294,11 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
                 e.currentTarget.querySelector(".name-btn")?.focus();
                 open(r);
               }}>
+                {/* choosing never opens the person */}
+                <td className="pick" onClick={(e) => e.stopPropagation()}>
+                  <input type="checkbox" aria-label={`Select ${r.full_name}`} checked={picked.has(r.employee_id)}
+                         onChange={() => choose(r.employee_id)} />
+                </td>
                 <td className="name">
                   <button type="button" className="name-btn" aria-haspopup="dialog">{r.full_name}</button>
                 </td>
@@ -224,7 +312,7 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
               </tr>
             ))}
             {!shown.length && (
-              <tr><td colSpan={8} className="faint" style={{ textAlign: "center", padding: 30 }}>No matching people.</td></tr>
+              <tr><td colSpan={9} className="faint" style={{ textAlign: "center", padding: 30 }}>No matching people.</td></tr>
             )}
           </tbody>
         </table>
