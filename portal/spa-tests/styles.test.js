@@ -46,10 +46,10 @@ describe('"Still there?" (a <dialog> styled as a card) - review A1', () => {
   });
 
   test("the page behind it is shaded while it is open", () => {
-    // a colour token since Phase 8, item 2 - the same shade in both palettes
+    // a colour token since Phase 8, item 2 - since RC12 a shade of each palette's own, the console's --scrim (N1060)
     expect(rule("dialog::backdrop")).toMatch(/background:\s*var\(--backdrop\)/);
-    expect(ROOT["--backdrop"]).toMatch(/^rgba\(0,\s*0,\s*0,\s*\.6\)$/);
-    expect(PALETTES.light["--backdrop"]).toBe(ROOT["--backdrop"]);
+    expect(ROOT["--backdrop"]).toMatch(/^rgba\(8,\s*13,\s*18,\s*\.62\)$/);
+    expect(PALETTES.light["--backdrop"]).toMatch(/^rgba\(21,\s*36,\s*44,\s*\.32\)$/);
   });
 });
 

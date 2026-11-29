@@ -111,7 +111,7 @@ describe("where it runs, and what it keeps", () => {
     expect(SOURCE).not.toMatch(/localStorage\.(setItem|getItem)/);       // the page's other code: nothing
     // the theme's key, and since item 7 the rail's fold (portal_nav_collapsed) - never anything of an account
     expect([...THEME_JS.matchAll(/'(portal_[a-z_]+)'/g)].map((m) => m[1])).toEqual(["portal_theme", "portal_nav_collapsed"]);
-    expect(THEME_JS).toContain("PAGE = { dark: '#080d12', light: '#f1f3f4' }");
+    // (the bar's colour per palette is what the page does - the tests above; RC12 dropped a pin of theme.js's text)
     expect(PALETTES.dark["--bg"]).toBe("#080d12");
     expect(PALETTES.light["--bg"]).toBe("#f1f3f4");
   });

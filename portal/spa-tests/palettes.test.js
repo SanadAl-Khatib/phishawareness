@@ -8,6 +8,8 @@ import { LIGHT_BLOCK, PALETTES, ROOT, RULES, colour, ratio } from "./cascade.js"
 
 const NAMES = Object.keys(PALETTES);
 const hex = (value) => /^#[0-9a-f]{6}$/i.test(value || "");
+// a token that holds a colour - a hex value, rgb(a) or hsl(a), alone or inside a value such as a shadow (RC12)
+const holdsColour = (value) => /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(value || "");
 const on = (fg, bg, where) => ({ fg, bg, where });
 
 // What sits on what - every pair of the page's style sheet that carries words.
@@ -30,9 +32,10 @@ const TEXT = [
 describe("the two palettes (decision 5)", () => {
   test("the light block sets every colour :root sets - neither palette borrows a colour of the other", () => {
     const block = RULES.find((r) => r.selectors.includes(LIGHT_BLOCK));
-    const colours = Object.keys(ROOT).filter((k) => hex(ROOT[k]));
+    const colours = Object.keys(ROOT).filter((k) => holdsColour(ROOT[k]));
     expect(colours.length).toBeGreaterThan(20);
-    expect(colours.filter((k) => !hex(block && block.decls[k]))).toEqual([]);
+    expect(colours).toEqual(expect.arrayContaining(["--backdrop", "--shadow"]));     // not only the hex ones (RC12)
+    expect(colours.filter((k) => !holdsColour(block && block.decls[k]))).toEqual([]);
   });
 
   test("the design's own values - the brand, the page, the text; the field edge both apps share (N710)", () => {
