@@ -66,7 +66,7 @@ test("an administrator's page chosen in the rail: the focus is on the new page's
   page.App.boot();
   page.App.enter("admin");
   await wait(200);
-  for (const [name, words] of [["Employees", "Employees"], ["Modules", "Training modules"], ["Overview", "Overview"]]) {
+  for (const [name, words] of [["Employees", "Employees"], ["Modules", "Modules"], ["Overview", "Overview"]]) {
     await choose(name);
     expect(document.activeElement).toBe($("view").querySelector("h1"));
     expect(document.activeElement.textContent.trim()).toBe(words);

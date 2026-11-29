@@ -74,9 +74,9 @@ async function failsThenTries(words, drawn) {
 test.each([
   ["Employees", "GET /api/portal/admin/employees", "The employees could not be loaded", "Employees"],
   ["Policies", "GET /api/portal/admin/policies", "The policies could not be loaded", "Policies"],
-  ["Modules", "GET /api/portal/admin/modules", "The training modules could not be loaded", "Training modules"],
+  ["Modules", "GET /api/portal/admin/modules", "The training modules could not be loaded", "Modules"],
   ["Ticketing", "GET /api/portal/admin/ticket-config", "The ticketing settings could not be loaded",
-   "Ticketing integration"],
+   "Ticketing"],
   ["Settings", "GET /api/portal/admin/settings", "The settings could not be loaded", "Settings"],
 ])("%s: a read that fails is said in its own card - its h1 focused, the reason, Try again", async (name, route, words,
   drawn) => {

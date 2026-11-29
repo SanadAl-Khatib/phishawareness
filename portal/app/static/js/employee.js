@@ -1285,7 +1285,7 @@ const Emp = (() => {
     drawn('lesson:'+aid);
     const m=d.module;
     const embed = m.video_embed_url ? `<div class="videowrap"><iframe src="${App.esc(m.video_embed_url)}" title="Video: ${App.esc(m.title)}" allowfullscreen></iframe></div>` : '';
-    const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener">↗ Open the official resource (opens in a new tab)</a></p>` : '';
+    const resource = m.resource_url ? `<p><a href="${App.esc(m.resource_url)}" target="_blank" rel="noopener"><span aria-hidden="true">↗</span> Open the official resource (opens in a new tab)</a></p>` : '';
     App.view().innerHTML = `
       <p><a data-n="${NONCE}" data-act="Emp.back"><- Back to my training</a></p>
       <div class="card">
@@ -1325,7 +1325,8 @@ const Emp = (() => {
   function runDwell(aid,min,watched,here){
     const bar=document.getElementById('dwellbar'), txt=document.getElementById('dwelltxt');
     const paint=(w)=>{ const pct=Math.min(100,Math.round(w/min*100)); bar.style.width=pct+'%';
-      txt.textContent = w>=min ? 'Lesson complete ✓' : `${w}/${min}s`;
+      // the tick is for the eye: the words say it (RP11)
+      if(w>=min) txt.innerHTML='Lesson complete <span aria-hidden="true">✓</span>'; else txt.textContent=`${w}/${min}s`;
       // the knowledge check opens: said, so it is heard as it appears (RP1)
       const card=document.getElementById('examcard');
       if(w>=min && card.classList.contains('hidden')){ card.classList.remove('hidden'); App.say(EXAM_OPEN); } };

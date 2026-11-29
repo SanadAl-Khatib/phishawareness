@@ -1,6 +1,7 @@
 // Phase 8, item 6a (N706, N716): every screen of the page names itself in ONE h1 - its first heading - and the
 // headings under it follow without a gap, so a screen reader's list of headings starts with where the person is.
-// Each page of the employee's dashboard is headed by its own name (the rail's), not by one heading for all five;
+// Each page of the employee's dashboard is headed by its own name (the rail's), not by one heading for all five -
+// and each of the administrator's by its own name in the rail too (RP11);
 // the administrator's Settings - three sections - get the h1 "Settings" above them. A dialog is not a screen: its
 // heading stays an h2. A new screen puts the focus on its h1 (App.focusHeading), and a focused h1 shows the ring a
 // focused h2 did.
@@ -105,8 +106,8 @@ test("each of the administrator's pages is headed by its name - Settings' three 
     page.App.enter("admin");
     await wait(200);
     headedBy("Overview");
-    for (const [name, words] of [["Employees", "Employees"], ["Policies", "Policies"], ["Modules", "Training modules"],
-                                 ["Ticketing", "Ticketing integration"], ["Activity", "Activity"],
+    for (const [name, words] of [["Employees", "Employees"], ["Policies", "Policies"], ["Modules", "Modules"],
+                                 ["Ticketing", "Ticketing"], ["Activity", "Activity"],
                                  ["Settings", "Settings"]]) {
       await choose(name);
       headedBy(words);

@@ -601,6 +601,11 @@ const App = (() => {
     const signedIn = (state.mode==='employee'&&state.empUser)||(state.mode==='admin'&&state.admin);
     if(!signedIn){ rail(''); if(drawerOpen()) drawer(false); }    // no account's pages, no open drawer (Phase 8, items 5b, 8)
     $('logoutBtn').classList.toggle('hidden', !signedIn);
+    // the account block is the group "Your account" only while there is an account: at the start page it holds the
+    // theme switch alone, and a screen reader would hear an account group with no account in it (RP11)
+    const account=document.querySelector('.account');
+    if(signedIn){ account.setAttribute('role','group'); account.setAttribute('aria-label','Your account'); }
+    else{ account.removeAttribute('role'); account.removeAttribute('aria-label'); }
     $('who').textContent = state.mode==='employee'&&state.empUser ? state.empUser.email
       : state.mode==='admin'&&state.admin ? state.admin.email : '';
     // the 8-hour end: 30 idle minutes end a sign-in sooner (review C5). Said in the rail's account block and in the

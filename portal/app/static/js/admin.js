@@ -133,7 +133,7 @@ const Adm = (() => {
     body.innerHTML = `
       <div class="row between">
         <h1>Overview</h1>
-        <button class="primary" data-n="${NONCE}" data-act="Adm.sync">↻ Run sync &amp; escalation now</button>
+        <button class="primary" data-n="${NONCE}" data-act="Adm.sync"><span aria-hidden="true">↻</span> Run sync &amp; escalation now</button>
       </div>
       <div class="grid">
         <div class="stat"><div class="l">Employees</div><div class="n">${o.employees}</div></div>
@@ -1137,7 +1137,7 @@ const Adm = (() => {
     const qExample='[{"text":"Question?","choices":["A","B","C"],"correct_index":1,"explanation":"why"}]';
     body.innerHTML = `
       <div class="card">
-        <h1 id="modules-h">Training modules</h1>
+        <h1 id="modules-h">Modules</h1>
         <div class="table-scroll" role="region" aria-labelledby="modules-h" tabindex="0"><table><thead><tr><th>Title</th><th>Kind</th><th>Level</th><th>Q's</th><th>Min&nbsp;s</th><th>Active</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
           ${mods.map(m=>`<tr><th scope="row"><b id="mod-${App.esc(m.id)}">${App.esc(m.title)}</b><div class="small muted">${App.esc(m.key)}</div></th>
             <td>${App.esc(m.kind)}</td><td>${m.level}</td><td>${m.questions}</td><td>${m.min_seconds}</td>
@@ -1196,7 +1196,7 @@ const Adm = (() => {
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
-        <h1>Ticketing integration</h1>
+        <h1>Ticketing</h1>
         <p class="muted small">When someone is stuck High/Critical too long, the portal sends a JSON envelope to this webhook (e.g. a Jira automation inbound webhook). The portal only sends the information - your team decides what the ticket does.</p>
         <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="tEnabled" ${cfg.enabled?'checked':''} style="width:auto"> Enabled</label>
         <label for="tUrl">Webhook URL</label><input id="tUrl" value="${App.esc(cfg.webhook_url||'')}" placeholder="https://your-org.atlassian.net/.../hooks/...">
