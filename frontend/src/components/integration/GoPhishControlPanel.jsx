@@ -78,22 +78,27 @@ export default function GoPhishControlPanel({ tenantId, role }) {
 
         <div className="gp-config" style={{ marginBottom: 16 }}>
           <div className="int-label">Build a target group from the roster</div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-            <label className="sr-only" htmlFor={`${ids}-group`}>Group name</label>
-            <input id={`${ids}-group`} className="input" style={{ flex: "1 1 160px" }} value={groupName}
-                   onChange={(e) => setGroupName(e.target.value)} placeholder="Group name" />
-            <label className="sr-only" htmlFor={`${ids}-dept`}>Department (blank = everyone)</label>
-            <input id={`${ids}-dept`} className="input" style={{ flex: "1 1 160px" }} value={dept}
-                   onChange={(e) => setDept(e.target.value)} placeholder="Department (blank = everyone)" />
+          {/* each field's name seen above it, as the fields under them (RA10 - it was for screen readers only) */}
+          <div className="gp-grid">
+            <div>
+              <label className="int-label" htmlFor={`${ids}-group`}>Group name</label>
+              <input id={`${ids}-group`} className="input" value={groupName}
+                     onChange={(e) => setGroupName(e.target.value)} />
+            </div>
+            <div>
+              <label className="int-label" htmlFor={`${ids}-dept`}>Department (blank = everyone)</label>
+              <input id={`${ids}-dept`} className="input" value={dept} onChange={(e) => setDept(e.target.value)} />
+            </div>
+          </div>
+          <div>
             <button className="btn-primary btn-sm" onClick={pushGroup} disabled={!!busy}>{busy === "group" ? "..." : "Push group"}</button>
           </div>
         </div>
 
         <div className="gp-config">
           <div className="int-label">Launch a campaign</div>
-          <label className="sr-only" htmlFor={`${ids}-name`}>Campaign name</label>
-          <input id={`${ids}-name`} className="input" value={f.name} onChange={(e) => upd("name", e.target.value)}
-                 placeholder="Campaign name" />
+          <label className="int-label" htmlFor={`${ids}-name`}>Campaign name</label>
+          <input id={`${ids}-name`} className="input" value={f.name} onChange={(e) => upd("name", e.target.value)} />
           {/* a grid that fits a phone (O1: two fixed columns scrolled the page 89 px at 320 px) */}
           <div className="gp-grid">
             <div>

@@ -92,10 +92,10 @@ export default function People({ tenantId, onSelect, refreshKey }) {
           <input
             id={`${ids}-q`}
             className="input"
-            placeholder="Search name / title..."
+            placeholder="Search by name or job title"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            style={{ width: 170 }}
+            style={{ width: 210 }}
           />
           {departments.length > 1 && (<>
             <label className="sr-only" htmlFor={`${ids}-dept`}>Department</label>
