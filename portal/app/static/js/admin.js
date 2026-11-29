@@ -1051,7 +1051,7 @@ const Adm = (() => {
       ${canConfigure()?`<div class="row">
         <div class="card grow">
           <h2>Publish a policy (text)</h2>
-          <label for="pcTitle">Title</label><input id="pcTitle" placeholder="Acceptable Use Policy">
+          <label for="pcTitle">Title</label><input id="pcTitle" required aria-describedby="pcTitle-error" placeholder="Acceptable Use Policy"><p class="small field-error" id="pcTitle-error"></p>
           <div class="formgrid"><div><label for="pcVer">Version</label><input id="pcVer" value="1.0"></div>
           <div><label for="pcMod">Remediation module</label><select id="pcMod"><option value="">- none -</option>${modOpts}</select></div></div>
           <label for="pcBody">Body (HTML allowed)</label><textarea id="pcBody" placeholder="<p>Policy text...</p>"></textarea>
@@ -1061,10 +1061,10 @@ const Adm = (() => {
         </div>
         <div class="card grow">
           <h2>Upload a policy document</h2>
-          <label for="puTitle">Title</label><input id="puTitle" placeholder="Data Handling Standard">
+          <label for="puTitle">Title</label><input id="puTitle" required aria-describedby="puTitle-error" placeholder="Data Handling Standard"><p class="small field-error" id="puTitle-error"></p>
           <div class="formgrid"><div><label for="puVer">Version</label><input id="puVer" value="1.0"></div>
           <div><label for="puMod">Remediation module</label><select id="puMod"><option value="">- none -</option>${modOpts}</select></div></div>
-          <label for="puFile">File (PDF/DOCX/...) </label><input type="file" id="puFile">
+          <label for="puFile">File (PDF/DOCX/...) </label><input type="file" id="puFile" required aria-describedby="puFile-error"><p class="small field-error" id="puFile-error"></p>
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="puRem" checked style="width:auto"> Assign remediation on upload</label>
           <div class="spacer"></div>
           <button class="primary" data-n="${NONCE}" data-act="Adm.uploadPolicy">Upload &amp; publish</button>
@@ -1072,11 +1072,25 @@ const Adm = (() => {
       </div>`:''}`;
   }
 
+  // A form's own checks (RP4): each problem said at its field - its error line, the field marked - the first one in
+  // the form's order focused and heard; a field now right has its line emptied. `checks`: [[id, words or '']] in
+  // the form's order. true: nothing is wrong. (It was a 2.6 s toast that named no field.)
+  function fieldsRight(checks){
+    let first=null;
+    for(const [id, words] of checks){
+      $id(id+'-error').textContent=words;
+      if(words) $id(id).setAttribute('aria-invalid','true'); else $id(id).removeAttribute('aria-invalid');
+      if(words && !first) first=[id, words];
+    }
+    if(first) App.fieldProblem($id(first[0]), first[1]);
+    return !first;
+  }
+
   async function createPolicy(){
     const body={ title:$id('pcTitle').value.trim(), version:$id('pcVer').value.trim()||'1.0',
       body_html:$id('pcBody').value, triggers_remediation:$id('pcRem').checked,
       remediation_module_key:$id('pcMod').value||null };
-    if(!body.title){ App.toast('Title required.'); return; }
+    if(!fieldsRight([['pcTitle', body.title ? '' : 'Title required.']])) return;
     const here=onPage();
     try{ const r=await api('/api/portal/admin/policies',{method:'POST',body});
       App.toast(`Published. Remediation assigned to ${r.assigned_remediation_to||0}.`); if(here()) policies();
@@ -1085,7 +1099,8 @@ const Adm = (() => {
 
   async function uploadPolicy(){
     const f=$id('puFile').files[0];
-    if(!$id('puTitle').value.trim()||!f){ App.toast('Title and file required.'); return; }
+    if(!fieldsRight([['puTitle', $id('puTitle').value.trim() ? '' : 'Title required.'],
+                     ['puFile', f ? '' : 'File required.']])) return;
     const fd=new FormData();
     fd.append('file',f); fd.append('title',$id('puTitle').value.trim());
     fd.append('version',$id('puVer').value.trim()||'1.0');
@@ -1124,8 +1139,8 @@ const Adm = (() => {
       ${canConfigure()?`<div class="card">
         <h2>Create a module</h2>
         <div class="formgrid">
-          <div><label for="mKey">Key (unique)</label><input id="mKey" placeholder="remediation-usb-safety"></div>
-          <div><label for="mTitle">Title</label><input id="mTitle" placeholder="USB &amp; Removable Media"></div>
+          <div><label for="mKey">Key (unique)</label><input id="mKey" required aria-describedby="mKey-error" placeholder="remediation-usb-safety"><p class="small field-error" id="mKey-error"></p></div>
+          <div><label for="mTitle">Title</label><input id="mTitle" required aria-describedby="mTitle-error" placeholder="USB &amp; Removable Media"><p class="small field-error" id="mTitle-error"></p></div>
           <div><label for="mKind">Kind</label><select id="mKind"><option value="remediation">remediation</option><option value="onboarding">onboarding</option><option value="policy">policy</option></select></div>
           <div><label for="mLevel">Level (remediation ladder)</label><input id="mLevel" type="number" value="1"></div>
           <div><label for="mMin">Min seconds (dwell)</label><input id="mMin" type="number" value="60"></div>
@@ -1135,23 +1150,23 @@ const Adm = (() => {
         <label for="mVid">Video embed URL (optional, e.g. YouTube /embed/...)</label><input id="mVid" placeholder="">
         <label for="mDesc">Description</label><input id="mDesc">
         <label for="mLesson">Lesson (HTML allowed)</label><textarea id="mLesson"></textarea>
-        <label for="mQ">Questions (JSON array)</label><textarea id="mQ" placeholder='${qExample}'></textarea>
+        <label for="mQ">Questions (JSON array)</label><textarea id="mQ" aria-describedby="mQ-error" placeholder='${qExample}'></textarea><p class="small field-error" id="mQ-error"></p>
         <div class="spacer"></div>
         <button class="primary" data-n="${NONCE}" data-act="Adm.createModule">Create module</button>
       </div>`:''}`;
   }
 
   async function createModule(){
-    let questions=[];
+    let questions=[], listed=true;
     const raw=$id('mQ').value.trim();
-    if(raw){ try{ questions=JSON.parse(raw); if(!Array.isArray(questions)) throw 0; }
-      catch(e){ App.toast('Questions must be a valid JSON array.'); return; } }
+    if(raw){ try{ questions=JSON.parse(raw); if(!Array.isArray(questions)) throw 0; }catch(e){ listed=false; } }
     const body={ key:$id('mKey').value.trim(), title:$id('mTitle').value.trim(),
       kind:$id('mKind').value, level:parseInt($id('mLevel').value)||1,
       min_seconds:parseInt($id('mMin').value)||60, pass_threshold:parseFloat($id('mPass').value)||0.7,
       resource_url:$id('mRes').value.trim()||null, video_embed_url:$id('mVid').value.trim()||null,
       description:$id('mDesc').value.trim(), lesson_html:$id('mLesson').value, questions };
-    if(!body.key||!body.title){ App.toast('Key and title required.'); return; }
+    if(!fieldsRight([['mKey', body.key ? '' : 'Key required.'], ['mTitle', body.title ? '' : 'Title required.'],
+                     ['mQ', listed ? '' : 'Questions must be a valid JSON array.']])) return;
     const here=onPage();
     try{ await api('/api/portal/admin/modules',{method:'POST',body}); App.toast('Module created.'); if(here()) modules(); }
     catch(e){ App.failNamed(e, here, NOT_CREATED); }
@@ -1207,7 +1222,8 @@ const Adm = (() => {
   async function testTicket(){
     const here=onPage();
     try{ const r=await api('/api/portal/admin/ticket-config/test',{method:'POST'});
-      App.toast(r.ok?'Test ticket sent ✓':('Test failed: '+(r.reason||r.response||r.status_code||'error')));
+      App.say(r.ok ? 'Test ticket sent.' : 'Test failed: '+(r.reason||r.response||r.status_code||'error'),
+              r.ok ? 'status' : 'alert');                 // it stays - not a passing toast (RP4)
       if(here()) ticketing();
     }catch(e){ App.failNamed(e, here, TICKET_NOT_SENT); }
   }
@@ -1402,7 +1418,8 @@ const Adm = (() => {
   async function testSettings(){
     const here=onPage();
     try{ const r=await api('/api/portal/admin/settings/test',{method:'POST'});
-      App.toast(r.ok?`Connected ✓ (${r.employees} employees)`:('Failed: '+(r.error||'error')));
+      App.say(r.ok ? `Connected (${r.employees} employees).` : 'Failed: '+(r.error||'error'),
+              r.ok ? 'status' : 'alert');                 // it stays - not a passing toast (RP4)
     }catch(e){ App.failNamed(e, here, NOT_TESTED); }
   }
 

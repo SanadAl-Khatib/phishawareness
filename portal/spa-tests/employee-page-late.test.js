@@ -329,7 +329,8 @@ describe("the lesson's heartbeat, answered once the lesson was left", () => {
     await start(0);
     const said = heard();
     await wait(6200);
-    expect(said()).toEqual(["toast: Lesson timer paused - connection lost. Reopen the lesson to continue."]);
+    // since RP4 in the message line, which stays (messages-stay.test.js) - no longer a toast
+    expect(said()).toEqual(["oops: Lesson timer paused - connection lost. Reopen the lesson to continue."]);
   });
 });
 

@@ -165,8 +165,10 @@ describe("an administrator's change refused after another page was chosen: the r
       expect(said()).toEqual([`toast: ${BUSY_WORDS}`]);
     });
 
+  // since RP4 the two tests' results stay in the message line, where they were a toast (messages-stay.test.js)
+  const STAYS = ["Send test ticket", "Test connection"];
   test.each(ADMIN_CHANGES)("%s on %s - its success on a page left says what it said before (never named)",
-    async (_, label, act, key, named, yes) => {
+    async (change, label, act, key, named, yes) => {
       const held = deferred();
       await admin({ [key]: () => held.promise });
       await tap(label);
@@ -175,9 +177,10 @@ describe("an administrator's change refused after another page was chosen: the r
       const said = heard();
       held.resolve(yes);
       await wait(400);
+      const channel = STAYS.includes(change) ? "say: " : "toast: ";
       expect(said()).toHaveLength(1);
-      expect(said()[0].startsWith("toast: ")).toBe(true);
-      expect(said()[0].startsWith(`toast: ${named}`)).toBe(false);
+      expect(said()[0].startsWith(channel)).toBe(true);
+      expect(said()[0].startsWith(`${channel}${named}`)).toBe(false);
     });
 });
 

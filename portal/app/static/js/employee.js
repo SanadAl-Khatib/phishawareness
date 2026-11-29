@@ -1340,7 +1340,8 @@ const Emp = (() => {
         if(r.unlocked) stopTimer();
       }catch(e){
         if(!here()) return;
-        if(++misses>=3){ stopTimer(); App.toast('Lesson timer paused - connection lost. Reopen the lesson to continue.'); }
+        // it stays - not a passing toast (RP4): the lesson waits for the person
+        if(++misses>=3){ stopTimer(); App.say('Lesson timer paused - connection lost. Reopen the lesson to continue.','alert'); }
       }
     };
     beat(0);
