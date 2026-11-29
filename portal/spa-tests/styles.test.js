@@ -96,9 +96,10 @@ describe("at 320 px wide (6c review FX12)", () => {
     expect(rule(".sec-what")).toMatch(/min-width:\s*0/);
   });
 
-  test("a long address breaks anywhere rather than push its box past the screen", () => {
+  test("a long address breaks rather than push its box past the screen", () => {
     expect(rule("#reset-dlg h2,#reset-dlg p")).toMatch(/overflow-wrap:\s*anywhere/);
-    expect(rule(".addr")).toMatch(/overflow-wrap:\s*anywhere/);
+    // since B2-7 break-word: only where it must - a table keeps it whole and scrolls in its box (addresses.test.js)
+    expect(rule(".addr")).toMatch(/overflow-wrap:\s*break-word/);
   });
 
   test("a wide table scrolls inside its own box rather than widen the page (7a browser check, D3)", () => {

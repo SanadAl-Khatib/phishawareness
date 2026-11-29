@@ -349,8 +349,10 @@ ul.codes{list-style:none;padding:0;margin:12px 0;display:grid;grid-template-colu
    it breaks anywhere (6c review FX12 / A1, 1.4.10 at 320 px) */
 #reset-dlg{max-width:min(480px,calc(100% - 2em))}
 #reset-dlg h2,#reset-dlg p{overflow-wrap:anywhere}
-/* the same for an address in the sign-in's lines and the Activity list */
-.addr{overflow-wrap:anywhere}
+/* an address in the sign-in's lines and the Activity list breaks only where it must (B2-7): `break-word` keeps its
+   whole width in a table - which scrolls inside its own box (below) - and still breaks one that cannot fit a line
+   of a card at 320 px; `anywhere` gave it a width of one letter, and a table squeezed it mid-word with room to spare */
+.addr{overflow-wrap:break-word}
 /* a table wider than a phone scrolls inside its own box, so the page stays
    as wide as the screen and a dialog is centred on it (7a browser check D3,
    1.4.10 at 320 px); the box is a named region a keyboard can scroll */
