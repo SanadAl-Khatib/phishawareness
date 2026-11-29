@@ -47,7 +47,8 @@ export default function Dialog({ title, labelledBy, describedBy, onCancel, side 
   const [host] = useState(() => before?.closest?.(".shell") || document.querySelector(".shell") || document.body);
   const scrim = useRef(null);
   const box = useRef(null);
-  const pressed = useRef(false);     // the side panel's scrim: where the press began (RR6)
+  const pressed = useRef(false);     // the side panel's scrim: where the press began (RR6) ...
+  const released = useRef(false);    // ... and where it ended (X7)
   const cancel = useRef(onCancel);          // whatever render it is when Escape comes
   cancel.current = onCancel;
   const titleId = useId();
@@ -103,9 +104,11 @@ export default function Dialog({ title, labelledBy, describedBy, onCancel, side 
   if (side) {
     return createPortal(
       // the scrim is a mouse's way out (a click on it, not on the panel); Escape is the keyboard's
-      // a press that starts AND ends on the scrim - not a drag that began in the panel (FR1, RR6)
+      // a press that starts AND ends on the scrim - not a drag that began in the panel (FR1, RR6), nor one that began
+      // beside it and ended in it (X7: the browser gives that click to the scrim, the parent of both)
       <div className="drawer-scrim" ref={scrim} onPointerDown={(e) => { pressed.current = e.target === scrim.current; }}
-           onClick={(e) => e.target === scrim.current && pressed.current && cancel.current()}>
+           onPointerUp={(e) => { released.current = e.target === scrim.current; }}
+           onClick={(e) => e.target === scrim.current && pressed.current && released.current && cancel.current()}>
         <div className="drawer" role="dialog" aria-modal="true" ref={box} tabIndex={-1}
              aria-labelledby={labelledBy} aria-describedby={describedBy}>
           {children}

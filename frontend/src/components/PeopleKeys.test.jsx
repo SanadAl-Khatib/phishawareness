@@ -140,15 +140,24 @@ describe("the person's drawer is a real dialog", () => {
   });
 
   // FR1 (the React review's RR6): a press that starts in the panel - selecting text by dragging - and ends beside it
-  // is no click on the scrim; one that starts and ends on the scrim is
-  test("a press that starts in it and ends beside it leaves it open", async () => {
+  // is no click on the scrim; one that starts and ends on the scrim is. The other way round too (Phase 8, X7): a
+  // press that starts beside it and ends in it - the browser gives that click to the scrim, the parent of both.
+  // Changed on purpose (X7): the press that closes it ends with a pointer-up on the scrim, as a real one does.
+  test("a press that starts in it and ends beside it - or the other way round - leaves it open", async () => {
     const user = await people();
     const dialog = await opened(user);
     const scrim = dialog.parentElement;
-    fireEvent.pointerDown(within(dialog).getByRole("heading", { name: "Ana Lima" }));
+    const heading = within(dialog).getByRole("heading", { name: "Ana Lima" });
+    fireEvent.pointerDown(heading);
+    fireEvent.pointerUp(scrim);
     fireEvent.click(scrim);
     expect(screen.getByRole("dialog", { name: "Ana Lima" })).toBeInTheDocument();
     fireEvent.pointerDown(scrim);
+    fireEvent.pointerUp(heading);
+    fireEvent.click(scrim);
+    expect(screen.getByRole("dialog", { name: "Ana Lima" })).toBeInTheDocument();
+    fireEvent.pointerDown(scrim);
+    fireEvent.pointerUp(scrim);
     fireEvent.click(scrim);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
