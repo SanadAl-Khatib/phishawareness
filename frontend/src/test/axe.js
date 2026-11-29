@@ -1,8 +1,11 @@
 // Phase 8, S2: the accessibility check of a drawn screen - axe-core (dev dependency, N711) over the element or the
 // whole document, in jsdom. It fails on every violation it finds, naming the rule and where.
 // - `html-has-lang` is off: it judges jsdom's own empty <html>; the console's index.html has lang="en"
-//   (Accessible.test.jsx reads the file). Colour contrast needs a real layout: contrast.test.js checks the tokens
-//   themselves, and every visual item is looked at in a browser.
+//   (Accessible.test.jsx reads the file).
+// - What a green run here does NOT cover (RA16 (d)): jsdom draws nothing, and axe's "incomplete" answers are not
+//   read - so colour contrast (`color-contrast`), a target's size (`target-size`) and whether a box that scrolls can
+//   be reached from the keyboard (`scrollable-region-focusable`) can never fail in these tests. contrast.test.js
+//   checks the colours themselves, and every visual item is looked at in a browser.
 // - `skip`: { "<rule id>": "<the reason - which later Phase 8 item fixes it>" }. A rule is skipped only with its
 //   reason, so the list says what is still owed; it empties as the items land.
 import axe from "axe-core";

@@ -60,13 +60,14 @@ describe("the drawer", () => {
     expect(drawer()).toHaveClass("open");
   });
 
-  test("Tab and Shift+Tab stay in the drawer", async () => {
+  // the round's own first stop, not just any stop inside the drawer (RA16 (f): "inside" passed for any of them)
+  test("Tab and Shift+Tab stay in the drawer: from its last stop to its first and back", async () => {
     phone();
     const user = await console_();
     await user.click(menu());
     within(accountBlock()).getByRole("button", { name: "Sign out" }).focus();
     await user.tab();
-    expect(drawer()).toContainElement(document.activeElement);
+    expect(within(drawer()).getByRole("button", { name: "Close menu" })).toHaveFocus();
     await user.tab({ shift: true });
     expect(within(accountBlock()).getByRole("button", { name: "Sign out" })).toHaveFocus();
   });

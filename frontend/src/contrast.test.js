@@ -82,6 +82,35 @@ describe.each(PALETTES)("the %s palette: text (WCAG 1.4.3)", (palette) => {
     }
   });
 
+  // RA16 (e): the brand colour is words too, not only the focus ring - links, "Forgot password?", the latest week's
+  // tag in Trends, a secret shown once
+  test("the brand colour as words, on every surface and on the latest week's row", () => {
+    for (const sel of ["a", ".link-btn", ".trend-current-tag", ".int-reveal code"]) {
+      expect(varIn(rule(sel), "color"), sel).toBe("brand");
+    }
+    for (const bg of [...SURFACES, "trend-row-now"]) {
+      expect(ratio(t("brand"), t(bg)), `on --${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  // ... and words stand on tints: a department's cell in its band's tint, the latest week's row, the scoring model
+  // that is picked - each in the colour its own rule gives it (the page's --text where a rule gives none)
+  test("words on the tints they stand on, each in its own rule's colour", () => {
+    const colours = (selectors) => ["text", ...selectors.map((sel) => varIn(rule(sel), "color"))];
+    const cell = colours([".heat-cell .meta", ".heat-cell .worst", ".heat-cell .worst.hot"]);
+    for (const tint of ["low-heat", "moderate-heat", "high-heat", "critical-heat"]) {
+      for (const words of cell) expect(ratio(t(words), t(tint)), `--${words} on --${tint}`).toBeGreaterThanOrEqual(4.5);
+    }
+    const row = colours([".trend-current-tag", ".trend-table .delta.up", ".trend-table .delta.down",
+                         ".trend-table .delta.flat"]);
+    for (const words of row) {
+      expect(ratio(t(words), t("trend-row-now")), `--${words} on --trend-row-now`).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const words of colours([".faint"])) {         // the picked model's name, and its description (.faint)
+      expect(ratio(t(words), t("brand-pick")), `--${words} on --brand-pick`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   test("a filled button's words: primary buttons, the skip link, the ladder's reached rungs", () => {
     for (const sel of [".primary-btn", ".btn-primary", ".skip-link"]) {
       expect(varIn(rule(sel), "background"), sel).toBe("brand-solid");
