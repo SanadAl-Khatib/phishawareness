@@ -490,7 +490,7 @@ html { scroll-padding-top: 88px; }
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 .table tbody tr:hover { background: var(--ink-750); }
-/* the pointer only where a click on the row does something (People's rows open the person) - a 5b-2 residual */
+/* the pointer only where a click on the row does something (People's rows open the person) - a Phase 5b-2 residual */
 .table tbody tr.acts { cursor: pointer; }
 .table td.num { font-family: var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
 .table .name { font-weight: 550; }

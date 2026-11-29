@@ -28,7 +28,7 @@ import TwoStepPanel from "./components/TwoStepPanel.jsx";
 import { codesLeftText } from "./twoStep.js";
 
 // The super administrator belongs to no organisation: they choose one (the
-// header's picker or the Organisations tab - Gate 1 Q1). Its id - not a
+// top bar's picker or the Organisations tab - Gate 1 Q1). Its id - not a
 // secret - is remembered in this browser for the next visit.
 const ORG_KEY = "phish_org";
 const ENDS_SOON_MIN = 15;     // "Signed in until" shows the minutes left from here on
@@ -148,7 +148,7 @@ function Console({ initialLink }) {
   const [sampleOff, setSampleOff] = useState(false);   // "Load sample data" answered 404
   const [leaving, setLeaving] = useState(false);       // the server is ending the session
   const [tab, setTab] = useState("overview");
-  const [choice, setChoice] = useState(null);     // picked in the header, not opened yet
+  const [choice, setChoice] = useState(null);     // picked in the top bar, not opened yet
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [recomputing, setRecomputing] = useState(false);
@@ -478,7 +478,7 @@ function Console({ initialLink }) {
   }
   if (!session) return <Entrance onSession={handleSession} arrival={arrival} ended={ended} />;
   // The server refuses every request of a department viewer without a
-  // department (fail closed, 5b-1) - say why instead of a screen of refusals.
+  // department (fail closed, Phase 5b-1) - say why instead of a screen of refusals.
   if (session.role === "dept_viewer" && !session.department_scope) {
     return (
       // said with the heading, where the focus goes, which it describes - once; no live region (BD50-1's way, J2)

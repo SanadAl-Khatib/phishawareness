@@ -1,6 +1,6 @@
 // Phase 8, S1: the console's account block and its navigation have names. Tests find what is the person's own
 // (email, role, Account, Sign out) inside the group "Your account" and the views' tabs inside the navigation
-// "Sections" - wherever the layout puts them (the top bar today, the side rail from S7 on).
+// "Sections" - wherever the layout puts them (the sidebar, since S7).
 import React from "react";
 import { render, screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";

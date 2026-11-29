@@ -5,7 +5,7 @@ import { focusIsStill } from "../hooks.js";
 // The super administrator's organisations (audit N6, decision G): the list,
 // a new organisation together with its first administrator's invitation,
 // and - on development servers only - sample data. The list itself lives in
-// App (the header's organisation picker shows it too).
+// App (the top bar's organisation picker shows it too).
 const blank = { name: "", admin_email: "" };
 const SAMPLE_OFF = "Sample data is only available on a development server.";
 
@@ -35,7 +35,7 @@ export default function Organisations({ orgs, error, onReload, current, onOpen, 
     } catch (ex) { setErr(ex.message); } finally { setBusy(""); }
   }
 
-  // Synthetic people and campaigns, no logins (5b-1); scored at once so the
+  // Synthetic people and campaigns, no logins (Phase 5b-1); scored at once so the
   // dashboards have something to show. Anywhere but development: a plain 404.
   async function sample() {
     if (busy) return;
