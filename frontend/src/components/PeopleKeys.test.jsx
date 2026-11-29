@@ -30,6 +30,18 @@ const PERSON = { employee_id: "e1", full_name: "Ana Lima", email: "ana.lima@exam
   summary: "", campaigns: [CAMPAIGN] };
 const TREND = { employee_id: "e1", points: [{ date: "2026-11-01", hrs: 50 }, { date: "2026-11-08", hrs: 62 }] };
 
+// R1d: drawn alone - no address to keep them - its filters and sort are its own (in the console, App keeps them)
+test("drawn alone, People keeps its own choices", async () => {
+  fakeServer({ [EMPLOYEES]: { body: ROWS } });
+  render(<main><People tenantId="t1" refreshKey={0} onSelect={() => {}} /></main>);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Name" }));
+  expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("All people - sorted by Name (ascending)");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Band" }), "High");
+  expect(screen.getAllByRole("button", { name: /^(Ana Lima|Bo Chen)$/ }).map((b) => b.textContent))
+    .toEqual(["Ana Lima"]);
+});
+
 async function people(routes = {}, { drawn = true } = {}) {
   signIn({ role: "org_admin", tenant_id: "t1", email: "admin@example.test" });
   fakeServer({

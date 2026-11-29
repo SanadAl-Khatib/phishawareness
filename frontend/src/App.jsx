@@ -58,6 +58,8 @@ const allowed = (id, role) => !PAGES[id].roles || PAGES[id].roles.includes(role)
 // The address (Phase 8, R1b - route.js reads and writes it): the view an address opens for this person - one they may
 // open, else the Overview - and the address written, the page's own path kept
 const routedView = (route, role) => (route && allowed(route.view, role) ? route.view : "overview");
+// ... and that view's settings (R1d: People's filters and sort, Trends' weeks, Manage's tab) - none for another view
+const routedSettings = (route, role) => (route && allowed(route.view, role) ? route.settings : {});
 // ... and an organisation it names that is not on the super administrator's list, never opened (R1b2): said in the
 // notice line - seen, and heard once from its region (R1b3: the picker's hidden polite line had it alone)
 const notOnList = (shown) => `The organisation in the address is not on your list${shown ? ` - showing ${shown}` : ""}.`;
@@ -146,6 +148,9 @@ function Console({ initialLink }) {
   const [leaving, setLeaving] = useState(false);       // the server is ending the session
   // the view the person chose (showView, the one setter) - at first the one the address names (R1b)
   const [view, setView] = useState(() => routedView(readRoute(window.location.hash), getSession()?.role));
+  // the view's settings (R1d): its own choices, which its address keeps - the view says when they change; a move to a
+  // view starts it with none (its first look), an address opens it with those it names
+  const [settings, setSettings] = useState(() => routedSettings(readRoute(window.location.hash), getSession()?.role));
   const [choice, setChoice] = useState(null);     // picked in the top bar, not opened yet
   const [selected, setSelected] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -187,8 +192,9 @@ function Console({ initialLink }) {
   // browser's tab): a move the person asks for names where the focus goes once it is drawn - the view's name (N706)
   // - and is a new entry in the history (`push`, R1b); a sign-in opens the view its address names, with no move
   const pushNext = useRef(false);
-  const showView = (id, { focus = null, push = false } = {}) => {
+  const showView = (id, { focus = null, push = false, settings: chosen = {} } = {}) => {
     setView(id);
+    setSettings(chosen);
     focusNext.current = focus;
     pushNext.current = push;
   };
@@ -239,9 +245,10 @@ function Console({ initialLink }) {
     setEnded(null);
     setOrgs(null);
     setSampleOff(false);
-    // a deep link waits for the sign-in (R1b) - and its organisation for the list (R1b2)
-    showView(routedView(readRoute(window.location.hash), s.role));
-    askedOrg.current = readRoute(window.location.hash)?.org ?? null;
+    // a deep link waits for the sign-in (R1b) - its settings with it (R1d), its organisation for the list (R1b2)
+    const route = readRoute(window.location.hash);
+    showView(routedView(route, s.role), { settings: routedSettings(route, s.role) });
+    askedOrg.current = route?.org ?? null;
     setOrgRefused(false);
     setNotice("");     // never show the previous session's error
     setCodesLeft(recoveryCodesLeft);
@@ -461,7 +468,7 @@ function Console({ initialLink }) {
     const push = pushNext.current;
     pushNext.current = false;
     if (!consoleShown || (isSuper && orgs === null)) return;
-    const hash = routeHash({ view: shown, org: isSuper ? tid : null });
+    const hash = routeHash({ view: shown, org: isSuper ? tid : null, settings });
     if (window.location.hash !== hash) writeAddress(hash, push);
   });
   // Back and Forward - and an address typed in - open what they name, as a move does; never over a question ("Still
@@ -471,8 +478,9 @@ function Console({ initialLink }) {
   const applyRoute = useRef(null);
   applyRoute.current = (route) => {
     if (!consoleShown) return;
-    const here = routeHash({ view: shown, org: isSuper ? tid : null });
+    const here = routeHash({ view: shown, org: isSuper ? tid : null, settings });
     const asked = routedView(route, session.role);
+    const wanted = routedSettings(route, session.role);
     if (watch.warning || confirming !== null || held) {
       if (window.location.hash !== here) writeAddress(here, false);
       if (held) setHeldAsks((n) => n + 1);
@@ -491,18 +499,21 @@ function Console({ initialLink }) {
         movedOn.current = true;
         setNavOpen(false);
       }
-      showView(asked, { focus: () => pageTitle.current });
+      showView(asked, { focus: () => pageTitle.current, settings: wanted });
       return;
     }
+    // the view on show: other settings are followed, the focus left where it is (R1d); else the address is the
+    // console's own again
     if (asked === shown) {
-      if (window.location.hash !== here) writeAddress(here, false);
+      if (routeHash({ view: shown, settings: wanted }) !== routeHash({ view: shown, settings })) setSettings(wanted);
+      else if (window.location.hash !== here) writeAddress(here, false);
       return;
     }
     if (drawerOpen) {
       movedOn.current = true;
       setNavOpen(false);
     }
-    showView(asked, { focus: () => pageTitle.current });
+    showView(asked, { focus: () => pageTitle.current, settings: wanted });
   };
   useEffect(() => {
     const onAddress = () => {
@@ -822,7 +833,8 @@ function Console({ initialLink }) {
           )}
           {shown === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey}
                                             canRecompute={canRecompute} />}
-          {shown === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey} />}
+          {shown === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey}
+                                         settings={settings} onSettings={setSettings} />}
           {shown === "trends" && (
             <Trends key={tid} tenantId={tid} refreshKey={refreshKey}
                     scope={session.role === "dept_viewer" ? session.department_scope : null} />

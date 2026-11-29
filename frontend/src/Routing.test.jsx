@@ -529,3 +529,186 @@ describe("the sections are links", () => {
     expect(rulesFor(".ghost-btn")).toMatch(/text-decoration:\s*none/);
   });
 });
+
+// R1d: a view's settings are in its address - People's filters and sort, as `#/people?dept=IT&sort=name&dir=desc`,
+// only what differs from its first look (every department, band and role, by HRS highest first); never its search
+// text (G9: a name or an email may be in it). A change replaces the entry - Back goes to the view before, not to the
+// last filter; an address opens People with them (a link, Back, Forward, a typed address); a department or a role
+// this organisation's people do not have - or one the page offers no choice of - is dropped, in place.
+describe("People's filters and sort are in the address", () => {
+  const ROW = (id, name, extra = {}) => ({ employee_id: id, full_name: name, department: "Finance", job_title: "Clerk",
+    seniority_level: "Junior", hrs: 40, hrs_band: "Moderate", susceptibility_index: 30, org_risk: 20,
+    campaigns_scored: 2, ...extra });
+  const ROWS = [ROW("e1", "Ana Lima", { hrs: 62, hrs_band: "High" }),
+    ROW("e2", "Bo Chen", { department: "IT", seniority_level: "Senior" }),
+    ROW("e3", "Cy Diaz", { department: "IT", hrs: 20, hrs_band: "Low" })];
+  const PEOPLE = { [`GET ${D}/employees`]: { body: ROWS } };
+  const select = (name) => screen.getByRole("combobox", { name });
+  const names = () => screen.getAllByRole("button", { name: /^(Ana Lima|Bo Chen|Cy Diaz)$/ }).map((b) => b.textContent);
+  const drawn = () => screen.findByRole("heading", { level: 2, name: /^All people/ });
+
+  test("a filter chosen is written - only what differs from the first look - and replaces the entry", async () => {
+    const { user } = await console_("#/people", ANA, PEOPLE);
+    await drawn();
+    const entries = window.history.length;
+    await user.selectOptions(select("Band"), "High");
+    expect(window.location.hash).toBe("#/people?band=High");
+    await user.selectOptions(select("Department"), "Finance");
+    expect(window.location.hash).toBe("#/people?dept=Finance&band=High");
+    await user.selectOptions(select("Role"), "Junior");
+    expect(window.location.hash).toBe("#/people?dept=Finance&band=High&role=Junior");
+    expect(names()).toEqual(["Ana Lima"]);
+    await user.selectOptions(select("Band"), "All bands");
+    await user.selectOptions(select("Department"), "All departments");
+    await user.selectOptions(select("Role"), "All roles");
+    expect(window.location.hash).toBe("#/people");
+    expect(window.history.length).toBe(entries);
+  });
+
+  test("the sort is written as its header buttons set it - a column's own first direction left out", async () => {
+    const { user } = await console_("#/people", ANA, PEOPLE);
+    await drawn();
+    const entries = window.history.length;
+    const header = (name) => screen.getByRole("button", { name });
+    await user.click(header("Name"));
+    expect(window.location.hash).toBe("#/people?sort=name");
+    expect(names()).toEqual(["Ana Lima", "Bo Chen", "Cy Diaz"]);
+    await user.click(header("Name"));
+    expect(window.location.hash).toBe("#/people?sort=name&dir=desc");
+    await user.click(header("HRS"));
+    expect(window.location.hash).toBe("#/people");                               // highest first: the first look
+    await user.click(header("HRS"));
+    expect(window.location.hash).toBe("#/people?dir=asc");
+    expect(names()).toEqual(["Cy Diaz", "Bo Chen", "Ana Lima"]);
+    expect(window.history.length).toBe(entries);
+  });
+
+  test("an address opens People with them: the choices shown, the rows and the sort they say", async () => {
+    await console_("#/people?dept=IT&sort=name&dir=desc", ANA, PEOPLE);
+    expect(await drawn()).toHaveTextContent("All people - sorted by Name (descending)");
+    expect(select("Department")).toHaveValue("IT");
+    expect(names()).toEqual(["Cy Diaz", "Bo Chen"]);
+    expect(window.location.hash).toBe("#/people?dept=IT&sort=name&dir=desc");
+  });
+
+  test("a direction alone is the first column's - HRS, lowest first", async () => {
+    await console_("#/people?dir=asc", ANA, PEOPLE);
+    expect(await drawn()).toHaveTextContent("All people - sorted by HRS (ascending)");
+    expect(names()).toEqual(["Cy Diaz", "Bo Chen", "Ana Lima"]);
+  });
+
+  test("a column alone sorts in its own first direction - names A to Z", async () => {
+    await console_("#/people?sort=name", ANA, PEOPLE);
+    expect(await drawn()).toHaveTextContent("All people - sorted by Name (ascending)");
+    expect(names()).toEqual(["Ana Lima", "Bo Chen", "Cy Diaz"]);
+  });
+
+  test("the search text is never written - a name or an email may be in it (G9)", async () => {
+    const { user } = await console_("#/people?band=Moderate", ANA, PEOPLE);
+    await drawn();
+    await user.type(screen.getByRole("textbox", { name: "Search by name or job title" }), "bo");
+    expect(names()).toEqual(["Bo Chen"]);
+    expect(window.location.hash).toBe("#/people?band=Moderate");
+  });
+
+  test("a department or a role these people do not have is dropped, in place - what is known kept", async () => {
+    at("#/people?dept=Sales&band=High&role=Junior");
+    const entries = window.history.length;
+    await console_("", ANA, PEOPLE);
+    await drawn();
+    await waitFor(() => expect(window.location.hash).toBe("#/people?band=High&role=Junior"));
+    expect(select("Department")).toHaveValue("");
+    expect(select("Role")).toHaveValue("Junior");
+    expect(names()).toEqual(["Ana Lima"]);
+    expect(window.history.length).toBe(entries);
+  });
+
+  test("with one department, and one role, there is nothing to choose: the address's are dropped", async () => {
+    const one = { [`GET ${D}/employees`]: { body: [ROWS[0], ROW("e4", "Di Eze")] } };
+    await console_("#/people?dept=Finance&role=Junior", ANA, one);
+    await drawn();
+    await waitFor(() => expect(window.location.hash).toBe("#/people"));
+    expect(screen.queryByRole("combobox", { name: "Department" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Role" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^(Ana Lima|Di Eze)$/ })).toHaveLength(2);
+  });
+
+  test("Back to People brings its filters back; its section opens it fresh, as before", async () => {
+    const { user } = await console_("#/people", ANA, PEOPLE);
+    await drawn();
+    await user.selectOptions(select("Band"), "High");
+    await user.click(tab("Trends"));
+    expect(window.location.hash).toBe("#/trends");
+    await back();
+    await waitFor(() => expect(h1()).toHaveTextContent("People"));
+    await drawn();
+    expect(select("Band")).toHaveValue("High");
+    expect(names()).toEqual(["Ana Lima"]);
+    expect(window.location.hash).toBe("#/people?band=High");
+    await user.click(tab("Trends"));
+    await user.click(tab("People"));
+    await drawn();
+    expect(window.location.hash).toBe("#/people");
+    expect(select("Band")).toHaveValue("");
+  });
+
+  test("an address typed on People with other settings is followed - the focus left where it is", async () => {
+    await console_("#/people?band=High", ANA, PEOPLE);
+    await drawn();
+    const field = screen.getByRole("textbox", { name: "Search by name or job title" });
+    field.focus();
+    await act(async () => { window.location.hash = "#/people?band=Low"; });
+    await waitFor(() => expect(select("Band")).toHaveValue("Low"));
+    expect(names()).toEqual(["Cy Diaz"]);
+    expect(field).toHaveFocus();
+    expect(h1()).toHaveTextContent("People");
+    expect(window.location.hash).toBe("#/people?band=Low");
+  });
+
+  test("an address with the settings in another order, or one it does not know, is the console's own again",
+    async () => {
+      await console_("#/people?band=High", ANA, PEOPLE);
+      await drawn();
+      await act(async () => { window.location.hash = "#/people?x=1&band=High"; });
+      await waitFor(() => expect(window.location.hash).toBe("#/people?band=High"));
+      expect(select("Band")).toHaveValue("High");
+    });
+
+  test("a super administrator's Back to another organisation's People brings its filters back", async () => {
+    localStorage.setItem("phish_org", "t1");
+    signIn({ role: "super_admin", tenant_id: null, email: "owner@example.test" });
+    const ORG = (id, name) => ({ id, name, created_at: null, users: 1, invited: 0, employees: 3 });
+    fakeServer({ ...READS, ...PEOPLE, ...Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
+      (part) => [`GET /api/v1/tenants/t2/dashboard/${part}`, NOT_HERE])),
+      "GET /api/v1/organisations": { body: [ORG("t1", "Contoso"), ORG("t2", "Fabrikam")] } });
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "People" }));
+    await drawn();
+    await user.selectOptions(select("Band"), "High");
+    expect(window.location.hash).toBe("#/people?org=t1&band=High");
+    await user.selectOptions(screen.getByLabelText("Organisation"), "t2");
+    await user.click(screen.getByRole("button", { name: "Open organisation" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/overview?org=t2"));
+    await back();
+    await waitFor(() => expect(screen.getByLabelText("Organisation")).toHaveValue("t1"));
+    await drawn();
+    expect(select("Band")).toHaveValue("High");
+    expect(window.location.hash).toBe("#/people?org=t1&band=High");
+  });
+
+  test("a sign-in opens the address's People with its filters", async () => {
+    at("#/people?band=High");
+    fakeServer({ ...READS, ...PEOPLE, "GET /api/v1/setup/status": { body: { needed: false } },
+                 ...signInSteps({ ...ANA, signed_in_until: inMinutes(480) }) });
+    render(<App />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Email"), "ana@example.test");
+    await user.type(screen.getByLabelText("Password"), "a long passphrase here");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await typeCode(user);
+    await drawn();
+    expect(select("Band")).toHaveValue("High");
+    expect(window.location.hash).toBe("#/people?band=High");
+  });
+});

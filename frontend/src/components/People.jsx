@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
 import { getEmployees } from "../api.js";
+import { useSettings } from "../hooks.js";
 import { BandChip } from "./shared.jsx";
 
 const COLS = [
@@ -13,19 +14,35 @@ const COLS = [
   { key: "campaigns",      label: "Campaigns",  num: true, sortVal: (r) => r.campaigns_scored },
 ];
 
+// People's first look (R1d: what its address leaves out) - every department, band and role, by HRS, highest first;
+// a column's own first direction: words A to Z, numbers highest first
+const FIRST_SORT = "hrs";
+const firstDir = (key) => (key === "name" || key === "department" || key === "seniority" ? "asc" : "desc");
+// what People's address keeps: only what differs from its first look - never the search text (G9: a name or an email
+// may be in it)
+function kept({ dept, band, role, sort, dir }) {
+  const out = {};
+  if (dept) out.dept = dept;
+  if (band) out.band = band;
+  if (role) out.role = role;
+  if (sort !== FIRST_SORT) out.sort = sort;
+  if (dir !== firstDir(sort)) out.dir = dir;
+  return out;
+}
+// a department or a role the address names is a choice only when the page offers it: these people have it, and
+// there is more than one to choose from
+const offered = (list, value) => list.length > 1 && list.includes(value);
+
 // Phase 8, P1: People by keyboard - a person opens from a real button in the name cell (a click elsewhere on the
 // row opens them too, the focus first on that button: it is where the focus comes back); a column sorts from a
 // button in its header, which says how it is sorted (aria-sort); the search field and the filters have labels.
-export default function People({ tenantId, onSelect, refreshKey }) {
+export default function People({ tenantId, onSelect, refreshKey, settings: given, onSettings }) {
   const ids = useId();
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
-  const [dept, setDept] = useState("");
-  const [band, setBand] = useState("");
-  const [seniority, setSeniority] = useState("");
   const [query, setQuery] = useState("");
-  const [sortKey, setSortKey] = useState("hrs");
-  const [sortDir, setSortDir] = useState("desc");
+  // the filters and the sort: App's - its address keeps them (R1d) - or People's own, drawn alone
+  const [settings, setSettings] = useSettings(given, onSettings);
 
   useEffect(() => {
     let live = true;
@@ -45,6 +62,17 @@ export default function People({ tenantId, onSelect, refreshKey }) {
     () => (rows ? [...new Set(rows.map((r) => r.seniority_level).filter(Boolean))].sort() : []),
     [rows]
   );
+  const dept = settings.dept && offered(departments, settings.dept) ? settings.dept : "";
+  const seniority = settings.role && offered(seniorities, settings.role) ? settings.role : "";
+  const band = settings.band || "";
+  const sortKey = settings.sort || FIRST_SORT;
+  const sortDir = settings.dir || firstDir(sortKey);
+  const change = (next) => setSettings(kept({ dept, band, role: seniority, sort: sortKey, dir: sortDir, ...next }));
+  // a choice the page does not offer is dropped from the address once these people are read - in place
+  const unoffered = rows !== null && ((settings.dept || "") !== dept || (settings.role || "") !== seniority);
+  useEffect(() => {
+    if (unoffered) setSettings(kept({ dept, band, role: seniority, sort: sortKey, dir: sortDir }));
+  }, [unoffered, dept, band, seniority, sortKey, sortDir, setSettings]);
 
   const shown = useMemo(() => {
     if (!rows) return [];
@@ -68,11 +96,8 @@ export default function People({ tenantId, onSelect, refreshKey }) {
   }, [rows, dept, band, seniority, query, sortKey, sortDir]);
 
   const clickSort = (key) => {
-    if (key === sortKey) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    else {
-      setSortKey(key);
-      setSortDir(key === "name" || key === "department" || key === "seniority" ? "asc" : "desc");
-    }
+    if (key === sortKey) change({ dir: sortDir === "asc" ? "desc" : "asc" });
+    else change({ sort: key, dir: firstDir(key) });
   };
 
   if (err) return <div className="center-msg">Couldn't load people: {err}</div>;
@@ -100,7 +125,7 @@ export default function People({ tenantId, onSelect, refreshKey }) {
           />
           {departments.length > 1 && (<>
             <label className="sr-only" htmlFor={`${ids}-dept`}>Department</label>
-            <select id={`${ids}-dept`} className="select" value={dept} onChange={(e) => setDept(e.target.value)}>
+            <select id={`${ids}-dept`} className="select" value={dept} onChange={(e) => change({ dept: e.target.value })}>
               <option value="">All departments</option>
               {departments.map((d) => <option key={d} value={d}>{d}</option>)}
             </select>
@@ -108,13 +133,13 @@ export default function People({ tenantId, onSelect, refreshKey }) {
           {seniorities.length > 1 && (<>
             <label className="sr-only" htmlFor={`${ids}-role`}>Role</label>
             <select id={`${ids}-role`} className="select" value={seniority}
-                    onChange={(e) => setSeniority(e.target.value)}>
+                    onChange={(e) => change({ role: e.target.value })}>
               <option value="">All roles</option>
               {seniorities.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </>)}
           <label className="sr-only" htmlFor={`${ids}-band`}>Band</label>
-          <select id={`${ids}-band`} className="select" value={band} onChange={(e) => setBand(e.target.value)}>
+          <select id={`${ids}-band`} className="select" value={band} onChange={(e) => change({ band: e.target.value })}>
             <option value="">All bands</option>
             {["Low", "Moderate", "High", "Critical"].map((b) => <option key={b} value={b}>{b}</option>)}
           </select>
