@@ -14,6 +14,7 @@ export default function StatusPanel({ tenantId }) {
 
   const load = useCallback(() => {
     setBusy(true);
+    setErr("");                       // each read starts clean: the same error again is said again
     const current = latest();
     getIntegrationStatus(tenantId)
       .then((s) => { if (current()) { setSt(s); setErr(""); } })
@@ -29,13 +30,15 @@ export default function StatusPanel({ tenantId }) {
       <div className="panel-head">
         <h2>Connection status</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={load} disabled={busy}>
-            {busy ? "..." : <><Icon name="recompute" />Refresh</>}
+          {/* busy: aria-disabled, never disabled - it keeps the keyboard focus (RA15); a press meanwhile is refused */}
+          <button className="btn btn-xs" onClick={() => { if (!busy) load(); }} aria-disabled={busy || undefined}>
+            {busy ? "Refreshing..." : <><Icon name="recompute" />Refresh</>}
           </button>
         </div>
       </div>
       <div className="panel-body">
-        {err && <div className="banner banner-error">{err}</div>}
+        {/* a live region present from the start: an error that appears in it is said (RA15) */}
+        <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
         {!st ? (
           <div className="center-msg"><span className="spinner" />Checking...</div>
         ) : (

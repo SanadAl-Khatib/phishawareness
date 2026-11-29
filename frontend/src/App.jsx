@@ -525,6 +525,7 @@ function Console({ initialLink }) {
   // A 401 signs the user out (api.js); anything else is shown here - these
   // two actions have no view of their own to report into (audit H18).
   async function doRecompute() {
+    if (recomputing) return;        // busy: aria-disabled, so it keeps the focus - a second press is refused (RA15)
     const mine = scope.current;
     setRecomputing(true);
     setNotice("");
@@ -541,6 +542,7 @@ function Console({ initialLink }) {
   }
 
   async function doExport() {
+    if (exporting) return;          // as doRecompute
     const mine = scope.current;
     setExporting(true);
     setNotice("");
@@ -711,13 +713,16 @@ function Console({ initialLink }) {
               <span className="sr-only" aria-live="polite">{org ? `Showing ${org.name}` : ""}</span>
             </div>
           )}
+          {/* busy: aria-disabled, never disabled - a disabled button drops the keyboard focus (RA15, FX9's rule) */}
           {tid && (
-            <button className="ghost-btn" onClick={doExport} disabled={exporting} title="Export risk scores as CSV">
+            <button className="ghost-btn" onClick={doExport} aria-disabled={exporting || undefined}
+                    title="Export risk scores as CSV">
               {exporting ? <><span className="spinner" />Exporting...</> : <><Icon name="export" />Export</>}
             </button>
           )}
           {tid && canRecompute && (
-            <button className="ghost-btn" onClick={doRecompute} disabled={recomputing} title="Recompute scores from the latest events">
+            <button className="ghost-btn" onClick={doRecompute} aria-disabled={recomputing || undefined}
+                    title="Recompute scores from the latest events">
               {recomputing ? <><span className="spinner" />Recomputing...</> : <><Icon name="recompute" />Recompute</>}
             </button>
           )}

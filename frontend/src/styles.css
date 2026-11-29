@@ -612,8 +612,8 @@ h1[tabindex="-1"], h2[tabindex="-1"], h3[tabindex="-1"] { width: fit-content; ma
 /* a disabled one does not answer the pointer: after :hover, at its weight (mainButton.test.js) */
 .primary-btn:disabled { background: var(--brand-solid); opacity: 0.6; cursor: not-allowed; }
 /* busy: aria-disabled, not disabled - a disabled button drops the keyboard focus
-   (review FX9); the handlers refuse while busy */
-button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
+   (review FX9); the handlers refuse while busy. A select too: Campaigns' Status while its change is saved (RA15) */
+button[aria-disabled="true"], select[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .link-btn { background: none; border: 0; padding: 0; margin-top: 12px; color: var(--brand); font-size: 12.5px; }
 .link-btn:hover { text-decoration: underline; }
 .banner.flush { margin: 0 0 14px; }

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listCampaigns, createCampaign, updateCampaign, deleteCampaign } from "../api.js";
-import { useLatest } from "../hooks.js";
+import { focusIsStill, useLatest } from "../hooks.js";
 
 const VECTORS = ["link_only", "credential_harvest", "attachment_download", "chatbot", "mixed"];
 const STATUSES = ["draft", "scheduled", "running", "completed", "halted"];
@@ -11,12 +11,16 @@ export default function ManageCampaigns({ tenantId }) {
   const ids = useId();            // each label tied to its field (FR1, RA4)
   const [rows, setRows] = useState(null);
   const [err, setErr] = useState("");
+  const [ok, setOk] = useState("");               // what just happened (the status region)
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
-  const [rowBusy, setRowBusy] = useState("");   // id of the campaign being changed
+  const [rowBusy, setRowBusy] = useState("");     // "<action>:<campaign id>" in progress - one row action at a time
+  const [pending, setPending] = useState(null);   // {id, status}: the status being saved, shown meanwhile
   const latest = useLatest();
   const heading = useRef(null);       // "Try again": the focus stays on the panel
+  const toggle = useRef(null);        // "+ New campaign": the focus comes back here when the form closes
+  const message = useRef(null);       // the status region: the focus lands here when the row used is gone
 
   const load = useCallback(() => {
     setErr("");
@@ -27,14 +31,20 @@ export default function ManageCampaigns({ tenantId }) {
   }, [tenantId, latest]);
   useEffect(() => { load(); }, [load]);
 
+  // Busy controls are aria-disabled, never disabled - a disabled control drops the keyboard focus to the page body
+  // (RA15, FX9's rule): each handler refuses while its work is on the way.
   async function submit() {
+    if (busy) return;
+    const from = document.activeElement;
+    const { name } = form;
     setBusy(true);
-    setErr("");
+    setErr(""); setOk("");
     try {
-      await createCampaign(tenantId, { ...form, tier: Number(form.tier),
-        external_ref: form.external_ref || null });
+      await createCampaign(tenantId, { ...form, tier: Number(form.tier), external_ref: form.external_ref || null });
       setForm(blank);
       setShowForm(false);
+      setOk(`Campaign "${name}" created.`);
+      if (focusIsStill(from)) toggle.current?.focus();     // the form and its button are gone
       load();
     } catch (e) {
       setErr(e.message);
@@ -43,16 +53,25 @@ export default function ManageCampaigns({ tenantId }) {
     }
   }
 
+  // A status is saved when it is chosen. While it is on its way the select keeps the focus and shows it; a change
+  // made meanwhile (arrowing a closed select) is refused, so what is shown is what is saved.
   async function setStatus(cid, status) {
-    setRowBusy(cid); setErr("");
+    if (rowBusy) return;
+    setRowBusy(`status:${cid}`); setPending({ id: cid, status }); setErr(""); setOk("");
     try { await updateCampaign(tenantId, cid, { status }); await load(); }
-    catch (e) { setErr(e.message); } finally { setRowBusy(""); }
+    catch (e) { setErr(e.message); } finally { setRowBusy(""); setPending(null); }
   }
   async function remove(cid, name) {
+    if (rowBusy) return;
     if (!window.confirm(`Delete campaign "${name}" and its events? Scores refresh on Recompute.`)) return;
-    setRowBusy(cid); setErr("");
-    try { await deleteCampaign(tenantId, cid); await load(); }
-    catch (e) { setErr(e.message); } finally { setRowBusy(""); }
+    const from = document.activeElement;
+    setRowBusy(`delete:${cid}`); setErr(""); setOk("");
+    try {
+      await deleteCampaign(tenantId, cid);
+      await load();
+      setOk(`Deleted "${name}".`);
+      if (focusIsStill(from)) message.current?.focus();   // its row is gone: the line that says so
+    } catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
 
   return (
@@ -60,7 +79,7 @@ export default function ManageCampaigns({ tenantId }) {
       <div className="panel-head">
         <h2 ref={heading} tabIndex={-1}>Campaigns</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={() => setShowForm((v) => !v)}>
+          <button className="btn btn-xs" ref={toggle} onClick={() => setShowForm((v) => !v)}>
             {showForm ? "Cancel" : "+ New campaign"}
           </button>
         </div>
@@ -95,14 +114,16 @@ export default function ManageCampaigns({ tenantId }) {
             </div>
           </div>
           <div className="form-actions">
-            <button className="btn btn-primary" disabled={busy || !form.name} onClick={submit}>
+            <button className="btn btn-primary" disabled={!form.name} aria-disabled={busy || undefined} onClick={submit}>
               {busy ? "Creating..." : "Create campaign"}
             </button>
           </div>
         </div>
       )}
 
-      {err && <div className="banner banner-error">{err}</div>}
+      {/* live regions present from the start: what appears in them is said (RA15) */}
+      <div role="status" ref={message} tabIndex={-1} className={ok ? "banner banner-ok" : undefined}>{ok}</div>
+      <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
 
       <div className="panel-body scroll-x" style={{ padding: 0 }}>
         {/* a first read that failed (O4: one of another shape too): a way to try again, as Users and Tokens have */}
@@ -134,7 +155,8 @@ export default function ManageCampaigns({ tenantId }) {
                     )}
                   </td>
                   <td>
-                    <select className="inline" value={c.status} disabled={!!rowBusy} aria-label={`Status of ${c.name}`}
+                    <select className="inline" value={pending?.id === c.id ? pending.status : c.status}
+                            aria-disabled={rowBusy ? true : undefined} aria-label={`Status of ${c.name}`}
                             onChange={(e) => setStatus(c.id, e.target.value)}>
                       {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
                     </select>
@@ -143,8 +165,9 @@ export default function ManageCampaigns({ tenantId }) {
                   <td className="num dim">{c.events}</td>
                   <td className="dim mono" style={{ fontSize: 12 }}>{c.external_ref || "-"}</td>
                   <td className="actions">
-                    <button className="btn btn-xs btn-danger" disabled={!!rowBusy}
-                            onClick={() => remove(c.id, c.name)}>{rowBusy === c.id ? "..." : "Delete"}</button>
+                    <button className="btn btn-xs btn-danger" aria-disabled={rowBusy ? true : undefined}
+                            onClick={() => remove(c.id, c.name)}>
+                      {rowBusy === `delete:${c.id}` ? "Deleting..." : "Delete"}</button>
                   </td>
                 </tr>
               ))}

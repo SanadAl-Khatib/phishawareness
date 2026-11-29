@@ -155,17 +155,18 @@ describe("switching organisation while an action runs (review FX5)", () => {
     const { user } = asSuperAdmin({ ...dashboard("o1"), ...dashboard("o2"),
                                     "POST /api/v1/tenants/o1/recompute": () => held.promise });
     await user.click(await screen.findByRole("button", { name: /Recompute/ }));
-    expect(screen.getByRole("button", { name: /Recomputing/ })).toBeDisabled();
+    // busy is aria-disabled (RA15: a disabled button drops the focus) - and free is without it
+    expect(screen.getByRole("button", { name: /Recomputing/ })).toHaveAttribute("aria-disabled", "true");
     const picker = screen.getByLabelText("Organisation");
     await user.selectOptions(picker, "o2");
     await user.click(screen.getByRole("button", { name: "Open organisation" }));
     const again = await screen.findByRole("button", { name: /Recompute/ });
-    expect(again).toBeEnabled();
+    expect(again).not.toHaveAttribute("aria-disabled");
     expect(again).not.toHaveTextContent("Recomputing");
     held.resolve({ status: 500, body: { detail: "scoring failed" } });
     await act(async () => { await held.promise; });
     expect(screen.queryByText(/Recompute failed/)).toBeNull();
-    expect(screen.getByRole("button", { name: /Recompute/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Recompute/ })).not.toHaveAttribute("aria-disabled");
   });
 
   test("the last organisation's late answer does not end the next one's recompute", async () => {
@@ -179,12 +180,12 @@ describe("switching organisation while an action runs (review FX5)", () => {
     await user.selectOptions(screen.getByLabelText("Organisation"), "o2");
     await user.click(screen.getByRole("button", { name: "Open organisation" }));
     await user.click(await screen.findByRole("button", { name: /Recompute/ }));
-    expect(screen.getByRole("button", { name: /Recomputing/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Recomputing/ })).toHaveAttribute("aria-disabled", "true");
     first.resolve({ body: { scored: 1 } });                          // o1's answer, late
     await act(async () => { await first.promise; });
-    expect(screen.getByRole("button", { name: /Recomputing/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Recomputing/ })).toHaveAttribute("aria-disabled", "true");
     second.resolve({ body: { scored: 2 } });
-    expect(await screen.findByRole("button", { name: /^.?\s*Recompute$/ })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: /^.?\s*Recompute$/ })).not.toHaveAttribute("aria-disabled");
   });
 
   test("so does an export", async () => {
@@ -195,7 +196,7 @@ describe("switching organisation while an action runs (review FX5)", () => {
     await user.click(await screen.findByRole("button", { name: /Export/ }));
     await user.selectOptions(screen.getByLabelText("Organisation"), "o2");
     await user.click(screen.getByRole("button", { name: "Open organisation" }));
-    expect(await screen.findByRole("button", { name: /Export/ })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: /Export/ })).not.toHaveAttribute("aria-disabled");
     held.resolve({ status: 500, body: { detail: "export broke" } });
     await act(async () => { await held.promise; });
     expect(screen.queryByText(/Export failed/)).toBeNull();

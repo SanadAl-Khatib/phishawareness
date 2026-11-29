@@ -49,8 +49,12 @@ export default function DirectoryPanel({ tenantId, role }) {
   // connection, which must be complete (all or nothing).
   const usingServer = !!st && st.source === "server";
   const ownSet = (flag) => !!st && !usingServer && st[flag];
+  const wait = busy ? true : undefined;     // every control of the panel while one of its requests is on its way
 
+  // Busy controls are aria-disabled, never disabled - a disabled button drops the keyboard focus (RA15, FX9's
+  // rule): each handler refuses while any of the panel's work is on its way.
   const save = async () => {
+    if (busy) return;
     setBusy("save"); setErr(""); setMsg("");
     try {
       if (source === "entra") {
@@ -78,6 +82,7 @@ export default function DirectoryPanel({ tenantId, role }) {
   };
 
   const doPreview = async () => {
+    if (busy) return;
     setBusy("prev"); setErr(""); setMsg("");
     try {
       const r = source === "ldap" ? await previewLdap(tenantId) : await previewEntra(tenantId);
@@ -86,6 +91,7 @@ export default function DirectoryPanel({ tenantId, role }) {
   };
 
   const doSync = async () => {
+    if (busy) return;
     if (!window.confirm("Import directory users into the employee roster now?")) return;
     setBusy("sync"); setErr(""); setMsg("");
     try {
@@ -99,22 +105,23 @@ export default function DirectoryPanel({ tenantId, role }) {
       <div className="panel-head">
         <h2>Directory sync</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={doPreview} disabled={!!busy}>{busy === "prev" ? "..." : "Preview"}</button>
-          {isAdmin && <button className="btn btn-xs" onClick={doSync} disabled={!!busy}>{busy === "sync" ? "..." : <><span aria-hidden="true">↓ </span>Import users</>}</button>}
+          <button className="btn btn-xs" onClick={doPreview} aria-disabled={wait}>{busy === "prev" ? "Loading preview..." : "Preview"}</button>
+          {isAdmin && <button className="btn btn-xs" onClick={doSync} aria-disabled={wait}>{busy === "sync" ? "Importing..." : <><span aria-hidden="true">↓ </span>Import users</>}</button>}
         </div>
       </div>
       <div className="panel-body">
         <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-          <button className={`btn btn-xs ${source === "entra" ? "btn-primary" : ""}`} disabled={!!busy} onClick={() => setSource("entra")}>Azure AD (Entra)</button>
-          <button className={`btn btn-xs ${source === "ldap" ? "btn-primary" : ""}`} disabled={!!busy} onClick={() => setSource("ldap")}>On-prem AD (LDAP)</button>
+          <button className={`btn btn-xs ${source === "entra" ? "btn-primary" : ""}`} aria-disabled={wait} onClick={() => { if (!busy) setSource("entra"); }}>Azure AD (Entra)</button>
+          <button className={`btn btn-xs ${source === "ldap" ? "btn-primary" : ""}`} aria-disabled={wait} onClick={() => { if (!busy) setSource("ldap"); }}>On-prem AD (LDAP)</button>
         </div>
         <p className="faint int-intro">
           Pulls your people into the employee roster - name, email, department, title, office, and a
           seniority guess from job title. Reads directory <strong>metadata only</strong>; it never
           reads anyone's password.
         </p>
-        {err && <div className="banner banner-error">{err}</div>}
-        {msg && <div className="banner">{msg}</div>}
+        {/* live regions present from the start: what appears in them is said (RA15) */}
+        <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
+        <div role="status" className={msg ? "banner" : undefined}>{msg}</div>
         {st && (
           <div className={`int-status ${st.ok ? "ok" : "off"}`} style={{ marginBottom: 12 }}>
             <span aria-hidden="true">{st.ok ? "● " : "○ "}</span>
@@ -141,7 +148,7 @@ export default function DirectoryPanel({ tenantId, role }) {
             <input id={`${ids}-3`} className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)}
                    placeholder={ownSet("client_secret_set") ? "-------- (unchanged)" : "client secret value"} />
             <div style={{ marginTop: 8 }}>
-              <button className="btn-primary btn-sm" onClick={save} disabled={!!busy}>{busy === "save" ? "..." : "Save & test"}</button>
+              <button className="btn-primary btn-sm" onClick={save} aria-disabled={wait}>{busy === "save" ? "Saving..." : "Save & test"}</button>
             </div>
             <div className="faint" style={{ marginTop: 6 }}>
               Needs an Entra app registration with the <code>User.Read.All</code> (or{" "}
@@ -163,7 +170,7 @@ export default function DirectoryPanel({ tenantId, role }) {
             <label className="int-label" htmlFor={`${ids}-8`}>User filter <span className="faint">(optional)</span></label>
             <input id={`${ids}-8`} className="input" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="(&(objectClass=user)(objectCategory=person))" />
             <div style={{ marginTop: 8 }}>
-              <button className="btn-primary btn-sm" onClick={save} disabled={!!busy}>{busy === "save" ? "..." : "Save & test"}</button>
+              <button className="btn-primary btn-sm" onClick={save} aria-disabled={wait}>{busy === "save" ? "Saving..." : "Save & test"}</button>
             </div>
             <div className="faint" style={{ marginTop: 6 }}>
               Use a read-only service account, and prefer <code>ldaps://</code> in production. Reads

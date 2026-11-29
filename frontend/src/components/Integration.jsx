@@ -27,9 +27,10 @@ function SecretRow({ label, set, revealed, canRotate, busy, disabled, onRotate }
           </div>
         )}
       </div>
+      {/* busy: aria-disabled, never disabled - it keeps the keyboard focus (RA15); its words say what it does */}
       {canRotate && (
-        <button className="btn-primary btn-sm" disabled={disabled} onClick={onRotate}>
-          {busy ? "..." : set ? "Rotate" : "Generate"}
+        <button className="btn-primary btn-sm" aria-disabled={disabled || undefined} onClick={onRotate}>
+          {busy ? (set ? "Rotating..." : "Generating...") : set ? "Rotate" : "Generate"}
         </button>
       )}
     </div>
@@ -54,10 +55,12 @@ export default function Integration({ tenantId, role }) {
   useEffect(() => { load(); }, [load]);
 
   const rotate = async (field) => {
+    if (busy) return;                 // one secret at a time: the others refuse while it is on its way
     if (!window.confirm(
       `Rotate ${field.replace("_", " ")}? The old value stops working immediately, ` +
       `and the new value is shown only once.`)) return;
     setBusy(field);
+    setErr("");                       // each action starts clean: the same error again is said again
     try {
       const r = await rotateSecret(tenantId, field);
       setRevealed((m) => ({ ...m, [field]: r.value }));
@@ -88,8 +91,11 @@ export default function Integration({ tenantId, role }) {
   );
 
   return (
-    <div className="fade-in int-wrap">
-      {err && <div className="banner banner-error">{err}</div>}
+    <div className="fade-in">
+      {/* a live region present from the start: an error that appears in it is said (RA15) - above the panels'
+          column, where an empty one takes no gap of its own */}
+      <div role="alert" className={err ? "banner banner-error flush" : undefined}>{err}</div>
+      <div className="int-wrap">
       <StatusPanel tenantId={tenantId} />
       <DirectoryPanel tenantId={tenantId} role={role} />
       <GoPhishSyncPanel tenantId={tenantId} role={role} />
@@ -156,6 +162,7 @@ export default function Integration({ tenantId, role }) {
       </div>
 
       {isAdmin && <ServiceTokensPanel tenantId={tenantId} />}
+      </div>
     </div>
   );
 }

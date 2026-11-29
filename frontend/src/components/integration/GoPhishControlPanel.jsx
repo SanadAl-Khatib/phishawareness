@@ -21,7 +21,10 @@ export default function GoPhishControlPanel({ tenantId, role }) {
   });
   const upd = (k, v) => setF((s) => ({ ...s, [k]: v }));
 
+  // Busy controls are aria-disabled, never disabled - a disabled button drops the keyboard focus (RA15, FX9's
+  // rule): each handler refuses while any of the panel's work is on its way.
   const loadAll = async () => {
+    if (busy) return;
     setBusy("load"); setErr(""); setMsg("");
     try {
       const [t, p, s, g] = await Promise.all([
@@ -31,6 +34,7 @@ export default function GoPhishControlPanel({ tenantId, role }) {
   };
 
   const pushGroup = async () => {
+    if (busy) return;
     setBusy("group"); setErr(""); setMsg("");
     try {
       const r = await gpGroupFromRoster(tenantId, { name: groupName, department: dept || null });
@@ -43,6 +47,7 @@ export default function GoPhishControlPanel({ tenantId, role }) {
   const pwCapture = chosenPage && chosenPage.capture_passwords;
 
   const launch = async () => {
+    if (busy) return;
     if (!f.name || !f.template || !f.page || !f.smtp || !f.group || !f.url) {
       setErr("Fill name, template, landing page, sending profile, group and URL."); return;
     }
@@ -57,13 +62,14 @@ export default function GoPhishControlPanel({ tenantId, role }) {
   };
 
   if (!canControl) return null;
+  const wait = busy ? true : undefined;     // every control of the panel while one of its requests is on its way
 
   return (
     <div className="panel">
       <div className="panel-head">
         <h2>GoPhish campaign control</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={loadAll} disabled={!!busy}>{busy === "load" ? "..." : "Load content"}</button>
+          <button className="btn btn-xs" onClick={loadAll} aria-disabled={wait}>{busy === "load" ? "Loading..." : "Load content"}</button>
         </div>
       </div>
       <div className="panel-body">
@@ -73,8 +79,9 @@ export default function GoPhishControlPanel({ tenantId, role }) {
           authored <strong>in GoPhish</strong> - this console selects and uses them, it doesn't
           create or clone them. Launches are authorization-gated and audit-logged.
         </p>
-        {err && <div className="banner banner-error">{err}</div>}
-        {msg && <div className="banner">{msg}</div>}
+        {/* live regions present from the start: what appears in them is said (RA15) */}
+        <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
+        <div role="status" className={msg ? "banner" : undefined}>{msg}</div>
 
         <div className="gp-config" style={{ marginBottom: 16 }}>
           <div className="int-label">Build a target group from the roster</div>
@@ -91,7 +98,7 @@ export default function GoPhishControlPanel({ tenantId, role }) {
             </div>
           </div>
           <div>
-            <button className="btn-primary btn-sm" onClick={pushGroup} disabled={!!busy}>{busy === "group" ? "..." : "Push group"}</button>
+            <button className="btn-primary btn-sm" onClick={pushGroup} aria-disabled={wait}>{busy === "group" ? "Pushing..." : "Push group"}</button>
           </div>
         </div>
 
@@ -166,7 +173,8 @@ export default function GoPhishControlPanel({ tenantId, role }) {
             <span>I confirm this phishing simulation is authorized for these recipients.</span>
           </label>
           <div style={{ marginTop: 10 }}>
-            <button className="btn-primary btn-sm" onClick={launch} disabled={!!busy || !f.authorized}>{busy === "launch" ? "..." : "Launch campaign"}</button>
+            <button className="btn-primary btn-sm" onClick={launch} disabled={!f.authorized} aria-disabled={wait}>
+              {busy === "launch" ? "Launching..." : "Launch campaign"}</button>
           </div>
           <div className="faint" style={{ marginTop: 6 }}>
             Templates and landing pages come from GoPhish. Use "Load content" to refresh the lists.

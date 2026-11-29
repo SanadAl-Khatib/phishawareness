@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { listRoster, createEmployee, deleteEmployee, importRoster, updateEmployee } from "../api.js";
-import { useLatest } from "../hooks.js";
+import { focusIsStill, useLatest } from "../hooks.js";
 
 const SENIORITY = ["", "Staff", "Manager", "Director", "Exec"];
 const blank = { full_name: "", email: "", department: "", job_title: "", manager_email: "", seniority_level: "" };
@@ -14,9 +14,12 @@ export default function ManageRoster({ tenantId }) {
   const [showImport, setShowImport] = useState(false);
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
-  const [rowBusy, setRowBusy] = useState("");   // id of the row being changed
+  const [rowBusy, setRowBusy] = useState("");   // "<action>:<employee id>" in progress - one row action at a time
   const fileRef = useRef();
   const heading = useRef(null);       // "Try again": the focus stays on the panel
+  const addToggle = useRef(null);     // the forms' own buttons: the focus comes back to them when a form closes
+  const importToggle = useRef(null);
+  const message = useRef(null);       // the status region: the focus lands here when the row used is gone
   const latest = useLatest();
 
   const load = useCallback(() => {
@@ -28,34 +31,45 @@ export default function ManageRoster({ tenantId }) {
   }, [tenantId, latest]);
   useEffect(() => { load(); }, [load]);
 
+  // Busy controls are aria-disabled, never disabled - a disabled control drops the keyboard focus to the page body
+  // (RA15, FX9's rule): each handler refuses while its work is on the way.
   async function submit() {
+    if (busy) return;
+    const from = document.activeElement;
     setBusy(true); setErr(""); setOk("");
     try {
       const body = { ...form };
       Object.keys(body).forEach((k) => body[k] === "" && (body[k] = k === "seniority_level" ? null : body[k]));
       await createEmployee(tenantId, { ...body, seniority_level: form.seniority_level || null,
         manager_email: form.manager_email || null });
-      setForm(blank); setShowForm(false); setOk("Employee added."); load();
+      setForm(blank); setShowForm(false); setOk("Employee added.");
+      if (focusIsStill(from)) addToggle.current?.focus();      // the form and its button are gone
+      load();
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
 
   async function doImport() {
+    if (busy) return;
     const file = fileRef.current?.files?.[0];
     if (!file) { setErr("Choose a CSV file first."); return; }
+    const from = document.activeElement;
     setBusy(true); setErr(""); setOk("");
     try {
       const res = await importRoster(tenantId, file);
       setOk(`Imported: ${res.created} created, ${res.updated} updated, ${res.skipped} skipped.`
         + (res.errors?.length ? ` First issues: ${res.errors.slice(0, 3).join("; ")}` : ""));
-      setShowImport(false); load();
+      setShowImport(false);
+      if (focusIsStill(from)) importToggle.current?.focus();
+      load();
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
 
   // Departed people (set by directory sync, or here) keep their history but
   // drop out of scores, dashboards, targeting and the portal.
   async function changeActive(e, active) {
+    if (rowBusy) return;
     if (!active && !window.confirm(`Mark ${e.full_name} as departed? Their history is kept, but they leave scores, dashboards and targeting.`)) return;
-    setRowBusy(e.id); setErr(""); setOk("");
+    setRowBusy(`active:${e.id}`); setErr(""); setOk("");
     try {
       await updateEmployee(tenantId, e.id, { active });
       setOk(active ? `${e.full_name} is active again - recompute to score them.` : `${e.full_name} marked as departed.`);
@@ -64,10 +78,16 @@ export default function ManageRoster({ tenantId }) {
   }
 
   async function remove(eid, name) {
+    if (rowBusy) return;
     if (!window.confirm(`Remove ${name} and all their event history?`)) return;
-    setRowBusy(eid); setErr(""); setOk("");
-    try { await deleteEmployee(tenantId, eid); await load(); }
-    catch (e) { setErr(e.message); } finally { setRowBusy(""); }
+    const from = document.activeElement;
+    setRowBusy(`delete:${eid}`); setErr(""); setOk("");
+    try {
+      await deleteEmployee(tenantId, eid);
+      await load();
+      setOk(`Removed ${name}.`);
+      if (focusIsStill(from)) message.current?.focus();      // its row is gone: the line that says so
+    } catch (e) { setErr(e.message); } finally { setRowBusy(""); }
   }
 
   return (
@@ -75,10 +95,10 @@ export default function ManageRoster({ tenantId }) {
       <div className="panel-head">
         <h2 ref={heading} tabIndex={-1}>Employees {rows ? <span className="faint" style={{ fontWeight: 400 }}>- {rows.length}</span> : null}</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={() => { setShowForm((v) => !v); setShowImport(false); }}>
+          <button className="btn btn-xs" ref={addToggle} onClick={() => { setShowForm((v) => !v); setShowImport(false); }}>
             {showForm ? "Cancel" : "+ Add employee"}
           </button>
-          <button className="btn btn-xs" onClick={() => { setShowImport((v) => !v); setShowForm(false); }}>
+          <button className="btn btn-xs" ref={importToggle} onClick={() => { setShowImport((v) => !v); setShowForm(false); }}>
             {showImport ? "Cancel" : <><span aria-hidden="true">⬆ </span>Import CSV</>}
           </button>
         </div>
@@ -103,7 +123,8 @@ export default function ManageRoster({ tenantId }) {
               </select></div>
           </div>
           <div className="form-actions">
-            <button className="btn btn-primary" disabled={busy || !form.full_name || !form.email || !form.department || !form.job_title} onClick={submit}>
+            <button className="btn btn-primary" disabled={!form.full_name || !form.email || !form.department || !form.job_title}
+                    aria-disabled={busy || undefined} onClick={submit}>
               {busy ? "Adding..." : "Add employee"}
             </button>
           </div>
@@ -119,15 +140,16 @@ export default function ManageRoster({ tenantId }) {
           <div className="file-row">
             <label className="sr-only" htmlFor={`${ids}-csv`}>CSV file of employees</label>
             <input id={`${ids}-csv`} ref={fileRef} type="file" accept=".csv,text/csv" />
-            <button className="btn btn-primary" disabled={busy} onClick={doImport}>
+            <button className="btn btn-primary" aria-disabled={busy || undefined} onClick={doImport}>
               {busy ? "Importing..." : "Import"}
             </button>
           </div>
         </div>
       )}
 
-      {err && <div className="banner banner-error">{err}</div>}
-      {ok && <div className="banner banner-ok">{ok}</div>}
+      {/* live regions present from the start: what appears in them is said (RA15) */}
+      <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
+      <div role="status" ref={message} tabIndex={-1} className={ok ? "banner banner-ok" : undefined}>{ok}</div>
 
       <div className="panel-body scroll-x" style={{ padding: 0 }}>
         {/* a first read that failed (O4: one of another shape too): a way to try again, as Users and Tokens have */}
@@ -141,23 +163,31 @@ export default function ManageRoster({ tenantId }) {
               <tr><th>Name</th><th>Email</th><th>Department</th><th>Title</th><th>Seniority</th><th><span className="sr-only">Actions</span></th></tr>
             </thead>
             <tbody>
-              {rows.map((e) => (
-                <tr key={e.id}>
-                  <td className="name">{e.full_name}{e.active === false && <>{" "}<span className="chip" style={{ marginLeft: 6 }}>inactive</span></>}</td>
-                  <td className="dim mono" style={{ fontSize: 12 }}>{e.email}</td>
-                  <td className="dim">{e.department}</td>
-                  <td className="dim">{e.job_title}</td>
-                  <td className="dim">{e.seniority_level || "-"}</td>
-                  <td className="actions">
-                    <button className="btn btn-xs" disabled={!!rowBusy} onClick={() => changeActive(e, e.active === false)}
-                            aria-label={`${e.active === false ? "Reactivate" : "Mark departed"}: ${e.full_name}`}>   {/* its words first (2.5.3) */}
-                      {e.active === false ? "Reactivate" : "Mark departed"}
-                    </button>
-                    <button className="btn btn-xs btn-danger" disabled={!!rowBusy}
-                            onClick={() => remove(e.id, e.full_name)}>{rowBusy === e.id ? "..." : "Remove"}</button>
-                  </td>
-                </tr>
-              ))}
+              {rows.map((e) => {
+                const departed = e.active === false;
+                const changing = rowBusy === `active:${e.id}`;
+                const words = departed ? (changing ? "Reactivating..." : "Reactivate")
+                  : (changing ? "Marking departed..." : "Mark departed");
+                return (
+                  <tr key={e.id}>
+                    <td className="name">{e.full_name}{departed && <>{" "}<span className="chip" style={{ marginLeft: 6 }}>inactive</span></>}</td>
+                    <td className="dim mono" style={{ fontSize: 12 }}>{e.email}</td>
+                    <td className="dim">{e.department}</td>
+                    <td className="dim">{e.job_title}</td>
+                    <td className="dim">{e.seniority_level || "-"}</td>
+                    <td className="actions">
+                      <button className="btn btn-xs" aria-disabled={rowBusy ? true : undefined}
+                              onClick={() => changeActive(e, departed)}
+                              aria-label={`${words}: ${e.full_name}`}>   {/* its words first (2.5.3) */}
+                        {words}
+                      </button>
+                      <button className="btn btn-xs btn-danger" aria-disabled={rowBusy ? true : undefined}
+                              onClick={() => remove(e.id, e.full_name)}>
+                        {rowBusy === `delete:${e.id}` ? "Removing..." : "Remove"}</button>
+                    </td>
+                  </tr>
+                );
+              })}
               {!rows.length && (
                 <tr><td colSpan={6} className="faint" style={{ textAlign: "center", padding: 28 }}>
                   No employees yet. Add one or import a CSV.

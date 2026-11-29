@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   getGoPhishStatus, setGoPhishConfig, listGoPhishCampaigns, syncGoPhish, gpComplete, gpDelete,
 } from "../../api.js";
-import { useLatest } from "../../hooks.js";
+import { focusIsStill, useLatest } from "../../hooks.js";
 import { Icon } from "../icons.jsx";
 
 export default function GoPhishSyncPanel({ tenantId, role }) {
@@ -19,6 +19,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState("");
+  const message = useRef(null);       // the status region: the focus lands here when the row used is gone
   const latest = useLatest();
 
   const loadStatus = useCallback(() => {
@@ -38,7 +39,10 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   // scheme on save, and this keeps any other stored value from being one
   const gpBase = st && /^https?:\/\//i.test(st.base_url || "") ? st.base_url.replace(/\/$/, "") : "";
 
+  // Busy controls are aria-disabled, never disabled - a disabled button drops the keyboard focus (RA15, FX9's
+  // rule): each handler refuses while any of the panel's work is on its way.
   const saveConfig = async () => {
+    if (busy) return;
     setBusy("save"); setErr(""); setMsg("");
     try {
       const body = { verify_tls: verifyTls };
@@ -53,6 +57,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   };
 
   const test = async () => {
+    if (busy) return;
     setBusy("test"); setErr(""); setMsg("");
     try { const s = await getGoPhishStatus(tenantId); setSt(s);
       setMsg(s.reachable ? `Reachable - ${s.campaign_count} campaign(s).` : (s.error || "Not reachable."));
@@ -60,41 +65,54 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   };
 
   const loadCampaigns = async () => {
+    if (busy) return;
     setBusy("camps"); setErr("");
     try { setCamps(await listGoPhishCampaigns(tenantId)); }
     catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
 
   const doSync = async () => {
+    if (busy) return;
     setBusy("sync"); setErr(""); setMsg("");
     try {
       const r = await syncGoPhish(tenantId);
       setMsg(`Synced ${r.campaigns_synced} campaign(s): ${r.events_ingested} new event(s) ingested, ${r.skipped_existing} already known.`);
-      await loadCampaigns();
+      setCamps(await listGoPhishCampaigns(tenantId));
     } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
 
   const doComplete = async (id) => {
+    if (busy) return;
     if (!window.confirm(`Mark GoPhish campaign #${id} complete?`)) return;
     setBusy("c" + id); setErr(""); setMsg("");
-    try { await gpComplete(tenantId, id); setMsg(`Campaign #${id} completed.`); await loadCampaigns(); }
-    catch (e) { setErr(e.message); } finally { setBusy(""); }
+    try {
+      await gpComplete(tenantId, id);
+      setMsg(`Campaign #${id} completed.`);
+      setCamps(await listGoPhishCampaigns(tenantId));
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
   const doDelete = async (id) => {
+    if (busy) return;
     if (!window.confirm(`Delete GoPhish campaign #${id}? This removes it in GoPhish too.`)) return;
+    const from = document.activeElement;
     setBusy("d" + id); setErr(""); setMsg("");
-    try { await gpDelete(tenantId, id); setMsg(`Campaign #${id} deleted.`); await loadCampaigns(); }
-    catch (e) { setErr(e.message); } finally { setBusy(""); }
+    try {
+      await gpDelete(tenantId, id);
+      setMsg(`Campaign #${id} deleted.`);
+      setCamps(await listGoPhishCampaigns(tenantId));
+      if (focusIsStill(from)) message.current?.focus();      // its row is gone: the line that says so
+    } catch (e) { setErr(e.message); } finally { setBusy(""); }
   };
+  const wait = busy ? true : undefined;     // every control of the panel while one of its requests is on its way
 
   return (
     <div className="panel">
       <div className="panel-head">
         <h2>GoPhish sync</h2>
         <div className="section-actions">
-          <button className="btn btn-xs" onClick={test} disabled={!!busy}>{busy === "test" ? "..." : "Test"}</button>
-          <button className="btn btn-xs" onClick={loadCampaigns} disabled={!!busy}>{busy === "camps" ? "..." : "Campaigns"}</button>
-          {isAdmin && <button className="btn btn-xs" onClick={doSync} disabled={!!busy}>{busy === "sync" ? "..." : <><Icon name="recompute" />Sync now</>}</button>}
+          <button className="btn btn-xs" onClick={test} aria-disabled={wait}>{busy === "test" ? "Testing..." : "Test"}</button>
+          <button className="btn btn-xs" onClick={loadCampaigns} aria-disabled={wait}>{busy === "camps" ? "Loading..." : "Campaigns"}</button>
+          {isAdmin && <button className="btn btn-xs" onClick={doSync} aria-disabled={wait}>{busy === "sync" ? "Syncing..." : <><Icon name="recompute" />Sync now</>}</button>}
         </div>
       </div>
       <div className="panel-body">
@@ -104,8 +122,9 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
           control</strong> below - the email templates and landing pages themselves stay authored
           in GoPhish (this console selects and uses them).
         </p>
-        {err && <div className="banner banner-error">{err}</div>}
-        {msg && <div className="banner">{msg}</div>}
+        {/* live regions present from the start: what appears in them is said (RA15) */}
+        <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
+        <div role="status" ref={message} tabIndex={-1} className={msg ? "banner" : undefined}>{msg}</div>
         {st && (
           <div className={`int-status ${st.reachable ? "ok" : "off"}`} style={{ marginBottom: 12 }}>
             <span aria-hidden="true">{st.reachable ? "● " : "○ "}</span>
@@ -134,7 +153,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
               <option value="false">Skip verification (self-signed cert)</option>
             </select>
             <div style={{ marginTop: 8 }}>
-              <button className="btn-primary btn-sm" onClick={saveConfig} disabled={!!busy}>{busy === "save" ? "..." : "Save & connect"}</button>
+              <button className="btn-primary btn-sm" onClick={saveConfig} aria-disabled={wait}>{busy === "save" ? "Saving..." : "Save & connect"}</button>
             </div>
             <div className="faint" style={{ marginTop: 6 }}>
               API key stored write-only, never shown again. Find it in {"GoPhish -> Settings -> API key"}.
@@ -163,12 +182,14 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
                         {gpBase && <a className="btn-ghost btn-sm" href={`${gpBase}/campaigns/${c.id}`} target="_blank" rel="noreferrer">Open<span aria-hidden="true"> ↗</span></a>}
                         {/* only campaigns linked to this organisation can be completed or deleted from here */}
                         {/* why they are disabled, in the row's own words - a tooltip alone is never heard (O1) */}
-                        {isAdmin && <button className="btn-ghost btn-sm" disabled={!!busy || !c.linked}
+                        {isAdmin && <button className="btn-ghost btn-sm" disabled={!c.linked} aria-disabled={wait}
                                             aria-describedby={c.linked ? undefined : `${ids}-why-${c.id}`}
-                                            onClick={() => doComplete(c.id)}>Complete</button>}
-                        {isAdmin && <button className="btn-ghost btn-sm" disabled={!!busy || !c.linked}
+                                            onClick={() => doComplete(c.id)}>
+                          {busy === "c" + c.id ? "Completing..." : "Complete"}</button>}
+                        {isAdmin && <button className="btn-ghost btn-sm" disabled={!c.linked} aria-disabled={wait}
                                             aria-describedby={c.linked ? undefined : `${ids}-why-${c.id}`}
-                                            onClick={() => doDelete(c.id)}>Delete</button>}
+                                            onClick={() => doDelete(c.id)}>
+                          {busy === "d" + c.id ? "Deleting..." : "Delete"}</button>}
                       </td>
                     </tr>
                   ))}
