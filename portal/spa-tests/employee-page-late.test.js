@@ -71,10 +71,12 @@ afterEach(() => {
 
 const $ = (id) => document.getElementById(id);
 const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
-// the dashboard page marked current - null when no dashboard is drawn (a lesson is)
+// the page drawn: its h1's own words - a dashboard page's name, a lesson's title (without its kind's pill). Not the
+// rail's mark, which says less than it seems: since Phase 8's item 5b (the pages in the rail) it keeps "My training"
+// marked while a lesson is drawn (D2's finding: the checks that leaned on it held less than they read)
 const current = () => {
-  const on = document.querySelector("#sideNav [aria-current=page]");
-  return on ? on.textContent.trim() : null;
+  const h = $("view").querySelector("h1");
+  return h ? h.firstChild.textContent.trim() : null;
 };
 const button = (label, root = $("view")) => buttonsIn(root).find((x) => x.textContent.trim() === label);
 async function tap(label, root) {
