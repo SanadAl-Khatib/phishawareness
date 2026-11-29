@@ -101,7 +101,6 @@ export function setSession(session) {
   shown = session ? session.email : LEFT;
   if (session) localStorage.setItem("phish_session", JSON.stringify(session));
   else localStorage.removeItem("phish_session");
-  localStorage.removeItem(SIGNING_IN);          // a sign-in or sign-out stored here takes the set-up's place (RS1)
 }
 
 // A page opened with nobody signed in - the test setup's state between two tests (a sign-out in a page leaves it
@@ -111,16 +110,18 @@ export function pageOpenedSignedOut() {
   shown = null;
 }
 
-// A tab on "Save your recovery codes" (Phase 6b's set-up): the browser's one session cookie is already the new
-// account's, but its profile is stored only once the codes are saved. The tab says so to the others at once - they
-// read the browser as that account's (`thisTabsAccount`) - until a sign-in or sign-out is stored (FR1, RS1).
-const SIGNING_IN = "phish_signing_in";
-export function browserSignedInAs(email) {
-  try { localStorage.setItem(SIGNING_IN, email); } catch { /* storage unavailable: no other tab to tell */ }
-}
-function signingIn() {
-  try { return localStorage.getItem(SIGNING_IN); } catch { return null; }
-}
+// Every request that goes with this tab's account names it (Phase 8, N1005 - the security review's RS1): the
+// server refuses another account's session with 409 `other_account` before anything happens there (backend
+// security.py), so a request on its way when another tab's sign-in or set-up takes the browser's one cookie
+// changes nothing - also while that tab shows "Save your recovery codes", the cookie its account's and the stored
+// profile still this tab's. The address percent-encoded as UTF-8: any address fits a header. A tab that shows no
+// account yet names none (a request without the header is not refused).
+const AS_HEADER = "X-Console-As";
+const OTHER_ACCOUNT_CODE = "other_account";
+const asThisTab = () => (typeof shown === "string" ? { [AS_HEADER]: encodeURIComponent(shown) } : {});
+// Last night's build marked a set-up's account here for the other tabs (FR1's client half of RS1); the server's
+// rule replaced it (N1017) - a key left in a browser is removed when a page opens, and never read.
+try { localStorage.removeItem("phish_signing_in"); } catch { /* storage unavailable: nothing was kept */ }
 
 // This tab stops showing its account because the browser now answers for
 // another one: work started for it lands nowhere, and the stored profile -
@@ -137,8 +138,6 @@ export function forgetThisAccount() {
 // this tab has heard one of those already (O5): nothing goes, nothing is said.
 function thisTabsAccount() {
   if (shown === LEFT) return "left";
-  const setting = signingIn();
-  if (setting && !sameEmail(setting, shown)) return "other";        // another tab's set-up owns the cookie (RS1)
   const stored = getSession();
   if (shown === null) {
     shown = stored ? stored.email : null;
@@ -318,15 +317,24 @@ function notThisTabs(account) {
 async function call(path, opts, { retried = false, noSession = false, mayPause = true, oneTimeCode = false } = {}) {
   const account = noSession ? "mine" : thisTabsAccount();
   if (account !== "mine") throw notThisTabs(account);
+  // ... and names this tab's account (N1005); one without a session names none
+  const sent = noSession ? opts : { ...opts, headers: { ...opts.headers, ...asThisTab() } };
   const asked = generation;
   const before = confirms;              // the confirms heard before this request went (FX16)
   const place = ++requestsSent;         // ... and its place among the requests sent (RQ1)
-  const res = await send(path, opts);
+  const res = await send(path, sent);
   if (res.ok) {
     if (!noSession) wentThrough(place);
     return res;
   }
   const body = await bodyOf(res);
+  // refused as another account's session (N1005): nothing happened there - this tab stops as when it finds that
+  // itself before sending (notThisTabs); a late answer for an account that has left meanwhile does nothing (FX3).
+  // Any other 409 is the change's own refusal.
+  if (res.status === 409 && !noSession && body?.code === OTHER_ACCOUNT_CODE) {
+    if (generation === asked) throw notThisTabs("other");
+    throw toError(res, body);
+  }
   // not an end either (Phase 7b, N192): Block refused this network - the session goes on, and the
   // next request from a trusted network simply works
   if (res.status === 401 && !noSession && body?.code === OUTSIDE_COUNTRY) {
@@ -343,7 +351,7 @@ async function call(path, opts, { retried = false, noSession = false, mayPause =
     // again, it counts from now: a second pause asks)
     if (confirms !== before) return call(path, opts, { retried, noSession });
     // a plain read may be the one asked again when the tab is shown (FX16 - see shownAgain())
-    const probe = (opts.method || "GET").toUpperCase() === "GET" && !oneTimeCode ? { path, opts } : null;
+    const probe = (opts.method || "GET").toUpperCase() === "GET" && !oneTimeCode ? { path, opts: sent } : null;
     await paused(textOrNull(body.detail) || CONFIRM_SENTENCE, probe);
     if (probe?.res) return probe.res;                 // its own answer, got when the tab was shown
     if (oneTimeCode) throw new ApiError(428, CODE_FIRST, { code: NOT_RESENT });     // never answered: not sent
@@ -482,6 +490,10 @@ async function shownAgain() {
     return;
   }
   const body = await bodyOf(res);
+  if (res.status === 409 && body?.code === OTHER_ACCOUNT_CODE) {   // another account's session (N1005): this tab stops
+    if (generation === asked) notThisTabs("other");
+    return;
+  }
   if (res.status === 401 && body?.code === OUTSIDE_COUNTRY) {      // no end: the question stays (N192)
     if (generation === asked && place > passedPlace) outsideSaid(textOrNull(body.detail) || OUTSIDE_SENTENCE, place);
     return;
@@ -765,7 +777,8 @@ export const getSessionState = () => req("/api/v1/auth/session");
 // set-up, and only the server knows whose cookie the browser holds (review
 // FX8, re-review RR2, final review F1). "mine" | "other" | "none" (no session
 // any more). No usable answer counts as "mine": the console's session watch
-// asks again as soon as it opens. A plain question - nothing is signed out.
+// asks again as soon as it opens. A plain question - nothing is signed out -
+// that names no account (N1005): whose the session is, is what it asks.
 export async function whoseSessionNow(email) {
   try {
     const now = await req("/api/v1/auth/session", { noSession: true });
@@ -797,7 +810,9 @@ export async function confirmNetwork(code) {
 //   "unconfirmed"   - no answer in time, or another refusal: forgotten here,
 //                     the session ends by itself after IDLE without use;
 //   "other_account" - this browser now answers for another account: nothing
-//                     was sent (it would have signed THAT one out).
+//                     was sent (it would have signed THAT one out) - or the
+//                     server refused it as that account's (N1005), changing
+//                     nothing; this tab stops showing its account either way.
 // The server waits up to 5 s for the database before it answers busy
 // (backend two_step.SIGN_IN_WAIT_MS): wait clearly longer, or "busy" could
 // never be heard (re-review M1).
@@ -817,10 +832,11 @@ export async function logout() {
     const res = await fetch(BASE + "/api/v1/auth/logout", {
       method: "POST",
       credentials: "include",
-      headers: csrfHeaders("POST"),
+      headers: { ...csrfHeaders("POST"), ...asThisTab() },
       signal: stop.signal,
     });
     if (res.ok || res.status === 401) outcome = "signed_out";
+    else if (res.status === 409 && (await bodyOf(res))?.code === OTHER_ACCOUNT_CODE) outcome = "other_account";
     else if (toError(res, null).busy) outcome = "busy";
   } catch {
     /* no connection, or no answer in time */
@@ -828,6 +844,10 @@ export async function logout() {
     clearTimeout(timer);
   }
   if (generation !== leaving) return "signed_out";   // the account had left meanwhile (a 401)
+  if (outcome === "other_account") {
+    forgetThisAccount();                               // as above: that account's session and profile stay
+    return outcome;
+  }
   if (outcome !== "busy") setSession(null);
   return outcome;
 }

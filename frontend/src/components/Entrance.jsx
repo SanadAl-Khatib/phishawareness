@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { browserSignedInAs, hasUnfinishedSignIn, setupStatus, signInState, whoseSessionNow } from "../api.js";
+import { hasUnfinishedSignIn, setupStatus, signInState, whoseSessionNow } from "../api.js";
 import { useLatest } from "../hooks.js";
 import AuthCard from "./AuthCard.jsx";
 import CodeStep from "./CodeStep.jsx";
@@ -121,10 +121,11 @@ export default function Entrance({ onSession, arrival = null, ended = null }) {
     return <CodeStep step={step} onSignedIn={onSession} onStartAgain={startAgain} onCancel={anotherAccount} />;
   }
   if (mode === "set_up") {
+    // the cookie is this account's from here on: a request of another tab's account is refused by the server
+    // (N1005) - this tab sends none with a session until its codes are saved, and keeps no address meanwhile (N1017)
     return (
       <SetUpTwoStep step={step} onStartAgain={startAgain} onCancel={anotherAccount}
                     onSetUp={(profile, codes) => {
-                      browserSignedInAs(profile.email);      // the cookie is this account's now: other tabs know (RS1)
                       setSetUp({ profile, codes });
                       setMode("codes");
                     }} />

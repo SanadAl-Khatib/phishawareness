@@ -116,33 +116,38 @@ describe("a tab whose account left asks nothing more (O5, BD51-1)", () => {
 
 // FR1 (the security review's RS1, Phase 6b's gap): another tab on "Save your recovery codes" - the browser's one
 // session cookie is already the NEW account's, the stored profile still the old one's until the codes are saved.
-// That tab says so to the others (its marker, written as the other tab's code writes it); this tab, of the old
-// account, sends nothing as the new one.
+// Changed on purpose (Phase 8, AS - N1005, N1017): FR1's marker, the other tab's word for it, is gone. This tab's
+// requests name its account, and the server refuses another account's session (409) before anything happens: the
+// tab, of the old account, gets nothing of the new one and stops as before.
 describe("another tab setting up two-step sign-in (RS1)", () => {
-  const SIGNING_IN = "phish_signing_in";
-  test("this tab, of another account, sends nothing - and says once that the browser is another account's", async () => {
-    const server = reads();
+  const REFUSED = { status: 409, body: { detail: "This browser is now signed in to another account.",
+                                         code: "other_account" } };
+  test("this tab, of another account, is refused by the server - and says once that the browser is another "
+    + "account's", async () => {
+    const server = fakeServer(Object.fromEntries(READS.map((p) => [`GET ${D}/${p}`, REFUSED])));
     setSession(ANA);
-    localStorage.setItem(SIGNING_IN, BOB.email);                  // the other tab's codes screen opened
     const said = heard();
     await fourReads();
-    expect(sentReads(server)).toEqual([]);
+    // started together, the four went - each naming this tab's account, so none was answered as the new one's
+    expect(sentReads(server).map((r) => r.headers["X-Console-As"])).toEqual(READS.map(() => "ana%40example.test"));
     expect(said).toEqual([{ code: "other_account", detail: "", where: null }]);
+    expect(getSession()).toEqual(ANA);                            // the stored profile is left alone
+    await fourReads();
+    expect(sentReads(server)).toHaveLength(4);                    // ... and nothing more goes
   });
 
-  test("the same person setting up again elsewhere is still this tab's account", async () => {
+  test("the same person setting up again elsewhere is still this tab's account: the server answers, the reads go",
+    async () => {
+      const server = reads();
+      setSession(ANA);
+      await fourReads();
+      expect(sentReads(server)).toHaveLength(4);
+    });
+
+  test("a marker left by last night's build is never read: the reads go, the server decides", async () => {
     const server = reads();
     setSession(ANA);
-    localStorage.setItem(SIGNING_IN, "Ana@Example.test");
-    await fourReads();
-    expect(sentReads(server)).toHaveLength(4);
-  });
-
-  test("a sign-in stored in this browser - the codes saved there - takes the marker's place", async () => {
-    const server = reads();
-    localStorage.setItem(SIGNING_IN, BOB.email);
-    setSession(BOB);                                                // what "I have saved them" stores
-    expect(localStorage.getItem(SIGNING_IN)).toBeNull();
+    localStorage.setItem("phish_signing_in", BOB.email);
     await fourReads();
     expect(sentReads(server)).toHaveLength(4);
   });

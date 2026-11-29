@@ -7,6 +7,11 @@ import { getSessionState, keepAlive } from "./api.js";
 // idle end (WCAG 2.2.1). Times are the SERVER's: its answer carries `now`, so
 // a browser clock that is off cannot let the session end unwarned. A 401 from
 // any question signs the console out through api.js, saying why.
+// The question names this tab's account as every request with a session does
+// (api.js, N1005): the server then never answers it with another account's
+// session details - it refuses (409), and the tab stops as for another
+// account. An answer for another account (a server without that rule) is
+// still heard below as `onOtherAccount`.
 export const POLL_MS = 60_000;          // the usual question
 export const WARN_MS = 2 * 60_000;      // "Still there?" this long before the idle end
 export const IDLE_MS = 30 * 60_000;     // what staying gives (the backend's sessions.IDLE)
