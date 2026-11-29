@@ -244,7 +244,7 @@ const Adm = (() => {
       </div>
       <div class="card">
         <h2>Assign a module</h2>
-        <div class="row"><select id="asgMod" class="grow">${mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)} (${App.esc(m.kind)}${m.level>1?' L'+m.level:''})</option>`).join('')}</select>
+        <div class="row"><label for="asgMod" class="sr-only">Module to assign</label><select id="asgMod" class="grow">${mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)} (${App.esc(m.kind)}${m.level>1?' L'+m.level:''})</option>`).join('')}</select>
         <button class="primary" data-n="${NONCE}" data-act="Adm.assign" data-args='["${id}"]'>Assign</button></div>
       </div>
       <div class="card">
@@ -1029,20 +1029,20 @@ const Adm = (() => {
       ${canConfigure()?`<div class="row">
         <div class="card grow">
           <h2>Publish a policy (text)</h2>
-          <label>Title</label><input id="pcTitle" placeholder="Acceptable Use Policy">
-          <div class="formgrid"><div><label>Version</label><input id="pcVer" value="1.0"></div>
-          <div><label>Remediation module</label><select id="pcMod"><option value="">- none -</option>${modOpts}</select></div></div>
-          <label>Body (HTML allowed)</label><textarea id="pcBody" placeholder="<p>Policy text...</p>"></textarea>
+          <label for="pcTitle">Title</label><input id="pcTitle" placeholder="Acceptable Use Policy">
+          <div class="formgrid"><div><label for="pcVer">Version</label><input id="pcVer" value="1.0"></div>
+          <div><label for="pcMod">Remediation module</label><select id="pcMod"><option value="">- none -</option>${modOpts}</select></div></div>
+          <label for="pcBody">Body (HTML allowed)</label><textarea id="pcBody" placeholder="<p>Policy text...</p>"></textarea>
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="pcRem" checked style="width:auto"> Assign remediation to everyone on publish</label>
           <div class="spacer"></div>
           <button class="primary" data-n="${NONCE}" data-act="Adm.createPolicy">Publish policy</button>
         </div>
         <div class="card grow">
           <h2>Upload a policy document</h2>
-          <label>Title</label><input id="puTitle" placeholder="Data Handling Standard">
-          <div class="formgrid"><div><label>Version</label><input id="puVer" value="1.0"></div>
-          <div><label>Remediation module</label><select id="puMod"><option value="">- none -</option>${modOpts}</select></div></div>
-          <label>File (PDF/DOCX/...) </label><input type="file" id="puFile">
+          <label for="puTitle">Title</label><input id="puTitle" placeholder="Data Handling Standard">
+          <div class="formgrid"><div><label for="puVer">Version</label><input id="puVer" value="1.0"></div>
+          <div><label for="puMod">Remediation module</label><select id="puMod"><option value="">- none -</option>${modOpts}</select></div></div>
+          <label for="puFile">File (PDF/DOCX/...) </label><input type="file" id="puFile">
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="puRem" checked style="width:auto"> Assign remediation on upload</label>
           <div class="spacer"></div>
           <button class="primary" data-n="${NONCE}" data-act="Adm.uploadPolicy">Upload &amp; publish</button>
@@ -1101,18 +1101,18 @@ const Adm = (() => {
       ${canConfigure()?`<div class="card">
         <h2>Create a module</h2>
         <div class="formgrid">
-          <div><label>Key (unique)</label><input id="mKey" placeholder="remediation-usb-safety"></div>
-          <div><label>Title</label><input id="mTitle" placeholder="USB &amp; Removable Media"></div>
-          <div><label>Kind</label><select id="mKind"><option value="remediation">remediation</option><option value="onboarding">onboarding</option><option value="policy">policy</option></select></div>
-          <div><label>Level (remediation ladder)</label><input id="mLevel" type="number" value="1"></div>
-          <div><label>Min seconds (dwell)</label><input id="mMin" type="number" value="60"></div>
-          <div><label>Pass threshold (0-1)</label><input id="mPass" type="number" step="0.05" value="0.7"></div>
+          <div><label for="mKey">Key (unique)</label><input id="mKey" placeholder="remediation-usb-safety"></div>
+          <div><label for="mTitle">Title</label><input id="mTitle" placeholder="USB &amp; Removable Media"></div>
+          <div><label for="mKind">Kind</label><select id="mKind"><option value="remediation">remediation</option><option value="onboarding">onboarding</option><option value="policy">policy</option></select></div>
+          <div><label for="mLevel">Level (remediation ladder)</label><input id="mLevel" type="number" value="1"></div>
+          <div><label for="mMin">Min seconds (dwell)</label><input id="mMin" type="number" value="60"></div>
+          <div><label for="mPass">Pass threshold (0-1)</label><input id="mPass" type="number" step="0.05" value="0.7"></div>
         </div>
-        <label>Resource URL (optional)</label><input id="mRes" placeholder="https://www.cisa.gov/...">
-        <label>Video embed URL (optional, e.g. YouTube /embed/...)</label><input id="mVid" placeholder="">
-        <label>Description</label><input id="mDesc">
-        <label>Lesson (HTML allowed)</label><textarea id="mLesson"></textarea>
-        <label>Questions (JSON array)</label><textarea id="mQ" placeholder='${qExample}'></textarea>
+        <label for="mRes">Resource URL (optional)</label><input id="mRes" placeholder="https://www.cisa.gov/...">
+        <label for="mVid">Video embed URL (optional, e.g. YouTube /embed/...)</label><input id="mVid" placeholder="">
+        <label for="mDesc">Description</label><input id="mDesc">
+        <label for="mLesson">Lesson (HTML allowed)</label><textarea id="mLesson"></textarea>
+        <label for="mQ">Questions (JSON array)</label><textarea id="mQ" placeholder='${qExample}'></textarea>
         <div class="spacer"></div>
         <button class="primary" data-n="${NONCE}" data-act="Adm.createModule">Create module</button>
       </div>`:''}`;
@@ -1152,12 +1152,12 @@ const Adm = (() => {
         <h1>Ticketing integration</h1>
         <p class="muted small">When someone is stuck High/Critical too long, the portal sends a JSON envelope to this webhook (e.g. a Jira automation inbound webhook). The portal only sends the information - your team decides what the ticket does.</p>
         <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="tEnabled" ${cfg.enabled?'checked':''} style="width:auto"> Enabled</label>
-        <label>Webhook URL</label><input id="tUrl" value="${App.esc(cfg.webhook_url||'')}" placeholder="https://your-org.atlassian.net/.../hooks/...">
+        <label for="tUrl">Webhook URL</label><input id="tUrl" value="${App.esc(cfg.webhook_url||'')}" placeholder="https://your-org.atlassian.net/.../hooks/...">
         <div class="formgrid">
-          <div><label>Auth header name (optional)</label><input id="tHName" value="${App.esc(cfg.auth_header_name||'')}" placeholder="Authorization"></div>
-          <div><label>Auth header value ${cfg.auth_header_set?'(set - leave blank to keep)':''}</label><input id="tHVal" type="password" placeholder="${cfg.auth_header_set?'------':'Bearer ...'}"></div>
+          <div><label for="tHName">Auth header name (optional)</label><input id="tHName" value="${App.esc(cfg.auth_header_name||'')}" placeholder="Authorization"></div>
+          <div><label for="tHVal">Auth header value ${cfg.auth_header_set?'(set - leave blank to keep)':''}</label><input id="tHVal" type="password" placeholder="${cfg.auth_header_set?'------':'Bearer ...'}"></div>
         </div>
-        <label>System label</label><input id="tLabel" value="${App.esc(cfg.system_label||'Jira')}">
+        <label for="tLabel">System label</label><input id="tLabel" value="${App.esc(cfg.system_label||'Jira')}">
         <div class="spacer"></div>
         <div class="row"><button class="primary" data-n="${NONCE}" data-act="Adm.saveTicketConfig">Save</button>
         <button data-n="${NONCE}" data-act="Adm.testTicket">Send test ticket</button></div>
@@ -1201,9 +1201,9 @@ const Adm = (() => {
         <h2>PhishAwareness connection</h2>
         <p class="muted small">The portal URL/tenant were set from your admin sign-in. The service token below authenticates the portal's own background automation - generate it in PhishAwareness under Manage &rarr; Integration (rotate "Portal service token") and paste it here.</p>
         <div class="formgrid">
-          <div><label>PhishAwareness URL</label><input id="sUrl" value="${App.esc(s.pa_base_url||'')}"></div>
-          <div><label>Tenant ID</label><input id="sTid" value="${App.esc(s.pa_tenant_id||'')}"></div>
-          <div><label>Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
+          <div><label for="sUrl">PhishAwareness URL</label><input id="sUrl" value="${App.esc(s.pa_base_url||'')}"></div>
+          <div><label for="sTid">Tenant ID</label><input id="sTid" value="${App.esc(s.pa_tenant_id||'')}"></div>
+          <div><label for="sToken">Service token ${s.pa_service_token_set?'(set - blank keeps it)':''}</label><input id="sToken" type="password" placeholder="${s.pa_service_token_set?'------':'paste the generated token'}"></div>
           <div><label for="sCode">Your code</label><input id="sCode" autocomplete="one-time-code" aria-describedby="sCode-hint sCode-error">
             <p class="small field-error" id="sCode-error"></p></div>
         </div>
@@ -1215,8 +1215,8 @@ const Adm = (() => {
       <div class="card">
         <h2>Escalation policy</h2>
         <div class="formgrid">
-          <div><label>Onboarding baseline HRS (Moderate ~ 25-49)</label><input id="sFloor" type="number" value="${s.onboarding_floor}"></div>
-          <div><label>Days elevated before in-person + ticket</label><input id="sDays" type="number" value="${s.inperson_after_days}"></div>
+          <div><label for="sFloor">Onboarding baseline HRS (Moderate ~ 25-49)</label><input id="sFloor" type="number" value="${s.onboarding_floor}"></div>
+          <div><label for="sDays">Days elevated before in-person + ticket</label><input id="sDays" type="number" value="${s.inperson_after_days}"></div>
         </div>
         <div class="spacer"></div>
         <button class="primary" data-n="${NONCE}" data-act="Adm.saveSettings">Save policy</button>
