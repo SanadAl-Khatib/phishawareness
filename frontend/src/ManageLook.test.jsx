@@ -53,7 +53,7 @@ describe("Manage's tabs", () => {
   test("axe finds nothing on Manage's campaigns", async () => {
     await manage();
     await screen.findByRole("button", { name: "Campaigns" });
-    await expectAccessible(document, { skip: { "empty-table-header": "the audit's finding (audit_p8_before.md): the "
-      + "Campaigns and Employees tables' empty header cells - a later Phase 8 item, not tonight's restyle" } });
+    // nothing skipped: O1 named the empty header cells "Actions" (FR1, RR11 - the stale skip guarded nothing)
+    await expectAccessible(document);
   });
 });
