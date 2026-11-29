@@ -158,8 +158,13 @@ main:focus{outline:none}
      top while the page scrolls (RP12, N1001); above a toast, as the drawer and its shade were before */
   .shell{display:block}
   header.frame{position:sticky;top:0;z-index:55}
-  /* a control scrolled into view is never left under the bar (WCAG 2.4.11): the bar at its tallest is 78 px */
-  html{scroll-padding-top:88px}
+  /* a control scrolled into view is never left under the bar (WCAG 2.4.11): each of the main part's controls keeps
+     the bar's height above it - the bar at its tallest is 103 px, measured in Chrome, signed in, at 320-360 px (the
+     Menu row, the portal's name on a row of its own, the sign-in's line: Phase 8's third browser look) - and 10 px
+     of air. A margin of the controls', never a padding of the page's: the bar's own Menu button lies in such a
+     band, and each time the focus came onto it the browser scrolled the page to its top (N1124; the console's
+     B3-1, measured) */
+  main a[href],main button,main input,main select,main textarea,main iframe,main [tabindex]{scroll-margin-top:113px}
   .phone-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 12px;background:var(--bg2);
     border-bottom:1px solid var(--line)}
   /* the sign-in's end on a line of its own under the bar's row (N1001) */

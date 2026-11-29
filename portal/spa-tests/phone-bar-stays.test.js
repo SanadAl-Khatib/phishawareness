@@ -3,7 +3,8 @@
 // the bar's was its own header, which holds nothing else in flow: so the header itself sticks on a phone. A sticky
 // box makes a stacking context, so the shade beside the open drawer moves into the header too - the drawer above the
 // shade, the shade above the bar, all three above a toast as before. A control the keyboard reaches is never left
-// under the bar: the page keeps the bar's height free when it scrolls one into view (WCAG 2.4.11). jsdom has no
+// under the bar: each of the page's controls keeps the bar's height free above it when it is scrolled into view
+// (WCAG 2.4.11; N1124 - phone-bar-focus.test.js). jsdom has no
 // layout: the rules are read from the style sheet; the browser check confirms what they draw.
 import { CSS, employeePages, loadPortal, portalServer, session, unloadPortal, wait } from "./harness.js";
 
@@ -80,9 +81,10 @@ describe("on a phone the bar stays at the top (RP12)", () => {
 
   test("a control scrolled into view is never left under the bar (WCAG 2.4.11)", () => {
     const phone = block("@media(max-width:760px){");
-    // the bar at its tallest: 6 + 44 + 6 px (its row of buttons) + 4 + 17 px (the sign-in's line) + 1 px (its edge)
-    const free = Number(decls(phone, "html").match(/scroll-padding-top:\s*(\d+)px/)[1]);
-    expect(free).toBeGreaterThanOrEqual(78);
+    // the bar at its tallest, measured in Chrome (N1124): 103 px - signed in at 320-360 px the portal's name has a
+    // row of its own; the main part's controls keep that free above them (a margin of theirs, never the page's padding)
+    const free = Number(decls(phone, "main button").match(/scroll-margin-top:\s*(\d+)px/)[1]);
+    expect(free).toBeGreaterThanOrEqual(103);
   });
 });
 
