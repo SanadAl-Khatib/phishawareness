@@ -738,10 +738,6 @@ button[aria-disabled="true"], select[aria-disabled="true"] { opacity: 0.6; curso
 /* the Overview's note on saved scores more than 3 days old (N1008): in its grid, whose gap spaces it */
 .banner.overview-note { margin: 0; }
 
-.pw-box { font-family: var(--mono); font-size: 13px; background: var(--ink-750); border: 1px dashed var(--brand-dim);
-  border-radius: var(--radius); padding: 7px 10px; display: inline-flex; gap: 10px; align-items: center; margin-top: 8px; }
-.pw-box .val { color: var(--brand); }
-
 .table td.actions { text-align: right; white-space: nowrap; }
 .table td.actions .btn { margin-left: 6px; }
 .table select.inline { background: var(--ink-800); color: var(--text); border: 1px solid var(--field-edge);
