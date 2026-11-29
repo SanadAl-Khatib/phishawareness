@@ -896,6 +896,11 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 .gp-grid > * { min-width: 0; }
 .gp-grid .input { width: 100%; min-width: 0; }
 .int-wrap { display: flex; flex-direction: column; gap: 16px; }
+/* GoPhish's section (F2): its name and line, its panels apart as the page's are; its name between the page's (20 px)
+   and a panel's (14 px) */
+.int-section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.int-section-head h2 { margin: 0; font-family: var(--display); font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.int-section-head p { margin: 4px 0 0; color: var(--text-dim); font-size: 13px; line-height: 1.5; }
 .int-intro { font-size: 13.5px; line-height: 1.55; margin: 0 0 12px; }
 .int-intro code, .int-snippet code, .int-url code { font-family: var(--mono); font-size: 12px; }
 .int-url {

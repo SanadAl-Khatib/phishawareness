@@ -108,7 +108,7 @@ export default function GoPhishSyncPanel({ tenantId, role }) {
   return (
     <div className="panel">
       <div className="panel-head">
-        <h2>GoPhish sync</h2>
+        <h3>GoPhish sync</h3>
         <div className="section-actions">
           <button className="btn btn-xs" onClick={test} aria-disabled={wait}>{busy === "test" ? "Testing..." : "Test"}</button>
           <button className="btn btn-xs" onClick={loadCampaigns} aria-disabled={wait}>{busy === "camps" ? "Loading..." : "Campaigns"}</button>

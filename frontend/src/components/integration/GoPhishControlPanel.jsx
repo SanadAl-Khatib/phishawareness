@@ -67,7 +67,7 @@ export default function GoPhishControlPanel({ tenantId, role }) {
   return (
     <div className="panel">
       <div className="panel-head">
-        <h2>GoPhish campaign control</h2>
+        <h3>GoPhish campaign control</h3>
         <div className="section-actions">
           <button className="btn btn-xs" onClick={loadAll} aria-disabled={wait}>{busy === "load" ? "Loading..." : "Load content"}</button>
         </div>

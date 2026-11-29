@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import { getIntegration, rotateSecret } from "../api.js";
 import DirectoryPanel from "./integration/DirectoryPanel.jsx";
 import GoPhishControlPanel from "./integration/GoPhishControlPanel.jsx";
@@ -7,6 +7,9 @@ import ServiceTokensPanel from "./integration/ServiceTokensPanel.jsx";
 import StatusPanel from "./integration/StatusPanel.jsx";
 import { Copy } from "./integration/util.jsx";
 import { useLatest } from "../hooks.js";
+
+// GoPhish's section: what it holds, in one line (F2)
+const GOPHISH_LINE = "Your GoPhish server: its campaigns read and started from here, its events sent here by its webhook.";
 
 // Defined at module level, not inside Integration: a component created during
 // render is a new type every render, so React would remount the row (and
@@ -38,6 +41,7 @@ function SecretRow({ label, set, revealed, canRotate, busy, disabled, onRotate }
 }
 
 export default function Integration({ tenantId, role }) {
+  const ids = useId();                // the GoPhish section's heading names it (F2)
   const isAdmin = role === "org_admin" || role === "super_admin";
   const [cfg, setCfg] = useState(null);
   const [err, setErr] = useState("");
@@ -95,25 +99,34 @@ export default function Integration({ tenantId, role }) {
       {/* a live region present from the start: an error that appears in it is said (RA15) - above the panels'
           column, where an empty one takes no gap of its own */}
       <div role="alert" className={err ? "banner banner-error flush" : undefined}>{err}</div>
+      {/* how the sources are doing; then GoPhish, one section - its sync, its campaign control and its webhook,
+          headed one level under it; then the directory, the beacon, the portal's token, the service tokens (F2,
+          his 1.2 - the service tokens kept: his older page predates them) */}
       <div className="int-wrap">
       <StatusPanel tenantId={tenantId} />
-      <DirectoryPanel tenantId={tenantId} role={role} />
-      <GoPhishSyncPanel tenantId={tenantId} role={role} />
-      <GoPhishControlPanel tenantId={tenantId} role={role} />
-      <div className="panel">
-        <div className="panel-head"><h2>GoPhish webhook</h2></div>
-        <div className="panel-body">
-          <p className="faint int-intro">
-            Point your GoPhish webhook here to feed real campaign events (opened / clicked /
-            submitted / reported) into the scoring pipeline. Set the secret below as the
-            webhook's signing key.
-          </p>
-          <div className="int-url">
-            <code>{cfg.webhook_url}</code><Copy text={cfg.webhook_url} />
-          </div>
-          {secret("Webhook signing secret", "webhook_secret", cfg.webhook_secret_set)}
+      <section className="int-section" aria-labelledby={`${ids}-gophish`}>
+        <div className="int-section-head">
+          <h2 id={`${ids}-gophish`}>GoPhish</h2>
+          <p>{GOPHISH_LINE}</p>
         </div>
-      </div>
+        <GoPhishSyncPanel tenantId={tenantId} role={role} />
+        <GoPhishControlPanel tenantId={tenantId} role={role} />
+        <div className="panel">
+          <div className="panel-head"><h3>GoPhish webhook</h3></div>
+          <div className="panel-body">
+            <p className="faint int-intro">
+              Point your GoPhish webhook here to feed real campaign events (opened / clicked /
+              submitted / reported) into the scoring pipeline. Set the secret below as the
+              webhook's signing key.
+            </p>
+            <div className="int-url">
+              <code>{cfg.webhook_url}</code><Copy text={cfg.webhook_url} />
+            </div>
+            {secret("Webhook signing secret", "webhook_secret", cfg.webhook_secret_set)}
+          </div>
+        </div>
+      </section>
+      <DirectoryPanel tenantId={tenantId} role={role} />
 
       <div className="panel">
         <div className="panel-head"><h2>Landing-page beacon</h2></div>
