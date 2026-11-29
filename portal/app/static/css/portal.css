@@ -193,6 +193,11 @@ main:focus{outline:none}
   /* its page buttons fill its width, the marked page's tint a block - not 18 px round the icon (B2-3) */
   html[data-fold="1"] .side-nav{align-self:stretch}
   html[data-fold="1"] .side-nav .tab{justify-content:center;padding:10px 0}
+  /* the count of the policies to acknowledge is clipped with the words: a dot on the icon says that some wait - drawn
+     by its edge, which a contrast theme draws too (RP9) */
+  html[data-fold="1"] .side-nav .tab.counted{position:relative}
+  html[data-fold="1"] .side-nav .tab.counted::after{content:"";position:absolute;top:6px;left:calc(50% + 5px);
+    width:0;height:0;border:4px solid var(--accent);border-radius:50%}
   html[data-fold="1"] .account{align-items:center;padding:14px 0 0}
   html[data-fold="1"] .account-actions{flex-direction:column}
   html[data-fold="1"] .rail-toggle{align-self:center}

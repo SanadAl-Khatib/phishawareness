@@ -744,7 +744,9 @@ const App = (() => {
   function railTips(){
     const prefs=window.PortalPrefs, on=!!(prefs && prefs.folded()) && !onPhone();
     for(const b of document.querySelectorAll('#sideNav button, #themeBtn, #logoutBtn')){
-      if(on) b.title=b.querySelector('.label').textContent.trim(); else b.removeAttribute('title');
+      const count=b.querySelector('.pill');            // the policies to acknowledge (RP9): ", 2 to acknowledge"
+      if(on) b.title=b.querySelector('.label').textContent.trim()+(count?count.textContent.replace(/\s+/g,' ').trimEnd():'');
+      else b.removeAttribute('title');
     }
   }
 

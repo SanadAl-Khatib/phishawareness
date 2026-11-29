@@ -637,8 +637,10 @@ const Emp = (() => {
         <div class="stat grow"><div class="l">Outstanding</div><div class="n">${me.outstanding_count}</div></div>
       </div>
       <div id="empbody"></div>`;
-    // the dashboard's pages: in the rail (Phase 8, item 5b)
-    App.rail(PAGES.map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Emp.tab" data-args='["${k}"]'>${App.icon(k)}<span class="label">${l}</span>${k==='policies'&&me.unacked_policies?` <span class="pill">${me.unacked_policies}</span>`:''}</button>`).join(''));
+    // the dashboard's pages: in the rail (Phase 8, item 5b); the policies to acknowledge counted in the button's
+    // name - "Policies, 2 to acknowledge" - and, folded, shown by a dot on its icon (RP9)
+    const waiting=(k)=>k==='policies'&&me.unacked_policies;
+    App.rail(PAGES.map(([k,l])=>`<button type="button" class="tab ${tab===k?'active':''}${waiting(k)?' counted':''}"${tab===k?' aria-current="page"':''} data-n="${NONCE}" data-act="Emp.tab" data-args='["${k}"]'>${App.icon(k)}<span class="label">${l}</span>${waiting(k)?`<span class="pill"><span class="sr-only">, </span>${App.esc(me.unacked_policies)}<span class="sr-only"> to acknowledge</span></span>`:''}</button>`).join(''));
     if(tab==='training') renderTraining();
     else if(tab==='policies') renderPolicies();
     else if(tab==='two-step') renderTwoStep();
