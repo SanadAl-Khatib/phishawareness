@@ -443,7 +443,10 @@ this repository. Whatever serves it MUST send these headers (Phase 8, the securi
   so it is named: every form of the console is sent by its script and names no address. Three notes:
   - `connect-src 'self'` holds while the API is served from the console's own origin (the default:
     `VITE_API_BASE` empty). If the API is on another origin, add exactly that origin to `connect-src` - nothing
-    wider.
+    wider. Every request a signed-in tab sends is then preflighted (the browser sends an `OPTIONS` request first):
+    it carries the header `X-Console-As`, the address of the account the tab shows (Phase 8, N1005). The backend
+    allows every header for the origins in `CORS_ORIGINS`; a proxy or gateway in front of it must let `OPTIONS`
+    through and allow `X-Console-As` too.
   - `img-src 'self' data:`: the console loads no `data:` image today; `img-src 'self'` would also do.
   - `frame-ancestors` works only as a header (never in a `<meta>` tag).
 - **Caching:** `Cache-Control: no-cache` for `/`, `/index.html` and `/theme-boot.js` - they name the current build,

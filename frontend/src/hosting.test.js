@@ -27,6 +27,20 @@ test("the policy's notes are as many as it says", () => {
   expect(found[2].split("\n").filter((line) => line.startsWith("  - "))).toHaveLength(said);
 });
 
+// N1123: with the API on another origin, the tab's account header (N1005) makes every signed-in request a preflighted
+// one - the document says so where connect-src is, and that the backend allows the header (true while its CORS
+// allows every header: backend/app/main.py)
+test("the document says the account header is preflighted on another origin, and must be let through", () => {
+  const serving = doc.slice(doc.indexOf("## Serving the console"), doc.indexOf("\n## ", doc.indexOf("## Serving the console") + 1));
+  const note = serving.split("\n  - ").find((n) => n.startsWith("`connect-src 'self'`"));
+  expect(note).toBeTruthy();
+  for (const words of ["preflighted", "`OPTIONS`", "`X-Console-As`", "`CORS_ORIGINS`"]) expect(note).toContain(words);
+  const main = readFileSync(join(root, "..", "backend", "app", "main.py"), "utf-8");
+  const at = main.indexOf("    CORSMiddleware,");                         // app.add_middleware(CORSMiddleware, ...)
+  expect(at).toBeGreaterThan(-1);
+  expect(main.slice(at, main.indexOf("\n)", at))).toContain('allow_headers=["*"]');
+});
+
 // form-action 'self' holds while no form of the console posts anywhere: each is sent by script, with no address
 test("no form of the console names an address to post to", () => {
   const dir = join(root, "src", "components");
