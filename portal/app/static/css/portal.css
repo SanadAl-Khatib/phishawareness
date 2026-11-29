@@ -243,6 +243,9 @@ button.danger{color:var(--bad);border-color:var(--critical-line)}
 label{display:block;margin:10px 0 4px;color:var(--muted);font-size:.85rem}
 input,select,textarea{width:100%;background:var(--bg2);border:1px solid var(--field-edge);
   color:var(--text);border-radius:9px;padding:10px 12px;font:inherit}
+/* a placeholder - some say what a field means - in the faint text colour, 4.5 : 1 or more against the field in both
+   palettes, at full strength (a browser lowers its opacity of its own) - never a browser's own grey (RP10) */
+::placeholder{color:var(--faint);opacity:1}
 /* a focused text field: its border in the accent colour and a soft ring; its outline is transparent - unseen in both
    palettes, drawn by a contrast theme, which replaces the border's colour and drops the ring (RP6) */
 input:focus,select:focus,textarea:focus{outline:2px solid transparent;border-color:var(--accent);
