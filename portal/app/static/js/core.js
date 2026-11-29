@@ -599,10 +599,15 @@ const App = (() => {
     const shown=(theme)=>sw.setAttribute('aria-checked', String(theme!=='light'));
     shown(prefs.theme()); prefs.onTheme(shown);
     sw.addEventListener('click', ()=>prefs.choose(prefs.theme()==='light' ? 'dark' : 'light'));
-    // the fold (item 7, N708): its name stays "Collapse sidebar"; pressed while the rail is folded
+    // the fold (item 7; N719, which replaces N708): its name says what it will do - and so does its tooltip - as
+    // the console's; no toggle (no aria-pressed)
     const fold=$('railToggle');
-    const pressed=(on)=>fold.setAttribute('aria-pressed', String(on));
-    pressed(prefs.folded()); prefs.onFold(pressed);
+    const named=(on)=>{
+      const words=on ? 'Expand sidebar' : 'Collapse sidebar';
+      fold.setAttribute('aria-label', words); fold.title=words;
+      railTips();
+    };
+    named(prefs.folded()); prefs.onFold(named);
     fold.addEventListener('click', ()=>prefs.chooseFold(!prefs.folded()));
   }
 
@@ -660,7 +665,7 @@ const App = (() => {
       ev.preventDefault(); drawer(false); $('menuBtn').focus();
     });
     if(phone){
-      const width=()=>drawer(false);
+      const width=()=>{ drawer(false); railTips(); };     // a drawer, or a folded rail with its tooltips
       if(phone.addEventListener) phone.addEventListener('change', width); else if(phone.addListener) phone.addListener(width);
     }
     drawer(false);
@@ -704,6 +709,16 @@ const App = (() => {
     const nav=$('sideNav');
     nav.innerHTML=buttons;
     nav.hidden=!buttons;
+    railTips();
+  }
+  // Folded - wider than a phone - the rail shows only icons: each page button and each control of "Your account" has
+  // its own name as its tooltip (B2-6, as the console's); open, or as the phone's drawer, the words are on the screen
+  // and no tooltip repeats them.
+  function railTips(){
+    const prefs=window.PortalPrefs, on=!!(prefs && prefs.folded()) && !onPhone();
+    for(const b of document.querySelectorAll('#sideNav button, #themeBtn, #logoutBtn')){
+      if(on) b.title=b.querySelector('.label').textContent.trim(); else b.removeAttribute('title');
+    }
   }
 
   // The tab now shows this account (a sign-in, or the server's answer at load).

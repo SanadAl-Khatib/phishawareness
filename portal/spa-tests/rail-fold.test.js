@@ -1,6 +1,6 @@
-// Phase 8, item 7 (N708, N705): the rail folds to a column of icons (76 px) and opens again. The fold button's
-// name stays "Collapse sidebar"; it is pressed while the rail is folded (nothing is hidden from a screen reader,
-// so not "expanded"). Folded, every word of the rail is clipped for the eye, never removed: each button keeps its
+// Phase 8, item 7 (N705; N719, which replaced N708): the rail folds to a column of icons (76 px) and opens again.
+// The fold button's name says what it will do - "Collapse sidebar", "Expand sidebar" - no toggle (no aria-pressed),
+// and nothing is hidden from a screen reader, so not "expanded" (rail-folded.test.js). Folded, every word of the rail is clipped for the eye, never removed: each button keeps its
 // name. A choice is kept in this browser (js/theme.js, before the first paint); with none, a screen 1080 px wide
 // or narrower starts folded and follows the width. Below 760 px the rail is not folded at all (item 8's drawer).
 import { CSS, employeePages, loadPortal, portalServer, screen, session, unloadPortal, wait } from "./harness.js";
@@ -25,28 +25,28 @@ async function employee(options = {}) {
 }
 
 describe("the fold button (N708)", () => {
-  test("keeps its name \"Collapse sidebar\" and is pressed while the rail is folded; the choice is kept", async () => {
+  test("says what it will do - \"Collapse sidebar\", then \"Expand sidebar\" - and the choice is kept", async () => {
     await employee({ narrow: false });
     const button = $("railToggle");
-    expect([button.type, button.getAttribute("aria-label"), button.getAttribute("aria-pressed"), fold()])
-      .toEqual(["button", "Collapse sidebar", "false", "0"]);
+    expect([button.type, button.getAttribute("aria-label"), button.hasAttribute("aria-pressed"), fold()])
+      .toEqual(["button", "Collapse sidebar", false, "0"]);
     expect(button.hasAttribute("aria-expanded")).toBe(false);
     button.click();
-    expect([button.getAttribute("aria-label"), button.getAttribute("aria-pressed"), fold()])
-      .toEqual(["Collapse sidebar", "true", "1"]);
+    expect([button.getAttribute("aria-label"), button.hasAttribute("aria-pressed"), fold()])
+      .toEqual(["Expand sidebar", false, "1"]);
     expect(localStorage.getItem("portal_nav_collapsed")).toBe("1");
     button.click();
-    expect([button.getAttribute("aria-pressed"), fold(), localStorage.getItem("portal_nav_collapsed")])
-      .toEqual(["false", "0", "0"]);
+    expect([button.getAttribute("aria-label"), fold(), localStorage.getItem("portal_nav_collapsed")])
+      .toEqual(["Collapse sidebar", "0", "0"]);
   });
 });
 
 describe("folded or open, before the first paint", () => {
   test("nothing chosen: 1080 px or narrower starts folded, a wider screen open - and the rail follows the width", async () => {
     await employee({ narrow: true });
-    expect([fold(), $("railToggle").getAttribute("aria-pressed")]).toEqual(["1", "true"]);
+    expect([fold(), $("railToggle").getAttribute("aria-label")]).toEqual(["1", "Expand sidebar"]);
     screen.change(false);
-    expect([fold(), $("railToggle").getAttribute("aria-pressed")]).toEqual(["0", "false"]);
+    expect([fold(), $("railToggle").getAttribute("aria-label")]).toEqual(["0", "Collapse sidebar"]);
     screen.change(true);
     expect(fold()).toBe("1");
   });
@@ -60,7 +60,7 @@ describe("folded or open, before the first paint", () => {
     expect(fold()).toBe("0");
     unloadPortal({ sameTab: true });
     await employee({ narrow: true, sameTab: true });
-    expect([fold(), $("railToggle").getAttribute("aria-pressed")]).toEqual(["0", "false"]);
+    expect([fold(), $("railToggle").getAttribute("aria-label")]).toEqual(["0", "Collapse sidebar"]);
   });
 
   test("a kept value of another shape counts as none, and is removed", async () => {

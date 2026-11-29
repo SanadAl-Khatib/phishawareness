@@ -176,6 +176,8 @@ main:focus{outline:none}
   html[data-fold="1"] .rail .label,html[data-fold="1"] .brand-copy,html[data-fold="1"] .account .who,
   html[data-fold="1"] .side-nav .pill{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;
     clip:rect(0 0 0 0);white-space:nowrap;border:0}
+  /* its page buttons fill its width, the marked page's tint a block - not 18 px round the icon (B2-3) */
+  html[data-fold="1"] .side-nav{align-self:stretch}
   html[data-fold="1"] .side-nav .tab{justify-content:center;padding:10px 0}
   html[data-fold="1"] .account{align-items:center;padding:14px 0 0}
   html[data-fold="1"] .account-actions{flex-direction:column}
