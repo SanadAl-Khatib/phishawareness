@@ -1059,7 +1059,7 @@ const Adm = (() => {
       ${canConfigure()?`<div class="row">
         <div class="card grow">
           <h2>Publish a policy (text)</h2>
-          <label for="pcTitle">Title</label><input id="pcTitle" required aria-describedby="pcTitle-error" placeholder="Acceptable Use Policy"><p class="small field-error" id="pcTitle-error"></p>
+          <label for="pcTitle">Title (required)</label><input id="pcTitle" required aria-describedby="pcTitle-error" placeholder="Acceptable Use Policy"><p class="small field-error" id="pcTitle-error"></p>
           <div class="formgrid"><div><label for="pcVer">Version</label><input id="pcVer" value="1.0"></div>
           <div><label for="pcMod">Remediation module</label><select id="pcMod"><option value="">- none -</option>${modOpts}</select></div></div>
           <label for="pcBody">Body (HTML allowed)</label><textarea id="pcBody" placeholder="<p>Policy text...</p>"></textarea>
@@ -1069,10 +1069,10 @@ const Adm = (() => {
         </div>
         <div class="card grow">
           <h2>Upload a policy document</h2>
-          <label for="puTitle">Title</label><input id="puTitle" required aria-describedby="puTitle-error" placeholder="Data Handling Standard"><p class="small field-error" id="puTitle-error"></p>
+          <label for="puTitle">Title (required)</label><input id="puTitle" required aria-describedby="puTitle-error" placeholder="Data Handling Standard"><p class="small field-error" id="puTitle-error"></p>
           <div class="formgrid"><div><label for="puVer">Version</label><input id="puVer" value="1.0"></div>
           <div><label for="puMod">Remediation module</label><select id="puMod"><option value="">- none -</option>${modOpts}</select></div></div>
-          <label for="puFile">File (PDF/DOCX/...) </label><input type="file" id="puFile" required aria-describedby="puFile-error"><p class="small field-error" id="puFile-error"></p>
+          <label for="puFile">File (PDF/DOCX/...) (required)</label><input type="file" id="puFile" required aria-describedby="puFile-error"><p class="small field-error" id="puFile-error"></p>
           <label class="row" style="align-items:center;gap:8px"><input type="checkbox" id="puRem" checked style="width:auto"> Assign remediation on upload</label>
           <div class="spacer"></div>
           <button class="primary" data-n="${NONCE}" data-act="Adm.uploadPolicy">Upload &amp; publish</button>
@@ -1147,8 +1147,8 @@ const Adm = (() => {
       ${canConfigure()?`<div class="card">
         <h2>Create a module</h2>
         <div class="formgrid">
-          <div><label for="mKey">Key (unique)</label><input id="mKey" required aria-describedby="mKey-error" placeholder="remediation-usb-safety"><p class="small field-error" id="mKey-error"></p></div>
-          <div><label for="mTitle">Title</label><input id="mTitle" required aria-describedby="mTitle-error" placeholder="USB &amp; Removable Media"><p class="small field-error" id="mTitle-error"></p></div>
+          <div><label for="mKey">Key (unique) (required)</label><input id="mKey" required aria-describedby="mKey-error" placeholder="remediation-usb-safety"><p class="small field-error" id="mKey-error"></p></div>
+          <div><label for="mTitle">Title (required)</label><input id="mTitle" required aria-describedby="mTitle-error" placeholder="USB &amp; Removable Media"><p class="small field-error" id="mTitle-error"></p></div>
           <div><label for="mKind">Kind</label><select id="mKind"><option value="remediation">remediation</option><option value="onboarding">onboarding</option><option value="policy">policy</option></select></div>
           <div><label for="mLevel">Level (remediation ladder)</label><input id="mLevel" type="number" value="1"></div>
           <div><label for="mMin">Min seconds (dwell)</label><input id="mMin" type="number" value="60"></div>

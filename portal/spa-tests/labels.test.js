@@ -109,9 +109,10 @@ test("drawn, each field of the administrator's forms is named by its own label's
   expect(document.getElementById("asgMod").labels[0].classList.contains("sr-only")).toBe(true);
   expect(Object.entries(seen).filter(([, words]) => !words)).toEqual([]);
   expect(seen).toMatchObject({
-    pcTitle: "Title", pcVer: "Version", pcMod: "Remediation module", pcBody: "Body (HTML allowed)",
-    puTitle: "Title", puVer: "Version", puMod: "Remediation module", puFile: "File (PDF/DOCX/...)",
-    mKey: "Key (unique)", mTitle: "Title", mKind: "Kind", mLevel: "Level (remediation ladder)",
+    pcTitle: "Title (required)", pcVer: "Version", pcMod: "Remediation module", pcBody: "Body (HTML allowed)",
+    puTitle: "Title (required)", puVer: "Version", puMod: "Remediation module",
+    puFile: "File (PDF/DOCX/...) (required)",
+    mKey: "Key (unique) (required)", mTitle: "Title (required)", mKind: "Kind", mLevel: "Level (remediation ladder)",
     mMin: "Min seconds (dwell)", mPass: "Pass threshold (0-1)", mRes: "Resource URL (optional)",
     mVid: "Video embed URL (optional, e.g. YouTube /embed/...)", mDesc: "Description",
     mLesson: "Lesson (HTML allowed)", mQ: "Questions (JSON array)",
