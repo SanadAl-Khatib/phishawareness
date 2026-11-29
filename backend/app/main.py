@@ -37,7 +37,7 @@ from app.api.routes_review import router as review_router
 from app.api.routes_security import router as security_router
 from app.api.routes_setup import router as setup_router
 from app.api.security import OtherAccount, SessionEnded, StepRefused, clear_pending_cookies
-from app.api.security_headers import SecurityHeadersMiddleware
+from app.api.security_headers import SecurityHeadersMiddleware, crashed
 from app.config import settings
 from app.countries import refresh as country_data
 from app.integrations.beacon import router as beacon_router
@@ -145,6 +145,10 @@ app.add_middleware(
 # Security response headers (nosniff, frame-deny, strict CSP on the API, HSTS
 # in production) - outermost, on every answer.
 app.add_middleware(SecurityHeadersMiddleware)
+# ... and on a crash's 500, which Starlette makes outside every middleware: the
+# same list, with no-store; the exception still goes on to the server's log
+# (Phase 8, N1006).
+app.add_exception_handler(Exception, crashed)
 
 # CSRF protection (a value bound to the session) is NOT a blanket middleware here -
 # see app/api/csrf.py's module docstring for why it's checked instead from

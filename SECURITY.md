@@ -591,8 +591,11 @@ endpoints actively reject credential-shaped fields.
   Security` is emitted in production. In both services it is the outermost
   middleware, so every answer gets these headers on its way out - a rate
   limiter's 429 and an answer CORS makes itself included (the portal's since
-  Phase 8, RS4); only a crash's bare 500, which the framework makes outside every
-  middleware, goes without them. API answers are `Cache-Control: no-store`: the
+  Phase 8, RS4). A crash's 500, which the framework makes outside every
+  middleware, gets them in the backend too - from the same list, with
+  `Cache-Control: no-store`; its status and body stay the framework's own
+  ("Internal Server Error", nothing of the error) and the traceback goes to the
+  log as before (Phase 8, N1006); in the portal it still goes without them. API answers are `Cache-Control: no-store`: the
   backend's, and since Phase 8 the portal's - every answer under `/api/`, and the
   development outbox's pages under `/dev/` (they hold live account links).
   The portal page's own files (`/` and every `.html`, `.js`, `.css` file) are
