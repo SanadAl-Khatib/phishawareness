@@ -298,8 +298,9 @@ describe("signing out, and a sign-in that ended", () => {
 
 // R1b2: a super administrator's organisation is in the address too - its id, as `org=` (route.js). An address that
 // names another organisation of their list opens it (an Open: remembered, the last one's work moved on); one that is
-// not on their list opens nothing - the one open stays and the picker's polite line says so. Nobody else's address
-// carries an organisation.
+// not on their list opens nothing - the one open stays, and the console's notice line says so: seen, and said once by
+// its region (R1b3, the manager's finding: the picker's hidden polite line said it alone - a person who sees got
+// another organisation with no reason). Nobody else's address carries an organisation.
 describe("a super administrator's organisation in the address", () => {
   const ORG = (id, name) => ({ id, name, created_at: null, users: 1, invited: 0, employees: 3 });
   const LIST = [ORG("t1", "Contoso"), ORG("t2", "Fabrikam")];
@@ -317,6 +318,11 @@ describe("a super administrator's organisation in the address", () => {
   }
   const picked = () => screen.getByLabelText("Organisation");
   const said = () => document.querySelector(".org-pick [aria-live]").textContent;
+  const REFUSED = "The organisation in the address is not on your list - showing Contoso.";
+  // seen: the notice line in the page; heard: every live region holding the sentence - one, the notice line's
+  const seen = (text) => screen.queryByText(text, { selector: ".main .banner" });
+  const heard = (text) => [...document.querySelectorAll('[role="alert"], [role="status"], [aria-live]')]
+    .filter((el) => el.textContent.includes(text));
 
   test("the address names the organisation open", async () => {
     const { user } = await owner();
@@ -348,31 +354,61 @@ describe("a super administrator's organisation in the address", () => {
     expect(localStorage.getItem("phish_org")).toBe("t1");
   });
 
-  test("an organisation not on the list opens nothing: the one open stays, and the picker says so", async () => {
+  test("an organisation not on the list opens nothing: the one open stays - seen and said, once", async () => {
     const { server } = await owner("#/people?org=t9");
     await waitFor(() => expect(window.location.hash).toBe("#/people?org=t1"));
     expect(picked()).toHaveValue("t1");
     expect(h1()).toHaveTextContent("People");
-    expect(said()).toBe("The organisation in the address is not on your list - showing Contoso.");
+    expect(seen(REFUSED)).toBeInTheDocument();
+    expect(heard(REFUSED)).toHaveLength(1);
+    expect(heard(REFUSED)[0].closest(".shell")).toBeNull();             // the notice line's region (X5)
+    expect(heard("Showing Contoso")).toEqual([]);                         // the picker's line says nothing of it
+    expect(said()).toBe("");
     expect(server.requests.filter((r) => r.path.includes("/tenants/t9/"))).toEqual([]);
     expect(localStorage.getItem("phish_org")).toBe("t1");
   });
 
-  test("... and after it, an organisation opened says its own name again", async () => {
+  test("none of the list open: no organisation is named as shown", async () => {
+    localStorage.setItem("phish_org", "t7");                           // a remembered one that is gone
+    at("#/people?org=t9");
+    signIn({ role: "super_admin", tenant_id: null, email: "owner@example.test" });
+    fakeServer({ ...READS, "GET /api/v1/organisations": { body: LIST } });
+    render(<App />);
+    const alone = "The organisation in the address is not on your list.";
+    await waitFor(() => expect(seen(alone)).toBeInTheDocument());
+    expect(heard(alone)).toHaveLength(1);
+    expect(h1()).toHaveTextContent("Organisations");
+  });
+
+  test("... and after it, an organisation opened says its own name again - the notice gone", async () => {
     const { user } = await owner("#/people?org=t9");
-    await waitFor(() => expect(said()).toMatch(/^The organisation in the address is not on your list/));
+    await waitFor(() => expect(seen(REFUSED)).toBeInTheDocument());
     await user.selectOptions(picked(), "t2");
     await user.click(screen.getByRole("button", { name: "Open organisation" }));
     await waitFor(() => expect(said()).toBe("Showing Fabrikam"));
+    expect(seen(REFUSED)).toBeNull();
+    expect(heard(REFUSED)).toEqual([]);
+  });
+
+  test("dismissed, it goes - and nothing says it again", async () => {
+    const { user } = await owner("#/people?org=t9");
+    await waitFor(() => expect(seen(REFUSED)).toBeInTheDocument());
+    await user.click(within(seen(REFUSED)).getByRole("button", { name: "Dismiss error" }));
+    expect(seen(REFUSED)).toBeNull();
+    expect(heard(REFUSED)).toEqual([]);
+    expect(heard("Showing Contoso")).toEqual([]);
   });
 
   test("an address typed in for an organisation not on the list opens nothing either - and is put back", async () => {
     const { server } = await owner();
     await waitFor(() => expect(window.location.hash).toBe("#/overview?org=t1"));
+    await waitFor(() => expect(said()).toBe("Showing Contoso"));
     await act(async () => { window.location.hash = "#/trends?org=t9"; });
     await waitFor(() => expect(window.location.hash).toBe("#/overview?org=t1"));
     expect(h1()).toHaveTextContent("Overview");
-    expect(said()).toBe("The organisation in the address is not on your list - showing Contoso.");
+    expect(seen(REFUSED)).toBeInTheDocument();
+    expect(heard(REFUSED)).toHaveLength(1);
+    expect(said()).toBe("");
     await act(async () => { window.location.hash = "#/people?org=t8"; });                // a second one, the same
     await waitFor(() => expect(window.location.hash).toBe("#/overview?org=t1"));
     expect(server.requests.filter((r) => r.path.includes("/tenants/t9/"))).toEqual([]);

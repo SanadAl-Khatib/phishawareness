@@ -58,6 +58,9 @@ const allowed = (id, role) => !PAGES[id].roles || PAGES[id].roles.includes(role)
 // The address (Phase 8, R1b - route.js reads and writes it): the view an address opens for this person - one they may
 // open, else the Overview - and the address written, the page's own path kept
 const routedView = (route, role) => (route && allowed(route.view, role) ? route.view : "overview");
+// ... and an organisation it names that is not on the super administrator's list, never opened (R1b2): said in the
+// notice line - seen, and heard once from its region (R1b3: the picker's hidden polite line had it alone)
+const notOnList = (shown) => `The organisation in the address is not on your list${shown ? ` - showing ${shown}` : ""}.`;
 function writeAddress(hash, push) {
   const url = `${window.location.pathname}${window.location.search}${hash}`;
   if (push) window.history.pushState(null, "", url);
@@ -199,7 +202,7 @@ function Console({ initialLink }) {
   const scope = useRef(0);
   const isSuper = session?.role === "super_admin";
   // The organisation the address names (R1b2): a super administrator's - opened once their list says it is there,
-  // else not opened, and said in the picker's polite line (`orgRefused`)
+  // else not opened and said in the notice line (`orgRefused` keeps the picker's polite line from saying it too)
   const askedOrg = useRef(readRoute(window.location.hash)?.org ?? null);
   const [orgRefused, setOrgRefused] = useState(false);
   const orgsArrived = useRef(null);
@@ -286,7 +289,10 @@ function Console({ initialLink }) {
     askedOrg.current = null;
     if (!asked || session?.role !== "super_admin" || asked === orgId) return;
     if (list.some((o) => o.id === asked)) openOrg(asked);
-    else setOrgRefused(true);
+    else {
+      setOrgRefused(true);
+      setNotice(notOnList(list.find((o) => o.id === orgId)?.name));
+    }
   };
 
   // Sign-in is offered again only once the server has answered: a late answer
@@ -476,6 +482,7 @@ function Console({ initialLink }) {
     if (isSuper && route.org && route.org !== tid) {
       if (!(orgs || []).some((o) => o.id === route.org)) {
         setOrgRefused(true);
+        setNotice(notOnList(org?.name));
         writeAddress(here, false);
         return;
       }
@@ -737,9 +744,9 @@ function Console({ initialLink }) {
                         if (choice && choice !== (org ? org.id : "")) unlessHeld(() => pick(choice));
                       }}>
                 Open</button>
-              <span className="sr-only" aria-live="polite">
-                {orgRefused ? `The organisation in the address is not on your list${org ? ` - showing ${org.name}` : ""}.`
-                  : org ? `Showing ${org.name}` : ""}</span>
+              {/* the organisation open, said as it changes - quiet while the notice line says the address's was not
+                  opened (R1b3): its sentence names the one shown, and is heard once */}
+              <span className="sr-only" aria-live="polite">{!orgRefused && org ? `Showing ${org.name}` : ""}</span>
             </div>
           )}
           {/* busy: aria-disabled, never disabled - a disabled button drops the keyboard focus (RA15, FX9's rule) */}
