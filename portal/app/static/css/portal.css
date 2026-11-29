@@ -264,7 +264,8 @@ tr:hover td{background:var(--card2)}
 .progress > i{display:block;height:100%;background:var(--accent);width:0}
 .lesson{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);
   padding:16px 20px;margin:10px 0}
-.lesson h3{color:var(--accent)}
+/* a lesson's own sections, whatever level they are drawn at (their top is an h2 since the headings shift) */
+.lesson h2,.lesson h3,.lesson h4,.lesson h5,.lesson h6{color:var(--accent)}
 .choice{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);
   border-radius:9px;margin:6px 0;cursor:pointer}
 .choice:hover{border-color:var(--accent)}

@@ -1305,6 +1305,7 @@ const Emp = (() => {
         <div id="examresult"></div>
       </div>`;
     lessonTitle=m.title;
+    App.shiftHeadings(App.view().querySelector('.lesson'), 2);      // under the lesson's h1, from h2 on
     App.title(m.title); App.focusHeading();     // a new view: its name, and the focus on its h1 (RP3)
     runDwell(aid, d.module.min_seconds, d.watched_seconds, here);
   }
@@ -1431,6 +1432,8 @@ const Emp = (() => {
       ${p.acknowledged?`<div class="small muted">Acknowledged ${App.when(p.acknowledged_at)}</div>`
         :`<button class="primary" data-n="${NONCE}" data-act="Emp.ackPolicy" data-args='["${p.id}"]'>I have read and agree</button>`}
     </div>`).join('');
+    // each policy's own content under the page's h1, from h2 on - as a lesson's (RP8's note)
+    for(const box of body.querySelectorAll('.lesson')) App.shiftHeadings(box, 2);
   }
 
   // a refusal that comes once the Policies page was left names the change (F1 point 10b, N648)

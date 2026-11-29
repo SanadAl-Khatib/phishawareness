@@ -563,6 +563,24 @@ const App = (() => {
     const h=view().querySelector('h1');
     if(h){ h.setAttribute('tabindex','-1'); h.focus(); }
   }
+  // Content of the page's own - a lesson's, a policy's: an administrator's HTML, sanitised by the server - drawn under
+  // the screen's h1: its headings are shifted so its top level is `top` and no level is skipped (agent D's finding
+  // after item 6a; the seeded lessons open at h3). Every level it uses keeps its order, a step apart, and no heading
+  // is more than one below the one before it. Each heading is re-made at its level with its own attributes and
+  // children moved in - nothing of the content is parsed again.
+  function shiftHeadings(root, top){
+    const hs=[...root.querySelectorAll('h1,h2,h3,h4,h5,h6')];
+    const used=[...new Set(hs.map((h)=>Number(h.tagName[1])))].sort((a,b)=>a-b);
+    let before=top-1;
+    for(const h of hs){
+      const level=Math.min(6, top+used.indexOf(Number(h.tagName[1])), before+1);
+      before=level;
+      const n=document.createElement('h'+level);
+      for(const a of h.attributes) n.setAttribute(a.name, a.value);
+      while(h.firstChild) n.appendChild(h.firstChild);
+      h.replaceWith(n);
+    }
+  }
   // The focus is nowhere a person can be (RP3): on the page body - the button pressed went with the page drawn
   // again - or inside a part gone inert (the phone's drawer closed over it).
   function focusLost(){
@@ -1251,7 +1269,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, view, setChrome, bindShell, bindDrawer, focusPage, rail, icon, authHead, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, shiftHeadings, view, setChrome, bindShell, bindDrawer, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,
