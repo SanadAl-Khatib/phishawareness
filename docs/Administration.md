@@ -434,12 +434,13 @@ this repository. Whatever serves it MUST send these headers (Phase 8, the securi
 
 - **The content security policy**, on every page and file of the console:
 
-  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
+  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
 
   Checked against what the built console loads: its scripts are files of its own site (the bundle under `/assets/`
   and `/theme-boot.js`; `index.html` has no inline script, no inline handler and no inline style sheet); its one style
   sheet; its fonts from `/fonts/`; its favicon `/favicon.svg` and inline SVG drawings. React's `style` props are set
-  through the CSS object model, which `style-src 'self'` allows. Two notes:
+  through the CSS object model, which `style-src 'self'` allows. `form-action` does not fall back to `default-src`,
+  so it is named: every form of the console is sent by its script and names no address. Three notes:
   - `connect-src 'self'` holds while the API is served from the console's own origin (the default:
     `VITE_API_BASE` empty). If the API is on another origin, add exactly that origin to `connect-src` - nothing
     wider.
