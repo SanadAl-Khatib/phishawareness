@@ -533,7 +533,9 @@ describe("a question another code has answered (FX16)", () => {
     expect(document.querySelector("#view p").textContent).toBe("Ended for idling.");
   });
 
-  test("hidden, or with nothing paused, showing the tab asks nothing", async () => {
+  // since RS5 a tab shown again asks about its sign-in at once (back-forward.test.js): that check, and no read again
+  test("hidden, or with nothing paused, showing the tab asks no paused read again - only the sign-in's check",
+    async () => {
     const pages = employeePages();
     await employee({ [ME]: [paused, pages[ME]], [CONFIRM]: ok });
     shownAgain("hidden");
@@ -543,6 +545,6 @@ describe("a question another code has answered (FX16)", () => {
     const count = server.requests.length;
     shownAgain();
     await wait(200);
-    expect(server.requests).toHaveLength(count);
+    expect(server.requests.slice(count).map((r) => r.key)).toEqual(["GET /api/portal/auth/session"]);
   });
 });

@@ -949,6 +949,14 @@ const App = (() => {
     if(watch!==w || asked!==w.asked) return;
     heard(w, s);
   }
+  // A tab restored from the back-forward cache, or shown again, asks about its sign-in at once (RS5 - the console's
+  // session watch asks when it is shown): by its timer alone, a sign-in ended meanwhile left its pages on the screen
+  // for up to a minute for whoever pressed Back. A restore may bring both events: the later answer is the one heard.
+  // While the code question waits, shownAgain asks its paused read again instead - nothing more is sent. (No
+  // sign-in watched: poll asks nothing.)
+  function askNow(){ if(!pause) poll(); }
+  window.addEventListener('pageshow', (ev)=>{ if(ev.persisted) askNow(); });
+  document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') askNow(); });
   // The server's word on the session (a poll's or a keepalive's answer): its
   // ends by the server's clock, and whether "Still there?" is asked.
   function heard(w, s){
