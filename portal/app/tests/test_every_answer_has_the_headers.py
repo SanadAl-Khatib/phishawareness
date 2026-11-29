@@ -4,8 +4,8 @@ added the OUTERMOST: the rate limiter and CORS were added after the headers midd
 limiter's 429 and CORS's own answers went out with no `nosniff`, no policy and no `no-store`; and the
 development outbox's pages and JSON under `/dev/` - live activation and reset links - carried no
 `Cache-Control` at all. Now the headers middleware is the outermost (as the backend's, review FA-L6)
-and `/dev/` is never stored either. (A crash's bare 500 is Starlette's own, made outside every
-middleware - SECURITY.md says so.)"""
+and `/dev/` is never stored either. (A crash's 500 is made outside every middleware; it gets the same
+headers from the same list - test_crash_answer_headers.py, N1006.)"""
 import pytest
 from fastapi.testclient import TestClient
 

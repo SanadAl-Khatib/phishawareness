@@ -36,7 +36,7 @@ from app.logging_config import configure_logging
 from app.mail import mailer
 from app.mail.mailer import log_configuration as log_mail_configuration
 from app.mail.mailer import wait_until_sent as wait_for_queued_mail
-from app.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
+from app.middleware import RateLimitMiddleware, SecurityHeadersMiddleware, crashed
 from app.routes_account import router as account_router
 from app.routes_admin import router as admin_router
 from app.routes_dev import router as dev_router
@@ -217,6 +217,9 @@ app.add_middleware(
     allow_methods=["*"], allow_headers=["*"],
 )
 app.add_middleware(SecurityHeadersMiddleware)
+# ... and on a crash's 500, which Starlette makes outside every middleware: the same list, with no-store;
+# the exception still goes on to the server's log (Phase 8, N1006).
+app.add_exception_handler(Exception, crashed)
 
 
 @app.get("/health")
