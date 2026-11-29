@@ -39,8 +39,10 @@ export default function StatusPanel({ tenantId }) {
       <div className="panel-body">
         {/* a live region present from the start: an error that appears in it is said (RA15) */}
         <div role="alert" className={err ? "banner banner-error" : undefined}>{err}</div>
+        {/* a first read that failed is said above (its alert), with Refresh to ask again - never "Checking..." for
+            ever (O4b: an answer of another shape is a failed read) */}
         {!st ? (
-          <div className="center-msg"><span className="spinner" />Checking...</div>
+          !err && <div className="center-msg"><span className="spinner" />Checking...</div>
         ) : (
           <>
             <p className="faint int-intro">

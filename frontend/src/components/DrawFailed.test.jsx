@@ -14,7 +14,8 @@ import DrawFailed from "./DrawFailed.jsx";
 // sentence describes); in the signed-out cards' layout (320 px). The error goes to the browser's console - what
 // failed and where, never what the page held. Tests: a child that throws while drawing, at its first draw and at a
 // later one; the card's Reload reloads the page (jsdom cannot navigate: it reports the reload as "not implemented");
-// and the whole console. Only fetch and storage are the console's outer world here.
+// and the whole console. Only fetch and storage are the console's outer world here - and, in the whole console's
+// case, the browser's own date formatting (O4b).
 const TITLE = "This page could not be shown";
 const SAID = "The console hit an error while drawing it. Reload to go on - anything typed and not yet saved has to be "
   + "typed again.";
@@ -112,17 +113,26 @@ describe("an error while a page is drawn shows the card, never a blank page (E2,
   test("the whole console: a page it cannot draw shows the card - nothing of the console is left half drawn",
     async () => {
       const errors = consoleErrors();
-      signIn({ email: "ana@example.test", role: "super_admin", tenant_id: null });
-      // the super admin's organisations answer of another shape - a name that is an object, which the console draws
-      // as it comes: a page it cannot draw. (Served here before: a stored profile of another shape - now none, E2b;
-      // the overview's summary - now a failed read of its own, K2, OverviewShape.test.jsx; People's employees - a
-      // failed read of its own too, Phase 8 P1, PeopleKeys.test.jsx.) The console is drawn first, then the answer.
-      const orgs = deferred();
-      fakeServer({ "GET /api/v1/organisations": () => orgs.promise });
+      signIn({ email: "ana@example.test", role: "org_admin", tenant_id: "t1" });
+      // No answer of the server is drawn unchecked any more - O4b closed the last one, the super administrator's
+      // organisations (served here before it: a stored profile of another shape - now none, E2b; the overview's
+      // summary - K2, OverviewShape.test.jsx; People's employees - Phase 8 P1, PeopleKeys.test.jsx). What fails here is
+      // the browser's own date formatting, as an older browser that refuses an option does, while the Overview draws
+      // when its scores were computed: a page it cannot draw. The console is drawn first, then the answer.
+      const summary = deferred();
+      const D = "/api/v1/tenants/t1/dashboard";
+      fakeServer({ [`GET ${D}/summary`]: () => summary.promise, [`GET ${D}/departments`]: { body: [] },
+                   [`GET ${D}/campaigns`]: { body: [] }, [`GET ${D}/trend`]: { body: { points: [] } } });
       render(<App />);
       await screen.findByRole("banner");
-      orgs.resolve({ body: [{ id: "o1", name: { first: "Contoso" }, created_at: null, users: 1, invited: 0,
-                              employees: 3 }] });
+      const Real = Intl.DateTimeFormat;
+      vi.stubGlobal("Intl", { ...Intl, DateTimeFormat: function Refuses(locales, options) {
+        if (options?.dateStyle) throw new RangeError("dateStyle is not supported here");
+        return new Real(locales, options);
+      } });
+      summary.resolve({ body: { employees: 4, scored: 4, campaigns: 1, band_distribution: { Low: 4 }, mean_hrs: 20,
+        max_hrs: 30, mean_susceptibility: 10, employees_with_breached_submission: 0, scope: { department: null },
+        scores_as_of: new Date().toISOString() } });
       await screen.findByRole("heading", { level: 1, name: TITLE });
       const { heading } = card();
       // the focus is moved by the card's effect, which runs after the heading is in the page: under a loaded run
@@ -133,7 +143,8 @@ describe("an error while a page is drawn shows the card, never a blank page (E2,
       expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Reload"]);
       expect(screen.queryAllByRole("alert")).toEqual([]);                        // no region of the console is left
       expect(screen.queryAllByRole("status")).toEqual([]);
-      expect(errors().some((line) => line.startsWith("The console could not draw this page:"))).toBe(true);
+      expect(errors().some((line) => line.startsWith(
+        "The console could not draw this page: RangeError: dateStyle is not supported here"))).toBe(true);
       expect(errors().filter((line) => line.includes("ana@example.test"))).toEqual([]);   // the header held it: never
     });
 });

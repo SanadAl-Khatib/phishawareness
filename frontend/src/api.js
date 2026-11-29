@@ -885,7 +885,9 @@ export const completeLink = (token, password) =>
 export const forgotPassword = (email) => req("/api/v1/account/forgot", free(post({ email })));
 
 // --- organisations (super admin) ---
-export const listOrganisations = () => req("/api/v1/organisations");
+// Checked for what the picker and the Organisations view draw (Phase 8, O4b - O4's rule; organisationsShaped, with
+// the management lists below): another shape is a failed read (backend schemas.py OrganisationOut).
+export const listOrganisations = async () => asShaped(await req("/api/v1/organisations"), organisationsShaped);
 export const createOrganisation = (name, admin_email) =>
   req("/api/v1/organisations", post({ name, admin_email }));
 // "Load sample data": development servers only (anywhere else a plain 404)
@@ -973,6 +975,12 @@ const usersShaped = listOf((u) => ["id", "email", "role"].every((k) => aText(u[k
 const tokensShaped = listOf((t) => ["id", "name", "status"].every((k) => aText(t[k]))
   && Array.isArray(t.scopes) && t.scopes.every(aText) && noneOr(t.created_by, aText)
   && aTime(t.created_at) && aTime(t.expires_at) && noneOr(t.last_used_at, aTime) && noneOr(t.revoked_at, aTime));
+const organisationsShaped = listOf((o) => aText(o.id) && aText(o.name)
+  && numbers(o, ["users", "invited", "employees"]) && noneOr(o.created_at, aTime));
+// O4b: what the Integration tab and the scoring model draw - each field of its type (noneOr where the server may
+// leave it out or send null); every answer the backend gives passes
+const texts = (o, keys) => keys.every((k) => noneOr(o[k], aText));
+const bools = (o, keys) => keys.every((k) => noneOr(o[k], aBool));
 export const listCampaigns = async (tid) => asShaped(await req(`${mg(tid)}/campaigns`), manageCampaignsShaped);
 export const createCampaign = (tid, body) =>
   req(`${mg(tid)}/campaigns`, { method: "POST", body: JSON.stringify(body) });
@@ -1042,16 +1050,28 @@ export async function downloadEmployeesCsv(tid) {
 }
 
 // --- management: integration (webhook + beacon config, secret rotation) ---
-export const getIntegration = (tid) => req(`${mg(tid)}/integration`);
-export const rotateSecret = (tid, field) =>
-  req(`${mg(tid)}/integration/rotate`, { method: "POST", body: JSON.stringify({ field }) });
-// live inbound-event health (proves GoPhish/beacon are actually delivering)
-export const getIntegrationStatus = (tid) => req(`${mg(tid)}/integration/status`);
+// (O4b: backend IntegrationConfigOut; a rotation's SecretRotateResult - its value is shown once)
+const integrationShaped = (c) => aRecord(c) && ["tenant_id", "webhook_url", "beacon_url"].every((k) => aText(c[k]))
+  && aBool(c.webhook_secret_set) && aBool(c.ingest_token_set) && bools(c, ["portal_service_token_set"]);
+export const getIntegration = async (tid) => asShaped(await req(`${mg(tid)}/integration`), integrationShaped);
+export const rotateSecret = async (tid, field) => asShaped(
+  await req(`${mg(tid)}/integration/rotate`, { method: "POST", body: JSON.stringify({ field }) }),
+  (r) => aRecord(r) && aText(r.value));
+// live inbound-event health (proves GoPhish/beacon are actually delivering) - O4b: IntegrationStatusOut, SourceHealth
+const sourceShaped = (s) => aRecord(s) && aText(s.source) && numbers(s, ["total_events", "events_24h"])
+  && noneOr(s.last_event_at, aTime) && noneOr(s.event_types, (t) => aRecord(t) && Object.values(t).every(aNumber));
+const integrationStatusShaped = (st) => aRecord(st) && Array.isArray(st.sources) && st.sources.every(sourceShaped)
+  && numbers(st, ["linked_campaigns", "total_campaigns"]) && noneOr(st.other_events, aNumber);
+export const getIntegrationStatus = async (tid) =>
+  asShaped(await req(`${mg(tid)}/integration/status`), integrationStatusShaped);
 
-// --- management: scoring settings (aggregation model) ---
-export const getSettings = (tid) => req(`${mg(tid)}/settings`);
-export const updateSettings = (tid, body) =>
-  req(`${mg(tid)}/settings`, { method: "PATCH", body: JSON.stringify(body) });
+// --- management: scoring settings (aggregation model) - O4b: ScoringSettingsOut, the save's answer too (it is
+// drawn as the model in use) ---
+const scoringShaped = (c) => aRecord(c) && ["aggregation", "aggregation_source", "default_aggregation"]
+  .every((k) => aText(c[k])) && numbers(c, ["blend_alpha", "default_blend_alpha"]);
+export const getSettings = async (tid) => asShaped(await req(`${mg(tid)}/settings`), scoringShaped);
+export const updateSettings = async (tid, body) =>
+  asShaped(await req(`${mg(tid)}/settings`, { method: "PATCH", body: JSON.stringify(body) }), scoringShaped);
 
 // --- management: the sign-in countries (Phase 7b, N185-N187, N209; administrators) ---
 // The answer has the shape the page draws (review FX47 - FX29's rule): every field it reads, of its
@@ -1114,27 +1134,49 @@ export async function saveSignInCountries(tid, { mode, countries, time_zone, sec
 }
 
 // --- management: GoPhish sync (single-console, read-only pull) ---
-export const getGoPhishStatus = (tid) => req(`${mg(tid)}/integration/gophish/status`);
-export const setGoPhishConfig = (tid, body) =>
-  req(`${mg(tid)}/integration/gophish/config`, { method: "POST", body: JSON.stringify(body) });
-export const listGoPhishCampaigns = (tid) => req(`${mg(tid)}/integration/gophish/campaigns`);
+// (O4b: GoPhishStatusOut - the save's answer too, drawn as the connection - and GoPhishCampaignView)
+const gophishShaped = (s) => aRecord(s) && aBool(s.configured) && aBool(s.reachable) && aText(s.base_url)
+  && aNumber(s.campaign_count) && texts(s, ["error", "source"])
+  && bools(s, ["api_key_set", "verify_tls", "verify_tls_override"]);
+const gophishCampaignsShaped = listOf((c) => noneOr(c.id, aNumber) && texts(c, ["name", "status"])
+  && bools(c, ["linked"]) && noneOr(c.stats, (st) => aRecord(st)
+    && ["opened", "clicked", "submitted"].every((k) => noneOr(st[k], aNumber))));
+export const getGoPhishStatus = async (tid) =>
+  asShaped(await req(`${mg(tid)}/integration/gophish/status`), gophishShaped);
+export const setGoPhishConfig = async (tid, body) => asShaped(
+  await req(`${mg(tid)}/integration/gophish/config`, { method: "POST", body: JSON.stringify(body) }), gophishShaped);
+export const listGoPhishCampaigns = async (tid) =>
+  asShaped(await req(`${mg(tid)}/integration/gophish/campaigns`), gophishCampaignsShaped);
 export const syncGoPhish = (tid) =>
   req(`${mg(tid)}/integration/gophish/sync`, { method: "POST" });
 
 
 // --- management: Entra (Azure AD) directory sync ---
+// (O4b: the plain answers of manage/directory.py - a connection test merged with the saved settings - and a preview
+// of the people the directory would bring in)
+const directoryShaped = (s) => aRecord(s) && aBool(s.ok) && aBool(s.configured) && texts(s, ["error", "source"]);
+const entraShaped = (s) => directoryShaped(s) && texts(s, ["entra_tenant_id"])
+  && bools(s, ["client_id_set", "client_secret_set"]);
+const previewShaped = (p) => aRecord(p) && listOf((u) => ["full_name", "email", "department", "job_title"]
+  .every((k) => aText(u[k])) && texts(u, ["seniority_level"]))(p.users);
 export const setEntraConfig = (tid, body) =>
   req(`${mg(tid)}/integration/entra/config`, { method: "POST", body: JSON.stringify(body) });
-export const getEntraStatus = (tid) => req(`${mg(tid)}/integration/entra/status`);
-export const previewEntra = (tid) => req(`${mg(tid)}/integration/entra/preview`);
+export const getEntraStatus = async (tid) => asShaped(await req(`${mg(tid)}/integration/entra/status`), entraShaped);
+export const previewEntra = async (tid) => asShaped(await req(`${mg(tid)}/integration/entra/preview`), previewShaped);
 export const syncEntra = (tid) =>
   req(`${mg(tid)}/integration/entra/sync`, { method: "POST" });
 
 // --- management: GoPhish full campaign lifecycle (operator control) ---
-export const gpTemplates = (tid) => req(`${mg(tid)}/integration/gophish/templates`);
-export const gpPages = (tid) => req(`${mg(tid)}/integration/gophish/pages`);
-export const gpSmtp = (tid) => req(`${mg(tid)}/integration/gophish/smtp`);
-export const gpGroups = (tid) => req(`${mg(tid)}/integration/gophish/groups`);
+// (O4b: what the campaign control lists - integrations/gophish_admin.py: GoPhish's id and name, a page's capture
+// flags, a sending profile's address, a group's number of targets)
+const named = (more = () => true) => listOf((x) => noneOr(x.id, aNumber) && texts(x, ["name"]) && more(x));
+export const gpTemplates = async (tid) => asShaped(await req(`${mg(tid)}/integration/gophish/templates`), named());
+export const gpPages = async (tid) => asShaped(await req(`${mg(tid)}/integration/gophish/pages`),
+  named((p) => bools(p, ["capture_credentials", "capture_passwords"])));
+export const gpSmtp = async (tid) => asShaped(await req(`${mg(tid)}/integration/gophish/smtp`),
+  named((m) => texts(m, ["from_address"])));
+export const gpGroups = async (tid) => asShaped(await req(`${mg(tid)}/integration/gophish/groups`),
+  named((g) => noneOr(g.targets, aNumber)));
 export const gpGroupFromRoster = (tid, body) =>
   req(`${mg(tid)}/integration/gophish/groups/from-roster`, { method: "POST", body: JSON.stringify(body) });
 export const gpLaunch = (tid, body) =>
@@ -1148,7 +1190,9 @@ export const gpDelete = (tid, id) =>
 // --- management: on-prem AD (LDAP) directory sync ---
 export const setLdapConfig = (tid, body) =>
   req(`${mg(tid)}/integration/ldap/config`, { method: "POST", body: JSON.stringify(body) });
-export const getLdapStatus = (tid) => req(`${mg(tid)}/integration/ldap/status`);
-export const previewLdap = (tid) => req(`${mg(tid)}/integration/ldap/preview`);
+const ldapShaped = (s) => directoryShaped(s)
+  && texts(s, ["ldap_uri", "ldap_base_dn", "ldap_bind_dn", "ldap_user_filter"]) && bools(s, ["bind_password_set"]);
+export const getLdapStatus = async (tid) => asShaped(await req(`${mg(tid)}/integration/ldap/status`), ldapShaped);
+export const previewLdap = async (tid) => asShaped(await req(`${mg(tid)}/integration/ldap/preview`), previewShaped);
 export const syncLdap = (tid) =>
   req(`${mg(tid)}/integration/ldap/sync`, { method: "POST" });

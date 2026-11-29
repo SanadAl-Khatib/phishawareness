@@ -20,6 +20,8 @@ const READS = {
   "GET /api/v1/auth/two-step": { body: { recovery_codes_left: 7 } },
   "GET /api/v1/security": NOT_HERE,
 };
+// an organisation as the server lists it (OrganisationOut - its counts too: O4b checks the answer's shape)
+const ORG = (id, name) => ({ id, name, created_at: null, users: 1, invited: 0, employees: 3 });
 function console_(profile = {}) {
   signIn({ role: "org_admin", tenant_id: "t1", email: "ana@example.test", ...profile });
   const server = fakeServer(READS);
@@ -91,7 +93,7 @@ describe("the shell", () => {
   test("opening another organisation puts the focus on the view's name", async () => {
     signIn({ role: "super_admin", tenant_id: null, email: "root@example.test" });
     localStorage.setItem("phish_org", "t1");
-    fakeServer({ ...READS, "GET /api/v1/organisations": { body: [{ id: "t1", name: "Contoso" }, { id: "t2", name: "Fabrikam" }] },
+    fakeServer({ ...READS, "GET /api/v1/organisations": { body: [ORG("t1", "Contoso"), ORG("t2", "Fabrikam")] },
                  ...Object.fromEntries(["summary", "departments", "campaigns", "trend"].map(
                    (p) => [`GET /api/v1/tenants/t2/dashboard/${p}`, NOT_HERE])) });
     render(<App />);
@@ -113,7 +115,7 @@ describe("the shell", () => {
   test("the super administrator's organisation is named under the title - never in the page's title", async () => {
     signIn({ role: "super_admin", tenant_id: null, email: "root@example.test" });
     localStorage.setItem("phish_org", "t1");
-    fakeServer({ ...READS, "GET /api/v1/organisations": { body: [{ id: "t1", name: "Contoso" }] } });
+    fakeServer({ ...READS, "GET /api/v1/organisations": { body: [ORG("t1", "Contoso")] } });
     render(<App />);
     expect(await screen.findByText(/^Contoso - /)).toBeInTheDocument();
     expect(document.title).toBe("Overview - Phishing Risk Console");
