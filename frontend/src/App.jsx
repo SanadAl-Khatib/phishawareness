@@ -224,6 +224,7 @@ function Console({ initialLink }) {
   // folded, the rail shows icons only: a mouse user hears each button's words as a tooltip, its own name (FB1, the
   // browser look's question a); open - or a phone's drawer, which shows the words - no tooltip repeats them
   const tips = folded && !phone;
+  const foldWords = folded ? "Expand sidebar" : "Collapse sidebar";
   function toggleNav() {
     setNavChosen(!folded);
     try { localStorage.setItem(NAV_KEY, folded ? "0" : "1"); } catch { /* storage unavailable: this page only */ }
@@ -615,9 +616,9 @@ function Console({ initialLink }) {
               <div className="subtitle">Risk scoring &amp; analytics</div>
             </div>
           </div>
-          {/* one name whatever its state; aria-pressed says whether the rail is folded - nothing is hidden (N708) */}
-          <button type="button" className="rail-toggle" aria-label="Collapse sidebar" title="Collapse sidebar"
-                  aria-pressed={folded} onClick={toggleNav}>
+          {/* its name says what it will do - the same words as its tooltip, no pressed state (the manager's N719, which
+              replaces N708's constant name: on a folded rail "Collapse sidebar" misled) */}
+          <button type="button" className="rail-toggle" aria-label={foldWords} title={foldWords} onClick={toggleNav}>
             <Icon name="chevron" />
           </button>
           <nav className="tabs" aria-label="Sections">

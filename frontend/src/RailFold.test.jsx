@@ -1,5 +1,6 @@
-// Phase 8, S8 (N708): the console's sidebar folds to a 76 px rail. One button with a constant name, "Collapse
-// sidebar", and aria-pressed (nothing is hidden: aria-expanded would be wrong), outside the navigation. The choice is
+// Phase 8, S8: the console's sidebar folds to a 76 px rail. One button, outside the navigation, whose name says what
+// it will do - "Collapse sidebar" while the sidebar is open, "Expand sidebar" while it is folded - the same words as
+// its tooltip, and no aria-pressed (the manager's N719, which replaces N708's constant name). The choice is
 // kept as `phish_nav_collapsed` = "1" (folded) | "0"; another stored value counts as none and is removed. With no
 // choice, 1080 px or narrower starts folded and follows the width; a choice wins over the width. Folded, the labels
 // are clipped for the eye but never removed: every control keeps its name.
@@ -33,29 +34,33 @@ async function console_() {
   await screen.findByRole("banner");
   return userEvent.setup();
 }
-const fold = () => screen.getByRole("button", { name: "Collapse sidebar" });
+const fold = () => screen.getByRole("button", { name: /^(Collapse|Expand) sidebar$/ });
 const folded = () => document.querySelector(".shell").classList.contains("nav-folded");
 
 describe("the fold button", () => {
-  test("one constant name, aria-pressed for its state, outside the navigation; a wide window starts open", async () => {
+  test("open: its name and tooltip say \"Collapse sidebar\", no pressed state, outside the navigation", async () => {
     width(false);
     await console_();
-    expect(fold()).toHaveAttribute("aria-pressed", "false");
+    expect(fold()).toHaveAccessibleName("Collapse sidebar");
+    expect(fold()).toHaveAttribute("title", "Collapse sidebar");
+    expect(fold()).not.toHaveAttribute("aria-pressed");
     expect(fold()).toHaveAttribute("type", "button");
     expect(fold()).not.toHaveAttribute("aria-expanded");
     expect(sections()).not.toContainElement(fold());
     expect(folded()).toBe(false);
   });
 
-  test("pressing it folds and keeps the choice; pressing again opens - the name never changes", async () => {
+  test("pressing it folds and keeps the choice - its name then says \"Expand sidebar\"; pressing again opens", async () => {
     width(false);
     const user = await console_();
     await user.click(fold());
-    expect(fold()).toHaveAttribute("aria-pressed", "true");
+    expect(fold()).toHaveAccessibleName("Expand sidebar");
+    expect(fold()).toHaveAttribute("title", "Expand sidebar");
+    expect(fold()).toHaveFocus();
     expect(folded()).toBe(true);
     expect(localStorage.getItem(KEY)).toBe("1");
     await user.keyboard("{Enter}");
-    expect(fold()).toHaveAttribute("aria-pressed", "false");
+    expect(fold()).toHaveAccessibleName("Collapse sidebar");
     expect(folded()).toBe(false);
     expect(localStorage.getItem(KEY)).toBe("0");
   });

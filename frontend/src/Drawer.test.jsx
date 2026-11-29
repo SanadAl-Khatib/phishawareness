@@ -78,7 +78,7 @@ describe("the drawer", () => {
     phone();
     const user = await console_();
     await user.click(menu());
-    screen.getByRole("button", { name: "Collapse sidebar" }).style.display = "none";
+    screen.getByRole("button", { name: /^(Collapse|Expand) sidebar$/ }).style.display = "none";
     // the round's first stop is the drawer's own "Close menu" now (FR1, RA3) - it was the first section
     const first = within(drawer()).getByRole("button", { name: "Close menu" });
     const last = within(accountBlock()).getByRole("button", { name: "Sign out" });
@@ -93,7 +93,7 @@ describe("the drawer", () => {
     phone();
     const user = await console_();
     await user.click(menu());
-    screen.getByRole("button", { name: "Collapse sidebar" }).style.display = "none";
+    screen.getByRole("button", { name: /^(Collapse|Expand) sidebar$/ }).style.display = "none";
     accountBlock().style.display = "none";                       // its three controls with it
     // the round's first stop is the drawer's own "Close menu" now (FR1, RA3) - it was the first section
     const first = within(drawer()).getByRole("button", { name: "Close menu" });
