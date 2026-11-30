@@ -23,6 +23,7 @@ import People from "./components/People.jsx";
 import ReviewList from "./components/ReviewList.jsx";
 import SecurityPanel from "./components/SecurityPanel.jsx";
 import StillThere from "./components/StillThere.jsx";
+import CommandPalette from "./components/CommandPalette.jsx";
 import Toasts from "./components/Toasts.jsx";
 import Announce from "./components/Announce.jsx";
 import Trends from "./components/Trends.jsx";
@@ -73,6 +74,8 @@ function writeAddress(hash, push) {
 // ... and the Overview's line for a department viewer, whose Overview is their department's - not "across the
 // organisation" (RA9)
 const DEPARTMENT_OVERVIEW = "Risk across the department at a glance";
+// the key hint beside Search (F8): a Mac's Command key, else Ctrl
+const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || "");
 
 // The skip link: the focus goes to the page's content; the address is left as it is (N709) - a route there
 // would be read as one by the hash router to come.
@@ -144,6 +147,7 @@ function Console({ initialLink }) {
   // opens only afterwards, and the panel says why (review FX2). Signing out
   // stays possible.
   const [held, setHeld] = useState(false);
+  const [palette, setPalette] = useState(false);       // the command palette is open (F8)
   const [heldAsks, setHeldAsks] = useState(0);
   // The server holds this sign-in's requests until the owner's code for the
   // network they come from (Phase 7a, N19 - api.js paused()): {id, sentence}
@@ -502,6 +506,28 @@ function Console({ initialLink }) {
     window.addEventListener("hashchange", onAddress);
     return () => window.removeEventListener("hashchange", onAddress);
   }, []);
+  // The command palette (F8): Ctrl+K - Cmd+K on a Mac - opens it anywhere in the console, and closes it; never over
+  // another dialog, "Still there?" or the code question. "Still there?", another organisation or account, a sign-out
+  // close it.
+  useEffect(() => {
+    if (!consoleShown) return undefined;
+    function onKey(e) {
+      if (e.key?.toLowerCase() !== "k" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (palette) {
+        e.preventDefault();
+        setPalette(false);
+        return;
+      }
+      if (watch.warning || confirming !== null || document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      setNavOpen(false);
+      setPalette(true);
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [consoleShown, palette, watch.warning, confirming, setNavOpen]);
+  useEffect(() => { if (watch.warning) setPalette(false); }, [watch.warning]);
+  useEffect(() => { setPalette(false); }, [tid, session?.email]);
 
   async function stayHere() {
     stayedHere.current = true;
@@ -717,6 +743,15 @@ function Console({ initialLink }) {
             <div className="page-sub">{context ? `${context} - ${pageLine}` : pageLine}</div>
           </div>
           <div className="actions">
+          {/* the command palette's door (F8): its keys named for a screen reader, shown as a hint beside it */}
+          <button type="button" className="ghost-btn search-btn" aria-keyshortcuts="Control+K Meta+K"
+                  onClick={() => {
+                    setNavOpen(false);
+                    setPalette(true);
+                  }}>
+            <Icon name="search" /><span>Search</span>
+            <kbd className="key-hint" aria-hidden="true">{MAC ? "\u2318K" : "Ctrl K"}</kbd>
+          </button>
           {isSuper && (
             <div className="org-pick">
               {/* choosing does not switch - arrowing through the list would open each one
@@ -834,6 +869,20 @@ function Console({ initialLink }) {
             name={selected.name}
             onClose={() => setSelected(null)}
           />
+        )}
+        {palette && (
+          <CommandPalette
+            views={[...listed, "account"].map((id) => ({ id, name: PAGES[id].name, act: () => go(id) }))}
+            organisations={isSuper ? (orgs || []).map((o) => ({ id: o.id, name: o.name,
+                                                               act: () => unlessHeld(() => pick(o.id)) })) : null}
+            tenantId={tid} canManage={canManage && Boolean(tid)}
+            onPerson={(person) => unlessHeld(() => {
+              showView("people", { push: shown !== "people" });
+              setSelected(person);
+            })}
+            onCampaign={() => unlessHeld(() => showView("manage", { focus: () => pageTitle.current,
+                                                                     push: shown !== "manage" }))}
+            onClose={() => setPalette(false)} />
         )}
         {confirming !== null && (
           // keyed by the question: the next one gets a fresh dialog, never this one's code or busy state (FX16)

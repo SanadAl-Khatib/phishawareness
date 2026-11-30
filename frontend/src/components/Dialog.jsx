@@ -18,6 +18,7 @@ import { holdInert } from "../modality.js";
 // * `side` (Phase 8, P1 - a person's drawer, N756): the same dialog as a panel
 //   at the side, in the drawer's own frame; its caller draws its heading and
 //   names it by `labelledBy`; a click beside it, on its scrim, closes it too.
+// * `hideTitle` (Phase 8, F8 - the command palette): its title is for a screen reader only; `className` for its box.
 const STOPS = ["input", "select", "textarea", "button"].map((tag) => `${tag}:not([disabled])`)
   .concat("a[href]", '[tabindex]:not([tabindex="-1"])').join(", ");
 
@@ -40,7 +41,8 @@ function stopOf(el, all) {
 // page comes back only when nothing modal holds it any more.
 const shown = [];
 
-export default function Dialog({ title, labelledBy, describedBy, onCancel, side = false, children }) {
+export default function Dialog({ title, labelledBy, describedBy, onCancel, side = false, hideTitle = false,
+                                 className = "", children }) {
   // where the focus was - read while this first renders, before the commit
   // moves it (StillThere, review FX6) - and the shell around it
   const [before] = useState(() => document.activeElement);
@@ -120,10 +122,10 @@ export default function Dialog({ title, labelledBy, describedBy, onCancel, side 
   return createPortal(
     <div className="modal-scrim" ref={scrim}>
       {/* tabIndex: a click on the dialog's text keeps the focus in it */}
-      <div className="modal panel" role="dialog" aria-modal="true" ref={box} tabIndex={-1}
+      <div className={`modal panel ${className}`.trim()} role="dialog" aria-modal="true" ref={box} tabIndex={-1}
            aria-labelledby={titleId} aria-describedby={describedBy}>
         <div className="panel-body">
-          <h2 id={titleId}>{title}</h2>
+          <h2 id={titleId} className={hideTitle ? "sr-only" : undefined}>{title}</h2>
           {children}
         </div>
       </div>

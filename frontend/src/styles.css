@@ -912,6 +912,20 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 @media (max-width: 760px) {
   .toasts { left: 16px; width: auto; max-width: none; }
 }
+/* the command palette (F8): wider than a dialog, never wider than the screen; its options and notes */
+.modal.palette { width: min(560px, 100%); }
+.palette-field { width: 100%; }
+.palette-list { position: relative; margin-top: 10px; max-height: min(60vh, 420px); overflow-y: auto; }   /* FB1 */
+.palette-group { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-faint);
+  padding: 8px 8px 4px; }
+.palette-option { padding: 7px 8px; border-radius: var(--radius-sm); cursor: pointer; overflow-wrap: anywhere; }
+.palette-option.active { background: var(--ink-700); box-shadow: inset 3px 0 0 var(--brand); }
+.palette-note { margin: 8px 8px 0; font-size: 12.5px; color: var(--text-dim); }
+.key-hint { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 4px;
+  padding: 1px 5px; color: var(--text-faint); }
+@media (max-width: 460px) {
+  .key-hint { display: none; }
+}
 /* a view being read (F6): quiet bars in the palette's own tint where its rows, tiles or chart will be */
 .skeleton { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
 .skeleton-bar { height: 12px; border-radius: 6px; background: var(--ink-700); }
