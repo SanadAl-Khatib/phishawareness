@@ -209,7 +209,7 @@ const Adm = (() => {
   // Busy while it runs by the click's own aria-disabled (start.js) - never `disabled`, which takes the focus from the
   // button pressed (RP3).
   async function sync(){
-    const here=onPage();
+    const here=onPage(), still=mine();
     App.toast('Syncing with PhishAwareness...');
     let r; try{ r=await api('/api/portal/admin/sync',{method:'POST'}); }
     // refused: said in the alert line, and the "Syncing..." toast goes with it (item 5); its page left: named
@@ -223,6 +223,10 @@ const Adm = (() => {
     // the overview again - where it was pressed only (FX132) - outside the sync's own try (L1): a failure of that
     // read leads with what the sync did (N1011); the focus on its h1, the button gone (RP3)
     const drawn=here() ? await overview(words) : null;
+    // the sign-in ended, or another account signed in here, while the overview was read again: that screen says
+    // why in its own alert - what the sync did comes as a toast, which leaves it in place; words that would stay
+    // in the status line stay 8 s (C-3, N1215)
+    if(!still()){ App.toast(words, also ? 8000 : 2600); return; }
     // something left to do (who is not on the staff list, who PhishAwareness could not be asked about): it stays in
     // the status line, the "Syncing..." toast gone - it was an 8 s toast (RP4's rule, item 5); all done: a toast
     if(drawn!==false || !here()){ if(also){ App.toast(''); App.say(words); } else App.toast(words); }
@@ -405,13 +409,13 @@ const Adm = (() => {
     // its page left meanwhile (the dialog closed anyway, another page chosen):
     // nothing of it is read, drawn, said or focused there (FX132)
     if(!here()) return;
-    // the page read again (6c review C5): signed out meanwhile - that screen
-    // says so, nothing is said over it; not read - the page says what is now
-    // true itself, and the reset button goes (no second reset of the same)
+    // the page read again (6c review C5): signed out meanwhile, or another account - that screen says why in its
+    // own alert, and the reset's words come as a toast of 8 s, which leaves it in place (C-3, N1215); not read -
+    // the page says what is now true itself, and the reset button goes (no second reset of the same)
     const words='Two-step sign-in was reset for '+who.email+' - their sign-ins have ended, and they set it up again at '
       +'their next sign-in.';
-    const read=await employeeDetail(who.id, true, words);
-    if(read===null) return;
+    const still=mine(), read=await employeeDetail(who.id, true, words);
+    if(read===null){ if(!still()) App.toast(words, 8000); return; }
     if(!read){
       who.two_step=false;
       const now=$id('emp-two-step'); if(now) now.textContent='Not set up';
@@ -670,16 +674,18 @@ const Adm = (() => {
     p.focus();
   }
   // After a change: the lists again (the entry's buttons with them - the focus goes to the list's
-  // heading) and what happened said - not when signed out meanwhile (FX37), nor over the lists'
-  // failure card, which has said why (RF2) - and leads with what happened: an allowance, or its
-  // removal, went through all the same (7b review R4, N465). `here`: the page the change was pressed
+  // heading) and what happened said - not over the lists' failure card, which has said why (RF2) -
+  // and leads with what happened: an allowance, or its removal, went through all the same (7b review
+  // R4, N465); signed out meanwhile, or another account: said as a toast of 8 s, which leaves that
+  // screen's own alert in place (C-3, N1215 - it was not said at all). `here`: the page the change was pressed
   // on - left meanwhile (its dialog closed anyway), or while the lists are read again: nothing is
   // read, drawn, said or focused (FX132 - activity() drops a read for a page left).
   async function listAgain(said, alert, here){
     if(!here()) return;
     const was=pageRun;
     const shown=await activity(said);
-    if(was!==pageRun || !shown) return;
+    if(was!==pageRun){ App.toast(said, 8000); return; }
+    if(!shown) return;
     const h=$id('rv-h'); if(h) h.focus();
     App.say(said, alert ? 'alert' : 'status');
   }
@@ -1272,13 +1278,16 @@ const Adm = (() => {
     await done(here, 'Ticketing saved.', ticketing);
   }
   async function testTicket(){
-    const here=onPage();
+    const here=onPage(), still=mine();
     let r; try{ r=await api('/api/portal/admin/ticket-config/test',{method:'POST'}); }
     catch(e){ App.failNamed(e, here, TICKET_NOT_SENT); return; }
     const words=r.ok ? 'Test ticket sent.' : 'Test ticket failed: '+(r.reason||r.response||r.status_code||'error');
     // it stays - not a passing toast (RP4); said once its page is drawn again where it was pressed (FX132), outside
     // the test's own try (L1) - or as the lead of that read's failure (N1011)
     const drawn=here() ? await ticketing(words) : null;
+    // the sign-in ended, or another account signed in here, while the settings were read again: a toast of 8 s -
+    // never the line, which would cancel that screen's own alert (C-3, N1215)
+    if(!still()){ App.toast(words, 8000); return; }
     if(drawn!==false || !here()) App.say(words, r.ok ? 'status' : 'alert');
     if(here() && App.focusLost()) App.regain();      // the button went (RP3)
   }

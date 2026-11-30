@@ -1088,7 +1088,9 @@ const Emp = (() => {
       // failure card leads with the sentence and its one alert says both (FX130)
       if(e.status===404){
         const shown=await loadSecurity(said);
-        if(run!==secRun) return;        // signed out during the reload (RF3)
+        // signed out during the reload (RF3), or another account: a toast of 8 s - the alert line is that
+        // screen's (C-3, N1215)
+        if(run!==secRun){ App.toast(said, 8000); return; }
         const t=$id('sec-title'); if(t) t.focus();
         if(!shown) return;
       }
@@ -1102,7 +1104,9 @@ const Emp = (() => {
     // shown (F1 point 2b)
     if(!here()){ App.say(done); return; }
     const shown=await loadSecurity(done);
-    if(run!==secRun) return;            // signed out during the reload (RF3)
+    // signed out during the reload (RF3), or another account: that screen says why in its own alert - what was
+    // done comes as a toast of 8 s, which leaves it in place (C-3, N1215)
+    if(run!==secRun){ App.toast(done, 8000); return; }
     const t=$id('sec-title'); if(t) t.focus();
     // lists that cannot be read again: their failure card leads with what was
     // done and its one alert says both (FX130) - nothing is said over it, the
@@ -1453,7 +1457,7 @@ const Emp = (() => {
   // a refusal that comes once the Policies page was left names the change (F1 point 10b, N648)
   const NOT_ACKNOWLEDGED='Not acknowledged: ', ACKNOWLEDGED='Policy acknowledged.';
   async function ackPolicy(pid){
-    const here=onPage();
+    const here=onPage(), still=mine();
     // its page left meanwhile: said (true wherever), nothing read or drawn there - the next page chosen reads the
     // dashboard again (F1 point 2b)
     try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); }
@@ -1462,6 +1466,9 @@ const Emp = (() => {
     // the Policies page read and drawn again outside the change's own try (L1): its failure leads with what was
     // done (N1011); drawn - or the page left meanwhile - the toast says it
     const drawn=await dashboard('policies', ACKNOWLEDGED);
+    // the sign-in ended, or another account signed in here, while the page was read again: that screen says why
+    // in its own alert - the toast says what was done, and leaves it in place (C-3)
+    if(!still()){ App.toast(ACKNOWLEDGED); return; }
     if(drawn || !here()) App.toast(ACKNOWLEDGED);
     if(drawn && here() && App.focusLost()) App.regain();      // the button went (RP3)
   }
