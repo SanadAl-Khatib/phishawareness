@@ -5,15 +5,15 @@
 // the page - the browser scrolled the page towards its top to bring the button out of the band, and the person lost
 // their place (the console measured 260 -> 0..2; with the padding at 0 nothing moved). So no rule sets a scroll
 // padding: the page's own controls - only those in the main part, never the bar's, the drawer's or a dialog's - keep
-// the bar's height above them as a scroll margin, on a phone only, where the bar is. And the bar at its tallest is
-// 103 px, not 78: measured in Chrome, signed in, at 320-360 px - the Menu row, the portal's name on a row of its own,
-// the sign-in's line (Phase 8's third browser look). jsdom has no layout: the rules are read from the style sheet; the
-// browser check confirms what they do.
+// the bar's height above them as a scroll margin, on a phone only, where the bar is. The bar at its tallest was 103 px,
+// measured in Chrome, signed in, at 320-360 px - the Menu row, the portal's name on a row of its own, the sign-in's
+// line (Phase 8's third browser look); since N1140 (the user's two rows) the name is on Menu's row, cut where it does
+// not fit, and the bar is two rows (phone-bar-two-rows.test.js). jsdom has no layout: the rules are read from the
+// style sheet; the browser check confirms what they do.
 import { CSS } from "./harness.js";
 
-// the bar's height at its tallest, measured: 6 + 44 (the Menu row) + 4 + 22 (the name's row) + 4 + 17 (the sign-in's
-// line) + 6 + 1 (its edge) px
-const BAR_TALLEST = 103;
+// the bar's height at its tallest, two rows: 6 + 44 (Menu's row) + 4 + 17 (the sign-in's line) + 6 + 1 (its edge) px
+const BAR_TALLEST = 78;
 const plain = CSS.replace(/\/\*[\s\S]*?\*\//g, "");
 function block(head) {
   const at = plain.indexOf(head);

@@ -81,10 +81,11 @@ describe("on a phone the bar stays at the top (RP12)", () => {
 
   test("a control scrolled into view is never left under the bar (WCAG 2.4.11)", () => {
     const phone = block("@media(max-width:760px){");
-    // the bar at its tallest, measured in Chrome (N1124): 103 px - signed in at 320-360 px the portal's name has a
-    // row of its own; the main part's controls keep that free above them (a margin of theirs, never the page's padding)
+    // the bar at its tallest, two rows since N1140: 78 px - the portal's name on Menu's row, the sign-in's line under
+    // it (phone-bar-two-rows.test.js); the main part's controls keep that free above them (a margin of theirs, never
+    // the page's padding)
     const free = Number(decls(phone, "main button").match(/scroll-margin-top:\s*(\d+)px/)[1]);
-    expect(free).toBeGreaterThanOrEqual(103);
+    expect(free).toBeGreaterThanOrEqual(78);
   });
 });
 
