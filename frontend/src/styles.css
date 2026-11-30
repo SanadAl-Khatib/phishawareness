@@ -1030,6 +1030,11 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 .skeleton-block { height: 220px; border-radius: var(--radius-lg); background: var(--ink-700); }
 .skeleton-overview { padding: 0; }
 .skeleton-chart { padding: 0; }
+/* a contrast theme drops every background: the shapes - drawn by one only - went, and with them every sign that
+   something is read (the words are a screen reader's); a system colour, after their own rules (A-8, A-4's way) */
+@media (forced-colors: active) {
+  .skeleton-bar, .skeleton-tile, .skeleton-block { background: GrayText; }
+}
 /* People's chosen rows (F4): the bar over the table, the boxes' column narrow */
 .bulk-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 18px;
   border-bottom: 1px solid var(--line-soft); background: var(--ink-750); font-size: 13px; }
