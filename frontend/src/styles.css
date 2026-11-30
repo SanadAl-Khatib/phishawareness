@@ -989,7 +989,8 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 .alerts-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; padding: 14px;
   width: min(360px, calc(100vw - 32px)); }
 .alerts-pop h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
-.alerts-state:empty { display: none; }
+/* the state line is a status region: drawn while empty (no room taken), so its words come into a region already in the
+   page and are said (A-5 - hidden while empty, it appeared WITH them: BD50-1's case) */
 .alerts-state { display: block; font-size: 13px; color: var(--text-dim); }
 .alerts-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .alerts-list .link-btn { text-align: left; overflow-wrap: anywhere; }
