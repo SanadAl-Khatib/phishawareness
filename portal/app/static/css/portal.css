@@ -44,8 +44,9 @@
   src:url("/fonts/space-grotesk-latin-ext-600-normal.woff2") format("woff2");
   unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
 /* The two palettes (Phase 8, item 2): every colour of the page is one of these tokens. Dark is :root's; the
-   light block overrides it token by token when <html> carries data-theme="light". --critical is never a text
-   colour (too faint as text): its readable form is --critical-text. A tint is a token too, computed as
+   light block overrides it token by token when <html> carries data-theme="light". The critical band's text is
+   --critical-text (readable as text in each palette; its wash and its line are tokens of their own - RC7 took
+   the unused --critical away). A tint is a token too, computed as
    color-mix(in srgb) would - a hue over the page, a wash at 10 %, a line at 40 % (N710) - so the contrast test
    reads it directly. --field-edge: a field's border, 3:1 against its fill (WCAG 1.4.11; both apps share it). */
 :root{
@@ -56,7 +57,7 @@
   --line:#22323f; --line-soft:#16232e; --field-edge:#4c6771;
   --text:#e6eef2; --muted:#9db0ba; --faint:#8ea4b0;
   --accent:#5fd3c4; --accent-hover:#6fd6ca; --on-accent:#04222e; --bad:#ff9aa8;
-  --low:#5fd3a0; --moderate:#e3b341; --high:#f08a4b; --critical:#e5484d; --critical-text:#ff9aa8;
+  --low:#5fd3a0; --moderate:#e3b341; --high:#f08a4b; --critical-text:#ff9aa8;
   --accent-wash:#112124; --accent-line:#2b5c59; --low-wash:#112120; --low-line:#2b5c4b;
   --moderate-wash:#1e1e17; --moderate-line:#604f25; --high-wash:#1f1a18; --high-line:#653f29;
   --critical-wash:#1e1318; --critical-line:#60252a;
@@ -70,7 +71,7 @@
   --line:#d6dde0; --line-soft:#e5eaec; --field-edge:#889598;
   --text:#1a262d; --muted:#42545c; --faint:#4c5f67;
   --accent:#0a5f67; --accent-hover:#0c5860; --on-accent:#fcfdfd; --bad:#96122b;
-  --low:#0a6b4a; --moderate:#7a5300; --high:#98440a; --critical:#a82a34; --critical-text:#96122b;
+  --low:#0a6b4a; --moderate:#7a5300; --high:#98440a; --critical-text:#96122b;
   --accent-wash:#dae4e6; --accent-line:#95b8bc; --low-wash:#dae5e3; --low-line:#95bdb0;
   --moderate-wash:#e5e3dc; --moderate-line:#c1b392; --high-wash:#e8e2dd; --high-line:#cdad96;
   --critical-wash:#eadfe1; --critical-line:#d4a3a7;
@@ -85,7 +86,7 @@ body{margin:0;background:var(--bg);color:var(--text);
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 h1,h2,h3{margin:.2em 0 .5em;font-family:var(--display);font-weight:600;letter-spacing:-.01em}
-code,pre,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+code,pre{font-family:var(--mono);font-variant-numeric:tabular-nums}
 h1{font-size:1.5rem}h2{font-size:1.2rem}h3{font-size:1.02rem}
 .hidden{display:none !important}
 .muted{color:var(--muted)}

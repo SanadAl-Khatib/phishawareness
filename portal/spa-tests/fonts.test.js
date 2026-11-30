@@ -69,7 +69,7 @@ describe("the fonts (decision 7)", () => {
     const decl = (selector, prop) => RULES.find((r) => r.selectors.join(",") === selector)?.decls[prop];
     expect(decl("body", "font-family")).toBe("var(--sans)");
     expect(decl("h1,h2,h3", "font-family")).toBe("var(--display)");
-    expect(decl("code,pre,.mono", "font-family")).toBe("var(--mono)");
+    expect(decl("code,pre", "font-family")).toBe("var(--mono)");
     expect(decl("code.key,.codes code", "font-family")).toBe("var(--mono)");
   });
 
