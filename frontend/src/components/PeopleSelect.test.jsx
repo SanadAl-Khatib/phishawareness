@@ -78,12 +78,13 @@ describe("choosing People's rows (F4)", () => {
     expect(screen.queryByRole("checkbox", { name: "Select Bo Chen" })).toBeNull();   // not shown, not chosen
     expect(within(bar()).getByText("2 selected")).toBeInTheDocument();
     await user.click(all());
-    expect(bar()).toBeNull();
+    expect(within(bar()).getByText("None selected")).toBeInTheDocument();   // A-10: the bar keeps its place
   });
 
-  test("the bar from one chosen: how many, Export selected, Clear selection - none at zero", async () => {
+  test("the bar from one chosen: how many, Export selected, Clear selection - \"None selected\" at zero (A-10)",
+    async () => {
     const user = await people();
-    expect(bar()).toBeNull();
+    expect(within(bar()).getByText("None selected")).toBeInTheDocument();   // A-10: the bar keeps its place
     await user.click(box("Ana Lima"));
     expect(within(bar()).getByText("1 selected")).toBeInTheDocument();
     expect(within(bar()).getByRole("button", { name: "Export selected" })).toBeInTheDocument();
@@ -111,7 +112,7 @@ describe("choosing People's rows (F4)", () => {
     await user.click(box("Ana Lima"));
     await user.click(box("Bo Chen"));
     await user.selectOptions(screen.getByRole("combobox", { name: "Band" }), "Moderate");
-    expect(bar()).toBeNull();
+    expect(within(bar()).getByText("None selected")).toBeInTheDocument();   // A-10: the bar keeps its place
     expect(toastsSaid()).toEqual(["Selection cleared."]);
     await user.click(within(document.querySelector(".toasts")).getByRole("button", { name: "Undo" }));
     expect(within(bar()).getByText("2 selected")).toBeInTheDocument();
@@ -134,11 +135,12 @@ describe("choosing People's rows (F4)", () => {
     expect(toastsSaid()).toEqual([]);
   });
 
-  test("Clear selection: the toast and its Undo; the focus to the column's box - the bar goes", async () => {
+  test("Clear selection: the toast and its Undo; the focus to the column's box - the bar says None selected (A-10)",
+    async () => {
     const user = await people();
     await user.click(box("Ana Lima"));
     await user.click(within(bar()).getByRole("button", { name: "Clear selection" }));
-    expect(bar()).toBeNull();
+    expect(within(bar()).getByText("None selected")).toBeInTheDocument();   // A-10: the bar keeps its place
     expect(all()).toHaveFocus();
     expect(toastsSaid()).toEqual(["Selection cleared."]);
     await user.click(within(document.querySelector(".toasts")).getByRole("button", { name: "Undo" }));
@@ -149,7 +151,7 @@ describe("choosing People's rows (F4)", () => {
     const user = await people("#/people?dept=IT");
     await user.click(box("Bo Chen"));
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(bar()).toBeNull();
+    expect(within(bar()).getByText("None selected")).toBeInTheDocument();   // A-10: the bar keeps its place
     expect(toastsSaid()).toEqual(["Filters cleared."]);
     await user.click(within(document.querySelector(".toasts")).getByRole("button", { name: "Undo" }));
     expect(window.location.hash).toBe("#/people?dept=IT");

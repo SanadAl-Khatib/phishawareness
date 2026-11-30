@@ -257,14 +257,15 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
           {filtered && <button type="button" className="link-btn" onClick={clearFilters}>Clear filters</button>}
         </div>
       </div>
-      {chosen.length > 0 && (
-        <div className="bulk-bar">
-          <span>{chosen.length} selected</span>
-          <button type="button" className="btn btn-sm" onClick={exportChosen}>Export selected</button>
-          <button type="button" className="btn-ghost btn-sm" onClick={() => clearSelection({ focus: true })}>
-            Clear selection</button>
-        </div>
-      )}
+      {/* the bar keeps its place - drawn while nobody is chosen too, its buttons not usable yet - so the first box
+          ticked and the last unticked never move the rows under the pointer (A-10, N1353) */}
+      <div className="bulk-bar">
+        <span>{chosen.length ? `${chosen.length} selected` : "None selected"}</span>
+        <button type="button" className="btn btn-sm" disabled={!chosen.length} onClick={exportChosen}>
+          Export selected</button>
+        <button type="button" className="btn-ghost btn-sm" disabled={!chosen.length}
+                onClick={() => clearSelection({ focus: true })}>Clear selection</button>
+      </div>
       <div className="panel-body scroll-x" style={{ padding: 0 }}>
         <table className="table">
           <thead>
