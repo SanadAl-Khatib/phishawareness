@@ -1371,6 +1371,9 @@ const Emp = (() => {
   // not pass (2b)
   const NOT_SUBMITTED='Not submitted: ', NOT_PASSED='Not passed: ';
   const EXAM_OPEN='Lesson complete - the knowledge check is open below.';
+  // a miss says why no answer is marked: the right answers and their explanations come with a pass only - the
+  // answers' review is earned by passing (audit H4; the user's N1141). Said on the lesson, under its questions
+  const ON_PASS='The right answers are shown once you pass.';
   // after a pass, right and wrong in words beside their colour - the sign unseen by a screen reader (RP1, 1.4.1)
   const RIGHT='<span class="verdict"><span aria-hidden="true">✓</span> Right answer</span>';
   const WRONG='<span class="verdict"><span aria-hidden="true">✗</span> Your answer - not right</span>';
@@ -1424,7 +1427,7 @@ const Emp = (() => {
     });
     // The result is said - a miss as an alert - and stays until the person moves on (RP1, WCAG 2.2.1): a pass and the
     // last attempt by a button, never by a timer; the check is not sent again, so the focus goes to that button.
-    const said=`${r.passed?'Passed':'Not passed'} - ${score} ${next}`;
+    const said=`${r.passed?'Passed':'Not passed'} - ${score} ${next}${r.passed?'':' '+ON_PASS}`;
     const move = r.passed ? ['Emp.back', '[]', 'Back to my training']
       : r.restudy_required ? ['Emp.openModule', `["${aid}"]`, 'Study the lesson again'] : null;
     const rd=document.getElementById('examresult');

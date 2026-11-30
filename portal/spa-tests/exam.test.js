@@ -128,7 +128,7 @@ test("a miss is said as an alert, and the form stays to try again - the focus on
   pick(0, 0); pick(1, 1); pick(2, 0);
   await submit();
   expect(region("oops")).toBe("Not passed - 0/3 (0%, need 50%). 2 attempts left before you'll need to study the "
-    + "lesson again.");
+    + "lesson again. The right answers are shown once you pass.");
   expect(text($("examresult"))).toContain("Not passed - 0/3 (0%, need 50%).");
   expect(document.activeElement).toBe(submitButton());
   expect($("exam-next")).toBeNull();
@@ -143,7 +143,7 @@ test("the last attempt is said as an alert; \"Study the lesson again\" opens it 
   await wait(10_000);                                                 // far past the 2.5 s it had
   expect(server.sent(LESSON)).toHaveLength(lessons);
   expect(region("oops")).toBe("Not passed - 0/3 (0%, need 50%). That was the last attempt for now - please study "
-    + "the lesson again before retrying.");
+    + "the lesson again before retrying. The right answers are shown once you pass.");
   const again = $("exam-next");
   expect([text(again), document.activeElement]).toEqual(["Study the lesson again", again]);
   expect(submitButton()).toBeUndefined();
