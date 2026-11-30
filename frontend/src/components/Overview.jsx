@@ -158,7 +158,8 @@ export default function Overview({ tenantId, refreshKey, canRecompute = false, f
       <div className="tiles">
         <div className="grid cols-4">
           <Stat label="Mean HRS" value={summary.mean_hrs} sub={`peak ${summary.max_hrs}`} />
-          <Stat label="Employees scored" value={total} sub={`${summary.campaigns} campaigns`} />
+          <Stat label="Employees scored" value={total}
+                sub={`${summary.campaigns} campaign${summary.campaigns === 1 ? "" : "s"}`} />
           <Stat label="Mean susceptibility" value={summary.mean_susceptibility} sub="how easily fooled" />
           {/* a count of people, each once - the viewer's own (the server's `summary`, N1126) - never of submissions
               (N1136) */}
@@ -230,8 +231,11 @@ export default function Overview({ tenantId, refreshKey, canRecompute = false, f
           <span className="eyebrow">most recent first</span>
         </div>
         <div className="panel-body" style={{ paddingTop: 4, paddingBottom: 4 }}>
+          {/* a department viewer is served only the campaigns that reached their people (N1139): none is not "no
+              campaigns" - the organisation may have run many */}
           {camps?.length ? camps.map((c) => <CampaignRow key={c.campaign_id} c={c} />)
-            : <div className="faint">No campaigns.</div>}
+            : <div className="faint">{summary.scope?.department ? "No campaign has reached your department yet."
+              : "No campaigns."}</div>}
         </div>
       </div>
     </div>

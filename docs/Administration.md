@@ -40,6 +40,10 @@ created. Credential-like columns are rejected.
 | Manage users | Yes | Yes | - | - |
 | Export CSV | Yes | Yes | Yes | Yes (own dept) |
 
+A department viewer's dashboards are their department's: its people, their scores, and only the campaigns that
+reached them - those in which one of its people was targeted. The Overview's count of campaigns is the same; when
+no campaign has reached the department yet, its campaigns panel says so.
+
 ### The console's addresses
 Each page of the console has an address of its own - `#/overview`, `#/people`, `#/trends`, `#/manage` and the rest -
 to bookmark, to share, or to open in a new tab (a section with Ctrl, Cmd or the middle button). It keeps what the page
