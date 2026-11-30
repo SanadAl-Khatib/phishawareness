@@ -70,6 +70,7 @@ let requestsSent = 0;
 let refusedPlace = 0;
 let passedPlace = 0;
 function nextAccount() {
+  shared = null;                // another account: no campaigns read of the last one's is shared (F9)
   generation += 1;
   const over = pause;
   pause = null;
@@ -939,6 +940,20 @@ const asShaped = (body, check) => {
 export const getSummary = async (tid) => asShaped(await req(`${d(tid)}/summary`), summaryShaped);
 export const getDepartments = async (tid) => asShaped(await req(`${d(tid)}/departments`), departmentsShaped);
 export const getCampaigns = async (tid) => asShaped(await req(`${d(tid)}/campaigns`), campaignsShaped);
+// The campaigns read, shared by the Overview and Campaign alerts (F9 - the user: "from the campaigns read the Overview
+// already makes. No extra request"): the Overview reads afresh (`fresh`) and leaves its answer here; the alerts take
+// that answer for the same organisation and round (a Recompute is a new round), and read only where none is. A
+// failed read is not kept; another account starts with none.
+let shared = null;
+export function sharedCampaigns(tid, round, { fresh = false } = {}) {
+  const key = `${tid}|${round}`;
+  if (fresh || shared?.key !== key) {
+    const answer = getCampaigns(tid);
+    shared = { key, answer };
+    answer.catch(() => { if (shared?.answer === answer) shared = null; });
+  }
+  return shared.answer;
+}
 // People and a person's drill-down too (Phase 8, P1 - K2's rule): the list, the person and the person's trend are
 // checked for what the page and the drawer draw from (routes_dashboard.py `employees`, `employee_detail`,
 // `employee_trend`: a person with no score yet has zeros and "Low"; a campaign gone has "" for its name and vector).

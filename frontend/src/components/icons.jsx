@@ -28,6 +28,7 @@ export const ICONS = {
   close: <path d="m6.5 6.5 11 11M17.5 6.5l-11 11" />,
   search: <><circle cx="10.5" cy="10.5" r="6" /><path d="m15 15 5 5" /></>,
   alert: <path d="M12 4 3 19.5h18ZM12 10v4.5M12 17.2v.1" />,
+  bell: <><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15Z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></>,
   check: <><circle cx="12" cy="12" r="8.5" /><path d="m8.3 12.3 2.5 2.5 4.9-5.2" /></>,
 };
 

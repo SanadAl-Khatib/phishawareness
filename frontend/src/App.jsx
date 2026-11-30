@@ -24,6 +24,7 @@ import ReviewList from "./components/ReviewList.jsx";
 import SecurityPanel from "./components/SecurityPanel.jsx";
 import StillThere from "./components/StillThere.jsx";
 import CommandPalette from "./components/CommandPalette.jsx";
+import AlertsBell from "./components/AlertsBell.jsx";
 import Toasts from "./components/Toasts.jsx";
 import Announce from "./components/Announce.jsx";
 import Trends from "./components/Trends.jsx";
@@ -148,6 +149,7 @@ function Console({ initialLink }) {
   // stays possible.
   const [held, setHeld] = useState(false);
   const [palette, setPalette] = useState(false);       // the command palette is open (F8)
+  const [campaignsFocus, setCampaignsFocus] = useState(0);   // the Overview's campaigns panel asked for (F9)
   const [heldAsks, setHeldAsks] = useState(0);
   // The server holds this sign-in's requests until the owner's code for the
   // network they come from (Phase 7a, N19 - api.js paused()): {id, sentence}
@@ -752,6 +754,16 @@ function Console({ initialLink }) {
             <Icon name="search" /><span>Search</span>
             <kbd className="key-hint" aria-hidden="true">{MAC ? "\u2318K" : "Ctrl K"}</kbd>
           </button>
+          {/* Campaign alerts (F9): with an organisation open; an entry opens Manage's Campaigns - a department
+              viewer's the Overview's campaigns panel (the user's answer of 29 Nov) */}
+          {tid && (
+            <AlertsBell key={`${tid}|${session.email}`} tenantId={tid} round={refreshKey}
+                        hold={palette || watch.warning || confirming !== null || selected !== null}
+                        onEntry={() => unlessHeld(() => (canManage
+                          ? showView("manage", { focus: () => pageTitle.current, push: shown !== "manage" })
+                          : (showView("overview", { push: shown !== "overview" }), setCampaignsFocus((n) => n + 1)))
+                        )} />
+          )}
           {isSuper && (
             <div className="org-pick">
               {/* choosing does not switch - arrowing through the list would open each one
@@ -845,7 +857,7 @@ function Console({ initialLink }) {
             <Organisations orgs={orgs} error={orgsErr} onReload={loadOrgs} current={tid} onOpen={pick}
                            sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
           )}
-          {shown === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey}
+          {shown === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} focusCampaigns={campaignsFocus}
                                             canRecompute={canRecompute} />}
           {shown === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey}
                                          settings={settings} onSettings={setSettings} />}

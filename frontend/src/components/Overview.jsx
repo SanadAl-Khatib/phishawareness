@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Skeleton from "./Skeleton.jsx";
-import { getSummary, getDepartments, getCampaigns, getOrgTrend } from "../api.js";
+import { getSummary, getDepartments, getOrgTrend, sharedCampaigns } from "../api.js";
 import { localDateTime } from "../time.js";
 import { BandChip, BAND_COLOR, TrendSparkline, people } from "./shared.jsx";
 import { Icon } from "./icons.jsx";
@@ -105,7 +105,16 @@ function CampaignRow({ c }) {
 }
 
 // `canRecompute`: the person may recompute (the note says what they can do about old scores)
-export default function Overview({ tenantId, refreshKey, canRecompute = false }) {
+// `focusCampaigns`: a number App moves on for each Campaign alerts entry of a department viewer (F9) - the campaigns
+// panel's heading takes the focus once it is drawn
+export default function Overview({ tenantId, refreshKey, canRecompute = false, focusCampaigns = 0 }) {
+  const campaignsTitle = useRef(null);
+  const asked = useRef(0);
+  useEffect(() => {
+    if (!focusCampaigns || asked.current === focusCampaigns || !campaignsTitle.current) return;
+    asked.current = focusCampaigns;
+    campaignsTitle.current.focus();
+  });
   const [summary, setSummary] = useState(null);
   const [depts, setDepts] = useState(null);
   const [camps, setCamps] = useState(null);
@@ -119,7 +128,8 @@ export default function Overview({ tenantId, refreshKey, canRecompute = false })
     setSummary(null);
     setTrend(null);
     setTrendErr("");
-    Promise.all([getSummary(tenantId), getDepartments(tenantId), getCampaigns(tenantId)])
+    // the campaigns read afresh - and left for Campaign alerts (F9)
+    Promise.all([getSummary(tenantId), getDepartments(tenantId), sharedCampaigns(tenantId, refreshKey, { fresh: true })])
       .then(([s, d, c]) => {
         if (!live) return;
         setSummary(s);
@@ -210,7 +220,8 @@ export default function Overview({ tenantId, refreshKey, canRecompute = false })
 
       <div className="panel fade-in">
         <div className="panel-head">
-          <h2>Campaigns</h2>
+          {/* a department viewer's Campaign alerts entry brings the focus here (F9) */}
+          <h2 ref={campaignsTitle} tabIndex={-1}>Campaigns</h2>
           <span className="eyebrow">most recent first</span>
         </div>
         <div className="panel-body" style={{ paddingTop: 4, paddingBottom: 4 }}>

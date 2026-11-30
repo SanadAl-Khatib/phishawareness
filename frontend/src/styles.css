@@ -912,6 +912,20 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 @media (max-width: 760px) {
   .toasts { left: 16px; width: auto; max-width: none; }
 }
+/* Campaign alerts (F9): its badge, and its region under the button - across a phone's width */
+.alerts { position: relative; }
+.alerts-badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--brand);
+  color: var(--ink-900); font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
+.alerts-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; padding: 14px;
+  width: min(360px, calc(100vw - 32px)); }
+.alerts-pop h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.alerts-state:empty { display: none; }
+.alerts-state { display: block; font-size: 13px; color: var(--text-dim); }
+.alerts-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.alerts-list .link-btn { text-align: left; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .alerts-pop { position: fixed; left: 16px; right: 16px; top: 72px; width: auto; }
+}
 /* the command palette (F8): wider than a dialog, never wider than the screen; its options and notes */
 .modal.palette { width: min(560px, 100%); }
 .palette-field { width: 100%; }
