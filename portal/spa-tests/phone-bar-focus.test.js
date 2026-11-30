@@ -8,8 +8,10 @@
 // the bar's height above them as a scroll margin, on a phone only, where the bar is. The bar at its tallest was 103 px,
 // measured in Chrome, signed in, at 320-360 px - the Menu row, the portal's name on a row of its own, the sign-in's
 // line (Phase 8's third browser look); since N1140 (the user's two rows) the name is on Menu's row, cut where it does
-// not fit, and the bar is two rows (phone-bar-two-rows.test.js). jsdom has no layout: the rules are read from the
-// style sheet; the browser check confirms what they do.
+// not fit, and the bar is two rows (phone-bar-two-rows.test.js). Since the code review's A-9 (N1132) the bar sticks
+// only in a window at least 480 px tall, and the margin is kept only there: lower, the bar scrolls away with the page
+// and covers nothing. jsdom has no layout: the rules are read from the style sheet; the browser check confirms what
+// they do.
 import { CSS } from "./harness.js";
 
 // the bar's height at its tallest, two rows: 6 + 44 (Menu's row) + 4 + 17 (the sign-in's line) + 6 + 1 (its edge) px
@@ -30,6 +32,7 @@ const outside = () => plain.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/
 // every rule of the sheet, those inside @media blocks too (a block's own head is not a rule)
 const everyRule = () => rules(plain.replace(/@media[^{]*\{/g, "").replace(/@font-face\{[^}]*\}/g, ""));
 const PHONE = "@media(max-width:760px){";
+const TALL = "@media(max-width:760px) and (min-height:480px){";        // where the bar sticks (A-9, N1132)
 // the kinds of control the page's main part draws that the keyboard reaches
 const FOCUSABLE = ["a[href]", "button", "input", "select", "textarea", "iframe", "[tabindex]"];
 
@@ -40,7 +43,7 @@ describe("on a phone, the focus on the bar never moves the page (N1124)", () => 
   });
 
   test("each control of the main part keeps the bar's height above it - at least the bar at its tallest", () => {
-    const phone = rules(block(PHONE)).filter(([, d]) => /(^|;)\s*scroll-margin-top\s*:/.test(d));
+    const phone = rules(block(TALL)).filter(([, d]) => /(^|;)\s*scroll-margin-top\s*:/.test(d));
     expect(phone.length).toBeGreaterThan(0);
     const named = phone.flatMap(([sel]) => sel);
     for (const kind of FOCUSABLE) expect(named, kind).toContain(`main ${kind}`);
@@ -61,5 +64,9 @@ describe("on a phone, the focus on the bar never moves the page (N1124)", () => 
     for (const head of ["@media(min-width:761px){", "@media(max-width:640px){"]) {
       expect(block(head)).not.toMatch(/scroll-margin/);
     }
+  });
+
+  test("and only while the bar sticks: a window too short for it keeps no band (A-9, N1132)", () => {
+    expect(block(PHONE)).not.toMatch(/scroll-margin/);
   });
 });
