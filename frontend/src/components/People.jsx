@@ -199,7 +199,8 @@ export default function People({ tenantId, onSelect, refreshKey, settings: given
     else change({ sort: key, dir: firstDir(key) });
   };
 
-  if (err) return <div className="center-msg">Couldn't load people: {err}</div>;
+  // said: the skeleton's "Loading people..." went with its region (A-7)
+  if (err) return <div className="center-msg" role="alert">Couldn't load people: {err}</div>;
   // drawn as its table while read - and said (F6)
   if (!rows) return <Skeleton words="Loading people..." rows={7} className="panel" />;
 

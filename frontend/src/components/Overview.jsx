@@ -145,7 +145,8 @@ export default function Overview({ tenantId, refreshKey, canRecompute = false, f
     return () => { live = false; };
   }, [tenantId, refreshKey]);
 
-  if (err) return <div className="center-msg">Couldn't load overview: {err}</div>;
+  // said: the skeleton's "Loading overview..." went with its region (A-7)
+  if (err) return <div className="center-msg" role="alert">Couldn't load overview: {err}</div>;
   // drawn as its tiles and panels while read - and said, in a status region his had not (F6, B14)
   if (!summary) return <Skeleton words="Loading overview..." shape="overview" />;
 
