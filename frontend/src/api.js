@@ -10,6 +10,7 @@
 // VITE_API_BASE only for the same host name on another port - the session
 // cookies are SameSite=Lax and the CSRF cookie is host-only (review FX18).
 import { saveFile } from "./download.js";
+import { forgetViews } from "./peopleView.js";
 
 const BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -96,6 +97,10 @@ const sameEmail = (a, b) => typeof a === "string" && typeof b === "string"
   && a.toLowerCase() === b.toLowerCase();
 
 export function setSession(session) {
+  // People's saved views (F3) are the account's that kept them: they go wherever this browser drops its account - a
+  // sign-out, a session the server ended (an idle end, a sign-out in another tab: a 401) - and when another account
+  // signs in here; the same account signing in again keeps them (F3b, the manager's finding)
+  if (!session || !sameEmail(getSession()?.email, session.email)) forgetViews();
   nextAccount();
   // signed out here, or a real 401: nobody's until a sign-in here - the next session read takes no stored account
   // (FR1, RS3; only a page opened with nobody signed in takes it at its first request)

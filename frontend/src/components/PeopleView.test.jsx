@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import App from "../App.jsx";
 import { rulesFor } from "../test/css.js";
+import { setSession } from "../api.js";
 import { accountBlock, fakeServer, sections, signIn } from "../test/server.js";
 
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
@@ -210,6 +211,32 @@ describe("People's saved view (F3)", () => {
   test("the note's look: quiet, on one line", () => {
     expect(rulesFor(".view-note")).toMatch(/white-space:\s*nowrap/);
     expect(rulesFor(".view-note")).toMatch(/color:\s*var\(--text-faint\)/);
+  });
+
+  // F3b (the manager's finding on de0de5a): wherever the console drops what it keeps of an account, the saved views go
+  // too - not only at a sign-out made here: a session the server ended (an idle end, a sign-out in another tab), and
+  // another account's sign-in at this browser. The same account signing in again keeps them.
+  test("a session the server ends - an idle end, a sign-out elsewhere - takes the saved views away", async () => {
+    const user = await console_("#/people", { [`GET ${D("t1")}/trend`]:
+      { status: 401, body: { detail: "You were signed out after 30 minutes without use.", code: "idle" } } });
+    await drawn();
+    await user.selectOptions(select("Band"), "High");
+    expect(stored()).toEqual({ band: "High" });
+    await user.click(within(sections()).getByRole("link", { name: "Trends" }));
+    await waitFor(() => expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull());   // signed out
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  test("another account signing in at this browser takes them away; the same account keeps them", () => {
+    setSession(ANA);
+    localStorage.setItem(KEY, JSON.stringify({ band: "High" }));
+    setSession({ ...ANA, email: "ANA@example.test", department_scope: "Finance" });     // the same account
+    expect(stored()).toEqual({ band: "High" });
+    setSession({ ...ANA, email: "bo@example.test" });                                   // another one
+    expect(localStorage.getItem(KEY)).toBeNull();
+    localStorage.setItem(KEY, JSON.stringify({ band: "Low" }));
+    setSession(null);                                                                   // dropped
+    expect(localStorage.getItem(KEY)).toBeNull();
   });
 
   test("a sign-out the server cannot take yet keeps them - the session goes on", async () => {
