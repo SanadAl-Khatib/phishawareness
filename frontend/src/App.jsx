@@ -660,6 +660,13 @@ function Console({ initialLink }) {
       }
     });
   };
+  // the command palette's "Go to" (R-11): the view on show is no move - its name takes the focus once the palette's
+  // close is drawn (while the palette is open the page is inert, and its close gives the focus back where it was
+  // opened from); another view is a move, as `go`'s
+  const paletteGo = (id) => {
+    if (id === shown) focusNext.current = () => pageTitle.current;
+    else go(id);
+  };
   // the navigation's views, from PAGES: those this person may open now - with an organisation open or not
   const listed = Object.keys(PAGES).filter((id) => !PAGES[id].own && (!PAGES[id].inOrg || tid)
     && allowed(id, session.role));
@@ -897,9 +904,11 @@ function Console({ initialLink }) {
         )}
         {palette && (
           <CommandPalette
-            views={[...listed, "account"].map((id) => ({ id, name: PAGES[id].name, act: () => go(id) }))}
+            views={[...listed, "account"].map((id) => ({ id, name: PAGES[id].name, act: () => paletteGo(id) }))}
+            // the organisation already open is not opened again - a Recompute running for it goes on (R-6): its act
+            // is its Overview
             organisations={isSuper ? (orgs || []).map((o) => ({ id: o.id, name: o.name,
-                                                               act: () => unlessHeld(() => pick(o.id)) })) : null}
+              act: o.id === tid ? () => paletteGo("overview") : () => unlessHeld(() => pick(o.id)) })) : null}
             tenantId={tid} canManage={canManage && Boolean(tid)}
             // a person opens in their drawer - on People, a move from another view; People on show is left exactly
             // as it is: its filters, sort, saved view, search and chosen rows (C-2 = R-1, N1130)
