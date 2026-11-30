@@ -149,7 +149,10 @@ function Console({ initialLink }) {
   // stays possible.
   const [held, setHeld] = useState(false);
   const [palette, setPalette] = useState(false);       // the command palette is open (F8)
-  const [campaignsFocus, setCampaignsFocus] = useState(0);   // the Overview's campaigns panel asked for (F9)
+  // a department viewer's Campaign alerts entry asks for the Overview's campaigns panel (F9): its heading takes the
+  // focus once drawn. ONE ask (C-1 = A-2 = R-2): the Overview says when it has used it, and any other move drops it -
+  // no later Overview, nor the next account at this tab, moves the focus by itself
+  const [campaignsFocus, setCampaignsFocus] = useState(false);
   const [heldAsks, setHeldAsks] = useState(0);
   // The server holds this sign-in's requests until the owner's code for the
   // network they come from (Phase 7a, N19 - api.js paused()): {id, sentence}
@@ -175,11 +178,13 @@ function Console({ initialLink }) {
   });
   // THE one setter of the view (the code review's RC8 / RC9: "tab" meant the view, the sidebar's buttons and the
   // browser's tab): a move the person asks for names where the focus goes once it is drawn - the view's name (N706)
-  // - and is a new entry in the history (`push`, R1b); a sign-in opens the view its address names, with no move
+  // - and is a new entry in the history (`push`, R1b); a sign-in opens the view its address names, with no move.
+  // `campaigns`: this move is a Campaign alerts entry's (above) - every other drops that ask
   const pushNext = useRef(false);
-  const showView = (id, { focus = null, push = false, settings: chosen = {} } = {}) => {
+  const showView = (id, { focus = null, push = false, settings: chosen = {}, campaigns = false } = {}) => {
     setView(id);
     setSettings(chosen);
+    setCampaignsFocus(campaigns);
     focusNext.current = focus;
     pushNext.current = push;
   };
@@ -766,8 +771,7 @@ function Console({ initialLink }) {
                         hold={palette || watch.warning || confirming !== null || selected !== null}
                         onEntry={() => unlessHeld(() => (canManage
                           ? showView("manage", { focus: () => pageTitle.current, push: shown !== "manage" })
-                          : (showView("overview", { push: shown !== "overview" }), setCampaignsFocus((n) => n + 1)))
-                        )} />
+                          : showView("overview", { push: shown !== "overview", campaigns: true })))} />
           )}
           {isSuper && (
             <div className="org-pick">
@@ -863,6 +867,7 @@ function Console({ initialLink }) {
                            sampleOff={sampleOff} onSampleOff={() => setSampleOff(true)} />
           )}
           {shown === "overview" && <Overview key={tid} tenantId={tid} refreshKey={refreshKey} focusCampaigns={campaignsFocus}
+                                            onCampaignsShown={() => setCampaignsFocus(false)}
                                             canRecompute={canRecompute} />}
           {shown === "people" && <People key={tid} tenantId={tid} onSelect={setSelected} refreshKey={refreshKey}
                                          settings={settings} onSettings={setSettings} />}

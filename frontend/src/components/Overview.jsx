@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Skeleton from "./Skeleton.jsx";
 import { getSummary, getDepartments, getOrgTrend, sharedCampaigns } from "../api.js";
+import { focusIsStill } from "../hooks.js";
 import { localDateTime } from "../time.js";
 import { BandChip, BAND_COLOR, TrendSparkline, people } from "./shared.jsx";
 import { Icon } from "./icons.jsx";
@@ -105,15 +106,16 @@ function CampaignRow({ c }) {
 }
 
 // `canRecompute`: the person may recompute (the note says what they can do about old scores)
-// `focusCampaigns`: a number App moves on for each Campaign alerts entry of a department viewer (F9) - the campaigns
-// panel's heading takes the focus once it is drawn
-export default function Overview({ tenantId, refreshKey, canRecompute = false, focusCampaigns = 0 }) {
+// `focusCampaigns`: a department viewer's Campaign alerts entry asked for the campaigns panel (F9): its heading takes
+// the focus once it is drawn - unless the person has moved the focus while the page was read (RL2) - and
+// `onCampaignsShown` tells App the ask is used up, either way: one entry, one move (C-1 = A-2 = R-2)
+export default function Overview({ tenantId, refreshKey, canRecompute = false, focusCampaigns = false,
+                                   onCampaignsShown = () => {} }) {
   const campaignsTitle = useRef(null);
-  const asked = useRef(0);
   useEffect(() => {
-    if (!focusCampaigns || asked.current === focusCampaigns || !campaignsTitle.current) return;
-    asked.current = focusCampaigns;
-    campaignsTitle.current.focus();
+    if (!focusCampaigns || !campaignsTitle.current) return;
+    if (focusIsStill(null)) campaignsTitle.current.focus();
+    onCampaignsShown();
   });
   const [summary, setSummary] = useState(null);
   const [depts, setDepts] = useState(null);
