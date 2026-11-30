@@ -898,8 +898,10 @@ function Console({ initialLink }) {
             organisations={isSuper ? (orgs || []).map((o) => ({ id: o.id, name: o.name,
                                                                act: () => unlessHeld(() => pick(o.id)) })) : null}
             tenantId={tid} canManage={canManage && Boolean(tid)}
+            // a person opens in their drawer - on People, a move from another view; People on show is left exactly
+            // as it is: its filters, sort, saved view, search and chosen rows (C-2 = R-1, N1130)
             onPerson={(person) => unlessHeld(() => {
-              showView("people", { push: shown !== "people" });
+              if (shown !== "people") showView("people", { push: true });
               setSelected(person);
             })}
             onCampaign={() => unlessHeld(() => showView("manage", { focus: () => pageTitle.current,
