@@ -1,4 +1,6 @@
-/* ---------------- Employee ---------------- */
+/* ---------------- Employee ---------------- part 2 of 4: employee.js.
+   `Emp`: the employee's pages - sign-in and sign-up, the link pages, the dashboard (My training, Policies, History,
+   Two-step sign-in, Security), a lesson and its knowledge check. Uses `App` (core.js). */
 const Emp = (() => {
   // pageRun: which sign-in the page's requests belong to (FX37) - forget()
   // moves it on, and an answer for an earlier one lands nowhere: taken as

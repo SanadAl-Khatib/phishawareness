@@ -1,3 +1,5 @@
+/* Part 4 of 4: start.js - the page starts: the one delegated listener for clicks and forms (every action is a
+   `data-act` the page built, with this load's token), the shell's bindings, the boot. Uses App, Emp and Adm. */
 document.addEventListener('DOMContentLoaded', App.boot);
 
 

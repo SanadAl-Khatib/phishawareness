@@ -37,12 +37,17 @@ test("the page tests run exactly what the browser runs: index.html's own list, i
 test("each part holds its own module and none of another's", () => {
   expect(inBody).toHaveLength(4);
   const [core, emp, adm, start] = inBody.map(read);
+  // each part opens with its header comment (the tidy step: which part it is, what it holds), then its own code
+  const code = (text) => text.slice(text.indexOf("*/") + 3);
   expect(core.startsWith("/* Awareness & Remediation Portal")).toBe(true);
   expect(core).toContain("const NONCE = ");
   expect(core).toContain("const App = (() => {");
-  expect(emp.startsWith("/* ---------------- Employee ---------------- */\nconst Emp = (() => {")).toBe(true);
-  expect(adm.startsWith("/* ---------------- Admin ---------------- */\nconst Adm = (() => {")).toBe(true);
-  expect(start.startsWith("document.addEventListener('DOMContentLoaded', App.boot);")).toBe(true);
+  expect(emp.startsWith("/* ---------------- Employee ----------------")).toBe(true);
+  expect(code(emp).startsWith("const Emp = (() => {")).toBe(true);
+  expect(adm.startsWith("/* ---------------- Admin ----------------")).toBe(true);
+  expect(code(adm).startsWith("const Adm = (() => {")).toBe(true);
+  expect(start.startsWith("/* Part 4 of 4: start.js")).toBe(true);
+  expect(code(start).startsWith("document.addEventListener('DOMContentLoaded', App.boot);")).toBe(true);
   expect(start).toContain("const ACTIONS = { App, Emp, Adm };");
   for (const [text, own] of [[core, "App"], [emp, "Emp"], [adm, "Adm"]]) {
     for (const other of ["App", "Emp", "Adm"].filter((m) => m !== own)) {

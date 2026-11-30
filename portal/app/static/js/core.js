@@ -1,4 +1,9 @@
-/* Awareness & Remediation Portal - single-page app (vanilla JS). */
+/* Awareness & Remediation Portal - single-page app (vanilla JS), part 1 of 4: core.js.
+   The page's code is four plain scripts that index.html loads in this order into one global scope (Phase 8, item
+   12): core.js, employee.js, admin.js, start.js - what runs as a file loads may use only the ones before it; what
+   runs later (a click, an answer, the clock) may use any of the four. This one is `App`: the
+   requests (api), the page's messages and live regions, the shell (the rail, the fold, the phone's drawer, the
+   focus), the sign-in's watch and "Still there?", the code dialog, and what the two kinds of pages share. */
 // A random token per page load: every action attribute the app builds
 // carries it, and the click listener ignores any that doesn't.
 const NONCE = Array.from(crypto.getRandomValues(new Uint8Array(12)),

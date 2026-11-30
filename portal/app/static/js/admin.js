@@ -1,4 +1,6 @@
-/* ---------------- Admin ---------------- */
+/* ---------------- Admin ---------------- part 3 of 4: admin.js.
+   `Adm`: the administrator's pages - sign-in, Overview, Employees and an employee's page, Policies, Modules,
+   Ticketing, Settings, Activity and its review. Uses `App` (core.js). */
 const Adm = (() => {
   // pageRun: which sign-in the pages' requests belong to (FX37) - forget()
   // moves it on, and an answer for an earlier one lands nowhere: taken as
