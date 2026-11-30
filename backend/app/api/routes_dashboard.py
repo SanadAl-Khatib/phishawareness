@@ -236,7 +236,8 @@ def employee_detail(tenant_id: str, employee_id: str,
                     db: Session = Depends(get_db),
                     user: CurrentUser = Depends(_ANY_ROLE)):
     enforce_tenant(user, tenant_id)
-    e = db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id).first()
+    # a person who left answers as one who does not exist, as their trend does (N1137; audit M6)
+    e = db.query(m.Employee).filter_by(tenant_id=tenant_id, id=employee_id, active=True).first()
     if not e:
         raise HTTPException(404, "employee not found")
     dept = dept_filter_for(user)
