@@ -15,9 +15,17 @@ function seenOf(tid) {
     return {};
   }
 }
-function keepSeen(tid, list) {
+// what it shows is seen (R-3, N1134): the campaigns shown with their submissions now; a campaign of the list not
+// shown keeps what was seen of it (a number - another shape counts as none), so it is counted once it is shown; one
+// no longer listed is forgotten
+function keepSeen(tid, list, shown) {
+  const before = seenOf(tid);
+  const ids = new Set(shown.map((c) => c.campaign_id));
+  const was = (id) => (Object.prototype.hasOwnProperty.call(before, id) ? before[id] : undefined);
+  const seen = Object.fromEntries(list.flatMap((c) => (ids.has(c.campaign_id) ? [[c.campaign_id, c.submitted]]
+    : Number.isFinite(was(c.campaign_id)) ? [[c.campaign_id, was(c.campaign_id)]] : [])));
   try {
-    localStorage.setItem(KEY(tid), JSON.stringify(Object.fromEntries(list.map((c) => [c.campaign_id, c.submitted]))));
+    localStorage.setItem(KEY(tid), JSON.stringify(seen));
   } catch { /* storage refuses: everything stays new */ }
 }
 
@@ -55,7 +63,7 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   // opened, what it shows is seen - when it comes, if it opened first
   useEffect(() => {
     if (!open || !list) return;
-    keepSeen(tenantId, list);
+    keepSeen(tenantId, list, list.slice(0, MOST));
     setSeen(seenOf(tenantId));
   }, [open, list, tenantId]);
   useEffect(() => { if (hold) setOpen(false); }, [hold]);
@@ -83,10 +91,11 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   }, [open]);
 
   const fresh = (c) => Math.max(0, c.submitted - (Number(seen[c.campaign_id]) || 0));
-  const count = (list || []).reduce((n, c) => n + fresh(c), 0);
   // newest first, as the user asked: the read's own order - the server sends the newest first (backend
   // routes_dashboard.py `campaigns`, by `created_at`; the Overview's panel says "most recent first") - F9b
   const shown = (list || []).slice(0, MOST);
+  // counted: only what the list shows - a submission the person could not see there is never announced (R-3, N1134)
+  const count = shown.reduce((n, c) => n + fresh(c), 0);
   const state = err ? `Couldn't load campaigns: ${err}` : list === null ? "Checking campaigns..."
     : !list.length ? "No submissions to review." : "";
   return (
