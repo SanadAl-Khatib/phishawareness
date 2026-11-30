@@ -62,8 +62,14 @@ def summary(tenant_id: str, db: Session = Depends(get_db),
         hrs_vals.append(r.hrs)
         sus_vals.append(r.susceptibility_index)
 
-    breached = (db.query(m.CampaignScoreRow)
-                .filter_by(tenant_id=tenant_id, breached=True).count())
+    # the people this viewer may see - the same as `employees` - with a breached submission among the saved
+    # campaign scores, each once (N1126, review S-1): never a row each, never another department's people or
+    # people who left
+    cs = m.CampaignScoreRow
+    breached = (db.query(func.count(distinct(cs.employee_id)))
+                .filter(cs.tenant_id == tenant_id, cs.breached.is_(True),
+                        cs.employee_id.in_(visible_employee_ids(tenant_id, user)))
+                .scalar())
     n_campaigns = db.query(m.Campaign).filter_by(tenant_id=tenant_id).count()
     # when the scores this answer counts were computed (N1007): the newest of the same rows as `scored`,
     # so a department viewer is told their own department's; none counted, None

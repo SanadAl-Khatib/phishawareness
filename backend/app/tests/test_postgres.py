@@ -101,6 +101,14 @@ def test_recompute_dashboards_and_trends(client):
     assert len(manage) == 3
 
 
+def test_the_summarys_breached_people_are_counted_by_postgres():
+    """Review S-1 (N1126): the summary's breached figure - the viewer's people, each once - is counted by
+    Postgres (a DISTINCT count over the visible people) as on SQLite. On a client of its own: its sign-ins
+    leave no cookie on the module's."""
+    from app.tests.test_summary_breached_people import every_case_at_once
+    every_case_at_once(TestClient(app))
+
+
 def test_integration_status_groups_by_json_source(client):
     """M7: the JSON-path GROUP BY behind the integration health panel."""
     tid, h = _org(client, n_campaigns=1)
