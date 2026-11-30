@@ -60,6 +60,12 @@ export default function CommandPalette({ views, organisations, tenantId, canMana
   const at = options.length ? Math.min(active, options.length - 1) : -1;
   const current = at >= 0 ? options[at] : null;
   const optionId = (item) => `${ids}-${item.id}`;
+  // the active option always in sight (A-3): the focus stays in the field, so the browser never scrolls the list for
+  // it - brought into view as it changes, by the least scroll that shows it (the WAI-ARIA authoring guide's combobox)
+  const activeId = current ? optionId(current) : null;
+  useEffect(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: "nearest" });
+  }, [activeId]);
 
   // the number of results, said once the typing settles - never before anything is typed
   useEffect(() => {
@@ -94,7 +100,7 @@ export default function CommandPalette({ views, organisations, tenantId, canMana
     <Dialog title="Search the console" hideTitle className="palette" onCancel={onClose}>
       <input className="input palette-field" role="combobox" aria-label="Search the console" aria-expanded="true"
              aria-controls={`${ids}-list`} aria-autocomplete="list"
-             aria-activedescendant={current ? optionId(current) : undefined}
+             aria-activedescendant={activeId ?? undefined}
              value={query} onKeyDown={keys}
              onChange={(e) => {
                typed.current = true;
