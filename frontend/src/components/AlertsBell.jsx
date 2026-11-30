@@ -22,7 +22,7 @@ function keepSeen(tid, list) {
 }
 
 // Phase 8, F9 - "Campaign alerts", by the user's answers of 29 November: the campaigns where someone submitted
-// credentials, up to six, each "name: n submitted, m reported"; the count - in the button's name and its badge - only
+// credentials, newest first, up to six, each "name: n submitted, m reported"; the count - in the button's name and its badge - only
 // the submissions new since this browser last opened it (a report is shown, never counted). Read with the Overview's
 // campaigns read (`sharedCampaigns`: none of its own where the Overview read this round). A disclosure: the button
 // (aria-expanded, aria-controls) over a region named by its heading; Escape gives the focus back to the button, a click
@@ -79,8 +79,9 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
 
   const fresh = (c) => Math.max(0, c.submitted - (Number(seen[c.campaign_id]) || 0));
   const count = (list || []).reduce((n, c) => n + fresh(c), 0);
-  // the read has no date: the most submissions first (the user asked for the newest first - FOR THE USER)
-  const shown = (list || []).slice().sort((a, b) => b.submitted - a.submitted).slice(0, MOST);
+  // newest first, as the user asked: the read's own order - the server sends the newest first (backend
+  // routes_dashboard.py `campaigns`, by `created_at`; the Overview's panel says "most recent first") - F9b
+  const shown = (list || []).slice(0, MOST);
   const state = err ? `Couldn't load campaigns: ${err}` : list === null ? "Checking campaigns..."
     : !list.length ? "No submissions to review." : "";
   return (

@@ -55,7 +55,21 @@ describe("Campaign alerts (F9)", () => {
     expect(bell()).toHaveAttribute("aria-expanded", "true");
     expect(bell()).toHaveAttribute("aria-controls", region().id);
     expect(within(region()).getByRole("heading", { name: "Campaign alerts" })).toBeInTheDocument();
-    expect(lines()).toEqual(["Payroll update: 4 submitted, 0 reported", "Invoice lure: 2 submitted, 5 reported"]);
+    // changed on purpose (F9b): in the read's own order - the server sends the newest first
+    expect(lines()).toEqual(["Invoice lure: 2 submitted, 5 reported", "Payroll update: 4 submitted, 0 reported"]);
+  });
+
+  // F9b (the manager's lead): the campaigns read comes newest first (backend routes_dashboard.py `campaigns` sorts by
+  // `created_at`, newest first - the Overview's panel says "most recent first"): the alerts keep that order - the
+  // user's "newest first" - whatever the counts, the first six with a submission
+  test("newest first: the read's own order, whatever the counts - the first six with a submission", async () => {
+    const sent = [CAMP("n1", "Newest", 1, 0), CAMP("n2", "Quiet", 0, 4), CAMP("n3", "Older", 9, 0),
+      ...Array.from({ length: 6 }, (_, i) => CAMP(`o${i}`, `Oldest ${i}`, 20 + i, 0))];
+    const { user } = await console_("#/overview", { body: sent });
+    await waitFor(() => expect(bell()).toHaveAccessibleName(/new$/));
+    await user.click(bell());
+    expect(lines().map((line) => line.split(":")[0]))
+      .toEqual(["Newest", "Older", "Oldest 0", "Oldest 1", "Oldest 2", "Oldest 3"]);
   });
 
   test("opened, what it showed is seen: the count goes; the browser keeps ids and counts - no name", async () => {
