@@ -160,7 +160,10 @@ export default function Overview({ tenantId, refreshKey, canRecompute = false, f
           <Stat label="Mean HRS" value={summary.mean_hrs} sub={`peak ${summary.max_hrs}`} />
           <Stat label="Employees scored" value={total} sub={`${summary.campaigns} campaigns`} />
           <Stat label="Mean susceptibility" value={summary.mean_susceptibility} sub="how easily fooled" />
-          <Stat label="Breached submissions" value={summary.employees_with_breached_submission} sub="reused a breached password" />
+          {/* a count of people, each once - the viewer's own (the server's `summary`, N1126) - never of submissions
+              (N1136) */}
+          <Stat label="People with a breached password" value={summary.employees_with_breached_submission}
+                sub="submitted in a campaign" />
         </div>
         <ScoresAsOf at={summary.scores_as_of} />
       </div>
