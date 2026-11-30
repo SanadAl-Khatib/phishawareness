@@ -272,13 +272,16 @@ def test_a_dashboard_that_did_not_load_says_so():
     body = _function("dashboard")
     failed = body[body.index("}catch(e){"):body.index("render(tab);")]
     assert "if(e.handled) return false;" in failed     # a 401: the signed-out screen says it
-    for part in ("App.title('Training not loaded');", "<h1>Your training could not be loaded</h1>",
+    assert "return trainingFailed(tab, e.status ? e.message : 'The portal did not answer.', lead);" in failed
+    # its card - one place for a failed read and an answer it cannot draw (item 6, L1), led by what a change
+    # did
+    card = _plain_function("trainingFailed")
+    for part in ("App.title('Training not loaded');", "<h1>${TRAINING_FAILED}</h1>",
                  """data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>""",
-                 "App.focusHeading();",
-                 "const why=e.status ? e.message : 'The portal did not answer.';",
-                 "App.say(why,'alert');", "return false;"):
-        assert part in failed, part
-    assert body.rstrip().endswith("render(tab); return true;")
+                 "App.focusHeading();", "return false;"):
+        assert part in card, part
+    assert "const TRAINING_FAILED='Your training could not be loaded';" in APP_JS
+    assert body.rstrip().endswith("return true;")
 
 
 def test_the_focus_lands_somewhere_after_sign_out_and_back():
@@ -357,8 +360,11 @@ def test_the_sync_toast_says_who_could_not_be_synced():
     body = re.search(r"async function sync\(\)\{(.*?)\n  \}", APP_JS, re.S).group(1)
     assert "r.not_on_roster" in body and "r.unreachable" in body
     assert "not on the staff list" in body and "could not be asked" in body
-    toast = body[body.index("App.toast(`Synced"):]
-    assert "${also}" in toast[:toast.index("overview()")]         # the toast says them
+    # since item 6 (L1) the result's words are made once, then said - by the toast, or as the lead of the
+    # overview's failure card when the overview read after the sync fails (N1011)
+    words = body[body.index("const words=`Synced"):]
+    assert "${also}" in words[:words.index("\n")]                 # the words say them
+    assert "App.toast(words" in body and "overview(words)" in body
 
 
 def test_a_used_link_signs_out_whoever_was_signed_in_here():

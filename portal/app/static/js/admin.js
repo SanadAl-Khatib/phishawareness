@@ -110,25 +110,20 @@ const Adm = (() => {
 
 
   // false: not loaded - said in a card of its own with a heading (the
-  // focus goes there, not to the page body; review C3)
-  async function overview(){
+  // focus goes there, not to the page body; review C3). `lead`: what a change said that went through before this
+  // read (Run sync) - its card leads with it (N1011)
+  async function overview(lead=''){
     const here=onPage();
     let o; try{ o=await api('/api/portal/admin/overview'); }
     catch(e){
       if(e.handled) return false;        // signed out (or another account): that screen says so
       if(!here()) return false;          // another page is shown now (FX132): nothing of this one
       // no answer at all: the page's own words, never the browser's ("Failed to fetch" - Y4, N1013)
-      const why=e.status ? e.message : 'The portal did not answer.';
-      $id('admbody').innerHTML = `
-        <div class="card">
-          <h1>The overview could not be loaded</h1>
-          <p>${App.esc(why)}</p>
-          <button class="primary" data-n="${NONCE}" data-act="Adm.retry">Try again</button>
-        </div>`;
-      App.focusHeading(); App.say(why,'alert');
-      return false;
+      return overviewFailed(e.status ? e.message : 'The portal did not answer.', lead);
     }
     if(!here()) return false;
+    // drawn - or, an answer it cannot draw, the overview's own failure: never a change's (L1)
+    try{
     const bs=o.by_status||{};
     const body=$id('admbody');
     body.innerHTML = `
@@ -160,6 +155,18 @@ const Adm = (() => {
         <p class="small muted">Last sync: ${o.last_sync_at?App.when(o.last_sync_at):'never'}</p>
       </div>
       <p class="small muted">${OWN_SIGN_INS}</p>`;
+    }catch(e){ return overviewFailed(App.UNREADABLE, lead); }
+  }
+  const OVERVIEW_FAILED='The overview could not be loaded';
+  function overviewFailed(why, lead=''){
+    $id('admbody').innerHTML = `
+      <div class="card">
+        <h1>${OVERVIEW_FAILED}</h1>
+        ${lead ? `<p>${App.esc(lead)}</p>` : ''}<p>${App.esc(why)}</p>
+        <button class="primary" data-n="${NONCE}" data-act="Adm.retry">Try again</button>
+      </div>`;
+    App.focusHeading(); App.say(lead ? App.leading(lead, OVERVIEW_FAILED+': '+why) : why,'alert');
+    return false;
   }
   // an administrator's own sign-ins are PhishAwareness's to list (Phase 7a, N5) - where
   // Security is there, in the backend's words (Gate 2, G2-F 1)
@@ -180,15 +187,19 @@ const Adm = (() => {
   // was "Loading..." for ever, the focus on the page body, and a passing toast.
   // No answer at all - the network gone, the server down: the page's own words, never the browser's ("Failed to
   // fetch", "Load failed" - Y4, N1013), as everywhere else on the page.
-  function unread(what, e, act, args){
-    const why=e.status ? e.message : 'The portal did not answer.';
+  // `e`: the read's error - or the words for an answer the page cannot draw (L1). `lead`: a change went through
+  // before this read: the card leads with what it did, and its one alert says that first, then the failed read -
+  // what was done is never lost behind the failure (N1011; the Security page's rule, FX130)
+  function unread(what, e, act, args, lead=''){
+    const why=typeof e==='string' ? e : e.status ? e.message : 'The portal did not answer.';
     $id('admbody').innerHTML = `
       <div class="card">
         <h1>${what} could not be loaded</h1>
-        <p>${App.esc(why)}</p>
+        ${lead ? `<p>${App.esc(lead)}</p>` : ''}<p>${App.esc(why)}</p>
         <button class="primary" data-n="${NONCE}" data-act="${act}" data-args='${args}'>Try again</button>
       </div>`;
-    App.focusHeading(); App.say(why,'alert');
+    App.focusHeading(); App.say(lead ? App.leading(lead, `${what} could not be loaded: ${why}`) : why,'alert');
+    return false;
   }
   // "View" and "Try again" open an employee's page: drawn, the focus on its h1 (RP3)
   async function openEmployee(id){ const still=mine(); if(await employeeDetail(id) && still()) App.focusHeading(); }
@@ -198,16 +209,18 @@ const Adm = (() => {
   async function sync(){
     const here=onPage();
     App.toast('Syncing with PhishAwareness...');
-    try{ const r=await api('/api/portal/admin/sync',{method:'POST'});
-      // who could not be synced, so "Synced 3" never hides a wrong organisation
-      const also=[r.not_on_roster?`${r.not_on_roster} not on the staff list`:'',
-                  r.unreachable?`PhishAwareness could not be asked about ${r.unreachable}`:'']
-        .filter(Boolean).join('; ');
-      App.toast(`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.'),
-                also?8000:2600);
-      // the overview again - where it was pressed only (FX132) - and the focus on its h1, the button gone (RP3)
-      if(here()){ await overview(); if(here() && App.focusLost()) App.regain(); }
-    }catch(e){ App.failNamed(e, here, NOT_SYNCED); }      // its page left: named (F1 point 10b)
+    let r; try{ r=await api('/api/portal/admin/sync',{method:'POST'}); }
+    catch(e){ App.failNamed(e, here, NOT_SYNCED); return; }      // its page left: named (F1 point 10b)
+    // who could not be synced, so "Synced 3" never hides a wrong organisation
+    const also=[r.not_on_roster?`${r.not_on_roster} not on the staff list`:'',
+                r.unreachable?`PhishAwareness could not be asked about ${r.unreachable}`:'']
+      .filter(Boolean).join('; ');
+    const words=`Synced ${r.synced} employees, ${r.changed} change(s)`+(also?` - ${also}.`:'.');
+    // the overview again - where it was pressed only (FX132) - outside the sync's own try (L1): a failure of that
+    // read leads with what the sync did (N1011); the focus on its h1, the button gone (RP3)
+    const drawn=here() ? await overview(words) : null;
+    if(drawn!==false || !here()) App.toast(words, also?8000:2600);
+    if(here() && App.focusLost()) App.regain();
   }
 
 
@@ -239,22 +252,22 @@ const Adm = (() => {
   // or another page is shown now (FX132): nothing of this one. `again`: read
   // again after a change pressed on it (Assign, a reset) - no choice of view:
   // it moves no counter, so the change's own answer still finds its page
-  async function employeeDetail(id, again=false){
+  async function employeeDetail(id, again=false, lead=''){
     if(!again) shownPage+=1;             // a choice of view ("View"): the later one wins (F1 point 2, N651)
     const here=onPage();
     let u, mods; try{ [u,mods]=await Promise.all([api('/api/portal/admin/employees/'+id), api('/api/portal/admin/modules')]); }
     catch(e){
       if(!here() || e.handled) return null;
-      // read again after a change on it (Assign, a reset): the page stays as it was drawn, with what the change
-      // said - only a page that never came is replaced by its failure (RP4)
-      if(again){ App.fail(e); return false; }
-      unread("The employee's page", e, 'Adm.openEmployee', `["${App.esc(id)}"]`);
-      return false;
+      // read again after a change on it (Assign, a reset): the page stays as it was drawn, and ONE alert says what
+      // the change did, then the failed read (N1011) - only a page that never came is replaced by its failure (RP4)
+      if(again) return againFailed(e.status ? e.message : 'The portal did not answer.', lead);
+      return unread("The employee's page", e, 'Adm.openEmployee', `["${App.esc(id)}"]`);
     }
     if(!here()) return null;
-    shownEmp=u;
     App.title('Employee');               // its own title - not the person's name, which the browser's history keeps
     const body=$id('admbody');
+    // drawn - or, an answer it cannot draw, the page's own failure: never a change's (L1)
+    try{
     body.innerHTML = `
       <p><a data-n="${NONCE}" data-act="Adm.tab" data-args='["employees"]'><- All employees</a></p>
       <div class="card">
@@ -280,8 +293,15 @@ const Adm = (() => {
           ${u.assignments.map(a=>`<tr><td>${App.esc(a.module)}</td><td class="small muted">${App.esc(a.reason)}</td><td>${App.esc(a.status)}</td><td>${Math.round(a.best_score*100)}%</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">No assignments.</p>`}
       </div>`;
+    }catch(e){
+      return again ? againFailed(App.UNREADABLE, lead)
+        : unread("The employee's page", App.UNREADABLE, 'Adm.openEmployee', `["${App.esc(id)}"]`);
+    }
+    shownEmp=u;                          // only a page drawn: a reset asked from the page kept stays its own
     return true;
   }
+  const AGAIN_FAILED="The employee's page could not be loaded again: ";
+  function againFailed(why, lead=''){ App.say(App.leading(lead, AGAIN_FAILED+why),'alert'); return false; }
 
   // --- an employee's lost two-step sign-in (6c step 5b's API; Phase 6 Gate 1 Q6)
   // An organisation administrator resets it: the employee's authenticator and
@@ -382,7 +402,9 @@ const Adm = (() => {
     // the page read again (6c review C5): signed out meanwhile - that screen
     // says so, nothing is said over it; not read - the page says what is now
     // true itself, and the reset button goes (no second reset of the same)
-    const read=await employeeDetail(who.id, true);
+    const words='Two-step sign-in was reset for '+who.email+' - their sign-ins have ended, and they set it up again at '
+      +'their next sign-in.';
+    const read=await employeeDetail(who.id, true, words);
     if(read===null) return;
     if(!read){
       who.two_step=false;
@@ -390,7 +412,7 @@ const Adm = (() => {
       const again=$id('emp-reset'); if(again) again.remove();
     }
     App.focusHeading();
-    App.say('Two-step sign-in was reset for '+who.email+' - their sign-ins have ended, and they set it up again at their next sign-in.');
+    if(read) App.say(words);             // not read again: its one alert led with them (N1011)
   }
 
   // --- the Activity list (6c Gate 1 Q2): what happened to employees' accounts
@@ -1027,28 +1049,30 @@ const Adm = (() => {
   // false: its failure card took the focus to its own heading - or another page was chosen meanwhile (FX132)
   async function retryActivity(){ const still=mine(); if(await home('activity') && still()) App.focusHeading(); }
 
-  // An action's page is read and drawn again only where it was pressed (FX132): its toast says what was done. The
-  // button pressed goes with the page drawn again - the focus goes to the page's h1 (RP3; a read that failed puts it
-  // on its own card).
+  // An action's page is read and drawn again only where it was pressed (FX132), outside the action's own try (L1):
+  // its toast says what was done - or, when that read fails or its answer cannot be drawn, the page's failure card
+  // leads with it (N1011). The button pressed goes with the page drawn again - the focus goes to the page's h1
+  // (RP3; a read that failed puts it on its own card).
   async function done(here, words, draw){
-    App.toast(words);
+    const drawn=here() ? await draw(words) : null;
+    if(drawn!==false || !here()) App.toast(words);
     if(!here()) return;
-    await draw();
     if(here() && App.focusLost()) App.regain();         // with the phone's drawer open: into it (N1014)
   }
   async function assign(id){
     const key=$id('asgMod').value, here=onPage();
-    try{ await api('/api/portal/admin/employees/'+id+'/assign',{method:'POST',body:{module_key:key,reason:'manual'}});
-      await done(here, 'Module assigned.', ()=>employeeDetail(id, true));
-    }catch(e){ App.failNamed(e, here, NOT_ASSIGNED); }
+    try{ await api('/api/portal/admin/employees/'+id+'/assign',{method:'POST',body:{module_key:key,reason:'manual'}}); }
+    catch(e){ App.failNamed(e, here, NOT_ASSIGNED); return; }
+    await done(here, 'Module assigned.', (lead)=>employeeDetail(id, true, lead));
   }
 
 
-  async function policies(){
+  async function policies(lead=''){
     const here=onPage();
     let pols, mods; try{ [pols,mods]=await Promise.all([api('/api/portal/admin/policies'),api('/api/portal/admin/modules')]); }
-    catch(e){ if(here() && !e.handled) unread('The policies', e, 'Adm.tab', '["policies"]'); return; }
+    catch(e){ if(here() && !e.handled) return unread('The policies', e, 'Adm.tab', '["policies"]', lead); return; }
     if(!here()) return;                  // another page is shown now (FX132)
+    try{
     const modOpts=mods.filter(m=>m.active).map(m=>`<option value="${App.esc(m.key)}">${App.esc(m.title)}</option>`).join('');
     const body=$id('admbody');
     body.innerHTML = `
@@ -1083,6 +1107,7 @@ const Adm = (() => {
           <button class="primary" data-n="${NONCE}" data-act="Adm.uploadPolicy">Upload &amp; publish</button>
         </div>
       </div>`:''}`;
+    }catch(e){ return unread('The policies', App.UNREADABLE, 'Adm.tab', '["policies"]', lead); }     // an answer it cannot draw (L1)
   }
 
   // A form's own checks (RP4): each problem said at its field - its error line, the field marked - the first one in
@@ -1105,9 +1130,9 @@ const Adm = (() => {
       remediation_module_key:$id('pcMod').value||null };
     if(!fieldsRight([['pcTitle', body.title ? '' : 'Title required.']])) return;
     const here=onPage();
-    try{ const r=await api('/api/portal/admin/policies',{method:'POST',body});
-      await done(here, `Published. Remediation assigned to ${r.assigned_remediation_to||0}.`, policies);
-    }catch(e){ App.failNamed(e, here, NOT_PUBLISHED); }
+    let r; try{ r=await api('/api/portal/admin/policies',{method:'POST',body}); }
+    catch(e){ App.failNamed(e, here, NOT_PUBLISHED); return; }
+    await done(here, `Published. Remediation assigned to ${r.assigned_remediation_to||0}.`, policies);
   }
 
   async function uploadPolicy(){
@@ -1120,23 +1145,25 @@ const Adm = (() => {
     fd.append('triggers_remediation',$id('puRem').checked?'true':'false');
     if($id('puMod').value) fd.append('remediation_module_key',$id('puMod').value);
     const here=onPage();
-    try{ const r=await api('/api/portal/admin/policies/upload',{method:'POST',form:fd});
-      await done(here, `Uploaded. Remediation assigned to ${r.assigned_remediation_to||0}.`, policies);
-    }catch(e){ App.failNamed(e, here, NOT_PUBLISHED); }
+    let r; try{ r=await api('/api/portal/admin/policies/upload',{method:'POST',form:fd}); }
+    catch(e){ App.failNamed(e, here, NOT_PUBLISHED); return; }
+    await done(here, `Uploaded. Remediation assigned to ${r.assigned_remediation_to||0}.`, policies);
   }
 
   async function deactivatePolicy(id){
     const here=onPage();
-    try{ await api('/api/portal/admin/policies/'+id,{method:'DELETE'}); await done(here, 'Policy retired.', policies); }
-    catch(e){ App.failNamed(e, here, NOT_RETIRED); }
+    try{ await api('/api/portal/admin/policies/'+id,{method:'DELETE'}); }
+    catch(e){ App.failNamed(e, here, NOT_RETIRED); return; }
+    await done(here, 'Policy retired.', policies);
   }
 
 
-  async function modules(){
+  async function modules(lead=''){
     const here=onPage();
     let mods; try{ mods=await api('/api/portal/admin/modules'); }
-    catch(e){ if(here() && !e.handled) unread('The training modules', e, 'Adm.tab', '["modules"]'); return; }
+    catch(e){ if(here() && !e.handled) return unread('The training modules', e, 'Adm.tab', '["modules"]', lead); return; }
     if(!here()) return;                  // another page is shown now (FX132)
+    try{
     const body=$id('admbody');
     const qExample='[{"text":"Question?","choices":["A","B","C"],"correct_index":1,"explanation":"why"}]';
     body.innerHTML = `
@@ -1167,6 +1194,7 @@ const Adm = (() => {
         <div class="spacer"></div>
         <button class="primary" data-n="${NONCE}" data-act="Adm.createModule">Create module</button>
       </div>`:''}`;
+    }catch(e){ return unread('The training modules', App.UNREADABLE, 'Adm.tab', '["modules"]', lead); }     // an answer it cannot draw (L1)
   }
 
   async function createModule(){
@@ -1181,22 +1209,25 @@ const Adm = (() => {
     if(!fieldsRight([['mKey', body.key ? '' : 'Key required.'], ['mTitle', body.title ? '' : 'Title required.'],
                      ['mQ', listed ? '' : 'Questions must be a valid JSON array.']])) return;
     const here=onPage();
-    try{ await api('/api/portal/admin/modules',{method:'POST',body}); await done(here, 'Module created.', modules); }
-    catch(e){ App.failNamed(e, here, NOT_CREATED); }
+    try{ await api('/api/portal/admin/modules',{method:'POST',body}); }
+    catch(e){ App.failNamed(e, here, NOT_CREATED); return; }
+    await done(here, 'Module created.', modules);
   }
 
   async function deactivateModule(id){
     const here=onPage();
-    try{ await api('/api/portal/admin/modules/'+id,{method:'DELETE'}); await done(here, 'Module retired.', modules); }
-    catch(e){ App.failNamed(e, here, NOT_RETIRED); }
+    try{ await api('/api/portal/admin/modules/'+id,{method:'DELETE'}); }
+    catch(e){ App.failNamed(e, here, NOT_RETIRED); return; }
+    await done(here, 'Module retired.', modules);
   }
 
 
-  async function ticketing(){
+  async function ticketing(lead=''){
     const here=onPage();
     let cfg, logs; try{ [cfg,logs]=await Promise.all([api('/api/portal/admin/ticket-config'),api('/api/portal/admin/tickets')]); }
-    catch(e){ if(here() && !e.handled) unread('The ticketing settings', e, 'Adm.tab', '["ticketing"]'); return; }
+    catch(e){ if(here() && !e.handled) return unread('The ticketing settings', e, 'Adm.tab', '["ticketing"]', lead); return; }
     if(!here()) return;                  // another page is shown now (FX132)
+    try{
     const body=$id('admbody');
     body.innerHTML = `
       <div class="card">
@@ -1222,6 +1253,7 @@ const Adm = (() => {
             <td class="small muted">${t.created_at?App.when(t.created_at):''}</td></tr>`).join('')}
           </tbody></table></div>` : `<p class="muted">No tickets sent yet.</p>`}
       </div>`;
+    }catch(e){ return unread('The ticketing settings', App.UNREADABLE, 'Adm.tab', '["ticketing"]', lead); }     // an answer it cannot draw (L1)
   }
 
   async function saveTicketConfig(){
@@ -1229,24 +1261,29 @@ const Adm = (() => {
       auth_header_name:$id('tHName').value.trim(), system_label:$id('tLabel').value.trim()||'Jira' };
     const v=$id('tHVal').value; if(v) body.auth_header_value=v;
     const here=onPage();
-    try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); await done(here, 'Ticketing saved.', ticketing); }
-    catch(e){ App.failNamed(e, here, NOT_SAVED); }
+    try{ await api('/api/portal/admin/ticket-config',{method:'PUT',body}); }
+    catch(e){ App.failNamed(e, here, NOT_SAVED); return; }
+    await done(here, 'Ticketing saved.', ticketing);
   }
   async function testTicket(){
     const here=onPage();
-    try{ const r=await api('/api/portal/admin/ticket-config/test',{method:'POST'});
-      App.say(r.ok ? 'Test ticket sent.' : 'Test ticket failed: '+(r.reason||r.response||r.status_code||'error'),
-              r.ok ? 'status' : 'alert');                 // it stays - not a passing toast (RP4)
-      if(here()){ await ticketing(); if(here() && App.focusLost()) App.regain(); }      // the button went (RP3)
-    }catch(e){ App.failNamed(e, here, TICKET_NOT_SENT); }
+    let r; try{ r=await api('/api/portal/admin/ticket-config/test',{method:'POST'}); }
+    catch(e){ App.failNamed(e, here, TICKET_NOT_SENT); return; }
+    const words=r.ok ? 'Test ticket sent.' : 'Test ticket failed: '+(r.reason||r.response||r.status_code||'error');
+    // it stays - not a passing toast (RP4); said once its page is drawn again where it was pressed (FX132), outside
+    // the test's own try (L1) - or as the lead of that read's failure (N1011)
+    const drawn=here() ? await ticketing(words) : null;
+    if(drawn!==false || !here()) App.say(words, r.ok ? 'status' : 'alert');
+    if(here() && App.focusLost()) App.regain();      // the button went (RP3)
   }
 
 
-  async function settings(){
+  async function settings(lead=''){
     const here=onPage();
     let s; try{ s=await api('/api/portal/admin/settings'); }
-    catch(e){ if(here() && !e.handled) unread('The settings', e, 'Adm.tab', '["settings"]'); return; }
+    catch(e){ if(here() && !e.handled) return unread('The settings', e, 'Adm.tab', '["settings"]', lead); return; }
     if(!here()) return;                  // another page is shown now (FX132)
+    try{
     const body=$id('admbody');
     body.innerHTML = `
       <h1>Settings</h1>
@@ -1278,6 +1315,7 @@ const Adm = (() => {
         <h2 id="sic-h" tabindex="-1">Sign-in countries</h2>
         <div id="sic-body"><p class="muted">Loading...</p></div>
       </div>`;
+    }catch(e){ return unread('The settings', App.UNREADABLE, 'Adm.tab', '["settings"]', lead); }     // an answer it cannot draw (L1)
     return signInCountries();
   }
   // --- the organisation's trusted countries as this portal holds them (Phase 7b, N411) - read-only:
@@ -1406,8 +1444,7 @@ const Adm = (() => {
     const field=$id('sCode'), code=field.value.trim(), from=document.activeElement; if(code) body.code=code;
     field.value=''; $id('sCode-error').textContent=''; field.removeAttribute('aria-invalid');
     const here=onPage();
-    try{ await api('/api/portal/admin/settings',{method:'PUT', body, oneTimeCode:!!code});
-      await done(here, 'Settings saved.', settings); }
+    try{ await api('/api/portal/admin/settings',{method:'PUT', body, oneTimeCode:!!code}); }
     catch(e){
       if(e.handled) return;
       // a refused code is said as on every code form (re-review RR2, FX13): a
@@ -1426,7 +1463,9 @@ const Adm = (() => {
       if(e.code==='code_needed'){ App.fieldProblem(field, e.message, from); return; }
       if(!aboutCode){ App.fail(e); return; }
       App.refusedAt(field, e, e.status ? App.refusalText(e) : RESET_NO_ANSWER, from);
+      return;
     }
+    await done(here, 'Settings saved.', settings);         // drawn again outside the change's own try (L1)
   }
   async function testSettings(){
     const here=onPage();

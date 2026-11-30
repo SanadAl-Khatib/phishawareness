@@ -175,7 +175,9 @@ describe("resetting an employee's two-step sign-in", () => {
   // The reset was made - and the page read again after it did not come (6c
   // review C5): it said success whatever that read did - over the signed-out
   // screen too, and with "Set up" and the reset button left for a second one.
-  test("made, but the page not read again: it says Not set up, the button goes - and the success is said", async () => {
+  // Since item 6 (N1011) the success and the failed read are ONE alert, the success first - say() keeps one line.
+  test("made, but the page not read again: it says Not set up, the button goes - and the success is said, then the "
+    + "failed read", async () => {
     await detail(BOSS, { [RESET]: { body: { id: "e1", email: ANN.email, two_step: false } },
                          [DETAIL]: [{ body: ANN }, { status: 503, body: { detail: "The server is busy - try again in a moment." } }] });
     await tap("Reset two-step sign-in");
@@ -184,8 +186,10 @@ describe("resetting an employee's two-step sign-in", () => {
     expect(document.getElementById("emp-two-step").textContent).toBe("Not set up");
     expect(button("Reset two-step sign-in", document.getElementById("admbody"))).toBeUndefined();
     expect(document.activeElement).toBe(document.querySelector("#admbody h1"));
-    expect(region("say")).toBe("Two-step sign-in was reset for ann@example.test - their sign-ins have ended, "
-      + "and they set it up again at their next sign-in.");
+    expect(region("oops")).toBe("Two-step sign-in was reset for ann@example.test - their sign-ins have ended, "
+      + "and they set it up again at their next sign-in. The employee's page could not be loaded again: "
+      + "The server is busy - try again in a moment.");
+    expect(region("say")).toBe("");
     page.Adm.askReset("e1");                                    // no second reset of the same
     expect(dlg().open).toBe(false);
   });

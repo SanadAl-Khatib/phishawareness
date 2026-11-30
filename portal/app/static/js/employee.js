@@ -578,7 +578,8 @@ const Emp = (() => {
   let changedLeft=0, readAt=0;
   const cacheOld=()=>readAt!==changedLeft;
 
-  async function dashboard(tab='training'){
+  // `lead`: a change went through before this read ("I have read and agree") - its card leads with it (N1011)
+  async function dashboard(tab='training', lead=''){
     const here=choose(tab), at=changedLeft;       // its page is chosen now (R2-F6)
     try{
       const [me,assignments,policies]=await Promise.all([
@@ -590,19 +591,24 @@ const Emp = (() => {
       if(!here()) return false;        // another page chosen meanwhile: nothing drawn over it (R2-F6)
       // not a passing toast over the old screen: say it, and offer the way on
       // (re-review A3 - "Signed in." was announced over a failed load)
-      App.title('Training not loaded');
-      const why=e.status ? e.message : 'The portal did not answer.';      // never the browser's words (N1013)
-      App.view().innerHTML = `
-        <div class="card auth-card">
-          <h1>Your training could not be loaded</h1>
-          <p>${App.esc(why)}</p>
-          <button class="primary" data-n="${NONCE}" data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>
-        </div>`;
-      App.focusHeading(); App.say(why,'alert');
-      return false;
+      return trainingFailed(tab, e.status ? e.message : 'The portal did not answer.', lead);   // (N1013)
     }
     if(!here()) return false;            // another page chosen meanwhile: the later choice wins (R2-F6)
-    render(tab); return true;
+    // drawn - or, an answer it cannot draw, the dashboard's own failure: never a change's (L1)
+    try{ render(tab); }catch(e){ return trainingFailed(tab, App.UNREADABLE, lead); }
+    return true;
+  }
+  const TRAINING_FAILED='Your training could not be loaded';
+  function trainingFailed(tab, why, lead=''){
+    App.title('Training not loaded');
+    App.view().innerHTML = `
+      <div class="card auth-card">
+        <h1>${TRAINING_FAILED}</h1>
+        ${lead ? `<p>${App.esc(lead)}</p>` : ''}<p>${App.esc(why)}</p>
+        <button class="primary" data-n="${NONCE}" data-act="Emp.retry" data-args='["${tab}"]'>Try again</button>
+      </div>`;
+    App.focusHeading(); App.say(lead ? App.leading(lead, TRAINING_FAILED+': '+why) : why,'alert');
+    return false;
   }
 
   function statusBanner(me){
@@ -1443,15 +1449,19 @@ const Emp = (() => {
   }
 
   // a refusal that comes once the Policies page was left names the change (F1 point 10b, N648)
-  const NOT_ACKNOWLEDGED='Not acknowledged: ';
+  const NOT_ACKNOWLEDGED='Not acknowledged: ', ACKNOWLEDGED='Policy acknowledged.';
   async function ackPolicy(pid){
     const here=onPage();
     // its page left meanwhile: said (true wherever), nothing read or drawn there - the next page chosen reads the
     // dashboard again (F1 point 2b)
-    try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); App.toast('Policy acknowledged.');
-      if(!here()){ changedLeft+=1; return; }
-      if(await dashboard('policies') && here() && App.focusLost()) App.regain(); }      // the button went (RP3)
-    catch(e){ App.failNamed(e, here, NOT_ACKNOWLEDGED); }
+    try{ await api('/api/portal/policies/'+pid+'/ack',{method:'POST'}); }
+    catch(e){ App.failNamed(e, here, NOT_ACKNOWLEDGED); return; }
+    if(!here()){ App.toast(ACKNOWLEDGED); changedLeft+=1; return; }
+    // the Policies page read and drawn again outside the change's own try (L1): its failure leads with what was
+    // done (N1011); drawn - or the page left meanwhile - the toast says it
+    const drawn=await dashboard('policies', ACKNOWLEDGED);
+    if(drawn || !here()) App.toast(ACKNOWLEDGED);
+    if(drawn && here() && App.focusLost()) App.regain();      // the button went (RP3)
   }
 
   let histAsked=0;                       // History read again: only the newest read is drawn or said

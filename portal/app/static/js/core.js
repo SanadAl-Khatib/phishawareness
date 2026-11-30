@@ -597,6 +597,10 @@ const App = (() => {
   // on its marked page (the page behind it is inert: its h1 cannot take the focus); else the screen's h1 (N1014 c)
   function regain(){ if(drawerOpen()) intoDrawer(); else focusHeading(); }
 
+  // What a change said that went through, leading a failure that came after it (N1011): said first, as a sentence
+  // of its own - then the failure. No lead: the failure alone.
+  function leading(lead, rest){ return lead ? (/[.!?]$/.test(lead) ? lead : lead+'.')+' '+rest : rest; }
+
   // Times and dates in the page's language (lang=en; British, as its words),
   // never the browser's locale - read aloud in the wrong language (review C4)
   const clock=(iso)=>new Date(iso).toLocaleTimeString('en-GB', {hour:'2-digit', minute:'2-digit'});
@@ -1328,7 +1332,7 @@ const App = (() => {
   // lookup service is shown - these words, with a link to its site (N210, the plan's section 8).
   const CREDIT_HTML='<p class="small muted credit">IP address data is powered by <a href="https://ipinfo.io">IPinfo</a></p>';
 
-  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, focusMark, regain, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
+  return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, focusHeading, focusLost, focusMark, regain, leading, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
            leftSignedIn, leftOver,
