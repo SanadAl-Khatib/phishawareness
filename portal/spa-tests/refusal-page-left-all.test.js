@@ -6,7 +6,8 @@
 // assigned: ", "Not published: " (Publish, Upload & publish), "Not retired: ", "Not created: ", "Not saved: "
 // (Ticketing, Settings), "Test ticket not sent: ", "Connection not tested: "; the employee's "Not ended: ",
 // "Not forgotten: ", "Not reported: " (the Security page), "Not acknowledged: " (a policy), "Not submitted: " (a
-// lesson's answers). In the channel it had (a toast, or the alert line); on its own page as before; once; never
+// lesson's answers). In the alert line (since item 5 every refusal stays there - it was a toast for most); on its own
+// page in its own words, as before; once; never
 // dropped. A success that lands on a page left says what it said before.
 import { NETWORK, deferred, employeePages, loadPortal, portalServer, pressEscape, region, session, unloadPortal, wait, buttonsIn
 } from "./harness.js";
@@ -150,7 +151,7 @@ describe("an administrator's change refused after another page was chosen: the r
     const focus = document.activeElement, said = heard();
     held.resolve(BUSY);
     await wait(400);
-    expect(said()).toEqual([`toast: ${named}${BUSY_WORDS}`]);       // once, in the channel it had
+    expect(said()).toEqual([`oops: ${named}${BUSY_WORDS}`]);        // once, in the alert line (item 5)
     expect(current()).toBe(other);
     expect(document.activeElement).toBe(focus);
   });
@@ -162,7 +163,7 @@ describe("an administrator's change refused after another page was chosen: the r
       const said = heard();
       await act();
       await wait(400);
-      expect(said()).toEqual([`toast: ${BUSY_WORDS}`]);
+      expect(said()).toEqual([`oops: ${BUSY_WORDS}`]);
     });
 
   // since RP4 the two tests' results stay in the message line, where they were a toast (messages-stay.test.js)
@@ -286,9 +287,9 @@ const EMPLOYEE_CHANGES = [
     closedAnyway("wasnt-dlg");
   }, () => tap("My training"), WASNT, "Not reported: ", "oops"],
   ["I have read and agree", async () => { await tap("Policies"); await tap("I have read and agree"); },
-   () => tap("My training"), ACK, "Not acknowledged: ", "toast"],
+   () => tap("My training"), ACK, "Not acknowledged: ", "oops"],
   ["Submit answers", async () => { await toLesson(); await tap("Submit answers"); }, back, EXAM, "Not submitted: ",
-   "toast"],
+   "oops"],
 ];
 
 describe("an employee's change refused after another page was chosen: the refusal names the change", () => {

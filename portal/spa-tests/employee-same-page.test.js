@@ -62,13 +62,14 @@ async function tap(label) {
   b.click();
   await wait(200);
 }
-// every text the toast takes from now on
-function toasts() {
-  const took = [], box = $("toast");
+// every text the toast - or the alert line - takes from now on (since item 5 a refusal stays in the alert line)
+function taken(id) {
+  const took = [], box = $(id);
   new MutationObserver(() => took.push(box.textContent)).observe(box, { childList: true, characterData: true,
                                                                        subtree: true });
   return () => took.filter(Boolean);
 }
+const toasts = () => taken("toast"), alerts = () => taken("oops");
 const reads = () => [ME, ASSIGNMENTS, POLICIES].map((k) => server.sent(k).length);
 async function employee(routes = {}, policies = [POLICY("p1", "Acceptable use", false)]) {
   server = portalServer({ [EMP_SESSION]: session(), ...employeePages(), [ASSIGNMENTS]: { body: [] },
@@ -105,7 +106,7 @@ describe("(a) the same page pressed again, or drawn again by a change's own re-r
     await tap("Policies");
     await tap("I have read and agree");
     await tap("Policies");
-    const said = toasts();
+    const said = alerts();
     held.resolve(BUSY);
     await wait(400);
     expect(said()).toEqual([BUSY_WORDS]);
@@ -125,7 +126,7 @@ describe("(a) the same page pressed again, or drawn again by a change's own re-r
     first.resolve({ body: { acknowledged: true, policy_id: "p1" } }); // its yes: Policies read and drawn again
     await wait(400);
     expect(current()).toBe("Policies");
-    let said = toasts();
+    let said = alerts();
     second.resolve(BUSY);
     await wait(400);
     expect(said()).toEqual([BUSY_WORDS]);                             // its own page's refusal
@@ -161,7 +162,7 @@ describe("(a) the same page pressed again, or drawn again by a change's own re-r
     await tap("Policies");
     await tap("I have read and agree");
     await tap("My training");
-    const said = toasts();
+    const said = alerts();
     held.resolve(BUSY);
     await wait(400);
     expect(said()).toEqual([`Not acknowledged: ${BUSY_WORDS}`]);

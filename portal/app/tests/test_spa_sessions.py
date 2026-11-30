@@ -66,7 +66,7 @@ def test_an_ended_session_or_another_account_is_shown_not_acted_on():
     assert "r.status===409 && err.code==='other_account'" in api
     assert "otherAccount(admin?'admin':'employee');" in api
     assert "err.handled=true;" in api and "if(!quiet" in api
-    assert "if(!e.handled) toast(e.message);" in _fn("fail")
+    assert "if(!e.handled) say(refused(e),'alert');" in _fn("fail")
 
 
 def test_the_signed_out_screen_says_why_and_offers_the_way_back():

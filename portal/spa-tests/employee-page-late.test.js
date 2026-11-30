@@ -291,11 +291,11 @@ describe("a lesson (Start), answered late", () => {
       await wait(400);
       expect(text($("view").querySelector("h1"))).toContain("Phishing basics");
     });
-  test("its refusal on its own page: said (as before)", async () => {
+  test("its refusal on its own page: said (as before - in the alert line since item 5)", async () => {
     await employee({ [LESSON("a1")]: BUSY });
     const said = heard();
     await start(0);
-    expect(said()).toEqual([`toast: ${BUSY_WORDS}`]);
+    expect(said()).toEqual([`oops: ${BUSY_WORDS}`]);
   });
 });
 

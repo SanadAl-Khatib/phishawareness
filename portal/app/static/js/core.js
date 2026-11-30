@@ -26,10 +26,12 @@ const App = (() => {
 
   // The toast is a persistent live region too: it only fades (display:none would
   // take it out of the accessibility tree) and, like say(), gets its text a
-  // moment after it was emptied.
+  // moment after it was emptied. It says "done" alone (RP4's rule): what a person must act on stays in a line
+  // (say). No words: the toast shown goes, and nothing comes (item 5).
   function toast(msg, ms=2600){
     const t=$('toast'); clearTimeout(t._h); clearTimeout(t._s);
     t.classList.add('off'); t.textContent='';
+    if(!msg) return;
     t._s=setTimeout(()=>{ t.textContent=msg; t.classList.remove('off'); },100);
     t._h=setTimeout(()=>{ t.classList.add('off'); t.textContent=''; },100+ms);
   }
@@ -152,11 +154,14 @@ const App = (() => {
             (e)=>{ if(late() && e) e.handled=true; throw e; }];
   }
 
-  // A failed request's sentence - unless the signed-out screen already says it.
-  function fail(e){ if(!e.handled) toast(e.message); }
+  // A failed request's sentence - unless the signed-out screen already says it. A person must act on it: it stays
+  // in the alert line until the next message - it was a 2.6 s toast (RP4's rule, item 5). No answer at all: the
+  // page's own words, never the browser's ("Failed to fetch" - N1013's rule).
+  const refused=(e)=>e.status ? e.message : 'The portal did not answer - try again.';
+  function fail(e){ if(!e.handled) say(refused(e),'alert'); }
   // ... of a change: when its page was left before the answer came (`here()` false), it names the change - "Not
   // synced: <the refusal's own sentence>" (F1 point 10b, N648's pattern); on its own page as before
-  function failNamed(e, here, what){ if(!e.handled) toast(here() ? e.message : what+e.message); }
+  function failNamed(e, here, what){ if(!e.handled) say(here() ? refused(e) : what+refused(e),'alert'); }
 
   // --- a network outside the trusted countries (Phase 7b, N192) ----------------
   // Under Block the portal refuses a request of a running sign-in from such a

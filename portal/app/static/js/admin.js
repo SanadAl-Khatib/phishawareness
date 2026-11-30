@@ -210,7 +210,9 @@ const Adm = (() => {
     const here=onPage();
     App.toast('Syncing with PhishAwareness...');
     let r; try{ r=await api('/api/portal/admin/sync',{method:'POST'}); }
-    catch(e){ App.failNamed(e, here, NOT_SYNCED); return; }      // its page left: named (F1 point 10b)
+    // refused: said in the alert line, and the "Syncing..." toast goes with it (item 5); its page left: named
+    // (F1 point 10b)
+    catch(e){ App.toast(''); App.failNamed(e, here, NOT_SYNCED); return; }
     // who could not be synced, so "Synced 3" never hides a wrong organisation
     const also=[r.not_on_roster?`${r.not_on_roster} not on the staff list`:'',
                 r.unreachable?`PhishAwareness could not be asked about ${r.unreachable}`:'']
@@ -219,7 +221,9 @@ const Adm = (() => {
     // the overview again - where it was pressed only (FX132) - outside the sync's own try (L1): a failure of that
     // read leads with what the sync did (N1011); the focus on its h1, the button gone (RP3)
     const drawn=here() ? await overview(words) : null;
-    if(drawn!==false || !here()) App.toast(words, also?8000:2600);
+    // something left to do (who is not on the staff list, who PhishAwareness could not be asked about): it stays in
+    // the status line, the "Syncing..." toast gone - it was an 8 s toast (RP4's rule, item 5); all done: a toast
+    if(drawn!==false || !here()){ if(also){ App.toast(''); App.say(words); } else App.toast(words); }
     if(here() && App.focusLost()) App.regain();
   }
 

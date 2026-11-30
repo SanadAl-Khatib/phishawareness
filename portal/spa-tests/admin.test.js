@@ -208,12 +208,13 @@ test("PhishAwareness not answering: said in the alert line, the code field not m
   expect(document.activeElement).toBe(document.getElementById("sCode"));
 });
 
-test("a refusal that is not about the code stays a notice - the code field is left alone (RR2)", async () => {
+test("a refusal that is not about the code is said in the alert line - the code field is left alone (RR2; item 5)",
+  async () => {
   await openSettings({ [PUT_SETTINGS]: { status: 400, body: { detail: "pa_base_url must be an http(s) URL" } } });
   document.getElementById("sUrl").value = "ftp://pa.acme.test";
   saveConnection();
   await wait(200);
-  expect(document.getElementById("toast").textContent).toBe("pa_base_url must be an http(s) URL");
+  expect(region("oops")).toBe("pa_base_url must be an http(s) URL");
   expect(document.getElementById("sCode-error").textContent).toBe("");
   expect(document.getElementById("sCode").hasAttribute("aria-invalid")).toBe(false);
 });
