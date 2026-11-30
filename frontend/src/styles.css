@@ -1009,6 +1009,11 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
   padding: 8px 8px 4px; }
 .palette-option { padding: 7px 8px; border-radius: var(--radius-sm); cursor: pointer; overflow-wrap: anywhere; }
 .palette-option.active { background: var(--ink-700); box-shadow: inset 3px 0 0 var(--brand); }
+/* ... in a contrast theme its fill and shadow are dropped: filled in system colours instead (A-4, B3-2b's way) - after
+   its own rule, which a media query alone would not outweigh */
+@media (forced-colors: active) {
+  .palette-option.active { background: Highlight; color: HighlightText; }
+}
 .palette-note { margin: 8px 8px 0; font-size: 12.5px; color: var(--text-dim); }
 .key-hint { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 4px;
   padding: 1px 5px; color: var(--text-faint); }
