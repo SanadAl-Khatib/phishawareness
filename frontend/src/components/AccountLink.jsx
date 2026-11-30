@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { completeLink, inspectLink } from "../api.js";
 import { useLatest } from "../hooks.js";
+import { localDateTime } from "../time.js";
 import AuthCard from "./AuthCard.jsx";
 
 // The page an emailed link opens (first-run setup, an invitation, a password
@@ -159,8 +160,9 @@ export default function AccountLink({ token, onDone, onCancel }) {
       {/* not while saving: the link may already be used and its account moving on */}
       <button type="button" className="link-btn" aria-disabled={busy || undefined}
               onClick={() => { if (!busy) onCancel(); }}>Cancel</button>
-      {info.expires_at && (
-        <div className="note">This link works until {new Date(info.expires_at).toLocaleString()}.</div>
+      {/* as every other date and time of the console - a 24-hour time (N1138); an end it cannot read is not written */}
+      {localDateTime(info.expires_at) && (
+        <div className="note">This link works until {localDateTime(info.expires_at)}.</div>
       )}
     </AuthCard>
   );

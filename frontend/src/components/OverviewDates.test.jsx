@@ -45,8 +45,9 @@ function overview(summary = SUMMARY, profile = {}) {
 const without = (o, key) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
 const panelOf = (heading) => screen.getByRole("heading", { name: heading }).closest(".panel");
 const tiles = () => screen.getByText("Employees scored").closest(".tiles");
-// the time as the console shows its other times: the viewer's own date and time, medium and short (time.js)
-const shown = (at) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
+// the time as the console shows its other times: the viewer's own date and time, medium and short, the time in 24
+// hours (time.js; N1138)
+const shown = (at) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" })
   .format(new Date(at));
 const scoresLines = (scope = document.body) => [...scope.querySelectorAll("p")]
   .filter((p) => p.textContent.startsWith("Scores as of"));

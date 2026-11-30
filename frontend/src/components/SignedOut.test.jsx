@@ -104,9 +104,10 @@ describe("signed in somewhere else", () => {
     const status = document.getElementById("signed-out-text");
     await waitFor(() => expect(status).toHaveTextContent("This account signed in again at"));
     // 21:05 UTC is 06:05 on the 9th in Tokyo - as the viewer's language writes it (review FX96: "6:05" held only
-    // where times are written so); a narrow space before AM / PM is read as any space
+    // where times are written so); the time in 24 hours (N1138); a space is read as any space
     const inZone = (timeZone) => new RegExp(new Intl.DateTimeFormat(undefined, { dateStyle: "medium",
-      timeStyle: "short", timeZone }).format(new Date(WHERE.at)).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      timeStyle: "short", hourCycle: "h23", timeZone }).format(new Date(WHERE.at))
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
       .replace(/\s+/g, "\\s+"));
     expect(status).toHaveTextContent(inZone("Asia/Tokyo"));
     expect(status).not.toHaveTextContent(inZone("UTC"));

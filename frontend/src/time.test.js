@@ -11,9 +11,9 @@ import { localDate, localDateTime, localTime, shortDay } from "./time.js";
 // dates are written so: not under fi-FI, ar-JO).
 const inZone = (iso, timeZone, options) => new Intl.DateTimeFormat(undefined, { ...options, timeZone })
   .format(new Date(iso));
-const TIME = { hour: "numeric", minute: "2-digit" };
+const TIME = { timeStyle: "short", hourCycle: "h23" };                    // 24 hours (N1138; time24.test.js)
 const DATE = { dateStyle: "medium" };
-const DATE_TIME = { dateStyle: "medium", timeStyle: "short" };
+const DATE_TIME = { dateStyle: "medium", timeStyle: "short", hourCycle: "h23" };
 
 describe("instants shown in the viewer's time zone", () => {
   const before = process.env.TZ;
