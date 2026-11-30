@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { listen } from "../notify.js";
 import Announce from "./Announce.jsx";
 
@@ -110,6 +110,7 @@ export default function Toasts() {
     toast.undo();
   };
   const dismiss = (toast) => stack.current.drop(toast.id);
+  const ids = useId();
   const saying = latest && shown.some((t) => t.id === latest.id) ? latest : null;
   return (
     <>
@@ -127,11 +128,12 @@ export default function Toasts() {
          }}>
       {shown.map((toast) => (
         <div key={toast.id} className="toast">
-          <span>{toast.text}</span>
+          <span id={`${ids}-${toast.id}`}>{toast.text}</span>
           {toast.undo && (
             <>
+              {/* described by its toast's words: reached later by Tab or F8, it says what it undoes (A-13) */}
               <button type="button" className="btn btn-xs toast-undo" aria-keyshortcuts="F8"
-                      onClick={() => undo(toast)}>Undo</button>
+                      aria-describedby={`${ids}-${toast.id}`} onClick={() => undo(toast)}>Undo</button>
               <kbd aria-hidden="true">F8</kbd>
               <button type="button" className="btn-ghost btn-xs" aria-label={`Dismiss: ${toast.text}`}
                       onClick={() => dismiss(toast)}>
