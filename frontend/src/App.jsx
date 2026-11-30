@@ -39,6 +39,9 @@ import { codesLeftText } from "./twoStep.js";
 // secret - is remembered in this browser for the next visit.
 const ORG_KEY = "phish_org";
 const ENDS_SOON_MIN = 15;     // "Signed in until" shows the minutes left from here on
+// the K of Ctrl+K on every keyboard layout (R-8): a layout that writes Latin letters by its letter (Dvorak's K, never
+// its T, which sits where QWERTY's K is); one that writes none - Arabic, Hebrew, Russian, Greek - by the key's place
+const isKeyK = (e) => (/^[a-z]$/i.test(e.key ?? "") ? e.key.toLowerCase() === "k" : e.code === "KeyK");
 const SIGN_OUT_BUSY = "Signing out did not finish - the server is busy. Try again in a moment.";
 const SIGN_OUT_UNCONFIRMED = "You are signed out here, but the server did not confirm it - the sign-in "
   + "ends by itself after 30 minutes without use.";
@@ -519,7 +522,7 @@ function Console({ initialLink }) {
   useEffect(() => {
     if (!consoleShown) return undefined;
     function onKey(e) {
-      if (e.key?.toLowerCase() !== "k" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (!isKeyK(e) || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
       if (palette) {
         e.preventDefault();
         setPalette(false);
