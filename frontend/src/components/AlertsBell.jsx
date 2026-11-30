@@ -26,7 +26,8 @@ function keepSeen(tid, list) {
 // the submissions new since this browser last opened it (a report is shown, never counted). Read with the Overview's
 // campaigns read (`sharedCampaigns`: none of its own where the Overview read this round). A disclosure: the button
 // (aria-expanded, aria-controls) over a region named by its heading; Escape gives the focus back to the button, a click
-// or the focus outside closes it, so does `hold` (a dialog, "Still there?"). An entry is App's `onEntry`.
+// or the focus outside closes it, so does `hold` (a dialog, "Still there?"). An entry is App's `onEntry` - `false` when
+// App refused it.
 export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   const ids = useId();
   const [open, setOpen] = useState(false);
@@ -107,7 +108,9 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
                 <li key={c.campaign_id}>
                   <button type="button" className="link-btn" onClick={() => {
                     setOpen(false);
-                    onEntry();
+                    // refused (the Account view holds the page - App's `false`): the focus goes back to the bell,
+                    // never with the entry to the page's body (A-14)
+                    if (onEntry() === false) button.current?.focus();
                   }}>{`${c.name}: ${c.submitted} submitted, ${c.reported} reported`}</button>
                 </li>
               ))}

@@ -623,10 +623,15 @@ function Console({ initialLink }) {
   // minute on): shown until then, the number never promises more (FX13)
   const minutesShown = Math.max(0, Math.floor((leftMs - POLL_MS) / 60_000));
 
-  // another view or organisation: not while the Account view holds the page
+  // another view or organisation: not while the Account view holds the page - `true` when it went ahead (a Campaign
+  // alerts entry refused gives the focus back to the bell: A-14)
   function unlessHeld(go) {
-    if (held) setHeldAsks((n) => n + 1);
-    else go();
+    if (held) {
+      setHeldAsks((n) => n + 1);
+      return false;
+    }
+    go();
+    return true;
   }
   const stillThere = watch.warning && confirming === null;
   const page = PAGES[shown] ? shown : "overview";
