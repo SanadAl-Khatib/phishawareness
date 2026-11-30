@@ -26,7 +26,7 @@ function keepSeen(tid, list) {
 // the submissions new since this browser last opened it (a report is shown, never counted). Read with the Overview's
 // campaigns read (`sharedCampaigns`: none of its own where the Overview read this round). A disclosure: the button
 // (aria-expanded, aria-controls) over a region named by its heading; Escape gives the focus back to the button, a click
-// outside closes it, so does `hold` (a dialog, "Still there?"). An entry is App's `onEntry`.
+// or the focus outside closes it, so does `hold` (a dialog, "Still there?"). An entry is App's `onEntry`.
 export default function AlertsBell({ tenantId, round, hold, onEntry }) {
   const ids = useId();
   const [open, setOpen] = useState(false);
@@ -66,14 +66,18 @@ export default function AlertsBell({ tenantId, round, hold, onEntry }) {
       setOpen(false);
       button.current?.focus();
     }
-    function onDown(e) {
+    // a press outside it - or the focus anywhere outside it: Tab past its last entry or back past its button, a focus
+    // the page moved - closes it, the focus left where it went (A-1: open, it hid what the focus had reached)
+    function outside(e) {
       if (!wrap.current?.contains(e.target)) setOpen(false);
     }
     document.addEventListener("keydown", onKey);
-    document.addEventListener("mousedown", onDown);
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("focusin", outside);
     return () => {
       document.removeEventListener("keydown", onKey);
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("focusin", outside);
     };
   }, [open]);
 

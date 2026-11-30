@@ -206,7 +206,8 @@ describe("Campaign alerts (F9)", () => {
 
   test("its look: under the button, never wider than the screen - across a phone's", () => {
     expect(rulesFor(".alerts-pop")).toMatch(/width:\s*min\(360px,\s*calc\(100vw - 32px\)\)/);
-    expect(media("(max-width: 760px)")).toMatch(/\.alerts-pop \{[^}]*position:\s*fixed/);
+    // changed on purpose (A-1): across a phone's width from the foot of the actions' row - no longer fixed at 72 px
+    expect(media("(max-width: 760px)")).toMatch(/\.alerts-pop \{\s*left:\s*0;\s*right:\s*0;\s*width:\s*auto;/);
     expect(rulesFor(".alerts-badge")).toMatch(/border-radius/);
   });
 });
