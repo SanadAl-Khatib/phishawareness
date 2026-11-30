@@ -471,6 +471,8 @@ def _authenticate(request: Request, header_token: Optional[str], db: Session, *,
     try:
         row = sessions.find(db, token, m.SessionApp.console)
     except sessions.Ended as ended:
+        if ended.session is not None:         # another account's ENDED session: refused as a live one (N1127)
+            check_tab(request, db, ended.session)
         raise SessionEnded(ended.code, sessions.where_signed_in(db, ended.session)) from None
     audit_context.note_session(row.id)        # the audit rows this request writes say so
     require_same_browser(request, db, row)
@@ -528,7 +530,9 @@ def check_tab(request: Request, db: Session, row: m.AuthSession) -> None:
     cannot be decoded names no account: 409 too. A request without the
     header is not refused (a script, an older page). A session whose account
     is gone (a removal mid-request) is not compared - nobody knows its
-    address any more: the checks after this say it has ended. Not for the
+    address any more: the checks after this say it has ended. An ENDED
+    session is compared too (N1127): that account's end, and where it signed
+    in again, are told only to a tab that names it or names none. Not for the
     portal's admin sessions nor an unfinished sign-in."""
     shown = request.headers.get(AS_HEADER)
     if shown is None:

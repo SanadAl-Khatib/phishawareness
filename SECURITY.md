@@ -57,10 +57,12 @@ endpoints actively reject credential-shaped fields.
   which browser family and network), or when the account's password, role or
   existence changes; a 401 says which (`{"detail", "code"}`). Each console
   tab names the account it shows (`X-Console-As`: the address, percent-encoded
-  as UTF-8); a request whose session is another account's - a sign-out
-  included - is refused (409 `other_account`) before anything happens: no
-  idle time moves, nothing is written, counted, paused, changed or signed
-  out (Phase 8, N1005; checked after the same-browser check, before CSRF). A
+  as UTF-8); a request whose session is another account's - live or ended, a
+  sign-out included - is refused (409 `other_account`) before anything
+  happens: no idle time moves, nothing is written, counted, paused, changed
+  or signed out, no cookie is removed, and an ended one's end and newer
+  sign-in are not told (Phase 8, N1005, N1127; checked after the
+  same-browser check, before CSRF). A
   request without the header is not refused; the portal's admin sessions and
   an unfinished sign-in are not part of it. Cookie-
   authenticated state changes need the `X-CSRF-Token` value bound to that
