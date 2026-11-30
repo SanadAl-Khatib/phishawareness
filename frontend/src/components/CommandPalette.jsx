@@ -5,6 +5,7 @@ import Dialog from "./Dialog.jsx";
 
 const MOST = { organisations: 5, people: 6, campaigns: 5 };
 const SAY_AFTER_MS = 500;                     // the number of results, once the typing settles
+const AND = new Intl.ListFormat("en-GB", { type: "conjunction" });
 
 // Phase 8, F8: the command palette - on our Dialog (one dialog stack, the focus kept inside and given back, Escape),
 // its title for a screen reader only. One field, a combobox over a listbox in groups: Go to (`views` - those this
@@ -58,6 +59,10 @@ export default function CommandPalette({ views, organisations, tenantId, canMana
                        act: onCampaign })) },
   ].filter(Boolean);
   const options = groups.flatMap((g) => g.items);
+  // what the field searches, where the eye looks (A-11): this palette's own groups - pages always, organisations for a
+  // super administrator, people while an organisation is open, campaigns for Manage's roles; its name stays. Joined as
+  // the console's own English words are written ("pages, people and campaigns"), not in the viewer's language
+  const searches = `Search ${AND.format(groups.map((g) => (g.key === "views" ? "pages" : g.name.toLowerCase())))}`;
   const at = options.length ? Math.min(active, options.length - 1) : -1;
   const current = at >= 0 ? options[at] : null;
   const optionId = (item) => `${ids}-${item.id}`;
@@ -100,7 +105,7 @@ export default function CommandPalette({ views, organisations, tenantId, canMana
   return (
     <Dialog title="Search the console" hideTitle className="palette" onCancel={onClose}>
       <input className="input palette-field" role="combobox" aria-label="Search the console" aria-expanded="true"
-             aria-controls={`${ids}-list`} aria-autocomplete="list"
+             placeholder={searches} aria-controls={`${ids}-list`} aria-autocomplete="list"
              aria-activedescendant={activeId ?? undefined}
              value={query} onKeyDown={keys}
              onChange={(e) => {
