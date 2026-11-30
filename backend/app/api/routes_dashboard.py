@@ -7,7 +7,8 @@ Access model:
 
 All aggregates are computed over the *visible* employee set so a
 departmental viewer's summary, heatmap, and campaign stats only reflect
-their own department.
+their own department - and the campaigns listed and counted are only
+those that reached their department's people (N1139).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from app.api.security import (
     dept_filter_for,
     enforce_tenant,
     require_roles,
+    visible_campaign_filter,
     visible_employee_filter,
     visible_employee_ids,
 )
@@ -70,7 +72,8 @@ def summary(tenant_id: str, db: Session = Depends(get_db),
                 .filter(cs.tenant_id == tenant_id, cs.breached.is_(True),
                         cs.employee_id.in_(visible_employee_ids(tenant_id, user)))
                 .scalar())
-    n_campaigns = db.query(m.Campaign).filter_by(tenant_id=tenant_id).count()
+    # the campaigns this viewer is served, as `campaigns` lists them (N1139)
+    n_campaigns = db.query(m.Campaign).filter(*visible_campaign_filter(tenant_id, user)).count()
     # when the scores this answer counts were computed (N1007): the newest of the same rows as `scored`,
     # so a department viewer is told their own department's; none counted, None
     newest = max((r.computed_at for r in scores), default=None)
@@ -128,7 +131,7 @@ def campaigns(tenant_id: str, db: Session = Depends(get_db),
               user: CurrentUser = Depends(_ANY_ROLE)):
     enforce_tenant(user, tenant_id)
     visible = visible_employee_ids(tenant_id, user)
-    camps = db.query(m.Campaign).filter_by(tenant_id=tenant_id).all()
+    camps = db.query(m.Campaign).filter(*visible_campaign_filter(tenant_id, user)).all()
 
     # counted in the database, a fixed number of queries however many
     # campaigns and events there are (audit M7)

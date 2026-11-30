@@ -35,7 +35,10 @@ in with regression tests (`backend/app/tests/test_security.py`,
 
 Everything an authenticated user reaches is scoped to their tenant by
 `enforce_tenant`, and a departmental viewer is further scoped to their own
-department. The measurement core **never stores credentials** - by construction
+department. A departmental viewer is served only the campaigns that reached
+their department's people - one of its active people was targeted or has an
+event in it - and any other campaign is left out of every list and count, as
+if it did not exist. The measurement core **never stores credentials** - by construction
 there is no password/secret column on the event path, and the ingestion
 endpoints actively reject credential-shaped fields.
 

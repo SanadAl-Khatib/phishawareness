@@ -109,6 +109,14 @@ def test_the_summarys_breached_people_are_counted_by_postgres():
     every_case_at_once(TestClient(app))
 
 
+def test_a_department_viewers_campaigns_are_chosen_by_postgres():
+    """N1139: the campaigns a department viewer is served - those that reached their people, by a target or by
+    an event - are chosen by Postgres (two IN subqueries over the visible people) as on SQLite. On a client of
+    its own, as the test above."""
+    from app.tests.test_department_viewer_campaigns import every_case_at_once
+    every_case_at_once(TestClient(app))
+
+
 def test_integration_status_groups_by_json_source(client):
     """M7: the JSON-path GROUP BY behind the integration health panel."""
     tid, h = _org(client, n_campaigns=1)
