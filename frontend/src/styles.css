@@ -906,6 +906,9 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
   background: var(--ink-700); color: var(--text); border: 1px solid var(--line-strong); box-shadow: var(--shadow);
   font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
 .toast .btn { margin-left: auto; flex: none; }
+.toast kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 4px;
+  padding: 1px 5px; color: var(--text-faint); flex: none; }   /* F8 beside Undo (F5b) */
+.toast .btn-ghost { flex: none; }
 @media (max-width: 760px) {
   .toasts { left: 16px; width: auto; max-width: none; }
 }

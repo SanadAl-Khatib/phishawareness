@@ -171,6 +171,21 @@ describe("People's saved view (F3)", () => {
       expect(stored()).toEqual({ dept: "IT", band: "Low", sort: "name" });
     });
 
+  // F5b: from the search field, where Clear filters leaves the focus, F8 reaches the toast's Undo (Ctrl+Z there is the
+  // field's own); Enter puts the filters back, and the focus returns to the field
+  test("after Clear filters, F8 reaches its Undo from the search field - and the focus comes back to it", async () => {
+    const user = await console_("#/people?band=Low");
+    await drawn();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    const search = screen.getByRole("textbox", { name: "Search by name or job title" });
+    expect(search).toHaveFocus();
+    await user.keyboard("{F8}");
+    expect(within(document.querySelector(".toasts")).getByRole("button", { name: "Undo" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(window.location.hash).toBe("#/people?band=Low");
+    expect(search).toHaveFocus();
+  });
+
   test("no filter set, no Clear filters", async () => {
     await console_("#/people?sort=name");
     await drawn();

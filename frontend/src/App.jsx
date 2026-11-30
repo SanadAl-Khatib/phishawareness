@@ -25,6 +25,7 @@ import ReviewList from "./components/ReviewList.jsx";
 import SecurityPanel from "./components/SecurityPanel.jsx";
 import StillThere from "./components/StillThere.jsx";
 import Toasts from "./components/Toasts.jsx";
+import Announce from "./components/Announce.jsx";
 import Trends from "./components/Trends.jsx";
 import ThemeSwitch from "./components/ThemeSwitch.jsx";
 import { Icon, Mark } from "./components/icons.jsx";
@@ -90,29 +91,6 @@ function PageTitle({ text }) {
   return null;
 }
 
-// A polite live region filled just AFTER it is on screen: one that appears
-// with its text is not announced (a page opened inside the last quarter of
-// an hour). It sits outside the shell, which is inert while "Still there?"
-// shows (review FX13).
-// A text it has when it is first drawn is put in only after the region has been
-// in the page a moment (a timer: a region and its text put in in one task - as
-// a screen's first draw does in a real browser - is not announced as a rule:
-// BD50-1; the user's Gate 2 answer J2, N906); a later change is said at once,
-// as before.
-const FIRST_SAY_MS = 100;
-function Announce({ text, className }) {
-  const [said, setSaid] = useState("");
-  const up = useRef(false);           // the region has been in the page a moment
-  useEffect(() => {
-    if (up.current) {
-      setSaid(text);
-      return undefined;
-    }
-    const timer = setTimeout(() => { up.current = true; setSaid(text); }, FIRST_SAY_MS);
-    return () => clearTimeout(timer);
-  }, [text]);
-  return <span className={className} aria-live="polite">{said}</span>;
-}
 // The organisation the super administrator last opened: rememberOrg writes only
 // an id, never an empty one - an empty one is none, and removed (E2b, N900).
 function rememberedOrg() {

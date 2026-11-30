@@ -1,11 +1,14 @@
 // Phase 8, F5 (his 1.5, with the go's decision 3): short notes that come and go - toasts - for three things only:
-// "Exported n selected people." (4.5 s) and "Filters cleared." / "Selection cleared." (8 s, each with Undo: a state the
-// page puts back on its own). The console's notices, banners and live regions stay as they are. One polite region for
-// the stack - never a status region per toast, which some readers say twice; at most three, the newest first; a toast
-// never takes the focus; its time stands still while it is pointed at or holds the focus; Undo puts back and goes - and
-// after its time does nothing; the focus that went to Undo goes back where it came from. The stack is inside `.shell`
-// (so "Still there?" and every dialog put its Undo out of reach with the rest of the page), and a move to another view,
-// organisation or account takes its toasts away: an Undo belongs to the page it was made on. Timers are faked.
+// "Exported n selected people." (4.5 s) and "Filters cleared." / "Selection cleared." (each with Undo: a state the page
+// puts back on its own). The console's notices, banners and live regions stay as they are.
+// F5b (the manager's finding on 6475718; WCAG 2.2.1, 2.1.1): an Undo has NO clock - it stays until it is used,
+// dismissed or replaced by a newer Undo (one at a time); F8 takes the focus to it from anywhere in the page - the
+// search field after "Clear filters" too - said in the toast's sentence and shown beside Undo. One polite region says
+// each toast's sentence (filled after it is on the page - J2's Announce; again for the same words); the stack itself
+// is no region. At most three, the newest first; a toast never takes the focus by itself; an export's time stands
+// still while the stack is pointed at or holds the focus; Undo and Dismiss give the focus back where it came from.
+// The stack is inside `.shell` (so "Still there?" and every dialog put its Undo out of reach - F8 too), and a move to
+// another view, organisation or account takes its toasts away: an Undo belongs to the page it was made on.
 import React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -21,20 +24,35 @@ import Toasts from "./Toasts.jsx";
 
 const stack = () => document.querySelector(".toasts");
 const said = () => [...stack().querySelectorAll(".toast")].map((t) => t.firstChild.textContent);
+const sentence = () => document.querySelector(".toasts-said").textContent;
 const pass = (ms) => act(() => { vi.advanceTimersByTime(ms); });
+const f8 = () => fireEvent.keyDown(document.activeElement || document.body, { key: "F8" });
 
-describe("the toasts (F5)", () => {
+describe("the toasts (F5, F5b)", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
   const drawn = () => render(<main><button type="button">Before</button><Toasts /></main>);
 
-  test("one polite region holds the stack, on the page from the start; no toast is a region of its own", () => {
+  test("one polite region says each toast's sentence, once on the page; the stack is no region", () => {
     drawn();
-    expect(stack()).toHaveAttribute("aria-live", "polite");
-    expect(stack()).toBeEmptyDOMElement();
+    const region = document.querySelector(".toasts-said");
+    expect(region).toHaveAttribute("aria-live", "polite");
+    expect(stack()).not.toHaveAttribute("aria-live");
+    expect(stack().querySelectorAll("[role], [aria-live]")).toHaveLength(0);
     act(() => { toasts.exported(12); });
     expect(said()).toEqual(["Exported 12 selected people."]);
-    expect(stack().querySelectorAll("[role], [aria-live]")).toHaveLength(0);
+    pass(100);
+    expect(sentence()).toBe("Exported 12 selected people.");
+    act(() => { toasts.filtersCleared(vi.fn()); });
+    pass(100);
+    expect(sentence()).toBe("Filters cleared. Press F8 to reach Undo.");
+    act(() => { toasts.filtersCleared(vi.fn()); });                       // the same words again: said again
+    expect(sentence()).toBe("");
+    pass(100);
+    expect(sentence()).toBe("Filters cleared. Press F8 to reach Undo.");
+    fireEvent.click(within(stack()).getByRole("button", { name: "Undo" }));
+    pass(100);
+    expect(sentence()).toBe("");                                           // gone: nothing of it left to read
   });
 
   test("an export's toast is plain and exact - one person is a person - and goes after 4.5 s", () => {
@@ -47,47 +65,55 @@ describe("the toasts (F5)", () => {
     expect(said()).toEqual([]);
   });
 
-  test("Filters cleared: Undo puts them back, once, and the toast goes; untouched it stays 8 s", () => {
+  test("an Undo has no clock: it stays until it is used - Undo puts back, once, and goes", () => {
     drawn();
     const undo = vi.fn();
     act(() => { toasts.filtersCleared(undo); });
+    pass(60 * 60 * 1000);
     expect(said()).toEqual(["Filters cleared."]);
-    pass(7999);
-    fireEvent.click(within(stack()).getByRole("button", { name: "Undo" }));
+    const button = within(stack()).getByRole("button", { name: "Undo" });
+    expect(button).toHaveAttribute("aria-keyshortcuts", "F8");
+    expect(button.parentElement.querySelector("kbd")).toHaveTextContent("F8");
+    expect(button.parentElement.querySelector("kbd")).toHaveAttribute("aria-hidden", "true");
+    fireEvent.click(button);
     expect(undo).toHaveBeenCalledTimes(1);
-    expect(said()).toEqual([]);
-    act(() => { toasts.selectionCleared(vi.fn()); });
-    expect(said()).toEqual(["Selection cleared."]);
-    pass(8000);
     expect(said()).toEqual([]);
   });
 
-  test("Undo after the toast's time does nothing", () => {
+  test("... or dismissed: it goes, and its Undo with it", () => {
     drawn();
     const undo = vi.fn();
     act(() => { toasts.selectionCleared(undo); });
-    const button = within(stack()).getByRole("button", { name: "Undo" });
-    pass(8000);
-    fireEvent.click(button);
+    fireEvent.click(within(stack()).getByRole("button", { name: "Dismiss: Selection cleared." }));
+    expect(said()).toEqual([]);
     expect(undo).not.toHaveBeenCalled();
   });
 
-  test("at most three, the newest first - the oldest goes, its Undo with it", () => {
+  test("... or replaced: one Undo at a time - a newer one takes the older one's place", () => {
     drawn();
     const first = vi.fn();
     act(() => {
       toasts.filtersCleared(first);
       toasts.exported(2);
       toasts.selectionCleared(vi.fn());
-      toasts.exported(3);
     });
-    expect(said()).toEqual(["Exported 3 selected people.", "Selection cleared.", "Exported 2 selected people."]);
+    expect(said()).toEqual(["Selection cleared.", "Exported 2 selected people."]);
     expect(within(stack()).getAllByRole("button", { name: "Undo" })).toHaveLength(1);
-    pass(8000);
     expect(first).not.toHaveBeenCalled();
   });
 
-  test("a toast never takes the focus", () => {
+  test("at most three, the newest first", () => {
+    drawn();
+    act(() => {
+      toasts.exported(1);
+      toasts.exported(2);
+      toasts.filtersCleared(vi.fn());
+      toasts.exported(3);
+    });
+    expect(said()).toEqual(["Exported 3 selected people.", "Filters cleared.", "Exported 2 selected people."]);
+  });
+
+  test("a toast never takes the focus by itself", () => {
     drawn();
     const before = screen.getByRole("button", { name: "Before" });
     before.focus();
@@ -95,28 +121,62 @@ describe("the toasts (F5)", () => {
     expect(before).toHaveFocus();
   });
 
-  test("its time stands still while it is pointed at, or holds the focus - and goes on with what was left", () => {
+  test("F8 takes the focus to the newest Undo - from anywhere; with no Undo shown it does nothing", () => {
+    drawn();
+    const before = screen.getByRole("button", { name: "Before" });
+    before.focus();
+    f8();
+    expect(before).toHaveFocus();
+    act(() => { toasts.exported(3); });
+    f8();
+    expect(before).toHaveFocus();                                          // an export has no Undo
+    act(() => { toasts.selectionCleared(vi.fn()); });
+    f8();
+    expect(within(stack()).getByRole("button", { name: "Undo" })).toHaveFocus();
+  });
+
+  test("F8 with a key held is not ours", () => {
     drawn();
     act(() => { toasts.filtersCleared(vi.fn()); });
-    pass(5000);
+    const before = screen.getByRole("button", { name: "Before" });
+    before.focus();
+    for (const held of [{ ctrlKey: true }, { altKey: true }, { shiftKey: true }, { metaKey: true }]) {
+      fireEvent.keyDown(before, { key: "F8", ...held });
+      expect(before).toHaveFocus();
+    }
+  });
+
+  test("F8 does not reach into a page held out of reach (a dialog over it)", () => {
+    render(<main><button type="button">Before</button><div inert=""><Toasts /></div></main>);
+    act(() => { toasts.filtersCleared(vi.fn()); });
+    const before = screen.getByRole("button", { name: "Before" });
+    before.focus();
+    f8();
+    expect(before).toHaveFocus();
+  });
+
+  test("an export's time stands still while the stack is pointed at, or holds the focus - and goes on", () => {
+    drawn();
+    act(() => { toasts.exported(5); });
+    pass(2000);
     fireEvent.mouseEnter(stack());
     pass(60000);
-    expect(said()).toEqual(["Filters cleared."]);
+    expect(said()).toEqual(["Exported 5 selected people."]);
     fireEvent.mouseLeave(stack());
-    pass(2999);
-    expect(said()).toEqual(["Filters cleared."]);
+    pass(2499);
+    expect(said()).toEqual(["Exported 5 selected people."]);
     pass(1);
     expect(said()).toEqual([]);
-    act(() => { toasts.selectionCleared(vi.fn()); });
-    const undo = within(stack()).getByRole("button", { name: "Undo" });
-    act(() => { undo.focus(); });
+    act(() => {
+      toasts.selectionCleared(vi.fn());
+      toasts.exported(6);
+    });
+    act(() => { within(stack()).getByRole("button", { name: "Undo" }).focus(); });
     pass(60000);
-    expect(said()).toEqual(["Selection cleared."]);
+    expect(said()).toEqual(["Exported 6 selected people.", "Selection cleared."]);
     act(() => { screen.getByRole("button", { name: "Before" }).focus(); });
-    pass(7999);
+    pass(4500);
     expect(said()).toEqual(["Selection cleared."]);
-    pass(1);
-    expect(said()).toEqual([]);
   });
 
   test("a toast that comes while the stack is held waits too", () => {
@@ -130,31 +190,35 @@ describe("the toasts (F5)", () => {
     expect(said()).toEqual([]);
   });
 
-  test("the focus that went to Undo goes back where it came from", () => {
+  test("the focus that went to Undo - or Dismiss - goes back where it came from, and the stack holds no time", () => {
     drawn();
     const before = screen.getByRole("button", { name: "Before" });
     act(() => { toasts.filtersCleared(vi.fn()); });
-    const undo = within(stack()).getByRole("button", { name: "Undo" });
     act(() => { before.focus(); });
-    act(() => { undo.focus(); });
-    fireEvent.click(undo);
+    f8();
+    fireEvent.click(within(stack()).getByRole("button", { name: "Undo" }));
     expect(before).toHaveFocus();
-    act(() => { toasts.exported(1); });                                   // the stack holds no time any more
+    act(() => { toasts.exported(1); });
     pass(4500);
     expect(said()).toEqual([]);
+    act(() => { toasts.selectionCleared(vi.fn()); });
+    f8();
+    fireEvent.click(within(stack()).getByRole("button", { name: "Dismiss: Selection cleared." }));
+    expect(before).toHaveFocus();
   });
 
   test("only the go's three: the bus says nothing else", () => {
     expect(Object.keys(toasts).sort()).toEqual(["exported", "filtersCleared", "selectionCleared"]);
     expect(Object.isFrozen(toasts)).toBe(true);
     const source = readFileSync(join(process.cwd(), "src", "notify.js"), "utf-8");
-    expect(source.match(/^export /gm)).toHaveLength(4);                   // toasts, listen and the two times
+    expect(source.match(/^export /gm)).toHaveLength(3);                   // toasts, listen and the export's time
   });
 
-  test("their look: at the page's corner, over the content and under every dialog and drawer", () => {
+  test("their look: at the page's corner, over the content and under every dialog and drawer; the key beside Undo", () => {
     expect(rulesFor(".toasts")).toMatch(/position:\s*fixed/);
     expect(rulesFor(".toasts")).toMatch(/z-index:\s*30/);
     expect(rulesFor(".toast")).toMatch(/box-shadow:\s*var\(--shadow\)/);
+    expect(rulesFor(".toast kbd")).toMatch(/font-family:\s*var\(--mono\)/);
   });
 });
 
