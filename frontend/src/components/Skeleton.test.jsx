@@ -1,8 +1,11 @@
 // Phase 8, F6 (his 1.6): People, the Overview and Trends, while read, are drawn as their shape - quiet bars where the
 // rows, the tiles or the chart will be - and SAID in their old words ("Loading people...", "Loading overview...",
-// "Computing trend..."): one shared piece, a status region marked busy whose words are those, the bars hidden from a
-// screen reader. People: seven rows. His Overview's had no status role (B14): ours has. Trends says it in its own status
-// region (there from the start, X6) - no second region inside it. An error replaces it; a read again shows it again.
+// "Computing trend..."): one shared piece, the bars hidden from a screen reader. People: seven rows. His Overview's had
+// no status role (B14): ours has. Trends says it in its own status region (there from the start, X6) - no second region
+// inside it. An error replaces it; a read again shows it again.
+// F6b (the manager's finding on fef33c0): a live region put in already holding its words is not said (chat 50's look:
+// BD50-1; J2) - the words go into the region a moment after it is on the page (App's Announce, N906), and nothing
+// around them is marked busy: a busy region - or one inside a busy frame - holds its news back.
 import React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -10,12 +13,15 @@ import { describe, expect, test } from "vitest";
 import App from "../App.jsx";
 import { media, outside, rulesFor } from "../test/css.js";
 import { deferred, fakeServer, signIn } from "../test/server.js";
+import Overview from "./Overview.jsx";
+import People from "./People.jsx";
 import Trends from "./Trends.jsx";
 
 const D = "/api/v1/tenants/t1/dashboard";
 const NOT_HERE = { status: 500, body: { detail: "not in this test" } };
 const NEVER = () => new Promise(() => {});
-const busy = (words) => screen.getAllByRole("status").find((r) => r.textContent === words);
+const regionOf = (words) => screen.getAllByRole("status").find((r) => r.textContent === words);
+const frame = () => document.querySelector(".skeleton-wrap");
 const points = (n) => Array.from({ length: n }, (_, i) => ({
   date: `2026-01-${String(i + 1).padStart(2, "0")}`, mean_hrs: 50 - i * 0.5, high_or_critical: 3, n: 40 }));
 
@@ -29,22 +35,30 @@ function at(hash, routes) {
 }
 
 describe("a view being read is drawn as its shape, and said (F6)", () => {
-  test("People: a busy status region saying \"Loading people...\", seven rows drawn and not read", async () => {
-    await at("#/people");
-    const region = await waitFor(() => busy("Loading people..."));
-    expect(region).toHaveAttribute("aria-busy", "true");
-    const drawn = region.querySelector(".skeleton");
-    expect(drawn).toHaveAttribute("aria-hidden", "true");
-    expect(drawn.querySelectorAll(".skeleton-bar:not(.head)")).toHaveLength(7);
-    expect(document.querySelector(".spinner")).toBeNull();
-  });
+  test("People: a status region, put in empty, then saying \"Loading people...\"; seven rows drawn and not read",
+    async () => {
+      fakeServer({ [`GET ${D}/employees`]: NEVER });
+      render(<main><People tenantId="t1" refreshKey={0} onSelect={() => {}} /></main>);
+      const region = frame().querySelector("[role='status']");
+      expect(region).toBeEmptyDOMElement();                              // on the page first ...
+      await waitFor(() => expect(regionOf("Loading people...")).toBe(region));   // ... then its words: said
+      expect(frame().querySelector("[aria-busy]")).toBeNull();
+      expect(frame()).not.toHaveAttribute("aria-busy");
+      const drawn = frame().querySelector(".skeleton");
+      expect(drawn).toHaveAttribute("aria-hidden", "true");
+      expect(drawn.querySelectorAll(".skeleton-bar:not(.head)")).toHaveLength(7);
+      expect(document.querySelector(".spinner")).toBeNull();
+    });
 
-  test("the Overview: a status region too (his had none - B14), busy, its tiles drawn", async () => {
-    await at("#/overview");
-    const region = await waitFor(() => busy("Loading overview..."));
-    expect(region).toHaveAttribute("aria-busy", "true");
-    expect(region.querySelectorAll(".skeleton-tile")).toHaveLength(4);
-    expect(region.querySelector(".skeleton")).toHaveAttribute("aria-hidden", "true");
+  test("the Overview: a status region too (his had none - B14), said the same way; its tiles drawn", async () => {
+    fakeServer(Object.fromEntries(["summary", "departments", "campaigns", "trend"].map((p) => [`GET ${D}/${p}`, NEVER])));
+    render(<main><Overview tenantId="t1" refreshKey={0} /></main>);
+    const region = frame().querySelector("[role='status']");
+    expect(region).toBeEmptyDOMElement();
+    await waitFor(() => expect(regionOf("Loading overview...")).toBe(region));
+    expect(frame().querySelector("[aria-busy]")).toBeNull();
+    expect(frame().querySelectorAll(".skeleton-tile")).toHaveLength(4);
+    expect(frame().querySelector(".skeleton")).toHaveAttribute("aria-hidden", "true");
   });
 
   test("Trends: said in its own status region - no second region inside it - the chart drawn", async () => {
