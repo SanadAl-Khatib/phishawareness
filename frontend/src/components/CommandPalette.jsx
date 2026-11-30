@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { getEmployees, listCampaigns } from "../api.js";
+import Announce from "./Announce.jsx";
 import Dialog from "./Dialog.jsx";
 
 const MOST = { organisations: 5, people: 6, campaigns: 5 };
@@ -44,13 +45,13 @@ export default function CommandPalette({ views, organisations, tenantId, canMana
       act: v.act })) },
     organisations && { key: "organisations", name: "Organisations", items: organisations.filter((o) => has(o.name))
       .slice(0, MOST.organisations).map((o) => ({ id: `o-${o.id}`, text: o.name, act: o.act })) },
-    tenantId && { key: "people", name: "People",
+    tenantId && { key: "people", name: "People", failed: Boolean(peopleErr),
       note: peopleErr ? `Couldn't load people: ${peopleErr}` : people === null ? "Loading people..." : "",
       items: (people || []).filter((p) => has(p.full_name, p.department, p.job_title)).slice(0, MOST.people)
         .map((p) => ({ id: `p-${p.employee_id}`, text: p.full_name,
                        detail: [p.department, p.job_title].filter(Boolean).join(" - "),
                        act: () => onPerson({ id: p.employee_id, name: p.full_name }) })) },
-    tenantId && canManage && { key: "campaigns", name: "Campaigns",
+    tenantId && canManage && { key: "campaigns", name: "Campaigns", failed: Boolean(campaignsErr),
       note: campaignsErr ? `Couldn't load campaigns: ${campaignsErr}` : campaigns === null ? "Loading campaigns..." : "",
       items: (campaigns || []).filter((c) => has(c.name)).slice(0, MOST.campaigns)
         .map((c) => ({ id: `c-${c.id}`, text: c.name, detail: (c.attack_vector || "").replace(/_/g, " "),
@@ -125,8 +126,12 @@ export default function CommandPalette({ views, organisations, tenantId, canMana
           </div>
         ))}
       </div>
-      {/* a read that failed, or is on its way - and nothing found: said in the list's place, not as an option */}
-      {groups.filter((g) => g.note).map((g) => <p key={g.key} className="palette-note">{g.note}</p>)}
+      {/* a read that failed, or is on its way - and nothing found: said in the list's place, not as an option. A failed
+          read is said too, once, as it fails - its note is a status region (A-6): the focus stays in the field, so a
+          note the eye sees there is never read; a read on its way is not said (noise at every opening) */}
+      {groups.filter((g) => g.note).map((g) => (g.failed
+        ? <Announce key={g.key} role="status" className="palette-note" text={g.note} />
+        : <p key={g.key} className="palette-note">{g.note}</p>))}
       {!options.length && <p className="palette-note">No matches</p>}
       <div className="sr-only" aria-live="polite">{said}</div>
     </Dialog>
