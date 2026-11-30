@@ -114,9 +114,9 @@ test("the test ticket's result stays in the message line - a failure as an alert
                                                               { body: { ok: true } }] });
   await go("Ticketing");
   await tap("Send test ticket");
-  expect(region("oops")).toBe("Test failed: timeout");
+  expect(region("oops")).toBe("Test ticket failed: timeout");
   await wait(10_000);                                                    // long past a toast's 2.6 s
-  expect(region("oops")).toBe("Test failed: timeout");
+  expect(region("oops")).toBe("Test ticket failed: timeout");
   await tap("Send test ticket");
   expect(region("say")).toBe("Test ticket sent.");
   expect(region("toast")).toBe("");
@@ -127,7 +127,7 @@ test("the connection test's result stays in the message line - a failure as an a
                                                          { body: { ok: true, employees: 12 } }] });
   await go("Settings");
   await tap("Test connection");
-  expect(region("oops")).toBe("Failed: no answer");
+  expect(region("oops")).toBe("Connection test failed: no answer");
   await tap("Test connection");
   expect(region("say")).toBe("Connected (12 employees).");
   await wait(10_000);

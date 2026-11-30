@@ -1235,7 +1235,7 @@ const Adm = (() => {
   async function testTicket(){
     const here=onPage();
     try{ const r=await api('/api/portal/admin/ticket-config/test',{method:'POST'});
-      App.say(r.ok ? 'Test ticket sent.' : 'Test failed: '+(r.reason||r.response||r.status_code||'error'),
+      App.say(r.ok ? 'Test ticket sent.' : 'Test ticket failed: '+(r.reason||r.response||r.status_code||'error'),
               r.ok ? 'status' : 'alert');                 // it stays - not a passing toast (RP4)
       if(here()){ await ticketing(); if(here() && App.focusLost()) App.regain(); }      // the button went (RP3)
     }catch(e){ App.failNamed(e, here, TICKET_NOT_SENT); }
@@ -1431,7 +1431,7 @@ const Adm = (() => {
   async function testSettings(){
     const here=onPage();
     try{ const r=await api('/api/portal/admin/settings/test',{method:'POST'});
-      App.say(r.ok ? `Connected (${r.employees} employees).` : 'Failed: '+(r.error||'error'),
+      App.say(r.ok ? `Connected (${r.employees} employees).` : 'Connection test failed: '+(r.error||'error'),
               r.ok ? 'status' : 'alert');                 // it stays - not a passing toast (RP4)
     }catch(e){ App.failNamed(e, here, NOT_TESTED); }
   }
