@@ -166,8 +166,11 @@ test.each([
 });
 
 describe("every colour is a token of a palette", () => {
-  // the stylesheet without its palette blocks
-  const rest = () => Object.values(OPENING).reduce((s, opening) => s.replace(blockOf(opening), ""), css);
+  // the stylesheet without its palette blocks - and the print sheet's, the light palette's own values again (F7: kept
+  // the same as the light block by print.test.jsx; changed on purpose)
+  const PRINTED = /@media print \{\s*:root, \[data-theme\] \{[^}]*\}/;
+  const rest = () => Object.values(OPENING).reduce((s, opening) => s.replace(blockOf(opening), ""), css)
+    .replace(PRINTED, "");
 
   test("no colour is written outside the palettes - no hex value, no rgb() / rgba()", () => {
     expect(rest().match(/:[^;{}]*#[0-9a-fA-F]{3,8}\b[^;{}]*/g)).toBeNull();

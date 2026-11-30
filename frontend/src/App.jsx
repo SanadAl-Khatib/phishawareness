@@ -9,7 +9,7 @@ import { takeLinkToken } from "./link.js";
 import { POLL_MS, useSessionWatch } from "./sessionWatch.js";
 import { readRoute, routeHash } from "./route.js";
 import { useShell } from "./shell.js";
-import { localTime } from "./time.js";
+import { localDate, localTime } from "./time.js";
 import AccountLink from "./components/AccountLink.jsx";
 import AuthCard from "./components/AuthCard.jsx";
 import ConfirmNetwork from "./components/ConfirmNetwork.jsx";
@@ -733,6 +733,11 @@ function Console({ initialLink }) {
         {/* a click outside the open drawer closes it; Escape does the same from the keyboard */}
         {drawerOpen && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
         <main className="workspace" id="main-content" tabIndex={-1} ref={workspace}>
+        {/* printed only (F7): what is printed - not a heading (the view's h1 is), hidden from a screen reader */}
+        <div className="print-head" aria-hidden="true">
+          {[PRODUCT, pageName, isSuper ? org?.name : null, localDate(new Date().toISOString())].filter(Boolean)
+            .join(" - ")}
+        </div>
         <div className="topbar">
           <button type="button" className="menu-btn" aria-label="Menu" aria-expanded={drawerOpen}
                   aria-controls="app-nav" ref={menuButton} onClick={() => setNavOpen(true)}>

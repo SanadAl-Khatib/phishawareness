@@ -912,6 +912,76 @@ input[type="file"]::file-selector-button { background: var(--ink-700); color: va
 @media (max-width: 760px) {
   .toasts { left: 16px; width: auto; max-width: none; }
 }
+/* the console printed (F7): in the LIGHT palette's values whatever the screen shows (print.test.jsx keeps them the
+   light block's own), only the content - the sidebar, the top bar, the drawer and every scrim, the toasts, the palette,
+   Campaign alerts and the skip link are not printed; a line at the top says what is printed */
+.print-head { display: none; }
+@media print {
+  :root, [data-theme] {
+    color-scheme: light;
+    --ink-900: #f1f3f4;
+    --ink-800: #fcfdfd;
+    --ink-750: #e9edef;
+    --ink-700: #e1e6e8;
+    --ink-600: #d6dde0;
+    --line: #d6dde0;
+    --line-soft: #e5eaec;
+    --line-strong: rgba(55, 76, 82, 0.42);
+    --field-edge: #889598;
+    --text: #1a262d;
+    --text-dim: #42545c;
+    --text-faint: #4c5f67;
+    --brand: #0a5f67;
+    --brand-solid: #0a5f67;
+    --brand-solid-hover: #0c5860;
+    --brand-dim: #7fb9b2;
+    --on-brand: #fcfdfd;
+    --low: #0a6b4a;
+    --moderate: #7a5300;
+    --high: #98440a;
+    --critical: #a82a34;
+    --critical-text: #96122b;
+    --on-band: #ffffff;
+    --low-chip: #dae9e4;
+    --moderate-chip: #eae5da;
+    --high-chip: #eee3db;
+    --critical-chip: #efdbdd;
+    --low-chip-edge: #a7cabe;
+    --moderate-chip-edge: #cfc2a4;
+    --high-chip-edge: #d9bca8;
+    --critical-chip-edge: #daa9ad;
+    --low-ramp: #a1c1b9;
+    --moderate-ramp: #c2baa2;
+    --high-ramp: #cbb5a5;
+    --critical-ramp: #d0aeb2;
+    --low-tag-edge: #9bc3b5;
+    --critical-tag-edge: #d69ea3;
+    --error-fill: #f4e8e9;
+    --error-edge: #e3bec1;
+    --ok-fill: #e4eeeb;
+    --ok-edge: #b3d1c7;
+    --danger-fill: #dcd7da;
+    --danger-fill-hover: #d7c4c8;
+    --danger-edge: #dfb3b7;
+    --live-edge: #8fb5ac;
+    --brand-pick: #dce4e7;
+    --low-heat: #ebf3f0;
+    --moderate-heat: #f3f1eb;
+    --high-heat: #f5f0ec;
+    --critical-heat: #f6eeef;
+    --trend-area: #f2f7f7;
+    --trend-bar: #c47076;
+    --trend-bar-now: #a82a34;
+    --trend-row-now: #edf4f4;
+    --scrim: rgba(21, 36, 44, 0.32);
+    --shadow: 0 1px 2px rgba(26, 38, 45, 0.05), 0 10px 26px -22px rgba(26, 38, 45, 0.3);
+    --shadow-lg: 0 18px 36px -24px rgba(26, 38, 45, 0.3);
+  }
+  .sidebar, .topbar, .scrim, .drawer-scrim, .modal-scrim, .toasts, .alerts, .skip-link { display: none !important; }
+  .shell { display: block; min-height: 0; }
+  .main { padding: 0; }
+  .print-head { display: block; margin: 0 0 12px; font-size: 12px; color: var(--text-dim); }
+}
 /* Campaign alerts (F9): its badge, and its region under the button - across a phone's width */
 .alerts { position: relative; }
 .alerts-badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--brand);
