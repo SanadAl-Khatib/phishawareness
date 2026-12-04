@@ -19,6 +19,8 @@ import { holdInert } from "../modality.js";
 //   at the side, in the drawer's own frame; its caller draws its heading and
 //   names it by `labelledBy`; a click beside it, on its scrim, closes it too.
 // * `hideTitle` (Phase 8, F8 - the command palette): its title is for a screen reader only; `className` for its box.
+// * `closeOutside` (B4-5, N1517 - the command palette, on a touch phone): a press that begins and ends on its backdrop
+//   closes it, as the side panel's scrim does; every other modal keeps its backdrop for the page.
 const STOPS = ["input", "select", "textarea", "button"].map((tag) => `${tag}:not([disabled])`)
   .concat("a[href]", '[tabindex]:not([tabindex="-1"])').join(", ");
 
@@ -42,7 +44,7 @@ function stopOf(el, all) {
 const shown = [];
 
 export default function Dialog({ title, labelledBy, describedBy, onCancel, side = false, hideTitle = false,
-                                 className = "", children }) {
+                                 closeOutside = false, className = "", children }) {
   // where the focus was - read while this first renders, before the commit
   // moves it (StillThere, review FX6) - and the shell around it
   const [before] = useState(() => document.activeElement);
@@ -119,8 +121,14 @@ export default function Dialog({ title, labelledBy, describedBy, onCancel, side 
       host,
     );
   }
+  // the backdrop, where `closeOutside`: a tap there - a press begun and ended on it, never a drag out of the box
+  const outside = closeOutside ? {
+    onPointerDown: (e) => { pressed.current = e.target === scrim.current; },
+    onPointerUp: (e) => { released.current = e.target === scrim.current; },
+    onClick: (e) => e.target === scrim.current && pressed.current && released.current && cancel.current(),
+  } : {};
   return createPortal(
-    <div className="modal-scrim" ref={scrim}>
+    <div className="modal-scrim" ref={scrim} {...outside}>
       {/* tabIndex: a click on the dialog's text keeps the focus in it */}
       <div className={`modal panel ${className}`.trim()} role="dialog" aria-modal="true" ref={box} tabIndex={-1}
            aria-labelledby={titleId} aria-describedby={describedBy}>

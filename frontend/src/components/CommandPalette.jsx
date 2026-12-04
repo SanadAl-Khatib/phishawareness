@@ -104,16 +104,20 @@ export default function CommandPalette({ views, organisations, tenantId, canMana
   };
 
   return (
-    <Dialog title="Search the console" hideTitle className="palette" onCancel={onClose}>
-      <input className="input palette-field" role="combobox" aria-label={searches} aria-expanded="true"
-             placeholder={searches} aria-controls={`${ids}-list`} aria-autocomplete="list"
-             aria-activedescendant={activeId ?? undefined}
-             value={query} onKeyDown={keys}
-             onChange={(e) => {
-               typed.current = true;
-               setQuery(e.target.value);
-               setActive(0);
-             }} />
+    <Dialog title="Search the console" hideTitle closeOutside className="palette" onCancel={onClose}>
+      {/* a way out by touch (B4-5, N1517): Close beside the field, and a tap outside the palette */}
+      <div className="palette-head">
+        <input className="input palette-field" role="combobox" aria-label={searches} aria-expanded="true"
+               placeholder={searches} aria-controls={`${ids}-list`} aria-autocomplete="list"
+               aria-activedescendant={activeId ?? undefined}
+               value={query} onKeyDown={keys}
+               onChange={(e) => {
+                 typed.current = true;
+                 setQuery(e.target.value);
+                 setActive(0);
+               }} />
+        <button type="button" className="btn palette-close" onClick={onClose}>Close</button>
+      </div>
       <div id={`${ids}-list`} role="listbox" aria-label="Results" className="palette-list">
         {groups.filter((g) => g.items.length).map((g) => (
           <div key={g.key} role="group" aria-labelledby={`${ids}-g-${g.key}`}>
