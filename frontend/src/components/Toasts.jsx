@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { focusBack } from "../hooks.js";
 import { listen } from "../notify.js";
 import Announce from "./Announce.jsx";
@@ -61,6 +61,33 @@ export default function Toasts() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+  // The room the stack takes at the window's foot (B4-3, N1516 - toasts that stay must never cover what has the focus):
+  // its band's height, kept free while toasts are shown - the content keeps that much room at its end, and its controls
+  // a margin as tall at their foot, so one that takes the focus is scrolled clear of the stack (styles.css reads
+  // `--toasts-room`); a control that has the focus when a toast comes over it is scrolled clear too. Measured again
+  // when the window or the stack changes size; nothing kept once the stack is gone.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    function measure() {
+      const band = box.current?.getBoundingClientRect();
+      const height = band && band.height ? Math.max(0, Math.ceil(window.innerHeight - band.top)) : 0;
+      root.style.setProperty("--toasts-room", `${height}px`);
+      return height;
+    }
+    const height = measure();
+    const focused = document.activeElement;
+    if (height && focused?.closest?.(".main") && focused.getBoundingClientRect().bottom > window.innerHeight - height) {
+      focused.scrollIntoView?.({ block: "nearest" });
+    }
+    window.addEventListener("resize", measure);
+    const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    sized?.observe(box.current);
+    return () => {
+      window.removeEventListener("resize", measure);
+      sized?.disconnect();
+    };
+  }, [shown]);
+  useLayoutEffect(() => () => document.documentElement.style.removeProperty("--toasts-room"), []);
   // its button is there only while the toast is: there is nothing to press after it went
   const drop = (id) => setShown((list) => list.filter((t) => t.id !== id));
   const undo = (toast) => {

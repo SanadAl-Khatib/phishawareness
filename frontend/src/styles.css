@@ -388,6 +388,15 @@ a { color: var(--brand); }
 @media (max-width: 680px) {
   .main a[href], .main button, .main input, .main select, .main textarea, .main [tabindex] { scroll-margin-top: 0; }
 }
+/* toasts that stay until dismissed (A-12) never cover what has the focus (B4-3, N1516): while some are shown the
+   content keeps their band's height free at its end, and each of its controls a margin as tall at its foot - one
+   that takes the focus is scrolled clear of them (Toasts.jsx writes --toasts-room on the page's root while it is
+   drawn; 0 here, with none) */
+html { --toasts-room: 0px; }
+.main::after { content: ""; display: block; height: var(--toasts-room); }
+.main a[href], .main button, .main input, .main select, .main textarea, .main [tabindex] {
+  scroll-margin-bottom: var(--toasts-room);
+}
 
 /* ---------------- panels ---------------- */
 .grid { display: grid; gap: 16px; }
