@@ -425,21 +425,30 @@ const Emp = (() => {
     prefill=d.email||prefill;
     began(d, asked);
   }
+  // "Email me a link" (Create account, Forgot password?): its answer is said on the screen that asked, as before. That
+  // screen left before the answer came - its form is gone (another tab of the card, Back to sign in, the start page, a
+  // link page) - the answer is not that screen's: a yes is said in the toast (the server's own sentence, 8 s - words
+  // that would have stayed in a line), a refusal in the alert line, named (item 16 (a); F1 point 10b's pattern,
+  // N648). No answer at all: the page's own words, never the browser's (N1013's rule).
+  const LINK_NOT_SENT='Link not sent: ';
+  const linkSaid=(here, d)=>{ if(here()) App.say(d.message); else App.toast(d.message, 8000); };
   async function doRegister(){
+    const form=$id('re').form, here=()=>form.isConnected;
     prefill=$id('re').value.trim();
     App.say('Sending...');
-    try{
-      const d=await App.api('/api/portal/auth/register',{method:'POST',body:{email:prefill}});
-      App.say(d.message);
-    }catch(e){ App.say(e.message,'alert'); }
+    let d;
+    try{ d=await App.api('/api/portal/auth/register',{method:'POST',body:{email:prefill}}); }
+    catch(e){ App.failNamed(e, here, LINK_NOT_SENT); return; }
+    linkSaid(here, d);
   }
   async function doForgot(){
+    const form=$id('fe').form, here=()=>form.isConnected;
     prefill=$id('fe').value.trim();
     App.say('Sending...');
-    try{
-      const d=await App.api('/api/portal/auth/forgot',{method:'POST',body:{email:prefill}});
-      App.say(d.message);
-    }catch(e){ App.say(e.message,'alert'); }
+    let d;
+    try{ d=await App.api('/api/portal/auth/forgot',{method:'POST',body:{email:prefill}}); }
+    catch(e){ App.failNamed(e, here, LINK_NOT_SENT); return; }
+    linkSaid(here, d);
   }
   // Signed in: the button stays busy until the dashboard is there, then the
   // focus goes to its heading (it fell to the page body - review RF13).
