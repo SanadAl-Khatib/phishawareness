@@ -989,10 +989,11 @@ export function keepMarked(read, marks) {
 // Campaign alerts' mark (Phase 8, N1404 = D, the user's answer of 30 Nov): what the alerts showed is seen, ON THE
 // SERVER, for this account - [{campaign_id, submitted}], each with the figure shown (backend routes_dashboard.py
 // `campaigns_seen`, for the campaigns the account is served: it stores the smaller of its own figure now and the
-// larger of what it held and the figure sent - N1513). Its answer is the same whatever was stored, {"status": "seen"}: any other is no proof the mark was stored (a proxy's
-// page) - a failure, as a refusal is: nothing is called seen (N1571; marking again costs nothing). `department`: the
-// one the read said its figures count, sent back as it gave it (N1511): the server stores the mark only while the
-// account is served that department still - a tab that read before its viewer was moved marks nothing.
+// larger of what it held and the figure sent - N1513). Its answer is the same whatever was stored, {"status":
+// "seen"}: any other is no proof the mark was stored (a proxy's page) - a failure, as a refusal is: nothing is
+// called seen (N1571; marking again costs nothing). `department`: the one the read said its figures count, sent
+// back as it gave it (N1511): the server stores the mark only while the account is served that department still -
+// a tab that read before its viewer was moved marks nothing.
 export async function markCampaignsSeen(tid, campaigns, department) {
   const body = await req(`${d(tid)}/campaigns/seen`, post({ campaigns, department }));
   if (body?.status !== "seen") throw notProper(200);
