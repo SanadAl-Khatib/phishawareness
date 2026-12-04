@@ -631,17 +631,25 @@ const Emp = (() => {
   // Counted (R3-F1): a read that began before such an answer does not make the data current again.
   let changedLeft=0, readAt=0;
   const cacheOld=()=>readAt!==changedLeft;
+  // The reads of the dashboard, numbered as they are sent (item 16 (h)): `dashTaken` the newest whose answer was taken.
+  // An older one that answers after it (the same page chosen again after another while its data was old; two policies
+  // acknowledged one after the other) brings older data: neither kept nor drawn - nor, refused, said. Its caller hears
+  // whether its page is still the one chosen: drawn there by the newer read.
+  let dashAsked=0, dashTaken=0;
 
   // `lead`: a change went through before this read ("I have read and agree") - its card leads with it (N1011)
   async function dashboard(tab='training', lead=''){
-    const here=choose(tab), at=changedLeft;       // its page is chosen now (R2-F6)
+    const here=choose(tab), at=changedLeft, asked=++dashAsked;   // its page is chosen now (R2-F6)
     try{
       const [me,assignments,policies]=await Promise.all([
         api('/api/portal/me'), api('/api/portal/assignments'), api('/api/portal/policies')]);
+      if(asked<dashTaken) return here();
+      dashTaken=asked;
       App.state.empUser=me; App.setChrome();
       cache={me,assignments,policies}; readAt=at;
     }catch(e){
       if(e.handled) return false;      // signed out (or another account): that screen says so
+      if(asked<dashTaken) return here();
       if(!here()) return false;        // another page chosen meanwhile: nothing drawn over it (R2-F6)
       // not a passing toast over the old screen: say it, and offer the way on
       // (re-review A3 - "Signed in." was announced over a failed load)
