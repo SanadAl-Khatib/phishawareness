@@ -138,9 +138,40 @@ const Emp = (() => {
   // take it up again. Not heard: it ends by itself (its expires_at).
   function giveUp(proof){
     cancelsOut+=1;
+    keepLeft(proof, true);
     const out=App.api('/api/portal/auth/login/cancel',{method:'POST', quiet:true, asTab:false, csrf:proof})
-      .catch(()=>{}).finally(()=>{ cancelsOut-=1; });
+      .then(()=>keepLeft(proof, false), ()=>{}).finally(()=>{ cancelsOut-=1; });
     cancels=Promise.all([cancels, out]);
+  }
+  // A give-up the server did not hear (no answer, a refusal - item 16 (e)): the sign-in stays in the browser (its
+  // cookie pair) for its 5 minutes, and a reload of this tab took it up again at its code step, for whoever sat
+  // there. Until a give-up is heard, the tab keeps the sign-in as left - in its sessionStorage, the SHA-256 of the
+  // proof, never the proof (N654's way, App.sha256); at load (givenUpAtLoad) such a sign-in is not one to take up:
+  // it is given up again, quietly. What still stands: another tab of the browser knows nothing of it (the storage is
+  // the tab's), and storage blocked keeps nothing - the sign-in then ends by itself, as before.
+  const LEFT_STEPS='portal_left_sign_ins', LEFT_TAG=/^[0-9a-f]{64}$/, LEFT_KEPT=5;
+  function leftSteps(){
+    let kept=null;
+    try{ kept=JSON.parse(sessionStorage.getItem(LEFT_STEPS)||'null'); }catch(e){ kept=null; }
+    // a value of another shape counts as none (and goes with the next write)
+    return Array.isArray(kept) && kept.every((t)=>typeof t==='string' && LEFT_TAG.test(t)) ? kept : [];
+  }
+  function writeLeft(list){
+    try{
+      if(list.length) sessionStorage.setItem(LEFT_STEPS, JSON.stringify(list.slice(-LEFT_KEPT)));
+      else sessionStorage.removeItem(LEFT_STEPS);
+    }catch(e){ /* storage blocked: nothing kept - a reload may take it up; it ends by itself */ }
+  }
+  function keepLeft(proof, left){
+    const tag=App.sha256(proof), list=leftSteps().filter((t)=>t!==tag);
+    writeLeft(left ? [...list, tag] : list);
+  }
+  // At load (boot, before a sign-in is taken up): the sign-in in this browser is one this tab left - kept as left,
+  // given up again; a record of any other (ended since, or another tab's newer sign-in) goes.
+  function givenUpAtLoad(){
+    const c=App.cookie(PENDING_CSRF), tag=c ? App.sha256(c) : null, left=!!tag && leftSteps().includes(tag);
+    writeLeft(left ? [tag] : []);
+    if(left){ leftProofs.add(c); giveUp(c); }
   }
 
   // --- the second step of a sign-in (Phase 6c; decision "2FA") -----------------
@@ -303,10 +334,11 @@ const Emp = (() => {
   // sign-in begun meanwhile is left on screen.
   async function leave(){
     if(busy()) return;
-    const r=run;
+    const r=run, left=proof;
     r.out+=1;                             // this run is over either way: never counted down
     try{ await App.api('/api/portal/auth/login/cancel',{method:'POST', quiet:true, asTab:false, csrf:proof||''}); }
-    catch(e){ /* not heard: the sign-in ends by itself */ }
+    // not heard: the sign-in ends by itself - kept as left meanwhile, so a reload does not take it up (16 (e))
+    catch(e){ if(left){ leftProofs.add(left); keepLeft(left, true); } }
     if(r!==run) return;
     drop(); prefill='';
     authScreen('login');
@@ -495,6 +527,10 @@ const Emp = (() => {
     // answer of any of its steps is one for a sign-in the page has left (unwanted: signed out quietly, never
     // drawn), a refusal is not said
     pageRun+=1;
+    // a code step on screen, nothing of it on its way (its sign-in begun, no code sent): given up, as "Use another
+    // account" does - quietly, kept as left until heard (item 16 (f), (e)): a reload does not take it up under the
+    // link's page. A step whose request IS on its way is left to its answer (FX131: a yes signed out at once).
+    if(step && proof && !run.out){ leftProofs.add(proof); giveUp(proof); }
     run.link=true; drop();
     App.linkTakesOver();
     App.state.mode='employee'; App.setChrome();
@@ -1524,7 +1560,7 @@ const Emp = (() => {
   const back=()=>retry('training');
 
   return { authScreen, doLogin, doRegister, doForgot, takeLink, linkPage, doLink, forget, drop,
-           signIn, unfinished, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
+           signIn, unfinished, givenUpAtLoad, resume, doCode, otherKind, leave, retryKey, copyKey, doSetUp, copyCodes,
            downloadCodes, codesSaved, tab, tsReload, tsOpen, tsCancel, tsRenew, tsStart, tsConfirm, tsSaved,
            secReload, secEnd, secForget, askForget, closeForget, doForget, askWasntMe, closeWasntMe, doWasntMe,
            dashboard, retry, back, render, openModule, submitExam, ackPolicy, showHistory };

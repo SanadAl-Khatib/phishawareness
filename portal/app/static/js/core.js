@@ -1282,6 +1282,7 @@ const App = (() => {
   function boot(){
     for(const k of LEGACY){ try{ localStorage.removeItem(k); }catch(e){ /* storage blocked */ } }
     leftAtLoad();                          // a sign-in this tab left before the load: its sign-out tried first (N654)
+    Emp.givenUpAtLoad();                   // ... and one it gave up, not heard: not taken up, given up again (16 e)
     // a reload in the middle of a sign-in takes it up where it was (Phase 6c)
     if(Emp.takeLink()){ Emp.linkPage(); } else if(Emp.unfinished()){ Emp.resume(); } else { landing(); }
   }
@@ -1370,7 +1371,7 @@ const App = (() => {
   return { UNREADABLE, allLists, state, api, only, cookie, fail, failNamed, esc, bandClass, statusClass, toast, say, checkFields, title, PRODUCT, focusHeading, focusLost, focusMark, regain, leading, scrollBox, shiftHeadings, view, setChrome, bindShell, bindDrawer, bindWide, wideStops, focusPage, rail, icon, authHead, bind, when, day,
            clock, fieldProblem, refusedAt, refusalText, stoppedText, modal, looksLikeAppCode, codesLeftText, keyHtml, copyKey, codesHtml, copyCodes,
            downloadCodes, logout, landing, enter, boot, signInAgain, stay, keepWorking, stopWatch, linkTakesOver, confirmCode, ended,
-           leftSignedIn, leftOver,
+           leftSignedIn, leftOver, sha256,
            escapeKey, COUNTRY_NAMES, NO_COUNTRY, UNKNOWN_COUNTRY, countryName, countryNames, lookupSaid, whereOf,
            outsideOf, CREDIT_HTML, howOf };
 })();
